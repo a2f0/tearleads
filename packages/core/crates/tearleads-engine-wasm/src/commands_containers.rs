@@ -8,14 +8,11 @@ use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::repos::containers::{
     ContainerRecord, count_pending_container_intents, delete_containers_cascade, get_container,
-    list_child_containers, upsert_container,
+    list_all_containers, list_child_containers, upsert_container,
 };
 #[cfg(test)]
-use tearleads_client::repos::containers::{
-    TombstoneReason, list_all_containers, record_container_tombstone,
-};
+use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
-#[cfg(test)]
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_client::repos::run_in_savepoint;
 #[cfg(test)]
@@ -112,6 +109,17 @@ pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
     }))
 }
 
+/// The folders that the page may show, see [`without_refused_roots`].
+pub(crate) fn shown_container_ids<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<BTreeSet<String>, (&'static str, String)> {
+    let all = list_all_containers(storage)
+        .and_then(|all| without_refused_roots(storage, all))
+        .map_err(crate::cmd_errors::repo_err)?;
+    let ids = all.into_iter().map(|it| it.id);
+    Ok(tearleads_core::canonical::collect_btree_set(ids))
+}
+
 #[cfg(test)]
 pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
     host: &H,
@@ -139,8 +147,10 @@ pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = req_str(params, "parentId")?;
     let mut storage = HostStoragePort::new(host);
-    let children =
+    let mut children =
         list_child_containers(&mut storage, parent_id).map_err(crate::cmd_errors::repo_err)?;
+    let shown = shown_container_ids(&mut storage)?;
+    children.retain(|it| shown.contains(&it.id));
     let items = encode_container_summaries(&mut storage, &children, &mut state.primary_doc_cache)?;
     Ok(json!({ "containers": items }))
 }
@@ -289,8 +299,10 @@ pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
     let query = params.get("query").and_then(Value::as_str).unwrap_or("");
     let limit = opt_limit(params, "limit", 50, 500)?;
     let mut storage = HostStoragePort::new(host);
-    let ids = search_containers_hybrid(&mut storage, query, limit)
+    let mut ids = search_containers_hybrid(&mut storage, query, limit)
         .map_err(crate::cmd_errors::repo_err)?;
+    let shown = shown_container_ids(&mut storage)?;
+    ids.retain(|id| shown.contains(id));
     Ok(json!({ "containerIds": ids }))
 }
 

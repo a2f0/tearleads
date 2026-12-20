@@ -27,9 +27,22 @@ fn device() -> (NativeSqliteConnection, TempTestDir) {
     let dir = TempTestDir::new("refused-roots");
     let mut db = open_chacha_db(&dir, "client.db", 6);
     seed_container(&mut db, HOME, ORG, None, true);
+    verify(&mut db, HOME);
     seed_container(&mut db, MADE_UP, ORG, None, true);
     seed_container(&mut db, BELOW, ORG, Some(MADE_UP), false);
     (db, dir)
+}
+
+fn verify(db: &mut NativeSqliteConnection, id: &str) {
+    let checkpoint = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: ORG.to_owned(),
+        object_id: id.to_owned(),
+        epoch: 1,
+        manifest_hash: "hash".to_owned(),
+        updated_at: NOW.to_owned(),
+    };
+    let _ = advance_access_manifest_checkpoint(db, &checkpoint).unwrap();
 }
 
 /// The refusal of the made-up root, as any folder or document in it gets it.
@@ -66,34 +79,38 @@ fn a_refused_root_is_not_shown_until_it_is_verified() {
     assert_eq!(shown(&mut db), [HOME]);
     assert!(get_container(&mut db, MADE_UP).unwrap().is_some());
 
-    let _ = advance_access_manifest_checkpoint(
-        &mut db,
-        &AccessManifestCheckpoint {
-            object_kind: "container".to_owned(),
-            organization_id: ORG.to_owned(),
-            object_id: MADE_UP.to_owned(),
-            epoch: 1,
-            manifest_hash: "hash".to_owned(),
-            updated_at: NOW.to_owned(),
-        },
-    )
-    .unwrap();
+    verify(&mut db, MADE_UP);
     assert_eq!(shown(&mut db), [BELOW, HOME, MADE_UP]);
 }
 
-/// The server may give access to a folder without listing the root that it is in.
-/// Another organization may have a folder with the ID of the made-up root.
+/// Nobody signs the list, so the server can list a folder of the made-up root
+/// anywhere, and the root not at all. Another organization may have a folder with the
+/// ID of that root.
 #[test]
-fn a_folder_below_a_refused_root_that_was_never_listed_is_not_shown() {
-    let dir = TempTestDir::new("refused-roots-unlisted");
-    let mut db = open_chacha_db(&dir, "client.db", 6);
-    seed_container(&mut db, HOME, ORG, None, true);
-    seed_container(&mut db, BELOW, ORG, Some(MADE_UP), true);
-    seed_container(&mut db, "ctr-deeper", ORG, Some(BELOW), false);
-    seed_container(&mut db, "ctr-theirs", "org-other", Some(MADE_UP), true);
-    assert_eq!(shown(&mut db).len(), 4);
-    refuse(&mut db, "container", BELOW);
-    assert_eq!(shown(&mut db), [HOME, "ctr-theirs"]);
+fn a_folder_of_a_refused_root_is_not_shown_wherever_it_is_listed() {
+    for parent in [Some(MADE_UP), Some("ctr-unlisted"), Some(HOME), None] {
+        let dir = TempTestDir::new("refused-roots-anywhere");
+        let mut db = open_chacha_db(&dir, "client.db", 6);
+        seed_container(&mut db, HOME, ORG, None, true);
+        verify(&mut db, HOME);
+        seed_container(&mut db, BELOW, ORG, parent, true);
+        seed_container(&mut db, "ctr-deeper", ORG, Some(BELOW), false);
+        seed_container(&mut db, "ctr-theirs", "org-other", Some(MADE_UP), true);
+        assert_eq!(shown(&mut db).len(), 4);
+        refuse(&mut db, "container", BELOW);
+        assert_eq!(shown(&mut db), [HOME, "ctr-theirs"], "{parent:?}");
+    }
+}
+
+/// Until then nothing tells it from a folder of the made-up root.
+#[test]
+fn a_true_folder_next_to_a_refused_root_is_shown_once_it_is_verified() {
+    let (mut db, _dir) = device();
+    seed_container(&mut db, "ctr-true", ORG, Some("ctr-unlisted"), true);
+    refuse(&mut db, "container", MADE_UP);
+    assert_eq!(shown(&mut db), [HOME]);
+    verify(&mut db, "ctr-true");
+    assert_eq!(shown(&mut db), [HOME, "ctr-true"]);
 }
 
 /// However much is in it, the user reads of one folder.
@@ -116,13 +133,16 @@ fn everything_in_a_refused_root_adds_to_one_incident() {
 /// What only this device has would seem lost otherwise.
 #[test]
 fn a_refused_root_with_something_unsent_stays_visible() {
-    for folder in [MADE_UP, BELOW] {
+    for (folder, path) in [
+        (MADE_UP, vec![HOME, MADE_UP]),
+        (BELOW, vec![BELOW, HOME, MADE_UP]),
+    ] {
         let (mut db, _dir) = device();
         refuse(&mut db, "container", MADE_UP);
         note_in(&mut db, folder, Some("doc-1"));
         assert_eq!(shown(&mut db), [HOME], "sent, {folder}");
         note_in(&mut db, folder, None);
-        assert_eq!(shown(&mut db), [BELOW, HOME, MADE_UP], "{folder}");
+        assert_eq!(shown(&mut db), path, "{folder}");
     }
     let (mut db, _dir) = device();
     refuse(&mut db, "container", MADE_UP);

@@ -31,7 +31,9 @@ use tearleads_proto::engine::v1::{
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_bootstrap::bootstrap_local_root_container_core;
-use crate::commands_containers::{delete_containers_core, upsert_container_core};
+use crate::commands_containers::{
+    delete_containers_core, shown_container_ids, upsert_container_core,
+};
 use crate::commands_containers_summary::{
     ContainerSyncStateKind, EnrichedContainerSummary, build_container_summaries,
 };
@@ -179,8 +181,10 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
     ) -> Result<ListChildContainersResponse, Self::Error> {
         let parent_id = require_non_empty(&request.parent_id, "parentId")?;
         let mut storage = HostStoragePort::new(self.host);
-        let children = list_child_containers(&mut storage, parent_id)
+        let mut children = list_child_containers(&mut storage, parent_id)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let shown = shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        children.retain(|it| shown.contains(&it.id));
         let containers =
             build_container_summaries(&mut storage, &children, &mut self.state.primary_doc_cache)
                 .map_err(EngineProtoError::from_cmd_err)?
@@ -279,8 +283,10 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
     ) -> Result<SearchContainersResponse, Self::Error> {
         let limit = validate_opt_limit(request.limit, "limit", 50, 500)?;
         let mut storage = HostStoragePort::new(self.host);
-        let container_ids = search_containers_hybrid(&mut storage, &request.query, limit)
+        let mut container_ids = search_containers_hybrid(&mut storage, &request.query, limit)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let shown = shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        container_ids.retain(|id| shown.contains(id));
         Ok(SearchContainersResponse { container_ids })
     }
 

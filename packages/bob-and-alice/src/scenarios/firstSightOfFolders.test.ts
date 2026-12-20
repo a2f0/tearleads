@@ -4,6 +4,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import { currentTotpCode } from "../harness/totp";
 import { until } from "../harness/until";
 import {
   heldSummary,
@@ -25,6 +26,12 @@ function policyReads(device: Device): number {
   return device.transport.history.filter(({ path }) =>
     isOrganizationPolicyRead(path),
   ).length;
+}
+
+async function goOnline(device: Device) {
+  const handle = await device.openDeviceFirst();
+  device.sdk.events.setConnected(true);
+  handle.view.updateRuntime(device.sdk.containerContents.workflowRuntime());
 }
 
 /** What the device shows of a note without asking the server for it. */
@@ -55,9 +62,7 @@ async function appearsAfterFailedPolicyReads(
     ({ path }) => isOrganizationPolicyRead(path),
     () => (failing ? new Response("Unavailable", { status }) : null),
   );
-  const handle = await fresh.openDeviceFirst();
-  fresh.sdk.events.setConnected(true);
-  handle.view.updateRuntime(fresh.sdk.containerContents.workflowRuntime());
+  await goOnline(fresh);
   await until(() => policyReads(fresh) > 0, `a policy read with ${status}`);
   expect(await shownText(fresh, document)).toBeNull();
   expect(fresh.incidents).toEqual([]);
@@ -128,5 +133,46 @@ test("a fresh install takes every folder of its own and of a joined organization
     await world.editDocument(bob, inTeam, latest, device);
   }
   await expectAccess(world, inTeam);
+  expectNoSecurityIncidents(world);
+}, 300_000);
+
+// The server lists Alice's folder to Bob's new device, but hands out the policy
+// that says who founded the organization only to a session with two factors.
+test("a folder of an organization that wants two factors appears once they are on", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  const team = await world.createFolder(alice, world.root(alice), "Team");
+  const inTeam = await world.createDocument(alice, team, "v1 team");
+  await world.shareWithUser(alice, team, bob);
+  await alice.devices[0]?.sdk.organizations.setRosterTwoFactorRequired(
+    bob.userId,
+    true,
+  );
+
+  const fresh = await world.newDevice(bob);
+  await goOnline(fresh);
+  await until(
+    () =>
+      fresh.transport.history.some(
+        ({ errorCode, path }) =>
+          isOrganizationPolicyRead(path) &&
+          errorCode === "organization_two_factor_required",
+      ),
+    "a policy read that wants two factors",
+  );
+  expect(await shownText(fresh, inTeam)).toBeNull();
+  expect(fresh.incidents).toEqual([]);
+
+  const setup = await fresh.sdk.twoFactor.beginSetup();
+  await fresh.sdk.twoFactor.enable(currentTotpCode(setup.secret), {
+    rememberDevice: true,
+  });
+  await until(
+    async () => (await shownText(fresh, inTeam)) === "v1 team",
+    "the folder to appear by itself after the new sign-in",
+    90_000,
+  );
   expectNoSecurityIncidents(world);
 }, 300_000);

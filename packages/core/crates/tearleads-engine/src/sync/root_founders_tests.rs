@@ -195,6 +195,12 @@ impl Device {
         (http.writes, Repaired::new(Vec::new(), result))
     }
 
+    /// What the rule says of `projection` with the policies that are stored.
+    fn judge(&mut self, projection: &Value) -> Result<(), SyncError> {
+        let founders = Founders::known_to(&self.alice.author, false);
+        check_organization(&mut self.db, &founders, projection)
+    }
+
     fn knows(&mut self, organization_id: &str, id: &str) -> bool {
         let db = &mut self.db;
         get_access_manifest_checkpoint(db, "container", organization_id, id)
@@ -296,34 +302,36 @@ fn a_folder_below_a_made_up_root_is_refused() {
     assert!(!device.knows(ORG_ID, NOTES) && !device.knows(ORG_ID, PLANS));
 }
 
-/// The server adds its own root to the linked folders of a real document, which
-/// this user need not be able to open.
+/// Alice's document in Carol's [`WORK`], which Alice's device knows. The server
+/// says that it is in `other` as well, which this user need not be able to open.
+fn document_linked_to(device: &mut Device, other: &Value) -> Value {
+    let work = device.root_by(&device.carol, ORG_ID, WORK);
+    device.read(&[&work], Policies::Served).unwrap();
+    let plan = build_document_create_plan_with_id(
+        &mut SplitMixRng(97),
+        &device.alice.author,
+        WORK,
+        &extract_target_container(&work).unwrap(),
+        None,
+        SIGNED_AT,
+    )
+    .unwrap();
+    let mut document = served(&plan, &work);
+    document["linkedContainerPublicPaths"] = json!([{
+        "containerId": other["containerId"], "containerKeyEpoch": 1, "path": other["path"],
+    }]);
+    document
+}
+
+/// The server adds its own root to the linked folders of a real document.
 #[test]
 fn a_made_up_root_among_the_linked_folders_of_a_document_is_refused() {
     for (nth, taken) in [(1, true), (2, false)] {
         let mut device = Device::new("founder-linked");
-        let work = device.root_by(&device.carol, ORG_ID, WORK);
-        let plan = build_document_create_plan_with_id(
-            &mut SplitMixRng(97),
-            &device.alice.author,
-            WORK,
-            &extract_target_container(&work).unwrap(),
-            None,
-            SIGNED_AT,
-        )
-        .unwrap();
         let signer = actor(&device.people[nth]);
         let other = make_root_plan(&mut TestRng(93), ORG_ID, PLANS, &signer).writer_projection;
-        let mut document = served(&plan, &work);
-        document["linkedContainerPublicPaths"] = json!([{
-            "containerId": PLANS, "containerKeyEpoch": 1, "path": other["path"],
-        }]);
-        device.read(&[&work], Policies::Served).unwrap();
-        let accepted = check_organization(
-            &mut device.db,
-            &Founders::known_to(&device.alice.author, false),
-            &document,
-        );
+        let document = document_linked_to(&mut device, &other);
+        let accepted = device.judge(&document);
         if taken {
             accepted.unwrap();
         } else {
@@ -460,3 +468,6 @@ fn a_change_to_a_made_up_root_is_not_sent() {
 
 #[path = "root_founders_account_tests.rs"]
 mod root_founders_account_tests;
+
+#[path = "root_founders_copies_tests.rs"]
+mod root_founders_copies_tests;

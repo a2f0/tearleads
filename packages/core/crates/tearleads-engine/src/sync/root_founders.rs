@@ -21,13 +21,12 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::document_stale_heal_support::req_field;
-use super::local_root_reconcile::{
-    collect_projection_bundles_by_hash, trace_create_manifest_bundle,
-};
+use super::local_root_reconcile::trace_create_manifest_bundle;
 use super::mutations::author::ContainerMutationAuthor;
 use super::recipient_checkpoints::Recipient;
 use super::served_organization::hold_to_known_organization;
@@ -96,40 +95,38 @@ impl Founders {
         storage: &mut S,
         projection: &'p Value,
     ) -> Result<Vec<NewRoot<'p>>, SyncError> {
-        let list = |name| projection.get(name).and_then(Value::as_array);
-        let paths: Vec<&Value> = if projection.get("documentManifest").is_some() {
-            // Folders that this user cannot open are served without their keys.
-            ["authorizingContainerPaths", "linkedContainerPublicPaths"]
-                .into_iter()
-                .filter_map(list)
-                .flatten()
-                .collect()
+        let (opened, closed, history) = if projection.get("documentManifest").is_some() {
+            (
+                list_of(projection, "authorizingContainerPaths"),
+                // Folders that this user cannot open are served without their keys.
+                list_of(projection, "linkedContainerPublicPaths"),
+                list_of(projection, "documentContainerManifestHistory"),
+            )
         } else {
-            vec![projection]
+            (std::slice::from_ref(projection), &[][..], &[][..])
         };
         let mut seen = BTreeSet::new();
-        let mut found = Vec::new();
-        for container in paths {
-            let path = container.get("path").and_then(Value::as_array);
-            let Some((root, folder)) = path.and_then(|path| path.first().zip(path.last())) else {
+        let mut new = Vec::new();
+        for container in opened.iter().chain(closed) {
+            let path = list_of(container, "path");
+            let Some((root, folder)) = path.first().zip(path.last()) else {
                 continue;
             };
             let (root_id, organization_id) = identity_of(root)?;
-            if !seen.insert((organization_id, root_id))
-                || get_access_manifest_checkpoint(storage, "container", organization_id, root_id)?
-                    .is_some()
+            if seen.insert((organization_id, root_id))
+                && get_access_manifest_checkpoint(storage, "container", organization_id, root_id)?
+                    .is_none()
             {
-                continue;
+                new.push((root, folder));
             }
-            let mut states = collect_projection_bundles_by_hash(container);
-            for state in list("documentContainerManifestHistory")
-                .into_iter()
-                .flatten()
-            {
-                if let Some(hash) = state.get("manifestHash").and_then(Value::as_str) {
-                    let _ = states.insert(hash.to_owned(), state);
-                }
-            }
+        }
+        let mut found = Vec::new();
+        if new.is_empty() {
+            return Ok(found);
+        }
+        let states = verified_states(opened, closed, history)?;
+        for (root, folder) in new {
+            let (root_id, organization_id) = identity_of(root)?;
             let first = trace_create_manifest_bundle(root, &states, root_id)?;
             let event = first.get("event").map(|it| it.get("event").unwrap_or(it));
             let event = event.unwrap_or(&Value::Null);
@@ -231,6 +228,42 @@ fn check_new_roots<S: StoragePort + ?Sized>(
         }
     }
     Ok(())
+}
+
+fn list_of<'p>(value: &'p Value, name: &str) -> &'p [Value] {
+    let list = value.get(name).and_then(Value::as_array);
+    list.map_or(&[][..], Vec::as_slice)
+}
+
+/// The states that the folders of a projection were verified with, by hash.
+///
+/// The server can add fields that nothing verifies, and put a copy of a state there
+/// which names someone else. So this reads only what the verification reads:
+/// the paths, the key levels of `opened` folders and `history`. Two different copies
+/// of a state are refused, because only one of them was verified.
+fn verified_states<'p>(
+    opened: &'p [Value],
+    closed: &'p [Value],
+    history: &'p [Value],
+) -> Result<StringMap<&'p Value>, SyncError> {
+    let paths = opened.iter().chain(closed).map(|it| list_of(it, "path"));
+    let levels = opened.iter().flat_map(|it| list_of(it, "containerKeks"));
+    let levels = levels.map(|level| list_of(level, "containerManifestHistory"));
+    let mut states = StringMap::new();
+    for state in paths.chain(levels).chain([history]).flatten() {
+        let Some(hash) = state.get("manifestHash").and_then(Value::as_str) else {
+            continue;
+        };
+        if states
+            .insert(hash.to_owned(), state)
+            .is_some_and(|other| other != state)
+        {
+            return Err(SyncError::Crypto(format!(
+                "conflicting container manifest bundle bytes for {hash}"
+            )));
+        }
+    }
+    Ok(states)
 }
 
 /// The organization and the new root folder that were refused with `err`.

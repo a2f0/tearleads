@@ -251,15 +251,15 @@ pub(crate) fn parse_scope_params(
 
 /// Resolves visible container IDs matching optional scope/folder/org/trash/slot
 /// parameters. Returns `allowed_container_ids: None` when no scope filters were
-/// supplied (preserving legacy unscoped behavior).
+/// supplied (preserving legacy unscoped behavior) and no folder is hidden.
 #[inline(never)]
 pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
     storage: &mut S,
     parsed: &ParsedScopeParams<'_>,
 ) -> Result<ScopeFilter, (&'static str, String)> {
-    let all_vec = list_all_containers(storage)
-        .and_then(|all| without_refused_roots(storage, all))
-        .map_err(crate::cmd_errors::repo_err)?;
+    let all_vec = list_all_containers(storage).map_err(crate::cmd_errors::repo_err)?;
+    let listed = all_vec.len();
+    let all_vec = without_refused_roots(storage, all_vec).map_err(crate::cmd_errors::repo_err)?;
     let all_containers = tearleads_core::canonical::StringMap::from_pairs(
         all_vec.iter().map(|c| (c.id.clone(), c.clone())),
     );
@@ -275,9 +275,13 @@ pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
         || parsed.trash_ids_list.is_some()
         || parsed.visible_slots.is_some();
     if !has_any_scope {
+        let shown = (all_vec.len() < listed).then(|| {
+            let ids = all_vec.iter().map(|it| it.id.clone());
+            tearleads_core::canonical::collect_btree_set(ids)
+        });
         return Ok(ScopeFilter {
-            allowed_container_ids: None,
-            allowed_search_container_ids: None,
+            allowed_container_ids: shown.clone(),
+            allowed_search_container_ids: shown,
             all_containers,
         });
     }
