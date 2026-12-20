@@ -235,7 +235,9 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
     // Unrelated non-descendant & cross-org descendant MUST be refused!
     for (required, organization, message) in [
         ("ctr-unrelated", "org-1", "does not sit below"),
-        ("ctr-mid", "org-other", "organization"),
+        ("ctr-unseen", "org-other", "organization"),
+        // This device has verified it in `org-1`.
+        ("ctr-mid", "org-other", "under another organization"),
     ] {
         let served = make_root_plan(rng, organization, required, alice).writer_projection;
         let mut http = DynamicMockHttp::new(move |_| encode_container_query_response(&[&served]));
@@ -250,7 +252,12 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
             ctx,
             known_keks,
         );
-        assert!(matches!(refused, Err(SyncError::Protocol(msg)) if msg.contains(message)));
+        let reason = match refused {
+            Err(SyncError::Protocol(reason)) => reason,
+            Err(SyncError::Keying(refusal)) => refusal.message,
+            other => panic!("{other:?}"),
+        };
+        assert!(reason.contains(message), "{required}: {reason}");
     }
 
     let deep =

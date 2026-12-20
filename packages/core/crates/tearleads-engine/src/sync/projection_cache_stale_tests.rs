@@ -312,7 +312,8 @@ fn a_queued_move_asks_for_both_folders_at_once() {
     );
     let rebase = |folder: &Value| rebase_container_writer_projection(folder, &next_other).unwrap();
     for (label, child_now, then) in [
-        ("signed by Alice", &child, "/containers/ctr-child/move"),
+        // The folder it goes into needs a new key before anything is wrapped for it.
+        ("signed by Alice", &child, "/containers/ctr-next/rekey"),
         ("signed by Carol", &by_carol, "carol"),
     ] {
         let mut world = World::up_to_date();

@@ -214,7 +214,7 @@
     "packages/validators/src/operation": 2560,
     "packages/validators/src/request": 810,
     "packages/validators/src/response": 1372,
-    "packages/validators/src/schemaDescriptions": 1613,
+    "packages/validators/src/schemaDescriptions": 1614,
     "packages/validators/src/util": 126,
     "packages/website/src": 287,
     "packages/windowing/src/keyboard": 284,

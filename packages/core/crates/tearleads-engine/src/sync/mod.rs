@@ -74,6 +74,9 @@ pub use device_chain_warmup::warm_missing_projection_device_signers;
 pub(crate) mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
+mod document_link_set_authority;
+#[cfg(test)]
+mod document_link_set_authority_tests;
 mod document_link_set_blobs;
 mod document_link_set_bundle;
 mod document_link_set_helpers;
@@ -141,6 +144,7 @@ mod executor_types;
 mod executor_workflows;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
+pub mod folder_key_currency;
 mod group_owners;
 #[cfg(test)]
 mod group_owners_tests;
@@ -214,6 +218,13 @@ mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod served_organization;
+#[cfg(test)]
+mod served_organization_link_tests;
+#[cfg(test)]
+mod served_organization_rule_tests;
+#[cfg(test)]
+mod served_organization_tests;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;

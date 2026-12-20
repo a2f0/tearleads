@@ -282,7 +282,7 @@ fn carry_link_set_bundle<R: RngPort + ?Sized>(
                     container_manifest_hash: &t.manifest_hash,
                     container_key_epoch_id: &t.key_epoch_id,
                     container_key_epoch: t.key_epoch,
-                    container_public_key_b64: &t.key_public_key,
+                    container_public_key_b64: t.public_key.for_wrapping()?,
                 },
                 &current_dek,
             )?

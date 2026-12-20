@@ -5,18 +5,25 @@
 use serde_json::Value;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
+    advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
 };
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::policy_mutations::wrap_principal_secret_for_members;
-use crate::admin::policy_types::MemberEncryptionTarget;
+use crate::admin::policy_types::{
+    MemberEncryptionTarget, PrincipalProjectionEntry, build_projection_member,
+};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::share_container_to;
 use crate::sync_container_test_helpers::{
     SplitMixRng, UserActor, make_group_policy, make_root_plan,
 };
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use tearleads_sqlite::NativeSqliteConnection;
 
 use super::SyncError;
 use super::hex_lower;
@@ -28,6 +35,7 @@ use super::mutations::{
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 const NOW: &str = "2026-04-01T00:00:00.000Z";
+const API: &str = "https://api.tearleads.test";
 
 struct World {
     alice: UserActor,
@@ -132,8 +140,22 @@ impl World {
         .map(drop)
     }
 
+    /// Bob's signed entry in a group's policy.
+    fn member(&self) -> PrincipalProjectionEntry {
+        let root = &self.bob.author.signer_public_key;
+        build_projection_member(API, "bob", "member", root, &self.bob.target.public_key).unwrap()
+    }
+
     /// Wraps a group's key for Bob.
     fn enrol(&self, checkpoints: &RecipientCheckpoints) -> Result<(), SyncError> {
+        self.enrol_as(&[self.member()], checkpoints)
+    }
+
+    fn enrol_as(
+        &self,
+        members: &[PrincipalProjectionEntry],
+        checkpoints: &RecipientCheckpoints,
+    ) -> Result<(), SyncError> {
         let target = &self.bob.target;
         let target = MemberEncryptionTarget {
             user_id: target.user_id.clone(),
@@ -142,15 +164,20 @@ impl World {
             public_key: target.public_key.clone(),
         };
         let secret = &self.alice.kem_sk;
-        wrap_principal_secret_for_members(&mut SplitMixRng(7), secret, &[target], checkpoints)
-            .map(drop)
+        let rng = &mut SplitMixRng(7);
+        wrap_principal_secret_for_members(rng, secret, members, &[target], checkpoints).map(drop)
     }
 
     /// The checkpoints of a device that has read Bob's devices and the team. They
     /// have changed since, if `newer` says so.
     fn verified(&self, newer: bool) -> RecipientCheckpoints {
         let dir = TempTestDir::new("recipients");
-        let mut storage = open_chacha_db(&dir, "client.db", 7);
+        let mut storage = self.database(&dir, newer);
+        RecipientCheckpoints::load_with_identities(&mut storage).unwrap()
+    }
+
+    fn database(&self, dir: &TempTestDir, newer: bool) -> NativeSqliteConnection {
+        let mut storage = open_chacha_db(dir, "client.db", 7);
         let state = |held: &str| {
             let (version, hash) = if newer {
                 (2, "e".repeat(64))
@@ -160,11 +187,32 @@ impl World {
             (version, hash)
         };
         let (version, state_hash) = state(&self.bob.target.user_device_state_hash);
-        let bob = UserDeviceChainCheckpoint {
-            identity_trust_domain: "https://api.tearleads.test".to_owned(),
+        let keys = [
+            &self.bob.author.signer_public_key,
+            &self.bob.target.public_key,
+        ];
+        let [signing_key, recovery_key] = keys.map(|key| encode_canonical_base64(key));
+        let [signing_key_fingerprint, recovery_key_fingerprint] =
+            keys.map(|key| hex_lower(&sha256_bytes(key)));
+        let pin = TrustedUserIdentityPin {
+            identity_trust_domain: API.to_owned(),
             user_id: "bob".to_owned(),
-            root_signing_key_fingerprint: hex_lower(&[1; 32]),
-            root_recovery_key_fingerprint: hex_lower(&[2; 32]),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: signing_key,
+            signing_key_fingerprint: signing_key_fingerprint.clone(),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: recovery_key,
+            encapsulation_key_fingerprint: recovery_key_fingerprint.clone(),
+            first_seen_at: NOW.to_owned(),
+            provenance: IdentityPinProvenance::Observed,
+        };
+        let _ = upsert_trusted_user_identity_pin(&mut storage, &pin).unwrap();
+        let bob = UserDeviceChainCheckpoint {
+            identity_trust_domain: API.to_owned(),
+            user_id: "bob".to_owned(),
+            root_signing_key_fingerprint: signing_key_fingerprint,
+            root_recovery_key_fingerprint: recovery_key_fingerprint,
             version,
             state_hash,
             updated_at: NOW.to_owned(),
@@ -181,8 +229,57 @@ impl World {
             NOW,
         )
         .unwrap();
-        RecipientCheckpoints::load(&mut storage).unwrap()
+        storage
     }
+}
+
+/// A policy's key goes to the devices of the identity that the signed entry names.
+#[test]
+fn a_member_gets_a_key_only_as_the_identity_that_the_policy_names() {
+    let world = World::new();
+    let (member, seen) = (world.member(), world.verified(false));
+    let another = PrincipalProjectionEntry {
+        identity_bundle_fingerprint: "a".repeat(64),
+        ..member.clone()
+    };
+    let somebody = PrincipalProjectionEntry {
+        user_id: "carol".to_owned(),
+        ..member.clone()
+    };
+    assert!(
+        world
+            .enrol_as(&[somebody.clone(), member.clone()], &seen)
+            .is_ok()
+    );
+
+    let refused = world.enrol_as(&[another], &seen).unwrap_err();
+    assert!(
+        matches!(&refused, SyncError::Keying(refusal) if matches!(
+            refusal.kind,
+            KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+        )),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("user bob"), "{refused}");
+    let refused = world.enrol_as(&[somebody], &seen).unwrap_err();
+    assert!(
+        refused.to_string().contains("a member of the policy"),
+        "{refused}"
+    );
+
+    // Whoever loads no identities, or knows none for Bob's devices, wraps nothing.
+    let dir = TempTestDir::new("recipients-unread");
+    let unread = RecipientCheckpoints::load(&mut world.database(&dir, false)).unwrap();
+    let refused = world
+        .enrol_as(std::slice::from_ref(&member), &unread)
+        .unwrap_err();
+    assert!(refused.to_string().contains("not loaded"), "{refused}");
+    let dir = TempTestDir::new("recipients-empty");
+    let mut empty = open_chacha_db(&dir, "client.db", 7);
+    let nobody = RecipientCheckpoints::load_with_identities(&mut empty).unwrap();
+    let refused = world.enrol_as(&[member], &nobody).unwrap_err();
+    assert!(matches!(refused, SyncError::Protocol(_)), "{refused}");
+    assert!(refused.to_string().contains("user bob"), "{refused}");
 }
 
 #[test]

@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::repos::identity_pins::VerifiedUserIdentity;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
 use crate::admin::http::AdminHttpClient;
@@ -113,7 +115,14 @@ pub(super) fn make_roster_ctx<'a>(
             device_id: "dev-a",
             signing_public_key: &alice.author.signer_public_key,
             signing_secret_key: &alice.author.signer_secret_key,
-            checkpoints: RecipientCheckpoints::none(),
+            // The owner only: the seed has to remember each member that it registers.
+            checkpoints: RecipientCheckpoints::knowing(vec![VerifiedUserIdentity {
+                identity_trust_domain: "tearleads.test".to_owned(),
+                user_id: "alice".to_owned(),
+                signing_public_key: encode_canonical_base64(&alice.author.signer_public_key),
+                encapsulation_public_key: encode_canonical_base64(&alice.target.public_key),
+                device_state_hash: alice.target.user_device_state_hash.clone(),
+            }]),
         },
         admin_group_id: "grp-admins",
         admin_group_head: admin_head,
