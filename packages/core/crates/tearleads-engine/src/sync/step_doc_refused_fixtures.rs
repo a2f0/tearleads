@@ -11,10 +11,11 @@ use tearleads_client::repos::documents::{
 use crate::crdt::document_shape::read_document_text;
 use crate::sync_container_query_helpers::{encode_document_query_response, share_container_at};
 use crate::sync_container_test_helpers::{UserActor, status_resp};
+use crate::test_support::seed_founder;
 
 use super::SyncError;
 use super::content_key_signer_device::{Device, Edit};
-use super::content_key_signer_fixture::{BundleSpec, DOC, SIGNED_AT};
+use super::content_key_signer_fixture::{BundleSpec, DOC, ORG, SIGNED_AT};
 use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
 use super::tail_settlement::reconstruct_document_from_storage;
 
@@ -60,7 +61,8 @@ impl Note {
     pub(super) fn new() -> Self {
         let folder = Folder::new();
         let alice = twin(&folder.alice);
-        let device = Device::writing(&folder.bob, &[&alice, &folder.bob], &BOBS_EDIT);
+        let mut device = Device::writing(&folder.bob, &[&alice, &folder.bob], &BOBS_EDIT);
+        seed_founder(&mut device.storage, ORG, &alice.author.signer_user_id);
         Self {
             folder,
             alice,

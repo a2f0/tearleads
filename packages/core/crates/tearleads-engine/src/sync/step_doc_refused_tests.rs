@@ -38,8 +38,9 @@ fn newer_text_arrives_although_the_waiting_edit_may_not_be_sent() {
     }
 }
 
-#[test]
-fn the_edit_is_sent_and_the_reason_goes_once_the_user_may_write_again() {
+/// A note whose edit was held while Bob could only read, followed by Alice giving
+/// him `"write"` again. Returns the note and its newly served projection.
+fn restored_after_refusal() -> (Note, Value) {
     let mut note = Note::new();
     let (_, read) = lowered(&mut note);
     let served = note.at(&read);
@@ -49,6 +50,12 @@ fn the_edit_is_sent_and_the_reason_goes_once_the_user_may_write_again() {
 
     let write = note.share(&read, "write");
     let served = note.at(&write);
+    (note, served)
+}
+
+#[test]
+fn the_edit_is_sent_and_the_reason_goes_once_the_user_may_write_again() {
+    let (mut note, served) = restored_after_refusal();
     let outcome = note.sync(&[&served], false);
     outcome.result.unwrap();
     assert_eq!(outcome.sent.len(), 1);
@@ -116,15 +123,7 @@ fn a_refusal_that_the_signed_folder_contradicts_is_not_stored() {
 /// right before must not go on asking him to discard his edit.
 #[test]
 fn a_stored_reason_goes_once_the_signed_folder_contradicts_it() {
-    let mut note = Note::new();
-    let (_, read) = lowered(&mut note);
-    let served = note.at(&read);
-    note.alice_writes(&served);
-    note.sync(&[&served], true).result.unwrap();
-    note.assert_edit_kept("while he may only read");
-
-    let write = note.share(&read, "write");
-    let served = note.at(&write);
+    let (mut note, served) = restored_after_refusal();
     let outcome = note.sync(&[&served], true);
     assert!(outcome.is_refused(), "{:?}", outcome.result);
     assert_eq!(outcome.sent.len(), 1);

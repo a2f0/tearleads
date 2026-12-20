@@ -8,7 +8,8 @@ use tearleads_client::repos::document_discovery::{
 };
 use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, upsert_document,
+    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document,
+    replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
@@ -77,6 +78,7 @@ fn is_asked_for(work: Work, level: &str, code: Option<&str>) -> bool {
             Vec::new(),
         ),
         Work::ReadText => {
+            replace_document_container_links(&mut storage, DOCUMENT, &["ctr-1"], NOW).unwrap();
             let owed = DocumentListingRevalidation {
                 local_id: NOTE.to_owned(),
                 document_id: DOCUMENT.to_owned(),

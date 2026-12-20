@@ -115,9 +115,16 @@ test("a refused edit keeps no newer text away and is sent once its writer may wr
   await scene.editDocument(bob, document, "start");
   const device = bob.devices[0];
   if (!device) throw new Error("Expected Bob's device");
+  // Bob writes while offline, before his device learns of the downgrade.
+  const bobStore = await readDocument(device, scene.documentRef(document));
+  if (!bobStore) throw new Error("Expected Bob's held editor");
+  device.setOnline(false);
+  bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
+  await bobStore.setText("start, Bob was here");
   await scene.shareWithGroup(alice, folder, editors, "read");
+  device.setOnline(true);
+  bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
   await observeAccess(device, folder.id, document.documentId, "read");
-  await scene.editDocument(bob, document, "start, Bob was here");
 
   // The second text must arrive on a device that has already stored the refusal.
   for (const added of ["first", "second"]) {
