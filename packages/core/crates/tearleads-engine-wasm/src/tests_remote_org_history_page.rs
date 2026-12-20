@@ -82,6 +82,7 @@ pub(crate) fn hold_directory_with(
         ..head.clone()
     };
     let (projection, target) = alice.group_member(USER_ID, "admin");
+    let mut storage = HostStoragePort::new(host);
     let directory = build_initial_organization_policy(
         &mut HostRng::new(host),
         &PrincipalSigner {
@@ -89,7 +90,7 @@ pub(crate) fn hold_directory_with(
             device_id: "root",
             signing_public_key: &alice.verify_key,
             signing_secret_key: &alice.sign_key,
-            checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+            checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
         },
         &InitialOrgPolicyInput {
             organization_id: ORG_ID,

@@ -295,10 +295,14 @@ fn a_device_that_is_states_behind_reads_on() {
         let loaded = install.load_for_the_sync(group).unwrap();
         assert_eq!(loaded.summary.head.state_hash, newest.head.state_hash);
         assert_eq!(install.checkpoint(group), Some(4));
-        // The sync goes on with the newest state, and there is nothing to report.
-        install.rekey_folder().result.unwrap();
         let incidents = list_security_incidents(&mut install.db, 10).unwrap();
         assert!(incidents.is_empty(), "{group} {restarts}: {incidents:?}");
+        // The sync goes on: the folder's new key is for the newest state at once.
+        // This server shows the old folder again after that, so only an incident
+        // about a group would be wrong.
+        let rekeyed = install.rekey_folder();
+        assert_eq!(rekeyed.cited(), [4], "{group} {restarts}");
+        assert_eq!(install.reported(), [""; 0], "{group} {restarts}");
     }
 }
 
@@ -314,6 +318,9 @@ fn a_false_answer_to_a_device_that_is_behind_is_the_servers_fault() {
     let server = &mut install.server;
     server.register_user(&install.eve);
     server.register_policy("group", MEMBER_GRP, &[&first, &install.forged]);
+    // Asked for the state that the organization names, it sends the forged one too.
+    let named = &next.head.state_hash;
+    server.pinned_policies.retain(|(_, hash), _| hash != named);
 
     let read = install.load_for_the_sync(MEMBER_GRP);
     assert!(matches!(read, Err(SyncError::Keying(_))), "{read:?}");
