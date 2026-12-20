@@ -2,7 +2,7 @@ import type {
   ContainerNode,
   OrganizationDirectory,
 } from "@tearleads/client-sdk";
-import { listEngineAllDocuments } from "@tearleads/client-sdk/engine-workflows";
+import { createEngineDocumentList } from "@tearleads/client-sdk/engine-workflows";
 import {
   type Dispatch,
   type SetStateAction,
@@ -117,14 +117,17 @@ function startLocalProfileDisplayNameLoad(
     subscribeToContainers: input.subscribeToContainers,
     tearleads: input.tearleads,
   });
+  const contacts = input.engineClient
+    ? createEngineDocumentList(input.engineClient, { documentKind: "contact" })
+    : null;
   let loadSequence = 0;
   const reload = async () => {
     const sequence = ++loadSequence;
     try {
-      const documents = input.engineClient
-        ? await listEngineAllDocuments(input.engineClient, {
-            documentKind: "contact",
-          }).then((rows) => ({ rows, totalCount: rows.length }))
+      const documents = contacts
+        ? await contacts
+            .read()
+            .then((rows) => ({ rows, totalCount: rows.length }))
         : await input.tearleads.documents.list({ documentKind: "contact" });
       const names = getLocalRosterProfileDisplayNames({
         documents,

@@ -104,6 +104,36 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
   ).toBeNull();
   expect(engine.findDocumentSummary("missing-id")).toBeNull();
 
+  // Fingerprints count the same documents, by folder and by shard.
+  const folders = engine.digestDocumentFolders();
+  expect(
+    folders.map(({ containerId, documentCount }) => [
+      containerId,
+      documentCount,
+    ]),
+  ).toEqual(
+    [
+      [root, 3],
+      [sub, 1],
+    ].sort(),
+  );
+  expect(new Set(folders.map(({ members }) => members)).size).toBe(2);
+  const inSub = engine.digestDocuments({
+    containerId: sub,
+    documentKind: "note",
+  });
+  expect(
+    inSub.map(({ documentCount, shard }) => [shard, documentCount]),
+  ).toEqual([["ta", 1]]);
+  const shard = engine.listAllDocuments({
+    containerId: sub,
+    documentKind: "note",
+    shards: ["ta"],
+  });
+  expect(shard.documents.map(({ localId }) => localId)).toEqual(["doc-beta"]);
+  expect(shard.shards).toEqual(inSub);
+  expect(engine.listAllDocuments({ shards: [] }).totalCount).toBe(0);
+
   expect(engine.searchDocuments("Query proto coverage")).toEqual(
     expect.arrayContaining(["doc-alpha", "doc-beta"]),
   );
@@ -131,7 +161,14 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
   expect(calDetailed.sources.map((s) => s.localId)).toEqual(["doc-cal"]);
   expect(engine.listCalendarSources().sources).toHaveLength(1);
 
-  expect(engine.listContacts(root).map((c) => c.firstName)).toEqual(["Grace"]);
+  expect(
+    engine
+      .listContacts(root)
+      .map(({ effectiveAccessLevel, firstName }) => [
+        firstName,
+        effectiveAccessLevel,
+      ]),
+  ).toEqual([["Grace", "admin"]]);
   expect(
     engine.listContactIdentityCandidates({ alias: "hopper" })[0]?.userId,
   ).toBe("user-grace");

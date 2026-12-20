@@ -1,7 +1,6 @@
 //! Keys go to the newest state of a user or a group that this device or the server
 //! knows, not to the one that the page or the live executor still holds.
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
@@ -22,8 +21,11 @@ use super::*;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 
+#[path = "tests_remote_org_group_owners.rs"]
+mod owners;
+
 const API: &str = "https://api.example";
-const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
+pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 
 /// The cached policy of a group or of the organization, as the server answers a
 /// request for it.
@@ -57,7 +59,7 @@ fn served_policy(host: &NativeCallbackHost, id: &str) -> Value {
 }
 
 /// The root keys that this device knows a user by.
-fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &TestKeys) {
+pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &TestKeys) {
     let pin = TrustedUserIdentityPin {
         identity_trust_domain: API.to_owned(),
         user_id: user_id.to_owned(),
@@ -72,6 +74,22 @@ fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &TestKeys) {
         provenance: IdentityPinProvenance::Link,
     };
     let _ = upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin).unwrap();
+}
+
+/// The container that `projection` describes, as the server answers a request for it.
+pub(super) fn served(projection: &Value) -> Value {
+    let mut answer = encode_projection_query_body(projection);
+    answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+    let level = &projection["containerKeks"][0];
+    let history = level["containerManifestHistory"].as_array().unwrap();
+    let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
+    answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
+        hashes.collect();
+    for bundle in history {
+        let hash = bundle["manifestHash"].as_str().unwrap();
+        answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
+    }
+    answer
 }
 
 /// A group that a container is shared with. Another device has added Bob to it.
@@ -113,22 +131,6 @@ impl Shared {
             served: StringMap::from_pairs(served),
             newer: compute_authored_policy_head(&added["groupPolicy"]).unwrap(),
         }
-    }
-
-    /// The container, as the server answers a request for it.
-    fn served_container(&self) -> Value {
-        let mut answer = encode_projection_query_body(&self.projection);
-        answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
-        let level = &self.projection["containerKeks"][0];
-        let history = level["containerManifestHistory"].as_array().unwrap();
-        let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
-        answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
-            hashes.collect();
-        for bundle in history {
-            let hash = bundle["manifestHash"].as_str().unwrap();
-            answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
-        }
-        answer
     }
 
     /// Answers the request for the container that `step` makes.
@@ -175,7 +177,7 @@ impl Groups {
         groups
     }
 
-    /// The metadata container, shared with `group`.
+    /// Alice's container, shared with `group`.
     fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
         let projection = create(&[&self.container])["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
@@ -332,7 +334,7 @@ fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state(
 
 fn grant_refused_over_another_group(enrolled: bool) {
     let mut shared = Shared::new();
-    let container = shared.served_container();
+    let container = served(&shared.projection);
     let mut grant = json!({
         "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
     });
@@ -359,40 +361,6 @@ fn grant_refused_over_another_group(enrolled: bool) {
         assert_eq!(state["signerDeviceId"], signer, "{state}");
         if version == 1 {
             step = shared.refuse(id);
-        }
-    }
-}
-
-/// The device may have verified the group for another organization first. Then the
-/// container that names it is not taken, and the change is not sent.
-#[test]
-fn a_group_change_gives_no_key_to_a_group_of_another_organization() {
-    for (owner, is_sent) in [(ORG_ID, true), (BOB_ID, false)] {
-        let mut shared = Shared::new();
-        let container = shared.served_container();
-        let _ = HostStoragePort::new(&shared.groups.host)
-            .exec(&SqlQuery {
-                sql: "UPDATE principal_policy_checkpoints SET organization_id = ?1 \
-                      WHERE principal_id = ?2"
-                    .to_owned(),
-                bindings: [owner, GROUP_ID]
-                    .map(|it| SqlValue::Text(it.to_owned()))
-                    .into(),
-            })
-            .unwrap();
-        let grant = json!({
-            "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
-        });
-        let asked = shared.groups.ask("setGrant", &grant);
-        let next = shared.serve(&container, &asked);
-        if is_sent {
-            let (_, _, url, _) = first_http(&next);
-            assert!(url.ends_with("/policy-commit"), "{url}");
-        } else {
-            let error = next["lastWorkflowResult"]["error"].as_str().unwrap();
-            let reason = format!("group {GROUP_ID} was not verified as one of");
-            assert!(error.contains(&reason), "{error}");
-            assert_eq!(next["effects"], json!([]));
         }
     }
 }
@@ -442,6 +410,37 @@ fn a_key_goes_to_the_devices_that_the_executor_has_of_a_user() {
         assert!(body.contains(&now.key_fingerprint), "{name}");
         assert!(!body.contains(&older), "{name}");
     }
+}
+
+/// Alice is an admin already, so adding Bob wraps no key for her unless hers changed.
+#[test]
+fn a_key_is_replaced_once_a_member_who_holds_it_has_removed_a_device() {
+    let mut groups = Groups::live();
+    let _ = groups.create();
+    groups.follow_devices(USER_ID, &groups.fx.alice, &"a".repeat(64));
+    let (id, method, url, _) = first_http(&groups.ask("addUserToGroup", &add_bob()));
+    let devices = format!("/auth/device-states/{USER_ID}");
+    assert!(method == "GET" && url.contains(&devices), "{method} {url}");
+    let down = json!({ "error": "unavailable" });
+    let done = deliver_json(&groups.host, &mut groups.state, id, 503, &down);
+    assert_eq!(done["lastWorkflowResult"]["ok"], false, "{done}");
+
+    let now = LiveActor::new(0x22, ORG_ID, USER_ID, "dev-2").target;
+    let executor = groups.state.sync.as_mut().unwrap().executor.as_mut();
+    executor
+        .unwrap()
+        .register_user_target(UserEncryptionTarget {
+            user_device_state_hash: "a".repeat(64),
+            ..now.clone()
+        });
+    let (_, method, _, commit) = first_http(&groups.ask("addUserToGroup", &add_bob()));
+    let directory = &commit["organizationPolicy"];
+    assert_eq!(
+        (method.as_str(), &directory["state"]["keyEpoch"]),
+        ("PUT", &json!(2))
+    );
+    let envelopes = directory["memberEnvelopes"].as_array().unwrap();
+    assert_eq!(envelopes[0]["memberKeyFingerprint"], now.key_fingerprint);
 }
 
 #[test]

@@ -270,7 +270,7 @@ pub(super) fn repair(
     reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
     answer: impl FnMut(&Value) -> HttpResponse,
 ) -> Repaired {
-    repair_while(lane, storage, folder, reads, answer, |_| ())
+    repair_while(lane, storage, folder, reads, answer, |_, _| ())
 }
 
 /// [`repair`], with `meanwhile` running before each of its steps.
@@ -280,7 +280,7 @@ pub(super) fn repair_while(
     folder: &Value,
     reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
     mut answer: impl FnMut(&Value) -> HttpResponse,
-    mut meanwhile: impl FnMut(&mut NativeSqliteConnection),
+    mut meanwhile: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
 ) -> Repaired {
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if let Some(found) = reads(request) {
@@ -306,7 +306,7 @@ pub(super) fn repair_while(
         &mut HeldProjectionCitations::default(),
         SIGNED_AT,
         |deps, incoming| {
-            meanwhile(deps.storage);
+            meanwhile(deps.storage, deps.exec);
             step.step(deps, incoming, &mut warmed)
         },
     );

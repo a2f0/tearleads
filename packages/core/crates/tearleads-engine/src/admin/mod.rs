@@ -10,6 +10,7 @@ pub mod group_metadata;
 /// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
 /// Bearer auth, API version tracking, and `202` principal-history preparation retry.
 pub mod http;
+pub mod metadata_container;
 /// Organization billing workflows (status, history, management URL, trial, native
 /// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
 #[cfg(feature = "billing")]
@@ -63,6 +64,8 @@ mod policy_history_walk;
 /// Durable write-ahead journal for principal policy mutations with fail-closed recovery.
 pub mod policy_journal;
 mod policy_journal_codec;
+/// Which members' keys have changed since a group's key was wrapped.
+pub mod policy_member_keys;
 /// Core principal policy authoring, ML-KEM-1024 envelope wrapping, and ML-DSA-87 signing.
 pub mod policy_mutations;
 /// Group container-grant policy mutations and organization directory successor builders.

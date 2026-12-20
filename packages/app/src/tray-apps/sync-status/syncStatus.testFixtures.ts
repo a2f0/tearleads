@@ -5,6 +5,7 @@ import type {
 
 export const SETTLED = {
   unavailableReason: null,
+  unsavedDocuments: "none",
   billingNeedsAttention: false,
   otherOrganizationBillingBlocked: false,
   ready: true,
@@ -17,6 +18,7 @@ export const SETTLED = {
 
 export const DESCRIBED = {
   unavailableReason: null,
+  unsavedDocuments: "none",
   pendingWriteCount: 0,
   failedWriteCount: 0,
   firstWriteError: null,

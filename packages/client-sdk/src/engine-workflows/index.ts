@@ -1,4 +1,8 @@
 export {
+  EngineLostError,
+  isEngineLostError,
+} from "../sqlite/engine-worker/engineLostError";
+export {
   DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS,
   type EngineRegisterOutcome,
   type LogoutRemoteViaEngineOptions,
@@ -107,11 +111,16 @@ export {
   pullEngineDocumentHistoryPage,
 } from "./documents/engineDocumentHistory";
 export {
+  createEngineDocumentList,
+  digestEngineDocumentFolders,
+  type EngineDocumentList,
+  listEngineAllDocuments,
+} from "./documents/engineDocumentList";
+export {
   countOrgScopedItems,
   createEngineDocumentQueries,
   discardEngineDocumentLocalState,
   findEngineDocumentOwner,
-  listEngineAllDocuments,
   loadEngineDocumentSummary,
   loadEngineRecoverySummary,
   mapEngineDocumentSummary,
@@ -156,10 +165,8 @@ export {
   type EngineDocumentStoreState,
 } from "./documents/engineDocumentStoreLifecycle";
 export {
-  applyInitialRowsToCreatedSession,
   applyJoiningOpenOptions,
   createEngineDocumentStoreMethods,
-  type EngineDocumentSessionConfig,
 } from "./documents/engineDocumentStoreMutations";
 export {
   type EngineDocumentOpsContext,
@@ -170,11 +177,16 @@ export {
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
 } from "./documents/engineDocumentStoreOps";
+export type { EngineDocumentSessionConfig } from "./documents/engineDocumentStoreState";
 export { raceWithAbort } from "./engineClientQueue";
 export {
   type EngineDocumentWriteProbe,
+  type EngineUnsavedDocuments,
   hasPendingEngineDocumentWrites,
+  readEngineUnsavedDocuments,
+  refreshEngineUnsavedDocuments,
   registerEngineDocumentWriteProbe,
+  subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
 export { runEngineSyncStart } from "./engineForegroundWork";
@@ -221,11 +233,11 @@ export {
   runTypedRemoteWorkflow,
   runWithPolicy,
 } from "./engineRemoteWorkflow";
+export { isEngineSyncHttpBusyError } from "./engineRemoteWorkflowError";
 export {
   awaitWorkflowCompletion,
   extractStartedWorkflowId,
   findMatchingBufferedResult,
-  isEngineSyncHttpBusyError,
   isFreshWorkflowResult,
   type MatchingWorkflowPredicate,
   recordConsumedWorkflowRequestId,

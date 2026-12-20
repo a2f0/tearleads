@@ -1,8 +1,14 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
+import {
+  isEngineLostError,
+  resolveCanonicalApiOrigin,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
 import { useEffect, useState } from "react";
 import { subscribeEngineSliceUpdates } from "./useEngineSlice";
+
+const FIRST_ENGINE_RETRY_MS = 250;
+const MAX_ENGINE_RETRY_MS = 8_000;
 
 export interface EngineDeviceEnrollmentState {
   readonly enrollment: EngineDeviceEnrollmentSummary | null;
@@ -63,9 +69,12 @@ export function useEngineDeviceEnrollment(input: {
     }
     let cancelled = false;
     let requestTag = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelayMs = FIRST_ENGINE_RETRY_MS;
 
     const load = () => {
       const tag = ++requestTag;
+      clearTimeout(retryTimer);
       void engineClient
         .dispatch({
           identityTrustDomain: apiOrigin,
@@ -74,6 +83,7 @@ export function useEngineDeviceEnrollment(input: {
         })
         .then((res) => {
           if (cancelled || tag !== requestTag) return;
+          retryDelayMs = FIRST_ENGINE_RETRY_MS;
           const next = res.kind === "deviceEnrollment" ? res.enrollment : null;
           setScoped((prev) =>
             prev.scopeKey === scopeKey &&
@@ -83,8 +93,15 @@ export function useEngineDeviceEnrollment(input: {
               : { enrollment: next, loaded: true, scopeKey },
           );
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (cancelled || tag !== requestTag) return;
+          if (isEngineLostError(error)) {
+            // This says nothing about the device. Taken for an install without
+            // one, a removed device would sign with the root key of the page.
+            retryTimer = setTimeout(load, retryDelayMs);
+            retryDelayMs = Math.min(retryDelayMs * 2, MAX_ENGINE_RETRY_MS);
+            return;
+          }
           setScoped((prev) =>
             prev.scopeKey === scopeKey &&
             prev.loaded &&
@@ -101,9 +118,15 @@ export function useEngineDeviceEnrollment(input: {
       "runtime",
       load,
     );
+    const unsubscribeRestart = engineClient.onEngineRestart?.(() => {
+      retryDelayMs = FIRST_ENGINE_RETRY_MS;
+      load();
+    });
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       unsubscribe();
+      unsubscribeRestart?.();
     };
   }, [active, apiOrigin, engineClient, scopeKey, userId]);
 

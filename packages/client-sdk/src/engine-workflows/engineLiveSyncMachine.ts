@@ -51,6 +51,8 @@ export type EngineLiveSyncState =
 
 export type EngineLiveSyncEvent =
   | { readonly type: "client-changed" }
+  /** Another engine serves the same client. It was never asked to sync. */
+  | { readonly type: "engine-restarted" }
   | {
       readonly target: EngineLiveSyncTarget | null;
       readonly type: "inputs-changed";
@@ -323,6 +325,7 @@ export function transitionEngineLiveSyncState(
 ): EngineLiveSyncTransition {
   switch (event.type) {
     case "client-changed":
+    case "engine-restarted":
       return {
         effects: [],
         state: { generation: state.generation + 1, status: "stopped" },

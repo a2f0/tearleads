@@ -93,6 +93,7 @@ fn query_service_documents_listing_and_summary() -> TestRes<()> {
             sort: ListAllDocumentsSort::TitleAsc.into(),
             offset: Some(0),
             limit: Some(10),
+            shards: None,
         },
     )?;
     assert_eq!(all.total_count, 2);
@@ -129,6 +130,7 @@ fn query_service_documents_listing_and_summary() -> TestRes<()> {
             sort: 99,
             offset: None,
             limit: None,
+            shards: None,
         },
         ErrorCode::InvalidArgument,
     )?;
