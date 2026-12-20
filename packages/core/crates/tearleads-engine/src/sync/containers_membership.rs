@@ -16,7 +16,7 @@ use tearleads_client::repos::containers::{
 };
 
 use super::SyncError;
-use super::container_roles::is_listed_role_known;
+use super::containers::container_roles::is_listed_role_known;
 use super::containers_types::ContainerParentIdItemWire;
 
 /// Closed execution mode for one container parent lane in `step_container_parent_lanes_batch`.

@@ -13,7 +13,7 @@ use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use super::container_roles::confirm_signed_container;
+use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
 use super::group_owners::check_stored_group_owners;
 use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};

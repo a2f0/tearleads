@@ -10,18 +10,18 @@ use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, as_name_answer, open_db};
-use super::document_sync_types::WriterKeyIdentity;
-use super::executor::DefaultSyncLaneExecutor;
-use super::projections_citations::HeldProjectionCitations;
-use super::step_doc::DocumentSyncStepMachine;
-use super::step_http::SyncStepProgress;
-use super::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
-use super::step_machine_repair_fixture::{
+use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
+use crate::sync::document_sync_types::WriterKeyIdentity;
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::projections_citations::HeldProjectionCitations;
+use crate::sync::step_doc::DocumentSyncStepMachine;
+use crate::sync::step_http::SyncStepProgress;
+use crate::sync::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
+use crate::sync::step_machine_repair_fixture::{
     StaleAncestorRepairSequence, TestActor, build_stale_ancestor_repair_sequence,
 };
-use super::step_projection::ProjectionTarget;
-use super::step_projection_codec::decode_projection_query_result;
-use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
+use crate::sync::step_projection::ProjectionTarget;
+use crate::sync::step_projection_codec::decode_projection_query_result;
 use crate::test_support::{TestRng, seed_container};
 
 const FOLDER: &str = "ctr-leaf-direct";

@@ -13,15 +13,15 @@ use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, open_db, wrong_document_answer};
-use super::document_sync_types::WriterKeyIdentity;
-use super::executor::DefaultSyncLaneExecutor;
-use super::projections_citations::HeldProjectionCitations;
-use super::step_doc::DocumentSyncStepMachine;
-use super::step_http::SyncStepProgress;
-use super::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
-use super::step_machine_repair_fixture::TestActor;
-use super::step_projection::FetchVerifiedProjectionStep;
 use crate::editing::CONTAINER_METADATA_APP_KIND;
+use crate::sync::document_sync_types::WriterKeyIdentity;
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::projections_citations::HeldProjectionCitations;
+use crate::sync::step_doc::DocumentSyncStepMachine;
+use crate::sync::step_http::SyncStepProgress;
+use crate::sync::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
+use crate::sync::step_machine_repair_fixture::TestActor;
+use crate::sync::step_projection::FetchVerifiedProjectionStep;
 use crate::test_support::{TestRng, seed_container};
 
 const FOLDER: &str = "ctr-leaf-direct";

@@ -18,21 +18,23 @@ use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::container_roles::{confirm_signed_container, is_listed_role_known};
-use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
-use super::containers_types::ParentLaneCrawlOutcome;
-use super::containers_wire::ContainerSummaryWire;
-use super::document_sync_types::WriterKeyIdentity;
-use super::executor::DefaultSyncLaneExecutor;
-use super::projections_citations::HeldProjectionCitations;
-use super::step_doc::DocumentSyncStepMachine;
-use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
-use super::step_http::SyncStepProgress;
-use super::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
-use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
-use super::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
-use super::step_projection_codec::decode_projection_query_result;
+use super::{confirm_signed_container, is_listed_role_known};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
+use crate::sync::{
+    containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page},
+    containers_types::ParentLaneCrawlOutcome,
+    containers_wire::ContainerSummaryWire,
+    document_sync_types::WriterKeyIdentity,
+    executor::DefaultSyncLaneExecutor,
+    projections_citations::HeldProjectionCitations,
+    step_doc::DocumentSyncStepMachine,
+    step_doc_pull_dek::ensure_verified_document_placeholder_projection,
+    step_http::SyncStepProgress,
+    step_machine_attach_security_tests::{sec_deps, sec_json_resp},
+    step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture},
+    step_projection::{FetchVerifiedProjectionStep, ProjectionTarget},
+    step_projection_codec::decode_projection_query_result,
+};
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 pub(super) const NOW: &str = "2026-12-19T00:00:00.000Z";

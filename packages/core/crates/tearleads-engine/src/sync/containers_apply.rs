@@ -29,7 +29,7 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
-use super::container_roles::accept_listed_container;
+use super::containers::container_roles::accept_listed_container;
 use super::containers_fence::{
     ParentLaneGate, apply_container_fence_transition, load_parent_lane_state,
 };

@@ -350,7 +350,7 @@ impl DocumentSyncStepMachine {
                 .cached_document_projection(deps.storage, &self.document_id)?;
         }
         if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            held = super::container_roles::accept_held_name(
+            held = super::containers::container_roles::accept_held_name(
                 deps.storage,
                 held,
                 &self.local_id,

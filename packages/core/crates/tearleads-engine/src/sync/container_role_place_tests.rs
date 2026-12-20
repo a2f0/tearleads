@@ -5,12 +5,12 @@
 use serde_json::json;
 use tearleads_client::repos::documents::get_document;
 
-use super::container_roles::confirm_signed_container;
+use super::confirm_signed_container;
 use super::container_roles_tests::{
     NOW, TRASH, claim, folder, list, list_under, listed, open_db, read_name, signed_state,
 };
-use super::containers_wire::ContainerSummaryWire;
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
+use crate::sync::containers_wire::ContainerSummaryWire;
 use crate::test_support::{TestRng, seed_container};
 
 /// Bob can sign any role for a folder of his own.

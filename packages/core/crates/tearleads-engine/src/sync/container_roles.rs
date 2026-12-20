@@ -17,19 +17,19 @@ use tearleads_client::repos::container_roles::{
 };
 use tearleads_client::repos::containers::ContainerRecord;
 
-use super::containers_wire::ContainerSummaryWire;
+use crate::sync::containers_wire::ContainerSummaryWire;
 
 /// A listed folder as far as this device may believe it.
-pub(super) struct ListedContainer<'a> {
+pub(in crate::sync) struct ListedContainer<'a> {
     /// The listing, with the role and name document that the device holds.
-    pub(super) item: Cow<'a, ContainerSummaryWire>,
+    pub(in crate::sync) item: Cow<'a, ContainerSummaryWire>,
     /// The listing gives the folder a role that no signed head confirms yet.
-    pub(super) is_role_unproven: bool,
+    pub(in crate::sync) is_role_unproven: bool,
 }
 
 /// Replaces what a listing may not decide with what the device holds, and
 /// stores the role it claims for a folder whose signed head was never read.
-pub(super) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
+pub(in crate::sync) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
     tx: &mut S,
     listed: &'a ContainerSummaryWire,
     held: Option<&ContainerRecord>,
@@ -105,7 +105,7 @@ pub(super) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
 }
 
 /// Whether a listed role says nothing that this device has yet to look into.
-pub(super) fn is_listed_role_known<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn is_listed_role_known<S: StoragePort + ?Sized>(
     storage: &mut S,
     held: &ContainerRecord,
     listed_slot: Option<&str>,
@@ -133,14 +133,18 @@ fn signed_head_naming<'a>(
 
 /// Whether a verified projection holds the name of `container_id`. A listing can
 /// give a folder the name document of another one, which verifies as well.
-pub(super) fn is_signed_name_of(projection: &Value, container_id: &str, document_id: &str) -> bool {
+pub(in crate::sync) fn is_signed_name_of(
+    projection: &Value,
+    container_id: &str,
+    document_id: &str,
+) -> bool {
     projection.get("documentManifest").is_some()
         && signed_head_naming(projection, container_id, document_id).is_some()
 }
 
 /// Whether a verified answer to a name query holds the folder itself, because its
 /// signed head names another document than the one asked for.
-pub(super) fn names_another_document(
+pub(in crate::sync) fn names_another_document(
     projection: &Value,
     container_id: &str,
     document_id: &str,
@@ -155,7 +159,7 @@ pub(super) fn names_another_document(
 
 /// Keeps a projection that was read earlier only if it holds the name of
 /// `container_id`. Its signed head then also settles what a listing claimed.
-pub(super) fn accept_held_name<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     storage: &mut S,
     held: Option<Value>,
     container_id: &str,
@@ -172,7 +176,7 @@ pub(super) fn accept_held_name<S: StoragePort + ?Sized>(
 }
 
 /// Takes a folder's role and name document from the state of a verified bundle.
-pub(super) fn confirm_signed_container<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     state: &Value,
 ) -> Result<(), RepoError> {
@@ -195,3 +199,16 @@ pub(super) fn confirm_signed_container<S: StoragePort + ?Sized>(
         },
     )
 }
+
+#[cfg(test)]
+#[path = "container_role_answer_tests.rs"]
+mod container_role_answer_tests;
+#[cfg(test)]
+#[path = "container_role_place_tests.rs"]
+mod container_role_place_tests;
+#[cfg(test)]
+#[path = "container_role_rename_tests.rs"]
+mod container_role_rename_tests;
+#[cfg(test)]
+#[path = "container_roles_tests.rs"]
+mod container_roles_tests;
