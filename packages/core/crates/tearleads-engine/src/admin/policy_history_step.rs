@@ -13,8 +13,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
+use super::policy_history_directory::false_group_held;
 use super::policy_history_persist::{
-    FinalizeHistoryContext, finalize_verified_history, names_outdated_group,
+    FinalizeHistoryContext, finalize_verified_history, outdated_directory,
 };
 use super::policy_history_signers::{
     add_device_signers, missing_device_signers, pinned_chain_target,
@@ -411,15 +412,18 @@ impl PolicyHistoryReadStep {
         )?;
         if self.read.principal_type == "organization"
             && walk.requested_head.is_none()
-            && names_outdated_group(storage, &verified)?
+            && let Some(directory) = outdated_directory(storage, &verified)?
         {
             // Another operation may have read the group while this one waited.
             let again = self.restart(storage, |count| &mut count.group_read);
             return again.unwrap_or_else(|| {
-                Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::Rollback,
-                    "Requested principal history predates the local checkpoint: the organization directory names an older group",
-                )))
+                let false_group = false_group_held(storage, &directory)?;
+                Err(false_group.unwrap_or_else(|| {
+                    SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::Rollback,
+                        "Requested principal history predates the local checkpoint: the organization directory names an older group",
+                    ))
+                }))
             });
         }
         Ok(VerifiedReadProgress::Done(verified))

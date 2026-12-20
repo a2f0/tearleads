@@ -145,6 +145,17 @@ pub(crate) fn call_state_ok(
     val
 }
 
+/// The folders that the explorer finds for `query`, asked for as the app does.
+pub(crate) fn explorer_folder_hits(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    query: &str,
+) -> Value {
+    let input = json!({ "slice": "explorer", "params": { "searchQuery": query } });
+    let snapshot = call_state_ok(host, state, "getSliceSnapshot", &input);
+    snapshot["result"]["state"]["searchContainerIds"].clone()
+}
+
 pub(crate) fn call_cmd(
     host: &NativeCallbackHost,
     method: &str,

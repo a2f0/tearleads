@@ -9,6 +9,7 @@ import type {
 } from "../../client";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
+import type { DomainScope } from "../../data/shared/domainScope";
 import type { EngineClient } from "../../engine";
 import type {
   DocumentRestoreOptions,
@@ -41,6 +42,7 @@ export interface EngineDocumentOpsContext {
   readonly failTypedFields: (edit: number) => void;
   readonly getContainerId: () => string | null;
   readonly getDocumentId: () => string | null;
+  readonly getDomainScope: () => DomainScope;
   readonly getRecordedStorageKey: (slotId: string) => string | undefined;
   readonly getSnapshot: () => DocumentSnapshot;
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
@@ -50,6 +52,7 @@ export interface EngineDocumentOpsContext {
   readonly getUserId: () => string | null;
   readonly isDeferredBirth: () => boolean;
   readonly isOnline: () => boolean;
+  readonly isSignedIn: () => boolean;
   readonly localId: string;
   readonly openForWriting: EngineDocumentWriter["openForWriting"];
   readonly refreshOpenSnapshot: () => Promise<void>;

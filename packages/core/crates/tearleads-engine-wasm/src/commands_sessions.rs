@@ -175,6 +175,12 @@ pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
             false,
         );
     }
+    if !existed_before
+        && snapshot.defer_initial_update
+        && let Some(sync) = state.sync.as_mut()
+    {
+        sync.plan_birth_release(host.now_ms());
+    }
     let storage_keys = load_attachment_storage_keys(
         &mut storage,
         input.local_id,

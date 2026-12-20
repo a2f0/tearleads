@@ -407,37 +407,30 @@ fn org_decoder_rejects_invalid_head_refs_and_empty_optional_bytes() {
         f(&mut h);
         h
     };
-    let bad_hash = bad_head(|h| h.state_hash = "not-64-hex".to_owned());
     let mut cases: Vec<_> = [
-        sample_head(Some("bogus")),
         bad_head(|h| h.version = 0),
         bad_head(|h| h.key_epoch = 0),
-        bad_hash.clone(),
+        bad_head(|h| h.state_hash = "not-64-hex".to_owned()),
         bad_head(|h| h.key_fingerprint = "ZZZZ".to_owned()),
     ]
     .into_iter()
     .map(|bad| {
-        org_req(RemoteOrgWorkflowOperation::LoadPolicyHistory, |r| {
+        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
-            r.principal_type = Some("group".to_owned());
-            r.principal_id = Some("grp-1".to_owned());
-            r.expected_references = vec![bad];
+            r.members_head = Some(bad);
+            r.signer = Some(sample_signer());
         })
     })
     .collect();
-    cases.extend(vec![
-        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(bad_hash);
-            r.signer = Some(sample_signer());
-        }),
-        org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
+    cases.push(org_req(
+        RemoteOrgWorkflowOperation::CreateOrganization,
+        |r| {
             r.finalize_replacement = true;
             r.user_id = Some("u-1".to_owned());
             r.replaces_organization_id = Some("org-old".to_owned());
             r.replacement_signer_public_key = Some(Vec::new());
-        }),
-    ]);
+        },
+    ));
     for bad_req in cases {
         assert!(
             matches!(decode_remote_org_workflow_request(&bad_req), Err(e) if e.code == ErrorCode::InvalidArgument)

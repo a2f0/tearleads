@@ -15,11 +15,10 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, build_container_share_plan,
 };
-use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use super::*;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
-use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
+pub(super) use crate::tests_remote_mutations_fixtures::served;
 use crate::tests_remote_org_mutations::API;
 
 #[path = "tests_remote_org_founders.rs"]
@@ -78,30 +77,15 @@ pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &Test
     let _ = upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin).unwrap();
 }
 
-/// The container that `projection` describes, as the server answers a request for it.
-pub(super) fn served(projection: &Value) -> Value {
-    let mut answer = encode_projection_query_body(projection);
-    let org_id = projection["organizationId"].as_str().unwrap();
-    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
-    let level = &projection["containerKeks"][0];
-    let history = level["containerManifestHistory"].as_array().unwrap();
-    let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
-    answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
-        hashes.collect();
-    for bundle in history {
-        let hash = bundle["manifestHash"].as_str().unwrap();
-        answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
-    }
-    answer
-}
-
 /// A group that a container is shared with. Another device has added Bob to it.
 struct Shared {
     groups: Groups,
+    /// The group without Bob, as this device knows it.
+    older: GroupPrincipalPolicyRef,
     /// The container, shared with the group while only Alice was in it.
     projection: Value,
-    /// What the server says of the group, of Admins and of the organization.
-    served: StringMap<Value>,
+    /// Has the organization and its groups as they are now.
+    server: NativeCallbackHost,
     /// The group with Bob.
     newer: PrincipalHeadRef,
 }
@@ -111,29 +95,55 @@ impl Shared {
         let mut groups = Groups::live();
         pin_identity(&groups.host, USER_ID, &groups.fx.alice);
         let actor = live_actor(&groups.fx.alice, ORG_ID);
-        let created = groups.create().body["initialGroupPolicy"].clone();
+        let created = groups.create().body;
         // What the other device sends is what this one would send.
         let (id, _, _, added) = first_http(&groups.ask("addUserToGroup", &add_bob()));
         let refused = json!({ "error": "kept what it was sent", "code": "forbidden" });
         let _ = deliver_json(&groups.host, &mut groups.state, id, 403, &refused);
 
-        let (elsewhere, _) = setup_sync(true);
+        let (server, _) = setup_sync(true);
         let fx = &groups.fx;
-        for policy in [&fx.admins, &fx.directory, &created, &added["groupPolicy"]] {
-            cache_policy(&elsewhere, policy);
+        for policy in [
+            &fx.admins,
+            &fx.members.request_json,
+            &fx.directory,
+            &created["organizationPolicy"],
+            &created["initialGroupPolicy"],
+            &added["organizationPolicy"],
+            &added["groupPolicy"],
+            &added["memberPolicy"],
+        ] {
+            cache_policy(&server, policy);
         }
-        let served =
-            [ORG_ID, ADMIN_GRP, GROUP_ID].map(|id| (id.to_owned(), served_policy(&elsewhere, id)));
-        let older = compute_authored_policy_head(&created).unwrap().state_hash;
+        let older = compute_authored_policy_head(&created["initialGroupPolicy"]);
+        let older = older.unwrap().state_hash;
         let mut storage = HostStoragePort::new(&groups.host);
         let older = load_cached_group_policy(&mut storage, GROUP_ID, &older).unwrap();
-        let projection = groups.shared_with(&group_policy_ref(&older), &actor);
+        let older = group_policy_ref(&older);
+        let projection = groups.shared_with(&older, &actor);
         Self {
             groups,
+            older,
             projection,
-            served: StringMap::from_pairs(served),
+            server,
             newer: compute_authored_policy_head(&added["groupPolicy"]).unwrap(),
         }
+    }
+
+    /// The container, shared with Bob himself as well.
+    fn shared_with_bob(&self) -> Value {
+        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
+        let bob = UserEncryptionTarget {
+            user_id: BOB_ID.to_owned(),
+            ..live_actor(&self.groups.fx.bob, ORG_ID).target
+        };
+        let recipient = ContainerShareRecipient::User {
+            target: &bob,
+            access_level: "read",
+        };
+        let group = StringMap::from([(GROUP_ID.to_owned(), self.older.clone())]);
+        self.groups
+            .share(&self.projection, &recipient, &group, &alice)
     }
 
     /// Answers the request for the container that `step` makes.
@@ -158,8 +168,8 @@ impl Shared {
             let (id, method, url, _) = first_http(&next);
             assert!(url.ends_with(&format!("/{asked}/policy")), "{url}");
             assert_eq!(method, "GET");
-            let answer = self.served.get(asked).unwrap();
-            next = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, answer);
+            let answer = served_policy(&self.server, asked);
+            next = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
         }
         next
     }
@@ -169,19 +179,15 @@ impl Groups {
     /// The organization, with the live executor that a signed-in app has.
     fn live() -> Self {
         let mut groups = Self::new();
-        groups.go_live();
+        groups.install_credentials();
         groups
     }
 
-    fn go_live(&mut self) {
-        let mut credentials = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
-        credentials["author"]["signerDeviceId"] = json!("dev-1");
-        let _ = call_ok(
-            &self.host,
-            &mut self.state,
-            "syncInstallCredentials",
-            &credentials,
-        );
+    fn install_credentials(&mut self) {
+        let mut params = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
+        params["author"]["signerDeviceId"] = json!("dev-1");
+        let method = "syncInstallCredentials";
+        let _ = call_ok(&self.host, &mut self.state, method, &params);
     }
 
     /// Alice's container, shared with `group`.
@@ -190,16 +196,22 @@ impl Groups {
             policy: group,
             access_level: "write",
         };
-        self.shared_to(&recipient, actor)
+        let projection = create(&[&self.container])["metadataProjection"].clone();
+        self.share(&projection, &recipient, &StringMap::new(), actor)
     }
 
-    /// The container of `actor`, shared with `recipient`.
-    fn shared_to(&self, recipient: &ContainerShareRecipient<'_>, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
+    /// The container that `projection` describes, shared with `recipient` too.
+    fn share(
+        &self,
+        projection: &Value,
+        recipient: &ContainerShareRecipient<'_>,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+        actor: &LiveActor,
+    ) -> Value {
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,
             &mut HostRng::new(&self.host),
-            &projection,
+            projection,
             recipient,
             &actor.author,
             &CallerUnwrapKeys {
@@ -209,13 +221,13 @@ impl Groups {
                 )]),
                 group_secret_keys_by_epoch_id: StringMap::new(),
             },
-            &StringMap::new(),
+            groups,
             &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host)).unwrap(),
             &StringMap::new(),
             NOW_ISO,
         )
         .unwrap();
-        speculative_share_projection(&projection, &plan.head).unwrap()
+        speculative_share_projection(projection, &plan.head).unwrap()
     }
 
     /// Asks for a change of the container that `projection` describes.
@@ -286,7 +298,7 @@ impl Groups {
             signing_private_key: encode_canonical_base64(&phone.sign_key),
             encapsulation_public_key: encode_canonical_base64(&phone.encap_key),
             encapsulation_secret_key: encode_canonical_base64(&phone.decap_key),
-            key_epoch_secrets: "[]".to_owned(),
+            key_epoch_secrets: json!([encode_canonical_base64(&alice.epoch_secret)]).to_string(),
             chain_version: 2,
             chain_state_hash: alice.device_hash.clone(),
             updated_at: NOW_ISO.to_owned(),
@@ -313,19 +325,24 @@ fn cited(request: &Value) -> &Value {
 fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
     let with_bob =
         json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
-    let rekey = json!({ "claimToken": "0123456789abcdef" });
+    let of_bob = json!({
+        "subjectType": "user", "subjectId": BOB_ID, "claimToken": "0123456789abcdef",
+    });
     for (operation, change, enrolled) in [
         ("share", &with_bob, false),
         ("share", &with_bob, true),
-        ("rekey", &rekey, false),
-        ("rekey", &rekey, true),
+        ("revoke", &of_bob, false),
+        ("revoke", &of_bob, true),
     ] {
         let mut shared = Shared::new();
         let mut change = change.clone();
         if enrolled {
             (change["author"], _) = shared.groups.enrol_phone();
         }
-        let projection = shared.projection.clone();
+        let projection = match operation {
+            "revoke" => shared.shared_with_bob(),
+            _ => shared.projection.clone(),
+        };
         let asked = shared.groups.ask_container(operation, &projection, &change);
         let (id, _, url, first) = first_http(&asked);
         assert!(url.ends_with(&format!("/{operation}")), "{url}");
@@ -333,47 +350,6 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
 
         let (_, _, again, second) = first_http(&shared.refuse(id));
         assert_eq!((again, cited(&second)), (url, &json!(2)));
-    }
-}
-
-/// A group is given a container that another group may open already.
-#[test]
-fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state() {
-    for enrolled in [false, true] {
-        grant_refused_over_another_group(enrolled);
-    }
-}
-
-fn grant_refused_over_another_group(enrolled: bool) {
-    let mut shared = Shared::new();
-    let container = served(&shared.projection);
-    let mut grant = json!({
-        "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
-    });
-    let mut signer = "root".to_owned();
-    if enrolled {
-        (grant["author"], signer) = shared.groups.enrol_phone();
-    }
-    let mut step = shared.groups.ask("setGrant", &grant);
-    for version in [1, 2] {
-        step = shared.serve(&container, &step);
-        let (id, _, url, commit) = first_http(&step);
-        assert!(
-            url.ends_with(&format!("{MEMBER_GRP}/policy-commit")),
-            "{url}"
-        );
-        let refs = &commit["groupPolicy"]["containerMutations"][0]["principalPolicyRefs"];
-        let cited = refs
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|head| head["principalId"] == GROUP_ID);
-        assert_eq!(cited.unwrap()["version"], version, "{refs}");
-        let state = &commit["groupPolicy"]["state"];
-        assert_eq!(state["signerDeviceId"], signer, "{state}");
-        if version == 1 {
-            step = shared.refuse(id);
-        }
     }
 }
 

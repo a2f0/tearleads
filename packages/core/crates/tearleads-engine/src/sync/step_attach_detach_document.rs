@@ -34,9 +34,9 @@ pub(super) fn read_document<P: StepPorts>(
     let cursor =
         read_sendable_processed_cursor(deps.storage, app_kind, local_id, document_id, &vv)?;
     Ok(DocumentRead {
-        live_slot_ids: list_recorded_attachment_slot_ids(&recon.doc)
-            .into_iter()
-            .collect(),
+        live_slot_ids: tearleads_core::canonical::collect_btree_set(
+            list_recorded_attachment_slot_ids(&recon.doc),
+        ),
         vv,
         cursor,
     })

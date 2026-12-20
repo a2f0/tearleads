@@ -41,4 +41,12 @@ export const TOMBSTONE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "LateProofNeverRestores" },
     why: "Reusing a cleared fence generation admits an older response after another removal.",
   },
+  {
+    id: "tombstone-listing-lifts-fence",
+    module: "formal/tla/container-keying/ContainerTombstoneRecovery.tla",
+    config: "formal/tla/container-keying/ContainerTombstoneRecovery.cfg",
+    constants: { ListingOnlyAsks: "FALSE" },
+    expect: { kind: "invariant", name: "OnlyAVerifiedGrantShows" },
+    why: "An unsigned listing that lifts the fence shows a folder without any verified access.",
+  },
 ];

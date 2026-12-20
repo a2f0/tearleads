@@ -25,6 +25,8 @@ pub mod container_hierarchy;
 pub mod container_organization;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
+/// Removed folders that a listing has named again.
+pub mod container_restorations;
 /// Roles that listings claim for folders, and their proof by signed heads.
 pub mod container_roles;
 /// Containers, hydration tombstones, verified session roots, superseded
@@ -46,8 +48,9 @@ mod document_writes;
 /// Documents, projections, and document-container link repositories.
 pub mod documents;
 mod dormant_metadata;
-/// Durable document checkpoint + tail/queue history and compaction repositories.
+/// Records of permanent deletions that contradict what this device verified.
 pub mod false_deletions;
+/// Durable document checkpoint + tail/queue history and compaction repositories.
 pub mod history;
 mod history_queries;
 mod history_types;
@@ -146,6 +149,14 @@ pub enum RepoError {
         expected_org: String,
         /// Conflicting caller organization id.
         actual_org: String,
+    },
+    /// A stored group policy that is not the one of the group's organization.
+    #[error("the stored policy of group {group_id} is not the one of its organization")]
+    FalseGroupPolicy {
+        /// Organization that owns the group.
+        organization_id: String,
+        /// Group whose stored policy is false.
+        group_id: String,
     },
     /// Stored SQLite row had an unexpected column type or missing column.
     #[error("corrupt row in {table}.{column}: {detail}")]

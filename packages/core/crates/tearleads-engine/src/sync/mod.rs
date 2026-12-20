@@ -16,11 +16,11 @@ mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
 mod container_path_access;
+pub mod container_restorations;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
 mod containers_docs;
-mod containers_fence;
 mod containers_membership;
 mod containers_root_crawl;
 mod containers_types;
@@ -142,8 +142,9 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
-/// Whether a folder has the current key of every group it is shared with.
+/// Looks into deletion records that contradict what this device verified.
 pub mod false_deletions;
+/// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
 pub mod folder_key_currency;
 mod group_owners;
@@ -180,10 +181,14 @@ mod organization_admins_folder_fixtures;
 #[cfg(test)]
 mod organization_admins_folder_tests;
 #[cfg(test)]
+mod organization_admins_held_tests;
+#[cfg(test)]
 mod organization_admins_other_org_tests;
 #[cfg(test)]
 mod organization_admins_tests;
 mod origin;
+#[cfg(test)]
+mod outdated_folder_replay_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.

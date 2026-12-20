@@ -316,7 +316,7 @@ fn remote_workflow_replay_divergence_aborts_on_early_return() {
 #[test]
 fn secret_returning_workflows_reject_missing_claim_token_before_http() {
     let (host, mut state) = setup_authed_sync();
-    // 2FA recovery codes, Stripe checkout clientSecret, and container create all
+    // 2FA recovery codes, Stripe checkout clientSecret, and container revoke all
     // reject missing claimToken BEFORE emitting any HTTP effect!
     let (sig_pub, sig_sec) = ml_dsa87_keygen(&[0x55_u8; 32]).unwrap();
     let cases = [
@@ -341,8 +341,10 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
         (
             "remoteContainerMutation",
             json!({
-                "operation": "create",
-                "parentProjection": {},
+                "operation": "revoke",
+                "projection": {},
+                "subjectType": "user",
+                "subjectId": "bob",
                 "author": {
                     "organizationId": "org-1",
                     "signerUserId": "alice",
