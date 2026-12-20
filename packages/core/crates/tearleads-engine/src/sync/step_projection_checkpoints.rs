@@ -484,3 +484,7 @@ pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
         now_iso,
     );
 }
+
+#[cfg(test)]
+#[path = "linked_folder_state_tests.rs"]
+mod linked_folder_state_tests;

@@ -11,19 +11,19 @@ use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::test_support::TestRng;
 
-use super::cited_paths_floors::descends_from;
-use super::content_key_signer_device::{Device, Pass};
-use super::content_key_signer_fixture::{
+use super::linked_folder_paths;
+use crate::sync::cited_paths_floors::descends_from;
+use crate::sync::content_key_signer_device::{Device, Pass};
+use crate::sync::content_key_signer_fixture::{
     BundleSpec, DOC, LinkedDocument, ORG, SIGNED_AT, carried_key_bundle, content_key_bundle,
     document_projection, link_document,
 };
-use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
-use super::document_link_set::DocumentLinkSetOp;
-use super::executor_keys::build_attachment_access_material;
-use super::mutations::projection_verify::MAX_HISTORY_CHAIN_STEPS;
-use super::mutations::verify_document_writer_projection;
-use super::step_projection_checkpoints::linked_folder_paths;
-use super::verified_read::is_rollback_refusal;
+use crate::sync::content_key_signer_folder::{FIRST_KEY, Folder, twin};
+use crate::sync::document_link_set::DocumentLinkSetOp;
+use crate::sync::executor_keys::build_attachment_access_material;
+use crate::sync::mutations::projection_verify::MAX_HISTORY_CHAIN_STEPS;
+use crate::sync::mutations::verify_document_writer_projection;
+use crate::sync::verified_read::is_rollback_refusal;
 
 const PRIVATE: &str = "ctr-private";
 const SHARED: &str = "ctr-root";
