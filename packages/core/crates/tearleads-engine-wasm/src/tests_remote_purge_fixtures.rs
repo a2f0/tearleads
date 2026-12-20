@@ -175,18 +175,36 @@ pub(crate) fn build_moved_doc_projection(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     (org_id, document_id): (&str, &str),
     folders: [(&str, &ContainerFixture); 2],
+    signers: (&LiveActor, &LiveActor),
+) -> Value {
+    sign_document_into_second(rng, (org_id, document_id), folders, signers, false)
+}
+
+/// The same before the last step, if `is_in_both`: the document lies in both folders.
+pub(crate) fn sign_document_into_second(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    (org_id, document_id): (&str, &str),
+    folders: [(&str, &ContainerFixture); 2],
     (creator, mover): (&LiveActor, &LiveActor),
+    is_in_both: bool,
 ) -> Value {
     let [(from_id, from), (to_id, to)] = folders;
+    let mut holding = folders.to_vec();
+    holding.sort_by(|a, b| compare_canonical_strings(a.0, b.0));
+    holding.retain(|(id, _)| is_in_both || *id == to_id);
+    let heads: Vec<&ContainerFixture> = holding.iter().map(|(_, folder)| *folder).collect();
     let dek = [0x9A_u8; 32];
     let commitment = derive_document_content_key_commitment(document_id, 1, &dek).unwrap();
-    let (wraps, refs, target_hash) = wrap_dek_for_ctrs(rng, document_id, &dek, &[(to_id, to)]);
+    let (wraps, refs, target_hash) = wrap_dek_for_ctrs(rng, document_id, &dek, &holding);
     let mut history: Vec<(String, Value)> = Vec::new();
     for (epoch, event, folder_id, folder, linked, signer) in [
         (1, "document.link", from_id, from, &[from_id][..], creator),
         (2, "document.link", to_id, to, &[from_id, to_id][..], mover),
         (3, "document.unlink", from_id, from, &[to_id][..], mover),
-    ] {
+    ]
+    .into_iter()
+    .take(if is_in_both { 2 } else { 3 })
+    {
         let mut linked = linked.to_vec();
         linked.sort_by(|a, b| compare_canonical_strings(a, b));
         let deps = if epoch == 1 { from } else { to }.path_hashes();
@@ -212,8 +230,8 @@ pub(crate) fn build_moved_doc_projection(
         rng,
         &json!({
             "version": 1, "documentId": document_id, "organizationId": org_id,
-            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": [to.manifest_hash],
-            "authorizingManifestHashes": to.path_hashes(), "contentKeyEpoch": 1,
+            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": folder_heads(&heads),
+            "authorizingManifestHashes": signed_paths(&heads), "contentKeyEpoch": 1,
             "contentKeyCommitment": commitment,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": mover.author.signer_user_id,
@@ -230,7 +248,7 @@ pub(crate) fn build_moved_doc_projection(
         &earlier,
         &[from],
         &[from, to],
-        &[to],
+        &heads,
         &refs,
         &wraps,
         (&signed.signed_bundle, &signed.bundle_hash),

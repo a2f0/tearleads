@@ -19,7 +19,7 @@ use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::start_authed_engine;
 use crate::tests_live_sync_fixtures::{ContainerFixture, build_doc_projection_for_container};
 use crate::tests_remote_purge::{TRASH, purge_proof};
-use crate::tests_remote_purge_fixtures::sign_document_in;
+use crate::tests_remote_purge_fixtures::{sign_document_in, sign_document_into_second};
 
 /// A folder that others may write to as well. The user has moved it to the Trash.
 const DELETED: &str = "20000000-0000-4000-8000-0000000000d5";
@@ -188,26 +188,28 @@ fn a_note_still_held_for_a_strangers_document_stays_in_the_trash_with_its_notice
     assert_gone_for_good(&host, &actor, &mut server, creates);
 }
 
-/// The note `local_id` in a deleted folder, where the document `doc_id` is signed too:
-/// by the stranger, or by the user. No pass has compared the two, and none is asked for.
+/// The note `local_id` in `places`, where the document `doc_id` is signed too: by the
+/// stranger, or by the user. They are the deleted folder, or the root folder and the
+/// Trash. No pass has compared the two, and none is asked for.
 fn note_in_a_deleted_folder(
     local_id: &str,
     doc_id: &str,
     is_theirs: bool,
+    places: &[&str],
 ) -> (NativeCallbackHost, WasmEngineState, Server) {
     let (host, mut state, actor, _) = setup_foreign_collision_engine();
     show_trash(&host, &mut state);
     upsert_synced_ctr(&host, &mut state, DELETED, Some(TRASH), "Project", None);
     let sync = state.sync.take();
     let note = json!({
-        "localId": local_id, "documentId": doc_id, "containerId": DELETED,
+        "localId": local_id, "documentId": doc_id, "containerId": places.last(),
         "organizationId": ORG_ID, "documentKind": "note", "title": TEXT, "text": TEXT,
         "runtimePeerSeed": RUNTIME_SEED,
     });
     let _ = call_ok(&host, &mut state, "saveDocument", &note);
     state.sync = sync;
     let (mut storage, at) = (HostStoragePort::new(&host), "2026-04-07T00:00:00.000Z");
-    replace_document_container_links(&mut storage, doc_id, &[DELETED], at).unwrap();
+    replace_document_container_links(&mut storage, doc_id, places, at).unwrap();
     if local_id == LOCAL_ID {
         stage_attachment(&host, local_id);
         settle_all(&host);
@@ -224,8 +226,14 @@ fn note_in_a_deleted_folder(
     ];
     let folders = paths.map(|(id, path)| (id.to_owned(), projection_batch(ORG_ID, path)));
     let creator = if is_theirs { &theirs } else { &actor };
-    let place = (DELETED, &deleted);
-    let document = sign_document_in(&mut rng, ORG_ID, doc_id, place, &[&root, &trash], creator);
+    let document = if places == [DELETED] {
+        let place = (DELETED, &deleted);
+        sign_document_in(&mut rng, ORG_ID, doc_id, place, &[&root, &trash], creator)
+    } else {
+        let both = [(ROOT_ID, &root), (TRASH, &trash)];
+        let signers = (creator, creator);
+        sign_document_into_second(&mut rng, (ORG_ID, doc_id), both, signers, true)
+    };
     let server = Server::new(doc_id, folders.to_vec(), document);
     (host, state, server)
 }
@@ -246,16 +254,18 @@ fn delete_for_good(
             (200, purge_proof(&server.document, &server.doc_id, &body))
         } else if method == "DELETE" {
             (200, json!({ "deletedAt": "2026-04-07T00:05:01.000Z" }))
+        } else if url.ends_with("/attachments") {
+            (200, json!([]))
         } else {
             server.answer(&url, &body)
         };
-        if url.ends_with("/purge") || method == "DELETE" {
+        if url.ends_with("/purge") || url.contains("/unlink") || method == "DELETE" {
             changes.push(url.rsplit("api.example").next().unwrap().to_owned());
         }
         step = deliver_http_json(host, state, id, status, &answer);
     }
     let result = step["lastWorkflowResult"].clone();
-    assert_eq!(result["ok"], true, "{command}: {result}");
+    assert_eq!(result["ok"], true, "{command}: {changes:?} {result}");
     let reads = server.urls.iter().filter(|url| url.ends_with(OPENED));
     assert_eq!(reads.count(), 1, "{command}: {:?}", server.urls);
     (result["data"].clone(), changes)
@@ -268,27 +278,44 @@ fn ways_to_delete(local_id: &str, doc_id: &str) -> [(&'static str, Value); 2] {
     [("emptyTrash", trash), ("purgeDocument", note)]
 }
 
+/// Deletes a note for good that is held for a stranger's document in `places`. Nothing
+/// is changed on the server, and the note is freed and stays with its notice.
+fn assert_kept_with_its_notice((command, input): (&str, &Value), places: &[&str]) {
+    let doc_id = derive_stable_document_id(LOCAL_ID);
+    let (host, mut state, mut server) = note_in_a_deleted_folder(LOCAL_ID, &doc_id, true, places);
+    let way = (command, input);
+    let (data, changes) = delete_for_good(&host, &mut state, &mut server, way);
+    assert_eq!(changes, Vec::<String>::new(), "{command}: {data}");
+    if command == "emptyTrash" {
+        assert_eq!(data["purgedDocumentCount"], 0, "{data}");
+        assert_eq!(data["unlinkedDocumentCount"], 0, "{data}");
+        assert_eq!(data["keptDocumentCount"], 1, "{data}");
+    } else {
+        assert_eq!(data["keptDocumentId"], doc_id, "{data}");
+    }
+    assert_parked_foreign_doc(&host, LOCAL_ID);
+    assert_eq!(incidents(&host).len(), 1, "{command}");
+    assert_eq!(
+        shown_in(&host).as_deref(),
+        places.last().copied(),
+        "{command}"
+    );
+    let note = json!({ "localId": LOCAL_ID });
+    let read = call_ok(&host, &mut state, "readDocument", &note);
+    assert_eq!(read["text"], TEXT, "{command}: {read}");
+}
+
 #[test]
 fn a_note_held_for_a_document_that_a_stranger_signed_in_a_deleted_folder_is_kept() {
-    let doc_id = derive_stable_document_id(LOCAL_ID);
-    for (command, input) in ways_to_delete(LOCAL_ID, &doc_id) {
-        let (host, mut state, mut server) = note_in_a_deleted_folder(LOCAL_ID, &doc_id, true);
-        let way = (command, &input);
-        let (data, changes) = delete_for_good(&host, &mut state, &mut server, way);
-        assert_eq!(changes, Vec::<String>::new(), "{command}: {data}");
-        if command == "emptyTrash" {
-            assert_eq!(data["purgedDocumentCount"], 0, "{data}");
-            assert_eq!(data["keptDocumentCount"], 1, "{data}");
-        } else {
-            assert_eq!(data["keptDocumentId"], doc_id, "{data}");
-        }
-        assert_parked_foreign_doc(&host, LOCAL_ID);
-        assert_eq!(incidents(&host).len(), 1, "{command}");
-        assert_eq!(shown_in(&host).as_deref(), Some(DELETED), "{command}");
-        let note = json!({ "localId": LOCAL_ID });
-        let read = call_ok(&host, &mut state, "readDocument", &note);
-        assert_eq!(read["text"], TEXT, "{command}: {read}");
+    for (command, input) in ways_to_delete(LOCAL_ID, &derive_stable_document_id(LOCAL_ID)) {
+        assert_kept_with_its_notice((command, &input), &[DELETED]);
     }
+}
+
+#[test]
+fn a_strangers_document_is_not_taken_out_of_the_trash_when_it_lies_elsewhere_too() {
+    let trash = json!({ "trashContainerId": TRASH });
+    assert_kept_with_its_notice(("emptyTrash", &trash), &[ROOT_ID, TRASH]);
 }
 
 #[test]
@@ -298,7 +325,7 @@ fn the_users_own_document_and_one_from_somebody_else_are_deleted_for_good_as_bef
     for (local_id, doc_id, is_theirs) in [(LOCAL_ID, own.as_str(), false), (shared, shared, true)] {
         for (command, input) in ways_to_delete(local_id, doc_id) {
             let (host, mut state, mut server) =
-                note_in_a_deleted_folder(local_id, doc_id, is_theirs);
+                note_in_a_deleted_folder(local_id, doc_id, is_theirs, &[DELETED]);
             let way = (command, &input);
             let (data, changes) = delete_for_good(&host, &mut state, &mut server, way);
             let purge = format!("/documents/{doc_id}/purge");

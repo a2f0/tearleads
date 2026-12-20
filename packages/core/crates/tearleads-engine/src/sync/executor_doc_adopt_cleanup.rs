@@ -111,6 +111,16 @@ pub(super) struct HeldNote<'a> {
     pub(super) document_id: &'a str,
 }
 
+impl<'a> HeldNote<'a> {
+    pub(super) const fn new(app_kind: &'a str, local_id: &'a str, document_id: &'a str) -> Self {
+        Self {
+            app_kind,
+            local_id,
+            document_id,
+        }
+    }
+}
+
 /// Whether `document_id` is an id that this device or its user gave the note.
 fn was_made_here(note: &DocumentRecord, document_id: &str) -> bool {
     note.local_id != document_id
@@ -132,7 +142,7 @@ fn was_made_here(note: &DocumentRecord, document_id: &str) -> bool {
 ///
 /// A document that came from the server has the server's id for its local id. It
 /// may be anybody's, also after a reset that keeps the id for its recovery.
-pub(super) fn leave_foreign_document<S, R>(
+fn leave_foreign_document<S, R>(
     storage: &mut S,
     rng: &mut R,
     exec: &DefaultSyncLaneExecutor,
@@ -204,6 +214,35 @@ pub(super) fn leave_foreign_document_in_pass<P: StepPorts>(
         doc_projection,
         deps.env.api_origin,
         deps.env.now_iso,
+    )
+}
+
+/// Does the same for a note that the user deletes for good. They chose a note of their
+/// own, not the document of somebody else, which the deletion would take instead.
+pub(super) fn is_freed_before_purge<S, H, K, R>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    rng: &mut R,
+    client: &SyncHttpClient<'_, H, K>,
+    held: HeldNote<'_>,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let api_origin = client.api_origin();
+    leave_foreign_document(
+        storage,
+        rng,
+        exec,
+        held,
+        doc_projection,
+        api_origin,
+        now_iso,
     )
 }
 
