@@ -370,6 +370,16 @@ against resolved identity bundles during policy verification. These structural
 checks do not themselves authenticate an `observed` identity; admission still
 needs an independent anchor or the chain below.
 
+Before the Rust engine wraps a new group or organization key,
+[`check_member`](../../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs)
+compares each recipient with their entry in the policy that carries the key: the
+device chain that the key goes to must be one that this install has verified from
+a pinned root, and that root must hash to the entry's `identityBundleFingerprint`.
+The comparison is inside the function that wraps the key, so it covers group
+changes, directory successors, and automatic rotations alike. Signers load the
+pins with `RecipientCheckpoints::load_with_identities`; a signer that loaded only
+the checkpoints is refused rather than left unchecked.
+
 Structural verification can use the gateway's scoped
 `withPinnedIdentities(ids, verify, { publish })` capability. It reads existing
 immutable pins in one transaction, chunking SQL within the bind budget, and

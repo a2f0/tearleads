@@ -43,7 +43,7 @@ export function ObjectSecurityIncidentBannerView({
 }) {
   const incident = getMostUrgentSecurityIncident(incidents);
   if (!incident) return null;
-  const guidance = getSecurityIncidentGuidance(incident.code);
+  const guidance = getSecurityIncidentGuidance(incident);
   const others = incidents.length - 1;
   const noun = OBJECT_NOUNS[objectKind];
   const more =

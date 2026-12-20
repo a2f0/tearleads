@@ -306,7 +306,7 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
                 params.api_origin,
                 account,
                 params.derived,
-                RecipientCheckpoints::load(db)?,
+                RecipientCheckpoints::load_with_identities(db)?,
                 params.now_iso,
             );
             seed_continuity_online_with_progress(
