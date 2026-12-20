@@ -107,6 +107,8 @@ mod backup_e2e_tests;
 #[cfg(test)]
 mod backup_refusal_tests;
 #[cfg(test)]
+mod backup_repair_tests;
+#[cfg(test)]
 mod backup_stream_large_tests;
 #[cfg(test)]
 mod backup_stream_tests;

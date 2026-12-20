@@ -27,6 +27,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::executor_doc_adopt_move::has_replayable_placement_intent;
 use super::http::SyncHttpClient;
+use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{AccessEventSignInput, sign_access_event};
 use super::mutations::wire_types::is_already_purged_or_missing_doc_error;
 use super::purge::{
@@ -155,7 +156,7 @@ pub(super) fn read_bundle_epoch(doc_projection: &Value) -> Result<u32, SyncError
     u32::try_from(ep_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))
 }
 
-/// Persists updated verified `access_epoch`, `access_state_hash`, and container links.
+/// Stores the epoch and hash of the verified access manifest, and its container links.
 pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -164,7 +165,7 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
     doc_projection: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let epoch = i64::from(read_bundle_epoch(doc_projection)?);
+    let epoch = ManifestEpoch::of_projection(doc_projection)?;
     let doc_mh = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("manifestHash"))
@@ -172,7 +173,7 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
         .map(str::to_owned);
     run_in_savepoint(storage, "sync_doc_access_meta", |tx| {
         if let Some(mut row) = get_document(tx, app_kind, local_id)? {
-            row.access_epoch = epoch;
+            row.access_epoch = epoch.get();
             row.access_state_hash = doc_mh;
             now_iso.clone_into(&mut row.updated_at);
             let _ = upsert_document(tx, &row)?;

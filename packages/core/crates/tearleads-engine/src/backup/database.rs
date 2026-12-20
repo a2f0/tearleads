@@ -8,7 +8,7 @@ use tearleads_client::backup::table::{
     merge_security_anchor_indexes,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
-use tearleads_client::schema::migrate_local_schema;
+use tearleads_client::schema::{migrate_local_schema, run_local_repairs};
 
 use super::EngineBackupError;
 pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_security_anchors};
@@ -21,6 +21,7 @@ const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize",
 /// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`.
 pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "blob_thumbnails",
+    "local_repairs",
     "local_sync_notices",
     "pending_personal_org_rotations",
     "user_device_chain_checkpoints",
@@ -451,6 +452,8 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
             let _ = exec_plain(storage, &idx.sql)?;
         }
         let _ = migrate_local_schema(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
+        // The restored rows are not the ones this device has corrected.
+        let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"local_repairs\"")?;
         reconcile_restored_backup_documents(storage, now_iso)?;
         rebuild_all_fts5_tables(storage)
     })();
@@ -461,6 +464,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
                 let _ = exec_plain(storage, "ROLLBACK");
                 return Err(err);
             }
+            run_local_repairs(storage, i64::try_from(now_ms).unwrap_or(i64::MAX));
             Ok(rebuilt)
         }
         Err(err) => {

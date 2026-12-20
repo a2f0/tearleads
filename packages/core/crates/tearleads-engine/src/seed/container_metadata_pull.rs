@@ -28,7 +28,6 @@ const MAX_DOCUMENT_PULL_PAGES: usize = 64;
 
 /// Verified pull metadata returned by [`pull_and_apply_verified_doc_pages`].
 pub(super) struct PulledDocSummary {
-    pub(super) content_key_epoch: u32,
     pub(super) commit_lsn: Option<String>,
     pub(super) first_accepted_writer_user_id: Option<String>,
 }
@@ -147,7 +146,6 @@ where
         }
         if !applied.has_more {
             return Ok(PulledDocSummary {
-                content_key_epoch: unwrapped.epoch,
                 commit_lsn: last_commit_lsn,
                 first_accepted_writer_user_id,
             });
