@@ -144,9 +144,18 @@ describe("transitionEngineDocumentSession", () => {
     expect(reopened.state).toEqual({
       closeWhenDone: "none",
       reopenAfterExclusive: false,
+      reopening: true,
       requestId: 5,
       status: "opening",
     });
+
+    // Deleted before it was opened again, it is not made a second time.
+    const deleted = transitionEngineDocumentSession(reopened.state, {
+      cause: "missing",
+      requestId: 5,
+      type: "open-failed",
+    });
+    expect(deleted.state).toEqual({ status: "gone" });
   });
 
   test("unmount while opening immediately closes once open settles (zero session leak)", () => {
@@ -193,6 +202,7 @@ describe("transitionEngineDocumentSession", () => {
     ]);
     expect(suspended.effect).toEqual({ kind: "none" });
     expect(suspended.state).toEqual({
+      reopening: true,
       resumeWhenReleased: true,
       status: "suspended",
     });
@@ -206,6 +216,7 @@ describe("transitionEngineDocumentSession", () => {
     expect(resumed.state).toEqual({
       closeWhenDone: "none",
       reopenAfterExclusive: false,
+      reopening: true,
       requestId: 6,
       status: "opening",
     });

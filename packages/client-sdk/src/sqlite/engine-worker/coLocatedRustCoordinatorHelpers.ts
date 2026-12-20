@@ -7,7 +7,7 @@ import {
 import type { OtherEngineLeader } from "./coLocatedRustCrossTabMessages";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
-import { EngineLostError } from "./engineLostError";
+import { coordinatorFailed, EngineLostError } from "./engineLostError";
 import type {
   EngineWorkerLeaderEffect,
   EngineWorkerLeaderEvent,
@@ -86,35 +86,22 @@ export class CoLocatedRustCommandQueue {
 
   /** Refuses what was asked about open documents. Their views open them again. */
   failSessionCommands(): void {
-    this.fail("The engine was replaced.", ({ command }) =>
+    this.fail(new EngineLostError("The engine was replaced."), ({ command }) =>
       SESSION_METHODS.has(command.method),
     );
   }
 
-  failAll(reason: string): void {
-    this.fail(reason, () => true);
+  failAll(error: Error): void {
+    this.fail(error, () => true);
   }
 
-  private fail(
-    reason: string,
-    matches: (item: QueuedCommand) => boolean,
-  ): void {
+  private fail(error: Error, matches: (item: QueuedCommand) => boolean): void {
     for (const item of this.queued.filter(matches)) {
       this.queued.splice(this.queued.indexOf(item), 1);
       clearTimeout(item.timeoutId);
-      item.reject(new EngineLostError(reason));
+      item.reject(error);
     }
   }
-}
-
-/** What a coordinator without an engine answers, for now or for good. */
-export function coordinatorFailed({
-  reason,
-  retryAttempt,
-}: Extract<EngineWorkerLeaderState, { readonly status: "failed" }>): Error {
-  const message = `Co-located Rust engine coordinator failed: ${reason}`;
-  // Without another attempt no engine will come, so nobody must wait for one.
-  return retryAttempt > 0 ? new EngineLostError(message) : new Error(message);
 }
 
 /** A leader that opened the database for someone else ends this tab's start. */

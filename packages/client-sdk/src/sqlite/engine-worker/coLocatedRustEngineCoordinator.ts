@@ -4,7 +4,6 @@ import {
   CoLocatedRustLeaderDeleteController,
   CoLocatedRustRetryScheduler,
   CoLocatedRustRoleWaiters,
-  coordinatorFailed,
   executeCoordinatorEffect,
   leaderScopeConflict,
   otherEngineAnnounced,
@@ -41,6 +40,7 @@ import {
   CoLocatedRustWorkerClient,
   type CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
+import { coordinatorFailed, noEngineError } from "./engineLostError";
 import {
   type EngineWorkerLeaderEffect,
   type EngineWorkerLeaderEvent,
@@ -399,7 +399,7 @@ class CoLocatedRustEngineCoordinatorImpl
       failForwarded: (reason) => this.crossTab.failAll(reason),
       failPending: (reason) => {
         this.crossTab.failAll(reason);
-        this.queue.failAll(reason);
+        this.queue.failAll(noEngineError(this.state, reason));
         this.roleWaiters.failAll(reason);
       },
       pingLeader: () =>

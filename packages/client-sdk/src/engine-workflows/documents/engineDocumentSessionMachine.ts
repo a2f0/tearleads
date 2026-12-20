@@ -228,11 +228,11 @@ function transitionClosingState(
       : { effect: NO_EFFECT, state: { ...state, mode: "exclusive" } };
   }
   if (event.type === "close-settled" && event.requestId === state.requestId) {
+    // Only an open session is ever closed.
     if (state.mode === "exclusive") {
       return {
         effect: NO_EFFECT,
         state: {
-          // Only an open session is ever closed.
           ...WAS_OPEN,
           resumeWhenReleased: state.reopenWhenDone,
           status: "suspended",
@@ -240,7 +240,7 @@ function transitionClosingState(
       };
     }
     return state.reopenWhenDone
-      ? openingTransition(event.nextRequestId, NEVER_OPEN)
+      ? openingTransition(event.nextRequestId, WAS_OPEN)
       : { effect: NO_EFFECT, state: { status: "idle" } };
   }
   return { effect: NO_EFFECT, state };

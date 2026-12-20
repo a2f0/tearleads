@@ -185,13 +185,18 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
     try {
       tabA.start();
       await waitUntil(() => tabA.getState().status === "leader");
+      const search = (): Promise<unknown> =>
+        tabB
+          .execute({ method: "searchDocuments", query: "milk" })
+          .catch((error: unknown) => error);
       tabB.start();
+      const askedBefore = search();
+      expect(tabB.getState().status).not.toBe("failed");
       await waitUntil(() => tabB.getState().status === "failed");
-      const failure: unknown = await tabB
-        .execute({ method: "searchDocuments", query: "milk" })
-        .catch((error: unknown) => error);
-      expect(String(failure)).toContain("different scopeKey");
-      expect(isEngineLostError(failure)).toBe(false);
+      for (const failure of [await askedBefore, await search()]) {
+        expect(String(failure)).toContain("different scopeKey");
+        expect(isEngineLostError(failure)).toBe(false);
+      }
     } finally {
       await tabB.close();
       await tabA.close();
