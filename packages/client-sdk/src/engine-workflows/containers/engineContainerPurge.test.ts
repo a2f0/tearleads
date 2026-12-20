@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { PurgeProgress } from "../../stores/container-contents/types";
+import { runWithPolicy } from "../engineRemoteWorkflow";
 import { WorkflowTimeoutError } from "../engineRemoteWorkflowError";
 import { fakeWorkflowEngine } from "../engineWorkflowFake.testFixtures";
 import { runEngineContainerPurge } from "./engineContainerPurge";
@@ -31,9 +32,18 @@ function ran(
   };
 }
 
-/** An engine whose runs end one after the other as `ends` says. */
-function engineWith(ends: readonly RunEnd[]) {
+const emptyTrash = { method: "emptyTrash", trashContainerId: "trash" } as const;
+
+/**
+ * An engine whose runs end one after the other as `ends` says. `refuses` is asked
+ * whenever one is about to start.
+ */
+function engineWith(
+  ends: readonly RunEnd[],
+  refuses: () => Error | null = () => null,
+) {
   const fake = fakeWorkflowEngine({
+    refuses,
     describe: (active) => ({
       canStartExclusive: active.size === 0,
       canStartForegroundConcurrent: true,
@@ -68,7 +78,7 @@ function engineWith(ends: readonly RunEnd[]) {
           steps.push("refresh");
         },
       },
-      { method: "emptyTrash", trashContainerId: "trash" },
+      emptyTrash,
       {
         onProgress: (next) => {
           progress.push(next);
@@ -77,7 +87,7 @@ function engineWith(ends: readonly RunEnd[]) {
         signal: stop.signal,
       },
     );
-  return { continuations, empty, progress, steps, stop };
+  return { client, continuations, empty, progress, steps, stop };
 }
 
 test("one deletion goes on until nothing is left", async () => {
@@ -149,6 +159,39 @@ test("a deletion that was stopped before it began deletes nothing", async () => 
   expect(engine.steps).toEqual([]);
 });
 
+test("a deletion that is stopped behind another action deletes nothing", async () => {
+  const engine = engineWith([]);
+  const other = Promise.withResolvers<void>();
+  const before = runWithPolicy(engine.client, emptyTrash, () => other.promise);
+  const emptied = engine.empty();
+  engine.stop.abort();
+  other.resolve();
+  await before;
+  expect(await emptied).toBe(false);
+  expect(engine.steps).toEqual([]);
+});
+
+test("a deletion that is stopped while the engine is busy is not tried again", async () => {
+  const refusals = [new Error("sync_http_busy")];
+  const engine = engineWith([], () => {
+    engine.stop.abort();
+    return refusals.pop() ?? null;
+  });
+  expect(await engine.empty()).toBe(false);
+  expect(engine.steps).toEqual([]);
+});
+
+test("a deletion that is stopped during a run still says what the run did", async () => {
+  const engine = engineWith([ran(28, 0, 2)], () => {
+    engine.stop.abort();
+    return null;
+  });
+  expect(await engine.empty()).toBe(false);
+  expect(engine.progress).toEqual([
+    { completedCount: 28, failedCount: 0, totalCount: 30 },
+  ]);
+});
+
 test("a run that fails ends the deletion after what was done is shown", async () => {
   const engine = engineWith([
     ran(28, 0, 2),
@@ -169,7 +212,7 @@ test("a run that nobody waits for any longer is not reported as a failure", asyn
         },
         refreshLocalContainers: async () => {},
       },
-      { method: "emptyTrash", trashContainerId: "trash" },
+      emptyTrash,
       {
         onUnanswered: () => {
           unanswered += 1;

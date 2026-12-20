@@ -108,11 +108,15 @@ function isDeletePurgeOf(operation: ContainerDeletePurgeOperation) {
     (expectedId === null || workflow.requestId === expectedId);
 }
 
+interface DeletePurgeOptions extends EngineRemoteWorkflowOptions {
+  readonly stopBeforeStart?: AbortSignal | undefined;
+}
+
 export function runEngineContainerDeletePurge(
   client: EngineClient,
   command: DeletePurgeCommand,
   operation: ContainerDeletePurgeOperation,
-  options?: EngineRemoteWorkflowOptions,
+  options?: DeletePurgeOptions,
 ): Promise<DeletePurgeOutcome> {
   return runWithPolicy(
     client,
@@ -139,6 +143,7 @@ export function runEngineContainerDeletePurge(
             : { kind: "started", status: response.result.syncStatus };
         },
         signal: options?.signal,
+        stopBeforeStart: options?.stopBeforeStart,
         timeoutMs: options?.timeoutMs,
       });
       if (outcome.kind === "local") {

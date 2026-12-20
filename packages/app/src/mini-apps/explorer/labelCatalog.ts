@@ -50,7 +50,6 @@ export const EXPLORER_LABELS = {
   newStructuredDocumentNoMatches: "No document types match your search.",
   newStructuredDocumentRouteLabel: "New document",
   newStructuredDocumentSearchLabel: "Search document types",
-  purgeProgressCancelledStatus: "Stopped. Some items were permanently deleted.",
   purgeProgressCancelledUnsureStatus: "Stopped. Some items may be gone.",
   purgeProgressCloseAction: "Close",
   purgeProgressDoneStatus: "Done.",

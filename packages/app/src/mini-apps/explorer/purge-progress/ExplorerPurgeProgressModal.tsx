@@ -8,7 +8,11 @@ import {
   MiniAppStatus,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { EXPLORER_LABELS, getExplorerPurgeProgressStatus } from "../labels";
+import {
+  EXPLORER_LABELS,
+  getExplorerPurgeProgressStatus,
+  getExplorerPurgeStoppedStatus,
+} from "../labels";
 import type { ExplorerPurgeRunState } from "./useExplorerPurgeRun";
 
 function getExplorerPurgeStatusText(run: ExplorerPurgeRunState): string {
@@ -24,7 +28,7 @@ function getExplorerPurgeStatusText(run: ExplorerPurgeRunState): string {
       // The engine reports what is gone when one of its runs ends. One that
       // failed can have deleted something as well, and nobody hears of it.
       return run.progress && run.progress.completedCount > 0
-        ? EXPLORER_LABELS.purgeProgressCancelledStatus
+        ? getExplorerPurgeStoppedStatus(run.progress)
         : EXPLORER_LABELS.purgeProgressCancelledUnsureStatus;
     case "failed":
       return run.error ?? EXPLORER_LABELS.purgeProgressPartialFailure;

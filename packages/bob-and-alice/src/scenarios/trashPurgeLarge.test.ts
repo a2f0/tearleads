@@ -40,6 +40,23 @@ async function fillTrash(
 const purgesOf = (documents: readonly SharedDocument[]) =>
   documents.flatMap((document) => [HEAD_READ, purged(document)]).sort();
 
+/** Which of `documents` this device still holds. Each must be in the Trash. */
+async function leftInTrash(
+  { laptop, trash }: TrashWorld,
+  documents: readonly SharedDocument[],
+): Promise<SharedDocument[]> {
+  const left: SharedDocument[] = [];
+  for (const document of documents) {
+    const localId = await laptop.sdk.documents.findLocalIdByDocumentId(
+      document.documentId,
+    );
+    if (localId === null) continue;
+    expect(await shownFolder(laptop, document)).toBe(trash.id);
+    left.push(document);
+  }
+  return left;
+}
+
 test("emptying a Trash that takes two runs needs one confirmation", async () => {
   const { documents, laptop, trash, world } = await fillTrash();
   const tree = await laptop.tree();
@@ -90,8 +107,40 @@ test("what the user does during a deletion gets its turn between two runs", asyn
   expectNoSecurityIncidents(world);
 }, 300_000);
 
+test("Stop lets the run under way finish, counts it and leaves the rest in the Trash", async () => {
+  const setup = await fillTrash();
+  const { documents, laptop, trash, world } = setup;
+  const tree = await laptop.tree();
+  const stop = new AbortController();
+  laptop.transport.rewriteRequests(
+    ({ path }) => path.endsWith("/purge"),
+    (body) => {
+      stop.abort();
+      return body;
+    },
+  );
+  const progress: unknown[] = [];
+  const stopped = await requestsOf(laptop, () =>
+    tree.emptyTrash(trash.id, {
+      onProgress: (next) => progress.push(next),
+      signal: stop.signal,
+    }),
+  );
+  expect(stopped.result).toBe(false);
+  expect(progress).toEqual([
+    { completedCount: ONE_RUN, failedCount: 0, totalCount: COUNT },
+  ]);
+  const rest = await leftInTrash(setup, documents);
+  expect(rest).toHaveLength(COUNT - ONE_RUN);
+  // The server deleted exactly what is gone here.
+  const gone = documents.filter((document) => !rest.includes(document));
+  expect(stopped.requests.sort()).toEqual(purgesOf(gone));
+  expectNoSecurityIncidents(world);
+}, 300_000);
+
 test("a connection lost between two runs leaves the rest in the Trash", async () => {
-  const { documents, laptop, trash, world } = await fillTrash();
+  const setup = await fillTrash();
+  const { documents, laptop, trash, world } = setup;
   const tree = await laptop.tree();
   let lost = false;
   laptop.transport.overrideResponses(
@@ -104,15 +153,7 @@ test("a connection lost between two runs leaves the rest in the Trash", async ()
     },
   });
   expect(interrupted).toBe(false);
-  const rest: SharedDocument[] = [];
-  for (const document of documents) {
-    const localId = await laptop.sdk.documents.findLocalIdByDocumentId(
-      document.documentId,
-    );
-    if (localId === null) continue;
-    expect(await shownFolder(laptop, document)).toBe(trash.id);
-    rest.push(document);
-  }
+  const rest = await leftInTrash(setup, documents);
   expect(rest).toHaveLength(COUNT - ONE_RUN);
 
   lost = false;

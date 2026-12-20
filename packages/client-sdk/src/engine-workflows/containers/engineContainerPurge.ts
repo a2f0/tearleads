@@ -1,5 +1,8 @@
 import type { PurgeOptions } from "../../stores/container-contents/types";
-import { WorkflowTimeoutError } from "../engineRemoteWorkflowError";
+import {
+  WorkflowNotStartedError,
+  WorkflowTimeoutError,
+} from "../engineRemoteWorkflowError";
 import {
   type ContainerPurgeCommand,
   type LocalDeletePurgeResult,
@@ -64,7 +67,8 @@ function wasPurgedLocally(
  * this goes on with what a run did not reach. Every item is tried once: what was
  * kept is not tried again, and what was moved in since is not part of it.
  *
- * A run that has started cannot be undone, so `signal` only stops the next one.
+ * A run that has started cannot be undone, so `signal` lets it finish. One that
+ * still waits for its turn does not start.
  */
 export async function runEngineContainerPurge(
   ctx: Pick<EngineContainerOpsContext, "client" | "refreshLocalContainers">,
@@ -79,10 +83,13 @@ export async function runEngineContainerPurge(
       ctx.client,
       left ? { ...command, continuation: left.continuation } : command,
       command.method,
+      { stopBeforeStart: options?.signal },
     ).catch((error: unknown) => {
+      if (error instanceof WorkflowNotStartedError) return null;
       if (error instanceof WorkflowTimeoutError) options?.onUnanswered?.();
       throw error;
     });
+    if (!outcome) return false;
     await ctx.refreshLocalContainers();
     if (outcome.mode === "local") {
       return wasPurgedLocally(command, outcome.result);
