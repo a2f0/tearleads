@@ -257,8 +257,9 @@ pub fn move_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
 
 /// Queues the move of a folder that the server has as cancelled, with the folder
 /// back where it was, until a read shows where it is.
-fn cancel_synced_container_move<S: StoragePort + ?Sized>(
+fn cancel_synced_container_move<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
+    rng: &mut R,
     container: ContainerRecord,
     intent: LocalIntentRecord,
     now_iso: &str,
@@ -268,6 +269,7 @@ fn cancel_synced_container_move<S: StoragePort + ?Sized>(
         intent.sync_status == LocalIntentSyncStatus::Pending && intent.failure_code.is_none();
     let mut restored_parent_id = None;
     if !(is_asked_already && is_waiting) {
+        let next_id = random_uuid_v4(rng)?;
         run_in_savepoint(storage, "cancel_container_move", |tx| {
             let mut cancelled = intent;
             if !is_asked_already && let Some(ref source) = cancelled.source_container_id {
@@ -277,7 +279,7 @@ fn cancel_synced_container_move<S: StoragePort + ?Sized>(
                 restored_parent_id = Some(source.clone());
                 cancelled.target_container_id.clone_from(source);
             }
-            queue_as_cancelled(tx, cancelled, now_iso)
+            queue_as_cancelled(tx, next_id.clone(), cancelled, now_iso)
         })?;
     }
     let shown = get_container(storage, &container.id)?.unwrap_or(container);
@@ -294,8 +296,9 @@ fn cancel_synced_container_move<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`EditingError`] if the container is missing or the move intent lacks a source parent.
-pub fn cancel_container_move<S: StoragePort + ?Sized>(
+pub fn cancel_container_move<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
+    rng: &mut R,
     container_id: &str,
     now_iso: &str,
 ) -> Result<CancelContainerMoveResult, EditingError> {
@@ -310,7 +313,7 @@ pub fn cancel_container_move<S: StoragePort + ?Sized>(
         });
     };
     if container.server_created_at.is_some() {
-        return cancel_synced_container_move(storage, container, intent, now_iso);
+        return cancel_synced_container_move(storage, rng, container, intent, now_iso);
     }
     let Some(ref prev_parent) = intent.source_container_id else {
         return Err(EditingError::InvalidInput(format!(

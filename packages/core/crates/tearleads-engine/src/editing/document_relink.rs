@@ -346,6 +346,7 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     if is_pure_cancel_relink(input) {
         return try_cancel_document_placement_intent(
             storage,
+            rng,
             input.local_id,
             input.document_id,
             input.now_iso,

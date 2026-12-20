@@ -187,6 +187,7 @@ fn a_cancelled_move_that_cannot_be_checked_stays_and_is_checked_again() {
     let again = queued(&host).expect("one more check");
     assert_eq!(again.sync_status, LocalIntentSyncStatus::Pending);
     assert_eq!(again.failure_code, None);
+    assert_ne!(again.id, refused.id);
 }
 
 #[test]

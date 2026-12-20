@@ -138,7 +138,7 @@ fn remote_move_updates_unsynced_move_source_and_cancel_restores_remote_parent() 
     assert_ctr_lvl(&mut db, "grand-g", "read");
 
     // Cancelling the local move restores server truth `parent-z`, not stale `parent-a`.
-    let cancelled = cancel_container_move(&mut db, "moving-f", T2).unwrap();
+    let cancelled = cancel_container_move(&mut db, &mut rng, "moving-f", T2).unwrap();
     assert!(cancelled.cancelled);
     assert_eq!(cancelled.restored_parent_id.as_deref(), Some("parent-z"));
     assert_eq!(

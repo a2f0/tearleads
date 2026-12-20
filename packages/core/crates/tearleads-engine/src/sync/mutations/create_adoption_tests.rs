@@ -409,7 +409,7 @@ fn post_hydration_move_cancel_retargets_unsynced_container_create() {
     stale.target_container_id = "home".to_owned();
     upsert_local_intent(&mut db, &stale).expect("stale target");
     assert!(
-        cancel_container_move(&mut db, "folder-f", "2026-04-01T00:03:00.000Z")
+        cancel_container_move(&mut db, &mut rng, "folder-f", "2026-04-01T00:03:00.000Z")
             .expect("cancel")
             .cancelled
     );

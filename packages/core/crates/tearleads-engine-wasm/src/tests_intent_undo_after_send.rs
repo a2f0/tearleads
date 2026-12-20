@@ -328,3 +328,27 @@ fn a_cancelled_folder_move_checks_the_server_even_if_its_target_is_missing() {
     let shown = get_container(&mut HostStoragePort::new(&host), MOVED).unwrap();
     assert_eq!(shown.unwrap().parent_id.as_deref(), Some(TEAM));
 }
+
+#[test]
+fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
+    let (host, mut state, _) = folder_that_the_server_has_in_team();
+    let cancel = json!({ "containerId": MOVED });
+    let first = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
+    assert_eq!(first["cancelled"], true);
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (read, _, url, _) = find_http_effect(&step).expect("the folder's head");
+    assert!(url.ends_with(FOLDER_READ), "{url}");
+    let _ = deliver_http_json(&host, &mut state, read, 403, &json!({ "error": "denied" }));
+    let refused = move_intent(&host).expect("the refused check");
+    assert_eq!(refused.sync_status, LocalIntentSyncStatus::Denied);
+    assert!(tearleads_engine::editing::is_cancelled(&refused));
+
+    let retried = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
+    assert_eq!(retried["cancelled"], true);
+    let again = move_intent(&host).expect("one more check");
+    assert_eq!(again.sync_status, LocalIntentSyncStatus::Pending);
+    assert_eq!(again.failure_code, None);
+    assert_ne!(again.id, refused.id);
+    assert!(tearleads_engine::editing::is_cancelled(&again));
+    assert_next_is_a_read(&host, &mut state, FOLDER_READ);
+}

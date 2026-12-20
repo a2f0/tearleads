@@ -6,13 +6,14 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::{
-    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
+    IntentLinkOperation, list_intent_link_targets, rekey_intent_link_targets,
+    replace_intent_link_targets,
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
@@ -20,6 +21,8 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::collect_btree_set;
+
+use crate::sync::document_write::random_uuid_v4;
 
 use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
@@ -37,15 +40,18 @@ pub fn is_cancelled(intent: &LocalIntentRecord) -> bool {
     matches!(&intent.hold, LocalIntentHold::Held { kind, .. } if kind == CANCELLED_HOLD_KIND)
 }
 
-/// Queues `intent` as cancelled, or once more if the server could not be asked.
+/// Queues `intent` as cancelled under a fresh revision `next_id`, or once more
+/// if the server could not be asked.
 pub(crate) fn queue_as_cancelled<S: StoragePort + ?Sized>(
     tx: &mut S,
+    next_id: String,
     intent: LocalIntentRecord,
     now_iso: &str,
 ) -> Result<(), RepoError> {
     upsert_local_intent(
         tx,
         &LocalIntentRecord {
+            id: next_id,
             replace_linked_containers: false,
             sync_status: LocalIntentSyncStatus::Pending,
             hold: LocalIntentHold::Held {
@@ -115,8 +121,9 @@ fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
 /// Pure cancel for `relink_document`. Dismisses a `Reconciled` parked intent.
 /// Any other is queued as cancelled, with the document back in the folders where
 /// the server is known to have had it, until a read shows where it is.
-pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
+pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
+    rng: &mut R,
     local_id: Option<&str>,
     document_id: Option<&str>,
     now_iso: &str,
@@ -135,6 +142,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
         return Ok(result);
     };
 
+    let next_id = random_uuid_v4(rng)?;
     let expected_org = proj.as_ref().and_then(|p| p.organization_id.as_deref());
     let mut inner_err: Option<EditingError> = None;
     let sp = run_in_savepoint(storage, "cancel_document_placement", |tx| {
@@ -152,9 +160,10 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
             return Ok(());
         }
         if is_cancelled(&prev) {
-            // If the server could not be asked, it is asked again.
+            // If the server could not be asked, it is asked again under a fresh revision id.
             if is_parked || prev.failure_code.is_some() {
-                queue_as_cancelled(tx, prev, now_iso)?;
+                rekey_intent_link_targets(tx, &prev.id, &next_id)?;
+                queue_as_cancelled(tx, next_id.clone(), prev, now_iso)?;
                 (result.changed, result.intent_enqueued) = (true, true);
             }
             return Ok(());
@@ -195,7 +204,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
             &link_refs,
             now_iso,
         )?;
-        replace_intent_link_targets(tx, &prev.id, &prev.id, &targets)?;
+        replace_intent_link_targets(tx, &prev.id, &next_id, &targets)?;
         let intent_type = if targets.iter().any(|(op, _)| !op.is_wanted()) {
             "document.move".to_owned()
         } else {
@@ -207,7 +216,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
             source_container_id: None,
             ..prev
         };
-        queue_as_cancelled(tx, cancelled, now_iso)?;
+        queue_as_cancelled(tx, next_id.clone(), cancelled, now_iso)?;
         let _ = recompute_documents_effective_access_for_server_ids(tx, &[&server_doc_id])?;
         (result.primary_container_id, result.linked_container_ids) = (primary, links);
         (result.changed, result.intent_enqueued) = (true, true);
