@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_restorations::{
-    ContainerRestoration, get_container_restoration, settle_container_restoration,
+    ContainerRestoration, settle_container_restoration,
 };
 use tearleads_client::repos::containers::clear_container_tombstone_if_generation;
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::sort_stable_by;
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use super::containers_batch_entry::LatePages;
@@ -103,7 +104,7 @@ pub(in crate::sync) fn groups_on_path(projection: &Value) -> Vec<ReferencedGroup
     {
         collect_bundle_group_refs(bundle, &mut cited);
     }
-    cited.sort_by(|a, b| {
+    sort_stable_by(&mut cited, |a, b| {
         (&a.head.principal_id, b.head.version).cmp(&(&b.head.principal_id, a.head.version))
     });
     cited.dedup_by(|later, kept| later.head.principal_id == kept.head.principal_id);
@@ -125,7 +126,7 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     let mut buf = ParentLanePageBuffer::default();
     let shown = run_in_savepoint(storage, "show_restored_container", |tx| {
-        if get_container_restoration(tx, &owed.container_id)?.as_ref() != Some(owed) {
+        if !settle_container_restoration(tx, owed)? {
             return Ok(false);
         }
         let parent_id = if owed.root_lane {
@@ -140,7 +141,6 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
             };
         // A folder in a removed one is listed again once that one is back.
         if !is_same_removal || !is_parent_lane_open(tx, parent_id)? {
-            let _ = settle_container_restoration(tx, owed)?;
             return Ok(false);
         }
         let _ = clear_container_tombstone_if_generation(tx, &owed.container_id, owed.generation)?;
@@ -161,7 +161,7 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
             std::slice::from_ref(verified),
             &mut buf,
         )?;
-        settle_container_restoration(tx, owed)
+        Ok(true)
     })?;
     if shown {
         buf.record_in(outcome);

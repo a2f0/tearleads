@@ -59,25 +59,24 @@ pub(in crate::sync) fn answer_about(
 fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
     let mut named = BTreeSet::new();
     collect_strings(item, &mut named);
-    answer
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(field, value)| {
-            let own = match (field.as_str(), value) {
-                ("results", _) => Value::Array(vec![item.clone()]),
-                ("bundles", Value::Object(bundles)) => Value::Object(
-                    bundles
-                        .iter()
-                        .filter(|(hash, _)| named.contains(hash.as_str()))
-                        .map(|(hash, bundle)| (hash.clone(), bundle.clone()))
-                        .collect(),
-                ),
-                _ => value.clone(),
-            };
-            (field.clone(), own)
-        })
-        .collect()
+    let mut part = Map::new();
+    for (field, value) in answer.as_object().into_iter().flatten() {
+        let own = match (field.as_str(), value) {
+            ("results", _) => Value::Array(vec![item.clone()]),
+            ("bundles", Value::Object(bundles)) => {
+                let mut own = Map::new();
+                for (hash, bundle) in bundles {
+                    if named.contains(hash.as_str()) {
+                        let _ = own.insert(hash.clone(), bundle.clone());
+                    }
+                }
+                Value::Object(own)
+            }
+            _ => value.clone(),
+        };
+        let _ = part.insert(field.clone(), own);
+    }
+    part
 }
 
 fn collect_strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {

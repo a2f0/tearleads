@@ -6,8 +6,8 @@
 //! reads the folder, verifies it like every other read, and shows it only if the
 //! state gives the user access.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt;
+use std::collections::BTreeSet;
+use std::{fmt, vec};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
@@ -15,6 +15,7 @@ use tearleads_client::repos::container_restorations::{
     ContainerRestoration, count_container_restoration_try, list_owed_container_restorations,
     settle_container_restoration,
 };
+use tearleads_core::canonical::StringMap;
 
 use super::container_restore_answer::answer_about;
 use super::containers_fence::listed_container;
@@ -100,12 +101,12 @@ pub struct ContainerRestorationStep {
     revalidation_revision: String,
     phase: RestorationPhase,
     /// Folders to verify, each with its own part of the answer.
-    answered: VecDeque<(AskedFolder, HttpResponse)>,
+    answered: vec::IntoIter<(AskedFolder, HttpResponse)>,
     warmed_users: BTreeSet<String>,
     /// What the last request for a group or a signer reads.
     asking: Option<String>,
     /// What the server did not hand out in this run.
-    unread: BTreeMap<String, Failure>,
+    unread: StringMap<Failure>,
     /// The groups whose current state this run has read.
     current_groups: BTreeSet<String>,
     outcome: ContainerRestorationOutcome,
@@ -128,10 +129,10 @@ impl ContainerRestorationStep {
             paused_org_ids,
             revalidation_revision,
             phase: RestorationPhase::Start,
-            answered: VecDeque::new(),
+            answered: Vec::new().into_iter(),
             warmed_users: BTreeSet::new(),
             asking: None,
-            unread: BTreeMap::new(),
+            unread: StringMap::new(),
             current_groups: BTreeSet::new(),
             outcome: ContainerRestorationOutcome::default(),
         }
@@ -165,7 +166,7 @@ impl ContainerRestorationStep {
                     self.take_answer(deps, asked, raw)?;
                 }
                 RestorationPhase::Next => {
-                    let Some((folder, answer)) = self.answered.pop_front() else {
+                    let Some((folder, answer)) = self.answered.next() else {
                         return Ok(SyncStepProgress::Done(self.take_outcome()));
                     };
                     incoming = Some(Ok(answer));
@@ -295,9 +296,10 @@ impl ContainerRestorationStep {
                 return Ok(());
             }
         };
+        let mut answered = Vec::new();
         for folder in asked {
             match answer_about(&answer, &folder.owed.container_id) {
-                Ok(part) => self.answered.push_back((folder, part)),
+                Ok(part) => answered.push((folder, part)),
                 Err(SyncError::HttpStatus {
                     status: 403 | 404, ..
                 }) => {
@@ -307,6 +309,7 @@ impl ContainerRestorationStep {
                 Err(err) => self.fail(deps, &folder.owed, &err)?,
             }
         }
+        self.answered = answered.into_iter();
         Ok(())
     }
 

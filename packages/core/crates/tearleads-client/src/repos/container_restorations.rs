@@ -96,23 +96,6 @@ pub fn list_owed_container_restorations<S: StoragePort + ?Sized>(
     res.rows.iter().map(parse_restoration).collect()
 }
 
-/// Reads the question about one folder.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn get_container_restoration<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-) -> Result<Option<ContainerRestoration>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT container_id, generation, listed_row, listed_at, root_lane
-             FROM "container_restorations" WHERE container_id = ?1"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    res.rows.first().map(parse_restoration).transpose()
-}
-
 fn parse_restoration(row: &SqlRow) -> Result<ContainerRestoration, RepoError> {
     Ok(ContainerRestoration {
         container_id: req_text(row, TABLE, "container_id")?,
@@ -135,11 +118,12 @@ pub fn settle_container_restoration<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"DELETE FROM "container_restorations"
-           WHERE container_id = ?1 AND generation = ?2 AND listed_row = ?3"#,
+           WHERE container_id = ?1 AND generation = ?2 AND listed_row = ?3 AND root_lane = ?4"#,
         vec![
             SqlValue::Text(owed.container_id.clone()),
             SqlValue::Integer(owed.generation),
             SqlValue::Text(owed.listed_row.clone()),
+            SqlValue::Integer(i64::from(owed.root_lane)),
         ],
     )?;
     Ok(res.rows_affected > 0)
