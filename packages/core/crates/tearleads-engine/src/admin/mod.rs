@@ -10,6 +10,10 @@ pub mod group_metadata;
 /// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
 /// Bearer auth, API version tracking, and `202` principal-history preparation retry.
 pub mod http;
+/// Whether an organization's member keys should be looked at now.
+pub mod key_look_schedule;
+/// What a look at an organization's member keys already read.
+pub mod member_key_look;
 /// Organization billing workflows (status, history, management URL, trial, native
 /// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
 #[cfg(feature = "billing")]
@@ -87,6 +91,9 @@ pub mod root_types;
 pub mod roster_vouching;
 mod roster_vouching_cache;
 mod roster_vouching_history;
+mod roster_vouching_session;
 /// Shared-organization automatic stale group key-epoch rotation.
 pub mod shared_org_rotation;
+pub(crate) mod shared_org_rotation_members;
+pub mod shared_org_rotation_refusals;
 mod wire;

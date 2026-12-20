@@ -1,21 +1,25 @@
 /** The live connection that a check runs on, as the engine's status gives it. */
 export interface KeyRotationConnection {
-  /** The user's personal organization. */
+  /** The organization whose groups the check is about. */
   readonly organizationId: string;
   /** Whether sync has nothing in flight that a check would hold up. */
   readonly quiet: boolean;
   readonly userId: string;
 }
 
-/** `skipped` means that local state ruled the check out, at no request. */
+/** `skipped` means that a check was ruled out before the engine was asked. */
 export type KeyRotationOutcome = "checked" | "failed" | "skipped";
 
 export interface KeyRotationTiming {
+  /** How long a new connection is left to the first sync. */
+  readonly afterConnectMs: number;
   /** Between two checks, and the first retry's delay. */
   readonly minIntervalMs: number;
   readonly maxRetryMs: number;
   /** How long a due check waits for sync to become quiet. */
   readonly maxQuietWaitMs: number;
+  /** When a finished check is due again without a reason, or null for never. */
+  readonly repeatMs: number | null;
 }
 
 interface LastCheck {
@@ -59,8 +63,8 @@ export type EngineKeyRotationEvent =
       readonly connection: KeyRotationConnection | null;
       readonly type: "status-pushed" | "status-read";
     }
-  /** A removal here could not rotate the personal organization. */
-  | { readonly type: "removal-unfinished" }
+  /** Something happened that a check may find work in. */
+  | { readonly type: "check-wanted" }
   | {
       readonly check: KeyRotationCheck;
       readonly outcome: KeyRotationOutcome;
@@ -81,10 +85,16 @@ const NOTHING_DUE: LiveState = {
   status: "waiting",
 };
 
+/** Makes a check due at `at`, unless it is due sooner. */
+function due({ dueSince }: KeyRotationProgress, at: number): number {
+  return dueSince === null ? at : Math.min(dueSince, at);
+}
+
 function onStatus(
   state: LiveState,
   connection: KeyRotationConnection | null,
   now: number,
+  { afterConnectMs }: KeyRotationTiming,
 ): LiveState {
   if (!connection) {
     return state.connection ? { ...state, connection: null } : state;
@@ -96,7 +106,9 @@ function onStatus(
       ? state
       : { ...NOTHING_DUE, owner: { organizationId, userId } };
   // A removal elsewhere may have been missed while there was no connection.
-  const dueSince = own.connection ? own.dueSince : (own.dueSince ?? now);
+  const dueSince = own.connection
+    ? own.dueSince
+    : due(own, now + afterConnectMs);
   return { ...own, connection, dueSince };
 }
 
@@ -105,13 +117,15 @@ function onCheckFinished(
   check: KeyRotationCheck,
   outcome: KeyRotationOutcome,
   now: number,
+  { repeatMs }: KeyRotationTiming,
 ): LiveState {
   if (state.status !== "checking" || state.check !== check) return state;
   const { connection, dueSince, last, owner } = state;
   const failed = outcome === "failed";
+  const nextDue = failed ? 0 : repeatMs;
   return {
     connection,
-    dueSince: failed ? (dueSince ?? now) : dueSince,
+    dueSince: nextDue === null ? dueSince : due(state, now + nextDue),
     last: {
       at: now,
       failures: failed ? (last?.failures ?? 0) + 1 : 0,
@@ -175,14 +189,15 @@ function follow(
   state: LiveState,
   event: Exclude<EngineKeyRotationEvent, { type: "stopped" }>,
   now: number,
+  timing: KeyRotationTiming,
 ): LiveState {
   switch (event.type) {
     case "status-pushed":
-      return onStatus(state, event.connection, now);
-    case "removal-unfinished":
-      return { ...state, dueSince: state.dueSince ?? now };
+      return onStatus(state, event.connection, now, timing);
+    case "check-wanted":
+      return { ...state, dueSince: due(state, now) };
     case "check-finished":
-      return onCheckFinished(state, event.check, event.outcome, now);
+      return onCheckFinished(state, event.check, event.outcome, now, timing);
     case "status-read": // Older than what has been pushed since.
     case "time-passed":
       return state;
@@ -190,8 +205,8 @@ function follow(
 }
 
 /**
- * Decides when this install looks for groups of the personal organization that
- * are still wrapped to a user key from before a device was removed. Checks run
+ * Decides when this install looks for groups of one organization that are still
+ * wrapped to a user key from before a device was removed. Checks run
  * one at a time, and a failed one stays due. Events that do not apply leave the
  * state unchanged.
  */
@@ -204,9 +219,13 @@ export function transitionEngineKeyRotation(
   if (state.status === "stopped") return state;
   if (event.type === "stopped") return { status: "stopped" };
   if (state.status !== "reading")
-    return startNext(follow(state, event, now), now, timing);
+    return startNext(follow(state, event, now, timing), now, timing);
   return event.type === "status-read" || event.type === "status-pushed"
-    ? startNext(onStatus(NOTHING_DUE, event.connection, now), now, timing)
+    ? startNext(
+        onStatus(NOTHING_DUE, event.connection, now, timing),
+        now,
+        timing,
+      )
     : state;
 }
 

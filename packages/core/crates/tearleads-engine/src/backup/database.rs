@@ -22,6 +22,7 @@ const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize",
 pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "blob_thumbnails",
     "local_sync_notices",
+    "organization_key_looks",
     "pending_personal_org_rotations",
     "user_device_chain_checkpoints",
     "user_device_enrollments",

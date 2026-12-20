@@ -1,0 +1,301 @@
+//! Whether an organization's member keys should be looked at now.
+//!
+//! The server announces a member's new key to nobody, and asking for it costs a
+//! request per member. So an administrator's install asks once a day, when the
+//! organization changed, or when it happens to know of a newer key already.
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, get_trusted_user_identity_pin,
+};
+use tearleads_client::repos::key_looks::{
+    OrganizationKeyLook, get_organization_key_look, save_organization_key_look,
+};
+use tearleads_client::repos::org_read_model::{
+    OrgDirectoryUserStatus, OrgGroupRow, load_org_directory_users, load_org_groups,
+    load_org_read_model_requester,
+};
+use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+
+use super::shared_org_rotation::KeyLookState;
+use super::shared_org_rotation_refusals::encode_key_refusals;
+use crate::auth::device_keys::decode_key_epoch_secrets;
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::{SyncError, f64_to_u64};
+
+/// How often an organization is looked at that gives no reason to.
+pub const LOOK_AT_MEMBER_KEYS_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long a look counts although the organization has changed since. One that
+/// left a refused group does not count then, because the change may have ended the
+/// refusal. The keys that it read are kept, see `UnfinishedKeyLook::finish`.
+const LOOK_AFTER_CHANGE_EVERY_MS: i64 = 10 * 60 * 1000;
+
+/// What an install knew when it finished a look.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedKeyLook {
+    /// When the look finished.
+    pub at_ms: i64,
+    /// The cursor of the organization's read model at that time.
+    pub feed_cursor: String,
+    /// See [`KeyLookFacts::reasons`].
+    pub reasons: BTreeSet<String>,
+    /// The groups that kept their keys, see
+    /// [`encode_key_refusals`](super::shared_org_rotation_refusals::encode_key_refusals).
+    pub refusals: Vec<Value>,
+    /// How many looks in a row ended with a refusal.
+    pub refused_times: u32,
+}
+
+/// Whether a look starts or goes on now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyLookStart {
+    /// It does, and this is what the install knows.
+    Due(KeyLookFacts),
+    /// It does not. The last one left these groups with their keys.
+    NotDue {
+        /// See [`FinishedKeyLook::refusals`].
+        refusals: Vec<Value>,
+    },
+}
+
+/// What the decision rests on. Nothing in it costs a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyLookFacts {
+    /// The cursor of the organization's read model that the user last applied.
+    pub feed_cursor: String,
+    /// What this install knows without a request and a look could act on: member
+    /// keys that are newer than the ones a group is wrapped for, as
+    /// `{userId}:{keyEpoch}`, and refused members whom it has verified itself, as
+    /// `{userId}:verified`.
+    pub reasons: BTreeSet<String>,
+    /// Whether the organization has somebody besides the user.
+    pub has_other_members: bool,
+    /// The last look that finished.
+    pub last: Option<FinishedKeyLook>,
+}
+
+/// How long to wait after the given number of looks that ended with a refusal.
+/// Each one doubles the wait, until the daily look is sooner.
+fn retry_refused_after_ms(refused_times: u32) -> i64 {
+    let doublings = refused_times.saturating_sub(1).min(10);
+    (LOOK_AFTER_CHANGE_EVERY_MS << doublings).min(LOOK_AT_MEMBER_KEYS_EVERY_MS)
+}
+
+/// Decides whether to look at the organization now.
+#[must_use]
+pub fn should_look_at_member_keys(facts: &KeyLookFacts, now_ms: i64) -> bool {
+    let last = facts.last.as_ref();
+    let is_news = |key: &String| last.is_none_or(|last| !last.reasons.contains(key));
+    if facts.reasons.iter().any(is_news) {
+        return true;
+    }
+    let refused_times = last.map_or(0, |last| last.refused_times);
+    if !facts.has_other_members && refused_times == 0 {
+        return false;
+    }
+    let Some(last) = last else {
+        return true;
+    };
+    // The clock was moved back, so the stored time says nothing.
+    if last.at_ms > now_ms {
+        return true;
+    }
+    let age = now_ms - last.at_ms;
+    let changed = last.feed_cursor != facts.feed_cursor;
+    let wait = if refused_times > 0 {
+        retry_refused_after_ms(refused_times)
+    } else {
+        LOOK_AT_MEMBER_KEYS_EVERY_MS
+    };
+    age >= wait || (changed && (refused_times > 0 || age >= LOOK_AFTER_CHANGE_EVERY_MS))
+}
+
+/// Reads the facts and decides. Nothing is due for a user who is no administrator
+/// of the organization as far as this install knows.
+///
+/// # Errors
+/// Returns [`SyncError`] if local state cannot be read.
+pub fn begin_key_look<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    executor: &DefaultSyncLaneExecutor,
+    api_origin: &str,
+    organization_id: &str,
+    user_id: &str,
+    now_ms: i64,
+) -> Result<KeyLookStart, SyncError> {
+    let Some(facts) = read_facts(storage, executor, api_origin, organization_id, user_id)? else {
+        return Ok(KeyLookStart::NotDue {
+            refusals: Vec::new(),
+        });
+    };
+    let is_under_way = executor.unfinished_key_look().is_at(organization_id);
+    Ok(
+        if is_under_way || should_look_at_member_keys(&facts, now_ms) {
+            KeyLookStart::Due(facts)
+        } else {
+            KeyLookStart::NotDue {
+                refusals: facts.last.map(|last| last.refusals).unwrap_or_default(),
+            }
+        },
+    )
+}
+
+/// Records the look if it has finished. One that goes on in the next run, or that
+/// failed, does not count.
+///
+/// # Errors
+/// Returns [`SyncError`] if local state cannot be written.
+pub fn record_finished_key_look<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: &str,
+    user_id: &str,
+    facts: KeyLookFacts,
+    state: &KeyLookState,
+    now_ms: i64,
+) -> Result<(), SyncError> {
+    let refusals = match state {
+        KeyLookState::Unfinished => return Ok(()),
+        KeyLookState::Finished => Vec::new(),
+        KeyLookState::Refused(refusals) => encode_key_refusals(refusals),
+    };
+    let refused_times = if refusals.is_empty() {
+        0
+    } else {
+        facts
+            .last
+            .map_or(0, |last| last.refused_times)
+            .saturating_add(1)
+    };
+    let mut reasons = facts.reasons;
+    reasons.extend(verified_members(storage, api_origin, &refusals)?);
+    let reasons: Vec<String> = reasons.into_iter().collect();
+    save_organization_key_look(
+        storage,
+        organization_id,
+        user_id,
+        &OrganizationKeyLook {
+            looked_at_ms: now_ms,
+            feed_cursor: facts.feed_cursor,
+            reasons_json: Value::from(reasons).to_string(),
+            refusals_json: Value::from(refusals).to_string(),
+            refused_times: i64::from(refused_times),
+        },
+    )?;
+    Ok(())
+}
+
+fn read_facts<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    executor: &DefaultSyncLaneExecutor,
+    api_origin: &str,
+    organization_id: &str,
+    user_id: &str,
+) -> Result<Option<KeyLookFacts>, SyncError> {
+    let Some(requester) = load_org_read_model_requester(storage, organization_id, user_id)? else {
+        return Ok(None);
+    };
+    // The server says this, so it only saves requests. The rotation checks the
+    // signed policies.
+    if !requester.is_org_admin {
+        return Ok(None);
+    }
+    let groups = load_org_groups(storage, organization_id)?;
+    let has_other_members = load_org_directory_users(storage, organization_id)?
+        .iter()
+        .any(|user| user.user_id != user_id && user.status == OrgDirectoryUserStatus::Active);
+    let last =
+        get_organization_key_look(storage, organization_id, user_id)?.map(|last| FinishedKeyLook {
+            at_ms: last.looked_at_ms,
+            feed_cursor: last.feed_cursor,
+            reasons: serde_json::from_str(&last.reasons_json).unwrap_or_default(),
+            refusals: serde_json::from_str(&last.refusals_json).unwrap_or_default(),
+            refused_times: u32::try_from(last.refused_times).unwrap_or(0),
+        });
+    let mut reasons = known_newer_keys(storage, executor, api_origin, user_id, &groups)?;
+    if let Some(last) = &last {
+        reasons.extend(verified_members(storage, api_origin, &last.refusals)?);
+    }
+    Ok(Some(KeyLookFacts {
+        feed_cursor: requester.applied_cursor,
+        reasons,
+        has_other_members,
+        last,
+    }))
+}
+
+/// The members in `refusals` whom this install has verified itself, which is a
+/// reason to try again if it had not when they were refused.
+fn verified_members<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    refusals: &[Value],
+) -> Result<BTreeSet<String>, SyncError> {
+    let user_ids = refusals
+        .iter()
+        .filter_map(|refusal| refusal.get("userId").and_then(Value::as_str));
+    let mut verified = BTreeSet::new();
+    for user_id in user_ids.collect::<BTreeSet<_>>() {
+        if get_trusted_user_identity_pin(storage, api_origin, user_id)?
+            .is_some_and(|pin| pin.provenance >= IdentityPinProvenance::Link)
+        {
+            let _ = verified.insert(format!("{user_id}:verified"));
+        }
+    }
+    Ok(verified)
+}
+
+/// Compares the wraps of the cached groups with the user's own keys, and with
+/// the device chains that this session has verified for other reasons.
+fn known_newer_keys<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    executor: &DefaultSyncLaneExecutor,
+    api_origin: &str,
+    own_user_id: &str,
+    groups: &[OrgGroupRow],
+) -> Result<BTreeSet<String>, SyncError> {
+    let own_epoch = get_user_device_enrollment(storage, api_origin, own_user_id)?
+        .filter(|row| row.status == DeviceEnrollmentStatus::Enrolled)
+        .map(|row| decode_key_epoch_secrets(&row.key_epoch_secrets))
+        .transpose()?
+        .map_or(0, |secrets| secrets.len() as u64);
+    let mut reasons = BTreeSet::new();
+    for group in groups {
+        let Some(bundle) = get_current_principal_policy_bundle(storage, "group", &group.group_id)?
+        else {
+            continue;
+        };
+        // An unreadable cache is replaced by the next sync. It is no news.
+        let Ok(stored) = serde_json::from_str::<Value>(&bundle.current_member_envelopes_json)
+        else {
+            continue;
+        };
+        let envelopes = stored.get("envelopes").unwrap_or(&stored).as_array();
+        for envelope in envelopes.into_iter().flatten() {
+            let (Some(user_id), Some(wrapped)) = (
+                envelope.get("userId").and_then(Value::as_str),
+                envelope.get("userKeyEpoch").and_then(Value::as_u64),
+            ) else {
+                continue;
+            };
+            let mut current = executor
+                .trusted_user_chain(user_id)
+                .map(|chain| f64_to_u64(chain.head_key_epoch))
+                .transpose()?
+                .unwrap_or(0);
+            if user_id == own_user_id {
+                current = current.max(own_epoch);
+            }
+            if current > wrapped {
+                let _ = reasons.insert(format!("{user_id}:{current}"));
+            }
+        }
+    }
+    Ok(reasons)
+}

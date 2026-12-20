@@ -190,6 +190,17 @@ export class Device {
     );
   }
 
+  /**
+   * Makes the last look at the members' keys of every organization a day older,
+   * so that the next one is due. Nothing else on this install notices.
+   */
+  letADayPassSinceKeyLooks(): void {
+    this.storage.sql.run(
+      'UPDATE "organization_key_looks" SET looked_at_ms = looked_at_ms - ?',
+      [24 * 60 * 60_000],
+    );
+  }
+
   get retiredGroupGrants(): readonly string[] {
     return readRetiredGroupGrantsFromDb(this.storage.sql);
   }

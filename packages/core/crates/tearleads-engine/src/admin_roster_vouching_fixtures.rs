@@ -3,12 +3,16 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{
+    HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
+};
+use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
 use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserIdentityPin};
 use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
@@ -24,8 +28,9 @@ use crate::admin::roster_vouching::{
 use crate::admin_policy_history_tests::{chain_entry, wire_state};
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
+    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
 };
+use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
@@ -59,8 +64,22 @@ pub(crate) struct RosterUser {
     pub(crate) device_head: Value,
 }
 
+/// The database and the server's chain behind a [`RosterUser`]'s device.
+pub(crate) struct RosterDevice {
+    _dir: TempTestDir,
+    pub(crate) db: NativeSqliteConnection,
+    chain: StatefulDeviceChainHttp,
+}
+
 impl RosterUser {
     pub(crate) fn create(rng: &mut TestRng, user_id: &'static str) -> Self {
+        Self::create_with_device(rng, user_id).0
+    }
+
+    pub(crate) fn create_with_device<R: RngPort>(
+        rng: &mut R,
+        user_id: &'static str,
+    ) -> (Self, RosterDevice) {
         let dir = TempTestDir::new("roster-user");
         let mut db = open_chacha_db(&dir, "roster.db", 0x11);
         let root = gen_root_keys(rng);
@@ -95,7 +114,7 @@ impl RosterUser {
         else {
             panic!("expected enrolled outcome");
         };
-        let keys = crate::auth::device_enrollment::decode_enrollment_keys(&enrollment).unwrap();
+        let keys = decode_enrollment_keys(&enrollment).unwrap();
         let pair = derive_user_encryption_key_pair(&key_epoch_secrets[0]).unwrap();
         let bundle_fp = user_identity_bundle_fingerprint(
             ORIGIN,
@@ -103,7 +122,7 @@ impl RosterUser {
             &root.signing_public_key,
             &root.recovery_public_key,
         );
-        Self {
+        let user = Self {
             user_id,
             root,
             device_id: keys.device_id,
@@ -113,9 +132,52 @@ impl RosterUser {
             enc_pk: pair.public_key,
             enc_sk: pair.secret_key.to_vec(),
             bundle_fp,
-            device_links: chain_http.links,
-            device_head: chain_http.head.unwrap(),
-        }
+            device_links: chain_http.links.clone(),
+            device_head: chain_http.head.clone().unwrap(),
+        };
+        let device = RosterDevice {
+            _dir: dir,
+            db,
+            chain: chain_http,
+        };
+        (user, device)
+    }
+
+    /// Gives the user a new key, as a removed device does. What was wrapped for
+    /// the user before, and [`Self::target`], keep the old one.
+    pub(crate) fn renew_key<R: RngPort>(&mut self, rng: &mut R, device: &mut RosterDevice) {
+        let clock = FixedClock(1_775_000_000_000);
+        let row = get_user_device_enrollment(&mut device.db, ORIGIN, self.user_id)
+            .unwrap()
+            .unwrap();
+        let keys = decode_enrollment_keys(&row).unwrap();
+        let mut client = SyncHttpClient::new(ORIGIN, &mut device.chain, &clock).unwrap();
+        client
+            .set_session(SessionContext {
+                user_id: self.user_id.to_owned(),
+                token: "tok".to_owned(),
+                issued_at_ms: clock.0,
+                login_ws_ticket: None,
+            })
+            .unwrap();
+        let _ = rotate_user_device_key_epoch(
+            &mut device.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            rng,
+            self.user_id,
+            &self.root.signing_public_key,
+            &self.root.recovery_public_key,
+            DeviceMutationActor::Device {
+                device_id: &keys.device_id,
+                signing_secret_key: &keys.signing_secret_key,
+                encapsulation_secret_key: &keys.encapsulation_secret_key,
+            },
+            NOW_ISO,
+        )
+        .unwrap();
+        self.device_links.clone_from(&device.chain.links);
+        self.device_head = device.chain.head.clone().unwrap();
     }
 
     pub(crate) fn root_signer(&self) -> PrincipalSigner<'_> {
@@ -366,6 +428,7 @@ pub(crate) fn run_verify(
             members_group_id,
             members_state_hash,
             signers: &[],
+            operation: "test.roster_vouch",
             now_iso: NOW_ISO,
         },
     )

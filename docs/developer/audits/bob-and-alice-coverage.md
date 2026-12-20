@@ -32,10 +32,13 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 63 test files: 57 scenarios, 5 harness tests, and
+There are 68 test files: 62 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
 The timings table has 61. The missing ones are `staleDirectory`, added by #4099
-a day after #4092 last refreshed the table, and `deviceRemovalRotationRetry`.
+a day after #4092 last refreshed the table, `deviceRemovalRotationRetry`,
+`sharedOrgKeyLook`, and four that have no row below either:
+`deviceSignedOrganizationChanges`, `falseTrashListing`,
+`organizationProfileDevices`, and `trashPurgePlacement`.
 
 ## How the verdicts were given
 
@@ -204,7 +207,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`healFromBehind`](../../../packages/bob-and-alice/src/scenarios/healFromBehind.test.ts) | 32.8 | A writer, or a rename, that comes after a revoke heals the old key bundle. | Accepting the healed bundle. | None. |
 | [`groupPaths`](../../../packages/bob-and-alice/src/scenarios/groupPaths.test.ts) | 31.4 | Access lasts while any group grants it. | Access per group. | None. |
 | [`deviceFirstCatchUp`](../../../packages/bob-and-alice/src/scenarios/deviceFirstCatchUp.test.ts) | 31.0 | A settled reload syncs no note, and an edit syncs only that note. A boot cut short still owes its listing. Sharing is setup. | Little. | Sim `a_restart_reads_only_what_changed`, `an_owed_listing_is_sent_once_and_before_the_acknowledgement`, and `a_settled_restart_lists_nothing_before_it_is_acknowledged`. Left out: a listing that fails with `503`, a peer's new note found without an acknowledgement, another user's folder. |
-| [`sharedGroupAutoRotation`](../../../packages/bob-and-alice/src/scenarios/sharedGroupAutoRotation.test.ts) | 30.4 | After a member removes a phone, an admin's next refresh rotates the groups, and the old key stops working. | The phone's refused sign-in. | None. |
+| [`sharedGroupAutoRotation`](../../../packages/bob-and-alice/src/scenarios/sharedGroupAutoRotation.test.ts) | 30.4 | After a member removes a phone, an admin's install rotates the groups a day later by itself, and the old key stops working. | The phone's refused sign-in. | None. |
 | [`overlappingGrants`](../../../packages/bob-and-alice/src/scenarios/overlappingGrants.test.ts) | 30.1 | A direct grant outlives a group's, and an open editor becomes writable. | The refused edits. | Live 07 overlaps two direct grants, one on the folder above. Left out: a group's grant, the refused edits, the open editor. |
 | [`documentDekKeyring`](../../../packages/bob-and-alice/src/scenarios/documentDekKeyring.test.ts) | 29.2 | A new device opens three key epochs without asking for the key log, and recovers from a damaged keyring. | The key log. | None. |
 | [`allVoidUnlink`](../../../packages/bob-and-alice/src/scenarios/allVoidUnlink.test.ts) | 18.5 | A reader that voided every update can still unlink the document. | Accepting the unlink. | None. |
@@ -219,6 +222,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. The test injects that refusal. | Accepting the combined commit. | None. |
 | [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a member from a group without knowing that they are now an admin. | Accepting the commits. | None. |
 | [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart, also without root keys, and after a reload. Later starts look once, with two reads. | Accepting the late commit. | The unit tests of the trigger, which use a fake engine. |
+| [`sharedOrgKeyLook`](../../../packages/bob-and-alice/src/scenarios/sharedOrgKeyLook.test.ts) | not timed | An administrator who did not found the organization rotates it for a member they never verified, after the first read failed with `503`. A second start on the same day reads no member's keys. | Accepting a rotation that another administrator signed. | `admin_shared_org_rotation_tests.rs` and `engineKeyRotationShared.test.ts`, each with a fake on the other side. |
 
 ## Simulator features that would help
 

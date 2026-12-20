@@ -220,7 +220,7 @@ fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     );
     let incidents = list_security_incidents(&mut db, 20).unwrap();
     assert_ne!(incidents.len(), 0);
-    assert_eq!(incidents[0].operation, "container.share.roster_vouch");
+    assert_eq!(incidents[0].operation, "test.roster_vouch");
 }
 
 #[test]

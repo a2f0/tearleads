@@ -22,7 +22,11 @@ import {
   resolveMutationActor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
-import { reportUnfinishedRemoval } from "./engineKeyRotationRetries";
+import {
+  type GroupKeyRefusal,
+  readGroupKeyRefusals,
+} from "./engineGroupKeyRefusals";
+import { reportDeviceRemoval } from "./engineKeyRotationRemovals";
 
 export type { EngineTwoFactorSetupResult } from "./engineTwoFactorWorkflow";
 export {
@@ -209,23 +213,26 @@ export function updateEngineDeviceDescriptor(
   );
 }
 
-export async function flushEnginePersonalOrgRotation(
+interface KeyRotationOptions {
+  readonly apiBaseUrl?: string | undefined;
+  readonly organizationId?: string | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly userId?: string | null | undefined;
+}
+
+/** Returns what the engine answered, which is nothing if there is no user. */
+async function runKeyRotation(
   client: EngineClient,
   tearleads: Tearleads,
-  options?: {
-    readonly apiBaseUrl?: string | undefined;
-    readonly includeAllMembers?: boolean | undefined;
-    readonly organizationId?: string | null | undefined;
-    readonly signal?: AbortSignal | undefined;
-    readonly userId?: string | null | undefined;
-  },
-): Promise<boolean> {
+  includeAllMembers: boolean,
+  options?: KeyRotationOptions,
+): Promise<Readonly<Record<string, unknown>>> {
   const userId = options?.userId ?? tearleads.session.userId;
   const organizationId =
     options?.organizationId ?? tearleads.session.snapshot.defaultOrganizationId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
   if (!userId || !organizationId || !rootPub) {
-    return false;
+    return {};
   }
   const actor = await resolvePreferredDeviceActor(
     client,
@@ -233,13 +240,11 @@ export async function flushEnginePersonalOrgRotation(
     options?.apiBaseUrl,
     userId,
   );
-  const data = await runEngineRemoteOrgWorkflow(
+  return runEngineRemoteOrgWorkflow(
     client,
     {
       actor,
-      ...(options?.includeAllMembers === true
-        ? { includeAllMembers: true }
-        : {}),
+      ...(includeAllMembers ? { includeAllMembers } : {}),
       operation: "flushPersonalOrgRotation",
       organizationId,
       rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
@@ -248,7 +253,36 @@ export async function flushEnginePersonalOrgRotation(
     },
     { signal: options?.signal },
   );
+}
+
+/** Rotates the groups of the user's personal organization if one needs it. */
+export async function flushEnginePersonalOrgRotation(
+  client: EngineClient,
+  tearleads: Tearleads,
+  options?: KeyRotationOptions,
+): Promise<boolean> {
+  const data = await runKeyRotation(client, tearleads, false, options);
   return readNonEmptyString(readRecordField(data, "status")) === "rotated";
+}
+
+/**
+ * Runs a part of the look at the keys of a shared organization's members, which
+ * rotates a group that is wrapped for an old one. Nothing is left to do now
+ * unless the status is `continue`.
+ */
+export async function lookAtSharedOrganizationKeys(
+  client: EngineClient,
+  tearleads: Tearleads,
+  options: KeyRotationOptions & { readonly organizationId: string },
+): Promise<{
+  readonly refusals: ReadonlyArray<GroupKeyRefusal>;
+  readonly status: string | null;
+}> {
+  const data = await runKeyRotation(client, tearleads, true, options);
+  return {
+    refusals: readGroupKeyRefusals(data, options.organizationId),
+    status: readNonEmptyString(readRecordField(data, "status")),
+  };
 }
 
 export async function removeEngineDevice(
@@ -285,7 +319,7 @@ export async function removeEngineDevice(
       tearleads,
       { apiBaseUrl },
     ).catch(() => false);
-    if (!personalOrgRotated) reportUnfinishedRemoval(client);
+    reportDeviceRemoval(client, { personalOrgRotated });
     return { ...outcome, personalOrgRotated };
   }
   return outcome;

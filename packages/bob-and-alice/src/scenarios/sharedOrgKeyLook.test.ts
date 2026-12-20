@@ -1,0 +1,114 @@
+import { afterEach, expect, test } from "bun:test";
+import type { Device } from "../harness/device";
+import { expectNoSecurityIncidents } from "../harness/expectations";
+import {
+  loadBuiltinGroupIds,
+  readMemberKeyEpoch,
+} from "../harness/groupKeyEpochs";
+import { until } from "../harness/until";
+import { World } from "../harness/world";
+import type { User } from "../harness/worldTypes";
+
+const LINK_ORIGIN = "https://app.example.test";
+
+let world: World | null = null;
+afterEach(() => {
+  world?.dispose();
+  world = null;
+});
+
+function primary(user: User): Device {
+  const [device] = user.devices;
+  if (!device) throw new Error(`${user.name} has no device`);
+  return device;
+}
+
+/** Alice founds an organization. Bob administers it too, and Carol is a member. */
+async function openOrganization(current: World) {
+  const alice = await current.register("alice");
+  const bob = await current.register("bob");
+  const carol = await current.register("carol");
+  await current.addToOrganization(alice, bob);
+  await current.addToOrganization(alice, carol);
+  const [adminsId, membersId] = await loadBuiltinGroupIds(primary(alice));
+  current.model.addGroup(adminsId, [alice.userId]);
+  await current.addToGroup(alice, { id: adminsId, name: "Admins" }, bob);
+  // Alice vouches for Carol, so Bob has to know Alice, but not Carol.
+  await primary(bob).sdk.userIdentities.verifyLink(
+    await primary(alice).sdk.userIdentities.createLink(LINK_ORIGIN),
+  );
+  await primary(bob).sdk.organizations.loadDirectoryAndGroups();
+  return { alice, bob, carol, membersId };
+}
+
+/** Gives Carol a new key while no administrator is online. */
+async function removePhone(current: World, carol: User, admins: User[]) {
+  const phone = await current.restartDevice(
+    carol,
+    await current.newDevice(carol),
+  );
+  const phoneId = (await phone.sdk.session.listSessions()).find(
+    (session) => session.isCurrent,
+  )?.deviceId;
+  if (!phoneId) throw new Error("expected the phone's device");
+  for (const admin of admins) {
+    await primary(admin).idle();
+    primary(admin).setOnline(false);
+  }
+  expect(await primary(carol).sdk.devices.remove(phoneId)).toMatchObject({
+    status: "removed",
+    thisInstall: false,
+  });
+  carol.devices.splice(carol.devices.indexOf(phone), 1);
+}
+
+const chainReads = (device: Device) =>
+  device.transport.history.filter(({ path }) =>
+    path.startsWith("/auth/device-states/"),
+  );
+
+test("an administrator who did not found the organization rotates it, after an outage too", async () => {
+  world = await World.create();
+  const { alice, bob, carol, membersId } = await openOrganization(world);
+  await removePhone(world, carol, [alice, bob]);
+  expect(
+    await readMemberKeyEpoch(primary(carol), membersId, carol.userId),
+  ).toBe(1);
+
+  // Only Bob can do it from here on. The server fails the first read of
+  // Carol's keys, which must not count as a look that found nothing.
+  const offline = primary(bob);
+  offline.letADayPassSinceKeyLooks();
+  let failures = 0;
+  offline.transport.overrideResponses(
+    ({ path }) =>
+      failures === 0 && path.startsWith(`/auth/device-states/${carol.userId}`),
+    () => {
+      failures += 1;
+      return new Response("unavailable", { status: 503 });
+    },
+  );
+  const admin = await world.restartDevice(bob, offline);
+  await until(
+    async () =>
+      (await readMemberKeyEpoch(admin, membersId, carol.userId)) === 2,
+    "bob to rotate Members to Carol's new key",
+    90_000,
+  );
+  expect(failures).toBe(1);
+  await admin.idle();
+
+  // The look counts for a day. A start before that reads nobody's keys.
+  const before = chainReads(admin).length;
+  const settled = await world.restartDevice(bob, admin);
+  await settled.idle();
+  await Bun.sleep(8_000);
+  await settled.idle();
+  expect(
+    chainReads(settled)
+      .slice(before)
+      .filter(({ path }) => !path.includes(bob.userId)),
+  ).toEqual([]);
+
+  expectNoSecurityIncidents(world);
+}, 240_000);

@@ -1,162 +1,323 @@
-//! Shared-organization automatic stale group key-epoch rotation
-//! (Rust port of `sharedGroupEpochRotation.ts`), reusing the verified trust,
-//! group-policy rekey, and container-KEK rematerialization pipeline from
-//! [`super::personal_org_rotation`].
+//! Rotation of a shared organization's groups after a member's key changed.
+//!
+//! The server does not announce that a member removed a device. An
+//! administrator's install looks: it reads each member's device chain and
+//! compares the key epochs with the ones that the group keys are wrapped for. A
+//! run sends a limited number of requests and rotates at most one group. The
+//! caller repeats it until the look is finished.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
 
+use super::http::AdminHttpClient;
+use super::member_key_look::{LookedAtMembers, UnfinishedKeyLook, WrappedMember};
+use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
+use super::personal_org_rotation_rekey::rotate_one_personal_group;
+use super::personal_org_rotation_remat::{is_rotation_pending, recover_pending_rotation_journal};
+use super::personal_org_rotation_trust::{
+    ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
+    load_org_and_descriptor, trust_own_devices,
+};
+use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_snapshot::parse_snapshot_from_summary;
+use super::policy_types::OrganizationAuthorityDescriptor;
+use super::shared_org_rotation_members::{Progress, admit_recipients, read_member_keys};
+use super::shared_org_rotation_refusals::{KeyRefusal, is_temporary, list_refusals, refuse_group};
 use crate::sync::SyncError;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
-use super::http::AdminHttpClient;
-use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
-use super::personal_org_rotation_rekey::rotate_one_personal_group;
-use super::personal_org_rotation_remat::recover_pending_rotation_journal;
-use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, build_ext_auth_json, ensure_member_targets_resolved,
-    find_group_head_hash, load_group_summary, load_org_and_descriptor, trust_own_devices,
-};
-use super::policy_mutations::PrincipalMemberEnvelope;
-use super::policy_snapshot::parse_snapshot_from_summary;
+/// Names a rotation in the security incidents it causes.
+pub const ROTATION_OPERATION: &str = "principal.group.rotate";
+
+/// A run begins nothing new after this many requests. One command may send 64,
+/// and the rotation of a group needs some of them. The rest of the app waits
+/// while a command runs.
+const REQUESTS_PER_RUN: usize = 24;
+/// What is left for the members after a long history of the organization.
+const REQUESTS_AFTER_HISTORIES: usize = 8;
+
+/// How far a run of [`rotate_stale_shared_org_groups`] got.
+#[derive(Debug)]
+pub enum KeyLookState {
+    /// Every member's key was read, and no group is left to rotate.
+    Finished,
+    /// The caller runs the rotation again.
+    Unfinished,
+    /// These groups keep their keys, and nothing else is left to do.
+    Refused(Vec<KeyRefusal>),
+}
 
 /// Result of [`rotate_stale_shared_org_groups`].
 #[derive(Debug)]
 pub struct SharedOrgRotationOutcome {
-    /// Group IDs rotated during this pass (ordered `Admins`, `Members`, custom).
+    /// Groups that have a new key, including one that an earlier run committed
+    /// without learning of it.
     pub rotated_group_ids: Vec<String>,
+    /// Whether the caller has to run the rotation again.
+    pub state: KeyLookState,
     /// Cache/executor warming side effects.
     pub effects: PersonalOrgRotationEffects,
 }
 
-fn group_has_stale_member(
-    envelopes: &[PrincipalMemberEnvelope],
-    trust: &ResolvedRotationTrust,
-) -> bool {
-    envelopes.iter().any(|env| {
+/// What stays the same during one run.
+pub(super) struct RotationRun<'a> {
+    pub(super) organization_id: &'a str,
+    pub(super) user_id: &'a str,
+    pub(super) stop_at: usize,
+    pub(super) now_iso: &'a str,
+    pub(super) now_epoch_ms: i64,
+}
+
+struct LoadedOrganization {
+    summary: VerifiedPrincipalHistorySummary,
+    descriptor: OrganizationAuthorityDescriptor,
+    admins: VerifiedPrincipalHistorySummary,
+    /// The `Admins` history as the states of the other groups cite it.
+    admins_authority: Value,
+}
+
+/// Whether the group's key is wrapped for a key that a member has replaced.
+pub(super) fn has_outdated_member(wraps: &[WrappedMember], trust: &ResolvedRotationTrust) -> bool {
+    wraps.iter().any(|wrap| {
         trust
             .member_targets
-            .get(&env.user_id)
-            .is_some_and(|target| env.user_key_epoch < target.user_key_epoch)
+            .get(&wrap.user_id)
+            .is_some_and(|target| wrap.user_key_epoch < target.user_key_epoch)
     })
 }
 
-fn order_stale_group_ids(
-    stale_ids: &[String],
-    admin_group_id: &str,
-    member_group_id: &str,
+/// The groups to rotate, in order. One that was refused before is left out. A
+/// group with a member whose key was refused keeps its key, and so does every
+/// group if that member is an administrator, because each rotation also gives the
+/// organization a new key for them.
+/// `Members` comes last: the look belongs to its state and starts again after it.
+fn groups_to_rotate(
+    look: &UnfinishedKeyLook,
+    trust: &ResolvedRotationTrust,
+    descriptor: &OrganizationAuthorityDescriptor,
 ) -> Vec<String> {
-    let mut ordered = Vec::with_capacity(stale_ids.len());
-    if stale_ids.iter().any(|id| id == admin_group_id) {
-        ordered.push(admin_group_id.to_owned());
+    let wraps_of = |state_hash: &str| look.groups.get(state_hash).map(Arc::as_ref);
+    let knows_all = |wraps: &[WrappedMember]| {
+        wraps
+            .iter()
+            .all(|wrap| trust.member_targets.contains_key(&wrap.user_id))
+    };
+    let admins = find_group_head_hash(descriptor, &descriptor.admin_group_id).and_then(wraps_of);
+    if !admins.is_some_and(knows_all) {
+        return Vec::new();
     }
-    if member_group_id != admin_group_id && stale_ids.iter().any(|id| id == member_group_id) {
-        ordered.push(member_group_id.to_owned());
-    }
-    let mut custom: Vec<String> = stale_ids
+    let mut stale: Vec<String> = descriptor
+        .group_heads
         .iter()
-        .filter(|id| id.as_str() != admin_group_id && id.as_str() != member_group_id)
-        .cloned()
+        .filter(|head| !look.refused_groups.contains_key(&head.state_hash))
+        .filter(|head| {
+            wraps_of(&head.state_hash)
+                .is_some_and(|wraps| knows_all(wraps) && has_outdated_member(wraps, trust))
+        })
+        .map(|head| head.principal_id.clone())
         .collect();
-    tearleads_core::canonical::sort_stable_by(&mut custom, |a, b| compare_canonical_strings(a, b));
-    custom.dedup();
-    ordered.extend(custom);
-    ordered
+    let rank = |group_id: &String| match group_id {
+        id if *id == descriptor.admin_group_id => 0,
+        id if *id == descriptor.member_group_id => 2,
+        _ => 1,
+    };
+    sort_stable_by(&mut stale, |a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| compare_canonical_strings(a, b))
+    });
+    stale
 }
 
-/// Inspects all active groups in `organization_id` as an online admin and
-/// automatically rotates any group whose member envelopes lag behind a member's
-/// verified device-chain `userKeyEpoch` (including container KEK rematerialization).
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP failure, verification refusal, or storage error.
-#[allow(clippy::too_many_arguments)]
-fn collect_stale_shared_org_groups<S, H, K>(
+fn load_organization<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
-    trust: &mut ResolvedRotationTrust,
+    trust: &ResolvedRotationTrust,
     organization_id: &str,
-    cur_desc: &super::policy_types::OrganizationAuthorityDescriptor,
-    cur_admins: &super::policy_history::VerifiedPrincipalHistorySummary,
-    admins_snap: super::policy_mutations::CurrentPrincipalPolicySnapshot,
     now_iso: &str,
     now_epoch_ms: i64,
-) -> Vec<String>
+) -> Result<LoadedOrganization, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let admins_ext = build_ext_auth_json(cur_admins);
-    let mut group_envelopes: Vec<(String, Vec<PrincipalMemberEnvelope>)> = Vec::new();
-    let mut member_ids = BTreeSet::new();
-    for env in &admins_snap.member_envelopes {
-        let _ = member_ids.insert(env.user_id.clone());
+    let (summary, descriptor) = load_org_and_descriptor(
+        storage,
+        client,
+        trust,
+        organization_id,
+        now_iso,
+        now_epoch_ms,
+    )?;
+    let admins = load_group_summary(
+        storage,
+        client,
+        trust,
+        organization_id,
+        &descriptor.admin_group_id,
+        find_group_head_hash(&descriptor, &descriptor.admin_group_id),
+        None,
+        now_iso,
+        now_epoch_ms,
+    )?;
+    let admins_authority = build_ext_auth_json(&admins);
+    Ok(LoadedOrganization {
+        summary,
+        descriptor,
+        admins,
+        admins_authority,
+    })
+}
+
+fn load_group<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &ResolvedRotationTrust,
+    run: &RotationRun<'_>,
+    organization: &LoadedOrganization,
+    group_id: &str,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    if group_id == organization.descriptor.admin_group_id {
+        return Ok(organization.admins.clone());
     }
-    group_envelopes.push((
-        cur_desc.admin_group_id.clone(),
-        admins_snap.member_envelopes,
-    ));
-    for head in &cur_desc.group_heads {
-        if head.principal_id == cur_desc.admin_group_id {
-            continue;
-        }
-        let Ok(summary) = load_group_summary(
-            storage,
-            client,
-            trust,
-            organization_id,
-            &head.principal_id,
-            Some(&head.state_hash),
-            Some(&admins_ext),
-            now_iso,
-            now_epoch_ms,
-        ) else {
-            continue;
-        };
-        let Ok(snap) = parse_snapshot_from_summary(&summary) else {
-            continue;
-        };
-        for env in &snap.member_envelopes {
-            let _ = member_ids.insert(env.user_id.clone());
-        }
-        group_envelopes.push((head.principal_id.clone(), snap.member_envelopes));
-    }
-    for uid in member_ids {
-        let _ = ensure_member_targets_resolved(storage, client, trust, &[uid], now_iso);
-    }
-    let stale_raw: Vec<String> = group_envelopes
-        .into_iter()
-        .filter(|(_, envelopes)| group_has_stale_member(envelopes, trust))
-        .map(|(gid, _)| gid)
-        .collect();
-    order_stale_group_ids(
-        &stale_raw,
-        &cur_desc.admin_group_id,
-        &cur_desc.member_group_id,
+    load_group_summary(
+        storage,
+        client,
+        trust,
+        run.organization_id,
+        group_id,
+        find_group_head_hash(&organization.descriptor, group_id),
+        Some(&organization.admins_authority),
+        run.now_iso,
+        run.now_epoch_ms,
     )
 }
 
+/// Reads the members of every group. A read that failed ends the look with an
+/// error, because nobody knows then whether the group's key is outdated. A group
+/// whose policy was refused is left out, and the others go on.
+fn read_groups<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &mut ResolvedRotationTrust,
+    look: &mut UnfinishedKeyLook,
+    run: &RotationRun<'_>,
+    organization: &LoadedOrganization,
+) -> Result<Progress, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    for head in &organization.descriptor.group_heads {
+        if look.groups.contains_key(&head.state_hash) {
+            continue;
+        }
+        if look.unreadable_groups.contains(&head.state_hash) {
+            let _ = trust.unreadable_groups.insert(head.principal_id.clone());
+            continue;
+        }
+        if client.as_sync_client().requests_sent() >= run.stop_at {
+            return Ok(Progress::OutOfRequests);
+        }
+        let group_id = head.principal_id.as_str();
+        let snapshot = load_group(storage, client, trust, run, organization, group_id)
+            .and_then(|summary| parse_snapshot_from_summary(&summary));
+        let snapshot = match snapshot {
+            Ok(snapshot) => snapshot,
+            Err(err) if is_temporary(&err) => return Err(err),
+            Err(err) => {
+                let api_origin = client.as_sync_client().api_origin().to_owned();
+                let group = (group_id, head.state_hash.as_str());
+                refuse_group(storage, &api_origin, look, run, group, err);
+                let _ = look.unreadable_groups.insert(head.state_hash.clone());
+                let _ = trust.unreadable_groups.insert(group_id.to_owned());
+                continue;
+            }
+        };
+        let wraps = snapshot
+            .member_envelopes
+            .into_iter()
+            .map(|envelope| WrappedMember {
+                user_id: envelope.user_id,
+                user_key_epoch: envelope.user_key_epoch,
+            })
+            .collect();
+        let _ = look.groups.insert(head.state_hash.clone(), wraps);
+    }
+    Ok(Progress::Done)
+}
+
+/// Reads what is missing and returns the groups to rotate, or `None` if the run
+/// has no requests left.
+fn look_for_outdated_groups<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &mut ResolvedRotationTrust,
+    look: &mut UnfinishedKeyLook,
+    run: &RotationRun<'_>,
+    organization: &LoadedOrganization,
+) -> Result<Option<Vec<String>>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let descriptor = &organization.descriptor;
+    if read_groups(storage, client, trust, look, run, organization)? == Progress::OutOfRequests {
+        return Ok(None);
+    }
+    let member_ids: BTreeSet<String> = descriptor
+        .group_heads
+        .iter()
+        .filter_map(|head| look.groups.get(&head.state_hash))
+        .flat_map(|wraps| wraps.iter().map(|wrap| wrap.user_id.clone()))
+        .collect();
+    let member_ids = member_ids.iter().map(String::as_str);
+    if read_member_keys(storage, client, trust, look, run, member_ids)? == Progress::OutOfRequests {
+        return Ok(None);
+    }
+    if groups_to_rotate(look, trust, descriptor).is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    if admit_recipients(storage, client, trust, look, run)? == Progress::OutOfRequests {
+        return Ok(None);
+    }
+    Ok(Some(groups_to_rotate(look, trust, descriptor)))
+}
+
+/// Whether another administrator changed the organization since it was read.
+const fn lost_the_race(err: &SyncError) -> bool {
+    matches!(err, SyncError::HttpStatus { status: 409, .. })
+}
+
+/// Gives `group_id` a new key and returns `true`. Returns `false` if the next run
+/// has to go on, because another administrator was first or the group was refused.
 #[allow(clippy::too_many_arguments)]
-fn rotate_ordered_stale_groups<S, H, K, R, C>(
+fn rotate_group<S, H, K, R, C>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    actor: &PersonalOrgRotationActor<'_>,
     trust: &mut ResolvedRotationTrust,
-    organization_id: &str,
-    mut cur_org: super::policy_history::VerifiedPrincipalHistorySummary,
-    mut cur_desc: super::policy_types::OrganizationAuthorityDescriptor,
-    mut cur_admins: super::policy_history::VerifiedPrincipalHistorySummary,
-    stale_ordered: &[String],
-    now_iso: &str,
-    now_epoch_ms: i64,
+    look: &mut UnfinishedKeyLook,
+    actor: &PersonalOrgRotationActor<'_>,
+    run: &RotationRun<'_>,
+    organization: &LoadedOrganization,
+    group_id: &str,
     effects: &mut PersonalOrgRotationEffects,
-) -> Result<Vec<String>, SyncError>
+) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -164,76 +325,61 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let mut rotated_group_ids = Vec::with_capacity(stale_ordered.len());
-    for (idx, group_id) in stale_ordered.iter().enumerate() {
-        if idx > 0 {
-            (cur_org, cur_desc) = load_org_and_descriptor(
-                storage,
-                client,
-                trust,
-                organization_id,
-                now_iso,
-                now_epoch_ms,
-            )?;
-            cur_admins = load_group_summary(
-                storage,
-                client,
-                trust,
-                organization_id,
-                &cur_desc.admin_group_id,
-                find_group_head_hash(&cur_desc, &cur_desc.admin_group_id),
-                None,
-                now_iso,
-                now_epoch_ms,
-            )?;
+    let descriptor = &organization.descriptor;
+    let target = load_group(storage, client, trust, run, organization, group_id)?;
+    let is_admins = group_id == descriptor.admin_group_id;
+    let committed_before = effects.committed_requests.len();
+    let rotated = rotate_one_personal_group(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        actor,
+        trust,
+        run.organization_id,
+        &organization.summary,
+        descriptor,
+        &organization.admins,
+        &target,
+        (!is_admins).then_some(&organization.admins.head),
+        run.now_iso,
+        run.now_epoch_ms,
+        effects,
+    );
+    match rotated {
+        Ok(()) => {
+            look.lost_a_race = false;
+            Ok(true)
         }
-        let is_admins = group_id == &cur_desc.admin_group_id;
-        let target_summary = if is_admins {
-            cur_admins.clone()
-        } else {
-            let latest_admins_ext = build_ext_auth_json(&cur_admins);
-            load_group_summary(
-                storage,
-                client,
-                trust,
-                organization_id,
-                group_id,
-                find_group_head_hash(&cur_desc, group_id),
-                Some(&latest_admins_ext),
-                now_iso,
-                now_epoch_ms,
-            )?
-        };
-        let ext_head = (!is_admins).then(|| cur_admins.head.clone());
-        rotate_one_personal_group(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            actor,
-            trust,
-            organization_id,
-            &cur_org,
-            &cur_desc,
-            &cur_admins,
-            &target_summary,
-            ext_head.as_ref(),
-            now_iso,
-            now_epoch_ms,
-            effects,
-        )?;
-        rotated_group_ids.push(group_id.clone());
+        Err(err) if lost_the_race(&err) && !look.lost_a_race => {
+            look.lose_race();
+            Ok(false)
+        }
+        Err(err) if is_temporary(&err) => Err(err),
+        Err(err) => {
+            let api_origin = client.as_sync_client().api_origin().to_owned();
+            // Only a rotation that did not happen may be left out.
+            if effects.committed_requests.len() > committed_before
+                || is_rotation_pending(storage, &api_origin, run.organization_id, actor)?
+            {
+                return Err(err);
+            }
+            let group = (group_id, target.head.state_hash.as_str());
+            refuse_group(storage, &api_origin, look, run, group, err);
+            Ok(false)
+        }
     }
-    Ok(rotated_group_ids)
 }
 
-/// Rotates every group in `organization_id` that carries a stale member key epoch
-/// (ordered `Admins`, `Members`, then custom groups) when the caller is in `Admins`.
+/// Looks whether a group of `organization_id` is wrapped for a key that a member
+/// has replaced, and rotates one such group, if the caller is an administrator.
+///
+/// `look` is what the earlier runs of an unfinished look read.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP/storage failure, policy verification failure, or
-/// KEK/policy rotation failure.
+/// Returns [`SyncError`] if a read failed, so that nobody takes it for a look
+/// that found nothing, or if the rotation failed.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub fn rotate_stale_shared_org_groups<S, H, K, R, C>(
@@ -242,6 +388,7 @@ pub fn rotate_stale_shared_org_groups<S, H, K, R, C>(
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
+    look: &mut UnfinishedKeyLook,
     actor: &PersonalOrgRotationActor<'_>,
     organization_id: &str,
     now_ms: u64,
@@ -257,10 +404,10 @@ where
     let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let mut effects = PersonalOrgRotationEffects::default();
     let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
-    let _ =
+    let recovered =
         recover_pending_rotation_journal(storage, client, actor, organization_id, &mut effects)?;
-
-    let (cur_org, cur_desc) = load_org_and_descriptor(
+    let mut rotated_group_ids: Vec<String> = recovered.into_iter().collect();
+    let organization = load_organization(
         storage,
         client,
         &trust,
@@ -268,67 +415,85 @@ where
         now_iso,
         now_epoch_ms,
     )?;
-    let cur_admins = load_group_summary(
-        storage,
-        client,
-        &trust,
-        organization_id,
-        &cur_desc.admin_group_id,
-        find_group_head_hash(&cur_desc, &cur_desc.admin_group_id),
-        None,
-        now_iso,
-        now_epoch_ms,
-    )?;
-    let admins_snap = parse_snapshot_from_summary(&cur_admins)?;
-    if !admins_snap
-        .projection
+    let descriptor = &organization.descriptor;
+    if !organization
+        .admins
+        .member_user_ids
         .iter()
-        .any(|m| m.user_id == actor.user_id)
+        .any(|user_id| user_id == actor.user_id)
     {
+        *look = UnfinishedKeyLook::default();
         return Ok(SharedOrgRotationOutcome {
-            rotated_group_ids: Vec::new(),
+            rotated_group_ids,
+            state: KeyLookState::Finished,
             effects,
         });
     }
 
-    let stale_ordered = collect_stale_shared_org_groups(
-        storage,
-        client,
-        &mut trust,
-        organization_id,
-        &cur_desc,
-        &cur_admins,
-        admins_snap,
-        now_iso,
-        now_epoch_ms,
+    let members_state_hash = find_group_head_hash(descriptor, &descriptor.member_group_id)
+        .ok_or_else(|| SyncError::protocol("the organization names no Members state"))?;
+    look.resume(
+        &LookedAtMembers {
+            organization_id: organization_id.to_owned(),
+            state_hash: members_state_hash.to_owned(),
+        },
+        now_ms,
     );
-    if stale_ordered.is_empty() {
-        return Ok(SharedOrgRotationOutcome {
-            rotated_group_ids: Vec::new(),
-            effects,
-        });
+    for (user_id, chain) in look.usable_chains() {
+        trust.register_verified_user_chain(
+            user_id,
+            &chain.root_signing_public_key,
+            &chain.synced,
+        )?;
     }
-
-    let rotated_group_ids = rotate_ordered_stale_groups(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        actor,
-        &mut trust,
+    let run = RotationRun {
         organization_id,
-        cur_org,
-        cur_desc,
-        cur_admins,
-        &stale_ordered,
+        user_id: actor.user_id,
+        stop_at: REQUESTS_PER_RUN
+            .max(client.as_sync_client().requests_sent() + REQUESTS_AFTER_HISTORIES),
         now_iso,
         now_epoch_ms,
-        &mut effects,
-    )?;
-
+    };
+    let outdated =
+        look_for_outdated_groups(storage, client, &mut trust, look, &run, &organization)?;
+    let more_to_rotate = match outdated.as_deref() {
+        None => true,
+        Some([]) => false,
+        Some([group_id, rest @ ..]) => {
+            let is_rotated = rotate_group(
+                storage,
+                client,
+                crypto,
+                rng,
+                held,
+                &mut trust,
+                look,
+                actor,
+                &run,
+                &organization,
+                group_id,
+                &mut effects,
+            )?;
+            if is_rotated {
+                rotated_group_ids.push(group_id.clone());
+            }
+            !is_rotated || !rest.is_empty()
+        }
+    };
+    let state = if more_to_rotate {
+        KeyLookState::Unfinished
+    } else {
+        let refusals = list_refusals(look, &trust, descriptor);
+        look.finish(!refusals.is_empty());
+        if refusals.is_empty() {
+            KeyLookState::Finished
+        } else {
+            KeyLookState::Refused(refusals)
+        }
+    };
     Ok(SharedOrgRotationOutcome {
         rotated_group_ids,
+        state,
         effects,
     })
 }

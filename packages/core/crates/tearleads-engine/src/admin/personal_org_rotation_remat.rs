@@ -19,8 +19,9 @@ use super::personal_org_rotation_trust::{
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal::{
-    AuthoredPrincipalMutation, DeviceSignerScope, JournalRecoveryOutcome, JournalSigningKeypair,
-    JournalSubmitOutcome, PrincipalMutationJournalScope, recover_journaled_principal_mutation,
+    AuthoredPrincipalMutation, DeviceSignerScope, JournalReadResult, JournalRecoveryOutcome,
+    JournalSigningKeypair, JournalSubmitOutcome, PrincipalMutationJournalScope,
+    read_journaled_principal_mutation, recover_journaled_principal_mutation,
     submit_journaled_principal_mutation,
 };
 use super::policy_mutations::{
@@ -91,7 +92,9 @@ where
     );
     let admins_ext = build_ext_auth_json(admins_summary);
     for head in &descriptor.group_heads {
-        if !all_groups.contains_key(&head.principal_id) {
+        if !all_groups.contains_key(&head.principal_id)
+            && !trust.unreadable_groups.contains(&head.principal_id)
+        {
             let loaded = load_group_summary(
                 storage,
                 client,
@@ -153,6 +156,19 @@ pub(super) fn build_rotation_journal_scope(
             fingerprint: active_signer_fp,
         }),
     }
+}
+
+/// Whether a rotation was sent whose outcome is unknown.
+pub(super) fn is_rotation_pending<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: &str,
+    actor: &PersonalOrgRotationActor<'_>,
+) -> Result<bool, SyncError> {
+    let scope = build_rotation_journal_scope(api_origin, organization_id, actor);
+    let saved =
+        read_journaled_principal_mutation(storage, &scope, actor.signer_signing_public_key)?;
+    Ok(!matches!(saved, JournalReadResult::Empty))
 }
 
 /// Replays and clears any pending `principal_mutation_journal` entry for this

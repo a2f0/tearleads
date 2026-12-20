@@ -271,6 +271,14 @@ pins this.
 A check that sends requests is an exclusive workflow, so a write that the user
 makes meanwhile waits for it.
 
+### The daily look at shared organizations
+
+This is the one exception to the rule that an idle start sends no extra
+requests. Once in 24 hours, an administrator's install
+[reads the keys of all members](request-budgets/shared-key-look.md), one request
+each. Until then, a removed device can open what is written to a shared group:
+for up to a day, and for longer if no administrator's client runs.
+
 ## Explorer refresh and rebuild
 
 Explorer's Refresh lists the folders and their documents, and reads none when

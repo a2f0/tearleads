@@ -17,7 +17,7 @@ use super::policy_history_persist::{
     FinalizeHistoryContext, finalize_verified_history, names_outdated_group,
 };
 use super::policy_history_signers::{
-    add_device_signers, missing_device_signers, pinned_chain_target,
+    add_device_signers, add_pinned_root_signers, missing_device_signers, pinned_chain_target,
 };
 use super::policy_history_walk::{
     HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, extract_state_hash,
@@ -269,6 +269,7 @@ impl PolicyHistoryReadStep {
     ) -> Result<Progress, SyncError> {
         let page = parse_policy_page(body, walk.after_version, self.known_current_state())?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page.current_state)?;
+        add_pinned_root_signers(storage, api_origin, &page.entries, &mut walk.signers);
         let remaining = missing_device_signers(&page.entries, &walk.signers, &walk.warmed_users);
         let warmup = Box::new(SignerWarmup {
             page,

@@ -218,6 +218,7 @@ export {
   CONTAINER_TREE_ENGINE_SLICE_ID,
   ENGINE_SLICE_IDS,
   isEngineSliceId,
+  ORGANIZATION_ENGINE_SLICE_ID,
 } from "./engineSliceTypes";
 export type {
   EngineWasmBlobStore,

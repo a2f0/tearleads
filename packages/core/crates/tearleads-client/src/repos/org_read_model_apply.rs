@@ -8,12 +8,12 @@ use crate::ports::{SqlValue, StoragePort};
 use super::org_read_model::{load_org_groups, load_org_read_model_state};
 use super::org_read_model_lanes::{apply_directory_lane, apply_grants_lane, apply_groups_lane};
 use super::org_read_model_types::{
-    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgReadModelMode, OrgReadModelStateRow,
-    ReplacedGroupMembership,
+    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgReadModelMode, OrgReadModelRequesterRow,
+    OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, req_i64, req_text,
-    run_in_savepoint,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, req_bool, req_i64,
+    req_text, run_in_savepoint,
 };
 
 fn validate_memberships(
@@ -442,4 +442,36 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
         }
         Ok(ApplyOrgReadModelOutcome::Applied)
     })
+}
+
+/// Loads what `requester_user_id` last applied of `organization_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn load_org_read_model_requester<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    requester_user_id: &str,
+) -> Result<Option<OrgReadModelRequesterRow>, RepoError> {
+    let table = "organization_read_model_requesters";
+    let res = exec_sql(
+        storage,
+        r#"SELECT organization_id, user_id, is_org_admin, applied_cursor, updated_at
+           FROM "organization_read_model_requesters"
+           WHERE organization_id = ?1 AND user_id = ?2"#,
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(requester_user_id.to_owned()),
+        ],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(OrgReadModelRequesterRow {
+        organization_id: req_text(row, table, "organization_id")?,
+        user_id: req_text(row, table, "user_id")?,
+        is_org_admin: req_bool(row, table, "is_org_admin")?,
+        applied_cursor: req_text(row, table, "applied_cursor")?,
+        updated_at: req_text(row, table, "updated_at")?,
+    }))
 }

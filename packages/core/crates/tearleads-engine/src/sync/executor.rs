@@ -32,6 +32,7 @@ use super::mutations::author::{
 };
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
+use crate::admin::member_key_look::UnfinishedKeyLook;
 
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified
 /// container, document, and attachment synchronization without any synthetic
@@ -57,6 +58,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) verified_container_projections: StringMap<Value>,
     pub(super) prefetched_doc_pulls: StringMap<(Option<String>, u32, DocumentSyncResponseWire)>,
     pub(super) projection_cache_state: super::executor_caches::ProjectionCacheState,
+    unfinished_key_look: UnfinishedKeyLook,
     stats: SyncExecutorStats,
 }
 
@@ -110,6 +112,7 @@ impl DefaultSyncLaneExecutor {
             verified_container_projections: StringMap::new(),
             prefetched_doc_pulls: StringMap::new(),
             projection_cache_state: super::executor_caches::ProjectionCacheState::default(),
+            unfinished_key_look: UnfinishedKeyLook::default(),
             stats: SyncExecutorStats::default(),
         }
     }
@@ -136,6 +139,17 @@ impl DefaultSyncLaneExecutor {
         }
         let _ = self.signer_public_keys.insert(identity, public_key);
         Ok(())
+    }
+
+    /// The look at an organization's member keys that this session has not finished.
+    #[must_use]
+    pub const fn unfinished_key_look(&self) -> &UnfinishedKeyLook {
+        &self.unfinished_key_look
+    }
+
+    /// Like [`Self::unfinished_key_look`], to go on with it.
+    pub const fn unfinished_key_look_mut(&mut self) -> &mut UnfinishedKeyLook {
+        &mut self.unfinished_key_look
     }
 
     /// Registers a verified [`SyncedUserDeviceChain`] (preserving every verified

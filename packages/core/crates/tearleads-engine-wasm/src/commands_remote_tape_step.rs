@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -293,6 +294,7 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
     let operation = match spec.operation_name() {
         "revokeGrant" | "revoke" => "principal.grant.revoke",
         "createGrant" => "principal.grant.create",
+        "flushPersonalOrgRotation" => ROTATION_OPERATION,
         "commitGroupPolicy" | "loadPolicyHistory" | "syncReadModel" => "principal.policy.recover",
         other => other,
     };

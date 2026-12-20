@@ -45,6 +45,10 @@ mod admin_group_commit_vector_tests;
 #[cfg(test)]
 mod admin_group_metadata_tests;
 #[cfg(test)]
+mod admin_key_look_facts_tests;
+#[cfg(test)]
+mod admin_key_look_schedule_tests;
+#[cfg(test)]
 mod admin_org_create_tests;
 #[cfg(test)]
 mod admin_org_read_model_edge_tests;
@@ -76,6 +80,16 @@ mod admin_root_tests;
 mod admin_roster_vouching_fixtures;
 #[cfg(test)]
 mod admin_roster_vouching_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_history_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_recipient_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_refusal_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_tests;
 #[cfg(test)]
 mod auth_device_descriptor_peer_tests;
 #[cfg(test)]

@@ -1,8 +1,13 @@
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { createClientQueue } from "../engineClientQueue";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import { resolveRootPublicKeys } from "./engineDeviceIdentityHelpers";
-import { flushEnginePersonalOrgRotation } from "./engineDevicesAndTwoFactor";
+import {
+  flushEnginePersonalOrgRotation,
+  lookAtSharedOrganizationKeys,
+} from "./engineDevicesAndTwoFactor";
+import { reportGroupKeyRefusals } from "./engineGroupKeyRefusals";
 import type {
   KeyRotationCheck,
   KeyRotationOutcome,
@@ -11,6 +16,8 @@ import type {
 interface KeyRotationCheckContext {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
+  /** Aborts once the host has let go of the binding. */
+  readonly released: AbortSignal;
   readonly tearleads: Tearleads;
 }
 
@@ -92,4 +99,49 @@ export function createKeyRotationChecker(
     });
     return outcome ?? "skipped";
   };
+}
+
+const enqueueLook = createClientQueue();
+
+/**
+ * Returns the function that checks one shared organization. The engine decides
+ * from local state whether a look at the members' keys is due, and sends nothing
+ * otherwise. A look at a large organization takes several runs, and whatever
+ * else waits for the engine gets its turn between them. The engine remembers one
+ * unfinished look, so only one organization is looked at at a time.
+ */
+export function createSharedKeyRotationChecker(
+  context: KeyRotationCheckContext,
+): (check: KeyRotationCheck) => Promise<KeyRotationOutcome> {
+  const { apiBaseUrl, client, released, tearleads } = context;
+  const look = async (
+    organizationId: string,
+    userId: string,
+    signal: AbortSignal,
+  ): Promise<KeyRotationOutcome> => {
+    if (!resolveRootPublicKeys(tearleads.identity)) return "skipped";
+    while (!released.aborted) {
+      const run = await lookAtSharedOrganizationKeys(client, tearleads, {
+        apiBaseUrl,
+        organizationId,
+        signal,
+        userId,
+      });
+      if (run.status === "continue") continue;
+      reportGroupKeyRefusals(client, organizationId, run.refusals);
+      // These groups keep their keys, and the engine decides when to try again.
+      if (run.status === "refused") {
+        for (const { groupId, reason } of run.refusals)
+          tearleads.logError(`The key of group ${groupId} was refused`, reason);
+      }
+      return "checked";
+    }
+    return "skipped";
+  };
+  return async ({ organizationId, userId }) =>
+    (await enqueueLook(client, () =>
+      whileSignedIn(tearleads, userId, (signal) =>
+        look(organizationId, userId, signal),
+      ),
+    )) ?? "skipped";
 }

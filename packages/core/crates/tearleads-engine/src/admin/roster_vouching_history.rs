@@ -29,6 +29,7 @@ use crate::sync::{SyncError, is_sha256_hex, validate_path_segment};
 const MAX_ROSTER_HISTORY_PAGES: usize = 512;
 
 /// Verified full `Members` policy history loaded strictly in memory.
+#[derive(Debug)]
 pub(super) struct VerifiedMembersHistory {
     pub(super) member_group_id: String,
     pub(super) head: PrincipalHeadRef,

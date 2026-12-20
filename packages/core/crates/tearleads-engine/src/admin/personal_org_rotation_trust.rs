@@ -1,6 +1,7 @@
 //! Verified device-chain trust resolution and history loading helpers for [`super::personal_org_rotation`].
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
@@ -9,6 +10,7 @@ use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::PersonalOrgRotationActor;
@@ -35,6 +37,9 @@ pub(super) struct ResolvedRotationTrust {
     pub(super) writer_signers: WriterKeyMap,
     pub(super) member_targets: BTreeMap<String, MemberEncryptionTarget>,
     pub(super) user_targets: StringMap<UserEncryptionTarget>,
+    /// Groups whose policy was refused. A folder that is shared with one of them
+    /// cannot get a new key, and neither can the groups it is shared with too.
+    pub(super) unreadable_groups: BTreeSet<String>,
 }
 
 impl ResolvedRotationTrust {
@@ -44,7 +49,14 @@ impl ResolvedRotationTrust {
             writer_signers: WriterKeyMap::new(),
             member_targets: BTreeMap::new(),
             user_targets: StringMap::new(),
+            unreadable_groups: BTreeSet::new(),
         }
+    }
+
+    /// Nothing is wrapped for `user_id` any more.
+    pub(super) fn remove_target(&mut self, user_id: &str) {
+        let _ = self.member_targets.remove(user_id);
+        let _ = self.user_targets.remove(user_id);
     }
 
     fn add_policy_signer(&mut self, uid: &str, fp: &str, pk: Vec<u8>) {
@@ -268,7 +280,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let org_summary = fetch_and_verify_principal_policy_history(
+    let org_summary = read_history(
         storage,
         client,
         &PrincipalHistoryFetchRequest {
@@ -306,7 +318,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    fetch_and_verify_principal_policy_history(
+    read_history(
         storage,
         client,
         &PrincipalHistoryFetchRequest {
@@ -322,6 +334,30 @@ where
             stage_id: None,
         },
     )
+}
+
+/// Reads a history whose signers this install may not all know. That is no
+/// evidence against the server, so it must not end as a keying refusal.
+fn read_history<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    request: &PrincipalHistoryFetchRequest<'_>,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    fetch_and_verify_principal_policy_history(storage, client, request).map_err(|err| match err {
+        SyncError::Keying(KeyingRefusal {
+            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
+            message,
+        }) => SyncError::Protocol(format!(
+            "cannot verify {} {}: {message}",
+            request.principal_type, request.principal_id
+        )),
+        err => err,
+    })
 }
 
 pub(super) fn find_group_head_hash<'a>(
