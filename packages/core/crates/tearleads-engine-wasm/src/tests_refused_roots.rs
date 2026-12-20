@@ -1,0 +1,212 @@
+//! What sync reads and the page shows next to a refused root folder.
+//!
+//! Only a verified folder is shown there, so sync has to read every listed folder,
+//! shown or not. Otherwise a true one could stay hidden for good.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
+use tearleads_proto::engine::v1::{
+    FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse,
+    get_slice_snapshot_request, get_slice_snapshot_response,
+};
+
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::session_state::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_foreign_doc_create::seed_local_doc;
+use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
+use crate::tests_live_sync::{DEV_ID, USER_ID, setup_authed_engine};
+use crate::tests_live_sync_fixtures::{
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect,
+};
+use crate::tests_mutations::{ROOT_ID, upsert_root};
+use crate::tests_proto_dispatch::ProtoHarness;
+use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_root_membership::{T0, T1, seed_synced_ctr, step_until_parent_lanes_request};
+use crate::tests_root_membership_sweep::{ids_row, paired_batch_resp};
+use crate::tests_wave8b_runtime::init_authed_sync;
+
+const ABOVE: &str = "ctr-above";
+const BELOW: &str = "ctr-below";
+
+/// The device refused a root folder of the organization that both folders are in.
+fn refuse_a_root(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let incident = json!({
+        "code": "signer_mismatch", "operation": "organization.founder",
+        "objectKind": "container", "objectId": "ctr-made-up", "organizationId": "org-1",
+    });
+    let _ = call_ok(host, state, "recordSecurityIncident", &incident);
+}
+
+fn shown(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
+    call_ok(host, state, "listContainers", &json!({}))["containers"].take()
+}
+
+fn page_with(id: &str, parent_id: Option<&str>, has_children: bool) -> Value {
+    json!({
+        "items": [{
+            "id": id, "organizationId": "org-1", "parentId": parent_id,
+            "systemSlot": Value::Null, "metadataDocumentId": format!("meta-{id}"),
+            "effectiveAccessLevel": "write", "restorationId": Value::Null,
+            "hasChildContainers": has_children, "createdAt": T0, "updatedAt": T1,
+        }],
+        "tombstones": [],
+        "hasMore": false,
+        "nextWatermark": { "id": id, "updatedAt": T1 },
+    })
+}
+
+/// The server's answer about folders and notes: [`BELOW`] is in [`ABOVE`].
+fn listing_for(body: &Value) -> Value {
+    let mut answer = paired_batch_resp(body, &[ids_row(ABOVE, None, "write")]);
+    let lanes = body["lanes"].as_array().unwrap();
+    let results = answer["results"].as_array_mut().unwrap();
+    for (lane, result) in lanes.iter().zip(results) {
+        if result.get("idsPage").is_some() || lane.get("parentId").is_none() {
+            continue;
+        }
+        match lane["parentId"].as_str() {
+            None => result["page"] = page_with(ABOVE, None, true),
+            Some(ABOVE) => result["page"] = page_with(BELOW, Some(ABOVE), false),
+            Some(_) => {}
+        }
+    }
+    answer
+}
+
+fn sends(step: &Value) -> bool {
+    let effects = step["effects"].as_array().unwrap();
+    effects.iter().any(|it| it["type"] == "sendHttp")
+}
+
+#[test]
+fn sync_reads_listed_folders_that_are_not_shown() {
+    let (host, mut state) = setup_sync(true);
+    refuse_a_root(&host, &mut state);
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let (mut id, mut url, mut body) = step_until_parent_lanes_request(&host, &mut state);
+    for _ in 0..12 {
+        let answer = if url.ends_with("/parent-lanes/query") || url.ends_with("/documents/query") {
+            listing_for(&body)
+        } else {
+            json!({ "results": [] })
+        };
+        let mut step = deliver_json(&host, &mut state, id, 200, &answer);
+        if !sends(&step) {
+            step = call_ok(&host, &mut state, "syncStep", &json!({}));
+        }
+        if !sends(&step) {
+            break;
+        }
+        (id, _, url, body) = first_http(&step);
+    }
+
+    let names = &state.sync.as_ref().unwrap().pending_metadata_syncs;
+    for id in [ABOVE, BELOW] {
+        assert!(names.values().any(|(folder, _)| folder == id), "{id}");
+    }
+    assert_eq!(shown(&host, &mut state), json!([]));
+}
+
+/// The queue of a launch is lost with it, and the listing only tells what changed.
+#[test]
+fn a_restart_reads_folders_that_were_never_verified() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    init_authed_sync(&host, &mut state);
+    refuse_a_root(&host, &mut state);
+    seed_synced_ctr(&host, &mut state, ABOVE, None, "write", true, None);
+    seed_synced_ctr(&host, &mut state, BELOW, Some(ABOVE), "write", false, None);
+
+    let mut restarted = WasmEngineState::new();
+    init_authed_sync(&host, &mut restarted);
+    let sync = restarted.sync.as_mut().unwrap();
+    sync.enqueue_durable_discovery_syncs(&mut HostStoragePort::new(&host));
+    let scheduler = sync.engine.scheduler();
+    let queued = scheduler.peek_ready_doc_lanes(host.now_ms(), "", 31);
+    for id in [ABOVE, BELOW] {
+        let found = queued
+            .iter()
+            .any(|(is_name, folder, _)| *is_name && folder == id);
+        assert!(found, "{id}: {queued:?}");
+    }
+    assert_eq!(shown(&host, &mut restarted), json!([]));
+}
+
+fn favorites(page: &mut ProtoHarness) -> Vec<String> {
+    let params = FavoritesSliceParams {
+        container_ids: vec![ABOVE.to_owned()],
+        document_local_ids: Vec::new(),
+    };
+    let request = GetSliceSnapshotRequest {
+        params: Some(get_slice_snapshot_request::Params::Favorites(params)),
+    };
+    let method = "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot";
+    let answer: GetSliceSnapshotResponse = page.call(method, &request).unwrap();
+    let Some(get_slice_snapshot_response::State::Favorites(found)) = answer.state else {
+        panic!("not the favorites")
+    };
+    found.containers.into_iter().map(|it| it.id).collect()
+}
+
+/// Favorites name a folder by its ID, and no list of folders is asked for it.
+#[test]
+fn a_hidden_folder_is_no_favorite_until_it_is_verified() {
+    let mut page = ProtoHarness::open_migrated().unwrap();
+    seed_synced_ctr(
+        &page.host,
+        &mut page.state,
+        ABOVE,
+        None,
+        "write",
+        true,
+        None,
+    );
+    assert_eq!(favorites(&mut page), [ABOVE]);
+    refuse_a_root(&page.host, &mut page.state);
+    assert!(favorites(&mut page).is_empty());
+
+    let checkpoint = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: "org-1".to_owned(),
+        object_id: ABOVE.to_owned(),
+        epoch: 1,
+        manifest_hash: "hash".to_owned(),
+        updated_at: T1.to_owned(),
+    };
+    let mut storage = HostStoragePort::new(&page.host);
+    let _ = advance_access_manifest_checkpoint(&mut storage, &checkpoint).unwrap();
+    assert_eq!(favorites(&mut page), [ABOVE]);
+}
+
+/// The first to find out about a folder may be a note that waits for it.
+#[test]
+fn a_refused_replay_makes_the_page_read_its_folders_again() {
+    let (host, mut state, _) = setup_authed_engine(true);
+    upsert_root(&host, &mut state);
+    let note = "00000000-0000-4000-8000-0000000000e5";
+    seed_local_doc(&host, &mut state, note, "Waiting note");
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (request_id, _, url, _) = find_http_effect(&step).expect("folder query");
+    assert!(
+        url.contains("/containers/writer-projections/query"),
+        "{url}"
+    );
+
+    let there = LiveActor::new(7, "org-elsewhere", USER_ID, DEV_ID);
+    let document = "30000000-0000-4000-8000-0000000000e5";
+    let served = build_doc_projection_fixture(&host, "org-elsewhere", ROOT_ID, document, &there);
+    let answer = wrap_container_projection_batch(&served.projection, ROOT_ID);
+    let refused = deliver_http_json(&host, &mut state, request_id, 200, &answer);
+    let incidents = call_ok(&host, &mut state, "listSecurityIncidents", &json!({}));
+    assert!(
+        !incidents["incidents"].as_array().unwrap().is_empty(),
+        "{refused}"
+    );
+    let effects = refused["effects"].as_array().unwrap();
+    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    assert!(effects.contains(&read_again), "{refused}");
+}

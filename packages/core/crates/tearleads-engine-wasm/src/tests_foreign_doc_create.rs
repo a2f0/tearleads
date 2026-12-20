@@ -21,7 +21,7 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 
-fn seed_local_doc(
+pub(crate) fn seed_local_doc(
     host: &NativeCallbackHost,
     state: &mut crate::session_state::WasmEngineState,
     local_id: &str,

@@ -48,6 +48,9 @@ pub fn without_refused_roots<S: StoragePort + ?Sized>(
         .difference(&verified)
         .map(|(organization_id, _)| organization_id.as_str())
         .collect();
+    if organizations.is_empty() {
+        return Ok(containers);
+    }
     let notes = exec_sql(
         storage,
         r#"SELECT DISTINCT container_id FROM "document_projection"

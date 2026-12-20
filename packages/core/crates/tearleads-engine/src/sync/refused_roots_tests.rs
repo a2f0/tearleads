@@ -113,6 +113,18 @@ fn a_true_folder_next_to_a_refused_root_is_shown_once_it_is_verified() {
     assert_eq!(shown(&mut db), [HOME, "ctr-true"]);
 }
 
+/// The list needs nothing but the database.
+#[test]
+fn verified_folders_are_still_shown_after_a_restart() {
+    let (mut db, dir) = device();
+    seed_container(&mut db, "ctr-true", ORG, Some(HOME), false);
+    verify(&mut db, "ctr-true");
+    refuse(&mut db, "container", MADE_UP);
+    drop(db);
+    let mut db = open_chacha_db(&dir, "client.db", 6);
+    assert_eq!(shown(&mut db), [HOME, "ctr-true"]);
+}
+
 /// However much is in it, the user reads of one folder.
 #[test]
 fn everything_in_a_refused_root_adds_to_one_incident() {

@@ -1,6 +1,7 @@
-//! Refusals of a policy that are about the user's account, not about the folder.
+//! Answers about a policy that the user is told of and that refuse no folder.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use serde_json::json;
 use tearleads_client::sync::attention::SyncRefusalCode;
 
 use crate::sync::SyncError;
@@ -26,6 +27,29 @@ fn a_folder_says_that_its_organization_wants_two_factors() {
     assert_eq!(classify_sync_error(&err), told, "{err:?}");
     assert_eq!(device.incidents(), 0);
 
+    device.read(&[&work], Policies::Served).unwrap();
+    assert!(device.knows(ORG_ID, WORK));
+}
+
+/// The same for a policy whose signer cannot be looked up. Another try may help, so
+/// nothing is refused for it.
+#[test]
+fn a_folder_says_that_its_organization_cannot_be_checked() {
+    let mut device = Device::new("founder-unusable");
+    let path = format!("/principals/organization/{ORG_ID}/policy");
+    let policy = device.server.policies[&path].clone();
+    let broken = device.server.policies.get_mut(&path).unwrap();
+    broken["currentState"]["signerUserKeyFingerprint"] = json!("a".repeat(64));
+    let work = device.root_by(&device.carol, ORG_ID, WORK);
+    let own = device.root_by(&device.alice, OTHER_ORG, CLUB);
+    let err = device.read(&[&work, &own], Policies::Served).unwrap_err();
+    assert!(matches!(err, SyncError::Protocol(_)), "{err:?}");
+    assert!(classify_sync_error(&err).is_some());
+    device.read(&[&own, &work], Policies::Served).unwrap();
+    assert!(device.knows(OTHER_ORG, CLUB) && !device.knows(ORG_ID, WORK));
+    assert_eq!(device.incidents(), 0);
+
+    let _ = device.server.policies.insert(path, policy);
     device.read(&[&work], Policies::Served).unwrap();
     assert!(device.knows(ORG_ID, WORK));
 }

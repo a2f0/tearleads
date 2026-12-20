@@ -113,6 +113,10 @@ impl GroupPolicyWarmupStep {
                     message,
                     ..
                 } if code == NEEDS_TWO_FACTORS => Founder::NeedsTwoFactors(message),
+                SyncError::Crypto(message) | SyncError::Protocol(message) => {
+                    Founder::Unusable(message)
+                }
+                // The API asks for a payment only when a policy is written.
                 _ => Founder::Unread,
             });
         }

@@ -45,6 +45,8 @@ pub(super) enum Founder {
     Refused(KeyingRefusal),
     /// The request failed. The folder has to wait.
     Unread,
+    /// The answer cannot be checked at all, which says nothing about the folder.
+    Unusable(String),
     /// The user has to sign in with two factors first, with the server's message.
     NeedsTwoFactors(String),
 }
@@ -151,8 +153,12 @@ impl Founders {
     ) -> Result<BTreeSet<String>, SyncError> {
         let mut organizations = BTreeSet::new();
         for projection in projections {
-            // A projection that cannot be read is refused when it is verified.
-            for root in self.new_roots(storage, projection).unwrap_or_default() {
+            let roots = match self.new_roots(storage, projection) {
+                Err(err @ (SyncError::Repo(_) | SyncError::Port(_))) => return Err(err),
+                // A projection that cannot be read is refused when it is verified.
+                roots => roots.unwrap_or_default(),
+            };
+            for root in roots {
                 if stored_founder(storage, root.organization_id)?.is_none() {
                     let _ = organizations.insert(root.organization_id.to_owned());
                 }
@@ -207,6 +213,8 @@ fn check_new_roots<S: StoragePort + ?Sized>(
                 let organization = Recipient::Organization(root.organization_id.to_owned());
                 return Err(SyncError::RecipientBehind(organization));
             }
+            // Not a refusal: a queued change waits, and the user learns why.
+            Some(Founder::Unusable(message)) => return Err(SyncError::Protocol(message.clone())),
             Some(Founder::NeedsTwoFactors(message)) => {
                 return Err(SyncError::HttpStatus {
                     status: 403,

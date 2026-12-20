@@ -471,3 +471,6 @@ mod root_founders_account_tests;
 
 #[path = "root_founders_copies_tests.rs"]
 mod root_founders_copies_tests;
+
+#[path = "root_founders_shown_tests.rs"]
+mod root_founders_shown_tests;
