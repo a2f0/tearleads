@@ -19,7 +19,6 @@ use super::shared_org_rotation::{
 };
 use super::shared_org_rotation_policies::LoadOrganizationError;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::recipient_checkpoints::Recipient;
 use crate::sync::step_projection_checkpoints::{
     keying_incident_code, record_keying_security_incident,
 };
@@ -256,9 +255,6 @@ fn named_groups(folder: &Value) -> impl Iterator<Item = &str> {
 /// The member of the refused group that a member-key error names. Folder,
 /// container, and HTTP failures are never attributed to a member's keys.
 fn named_member(look: &UnfinishedKeyLook, state_hash: &str, err: &SyncError) -> Option<String> {
-    if let SyncError::RecipientBehind(Recipient::User(user_id)) = err {
-        return Some(user_id.clone());
-    }
     let text = match err {
         SyncError::Protocol(msg) => {
             if msg.starts_with("a folder cannot be checked without the group ") {
