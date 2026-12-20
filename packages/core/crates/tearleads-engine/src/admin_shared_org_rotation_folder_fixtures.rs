@@ -23,7 +23,7 @@ use crate::sync::mutations::{
     ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
     build_child_container_create_plan, build_container_rekey_plan,
 };
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::recipient_checkpoints::{RecipientCheckpoints, extract_member_identities};
 use crate::sync_container_query_helpers::share_container_to;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::test_support::TestRng;
@@ -90,6 +90,7 @@ fn group_ref(
         key_fingerprint: head.key_fingerprint.clone(),
         encapsulation_public_key_b64: public_key.as_str().unwrap().to_owned(),
         member_user_ids: members.iter().map(|user| user.user_id.to_owned()).collect(),
+        member_identities: extract_member_identities(state.request_json.get("projection")),
         historical_heads: Vec::new(),
     }
 }

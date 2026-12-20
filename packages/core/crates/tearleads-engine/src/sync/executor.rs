@@ -415,15 +415,7 @@ impl DefaultSyncLaneExecutor {
     /// Builds a borrowed [`ContainerMutationContext`] for container create/share/rekey/revoke/move.
     #[must_use]
     pub fn mutation_context<'a>(&'a self, now_iso: &'a str) -> ContainerMutationContext<'a> {
-        ContainerMutationContext {
-            author: &self.author,
-            caller_keys: &self.caller_keys,
-            user_targets: &self.user_targets,
-            user_chain_histories: Some(&self.trusted_chain_histories),
-            group_policies: &self.group_policies,
-            signer_public_keys: &self.signer_public_keys,
-            now_iso,
-        }
+        mutation_context_for_author!(self, &self.author, now_iso)
     }
 
     pub(super) fn author_for_organization(&self, organization_id: &str) -> ContainerMutationAuthor {
@@ -443,15 +435,7 @@ impl DefaultSyncLaneExecutor {
         &'a mut StringMap<Zeroizing<[u8; 32]>>,
     ) {
         (
-            ContainerMutationContext {
-                author,
-                caller_keys: &self.caller_keys,
-                user_targets: &self.user_targets,
-                user_chain_histories: Some(&self.trusted_chain_histories),
-                group_policies: &self.group_policies,
-                signer_public_keys: &self.signer_public_keys,
-                now_iso,
-            },
+            mutation_context_for_author!(self, author, now_iso),
             &mut self.known_container_keks,
         )
     }
@@ -491,3 +475,18 @@ impl DefaultSyncLaneExecutor {
         &mut self.stats
     }
 }
+
+macro_rules! mutation_context_for_author {
+    ($this:expr, $author:expr, $now_iso:expr) => {
+        ContainerMutationContext {
+            author: $author,
+            caller_keys: &$this.caller_keys,
+            user_targets: &$this.user_targets,
+            user_chain_histories: Some(&$this.trusted_chain_histories),
+            group_policies: &$this.group_policies,
+            signer_public_keys: &$this.signer_public_keys,
+            now_iso: $now_iso,
+        }
+    };
+}
+use mutation_context_for_author;

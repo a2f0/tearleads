@@ -322,3 +322,52 @@ fn a_false_group_policy_is_refused_with_its_incident() {
     assert_eq!(incidents[0].code, "unauthorized");
     assert_eq!(incidents[0].object_id.as_deref(), Some(ADMIN_GRP));
 }
+
+/// An unpinned signer ID on a policy history page must never suppress a
+/// checkpoint contradiction (`equivocation`) or `rollback` (and its retry)
+/// for an already-checkpointed principal in a shared organization.
+#[test]
+fn an_unpinned_signer_cannot_hide_a_checkpoint_contradiction() {
+    for (cp_version, expected_code, expected_reads) in [
+        (2_i64, "equivocation", 1_usize),
+        (3_i64, "rollback", 2_usize),
+    ] {
+        let mut rng = TestRng(if cp_version == 3 { 133 } else { 132 });
+        let mut org = SharedOrg::create_trusting(
+            &mut rng,
+            &[],
+            &crate::admin_shared_org_rotation_fixtures::FounderPin::Nobody,
+        );
+        // Bob already holds a checkpoint for `ORG_ID` while the server serves a
+        // canonically valid 2-version history signed by an unpinned user (`ALICE`).
+        let _ = advance_principal_policy_checkpoint(
+            &mut org.bob_device.db,
+            "organization",
+            ORG_ID,
+            ORG_ID,
+            cp_version,
+            &"d".repeat(64),
+            NOW_ISO,
+        )
+        .unwrap();
+
+        org.http.requests.clear();
+        let outcome = org.rotate(&mut rng).unwrap();
+        assert!(
+            matches!(outcome.state, KeyLookState::Refused(_)),
+            "{expected_code}: {:?}",
+            outcome.state
+        );
+        let reads = org
+            .http
+            .requests
+            .iter()
+            .filter(|req| req.contains(&format!("/principals/organization/{ORG_ID}/policy")))
+            .count();
+        assert_eq!(reads, expected_reads, "{expected_code}");
+        let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+        assert_eq!(incidents.len(), 1, "{expected_code}: {incidents:?}");
+        assert_eq!(incidents[0].code, expected_code, "{incidents:?}");
+        assert_eq!(incidents[0].object_id.as_deref(), Some(ORG_ID));
+    }
+}

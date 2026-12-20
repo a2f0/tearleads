@@ -1,7 +1,7 @@
 //! A folder that a rotation cannot accept, when a group could not be read.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
@@ -297,6 +297,7 @@ fn an_unpinned_policy_group_on_a_folder_with_an_unread_group_stays_an_incident()
             key_fingerprint: "fp".to_owned(),
             encapsulation_public_key_b64: String::new(),
             member_user_ids: Vec::new(),
+            member_identities: BTreeMap::new(),
             historical_heads: Vec::new(),
         },
     );

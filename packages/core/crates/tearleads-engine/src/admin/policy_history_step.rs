@@ -22,8 +22,9 @@ use super::policy_history_signers::{
     missing_device_signers, pinned_chain_target,
 };
 use super::policy_history_walk::{
-    HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext, checkpoint_to_json,
-    extract_state_hash, parse_policy_page, validate_principal_kind, walk_and_verify_page,
+    HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext,
+    check_missing_signer_against_checkpoint, checkpoint_to_json, extract_state_hash,
+    parse_policy_page, validate_principal_kind, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
 use super::shared_org_rotation_refusals::is_temporary;
@@ -325,23 +326,27 @@ impl PolicyHistoryReadStep {
         page: &VerifiedPageSlice,
     ) -> Result<Progress, SyncError> {
         let checkpoint = checkpoint_to_json(&walk.checkpoint);
-        walk_and_verify_page(
-            &mut walk.state,
-            &page.entries,
-            &WalkPageContext {
-                principal_type: &self.read.principal_type,
-                principal_id: &self.read.principal_id,
-                signers: &walk.signers,
-                external_authority: self.read.external_authority.as_ref(),
-                expected_references: &self.read.expected_references,
-                checkpoint_json: checkpoint.as_ref(),
-                more: page.next_after_version.is_some(),
-            },
-        )
-        .inspect_err(|_| {
-            self.unpinned_signers_only =
-                lacks_only_unpinned_signers(storage, api_origin, &page.entries, &walk.signers);
-        })?;
+        let walk_ctx = WalkPageContext {
+            principal_type: &self.read.principal_type,
+            principal_id: &self.read.principal_id,
+            signers: &walk.signers,
+            external_authority: self.read.external_authority.as_ref(),
+            expected_references: &self.read.expected_references,
+            checkpoint_json: checkpoint.as_ref(),
+            more: page.next_after_version.is_some(),
+        };
+        if let Err(err) = walk_and_verify_page(&mut walk.state, &page.entries, &walk_ctx) {
+            if check_missing_signer_against_checkpoint(
+                &err,
+                &walk.checkpoint,
+                walk.after_version,
+                page,
+            )? {
+                self.unpinned_signers_only =
+                    lacks_only_unpinned_signers(storage, api_origin, &page.entries, &walk.signers);
+            }
+            return Err(err);
+        }
         let Some(next) = page.next_after_version else {
             return self.finish(storage, now_iso, *walk, page);
         };

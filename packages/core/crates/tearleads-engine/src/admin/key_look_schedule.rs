@@ -104,7 +104,7 @@ pub fn should_look_at_member_keys(facts: &KeyLookFacts, now_ms: i64) -> bool {
     if last.at_ms > now_ms {
         return true;
     }
-    let age = now_ms - last.at_ms;
+    let age = now_ms.saturating_sub(last.at_ms);
     let changed = last.feed_cursor != facts.feed_cursor;
     let wait = if refused_times > 0 {
         retry_refused_after_ms(refused_times)

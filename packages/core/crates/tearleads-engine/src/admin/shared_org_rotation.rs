@@ -232,8 +232,16 @@ const fn lost_the_race(err: &SyncError) -> bool {
     matches!(err, SyncError::HttpStatus { status: 409, .. })
 }
 
-/// Gives `group_id` a new key and returns `true`. Returns `false` if the next run
-/// has to go on, because another administrator was first or the group was refused.
+/// Outcome of trying to rotate one outdated group.
+enum RotateGroupOutcome {
+    Rotated,
+    Refused,
+    LostRace,
+}
+
+/// Gives `group_id` a new key. Returns [`RotateGroupOutcome::LostRace`] if
+/// another administrator changed the organization first (so the next run starts
+/// over), or [`RotateGroupOutcome::Refused`] if the group was left out.
 #[allow(clippy::too_many_arguments)]
 fn rotate_group<S, H, K, R, C>(
     storage: &mut S,
@@ -248,7 +256,7 @@ fn rotate_group<S, H, K, R, C>(
     organization: &LoadedOrganization,
     group_id: &str,
     effects: &mut PersonalOrgRotationEffects,
-) -> Result<bool, SyncError>
+) -> Result<RotateGroupOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -281,11 +289,11 @@ where
     match rotated {
         Ok(()) => {
             look.lost_a_race = false;
-            Ok(true)
+            Ok(RotateGroupOutcome::Rotated)
         }
         Err(err) if lost_the_race(&err) && !look.lost_a_race => {
             look.lose_race();
-            Ok(false)
+            Ok(RotateGroupOutcome::LostRace)
         }
         Err(err) if is_temporary(&err) => Err(err),
         Err(err) => {
@@ -298,7 +306,7 @@ where
             }
             let group = (group_id, target.head.state_hash.as_str());
             refuse_group(storage, &api_origin, look, run, group, err);
-            Ok(false)
+            Ok(RotateGroupOutcome::Refused)
         }
     }
 }
@@ -436,7 +444,7 @@ where
         None => true,
         Some([]) => false,
         Some([group_id, rest @ ..]) => {
-            let is_rotated = rotate_group(
+            let outcome = rotate_group(
                 storage,
                 client,
                 crypto,
@@ -450,10 +458,10 @@ where
                 group_id,
                 &mut effects,
             )?;
-            if is_rotated {
+            if matches!(outcome, RotateGroupOutcome::Rotated) {
                 rotated_group_ids.push(group_id.clone());
             }
-            !is_rotated || !rest.is_empty()
+            matches!(outcome, RotateGroupOutcome::LostRace) || !rest.is_empty()
         }
     };
     Ok(finish_look_outcome(
