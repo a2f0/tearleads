@@ -15,7 +15,7 @@ use tearleads_engine::admin::policy_mutations::{
     AddGroupMemberInput, CurrentPrincipalPolicySnapshot, GroupPolicyUpdateContext,
     InitialGroupPolicyInput, MemberEncryptionTarget, PrincipalMemberEnvelope,
     PrincipalProjectionEntry, PrincipalSigner, build_add_group_member_policy,
-    build_initial_group_policy,
+    build_initial_group_policy, build_projection_member,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
@@ -36,7 +36,8 @@ const MEMBER_GRP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const META_DOC_ID: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 pub(crate) const USER_ID: &str = "u-1";
 pub(crate) const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
-const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
+pub(crate) const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
+pub(crate) const API: &str = "https://api.example";
 
 pub(super) struct TestKeys {
     pub(super) verify_key: Vec<u8>,
@@ -303,11 +304,8 @@ impl TestKeys {
         user_id: &str,
         role: &str,
     ) -> (PrincipalProjectionEntry, MemberEncryptionTarget) {
-        let entry = PrincipalProjectionEntry {
-            user_id: user_id.to_owned(),
-            role: role.to_owned(),
-            identity_bundle_fingerprint: hex_lower(&sha256_bytes(user_id.as_bytes())),
-        };
+        let entry =
+            build_projection_member(API, user_id, role, &self.verify_key, &self.encap_key).unwrap();
         let target = MemberEncryptionTarget {
             user_id: user_id.to_owned(),
             user_device_state_hash: self.device_hash.clone(),
@@ -346,12 +344,15 @@ pub(crate) fn build_two_version_group_chain(
     bob: &TestKeys,
 ) -> (SignedPrincipalPolicyOutput, SignedPrincipalPolicyOutput) {
     let mut rng = HostRng::new(host);
+    alice.verify_as(host, USER_ID);
+    bob.verify_as(host, BOB_ID);
+    let mut storage = HostStoragePort::new(host);
     let signer = PrincipalSigner {
         user_id: USER_ID,
         device_id: "root",
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
-        checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let (bob_proj, bob_tgt) = bob.group_member(BOB_ID, "member");

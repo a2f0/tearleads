@@ -63,12 +63,15 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     let alice = gen_keys(0x81);
     let bob = gen_keys(0x91);
     let mut rng = HostRng::new(host);
+    alice.verify_as(host, USER_ID);
+    bob.verify_as(host, BOB_ID);
+    let mut storage = HostStoragePort::new(host);
     let signer = PrincipalSigner {
         user_id: USER_ID,
         device_id: "root",
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
-        checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
@@ -353,10 +356,7 @@ struct Committed {
 }
 
 fn add_bob() -> Value {
-    json!({
-        "userId": BOB_ID,
-        "identityBundleFingerprint": hex_lower(&sha256_bytes(BOB_ID.as_bytes())),
-    })
+    gen_keys(0x91).as_new_member(BOB_ID)
 }
 
 #[test]

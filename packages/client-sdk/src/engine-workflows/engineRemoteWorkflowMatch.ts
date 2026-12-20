@@ -5,6 +5,7 @@ import type {
   EngineWasmSyncStatus,
   EngineWorkflowPolicy,
 } from "../engine";
+import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 
 const BUSY_RETRY_FALLBACK_MS = 25;
 /** A renewal can back off for a minute, and a status announces its end. */
@@ -412,11 +413,7 @@ export function awaitWorkflowCompletion<
     timer = setTimeout(() => {
       cleanup();
       onAbandoned?.();
-      reject(
-        new Error(
-          `Remote workflow '${operationLabel}' timed out after ${timeoutMs}ms.`,
-        ),
-      );
+      reject(new WorkflowTimeoutError(operationLabel, timeoutMs));
     }, timeoutMs);
     onReady({
       reject: (error) => {

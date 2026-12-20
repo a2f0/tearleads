@@ -3,6 +3,8 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
+use super::checkpoints::list_access_manifest_checkpoints_of_object;
+use super::container_organization::get_listed_container_organization;
 pub use super::containers_removal::{
     DiscoveryQuarantineOutcome, count_pending_container_intents, delete_containers_cascade,
     get_unsynced_container_move_source, has_unsynced_container_structural_intent,
@@ -68,7 +70,9 @@ const SELECT_CONTAINER_COLS: &str = "id, organization_id, parent_id, metadata_do
 
 /// Inserts or updates a `containers` row, preserving the original
 /// `local_created_at` on conflict and rejecting cross-organization reassignment
-/// with [`RepoError::OwnershipMismatch`].
+/// with [`RepoError::OwnershipMismatch`]. A folder whose row is gone keeps the
+/// organization of that row and of its first checkpoint, so removing it and
+/// listing it again does not move it either.
 ///
 /// # Errors
 /// Returns [`RepoError::OwnershipMismatch`], [`RepoError::Storage`],
@@ -83,12 +87,27 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
             r#"SELECT organization_id FROM "containers" WHERE id = ?1"#,
             vec![SqlValue::Text(record.id.clone())],
         )?;
-        if let Some(row) = existing.rows.first() {
-            let stored_org = req_text(row, "containers", "organization_id")?;
-            if !stored_org.is_empty() && stored_org != record.organization_id {
+        let stored_org = match existing.rows.first() {
+            Some(row) => req_text(row, "containers", "organization_id")?,
+            None => String::new(),
+        };
+        let known_orgs = if stored_org.is_empty() && !record.organization_id.is_empty() {
+            let listed = get_listed_container_organization(tx, &record.id)?;
+            let pinned = list_access_manifest_checkpoints_of_object(tx, "container", &record.id)?;
+            let first = pinned.into_iter().next().map(|first| first.organization_id);
+            listed
+                .map(|listed| listed.organization_id)
+                .into_iter()
+                .chain(first)
+                .collect()
+        } else {
+            vec![stored_org]
+        };
+        for known_org in known_orgs {
+            if !known_org.is_empty() && known_org != record.organization_id {
                 return Err(RepoError::OwnershipMismatch {
                     scope: format!("container:{}", record.id),
-                    expected_org: stored_org,
+                    expected_org: known_org,
                     actual_org: record.organization_id.clone(),
                 });
             }

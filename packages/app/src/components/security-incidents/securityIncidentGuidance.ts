@@ -6,6 +6,8 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
 
 /**
  * What a user can do about an incident:
+ * - `disclosed`: this device once accepted false data, so what the user wrote
+ *   there may have been read.
  * - `restore`: the server served state behind what this device verified,
  *   which an honest server does only after a restore from a backup. The device
  *   is stranded until its local database is purged.
@@ -13,7 +15,14 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  *   verified copy and continues once the server's data is repaired.
  * - `update`: a newer app version recorded a code this version does not know.
  */
-export type SecurityIncidentRecovery = "report" | "restore" | "update";
+export type SecurityIncidentRecovery =
+  | "disclosed"
+  | "report"
+  | "restore"
+  | "update";
+
+/** What tells incidents apart that need different guidance. */
+type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation">;
 
 export interface SecurityIncidentGuidance {
   readonly explanation: string;
@@ -102,10 +111,45 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
-export function getSecurityIncidentGuidance(
-  code: SecurityIncident["code"],
-): SecurityIncidentGuidance {
-  return INCIDENT_GUIDANCE[code];
+/** The operations of incidents about false data that this device had accepted. */
+const ACCEPTED_FALSE_DATA_GUIDANCE: ReadonlyMap<
+  string,
+  SecurityIncidentGuidance
+> = new Map([
+  [
+    "group.accepted",
+    {
+      explanation:
+        "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key. Do not restore a backup made on this device. It would bring the false version back.",
+      recovery: "disclosed",
+      title: "False group accepted",
+    },
+  ],
+  [
+    "organization.accepted",
+    {
+      explanation:
+        "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
+      recovery: "disclosed",
+      title: "False organization accepted",
+    },
+  ],
+  [
+    "organization.undecided",
+    {
+      explanation:
+        "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
+      recovery: "disclosed",
+      title: "Two organizations",
+    },
+  ],
+]);
+
+export function getSecurityIncidentGuidance({
+  code,
+  operation,
+}: SecurityIncidentKind): SecurityIncidentGuidance {
+  return ACCEPTED_FALSE_DATA_GUIDANCE.get(operation) ?? INCIDENT_GUIDANCE[code];
 }
 
 export interface SecurityIncidentRecoveryGuidance {
@@ -116,6 +160,11 @@ export interface SecurityIncidentRecoveryGuidance {
 const RECOVERY_GUIDANCE: Readonly<
   Record<SecurityIncidentRecovery, SecurityIncidentRecoveryGuidance>
 > = {
+  disclosed: {
+    description:
+      "What you wrote in the affected items meanwhile may have been readable to whoever controls your server, and that cannot be taken back. Change any passwords or other secrets you wrote there. Those changes may also be missing on your other devices, so check the items and make them again if needed. Report this as tampering to someone you trust to look into the server.",
+    title: "Your changes may have been read",
+  },
   report: {
     description:
       "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own. If it reports that the server state went backwards instead, it had accepted the false data earlier: follow the steps shown for that.",
@@ -133,8 +182,9 @@ const RECOVERY_GUIDANCE: Readonly<
   },
 };
 
-/** Most urgent first: a stranded device before refused data. */
+/** Most urgent first: what got out, a stranded device, then refused data. */
 const RECOVERY_ORDER: ReadonlyArray<SecurityIncidentRecovery> = [
+  "disclosed",
   "restore",
   "report",
   "update",
@@ -149,6 +199,7 @@ export function getSecurityIncidentRecoveryGuidance(
 const RECOVERY_TONES: Readonly<
   Record<SecurityIncidentRecovery, MiniAppNoticeBannerTone>
 > = {
+  disclosed: "error",
   report: "warning",
   restore: "error",
   update: "info",
@@ -162,10 +213,10 @@ export function getSecurityIncidentRecoveryTone(
 
 /** The recoveries the given incidents call for, most urgent first. */
 export function listSecurityIncidentRecoveries(
-  incidents: ReadonlyArray<Pick<SecurityIncident, "code">>,
+  incidents: ReadonlyArray<SecurityIncidentKind>,
 ): ReadonlyArray<SecurityIncidentRecovery> {
   const needed = new Set(
-    incidents.map((incident) => INCIDENT_GUIDANCE[incident.code].recovery),
+    incidents.map((incident) => getSecurityIncidentGuidance(incident).recovery),
   );
   return RECOVERY_ORDER.filter((recovery) => needed.has(recovery));
 }
@@ -174,13 +225,13 @@ export function listSecurityIncidentRecoveries(
  * The incident to lead with: the first, in the given (newest first) order, of
  * those calling for the most urgent recovery. Null when there are none.
  */
-export function getMostUrgentSecurityIncident<
-  T extends Pick<SecurityIncident, "code">,
->(incidents: ReadonlyArray<T>): T | null {
+export function getMostUrgentSecurityIncident<T extends SecurityIncidentKind>(
+  incidents: ReadonlyArray<T>,
+): T | null {
   const [recovery] = listSecurityIncidentRecoveries(incidents);
   return (
     incidents.find(
-      (incident) => INCIDENT_GUIDANCE[incident.code].recovery === recovery,
+      (incident) => getSecurityIncidentGuidance(incident).recovery === recovery,
     ) ?? null
   );
 }

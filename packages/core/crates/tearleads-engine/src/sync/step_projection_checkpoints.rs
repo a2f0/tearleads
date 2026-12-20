@@ -16,6 +16,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 use super::document_stale_heal_support::req_field;
 use super::group_owners::check_stored_group_owners;
 use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};
+use super::served_organization::{
+    hold_to_known_organization, incident_operation, settle_false_records,
+};
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
 
@@ -231,6 +234,7 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
         }
     }
     run_checkpoint_savepoint(storage, "proj_doc_cp", |tx| {
+        let false_records = hold_to_known_organization(tx, doc_projection)?;
         advance_checked_checkpoint(
             tx,
             &AccessManifestCheckpoint {
@@ -253,13 +257,14 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
                 }
             }
         }
-        Ok(())
+        settle_false_records(tx, false_records, now_iso)
     })
 }
 
-/// Verifies a container the server sent and refuses it if this device has
-/// already verified a newer state, or another history, of any container on its
-/// path, or if it names a group of another organization.
+/// Verifies a container the server sent and refuses it if it names a group of
+/// another organization, or if this device knows any container on its path in
+/// another organization, or has already verified a newer state or another history
+/// of it.
 ///
 /// Signatures alone do not show that: an older state is signed too, and still
 /// lists members who have left. Call this before any of the container's keys is
@@ -368,7 +373,9 @@ fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
         let mut links = StringMap::new();
         collect_container_projection_links(projection, &mut links);
         run_checkpoint_savepoint(storage, "proj_ctr_cp", |tx| {
-            advance_container_path_checkpoints(tx, path, &links, now_iso)
+            let false_records = hold_to_known_organization(tx, projection)?;
+            advance_container_path_checkpoints(tx, path, &links, now_iso)?;
+            settle_false_records(tx, false_records, now_iso)
         })?;
     }
     Ok(())
@@ -449,7 +456,7 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         &SecurityIncidentWrite {
             trust_domain: trust_domain.map(str::to_owned),
             code: code.to_owned(),
-            operation: operation.to_owned(),
+            operation: incident_operation(err, operation).to_owned(),
             object_kind: object_kind.to_owned(),
             object_id: object_id.map(str::to_owned),
             organization_id: organization_id.map(str::to_owned),

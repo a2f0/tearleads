@@ -24,6 +24,7 @@ pub(super) struct Person {
     pub(super) actor: LiveActor,
     /// Every key they ever held.
     keys: CallerUnwrapKeys,
+    identity_bundle_fingerprint: String,
 }
 
 impl Person {
@@ -32,18 +33,22 @@ impl Person {
         user_id.clone_into(&mut actor.author.signer_user_id);
         user_id.clone_into(&mut actor.target.user_id);
         let own = [(actor.target.key_fingerprint.clone(), actor.kem_sk.clone())];
-        let keys = CallerUnwrapKeys {
-            user_secret_keys_by_fingerprint: StringMap::from(own),
-            group_secret_keys_by_epoch_id: StringMap::new(),
-        };
-        Self { actor, keys }
+        let (entry, _) = keys.group_member(user_id, "member");
+        Self {
+            actor,
+            keys: CallerUnwrapKeys {
+                user_secret_keys_by_fingerprint: StringMap::from(own),
+                group_secret_keys_by_epoch_id: StringMap::new(),
+            },
+            identity_bundle_fingerprint: entry.identity_bundle_fingerprint,
+        }
     }
 }
 
 /// Alice's organization, in which others come and go. Only Alice uses this device.
 pub(super) struct Office {
     pub(super) groups: Groups,
-    /// Another device, which has verified every policy.
+    /// Another device, which has verified every policy and everybody's devices.
     elsewhere: NativeCallbackHost,
     directory_hash: String,
     /// Whether this device has verified them as well.
@@ -59,12 +64,17 @@ impl Office {
     /// With Bob and Carol in the group `joined`, and so in Members.
     pub(super) fn new(joined: &str) -> Self {
         let groups = Groups::new();
-        let people = [
-            Person::new(&groups.fx.alice, USER_ID),
-            Person::new(&groups.fx.bob, BOB_ID),
-            Person::new(&gen_keys(0xC1), CAROL_ID),
-        ];
         let (elsewhere, _) = setup_sync(true);
+        let carol = gen_keys(0xC1);
+        let people = [
+            (&groups.fx.alice, USER_ID),
+            (&groups.fx.bob, BOB_ID),
+            (&carol, CAROL_ID),
+        ]
+        .map(|(keys, user_id)| {
+            keys.verify_as(&elsewhere, user_id);
+            Person::new(keys, user_id)
+        });
         let fx = &groups.fx;
         for policy in [&fx.admins, &fx.members.request_json, &fx.directory] {
             cache_policy(&elsewhere, policy);
@@ -87,11 +97,10 @@ impl Office {
     }
 
     pub(super) fn add(&mut self, person: usize, group_id: &str) {
-        let user_id = self.id(person);
-        let identity_bundle_fingerprint = hex_lower(&sha256_bytes(user_id.as_bytes()));
+        let identity = &self.people[person].identity_bundle_fingerprint;
         let change = GroupCommitChange::AddUser {
-            user_id,
-            identity_bundle_fingerprint,
+            user_id: self.id(person),
+            identity_bundle_fingerprint: identity.clone(),
         };
         self.change(ALICE, group_id, &change);
     }
@@ -107,7 +116,7 @@ impl Office {
         let signer = &self.people[signer];
         let author = &signer.actor.author;
         let mut storage = HostStoragePort::new(host);
-        let checkpoints = RecipientCheckpoints::load(&mut storage).unwrap();
+        let checkpoints = RecipientCheckpoints::load_with_identities(&mut storage).unwrap();
         let targets = self.people.iter().map(|person| &person.actor.target);
         let targets = targets.map(|target| (target.user_id.clone(), target.clone()));
         let commit = author_group_commit(
@@ -177,7 +186,7 @@ impl Office {
     /// signer's side asks whether he may still do that.
     pub(super) fn with_a_new_key(&self, folder: &Value, signer: usize) -> Value {
         let host = &self.elsewhere;
-        let Person { actor, keys } = &self.people[signer];
+        let Person { actor, keys, .. } = &self.people[signer];
         let policies = self.policies().into_sorted_vec().into_iter();
         let policies = StringMap::from_pairs(policies.map(|(id, mut group)| {
             group.member_user_ids.push(self.id(signer));
@@ -204,7 +213,7 @@ impl Office {
     /// `folder` as Alice signs it when somebody joins a group: with the same key.
     pub(super) fn with_the_same_key(&self, folder: &Value, (joined, level): (&str, &str)) -> Value {
         let host = &self.elsewhere;
-        let Person { actor, keys } = &self.people[ALICE];
+        let Person { actor, keys, .. } = &self.people[ALICE];
         let policies = self.policies();
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,

@@ -18,7 +18,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intent_ops::{
     RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
 };
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
@@ -415,8 +415,14 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     err: SyncError,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Some((status, code)) = classify_parkable_intent_http_error(&err, "write_access_denied")
-    else {
+    let parked = match &err {
+        // What the server would refuse with a 403.
+        SyncError::ContainerAuthorAccess(_) => {
+            Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
+        }
+        _ => classify_parkable_intent_http_error(&err, "write_access_denied"),
+    };
+    let Some((status, code)) = parked else {
         return Err(err);
     };
     let msg = err.to_string();

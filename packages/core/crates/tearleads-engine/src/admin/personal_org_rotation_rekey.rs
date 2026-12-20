@@ -204,7 +204,7 @@ where
         device_id: actor.signer_device_id,
         signing_public_key: actor.signer_signing_public_key,
         signing_secret_key: actor.signer_signing_secret_key,
-        checkpoints: RecipientCheckpoints::load(storage)?,
+        checkpoints: RecipientCheckpoints::load_with_identities(storage)?,
     };
     let rotated = build_rotate_group_key_policy(
         rng,

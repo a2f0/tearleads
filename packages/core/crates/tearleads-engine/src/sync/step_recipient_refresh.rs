@@ -171,7 +171,10 @@ impl OutdatedRecipients {
     }
 }
 
-fn held_group(held: &GroupPrincipalPolicyRef, organization_id: &str) -> ReferencedGroupTarget {
+pub(super) fn held_group(
+    held: &GroupPrincipalPolicyRef,
+    organization_id: &str,
+) -> ReferencedGroupTarget {
     ReferencedGroupTarget {
         organization_id: organization_id.to_owned(),
         head: ExpectedPrincipalHead {
@@ -340,6 +343,18 @@ where
     ) -> Result<bool, SyncError> {
         let held = self.exec.group_policies();
         let outdated = OutdatedRecipients::named_by(self.storage, err, held, reads)?;
+        self.read_again(outdated, now_iso)
+    }
+
+    /// Reads `outdated` again. Returns whether there were any.
+    ///
+    /// # Errors
+    /// Returns the error of the read.
+    pub(super) fn read_again(
+        &mut self,
+        outdated: OutdatedRecipients,
+        now_iso: &str,
+    ) -> Result<bool, SyncError> {
         if outdated.is_empty() {
             return Ok(false);
         }
