@@ -298,7 +298,7 @@ pub(crate) fn cmd_sync_request_attachment(
     let local_id = req_str(params, "localId")?.to_owned();
     let document_id = req_str(params, "documentId")?.to_owned();
     let runtime = require_sync(state)?;
-    runtime.request_attachment_sync(local_id, document_id);
+    runtime.retry_attachment_sync(local_id, document_id);
     Ok(runtime.status_json(&[]))
 }
 

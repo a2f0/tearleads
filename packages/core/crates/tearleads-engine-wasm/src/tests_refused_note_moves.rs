@@ -34,7 +34,7 @@ fn text_for_a_refused_place_waits_until_the_user_ends_the_move() {
         device.edit("private, corrected");
         assert_eq!(device.sync(), ["read"]);
         if is_restarted {
-            device.state = start_engine(&device.host, &device.actor, true);
+            device.state = start_authed_engine(&device.host, &device.actor, true);
             let asked = device.sync();
             assert!(!asked.contains(&"send"), "{asked:?}");
         }

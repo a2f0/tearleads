@@ -14,7 +14,7 @@ use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, build_remote_signed_update, empty_sync_ok_response,
-    seed_synced_note, setup_authed_engine, start_engine,
+    seed_synced_note, setup_authed_engine, start_authed_engine,
 };
 use crate::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::tests_live_sync_fixtures::{
@@ -424,7 +424,7 @@ fn a_refused_folder_move_holds_its_notes_after_a_restart() {
     device.edit("private");
     assert_eq!(device.sync(), ["move", "read"]);
 
-    device.state = start_engine(&device.host, &device.actor, true);
+    device.state = start_authed_engine(&device.host, &device.actor, true);
     let asked = device.sync();
     assert!(!asked.contains(&"send"), "{asked:?}");
     assert!(device.has_unsent_edits());

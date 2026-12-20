@@ -188,6 +188,8 @@ mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_create_adoption_recovery;
 #[cfg(test)]
+mod tests_created_note_number;
+#[cfg(test)]
 mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_document_summaries;

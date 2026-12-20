@@ -142,6 +142,7 @@ where
     let discovered_docs = tracer.span("discover documents", || {
         discover_target_documents(
             store.db_mut(),
+            rng,
             client,
             &target_containers,
             params.now_iso,
@@ -261,8 +262,9 @@ where
     Ok((session, target_containers))
 }
 
-fn discover_target_documents<S, H, K>(
+fn discover_target_documents<S, R, H, K>(
     storage: &mut S,
+    rng: &mut R,
     client: &mut SyncHttpClient<'_, H, K>,
     containers: &[ContainerRecord],
     now_iso: &str,
@@ -270,6 +272,7 @@ fn discover_target_documents<S, H, K>(
 ) -> Result<BTreeMap<String, String>, CliError>
 where
     S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
@@ -279,6 +282,7 @@ where
         let rev = get_document_lane_revalidation(storage, &ctr.id)?.map(|r| r.revision);
         let outcome = crawl_container_document_lane(
             storage,
+            rng,
             client,
             &ctr.id,
             DOCUMENTS_APP_KIND,

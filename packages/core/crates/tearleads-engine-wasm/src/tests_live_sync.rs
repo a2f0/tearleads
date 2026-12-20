@@ -36,12 +36,12 @@ pub(crate) fn setup_authed_engine(
 ) -> (NativeCallbackHost, WasmEngineState, LiveActor) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let actor = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID);
-    let state = start_engine(&host, &actor, install_creds);
+    let state = start_authed_engine(&host, &actor, install_creds);
     (host, state, actor)
 }
 
-/// Starts the engine on what the host has stored, as an app start does.
-pub(crate) fn start_engine(
+/// Starts the engine on what `host` has stored, as a start of the app does.
+pub(crate) fn start_authed_engine(
     host: &NativeCallbackHost,
     actor: &LiveActor,
     install_creds: bool,
@@ -397,11 +397,17 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
     let (rid2, _, _, push1) = find_http_effect(&step2).unwrap();
     assert_ne!(push1["outgoingUpdates"].as_array().unwrap().len(), 0);
 
+    let salt = || {
+        let mut storage = HostStoragePort::new(&host);
+        let rec = get_document(&mut storage, "documents", "local-doc-409").unwrap();
+        rec.expect("document record").peer_salt
+    };
+    let refused_salt = salt();
     let own_peer_id = tearleads_engine::sync::derive_record_peer_id(
         RUNTIME_SEED,
         Some(USER_ID),
         "local-doc-409",
-        None,
+        refused_salt.as_deref(),
     )
     .unwrap();
     let initial = deliver_http_json(
@@ -421,13 +427,10 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
         saw_retry_push,
         "expected rebased retry push after 409, last step={step}"
     );
-    let mut storage = HostStoragePort::new(&host);
-    let rec = get_document(&mut storage, "documents", "local-doc-409")
-        .unwrap()
-        .expect("document record");
+    let next_salt = salt();
     assert!(
-        rec.peer_salt.as_deref().is_some_and(|s| !s.is_empty()),
-        "409 peer-refusal rebase must persist a non-empty peer_salt"
+        next_salt.as_deref().is_some_and(|s| !s.is_empty()) && next_salt != refused_salt,
+        "409 peer-refusal rebase must persist another non-empty peer_salt"
     );
 }
 
