@@ -2,6 +2,7 @@ import { afterEach, expect, jest, test } from "bun:test";
 import type { BlobStore, EngineClient } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import {
+  ATTACH_FAILED_LABEL,
   ATTACHMENT_PREVIEW_NOTICE_LABELS,
   AttachmentPreviewNotice,
   reloadAfterSavingDocuments,
@@ -64,6 +65,13 @@ test("an unresponsive read offers a reload, and a failed read a retry", async ()
     view.getByRole("button", { name: ATTACHMENT_PREVIEW_NOTICE_LABELS.reload }),
   ).toBeTruthy();
   expect(opened).toEqual(["blob-broken", "blob-stuck"]);
+
+  // A stuck store can be why the attach failed, so the reload stays on offer.
+  view.rerender(<AttachmentPreviewNotice attachFailed blobStore={store} />);
+  expect(view.getByRole("alert").textContent).toBe(ATTACH_FAILED_LABEL);
+  expect(view.getByRole("status").textContent).toContain(
+    ATTACHMENT_PREVIEW_NOTICE_LABELS.stalled,
+  );
 });
 
 test("reload waits for open documents to save their edits", async () => {

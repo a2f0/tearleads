@@ -68,9 +68,11 @@ export function bindEngineKeyRotation(
   },
 ): () => void {
   const timing = options.timing ?? DEFAULT_TIMING;
+  const released = new AbortController();
   const runCheck = createKeyRotationChecker({
     apiBaseUrl: options.apiBaseUrl,
     client,
+    released: released.signal,
     tearleads,
   });
   let state: EngineKeyRotationState = INITIAL_ENGINE_KEY_ROTATION_STATE;
@@ -124,6 +126,7 @@ export function bindEngineKeyRotation(
   );
   return () => {
     dispatch({ type: "stopped" });
+    released.abort();
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
 }

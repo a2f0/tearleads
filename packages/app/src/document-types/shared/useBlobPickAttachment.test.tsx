@@ -95,6 +95,7 @@ function SlotButton(params: {
     containerId: params.containerId,
     errorMessage: "failed",
     localId: "local-1",
+    onFailed: () => undefined,
     replaceAttachment: params.replaceAttachment,
     slotIds: [...SLOT_IDS],
   });

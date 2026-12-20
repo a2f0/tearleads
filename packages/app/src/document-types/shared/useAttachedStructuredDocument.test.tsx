@@ -154,6 +154,16 @@ test("choosing a blob appends a photo without replacing an existing one", async 
     expect(write?.upload.name).toBe("picked.jpg");
     expect(write?.upload.mimeType).toBe("image/jpeg");
     second.unmount();
+
+    picked = { ...blob, storageKey: "gone" };
+    const third = mount();
+    await waitFor(() =>
+      expect(third.result.current.slotsProps.previewNotice?.attachFailed).toBe(
+        true,
+      ),
+    );
+    expect(writes).toHaveLength(1);
+    third.unmount();
   } finally {
     cleanup();
     for (const spy of spies) spy.mockRestore();

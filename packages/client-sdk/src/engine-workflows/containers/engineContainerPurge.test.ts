@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { PurgeProgress } from "../../stores/container-contents/types";
 import { runWithPolicy } from "../engineRemoteWorkflow";
-import { WorkflowTimeoutError } from "../engineRemoteWorkflowError";
 import { fakeWorkflowEngine } from "../engineWorkflowFake.testFixtures";
+import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import { runEngineContainerPurge } from "./engineContainerPurge";
 
 type RunEnd = Readonly<Record<string, unknown>>;

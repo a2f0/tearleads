@@ -8,12 +8,12 @@ import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
 import {
   EngineRemoteWorkflowError,
   isOutdatedOrganizationError,
-  WorkflowTimeoutError,
 } from "./engineRemoteWorkflowError";
 import {
   waitForHttpSlotFree,
   wasDroppedWhileStarting,
 } from "./engineRemoteWorkflowMatch";
+import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 
 const RENEWING = new Error("[sync_http_busy] the session is being renewed");
 

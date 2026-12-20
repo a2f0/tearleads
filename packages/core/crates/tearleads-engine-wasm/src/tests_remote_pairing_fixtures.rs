@@ -57,9 +57,20 @@ pub(crate) fn enroll_root(
             "provenance": "self"
         }),
     );
+    enroll_device(&host, &mut state, server, keys);
+    (host, state)
+}
+
+/// Enrolls the install with the root keys, as its first device or a new one.
+pub(crate) fn enroll_device(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) {
     let started = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "enrollDevice",
@@ -71,9 +82,8 @@ pub(crate) fn enroll_root(
             "label": "Founder Root",
         }),
     );
-    let enrolled = drive_workflow(&host, &mut state, server, started);
+    let enrolled = drive_workflow(host, state, server, started);
     assert_eq!(enrolled["lastWorkflowResult"]["ok"], true);
-    (host, state)
 }
 
 pub(crate) fn setup_host(
@@ -349,6 +359,16 @@ pub(crate) fn answer_request(
     status: &Value,
     req_id: u64,
 ) -> Value {
+    let (code, resp_json) = serve_request(server, status, req_id);
+    deliver_json(host, state, req_id, code, &resp_json)
+}
+
+/// Lets `server` act on a request, and returns the answer without delivering it.
+pub(crate) fn serve_request(
+    server: &mut MockAuthServer,
+    status: &Value,
+    req_id: u64,
+) -> (u16, Value) {
     let eff = status["effects"]
         .as_array()
         .unwrap()
@@ -361,6 +381,5 @@ pub(crate) fn answer_request(
         let raw = decode_canonical_base64(b).unwrap();
         serde_json::from_slice(&raw).unwrap_or(Value::Null)
     });
-    let (code, resp_json) = server.handle(method, url, &body);
-    deliver_json(host, state, req_id, code, &resp_json)
+    server.handle(method, url, &body)
 }

@@ -385,7 +385,6 @@ where
         organization_id,
         principal_type,
         principal_id,
-        external_authority: None,
         expected_reference: None,
         force_unconditional: !has_matching_cached_bundle,
         now_iso,
