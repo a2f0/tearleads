@@ -4,6 +4,7 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "../../engine";
+import type { ContainerDocumentQueries } from "../../workflows/container-contents/documentQueries/types";
 import { createEngineDocumentQueries } from "./engineDocumentQueries";
 
 type Intent = Extract<
@@ -53,7 +54,10 @@ test("lists refused folder moves too, and none twice when one is refused meanwhi
     };
   };
   const client = { dispatch } as Partial<EngineClient> as EngineClient;
-  const queries = createEngineDocumentQueries(client);
+  const queries = createEngineDocumentQueries(
+    client,
+    {} as ContainerDocumentQueries,
+  );
 
   expect(
     await queries.listRecoveryFolderMoveIds({ currentOrganizationId: null }),
