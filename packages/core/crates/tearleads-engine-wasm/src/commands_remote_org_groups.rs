@@ -276,7 +276,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
             &created
         }
     };
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
     let AuthoredGroupCommit {
         mut mutation,
         group_head,

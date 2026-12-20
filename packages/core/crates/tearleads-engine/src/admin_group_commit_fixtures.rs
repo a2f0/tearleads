@@ -345,7 +345,7 @@ impl Organization {
         } = authoring(self);
         // The signer borrows the organization, whose storage is written below.
         let signer = User::new(signer.id, 1);
-        let checkpoints = RecipientCheckpoints::load(&mut self.storage)?;
+        let checkpoints = RecipientCheckpoints::load(&mut self.storage)?.trusting_any_identity();
         author_group_commit(
             &mut self.storage,
             rng,

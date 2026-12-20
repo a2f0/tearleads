@@ -122,6 +122,19 @@ transparency log.
   strictly earlier `Members` admissions ending at a `self`/`link` anchor
   (historical signers may have departed; chains of observed identities cannot
   anchor themselves; pin mismatches hard-fail).
+- **No group key for an invented identity:** An `observed` pin is the server's
+  word, also for a member whom the client has not met before. The function that
+  wraps a group's or an organization's key for its members therefore compares the
+  identity behind each member's devices with the bundle that the member's signed
+  entry commits to
+  ([`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs)).
+  If they differ, nothing is signed or sent, the error names the user, and the app
+  records a security incident. This also catches a wrong pin from an earlier
+  answer. Such a pin is never replaced: until the local data is reset, the client
+  gives that group no new key while the user is a member. Folders shared with a
+  user directly are not covered yet: the signed folder state cites the state of
+  the user's devices, but the client does not compare that with the identity it
+  has pinned before it wraps a later key of the folder.
 - **Explicit trust boundaries:** Roster vouching trusts every vouching
   administrator — a careless or malicious authenticated admin can introduce a
   false binding that later admissions trust. Chain admission neither upgrades
