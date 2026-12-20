@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { EnginePendingWritesResult } from "@tearleads/core";
 import type { EngineClient } from "../../engine/engineClient";
+import { listEngineContainerItemWindow } from "./engineContainerItemWindow";
 import { createEngineDocumentQueries } from "./engineDocumentQueries";
 import { mapEnginePendingWrites } from "./engineDocumentQueryMappers";
 
@@ -114,3 +115,57 @@ for (const [name, waiting] of [
     });
   });
 }
+
+test("an item's own refusal is shown before the one that it waits for", async () => {
+  const own = "move_access_denied";
+  const waiting = pendingWrites({
+    pendingAttachments: [file],
+    queuedUpdates: [
+      text,
+      { ...text, appKind: "container-metadata", localId: "moved-folder" },
+    ],
+  });
+  const result: EnginePendingWritesResult = {
+    ...waiting,
+    localIntents: [
+      { ...movedFolder, failureCode: own },
+      {
+        ...movedFolder,
+        failureCode: own,
+        intentType: "document.placement",
+        lane: "document.placement",
+        localId: "note",
+        subjectId: "server-note",
+      },
+    ],
+  };
+  const entries = mapEnginePendingWrites(result);
+  expect(entries.map((entry) => entry.primaryRefusalCode)).toEqual([own, own]);
+
+  const folder = {
+    displayName: "Moved",
+    id: "moved-folder",
+    metadataDocumentId: "meta",
+    organizationId: "",
+    parentId: "folder",
+    serverCreatedAt: CREATED_AT,
+    syncState: "pending",
+    systemSlot: null,
+  };
+  const note = { documentId: "server-note", localId: "note", title: "Note" };
+  const answers: Record<string, unknown> = {
+    listAllDocuments: { kind: "allDocuments", result: { documents: [note] } },
+    listContainers: { containers: [folder], kind: "containers" },
+    listPendingWrites: { kind: "pendingWrites", result },
+  };
+  const client = {
+    dispatch: async ({ method }: { method: string }) => answers[method],
+  } as unknown as EngineClient;
+  const { rows } = await listEngineContainerItemWindow(client, {
+    containerId: "folder",
+    limit: 10,
+    offset: 0,
+    sort: { direction: "asc", key: "name" },
+  });
+  expect(rows.map((row) => row.syncState.refusalCode)).toEqual([own, own]);
+});

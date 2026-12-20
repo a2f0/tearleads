@@ -311,6 +311,7 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(proj) => {
+                        self.outgoing = sub.outgoing;
                         self.hydrate_missing(proj);
                         Ok(None)
                     }

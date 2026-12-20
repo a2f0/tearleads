@@ -2,12 +2,14 @@
 //! On the server the folder is still in its old place, whose members could read it.
 
 use tearleads_client::ports::SqlValue;
+use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
 use tearleads_client::repos::intents::LocalIntentLane;
 
 use super::*;
 use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::tests::test_blob_key_b64;
 use crate::tests_query_ops::exec_sql;
 
 const INNER: &str = "20000000-0000-4000-8000-000000000079";
@@ -68,6 +70,27 @@ impl Device {
                 (subject, entry["failureCode"].clone())
             })
             .collect()
+    }
+
+    /// Removes a file that the server has, while another one is still to be sent.
+    fn remove_a_file(&self) {
+        let sql = r#"INSERT INTO "document_pending_attachments"
+                       (local_id, slot_id, name, storage_key, byte_length, content_sha256,
+                        created_at, requeued)
+                     VALUES (?1, 'never-sent', 'a.txt', 'a', 1, 'a', ?2, 1)"#;
+        let now = "2026-04-07T00:00:00.000Z";
+        let values = [NOTE, now].map(|value| SqlValue::Text(value.to_owned()));
+        exec_sql(&self.host, sql, values.to_vec());
+        let mut storage = HostStoragePort::new(&self.host);
+        let removed = ["removed".to_owned()];
+        let slots = record_attachment_slots(&mut storage, "documents", NOTE, DOC_ID, &removed, now);
+        assert!(slots.unwrap());
+    }
+
+    fn passes_over_files(&self) -> u64 {
+        let sync = self.state.sync.as_ref().unwrap();
+        let executor = sync.executor.as_ref().unwrap();
+        executor.stats().attachment_syncs_run
     }
 }
 
@@ -194,4 +217,58 @@ fn a_note_gets_a_second_folder_while_the_first_one_waits() {
         reasons.contains(&(DOC_ID.to_owned(), Value::Null)),
         "{reasons:?}"
     );
+}
+
+#[test]
+fn a_file_removed_before_a_move_is_asked_for_again_once_the_move_is_settled() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    let key = json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-removed" });
+    let _ = device.call("installBlobKey", &key);
+    device.remove_a_file();
+    let files = json!({ "localId": NOTE, "documentId": DOC_ID });
+    let _ = device.call("syncRequestAttachmentSync", &files);
+
+    // The folder is moved while the server is asked what files it has.
+    let mut step = device.call("syncStep", &json!({}));
+    let asked_for_files = loop {
+        let (id, _, url, _) = find_http_effect(&step).unwrap();
+        if url.ends_with("/attachments") {
+            break id;
+        }
+        assert!(
+            url.ends_with("/documents/writer-projections/query"),
+            "{url}"
+        );
+        step = deliver_http_json(&device.host, &mut device.state, id, 200, &device.note);
+    };
+    device.move_folder();
+    let none = json!([]);
+    let step = deliver_http_json(&device.host, &mut device.state, asked_for_files, 200, &none);
+    assert_eq!(device.sync_from(step), ["move"]);
+
+    let passes = device.passes_over_files();
+    device.cancel_move_of(CTR_ID);
+    let _ = device.sync();
+    assert!(device.passes_over_files() > passes);
+}
+
+#[test]
+fn a_failure_of_the_note_itself_is_shown_before_the_refused_folder() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    device.refusal = 403;
+    device.move_folder();
+    let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");
+    let _ = device.sync();
+    let lists = ["queuedUpdates", "pendingAttachments"];
+    for list in lists {
+        assert_eq!(device.reason(list, NOTE), "folder_move_refused", "{list}");
+    }
+
+    let sql = r#"UPDATE "documents" SET sync_failure_message = 'broken' WHERE local_id = ?1"#;
+    exec_sql(&device.host, sql, vec![SqlValue::Text(NOTE.to_owned())]);
+    for list in lists {
+        assert_eq!(device.reason(list, NOTE), Value::Null, "{list}");
+    }
 }

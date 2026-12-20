@@ -113,8 +113,12 @@ impl Device {
     /// Syncs until nothing is asked for any more, while no time passes. Returns
     /// what was asked for, in order and without the reads of keys.
     fn sync(&mut self) -> Vec<&'static str> {
+        let step = self.call("syncStep", &json!({}));
+        self.sync_from(step)
+    }
+
+    fn sync_from(&mut self, mut step: Value) -> Vec<&'static str> {
         let mut asked = Vec::new();
-        let mut step = self.call("syncStep", &json!({}));
         while let Some((id, _, url, body)) = find_http_effect(&step) {
             let path = url.trim_start_matches("https://api.example");
             let edits = body["outgoingUpdates"].as_array().map_or(0, Vec::len);

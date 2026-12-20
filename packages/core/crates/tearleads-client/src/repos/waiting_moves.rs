@@ -36,6 +36,10 @@ impl OutgoingWrites {
     /// Looks for a move that the document waits for. To be asked right before its
     /// writes are picked up, so that a move made during the pass counts.
     ///
+    /// What was picked up is sent even if a move follows before the request. It was
+    /// written in the old place, for the members of that place, and nothing that is
+    /// written after the move is added to it.
+    ///
     /// # Errors
     /// Returns [`RepoError::Storage`].
     pub fn after_document_moves<S: StoragePort + ?Sized>(

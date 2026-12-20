@@ -152,6 +152,17 @@ export function isEngineFolderMoveIntent(
   );
 }
 
+/** A refusal of the entry itself is shown before one that it only waits for. */
+export function leadingRefusalCode(
+  ...codes: ReadonlyArray<SyncRefusalCode | null>
+): SyncRefusalCode | null {
+  return (
+    codes.find((code) => code !== null && code !== "folder_move_refused") ??
+    codes.find((code) => code !== null) ??
+    null
+  );
+}
+
 interface MutablePendingWriteEntry {
   containerId: string | null;
   createdAt: string | null;
@@ -192,9 +203,10 @@ function markEntryBlocked(
   refusalCode: SyncRefusalCode | null,
 ): void {
   entry.status = "blocked";
-  if (!entry.primaryRefusalCode && refusalCode) {
-    entry.primaryRefusalCode = refusalCode;
-  }
+  entry.primaryRefusalCode = leadingRefusalCode(
+    entry.primaryRefusalCode,
+    refusalCode,
+  );
 }
 
 function addQueuedUpdateToPendingWrites(

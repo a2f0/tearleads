@@ -2,6 +2,8 @@
 //! counting, and sync notice dismissal (`dismissLocalSyncNotice`).
 
 #[cfg(test)]
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
@@ -337,7 +339,7 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
 }
 
 /// Gives writes that wait behind a refused folder move that reason, unless they
-/// have a failure of their own.
+/// or their note have a failure of their own.
 #[inline(never)]
 fn name_refused_folder_moves<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -354,6 +356,7 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
         return Ok(());
     }
     let reason = || Some(SyncRefusalCode::FolderMoveRefused.as_str().to_owned());
+    let mut failed = BTreeSet::new();
     for row in updates {
         let holds = if row.app_kind == CONTAINER_METADATA_APP_KIND {
             refused.hold_folder_name(&row.local_id)
@@ -361,13 +364,16 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
             let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
             refused.hold_document(&row.local_id, document, folder)
         };
-        if holds && row.sync_failure_code.is_none() && row.sync_failure_message.is_none() {
+        if row.sync_failure_code.is_some() || row.sync_failure_message.is_some() {
+            let _ = failed.insert(row.local_id.clone());
+        } else if holds {
             row.sync_failure_code = reason();
         }
     }
     for row in attachments {
         let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
-        if refused.hold_document(&row.local_id, document, folder) {
+        let holds = refused.hold_document(&row.local_id, document, folder);
+        if holds && !failed.contains(&row.local_id) {
             row.sync_failure_code = reason();
         }
     }

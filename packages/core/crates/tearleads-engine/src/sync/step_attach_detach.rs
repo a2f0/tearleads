@@ -71,6 +71,8 @@ pub(super) struct DetachRemovedSlotsStep {
     document_id: String,
     doc_projection: Value,
     access: AttachmentAccessMaterial,
+    /// Whether a move that began during the uploads holds the removals back.
+    pub(super) outgoing: OutgoingWrites,
     phase: DetachPhase,
 }
 
@@ -96,6 +98,7 @@ impl DetachRemovedSlotsStep {
             document_id,
             doc_projection,
             access,
+            outgoing: OutgoingWrites::Send,
             phase: DetachPhase::Init,
         }
     }
@@ -325,13 +328,14 @@ impl DetachRemovedSlotsStep {
             }
         }
         // Asked here, since the files are read again after the uploads.
-        if slot_states.is_empty()
-            || OutgoingWrites::Send.after_document_moves(
+        if !slot_states.is_empty() {
+            self.outgoing = OutgoingWrites::Send.after_document_moves(
                 deps.storage,
                 &self.local_id,
                 &self.document_id,
-            )? != OutgoingWrites::Send
-        {
+            )?;
+        }
+        if slot_states.is_empty() || self.outgoing != OutgoingWrites::Send {
             deps.exec
                 .restore_removed_slot_states(&self.document_id, slot_states);
             return Ok(None);
