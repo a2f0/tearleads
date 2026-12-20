@@ -90,6 +90,21 @@ fn before_the_write(sent: &Sent) -> Vec<&str> {
         .collect()
 }
 
+/// The one request that carries the edit, or binds the file. The server takes the
+/// edit, and answers with an error once it has the file.
+fn the_write<'a>(sent: &'a Sent, file: bool, label: &str) -> &'a Value {
+    let mut writes = if file {
+        sent.bodies("/attachment-bindings")
+    } else {
+        let mut edits = sent.bodies("/sync");
+        edits.retain(|body| body["outgoingUpdates"][0].is_object());
+        edits
+    };
+    assert_eq!(sent.result.is_ok(), !file, "{label}: {:?}", sent.result);
+    assert_eq!(writes.len(), 1, "{label}: {:?}", sent.steps());
+    writes.remove(0)
+}
+
 fn rekeys(sent: &Sent) -> Vec<&str> {
     let mut steps = sent.steps();
     steps.retain(|step| step.ends_with("/rekey"));
@@ -138,15 +153,8 @@ fn one_pass_renews_every_folder_down_to_the_document() {
             let server = nested.server(&[]);
             let sent = write_to(&mut case, &server, leaf, file);
             assert_eq!(before_the_write(&sent), steps, "{label}: {:?}", sent.result);
-            if file {
-                assert!(!sent.bodies("/attachment-bindings").is_empty(), "{label}");
-                continue;
-            }
-            sent.result.as_ref().unwrap();
-            let mut edits = sent.bodies("/sync");
-            edits.retain(|body| body["outgoingUpdates"][0].is_object());
-            assert_eq!(edits.len(), 1, "{label}");
-            assert_for_the_key_of(&server, leaf, &edits[0]["contentKeyBundle"]);
+            let written = the_write(&sent, file, &label);
+            assert_for_the_key_of(&server, leaf, &written["contentKeyBundle"]);
         }
     }
 }
@@ -166,7 +174,8 @@ fn current_folders_cost_no_request() {
         let nested = Nested::new(&case, &BELOW_SUB, |folder| folder);
         let sent = write_to(&mut case, &nested.server(&[]), BELOW_SUB[1], file);
         assert_eq!(before_the_write(&sent), [DOCUMENTS], "{:?}", sent.result);
-        assert!(rekeys(&sent).is_empty());
+        assert_eq!(rekeys(&sent), Vec::<&str>::new());
+        let _ = the_write(&sent, file, "current folders");
     }
 }
 
@@ -218,7 +227,8 @@ fn a_link_renews_the_folders_that_the_document_is_in_already() {
         .map(drop)
     });
     let renewed = [SUB, BELOW_SUB[0], BELOW_SUB[1]].map(|id| format!("/containers/{id}/rekey"));
-    assert_eq!(rekeys(&sent), renewed, "{:?}", sent.result);
+    sent.result.as_ref().unwrap();
+    assert_eq!(rekeys(&sent), renewed);
     let bundle = &sent.bodies("/link")[0]["contentKeyBundle"];
     for folder in [HOME, BELOW_SUB[1]] {
         assert_for_the_key_of(&server, folder, bundle);
