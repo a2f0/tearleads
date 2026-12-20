@@ -43,6 +43,13 @@ pub enum ContainerMoveReplayOutcome {
     Reverted,
     /// Permanent 4xx refusal parked in `local_intents`.
     Parked,
+    /// Cancelled move could not reparent locally yet (missing local parent or
+    /// hierarchy conflict); intent stays parked and these ancestor lanes
+    /// (or root when empty) should be crawled to catch up the local tree.
+    ParentCrawlNeeded {
+        /// Local ancestor container IDs to crawl (empty = crawl root).
+        parent_container_ids: Vec<String>,
+    },
 }
 
 enum MoveReplayPrep {
@@ -307,7 +314,7 @@ where
     };
     if is_cancelled(intent) {
         return match settle_cancelled_container_move(&mut ports, intent, now_iso) {
-            Ok(()) => Ok(ContainerMoveReplayOutcome::Settled),
+            Ok(outcome) => Ok(outcome),
             Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
         };
     }

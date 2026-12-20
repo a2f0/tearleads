@@ -273,3 +273,93 @@ fn a_refused_onward_folder_move_does_not_revert_to_stale_source_after_lost_answe
     let shown = get_container(&mut HostStoragePort::new(&host), MOVED).unwrap();
     assert_ne!(shown.unwrap().parent_id.as_deref(), Some(ROOT_ID));
 }
+
+#[test]
+fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_and_crawls() {
+    use tearleads_client::repos::waiting_moves::container_waits_for_move;
+    const UNKNOWN_PARENT: &str = "20000000-0000-4000-8000-0000000000a9";
+    let (host, mut state, actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    upsert_synced_ctr(&host, &mut state, MOVED, Some(ROOT_ID), "Moved", None);
+    upsert_synced_ctr(&host, &mut state, TEAM, Some(ROOT_ID), "Team", None);
+    let mut rng = HostRng::new(&host);
+    let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
+    let unknown = build_container_fixture_impl(
+        &mut rng,
+        ORG_ID,
+        UNKNOWN_PARENT,
+        Some((ROOT_ID, &root)),
+        None,
+        &actor,
+        None,
+    );
+    let moved = build_container_fixture_impl(
+        &mut rng,
+        ORG_ID,
+        MOVED,
+        Some((UNKNOWN_PARENT, &unknown)),
+        None,
+        &actor,
+        None,
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "moveContainer",
+        &json!({ "containerId": MOVED, "targetParentId": TEAM }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "cancelContainerMove",
+        &json!({ "containerId": MOVED }),
+    );
+    let batch = projection_batch(ORG_ID, &[&root, &unknown, &moved]);
+    let next = answer_the_read(&host, &mut state, &batch);
+    let parked = move_intent(&host).expect("cancelled move must stay parked when parent missing");
+    assert_eq!(parked.sync_status, LocalIntentSyncStatus::Blocked);
+    assert!(tearleads_engine::editing::is_cancelled(&parked));
+    assert_eq!(
+        parked.failure_code.as_deref(),
+        Some("missing_local_container")
+    );
+    let mut storage = HostStoragePort::new(&host);
+    assert!(container_waits_for_move(&mut storage, MOVED).unwrap());
+    let (_, url) = next.expect("must schedule parent crawl to discover missing parent");
+    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+}
+
+#[test]
+fn a_cancelled_folder_move_with_local_cycle_conflict_stays_parked() {
+    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+    use tearleads_client::repos::waiting_moves::container_waits_for_move;
+    let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "cancelContainerMove",
+        &json!({ "containerId": MOVED }),
+    );
+    // Simulate stale local tree where TEAM sits under MOVED so reparenting MOVED -> TEAM cycles.
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "containers" SET parent_id = ?1 WHERE id = ?2"#.to_owned(),
+                bindings: vec![
+                    SqlValue::Text(MOVED.to_owned()),
+                    SqlValue::Text(TEAM.to_owned()),
+                ],
+            })
+            .unwrap();
+    }
+    batch["results"].as_array_mut().unwrap().truncate(1);
+    let next = answer_the_read(&host, &mut state, &batch);
+    let parked = move_intent(&host).expect("cancelled move must stay parked on local cycle");
+    assert_eq!(parked.sync_status, LocalIntentSyncStatus::Blocked);
+    assert!(tearleads_engine::editing::is_cancelled(&parked));
+    let mut storage = HostStoragePort::new(&host);
+    assert!(container_waits_for_move(&mut storage, MOVED).unwrap());
+    let (_, url) = next.expect("must schedule parent crawl on local hierarchy conflict");
+    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+}

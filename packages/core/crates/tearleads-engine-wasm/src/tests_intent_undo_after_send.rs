@@ -238,3 +238,22 @@ fn one_of_two_links_that_the_server_has_is_taken_back_there() {
     let _ = call_ok(&host, &mut state, "relinkDocument", &remove);
     assert_f2_is_taken_back(&host);
 }
+
+#[test]
+fn a_legacy_targetless_move_that_is_moved_back_takes_back_on_the_server() {
+    use tearleads_client::ports::{SqlQuery, StoragePort as _};
+    let (host, mut state) = half_sent_move();
+    // Simulate a legacy pre-targets `document.placement` row with no target table rows.
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: r#"DELETE FROM "document_intent_link_targets""#.to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    }
+    let _ = relink_move(&host, &mut state, MOVE_F2, MOVE_F1);
+    assert_f2_is_taken_back(&host);
+    assert_next_is_a_read(&host, &mut state, HEAD_READ);
+}

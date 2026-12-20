@@ -1,14 +1,17 @@
 //! What is left to do for a cancelled move: one read that shows where its item is.
 
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::{DocumentIntentLinkTarget, IntentLinkOperation};
-use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::documents::{find_document_by_server_id, upsert_document};
 use tearleads_client::repos::intent_ops::{
-    AbandonContainerMoveInput, abandon_container_move_intent_cas, delete_local_intent_cas,
+    AbandonContainerMoveInput, RecordIntentErrorCas, abandon_container_move_intent_cas,
+    delete_local_intent_cas, record_local_intent_error_cas,
 };
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
 
 use super::SyncError;
@@ -19,6 +22,8 @@ use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
 use super::http::SyncHttpClient;
+use super::manifest_epoch::ManifestEpoch;
+use super::mutations::move_intent_replay::ContainerMoveReplayOutcome;
 use super::mutations::plan_helpers::read_projection_leaf;
 use super::projections_citations::HeldProjectionCitations;
 use super::step_recipient_refresh::MutationPorts;
@@ -76,6 +81,12 @@ where
             return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
         }
     };
+    let epoch = ManifestEpoch::of_projection(&projection)?;
+    let doc_mh = projection
+        .get("documentManifest")
+        .and_then(|m| m.get("manifestHash"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let app_kind = exec.default_app_kind.as_str();
     Ok(run_in_savepoint(
         storage,
@@ -88,7 +99,12 @@ where
                 &intent.id,
                 &intent.updated_at,
             )?;
-            if deleted && let Some(row) = find_document_by_server_id(tx, app_kind, document_id)? {
+            if deleted && let Some(mut row) = find_document_by_server_id(tx, app_kind, document_id)?
+            {
+                row.access_epoch = epoch.get();
+                row.access_state_hash.clone_from(&doc_mh);
+                now_iso.clone_into(&mut row.updated_at);
+                let _ = upsert_document(tx, &row)?;
                 sync_document_links(tx, &row.local_id, document_id, &projection, now_iso)?;
                 let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
             }
@@ -97,13 +113,54 @@ where
     )?)
 }
 
+fn classify_reparent_block_code<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    parent_id: &str,
+    why: &str,
+) -> &'static str {
+    if get_container(storage, parent_id).ok().flatten().is_none() {
+        "missing_local_container"
+    } else if why.contains("maximum depth") {
+        "path_too_deep"
+    } else {
+        "container_cycle"
+    }
+}
+
+fn collect_local_crawl_ancestors<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    subject_id: &str,
+) -> Result<Vec<String>, SyncError> {
+    let mut ancestors = Vec::new();
+    let Some(path) = projection.get("path").and_then(Value::as_array) else {
+        return Ok(ancestors);
+    };
+    for bundle in path {
+        let Some(cid) = bundle
+            .get("state")
+            .and_then(|s| s.get("containerId"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && *id != subject_id)
+        else {
+            continue;
+        };
+        if get_container(storage, cid)?.is_some() {
+            ancestors.push(cid.to_owned());
+        }
+    }
+    Ok(ancestors)
+}
+
 /// Reads the signed path of a folder whose move was cancelled, and shows the
-/// folder under the parent that it has there.
+/// folder under the parent that it has there. If the local tree cannot accept
+/// that parent yet (missing parent or local hierarchy conflict), keeps the
+/// cancelled move parked so writes stay held and schedules ancestor crawls.
 pub(super) fn settle_cancelled_container_move<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<(), SyncError>
+) -> Result<ContainerMoveReplayOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -133,9 +190,30 @@ where
             now_iso,
         };
         match abandon_container_move_intent_cas(ports.storage, &shown) {
-            // That parent is not held here, so a listing has to place the folder.
-            Err(RepoError::InvalidInput(_)) => {}
-            other => return Ok(other.map(drop)?),
+            Ok(_) => return Ok(ContainerMoveReplayOutcome::Settled),
+            Err(RepoError::InvalidInput(why)) => {
+                let code = classify_reparent_block_code(ports.storage, parent_id, &why);
+                let _ = record_local_intent_error_cas(
+                    ports.storage,
+                    &RecordIntentErrorCas {
+                        lane: LocalIntentLane::ContainerMove,
+                        subject_id: &intent.subject_id,
+                        expected_id: &intent.id,
+                        expected_updated_at: &intent.updated_at,
+                        sync_status: LocalIntentSyncStatus::Blocked,
+                        failure_code: Some(code),
+                        last_error: &why,
+                        hold: None,
+                        now_iso,
+                    },
+                )?;
+                let parent_container_ids =
+                    collect_local_crawl_ancestors(ports.storage, &projection, &intent.subject_id)?;
+                return Ok(ContainerMoveReplayOutcome::ParentCrawlNeeded {
+                    parent_container_ids,
+                });
+            }
+            Err(other) => return Err(other.into()),
         }
     }
     let _ = delete_local_intent_cas(
@@ -145,5 +223,5 @@ where
         &intent.id,
         &intent.updated_at,
     )?;
-    Ok(())
+    Ok(ContainerMoveReplayOutcome::Settled)
 }

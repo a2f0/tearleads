@@ -215,13 +215,31 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
     let existing_intent =
         get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.server_doc_id)?;
     let existing_targets = if let Some(ref prev) = existing_intent {
-        StringMap::from_pairs(
+        let mut map = StringMap::from_pairs(
             list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
                 .remove(&prev.id)
                 .unwrap_or_default()
                 .into_iter()
                 .map(|t| (t.container_id, t.operation)),
-        )
+        );
+        // Legacy target-less `document.placement` rows encode a single move via
+        // `target_container_id` / `source_container_id`; reconstruct them unless
+        // the parked row was already reconciled to a server head.
+        if map.is_empty()
+            && classify_parked_placement_state(prev) != ParkedPlacementState::Reconciled
+            && !super::cancelled_moves::is_cancelled(prev)
+        {
+            if !prev.target_container_id.is_empty() {
+                map.insert(prev.target_container_id.clone(), IntentLinkOperation::Link);
+            }
+            if let Some(ref src) = prev.source_container_id
+                && !src.is_empty()
+                && *src != prev.target_container_id
+            {
+                map.insert(src.clone(), IntentLinkOperation::Unlink);
+            }
+        }
+        map
     } else {
         StringMap::new()
     };
