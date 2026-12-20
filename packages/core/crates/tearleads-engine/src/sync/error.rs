@@ -97,6 +97,12 @@ pub enum SyncError {
         /// Stale container ID that this caller cannot rekey.
         container_id: String,
     },
+    /// A folder on the path needs a new key before anything is encrypted for it.
+    #[error("container {container_id} needs a new key before anything is encrypted for it")]
+    ContainerKekRepairRequired {
+        /// The folder whose key was made under an older key of the folder above.
+        container_id: String,
+    },
     /// Author lacks required `write` or `admin` access on the verified container path.
     #[error("container author lacks required access: {0}")]
     ContainerAuthorAccess(String),
@@ -168,8 +174,8 @@ impl SyncError {
     }
 
     /// Returns `true` when the failure is temporary (no answer, rate limit, `5xx`,
-    /// `202` preparation pending, expired session, or a recipient or a listed
-    /// folder to read again), so the engine retries it without raising a
+    /// `202` preparation pending, expired session, a recipient or a listed folder to
+    /// read again, or a folder to rekey first), so the engine retries it without a
     /// user-facing refusal code.
     #[must_use]
     pub const fn is_transient_failure(&self) -> bool {
@@ -180,6 +186,7 @@ impl SyncError {
                 | Self::AmbiguousPreparationOutcome(_)
                 | Self::RecipientBehind(_)
                 | Self::RestorationDeferred(_)
+                | Self::ContainerKekRepairRequired { .. }
                 | Self::HttpStatus {
                     status: 401 | 408 | 429 | 500..=599,
                     ..

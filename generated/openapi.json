@@ -7329,6 +7329,12 @@
           },
           "userId": {
             "type": "string"
+          },
+          "userKeyEpoch": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Key epoch of the newest device state the server holds for the user. A hint to read and verify the user's device chain; left out when there is none."
           }
         },
         "required": [
@@ -8088,6 +8094,11 @@
                         },
                         "userId": {
                           "type": "string"
+                        },
+                        "userKeyEpoch": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
                         }
                       },
                       "required": [
@@ -8618,6 +8629,11 @@
                             },
                             "userId": {
                               "type": "string"
+                            },
+                            "userKeyEpoch": {
+                              "maximum": 9007199254740991,
+                              "minimum": 1,
+                              "type": "integer"
                             }
                           },
                           "required": [
@@ -9127,6 +9143,11 @@
                             },
                             "userId": {
                               "type": "string"
+                            },
+                            "userKeyEpoch": {
+                              "maximum": 9007199254740991,
+                              "minimum": 1,
+                              "type": "integer"
                             }
                           },
                           "required": [

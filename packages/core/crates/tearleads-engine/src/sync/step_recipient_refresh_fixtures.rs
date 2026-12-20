@@ -51,10 +51,10 @@ pub(super) fn team_of(org: &mut Organization) -> GroupPrincipalPolicyRef {
     group_of(org, TEAM)
 }
 
-pub(super) fn group_of(org: &mut Organization, group_id: &str) -> GroupPrincipalPolicyRef {
-    let hash = org.served_group(group_id)["currentState"]["stateHash"].clone();
-    let hash = hash.as_str().unwrap();
-    group_policy_ref(&load_cached_group_policy(&mut org.storage, group_id, hash).unwrap())
+pub(super) fn group_of(org: &mut Organization, id: &str) -> GroupPrincipalPolicyRef {
+    let hash = org.served_group(id)["currentState"]["stateHash"].clone();
+    let summary = load_cached_group_policy(&mut org.storage, id, hash.as_str().unwrap()).unwrap();
+    group_policy_ref(&summary)
 }
 
 /// The server's answer if `request` asks for a group or the organization.

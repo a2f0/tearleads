@@ -5,6 +5,7 @@ mod detach;
 mod envelope;
 mod hydrate;
 mod keys;
+mod local_files;
 mod parts;
 mod sign;
 mod upload;
@@ -19,6 +20,7 @@ mod wire_types;
 pub(crate) use self::hydrate::{
     decrypt_verified_binding_bytes, rejected_binding_key, should_hydrate_slot,
 };
+pub(crate) use self::local_files::{delete_unnamed_local_file, store_downloaded_file};
 pub(crate) use self::upload::persist_bound_attachment;
 pub(crate) use self::upload_bind::{
     PreparedBindEnvelope, assert_bind_ack_matches, build_signed_bind_envelope,

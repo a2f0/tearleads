@@ -7,8 +7,15 @@ export interface KeyRotationConnection {
   readonly userId: string;
 }
 
-/** `skipped` means that local state ruled the check out, at no request. */
-export type KeyRotationOutcome = "checked" | "failed" | "skipped";
+/**
+ * `skipped` means that local state ruled the check out, at no request, and
+ * `interrupted` that the sign-in it ran for ended first.
+ */
+export type KeyRotationOutcome =
+  | "checked"
+  | "failed"
+  | "interrupted"
+  | "skipped";
 
 export interface KeyRotationTiming {
   /** Between two checks, and the first retry's delay. */
@@ -97,7 +104,9 @@ function onStatus(
       : { ...NOTHING_DUE, owner: { organizationId, userId } };
   // A removal elsewhere may have been missed while there was no connection.
   const dueSince = own.connection ? own.dueSince : (own.dueSince ?? now);
-  return { ...own, connection, dueSince };
+  const isKnown =
+    dueSince === own.dueSince && own.connection?.quiet === connection.quiet;
+  return isKnown ? own : { ...own, connection, dueSince };
 }
 
 function onCheckFinished(
@@ -109,9 +118,10 @@ function onCheckFinished(
   if (state.status !== "checking" || state.check !== check) return state;
   const { connection, dueSince, last, owner } = state;
   const failed = outcome === "failed";
+  const isOpen = failed || outcome === "interrupted";
   return {
     connection,
-    dueSince: failed ? (dueSince ?? now) : dueSince,
+    dueSince: isOpen ? (dueSince ?? now) : dueSince,
     last: {
       at: now,
       failures: failed ? (last?.failures ?? 0) + 1 : 0,
@@ -128,6 +138,8 @@ function pauseAfter(
 ): number {
   switch (outcome) {
     case "checked":
+    // The engine may not have said yet that its user is gone.
+    case "interrupted":
       return minIntervalMs;
     case "failed":
       return Math.min(maxRetryMs, minIntervalMs * 2 ** (failures - 1));

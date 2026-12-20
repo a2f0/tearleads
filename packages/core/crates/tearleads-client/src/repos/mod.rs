@@ -21,6 +21,8 @@ pub mod container_access;
 mod container_access_docs;
 /// Container hierarchy invariants (cycle freedom, org scope, and depth limits).
 pub mod container_hierarchy;
+/// Which organization this device has an object in, also once a folder's row is gone.
+pub mod container_organization;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
 /// Removed folders that a listing has named again.

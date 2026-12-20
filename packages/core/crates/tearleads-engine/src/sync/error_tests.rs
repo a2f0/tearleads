@@ -1,8 +1,6 @@
-#![allow(clippy::unwrap_used)]
+//! How failed requests are classified.
 
-use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
-
-use super::{SyncError, classify_http_error, parse_json_response_body};
+use super::*;
 
 fn resp(status: u16, content_type: Option<&str>, body: &[u8]) -> HttpResponse {
     HttpResponse {
@@ -103,6 +101,13 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
         classify_sync_error(&SyncError::AmbiguousPreparationOutcome(Box::new(http(
             503, None
         )))),
+        None
+    );
+    // The next pass renews the folder's key and goes on.
+    assert_eq!(
+        classify_sync_error(&SyncError::ContainerKekRepairRequired {
+            container_id: "folder-1".to_owned(),
+        }),
         None
     );
     assert_eq!(

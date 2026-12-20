@@ -28,6 +28,7 @@ import {
   DocumentContext,
   DocumentReadOnlyContext,
 } from "../../stores/documents/DocumentsProvider";
+import { ATTACH_FAILED_LABEL } from "../shared/AttachmentPreviewNotice";
 import { ContactDocument, ContactDocumentFields } from "./ContactDocument";
 import type { ContactFieldValues } from "./contactFieldDescriptors";
 
@@ -83,7 +84,7 @@ function documentTree(store: DocumentStore, readOnly = false, viewing = false) {
           <DocumentReadOnlyContext.Provider value={readOnly}>
             <LogProvider>
               {viewing ? <ToolbarProbe /> : null}
-              <ContactDocument initialEditing={!viewing} />
+              <ContactDocument initialEditing={!viewing} localId="contact" />
             </LogProvider>
           </DocumentReadOnlyContext.Provider>
         </DocumentContext.Provider>
@@ -151,6 +152,30 @@ test("a contact without photos shows the photo gallery only while editing", asyn
 
   fireEvent.click(view.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(gallery()).toBeNull());
+});
+
+test("a contact says that a chosen photo was not attached, also when it is not edited", async () => {
+  setupRuntime();
+  const fixture = documentFixture();
+  fixture.publish({ canAttach: true });
+  fixture.methods.replaceAttachment = () =>
+    Promise.reject(new Error("the file is gone"));
+  const view = render(documentTree(fixture.store, false, true));
+
+  fireEvent.click(await view.findByRole("button", { name: "Edit" }));
+  fireEvent.change(view.getByLabelText("Photos", { selector: "input" }), {
+    target: { files: [new File(["bytes"], "portrait.png")] },
+  });
+  const notice = await view.findByText(ATTACH_FAILED_LABEL);
+  expect(notice.getAttribute("role")).toBe("alert");
+
+  fireEvent.click(view.getByRole("button", { name: "Done" }));
+  expect(await view.findByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(view.getByText(ATTACH_FAILED_LABEL)).toBeTruthy();
+
+  view.unmount();
+  const reopened = render(documentTree(fixture.store, false, true));
+  expect(reopened.getByText(ATTACH_FAILED_LABEL)).toBeTruthy();
 });
 
 test("Explorer renders contact rows and saves only the edited address field", async () => {

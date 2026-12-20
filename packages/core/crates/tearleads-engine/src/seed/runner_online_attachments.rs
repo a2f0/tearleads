@@ -15,7 +15,8 @@ use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, AttachmentEventSigner, AttachmentUploadInput,
     AttachmentUploadOutcome, MAX_ACCESS_STATE_REFRESHES, VerifiedDocumentBindVersion,
-    list_document_attachments, stale_access_exhausted, upload_and_bind_document_attachment,
+    delete_unnamed_local_file, list_document_attachments, stale_access_exhausted,
+    upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -199,7 +200,7 @@ where
     blob_store.write_blob(&storage_key, &att.bytes)?;
     let initial_pending = make_pending_record(local_id, att, &storage_key, timestamp_iso);
     if let Err(err) = upsert_pending_attachment(storage, &initial_pending) {
-        let _ = blob_store.delete_blob(&storage_key);
+        delete_unnamed_local_file(storage, blob_store, &storage_key);
         return Err(err.into());
     }
 

@@ -740,7 +740,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Sync lane category, such as `container_parent` or\n`container_documents`. Earlier builds also wrote `container_restoration`\nand `container_quarantine_parent` rows, which nothing reads any more."
+          "description": "Sync lane category, such as `container_parent` or\n`container_documents`. `container_organization` stores the organization\nof a folder whose row was removed, with the time that row was made. Earlier\nbuilds also wrote `container_restoration` and `container_quarantine_parent`\nrows, which nothing reads any more."
         },
         {
           "name": "lane_id",

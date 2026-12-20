@@ -17,6 +17,7 @@ use crate::ports::{SqlValue, StoragePort};
 use super::container_access::{
     list_document_ids_linked_to_containers, recompute_documents_effective_access_for_server_ids,
 };
+use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
 use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
 
@@ -173,6 +174,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
             .iter()
             .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
             .collect();
+        remember_container_organizations(tx, &id_rows)?;
         let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
@@ -233,6 +235,7 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
                WHERE lane IN ('container.create', 'container.move') AND subject_id = ?1"#,
             &id_rows,
         )?;
+        remember_container_organizations(tx, &id_rows)?;
         let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"

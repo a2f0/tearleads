@@ -207,6 +207,9 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
             message,
             ..
         } => classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
+        SyncError::ContainerKekRepairInaccessible { .. } => {
+            SyncRefusalCode::AncestorRepairInaccessible
+        }
         other => classify_sync_submit_refusal(None, None, &other.to_string()),
     })
 }

@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::blobs::{BlobStorePort, SliceBlobSource};
 
 use super::super::document_write::random_uuid_v4;
+use super::super::folder_key_currency::FolderPublicKey;
 use super::super::http::SyncHttpClient;
 use super::super::{SyncError, hex_lower};
 use super::envelope::{BlobEncryptionPlan, prepare_blob_encryption};
@@ -44,7 +45,7 @@ pub struct AttachmentAccessMaterial {
     /// Verified container wrap targets for this document's linked containers.
     pub wrap_targets: Vec<BlobContentKeyTargetRef>,
     /// Verified ML-KEM-1024 container public keys keyed by `containerKeyEpochId`.
-    pub container_public_keys_by_epoch_id: tearleads_core::canonical::StringMap<Vec<u8>>,
+    pub container_public_keys_by_epoch_id: tearleads_core::canonical::StringMap<FolderPublicKey>,
 }
 
 impl std::fmt::Debug for AttachmentAccessMaterial {

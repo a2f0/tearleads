@@ -49,6 +49,7 @@ mod register_types;
 pub mod sessions;
 /// Two-factor authentication status, setup, enable, disable, and recovery codes.
 pub mod two_factor;
+pub mod unanswered_rotation;
 
 use std::borrow::Cow;
 
@@ -61,7 +62,7 @@ use zeroize::Zeroizing;
 
 use crate::sync::error::find_header;
 use crate::sync::http::canonical_auth_origin;
-use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_lower};
+use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_lower, hex_nibble};
 
 /// Namespace UUID used by `deriveRegistrationOrganizationId` (`bootstrapRootContainer.ts`).
 pub(crate) const PERSONAL_ORG_NAMESPACE: [u8; 16] = [
@@ -159,14 +160,6 @@ pub(crate) fn decode_lower_hex(hex: &str) -> Result<Vec<u8>, SyncError> {
         out.push((hi << 4) | lo);
     }
     Ok(out)
-}
-
-fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        _ => Err(SyncError::crypto("invalid lowercase hex digit")),
-    }
 }
 
 /// Derives a deterministic UUIDv4-shaped identifier matching `deriveStableUuidV4Shaped`

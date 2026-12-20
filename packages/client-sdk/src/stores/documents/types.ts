@@ -173,7 +173,10 @@ export interface DocumentSnapshot {
 
 export interface DocumentStore {
   addRow: AddDocumentRow;
-  attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) => void;
+  /** Rejects when the files could not be attached. */
+  attachFiles: (
+    files: ReadonlyArray<DocumentAttachmentUpload>,
+  ) => void | Promise<void>;
   /**
    * The host opened the document: read each held attachment file once per
    * store session and report a missing or damaged one as `unavailable`, then
