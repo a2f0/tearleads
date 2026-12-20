@@ -127,3 +127,26 @@ test("a hidden folder gets a new key after the app was restarted", async () => {
   expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 1);
   await expectAccess(world, document);
 }, 300_000);
+
+test("a hidden folder that is moved needs one more new key, not one per move", async () => {
+  world = await World.create();
+  const { alice, document, folder, keyEpoch } = await folderWithBobsKey(world);
+  const shelves = [];
+  for (const name of ["First", "Second", "Third"]) {
+    shelves.push(await world.createFolder(alice, world.root(alice), name));
+  }
+
+  const current = world;
+  const newKeys: number[] = [];
+  for (const shelf of shelves) {
+    const writes = await writesOf(firstDevice(alice), async () => {
+      await current.moveFolder(alice, folder, shelf);
+      await current.editDocument(alice, document, `in ${shelf.name}`);
+    });
+    newKeys.push(writes.filter((write) => write === NEW_KEY).length);
+  }
+  expect(newKeys).toEqual([1, 0, 0]);
+  // Every move makes a new key as well.
+  expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 4);
+  await expectAccess(world, document);
+}, 300_000);

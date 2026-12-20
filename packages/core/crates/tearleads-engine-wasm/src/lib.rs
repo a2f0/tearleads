@@ -1,7 +1,7 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
 //! `tearleads-client`, and `tearleads-core`.
 //!
-//! Runs full 77-table SQLite migrations, Loro CRDT document editing, all 26
+//! Runs full 78-table SQLite migrations, Loro CRDT document editing, all 26
 //! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
 //! search, calendar queries, and verified `.tbu` v19 backup/restore
 //! synchronously in-thread over the Dedicated Worker's co-located
@@ -165,6 +165,7 @@ mod sync_runtime_events;
 mod sync_state;
 mod sync_step_lanes;
 mod sync_step_setup;
+mod sync_stored_device;
 mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
@@ -348,6 +349,8 @@ mod tests_sql_codec;
 mod tests_sql_codec_vectors;
 #[cfg(test)]
 mod tests_sync;
+#[cfg(test)]
+mod tests_sync_credentials_device;
 #[cfg(test)]
 mod tests_sync_recovery_regression;
 #[cfg(test)]

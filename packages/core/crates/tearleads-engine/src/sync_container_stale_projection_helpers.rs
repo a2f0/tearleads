@@ -51,6 +51,8 @@ pub(crate) struct World {
     /// Alice gave Bob access to it and took it away again.
     pub(crate) child_shared: Value,
     pub(crate) child_current: Value,
+    /// The group policies that an operation holds.
+    pub(crate) groups: StringMap<GroupPrincipalPolicyRef>,
     rng: TestRng,
     _dir: TempTestDir,
 }
@@ -185,6 +187,7 @@ impl World {
             other,
             child_shared,
             child_current,
+            groups: StringMap::new(),
             rng,
             _dir: dir,
         }
@@ -269,9 +272,8 @@ pub(crate) fn run(
         ("bob".to_owned(), world.bob.target.clone()),
         ("carol".to_owned(), world.carol.target.clone()),
     ]);
-    let groups = StringMap::new();
     let signers = signer_keys_for(&[&world.alice, &world.bob, &world.carol]);
-    let ctx = make_ctx(&world.alice, &keys, &targets, &groups, &signers);
+    let ctx = make_ctx(&world.alice, &keys, &targets, &world.groups, &signers);
     let mut first_write = first_write;
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();

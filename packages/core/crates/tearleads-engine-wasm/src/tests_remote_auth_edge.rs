@@ -16,7 +16,7 @@ use crate::tests_remote_pairing_fixtures::{
 };
 use crate::tests_remote_pairing_recovery::CLAIM_TOKEN;
 
-const VALID_TEST_PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+pub(crate) const VALID_TEST_PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 
 #[test]
 fn remote_auth_logout_clears_local_session_on_server_5xx_and_network_error() {

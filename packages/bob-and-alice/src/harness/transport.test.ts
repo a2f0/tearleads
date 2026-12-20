@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { DeviceTransport } from "./transport";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { DeviceTransport, type NetworkGate } from "./transport";
 
 test("the device proxy preserves the client authentication origin", async () => {
   const upstream = Bun.serve({
@@ -211,20 +211,106 @@ test("the device proxy overrides matching responses without calling upstream", a
   }
 });
 
-test("NetworkGate.wait honors an explicit timeoutMs", async () => {
-  const upstream = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response("ok"),
+describe("NetworkGate.wait", () => {
+  let upstream: ReturnType<typeof Bun.serve>;
+  let transport: DeviceTransport;
+  let other: DeviceTransport;
+  beforeEach(() => {
+    upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) =>
+        new URL(request.url).pathname === "/refused"
+          ? Response.json({ code: "stale", detail: "body" }, { status: 409 })
+          : new Response("ok"),
+    });
+    transport = new DeviceTransport(upstream.url.origin, "alice");
+    other = new DeviceTransport(upstream.url.origin, "bob");
   });
-  const transport = new DeviceTransport(upstream.url.origin);
-  try {
+  afterEach(async () => {
+    transport.dispose();
+    other.dispose();
+    await upstream.stop(true);
+  });
+
+  test("honors an explicit timeoutMs", async () => {
     const gate = transport.hold("before-request", () => true);
     await expect(gate.wait(50)).rejects.toThrow(
       "Timed out waiting for network gate before-request",
     );
-  } finally {
-    transport.dispose();
-    await upstream.stop(true);
+  });
+
+  test("returns the request that the awaited operation makes", async () => {
+    const gate = transport.hold("before-request", () => true);
+    const during = fetch(`${transport.origin}/folders`);
+    expect((await gate.wait({ during })).path).toBe("/folders");
+    gate.release();
+    expect((await during).status).toBe(200);
+  });
+
+  // The long limit shows that neither waits for it.
+  test.each([
+    ["succeeded.", () => Promise.resolve("done")],
+    ["failed: Error: no access", () => Promise.reject(new Error("no access"))],
+  ])("fails at once if the operation has %s", async (end, operation) => {
+    const gate = transport.hold("before-request", () => true);
+    await expect(
+      gate.wait({ during: operation(), timeoutMs: 60_000 }),
+    ).rejects.toThrow(
+      `The scenario never reached network gate before-request\nThe awaited operation has ${end}`,
+    );
+  });
+
+  test("keeps the error of the operation as the cause", async () => {
+    const gate = transport.hold("before-request", () => true);
+    const cause = new Error("no access");
+    const failure = await gate
+      .wait({ during: Promise.reject(cause) })
+      .then(String, (error: Error) => error.cause);
+    expect(failure).toBe(cause);
+  });
+
+  async function dropped(path: string, phase: NetworkGate["phase"]) {
+    const gate = transport.hold(phase, () => true);
+    const sent = fetch(`${transport.origin}${path}`);
+    await gate.wait();
+    gate.drop();
+    expect((await sent).status).toBe(503);
   }
+
+  test("lists what every device sent since, without headers or bodies", async () => {
+    await fetch(`${transport.origin}/earlier`);
+    await dropped("/dropped-earlier", "before-request");
+    const held = other.hold("before-request", () => true);
+    const waiting = fetch(`${other.origin}/folders`);
+    await held.wait();
+    const gate = transport.hold("before-request", () => false);
+    await dropped("/request", "before-request");
+    await dropped("/response", "after-response");
+    await fetch(`${other.origin}/refused?ticket=secret-query`);
+    await fetch(`${transport.origin}/documents`, {
+      method: "POST",
+      headers: {
+        authorization: "secret-header",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ key: "secret-body" }),
+    });
+
+    const message = await gate
+      .wait({ during: waiting, timeoutMs: 50 })
+      .then(String, (error: Error) => error.message);
+    expect(message.replace(/-?\d+ ms/gu, "N ms").split("\n")).toEqual([
+      "Timed out waiting for network gate before-request",
+      "The awaited operation is still pending.",
+      "Requests since the gate was set:",
+      "  bob N ms GET /folders unanswered",
+      "  alice N ms GET /request dropped",
+      "  alice N ms GET /response 200 dropped",
+      "  bob N ms GET /refused 409 stale",
+      "  alice N ms POST /documents 200",
+    ]);
+    held.release();
+    await waiting;
+  });
 });

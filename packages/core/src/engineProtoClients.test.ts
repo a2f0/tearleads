@@ -73,7 +73,7 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
                 create(GetVersionResponseSchema, {
                   registeredKinds: ["note", "contact"],
                   schemaVersion: 2,
-                  tableCount: 77,
+                  tableCount: 78,
                   version: "0.1.0",
                 }),
               ),
@@ -238,7 +238,7 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
     const backup = createEngineBackupServiceClient(transport);
 
     const ver = system.getVersion({});
-    expect(ver.tableCount).toBe(77);
+    expect(ver.tableCount).toBe(78);
     expect(ver.registeredKinds).toEqual(["note", "contact"]);
 
     const key = new Uint8Array(32).fill(7);

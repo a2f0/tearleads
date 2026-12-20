@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
@@ -126,6 +127,7 @@ pub(crate) fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
     let mut storage = HostStoragePort::new(host);
     let (kind, id) = (head.principal_type.as_str(), head.principal_id.as_str());
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+    let _ = pin_principal_policy_owner(&mut storage, kind, id, ORG_ID).unwrap();
     let mut previous = json!([]);
     if let Some(held) = get_current_principal_policy_bundle(&mut storage, kind, id).unwrap() {
         previous = parse(&held.previous_states_json);

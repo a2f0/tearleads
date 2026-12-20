@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
+use super::container_path_access::resolve_verified_container_write_access_level;
 use super::document_link_set_load::folder_for_new_document;
 use super::document_push::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
@@ -31,7 +32,6 @@ use super::document_write::{
     DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_authz::resolve_verified_container_write_access_level;
 use super::executor_doc_adopt::adopt_conflicted_document_manifest;
 use super::executor_doc_adopt_cleanup::{
     discard_unedited_auto_self_contact_duplicate, discard_unedited_discovery_shell,

@@ -17,6 +17,7 @@ use super::executor_authz::build_document_write_authorizations_for_updates;
 use super::executor_keys::open_bundle_sealed_dek_keyring;
 use super::projections::recover_document_dek_epochs;
 use super::projections_logs::RecoveredDocumentDeks;
+use super::step_doc_key_trust::verify_older_document_keys;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::{SyncError, validate_path_segment};
 
@@ -185,6 +186,7 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     doc_projection: &Value,
     page: PullPageContext,
 ) -> Result<DekRecoveryNeed, SyncError> {
+    verify_older_document_keys(deps, doc_projection, &page.response.content_key_bundles)?;
     let collected = collect_document_container_keks(
         deps.crypto,
         doc_projection,

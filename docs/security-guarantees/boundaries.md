@@ -252,9 +252,12 @@ availability boundaries are documented below:
 - **Poisoned DEK wraps, bridges, or keyrings:** The API cannot read a document
   content-key wrap, predecessor bridge, or sealed DEK keyring. Every document
   content-key epoch is signed by the opening device
-  (`SignedDocumentContentKeyBundle`), blocking a dishonest server from planting
-  a server-chosen DEK with a matching commitment and attributing each epoch's
-  commitment, bridge hash, and keyring hash to its signer. A compromised
+  (`SignedDocumentContentKeyBundle`), and clients use a key only if its signer
+  could write to the document at the container states the bundle cites. This
+  blocks a dishonest server from planting a server-chosen DEK with a matching
+  commitment and attributes each epoch's commitment, bridge hash, and keyring
+  hash to its signer. Signers of older epochs read from the DEK log are not
+  checked; such keys only open history and never encrypt an edit. A compromised
   authorized writer can still wrap a non-matching key or sign an undecryptable
   bridge/keyring: readers check every unwrapped DEK and keyring entry against
   its [content-key commitment](../glossary/keys.md#content-key-commitment),
