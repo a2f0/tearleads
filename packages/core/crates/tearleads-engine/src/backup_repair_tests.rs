@@ -81,6 +81,7 @@ fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
         &mut dst,
         &mut blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {

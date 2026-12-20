@@ -22,7 +22,7 @@ use crate::sync::containers::{
     query_container_document_lanes,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 fn seed_ctr(db: &mut impl StoragePort, id: &str, parent_id: Option<&str>) {
     upsert_container(
@@ -286,6 +286,7 @@ fn quarantined_document_lane_skips_http_and_wire_rejects_duplicate_container_ids
     let mut empty_client = authed_client(&mut empty_http, &clock);
     let fenced_out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut empty_client,
         "ctr-fenced",
         "notes",
@@ -381,6 +382,7 @@ fn document_lane_never_resurrects_terminally_purged_document() {
     let mut client = authed_client(&mut http, &clock);
     let live_out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-live",
         "notes",

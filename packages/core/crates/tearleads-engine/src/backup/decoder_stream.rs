@@ -3,10 +3,8 @@
 //! `packages/client-sdk/src/data/backup/backupChunkReader.ts`.
 
 use std::fmt;
-use std::io::Read;
 use std::sync::{Arc, Mutex};
 
-use flate2::read::GzDecoder;
 use tearleads_client::backup::header::{
     BACKUP_CHUNK_HEADER_SIZE, ParsedBackupChunkHeader, ParsedBackupFileHeader,
     build_backup_chunk_aad, derive_backup_chunk_iv, parse_backup_chunk_header,
@@ -17,6 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::blobs::{BlobByteSource, BlobError};
 
+use super::gzip::gzip_decompress_bounded;
 use super::{BackupManifest, EngineBackupError, MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES};
 
 /// Lightweight byte-offset descriptor for one authenticated `BLOB_PART` chunk
@@ -297,24 +296,6 @@ fn map_backup_error_to_blob(err: EngineBackupError) -> BlobError {
         }
         other => BlobError::Io(other.to_string()),
     }
-}
-
-pub(super) fn gzip_decompress_bounded(compressed: &[u8]) -> Result<Vec<u8>, EngineBackupError> {
-    let decoder = GzDecoder::new(compressed);
-    let limit = u64::try_from(MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    let mut out = Vec::new();
-    decoder
-        .take(limit)
-        .read_to_end(&mut out)
-        .map_err(|e| EngineBackupError::InvalidArchive(format!("gzip decompress failed: {e}")))?;
-    if out.len() > MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES {
-        return Err(EngineBackupError::InvalidArchive(format!(
-            "Backup chunk exceeds the {MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES}-byte limit."
-        )));
-    }
-    Ok(out)
 }
 
 pub(super) fn decode_chunk_payload_from_source<

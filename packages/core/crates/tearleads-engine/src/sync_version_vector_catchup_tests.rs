@@ -21,7 +21,7 @@ use crate::sync::containers::{
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::tail_settlement::{TailCompactionOutcome, compact_deferred_tail_cas};
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_document_stub};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_document_stub};
 
 const NOW_ISO: &str = "2026-04-01T00:10:00Z";
 
@@ -124,9 +124,15 @@ fn run_doc_lane<S: StoragePort>(db: &mut S, payload: &Value) -> Vec<String> {
         revalidation_revision: None,
         outcome: DocumentLaneCrawlOutcome::default(),
     }];
-    let _ =
-        step_container_document_lanes_batch(db, &mut client, "documents", NOW_ISO, &mut entries)
-            .unwrap();
+    let _ = step_container_document_lanes_batch(
+        db,
+        &mut TestRng(7),
+        &mut client,
+        "documents",
+        NOW_ISO,
+        &mut entries,
+    )
+    .unwrap();
     std::mem::take(&mut entries[0].outcome.discovered_document_ids)
 }
 

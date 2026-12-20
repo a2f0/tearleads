@@ -326,6 +326,7 @@ pub(super) fn build_discovered_document_record(
     app_kind: &str,
     local_id: String,
     item: &ContainerDocumentSummaryWire,
+    peer_salt: &str,
     now_iso: &str,
 ) -> tearleads_client::repos::documents::DocumentRecord {
     tearleads_client::repos::documents::DocumentRecord {
@@ -338,7 +339,7 @@ pub(super) fn build_discovered_document_record(
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: Some(peer_salt.to_owned()),
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,

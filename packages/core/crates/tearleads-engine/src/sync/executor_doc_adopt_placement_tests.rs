@@ -37,7 +37,7 @@ use crate::sync::executor_doc_adopt_tests::{
 };
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
-use crate::test_support::seed_container;
+use crate::test_support::{TestRng, seed_container};
 
 #[test]
 fn a_freed_contact_does_not_name_somebody_elses_document() {
@@ -151,6 +151,7 @@ fn pending_placement_ignores_destination_unlink_tombstone() {
     let mut outcome = DocumentLaneCrawlOutcome::default();
     let applied = apply_document_lane_page(
         &mut conn,
+        &mut TestRng(7),
         "archive",
         &ContainerSyncLane::Documents("archive".to_owned()),
         "documents",

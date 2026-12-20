@@ -72,6 +72,7 @@ fn unreconciled_parked_move_keeps_targets_across_source_tombstone_and_cancels_cl
     assert!(
         apply_document_lane_page(
             &mut conn,
+            &mut TestRng(7),
             "drafts",
             &ContainerSyncLane::Documents("drafts".to_owned()),
             "documents",

@@ -311,6 +311,7 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     app_kind: &str,
     container_id: &str,
     item: &ContainerDocumentSummaryWire,
+    new_row_salt: &str,
     now_iso: &str,
 ) -> Result<ResolvedDiscoveredDoc, RepoError> {
     if let Some(mut doc) = find_document_by_server_id(tx, app_kind, &item.id)? {
@@ -343,6 +344,7 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
             app_kind,
             item.id.clone(),
             item,
+            new_row_salt,
             now_iso,
         )),
     )))

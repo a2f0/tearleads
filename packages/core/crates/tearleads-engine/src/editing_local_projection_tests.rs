@@ -24,7 +24,13 @@ use crate::editing::{
     has_remote_backed_container_membership_growth, list_pending_downloads, list_recovery_folders,
     set_container_primary_document,
 };
+use crate::sync::RecordWriter;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+
+const WRITER: RecordWriter = RecordWriter {
+    peer_id: 601,
+    new_row_salt: None,
+};
 
 fn insert_container(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
@@ -216,14 +222,14 @@ fn verify_growth_and_primary_doc(
         rng,
         "c-work",
         Some("srv-hyd"),
-        601,
+        &WRITER,
         "2026-04-01T00:05:00Z",
     )?;
     assert_eq!(updated.primary_document_id.as_deref(), Some("srv-hyd"));
 
     // Updating primaryDocumentId a second time emits an incremental delta (not full history).
     let cleared =
-        set_container_primary_document(conn, rng, "c-work", None, 601, "2026-04-01T00:05:01Z")?;
+        set_container_primary_document(conn, rng, "c-work", None, &WRITER, "2026-04-01T00:05:01Z")?;
     assert!(cleared.primary_document_id.is_none());
     let outbox_rows = list_queued_history_updates(conn, CONTAINER_METADATA_APP_KIND, "c-work")?;
     assert_eq!(outbox_rows.len(), 2);
@@ -240,7 +246,7 @@ fn verify_growth_and_primary_doc(
             rng,
             "c-work",
             Some("srv-shell"),
-            601,
+            &WRITER,
             "2026-04-01T00:05:01Z",
         ),
         Err(EditingError::PrimaryDocumentUnavailable { .. })
@@ -251,7 +257,7 @@ fn verify_growth_and_primary_doc(
             rng,
             "c-ro",
             Some("srv-hyd"),
-            601,
+            &WRITER,
             "2026-04-01T00:05:02Z",
         ),
         Err(EditingError::ReadOnlyAccess(_))
