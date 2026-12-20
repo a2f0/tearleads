@@ -27,15 +27,11 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, export_updates_since, import_update_slice,
 };
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationContext};
-use crate::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response, share_container_with_writer,
-};
+use crate::sync_container_query_helpers::share_container_with_writer;
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
-    make_group_policy, make_root_plan, signer_keys_for, status_resp,
+    SplitMixRng, UserActor, make_group_policy, make_root_plan, signer_keys_for,
 };
-use crate::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -45,11 +41,10 @@ use super::executor_doc_adopt_move::build_primed_doc_projection_from_create;
 use super::executor_doc_ops::build_document_create_plan_with_id;
 use super::executor_doc_promote::PreparedPromoteAttempt;
 use super::executor_principals::StagedGroupPolicyWarmup;
-use super::executor_workflows::DocumentSyncPrefetchOptions;
 use super::folder_key_currency::new_document::FolderForNewDocument;
 use super::hex_lower;
-use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_link_tests::NOWHERE;
+use super::served_organization_server::{dishonest_server, promote, sync};
 use super::step_projection::ProjectionTarget;
 use super::step_projection_codec::verify_and_filter_staged_batch;
 use super::step_repair_stale_tests::lane_of;
@@ -60,7 +55,7 @@ pub(super) const HOME: &str = "org-home";
 pub(super) const FOREIGN: &str = "org-foreign";
 pub(super) const FOLDER: &str = "ctr-root";
 pub(super) const DOCUMENT: &str = "doc-1";
-const NOTE: &str = "note-1";
+pub(super) const NOTE: &str = "note-1";
 const STRANGER: &str = "stranger";
 const SECRET: &str = "only for the people in this folder";
 
@@ -127,6 +122,15 @@ impl World {
         })
     }
 
+    /// The server's answers, with the foreign folder and `document`.
+    fn foreign_answers(
+        &self,
+        document: Option<Value>,
+    ) -> impl Fn(&HttpRequest) -> HttpResponse + use<> {
+        let (who, folder) = (self.stranger_identity(), self.foreign_folder.clone());
+        move |request| dishonest_server(&who, &folder, document.as_ref(), request)
+    }
+
     /// Whether the engine stored what the server said of the stranger.
     fn knows_the_stranger(&mut self) -> bool {
         get_trusted_user_identity_pin(&mut self.db, ORIGIN, STRANGER)
@@ -152,7 +156,7 @@ impl World {
     }
 
     /// A note with one edit that no server has seen.
-    fn write_note(&mut self, document_id: Option<&str>) {
+    pub(super) fn write_note(&mut self, document_id: Option<&str>) {
         let note = create_document_with_peer_id(101).unwrap();
         initialize_document_kind(&note, "note").unwrap();
         set_document_text(&note, SECRET).unwrap();
@@ -195,7 +199,7 @@ impl World {
         .unwrap();
     }
 
-    fn queued_edits(&mut self) -> usize {
+    pub(super) fn queued_edits(&mut self) -> usize {
         list_queued_history_updates(&mut self.db, "documents", NOTE)
             .unwrap()
             .len()
@@ -293,94 +297,12 @@ pub(super) fn document_in(author: &UserActor, folder: &Value) -> Value {
     build_primed_doc_projection_from_create(id, &attempt).unwrap()
 }
 
-/// Answers queries with what is foreign and takes whatever it is sent.
-fn dishonest_server(
-    identity: &Value,
-    folder: &Value,
-    document: Option<&Value>,
-    req: &HttpRequest,
-) -> HttpResponse {
-    if req.url.ends_with("/auth/user-identity/stranger") {
-        return json_resp(200, identity);
-    }
-    if req.url.contains("/auth/device-states/stranger") {
-        return status_resp(404, &json!({ "error": "no devices" }));
-    }
-    if req.url.ends_with("/containers/writer-projections/query") {
-        return encode_container_query_response(&[folder]);
-    }
-    if req.url.ends_with("/documents/writer-projections/query") {
-        return encode_document_query_response(document.unwrap());
-    }
-    if !req.url.ends_with("/sync") {
-        return status_resp(500, &json!({ "error": "kept what it was sent" }));
-    }
-    let body: Value = serde_json::from_slice(&req.body).unwrap();
-    let ids: Vec<Value> = body["outgoingUpdates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|update| update["id"].clone())
-        .collect();
-    json_resp(
-        200,
-        &json!({
-            "documentId": DOCUMENT, "acceptedOutgoingUpdateIds": ids,
-            "commitLsn": "0/16B3748", "commitLsnMode": "tracked", "contentKeyBundles": [],
-            "pullPage": { "hasMore": false, "nextCursor": null,
-                "throughUpdateCount": 0, "throughUpdateId": null },
-            "updates": [],
-        }),
-    )
-}
-
-fn promote(world: &mut World) -> (Vec<RecordedRequest>, Result<(), SyncError>) {
-    let mut exec = world.lane();
-    let (who, folder) = (world.stranger_identity(), world.foreign_folder.clone());
-    let mut http =
-        DynamicMockHttp::new(|req: &HttpRequest| dishonest_server(&who, &folder, None, req));
-    let clock = FixedClock(2_000);
-    let result = exec.promote_local_document(
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &clock),
-        &mut SplitMixRng(0x9401),
-        &mut HeldProjectionCitations::default(),
-        "documents",
-        NOTE,
-        FOLDER,
-        NOW,
-    );
-    (http.requests, result.map(drop))
-}
-
-fn sync(world: &mut World) -> (Vec<RecordedRequest>, Result<(), SyncError>) {
-    let mut exec = world.lane();
-    let who = world.stranger_identity();
-    let (folder, document) = (world.foreign_folder.clone(), world.foreign_document());
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
-        dishonest_server(&who, &folder, Some(&document), req)
-    });
-    let clock = FixedClock(2_000);
-    let result = exec.sync_document_with_prefetch(
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0x5143),
-        &mut HeldProjectionCitations::default(),
-        "documents",
-        NOTE,
-        DOCUMENT,
-        DocumentSyncPrefetchOptions::default(),
-        NOW,
-    );
-    (http.requests, result.map(drop))
-}
-
 #[test]
 fn a_new_document_is_not_sent_to_a_folder_served_in_another_organization() {
     let mut world = World::new();
     world.write_note(None);
-    let (sent, result) = promote(&mut world);
+    let server = world.foreign_answers(None);
+    let (sent, result) = promote(&mut world, server);
     let read: Vec<_> = sent
         .iter()
         .filter(|req| req.url.ends_with("/documents"))
@@ -411,7 +333,8 @@ fn mismatch(kind: &str, id: &str) -> (String, String, Option<String>) {
 fn a_new_document_is_sent_to_a_folder_shared_from_another_organization() {
     let mut world = World::of_folder_in(FOREIGN);
     world.write_note(None);
-    let (sent, result) = promote(&mut world);
+    let server = world.foreign_answers(None);
+    let (sent, result) = promote(&mut world, server);
     assert!(sent.iter().any(|req| req.url.ends_with("/documents")));
     assert!(
         matches!(result, Err(SyncError::HttpStatus { status: 500, .. })),
@@ -483,8 +406,10 @@ fn a_folder_served_in_another_organization_takes_its_groups_with_it() {
 fn an_edit_is_not_sent_to_a_document_served_in_another_organization() {
     let mut world = World::new();
     world.write_note(Some(DOCUMENT));
-    let content_key = world.foreign_document()["contentKeyBundle"].clone();
-    let (sent, result) = sync(&mut world);
+    let document = world.foreign_document();
+    let content_key = document["contentKeyBundle"].clone();
+    let server = world.foreign_answers(Some(document));
+    let (sent, result) = sync(&mut world, server);
     let read: Vec<_> = sent
         .iter()
         .filter_map(|req| req.body.as_ref()?["outgoingUpdates"].as_array())

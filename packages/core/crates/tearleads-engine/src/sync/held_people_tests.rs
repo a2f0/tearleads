@@ -3,20 +3,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
-use tearleads_core::canonical::StringMap;
+use tearleads_client::ports::HttpRequest;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
-use crate::blobs::PureRustBulkCrypto;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response, share_container_to,
-};
+use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan, signer_keys_for,
-};
+use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity,
@@ -26,19 +19,12 @@ use crate::test_support::TestRng;
 
 use super::SyncError;
 use super::device_chain::FetchedDeviceChainPages;
-use super::executor_trust::{
-    fetch_and_verify_container_projection, fetch_and_verify_document_projection,
-};
 use super::held_people::HeldPeople;
-use super::mutations::{
-    ContainerRotationPlanInput, ContainerShareRecipient, build_container_rekey_plan,
-    rebase_container_writer_projection, unwrap_container_kek_path_for_mutation,
-};
+use super::held_people_fixtures::{FOLDER, introduce_signer, rekeyed_by, shared_by, two_danas};
+use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::named_identity::UnstoredIdentity;
-use super::projections_wire::HeldProjectionCitations;
-use super::served_organization_tests::{DOCUMENT, document_in};
-use super::step_projection_checkpoints::accept_container_projection;
-use super::step_recipient_refresh_fixtures::{CLOCK, Folder, stop};
+use super::served_organization_tests::document_in;
+use super::step_recipient_refresh_fixtures::{Folder, stop};
 use super::step_recipient_refresh_identity_tests::{
     Here, above_and_below_before, above_and_below_of, identity, introduce, root_key_of,
 };
@@ -46,138 +32,30 @@ use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
 use super::vouched_users::check_named_devices;
 
-const ERIN: &str = "erin";
-const FOLDER: &str = "ctr-folder";
-
-/// `folder`, which is shared with `signer`, after they gave it a new key. The planner wants
-/// the key from before, which a made-up person does not have. A server seals anything in
-/// its place: the signature covers only the hash of the sealed key.
-/// `readers` are the people who can open the folder, and the first one opens it here.
-fn rekeyed_by(signer: &UserActor, folder: &Value, readers: [&UserActor; 2]) -> Value {
-    let keys = readers[0].caller_keys();
-    let none = StringMap::new();
-    let before =
-        unwrap_container_kek_path_for_mutation(&PureRustBulkCrypto, folder, &keys, &none).unwrap();
-    let targets = readers.map(|it| (it.target.user_id.clone(), it.target.clone()));
-    let leaf = folder["path"].as_array().unwrap().last().unwrap();
-    let epoch = leaf["state"]["epoch"].as_u64().unwrap();
-    build_container_rekey_plan(
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xDA00 + epoch),
-        &ContainerRotationPlanInput {
-            projection: folder,
-            keyring_entries_override: None,
-            author: &signer.author,
-            caller_keys: &signer.caller_keys(),
-            user_targets: &StringMap::from(targets),
-            group_policies: &StringMap::new(),
-            known_keks: &before,
-            signed_at: SIGNED_AT,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap()
-    .writer_projection
-}
-
-/// Says who `person` is, and that they have no devices.
-fn introduce_signer(person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
-    let id = &person.author.signer_user_id;
-    if request.url.ends_with(&format!("/auth/user-identity/{id}")) {
-        let (signing, recovery) = (&person.author.signer_public_key, &person.target.public_key);
-        return Some(json_resp(200, &identity(id, signing, recovery)));
-    }
-    let devices = request.url.contains(&format!("/auth/device-states/{id}"));
-    devices.then(|| json_resp(404, &json!({ "error": "User not found" })))
-}
-
-/// Erin, and somebody whom the server made up with her ID.
-fn two_erins() -> [UserActor; 2] {
-    let rng = &mut TestRng(51);
-    let [erin, mut invented] = [0, 1].map(|_| UserActor::new(rng, ORG, ERIN, "root"));
-    // One key epoch never has two keys, so this one says that hers is newer.
-    invented.target.user_key_epoch = 2;
-    invented.target.user_device_state_hash = "b".repeat(64);
-    [erin, invented]
-}
-
 /// What the server sends of `folder` to somebody who cannot open it.
 fn public_folder(id: &str, folder: &Value) -> Value {
     let key_epoch = &folder["containerKeks"][0]["containerKeyEpoch"];
     json!({ "containerId": id, "containerKeyEpoch": key_epoch, "path": folder["path"] })
 }
 
-impl Here {
-    /// Alice's folder, which she has shared with `person`.
-    fn folder_shared_with(&self, person: &UserActor) -> Value {
-        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &self.alice).writer_projection;
-        let recipient = ContainerShareRecipient::User {
-            target: &person.target,
-            access_level: "write",
-        };
-        let rng = &mut SplitMixRng(9);
-        share_container_to(rng, &root, &self.alice, &recipient, SIGNED_AT).0
-    }
-
-    /// Reads `folder` from a server that introduces `erin`.
-    pub(super) fn read(&mut self, folder: &Value, erin: &UserActor) -> Result<(), SyncError> {
-        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
-            introduce_signer(erin, request)
-                .unwrap_or_else(|| encode_container_query_response(&[folder]))
-        });
-        fetch_and_verify_container_projection(
-            &mut self.lane,
-            &mut self.org.storage,
-            &mut authed_mock_client(&mut http, &CLOCK),
-            &mut HeldProjectionCitations::default(),
-            FOLDER,
-            SIGNED_AT,
-        )
-        .map(drop)
-    }
-
-    /// Reads `document` from a server that introduces `person`.
-    fn read_document(&mut self, document: &Value, person: &UserActor) -> Result<(), SyncError> {
-        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
-            introduce_signer(person, request)
-                .unwrap_or_else(|| encode_document_query_response(document))
-        });
-        fetch_and_verify_document_projection(
-            &mut self.lane,
-            &mut self.org.storage,
-            &mut authed_mock_client(&mut http, &CLOCK),
-            &mut HeldProjectionCitations::default(),
-            DOCUMENT,
-            SIGNED_AT,
-        )
-        .map(drop)
-    }
-
-    /// This device accepts `folder`, which Alice has signed.
-    fn has_verified(&mut self, folder: &Value) {
-        let (signers, none) = (signer_keys_for(&[&self.alice]), StringMap::new());
-        accept_container_projection(&mut self.org.storage, folder, &signers, &none, SIGNED_AT)
-            .unwrap();
-    }
-}
-
 /// The signature is valid, but this device has verified another state of the folder.
 #[test]
 fn a_folder_that_conflicts_with_the_verified_one_introduces_nobody() {
     let mut here = Here::new();
-    let [erin, invented] = two_erins();
-    let folder = here.folder_shared_with(&erin);
-    let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &erin]);
+    let [dana, invented] = two_danas(ORG);
+    let folder = here.folder_shared_with(&dana.actor);
+    let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &dana.actor]);
     here.has_verified(&newest);
 
-    let conflicting = rekeyed_by(&invented, &folder, [&here.alice, &invented]);
-    let refused = here.read(&conflicting, &invented);
+    let readers = [&here.alice, &invented.actor];
+    let conflicting = rekeyed_by(&invented.actor, &folder, readers);
+    let refused = here.read(&conflicting, |request| invented.introduce(request));
     assert_refused("conflicting", refused, KeyingVerificationCode::Equivocation);
-    here.assert_knows_nothing_of(ERIN, "conflicting");
+    here.assert_knows_nothing_of(dana.id(), "conflicting");
 
-    let next = rekeyed_by(&erin, &newest, [&here.alice, &erin]);
-    here.read(&next, &erin).unwrap();
-    assert!(here.stored_key(ERIN).is_some());
+    let next = rekeyed_by(&dana.actor, &newest, [&here.alice, &dana.actor]);
+    here.read(&next, |request| dana.introduce(request)).unwrap();
+    assert!(here.stored_key(dana.id()).is_some());
 }
 
 /// The server puts a folder of its own in the place of the one that needs a new key, and
@@ -217,25 +95,25 @@ fn a_refused_folder_does_not_vouch_for_whom_it_names() {
 #[test]
 fn a_folder_below_that_conflicts_with_the_verified_one_introduces_nobody() {
     let mut here = Here::new();
-    let [erin, invented] = two_erins();
-    let (above, below) = above_and_below_before(&erin.target, &here.alice);
+    let [dana, invented] = two_danas(ORG);
+    let (above, below) = above_and_below_before(&dana.actor.target, &here.alice);
     let below_after = |change: Value| rebase_container_writer_projection(&change, &above).unwrap();
-    let newest = rekeyed_by(&here.alice, &below, [&here.alice, &erin]);
+    let newest = rekeyed_by(&here.alice, &below, [&here.alice, &dana.actor]);
     here.has_verified(&below_after(newest));
 
-    let conflicting = rekeyed_by(&invented, &below, [&here.alice, &invented]);
-    let conflicting = below_after(conflicting);
+    let readers = [&here.alice, &invented.actor];
+    let conflicting = below_after(rekeyed_by(&invented.actor, &below, readers));
     let reads = |request: &HttpRequest| {
         if asks_below(request) {
             return Some(encode_container_query_response(&[&conflicting]));
         }
-        introduce_signer(&invented, request)
+        invented.introduce(request)
     };
     let refused = here.repair(&above, reads, needs_a_key_below);
     assert_eq!(refused.writes.len(), 1, "{:?}", refused.result);
     let expected = KeyingVerificationCode::Equivocation;
     assert_refused("conflicting", refused.result, expected);
-    here.assert_knows_nothing_of(ERIN, "conflicting");
+    here.assert_knows_nothing_of(dana.id(), "conflicting");
 }
 
 /// The server signs a folder itself, and shares it with a Dana whom it made up. It says
@@ -286,21 +164,15 @@ fn a_folder_from_elsewhere_introduces_nobody() {
 #[test]
 fn a_real_folder_that_is_not_below_introduces_nobody() {
     let mut here = Here::new();
-    let [erin, _] = two_erins();
-    let (above, _) = above_and_below_of(&erin.target, &here.alice);
-    let root = make_root_plan(&mut TestRng(6), ORG, FOLDER, &here.alice).writer_projection;
-    let recipient = ContainerShareRecipient::User {
-        target: &erin.target,
-        access_level: "write",
-    };
-    let rng = &mut SplitMixRng(9);
-    let (folder, _) = share_container_to(rng, &root, &here.alice, &recipient, SIGNED_AT);
-    let elsewhere = rekeyed_by(&erin, &folder, [&here.alice, &erin]);
+    let [dana, _] = two_danas(ORG);
+    let (above, _) = above_and_below_of(&dana.actor.target, &here.alice);
+    let folder = shared_by(&here.alice, FOLDER, &dana.actor);
+    let elsewhere = rekeyed_by(&dana.actor, &folder, [&here.alice, &dana.actor]);
     let reads = |request: &HttpRequest| {
         if String::from_utf8_lossy(&request.body).contains(FOLDER) {
             return Some(encode_container_query_response(&[&elsewhere]));
         }
-        introduce_signer(&erin, request)
+        dana.introduce(request)
     };
     let refused = here.repair(&above, reads, |_| {
         json_resp(
@@ -314,25 +186,27 @@ fn a_real_folder_that_is_not_below_introduces_nobody() {
     assert_eq!(refused.writes.len(), 1, "{:?}", refused.result);
     let refusal = refused.result.unwrap_err().to_string();
     assert!(refusal.contains("does not sit below"), "{refusal}");
-    here.assert_knows_nothing_of(ERIN, "elsewhere");
+    here.assert_knows_nothing_of(dana.id(), "elsewhere");
 
     // The folder itself is fine.
-    here.read(&elsewhere, &erin).unwrap();
-    assert!(here.stored_key(ERIN).is_some());
+    here.read(&elsewhere, |request| dana.introduce(request))
+        .unwrap();
+    assert!(here.stored_key(dana.id()).is_some());
 }
 
-/// The server sends a folder along that the document does not rest on, and says that Erin has
+/// The server sends a folder along that the document does not rest on, and says that Dana has
 /// signed it.
 #[test]
 fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
-    let [erin, invented] = two_erins();
-    let unrelated = make_root_plan(&mut TestRng(6), ORG, "ctr-unrelated", &invented);
+    let [dana, invented] = two_danas(ORG);
+    let forger = &invented.actor;
+    let unrelated = make_root_plan(&mut TestRng(6), ORG, "ctr-unrelated", forger);
     let unrelated = unrelated.writer_projection;
     let public = public_folder("ctr-unrelated", &unrelated);
     // The document's own folder with a higher number, which does not come after the real one.
-    let first = make_root_plan(&mut TestRng(6), ORG, FOLDER, &invented).writer_projection;
-    let second = rekeyed_by(&invented, &first, [&invented, &invented]);
-    let third = rekeyed_by(&invented, &second, [&invented, &invented]);
+    let first = make_root_plan(&mut TestRng(6), ORG, FOLDER, forger).writer_projection;
+    let second = rekeyed_by(forger, &first, [forger, forger]);
+    let third = rekeyed_by(forger, &second, [forger, forger]);
     assert_eq!(third["path"][0]["state"]["epoch"], 3);
     let before_third = json!([first["path"][0], second["path"][0]]);
     let none = json!([]);
@@ -344,10 +218,10 @@ fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
         "authorizing",
     ] {
         let mut here = Here::new();
-        let folder = here.folder_shared_with(&erin);
+        let folder = here.folder_shared_with(&dana.actor);
         assert_eq!(folder["path"][0]["state"]["epoch"], 2);
         // It does come after the real one, but it is not the folder's present state.
-        let fork = rekeyed_by(&invented, &folder, [&here.alice, &invented]);
+        let fork = rekeyed_by(forger, &folder, [&here.alice, forger]);
         let (field, sent, earlier) = match case {
             "unrelated" => ("documentManifestContainerPaths", &unrelated["path"], &none),
             "higher number" => (
@@ -363,36 +237,36 @@ fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
         document["documentContainerManifestHistory"] = earlier.clone();
         document[field].as_array_mut().unwrap().push(sent.clone());
         here.read_document(&document, &invented).unwrap();
-        here.assert_knows_nothing_of(ERIN, case);
+        here.assert_knows_nothing_of(dana.id(), case);
     }
 }
 
-/// Erin gave the folder a new key after the document was made, or she made the document.
+/// Dana gave the folder a new key after the document was made, or she made the document.
 #[test]
 fn a_document_introduces_whoever_changed_its_folder_since() {
-    let [erin, _] = two_erins();
+    let [dana, _] = two_danas(ORG);
     for case in ["folder", "document"] {
         let mut here = Here::new();
-        let folder = here.folder_shared_with(&erin);
+        let folder = here.folder_shared_with(&dana.actor);
         let mut document = document_in(&here.alice, &folder);
         if case == "folder" {
-            let newest = rekeyed_by(&erin, &folder, [&here.alice, &erin]);
+            let newest = rekeyed_by(&dana.actor, &folder, [&here.alice, &dana.actor]);
             document["authorizingContainerPaths"] = json!([newest]);
         } else {
-            document = document_in(&erin, &folder);
+            document = document_in(&dana.actor, &folder);
         }
-        here.read_document(&document, &erin).unwrap();
-        assert!(here.stored_key(ERIN).is_some(), "{case}");
+        here.read_document(&document, &dana).unwrap();
+        assert!(here.stored_key(dana.id()).is_some(), "{case}");
     }
 }
 
 /// This device cannot open one of the document's folders, so the server sends only the states
 /// of that one. They have to come after the state that this device has verified before.
 #[test]
-fn a_public_folder_that_conflicts_with_the_verified_one_introduces_nobody() {
+fn a_public_folder_that_conflicts_with_the_verified_one_is_refused() {
     let mut here = Here::new();
-    let [erin, invented] = two_erins();
-    let folder = here.folder_shared_with(&erin);
+    let [dana, invented] = two_danas(ORG);
+    let folder = here.folder_shared_with(&dana.actor);
     let open = make_root_plan(&mut TestRng(7), ORG, "ctr-open", &here.alice).writer_projection;
     let document_with = |newest: &Value| {
         let mut document = document_in(&here.alice, &folder);
@@ -402,16 +276,22 @@ fn a_public_folder_that_conflicts_with_the_verified_one_introduces_nobody() {
         document["linkedContainerPublicPaths"] = json!([public_folder(FOLDER, newest)]);
         document
     };
-    let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &erin]);
-    let fork = rekeyed_by(&invented, &folder, [&here.alice, &invented]);
-    let next = rekeyed_by(&erin, &newest, [&here.alice, &erin]);
-    let (conflicting, honest) = (document_with(&fork), document_with(&next));
+    let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &dana.actor]);
+    let readers = [&here.alice, &invented.actor];
+    let fork = document_with(&rekeyed_by(&invented.actor, &folder, readers));
+    let readers = [&here.alice, &dana.actor];
+    // Dana can have signed the fork herself.
+    let [old, next] = [&folder, &newest].map(|it| rekeyed_by(&dana.actor, it, readers));
+    let (old, honest) = (document_with(&old), document_with(&next));
     here.has_verified(&newest);
 
-    here.read_document(&conflicting, &invented).unwrap();
-    here.assert_knows_nothing_of(ERIN, "conflicting");
-    here.read_document(&honest, &erin).unwrap();
-    assert!(here.stored_key(ERIN).is_some());
+    for (conflicting, person) in [(&fork, &invented), (&old, &dana)] {
+        let refused = here.read_document(conflicting, person);
+        assert_refused("conflicting", refused, KeyingVerificationCode::Rollback);
+        here.assert_knows_nothing_of(dana.id(), "conflicting");
+    }
+    here.read_document(&honest, &dana).unwrap();
+    assert!(here.stored_key(dana.id()).is_some());
 }
 
 /// Somebody is held back, and the lane reads a newer list of their devices meanwhile.

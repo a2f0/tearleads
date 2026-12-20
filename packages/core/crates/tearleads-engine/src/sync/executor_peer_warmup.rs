@@ -176,12 +176,9 @@ impl PeerChainWarmupStep {
                     if is_named || self.held.is_some() {
                         let (origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
                         let person = UnstoredIdentity::served(origin, &user_id, &resp, now_iso)?;
+                        // Their devices are compared too, also if their root key signed.
                         let pages = DeviceChainPager::new(&user_id, 0);
-                        if is_named || self.needs_devices(&user_id) {
-                            return self.read_devices(deps, Box::new((person, pages)));
-                        }
-                        self.finish_newcomer(deps, person, pages, attempted_users)?;
-                        continue;
+                        return self.read_devices(deps, Box::new((person, pages)));
                     }
                     let pin = verify_and_pin_user_identity_response(
                         deps.storage,

@@ -230,13 +230,14 @@ pub(super) fn people_of_descendants<P: StepPorts>(
     let (_, known, _, groups, _) = deps.exec.split_trust_mut();
     let signers = held.signers(known);
     let stored = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-        let mut vouched = VouchedUsers::default();
+        let mut signatures = Vec::new();
         for (id, served) in served_by_id {
             let _ = place_served_descendant(served, id, organization_id, above)?;
-            vouched.extend(accept_signed_container(
+            signatures.push(accept_signed_container(
                 tx, served, &signers, groups, now_iso,
             )?);
         }
+        let vouched = VouchedUsers::compared(&signatures, &held, groups)?;
         held.store_in(tx, &vouched)
     })?;
     deps.exec.note_trust_commit();

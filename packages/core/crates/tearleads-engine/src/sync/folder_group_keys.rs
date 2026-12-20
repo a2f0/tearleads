@@ -77,6 +77,7 @@ mod tests {
                 key_fingerprint: "b".repeat(64),
                 encapsulation_public_key_b64: String::new(),
                 member_user_ids: Vec::new(),
+                member_identities: std::collections::BTreeMap::new(),
                 historical_heads: Vec::new(),
             };
             (id.to_owned(), group)

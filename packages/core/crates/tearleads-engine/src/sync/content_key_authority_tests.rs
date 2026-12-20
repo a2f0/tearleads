@@ -20,6 +20,7 @@ use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chain_tests::build_chain_fixture;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
+use super::mutations::projection_signers::Signatures;
 use super::mutations::projection_verify::verify_document_writer_projection;
 use super::mutations::projection_verify_doc::verify_content_key_bundle;
 use super::mutations::projection_verify_doc_key::KeyBundleEvidence;
@@ -93,6 +94,38 @@ fn assert_refusal(result: Result<(), SyncError>, code: &str, says: &str) {
     let err = result.expect_err("the bundle was accepted");
     assert_eq!(keying_incident_code(&err), Some(code), "{err}");
     assert!(err.to_string().contains(says), "{err}");
+}
+
+/// Everybody who signed counts, so that the device compares who they are: whoever made the
+/// document, whoever put it into another folder, and whoever made the key.
+#[test]
+fn everybody_who_signed_a_document_is_a_signer() {
+    for (made_by, key_by) in [("bob", "alice"), ("alice", "bob"), ("alice", "alice")] {
+        let mut folder = Folder::new();
+        let shared = folder.shared_with_bob("write");
+        let [made, key] = [made_by, key_by].map(|id| match id {
+            "bob" => twin(&folder.bob),
+            _ => twin(&folder.alice),
+        });
+        folder.document = link_document(&mut folder.rng, &shared, &made, &FIRST_KEY, None);
+        let spec = BundleSpec {
+            signer: &key,
+            epoch: 1,
+            key: &FIRST_KEY,
+            opening: &[&shared],
+            targets: &[&shared],
+        };
+        let projection = folder.serve(&spec, &[&shared]);
+        let keys = signer_keys_for(&[&folder.alice, &folder.bob]);
+        let signed = Signatures::of_document(&projection, &keys, &StringMap::new()).unwrap();
+        let has_bob = made_by == "bob" || key_by == "bob";
+        assert!(signed.signers().contains("alice"), "{made_by} {key_by}");
+        assert_eq!(
+            signed.signers().contains("bob"),
+            has_bob,
+            "{made_by} {key_by}"
+        );
+    }
 }
 
 // What the bundle must prove
@@ -375,6 +408,7 @@ fn later_policy(of: &GroupPrincipalPolicyRef, members: &[&str]) -> GroupPrincipa
             state_hash: of.state_hash.clone(),
             key_fingerprint: of.key_fingerprint.clone(),
             member_user_ids: of.member_user_ids.clone(),
+            member_identities: of.member_identities.clone(),
         }],
         ..of.clone()
     }

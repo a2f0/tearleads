@@ -150,6 +150,8 @@ mod group_owners;
 mod group_owners_tests;
 mod held_people;
 #[cfg(test)]
+mod held_people_fixtures;
+#[cfg(test)]
 mod held_people_tests;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
@@ -157,6 +159,8 @@ pub mod http;
 /// When a preparation-pending answer is asked for again.
 pub mod http_preparation;
 mod http_session;
+#[cfg(test)]
+mod invented_signer_tests;
 #[cfg(test)]
 mod listed_epoch_tests;
 mod listing_reads;
@@ -227,6 +231,8 @@ mod served_organization;
 mod served_organization_link_tests;
 #[cfg(test)]
 mod served_organization_rule_tests;
+#[cfg(test)]
+mod served_organization_server;
 #[cfg(test)]
 mod served_organization_tests;
 /// Resumable step-phase state machine for `AttachmentSync`.

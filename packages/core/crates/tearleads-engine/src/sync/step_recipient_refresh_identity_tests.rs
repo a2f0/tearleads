@@ -28,6 +28,7 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use super::executor::DefaultSyncLaneExecutor;
+use super::held_people_fixtures::introduce_signer;
 use super::mutations::{
     ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
 };
@@ -260,13 +261,14 @@ fn a_folder_whose_signer_cannot_be_stored_is_not_accepted() {
             .is_some()
     };
 
+    let says = |request: &HttpRequest| introduce_signer(&erin, request);
     here.without_room_in("trusted_user_identity_pins", |here| {
-        here.read(&folder, &erin)
+        here.read(&folder, says)
     });
     here.assert_knows_nothing_of("erin", "no room");
     assert!(!accepted(&mut here));
 
-    here.read(&folder, &erin).unwrap();
+    here.read(&folder, says).unwrap();
     assert!(here.stored_key("erin").is_some());
     assert!(accepted(&mut here));
 }

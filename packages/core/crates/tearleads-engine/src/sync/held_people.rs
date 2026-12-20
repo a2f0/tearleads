@@ -24,6 +24,10 @@ impl HeldPeople {
         self.0.is_empty()
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = &UnstoredIdentity> {
+        self.0.iter()
+    }
+
     pub(super) fn of(person: UnstoredIdentity) -> Self {
         Self(vec![person])
     }

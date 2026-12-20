@@ -37,10 +37,7 @@ fn map_checkpoint_err(err: RepoError) -> SyncError {
     }
 }
 
-pub(super) fn collect_manifest_links(
-    bundles: &[Value],
-    out: &mut StringMap<(Option<String>, i64)>,
-) {
+fn collect_manifest_links(bundles: &[Value], out: &mut StringMap<(Option<String>, i64)>) {
     for bundle in bundles {
         let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) else {
             continue;
@@ -60,7 +57,7 @@ pub(super) fn collect_manifest_links(
     }
 }
 
-pub(super) fn collect_container_projection_links(
+fn collect_container_projection_links(
     projection: &Value,
     out: &mut StringMap<(Option<String>, i64)>,
 ) {
@@ -79,7 +76,7 @@ pub(super) fn collect_container_projection_links(
     }
 }
 
-pub(super) fn manifest_descends_from_checkpoint(
+fn manifest_descends_from_checkpoint(
     head_hash: &str,
     existing: &AccessManifestCheckpoint,
     links: &StringMap<(Option<String>, i64)>,

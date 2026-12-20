@@ -13,7 +13,6 @@ use super::super::projections_verify::verify_content_key_bundle_signature;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
-use super::projection_signers::document_signers;
 use super::projection_verify::{
     collect_history_by_hash, resolve_signer_pk, verify_container_manifest_path,
     verify_container_writer_projection_with_memo,
@@ -40,17 +39,6 @@ pub fn verify_document_writer_projection(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    signers_of_document_projection(doc_projection, signer_public_keys, group_policies).map(drop)
-}
-
-/// Verifies `doc_projection` as [`verify_document_writer_projection`] does. Returns the IDs
-/// of the users whose signatures the document rests on: the server can send folders along
-/// that it does not refer to.
-pub(in crate::sync) fn signers_of_document_projection(
-    doc_projection: &Value,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-) -> Result<BTreeSet<String>, SyncError> {
     let document_id = req_str(doc_projection, "documentId", "document projection")?;
     let doc_manifest = doc_projection
         .get("documentManifest")
@@ -141,7 +129,6 @@ pub(in crate::sync) fn signers_of_document_projection(
         group_policies,
         &mut memo,
     )?;
-    let signers = document_signers(doc_projection, &documents, bundle, &memo)?;
     let evidence = KeyBundleEvidence {
         documents,
         folders: memo
@@ -151,8 +138,7 @@ pub(in crate::sync) fn signers_of_document_projection(
         citations: collect_container_event_dependencies(&history_by_hash),
         organization_id: &doc_org_id,
     };
-    verify_content_key_bundle_authority(bundle, &evidence, group_policies)?;
-    Ok(signers)
+    verify_content_key_bundle_authority(bundle, &evidence, group_policies)
 }
 
 #[allow(clippy::type_complexity)]

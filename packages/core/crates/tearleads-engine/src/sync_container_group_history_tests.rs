@@ -45,12 +45,14 @@ fn rotate_group_policy_v2(
         key_fingerprint: fp,
         encapsulation_public_key_b64: encode_canonical_base64(&pk),
         member_user_ids: new_members.iter().map(|s| (*s).to_owned()).collect(),
+        member_identities: std::collections::BTreeMap::new(),
         historical_heads: vec![HistoricalGroupPrincipalHead {
             version: v1.version,
             key_epoch: v1.key_epoch,
             state_hash: v1.state_hash.clone(),
             key_fingerprint: v1.key_fingerprint.clone(),
             member_user_ids: v1.member_user_ids.clone(),
+            member_identities: v1.member_identities.clone(),
         }],
     }
 }

@@ -23,6 +23,7 @@ use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
+use super::recipient_checkpoints::extract_member_identities;
 use crate::admin::policy_history_persist::store_verified_policy;
 
 #[derive(Debug)]
@@ -218,6 +219,7 @@ pub(super) fn parse_verified_group_policy_ref(
                     state_hash: sh.to_owned(),
                     key_fingerprint: fp.to_owned(),
                     member_user_ids: extract_projection_user_ids(entry.get("projection")),
+                    member_identities: extract_member_identities(entry.get("projection")),
                 });
             }
         }
@@ -230,6 +232,7 @@ pub(super) fn parse_verified_group_policy_ref(
         key_fingerprint: req_str("keyFingerprint")?,
         encapsulation_public_key_b64: req_str("encapsulationPublicKey")?,
         member_user_ids: extract_projection_user_ids(bundle.get("currentProjection")),
+        member_identities: extract_member_identities(bundle.get("currentProjection")),
         historical_heads,
     })
 }
