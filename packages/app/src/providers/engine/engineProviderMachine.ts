@@ -169,6 +169,7 @@ export function transitionEngineProviderState(
           requestId: event.requestId,
           status: "ready",
           ...optionalTarget(state.target),
+          ...(state.engineWait ? { engineWait: state.engineWait } : {}),
         },
       };
     case "OPEN_FAILED":

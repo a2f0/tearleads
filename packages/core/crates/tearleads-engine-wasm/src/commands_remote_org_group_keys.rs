@@ -1,19 +1,22 @@
 //! Group policies and group secret keys, opened from the verified policy cache
 //! for the live executor and for container mutations.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::policy_history::VerifiedPrincipalHistorySummary;
+use tearleads_engine::admin::policy_history_directory::organization_names;
 use tearleads_engine::admin::policy_snapshot::{
     group_policy_ref, load_cached_group_policy, opened_group_keys,
 };
-use tearleads_engine::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, GroupPrincipalPolicyRef};
 
 use crate::commands_remote_containers::merge_caller_keys;
-use crate::commands_remote_org_policy_persist::persist_committed_group_policy_bundles;
+use crate::commands_remote_org_policy_persist::persist_committed_policy_bundles;
 
 /// Files a verified group policy, and the group's key if `keys` or the
 /// executor's own keys open it, with `executor`.
@@ -32,7 +35,7 @@ pub(crate) fn warm_executor_group(
     }
 }
 
-/// Caches the group policies a commit made current, and files them and the keys
+/// Caches the policies a commit made current, and files its groups and the keys
 /// they open with `executor`.
 pub(crate) fn adopt_committed_groups<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -43,13 +46,8 @@ pub(crate) fn adopt_committed_groups<S: StoragePort + ?Sized>(
     response: &Value,
     now_iso: &str,
 ) {
-    let cached = persist_committed_group_policy_bundles(
-        storage,
-        organization_id,
-        request,
-        response,
-        now_iso,
-    );
+    let cached =
+        persist_committed_policy_bundles(storage, organization_id, request, response, now_iso);
     let Some(executor) = executor else {
         return;
     };
@@ -61,27 +59,46 @@ pub(crate) fn adopt_committed_groups<S: StoragePort + ?Sized>(
     }
 }
 
-/// Opens the cached key of each group in `policies` that `keys` lacks.
+/// Opens the key of each group that `projection` wraps a container key for and
+/// `keys` lacks, from the policy that this device has stored, and returns those
+/// policies. Sync does the same, but not before its first round after a start.
+///
+/// Earlier versions stored policies that nobody in the organization had signed, so
+/// one counts only if the organization's own newest policy names that very state.
 pub(crate) fn open_missing_group_keys<S: StoragePort + ?Sized>(
     storage: &mut S,
-    policies: &StringMap<GroupPrincipalPolicyRef>,
+    organization_id: &str,
+    projection: &Value,
     keys: &mut CallerUnwrapKeys,
-) {
-    for (group_id, policy) in policies {
-        let epoch_id = derive_principal_recipient_key_epoch_id(
-            "group",
-            group_id,
-            policy.key_epoch,
-            &policy.state_hash,
-        );
-        if keys.group_secret_keys_by_epoch_id.contains_key(&epoch_id) {
-            continue;
-        }
+) -> StringMap<GroupPrincipalPolicyRef> {
+    let mut policies = StringMap::new();
+    let levels = projection.get("containerKeks").and_then(Value::as_array);
+    let wraps = levels
+        .into_iter()
+        .flatten()
+        .filter_map(|level| level.get("wraps")?.as_array())
+        .flatten();
+    let missing: BTreeSet<&str> = wraps
+        .filter_map(|wrap| {
+            let text = |field: &str| wrap.get(field).and_then(Value::as_str);
+            let epoch_id = text("recipientKeyEpochId")?;
+            let is_missing = text("recipientKind") == Some("group")
+                && !keys.group_secret_keys_by_epoch_id.contains_key(epoch_id);
+            text("recipientId").filter(|_| is_missing)
+        })
+        .collect();
+    for group_id in missing {
         // A group the caller cannot open is no obstacle: another grant may do.
-        if let Ok(summary) = load_cached_group_policy(storage, group_id, &policy.state_hash) {
+        let held = get_current_principal_policy_bundle(storage, "group", group_id);
+        if let Ok(Some(held)) = held
+            && let Ok(summary) = load_cached_group_policy(storage, group_id, &held.state_hash)
+            && let Ok(true) = organization_names(storage, organization_id, &summary.head)
+        {
             for (epoch_id, secret) in opened_group_keys(&summary, keys) {
                 let _ = keys.group_secret_keys_by_epoch_id.insert(epoch_id, secret);
             }
+            let _ = policies.insert(group_id.to_owned(), group_policy_ref(&summary));
         }
     }
+    policies
 }

@@ -8,6 +8,25 @@ import { dirtySlicesForRustCommand } from "./coLocatedRustPushHub";
 const CLAIM_TOKEN = "claim-nonce-query-proto-0123456789abcdef";
 
 describe("Engine query, sync, auth, and org worker protocol validators", () => {
+  test("a question for waiting changes names a lane and a status, or neither", () => {
+    const base = { id: 1, method: "listLocalIntents" };
+    for (const sample of [
+      base,
+      { ...base, limit: 1_000 },
+      { ...base, lane: "container.move", status: "blocked" },
+    ]) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
+    }
+    for (const sample of [
+      { ...base, lane: "container.move" },
+      { ...base, status: "pending" },
+      { ...base, lane: "container-move", status: "pending" },
+      { ...base, lane: "container.move", status: "waiting" },
+    ]) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
+    }
+  });
+
   test("accepts valid query, sync, and new auth/org workflow requests", () => {
     const valid: ReadonlyArray<Record<string, unknown>> = [
       {
@@ -206,6 +225,14 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "findDocumentSummary",
         options: { containerId: "ctr-1", requireHydrated: true },
       },
+      { id: 34, method: "digestDocuments" },
+      {
+        id: 35,
+        method: "digestDocuments",
+        options: { containerId: "ctr-1", documentKind: "note" },
+      },
+      { id: 36, method: "digestDocumentFolders" },
+      { id: 37, method: "listAllDocuments", options: { shards: ["0a", "ff"] } },
     ];
     for (const sample of valid) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -275,6 +302,8 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "findDocumentSummary",
         options: { containerId: 7 },
       },
+      { id: 115, method: "digestDocuments", options: { documentKind: 7 } },
+      { id: 116, method: "listAllDocuments", options: { shards: "0a" } },
     ];
     for (const sample of invalid) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);

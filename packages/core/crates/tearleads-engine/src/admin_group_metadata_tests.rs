@@ -21,6 +21,7 @@ use crate::admin_group_commit_fixtures::{
     ADMINS, ALICE, BOB, CONTAINER, ORG, Organization, TEAM, no_caller_keys, request_of,
 };
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
 use crate::test_support::TestRng;
 
 const EPOCH: &str = "epoch-2";
@@ -250,20 +251,19 @@ fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
         open_group_name(&PureRustBulkCrypto, &policy, organization_id, || {
             Ok(keks.clone())
         })
-        .map_err(|err| err.to_string())
     };
     // The container's key has moved on since; its readers hold both.
     let held = keks(&[(EPOCH, KEY), ("epoch-3", [7; 32])]);
     assert_eq!(open(ORG, &held).unwrap(), "Family");
 
-    assert!(
-        open(ORG, &keks(&[("epoch-3", [7; 32])]))
-            .unwrap_err()
-            .contains("historical key is unavailable")
-    );
+    assert!(matches!(
+        open(ORG, &keks(&[("epoch-3", [7; 32])])),
+        Err(SyncError::ContainerKekTargetUnreachable { .. })
+    ));
     assert!(
         open("other-org", &held)
             .unwrap_err()
+            .to_string()
             .contains("scope does not match")
     );
     let copied = team_policy(seal(&key(), "other-group", "Family"));
@@ -313,9 +313,9 @@ fn new_names_use_the_current_key_of_the_last_container() {
     }
 }
 
-/// The last container may carry the signature of an admin who has since left.
+/// Earlier states of the container carry the signatures of admins who have since left.
 #[test]
-fn former_admins_still_vouch_for_the_container() {
+fn the_directory_knows_the_admins_who_have_left() {
     let mut org = Organization::new();
     let administrators = |org: &mut Organization| {
         directory_group_policies(

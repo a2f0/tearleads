@@ -2,7 +2,6 @@
 
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_leave::OrganizationLeaveMembersHead;
-use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_proto::engine::v1::{
@@ -11,7 +10,7 @@ use tearleads_proto::engine::v1::{
 use zeroize::Zeroizing;
 
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
-use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
+use crate::proto_dispatch::{EngineProtoError, require_non_empty};
 use crate::proto_remote_auth_shared::{opt_string, require_slice_non_empty};
 use tearleads_engine::sync::is_sha256_hex;
 
@@ -31,31 +30,6 @@ pub(crate) fn decode_principal_signer_proto(
             "signer.signingSecretKey",
         )?),
     })
-}
-
-pub(crate) fn decode_principal_head_ref_proto(
-    raw: &RemotePrincipalHeadRef,
-    field: &str,
-) -> Result<PrincipalHeadRef, EngineProtoError> {
-    let principal_type = require_opt_non_empty(
-        raw.principal_type.as_deref(),
-        &format!("{field}.principalType"),
-    )?
-    .to_owned();
-    let principal_id =
-        require_non_empty(&raw.principal_id, &format!("{field}.principalId"))?.to_owned();
-    let state_hash = require_non_empty(&raw.state_hash, &format!("{field}.stateHash"))?.to_owned();
-    let key_fingerprint =
-        require_non_empty(&raw.key_fingerprint, &format!("{field}.keyFingerprint"))?.to_owned();
-    PrincipalHeadRef::new_validated(
-        principal_type,
-        principal_id,
-        raw.version,
-        raw.key_epoch,
-        state_hash,
-        key_fingerprint,
-    )
-    .map_err(|err| EngineProtoError::invalid_argument(err.to_string()))
 }
 
 pub(crate) fn decode_leave_members_head_proto(

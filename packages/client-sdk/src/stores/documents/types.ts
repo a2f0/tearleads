@@ -158,6 +158,13 @@ export interface DocumentSnapshot {
    * had it open. The view keeps its own record, read-only, until it reopens.
    */
   readonly relinkedElsewhere?: true | undefined;
+  /** The document waits for its first file and is not sent yet. */
+  readonly waitsForFile?: true | undefined;
+  /**
+   * Text or field values shown here could not be stored: the engine refused
+   * them, the document was deleted, or it can no longer be edited here.
+   */
+  readonly unsaved?: "deleted" | "read-only" | "refused" | undefined;
   /**
    * Encoded Loro version vector of the document state this snapshot's
    * attachments were read from; absent before the store is ready. An upload
@@ -168,7 +175,10 @@ export interface DocumentSnapshot {
 
 export interface DocumentStore {
   addRow: AddDocumentRow;
-  attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) => void;
+  /** Rejects when the files could not be attached. */
+  attachFiles: (
+    files: ReadonlyArray<DocumentAttachmentUpload>,
+  ) => void | Promise<void>;
   /**
    * The host opened the document: read each held attachment file once per
    * store session and report a missing or damaged one as `unavailable`, then

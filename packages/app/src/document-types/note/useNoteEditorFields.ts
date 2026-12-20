@@ -29,6 +29,7 @@ import { downloadBytesAsFile } from "../../utils/downloadFile";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
 import { useAttachmentImageUrls } from "../shared/useAttachmentImageUrls";
 import { useBlobPickAttachment } from "../shared/useBlobPickAttachment";
+import { useWatchedAttach } from "../shared/useWatchedAttach";
 
 type NoteAttachmentStatusBySlotId = Readonly<
   Record<string, DocumentAttachmentStatus>
@@ -134,15 +135,19 @@ function useNoteAttachmentActions({
   attachmentStorageKeyBySlotId,
   blobStore,
   logError,
+  onAttachFailed,
   removeAttachment,
   requestRemoteSync,
 }: {
-  attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) => void;
+  attachFiles: (
+    files: ReadonlyArray<DocumentAttachmentUpload>,
+  ) => Promise<void>;
   attachments: ReadonlyArray<DocumentAttachment>;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
   attachmentStorageKeyBySlotId: NoteAttachmentStorageKeyBySlotId;
   blobStore: BlobStore;
   logError: (message: string, error: unknown) => void;
+  onAttachFailed: () => void;
   removeAttachment: (slotId: string) => void;
   requestRemoteSync: () => void;
 }) {
@@ -157,9 +162,10 @@ function useNoteAttachmentActions({
         .then((uploads) => attachFiles(uploads))
         .catch((error) => {
           logError("Failed to attach note files", error);
+          onAttachFailed();
         });
     },
-    [attachFiles, logError],
+    [attachFiles, logError, onAttachFailed],
   );
   const handleRemoveAttachment = useCallback(
     (slotId: string) => {
@@ -233,16 +239,18 @@ function useNoteAttachmentActions({
 // slot; the routing slot id is inert. Returns `undefined` when picking is
 // unavailable so the "Attach Existing" button stays hidden.
 function useNoteBlobPickAttachment(params: {
-  attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) => void;
+  attachFiles: (
+    files: ReadonlyArray<DocumentAttachmentUpload>,
+  ) => Promise<void>;
   blobStore: BlobStore;
   containerId: string | null;
   localId: string;
+  onFailed: () => void;
 }): (() => void) | undefined {
-  const { attachFiles, blobStore, containerId, localId } = params;
+  const { attachFiles, blobStore, containerId, localId, onFailed } = params;
   const appendPickedBlob = useCallback(
-    (_slotId: string, attachment: DocumentAttachmentUpload) => {
-      attachFiles([attachment]);
-    },
+    (_slotId: string, attachment: DocumentAttachmentUpload) =>
+      attachFiles([attachment]),
     [attachFiles],
   );
   const blobPicker = useBlobPickAttachment({
@@ -250,6 +258,7 @@ function useNoteBlobPickAttachment(params: {
     containerId,
     errorMessage: "Failed to handle note blob attachment selection",
     localId,
+    onFailed,
     replaceAttachment: appendPickedBlob,
     slotIds: NOTE_BLOB_PICK_SLOT_IDS,
   });
@@ -278,16 +287,12 @@ export function useNoteEditorFields(
   const { infra } = useTearleadsRuntime();
   const { blobStore } = infra;
   const engineClient = useIdentityEngineClient();
-  const previewNotice = useMemo(
-    () => ({ blobStore, engineClient }),
-    [blobStore, engineClient],
-  );
   const { logError } = useLog();
   const {
     attachments,
     attachmentStatusBySlotId,
     attachmentStorageKeyBySlotId,
-    attachFiles,
+    attachFiles: attachStoredFiles,
     canAttach,
     canWrite,
     ready,
@@ -297,6 +302,15 @@ export function useNoteEditorFields(
     syncing,
     text,
   } = useDocument();
+  const {
+    attach: attachFiles,
+    attachFailed,
+    reportAttachFailed,
+  } = useWatchedAttach(localId, attachStoredFiles);
+  const previewNotice = useMemo(
+    () => ({ attachFailed, blobStore, engineClient }),
+    [attachFailed, blobStore, engineClient],
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileInputId = useId();
   const imageUrlBySlotId = useAttachmentImageUrls(
@@ -315,6 +329,7 @@ export function useNoteEditorFields(
     attachmentStorageKeyBySlotId,
     blobStore,
     logError,
+    onAttachFailed: reportAttachFailed,
     removeAttachment,
     requestRemoteSync,
   });
@@ -323,6 +338,7 @@ export function useNoteEditorFields(
     blobStore,
     containerId,
     localId,
+    onFailed: reportAttachFailed,
   });
 
   // `canAttach` already implies write access (the store derives it from

@@ -43,8 +43,14 @@ fn private_note() -> (NativeCallbackHost, WasmEngineState, TrashPurgeProjections
     repoint_unlinked_doc_primary(&mut storage, "l-shared", &left, PRIVATE, at).unwrap();
     let slot = derive_organization_trash_system_slot(ORG_ID);
     let folders = [ROOT_ID, TRASH, PARENT, TEAM, PRIVATE];
-    let signed =
-        build_trash_purge_projections(&host, ORG_ID, folders, (NOTE, ONLY), Some(&slot), &actor);
+    let signed = build_trash_purge_projections(
+        &host,
+        ORG_ID,
+        folders,
+        (NOTE, ONLY, &[]),
+        (Some(slot.as_str()), false),
+        &actor,
+    );
     (host, state, signed)
 }
 

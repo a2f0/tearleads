@@ -3,6 +3,7 @@
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, IntentLinkTargetRecord};
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas, delete_local_intent_cas,
@@ -21,6 +22,22 @@ use super::http::SyncHttpClient;
 use super::mutations::plan_helpers::read_projection_leaf;
 use super::projections_citations::HeldProjectionCitations;
 use super::step_recipient_refresh::MutationPorts;
+use crate::editing::cancelled_moves::is_cancelled;
+
+/// Whether a placement replay must evict any cached document head first: what
+/// was asked for before can have been accepted without an answer.
+pub(super) fn placement_needs_fresh_head(
+    intent: &LocalIntentRecord,
+    targets: &[IntentLinkTargetRecord],
+) -> bool {
+    is_cancelled(intent)
+        || targets.iter().any(|t| {
+            matches!(
+                t.operation,
+                IntentLinkOperation::Keep | IntentLinkOperation::Undo
+            )
+        })
+}
 
 /// Reads the head of a document whose move was cancelled, and shows the document
 /// in the folders that the head names. A refused read parks the move.
@@ -38,17 +55,23 @@ where
     K: ClockPort + ?Sized,
 {
     let document_id = intent.subject_id.as_str();
-    // Whatever was read before the answer was lost does not count.
-    exec.remove_verified_doc_projection(document_id);
-    let projection = match fetch_and_verify_document_projection(
-        exec,
-        storage,
-        client,
-        held,
-        document_id,
-        now_iso,
-    ) {
-        Ok(read) => read,
+    // Caller evicted any stale projection before `leave_foreign_document_before_move`;
+    // reuse a fresh read it just fetched for this turn, or fetch fresh now.
+    let projection = match exec.cached_document_projection(storage, document_id) {
+        Ok(Some(fresh)) => fresh,
+        Ok(None) => match fetch_and_verify_document_projection(
+            exec,
+            storage,
+            client,
+            held,
+            document_id,
+            now_iso,
+        ) {
+            Ok(read) => read,
+            Err(err) => {
+                return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
+            }
+        },
         Err(err) => {
             return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
         }

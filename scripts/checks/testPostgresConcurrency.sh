@@ -93,6 +93,7 @@ exec bun test \
   src/services/blobs/bindDocumentSyncLockOrder.pg.test.ts \
   src/services/blobs/bindDocumentVersionRace.pg.test.ts \
   src/services/blobs/multipartStageCleanup.pg.test.ts \
+  src/services/blobs/pendingDeletions.pg.test.ts \
   src/services/blobs/stageOrganizationLock.pg.test.ts \
   src/services/blobs/stageOrganizationFailure.pg.test.ts \
   src/services/billing/organizationPurgeStages.test.ts \
@@ -115,6 +116,7 @@ exec bun test \
   src/workflows/documents/mutations/documentLifecycleRace.pg.test.ts \
   src/workflows/documents/mutations/purgeDocumentBlobRace.pg.test.ts \
   src/workflows/documents/mutations/syncInlineRekeyCommitConcurrency.pg.test.ts \
+  src/routes/organizations/memberKeyEpochHint.pg.test.ts \
   src/workflows/organizations/organizationProfilePurgeRace.pg.test.ts \
   src/workflows/organizations/organizationProfileUnlinkRace.pg.test.ts \
   src/workflows/organizations/rosterProfilePurgeRace.pg.test.ts \

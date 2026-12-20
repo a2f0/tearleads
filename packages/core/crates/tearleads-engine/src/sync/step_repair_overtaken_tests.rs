@@ -1,0 +1,164 @@
+//! One repair asks for several things, and what another lane reads meanwhile can
+//! overtake each answer. Such an answer is asked for again once, and is no attempt
+//! of the server to bring back an older state.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::cell::Cell;
+
+use serde_json::Value;
+use tearleads_client::ports::HttpRequest;
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::KeyingVerificationCode;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
+use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
+use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
+
+use super::executor::DefaultSyncLaneExecutor;
+use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
+use super::step_projection_checkpoints::accept_container_projection;
+use super::step_recipient_refresh_fixtures::{
+    AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_while,
+};
+use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
+use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
+
+/// What another lane reads while an answer is on its way.
+#[derive(Clone, Copy)]
+enum Reads {
+    /// This state of the folder below.
+    Below(usize),
+    /// This version of the group.
+    Group(i64),
+}
+
+/// Repairs a folder that is shared with the group. The server asks for a key of the
+/// folder below too. `below` and `groups` are the states that it answers with, one
+/// after the other, and `overtaken` is what another lane reads once so many of those
+/// answers were sent. With `cites_older`, the server refuses a write that carries the
+/// folder below, because of the group. Returns how often it was asked for that folder.
+fn repair(
+    below: &[usize],
+    groups: &[usize],
+    overtaken: &[(usize, Reads)],
+    cites_older: bool,
+) -> (usize, Repaired) {
+    let mut team = Team::new();
+    let dana = build_device_chain_fixture();
+    pin_fixture_root_identity(&mut team.here.storage, &dana);
+    let devices = read_on_the_page(&dana, false, &mut team.here.storage);
+    let known = team
+        .lane
+        .register_synced_user_chain(&dana.root_sign_pk, &devices);
+    known.unwrap();
+    let target = target_of(&dana);
+    let folder = team.folder_shared_with(BEFORE, "ctr-team");
+    let above = folder.needs_key;
+    let rng = &mut SplitMixRng(9);
+    let mut states = vec![folder_in(rng, &folder.current, "ctr-below", &team.alice)];
+    for access_level in ["read", "write"] {
+        let recipient = ContainerShareRecipient::User {
+            target: &target,
+            access_level,
+        };
+        let newest = states.last().unwrap();
+        let (next, _) = share_container_to(rng, newest, &team.alice, &recipient, SIGNED_AT);
+        states.push(next);
+    }
+    for below in &mut states {
+        *below = rebase_container_writer_projection(below, &above).unwrap();
+    }
+
+    let (asked, answered) = (Cell::new(0), Cell::new(0));
+    let group_asked = Cell::new(0);
+    let reads = |request: &HttpRequest| {
+        let of_group = format!("/principals/group/{TEAM}/policy");
+        if asks_below(request) {
+            let nth = asked.replace(asked.get() + 1);
+            answered.set(answered.get() + 1);
+            return Some(encode_container_query_response(&[&states[below[nth]]]));
+        }
+        if request.url.contains(&of_group) {
+            answered.set(answered.get() + 1);
+            group_asked.set(group_asked.get() + 1);
+        }
+        // The group comes with the one whose members may change it.
+        let state = groups[usize::max(group_asked.get(), 1) - 1];
+        policy_answer(&team.served[state], request)
+    };
+    let signers = team.lane.signer_public_keys().clone();
+    let author = &team.alice.author;
+    let newer = &team.states[AFTER].state_hash;
+    let mut left = overtaken.iter().peekable();
+    let meanwhile = |storage: &mut NativeSqliteConnection, lane: &mut DefaultSyncLaneExecutor| {
+        let Some((_, read)) = left.next_if(|(nth, _)| *nth == answered.get()) else {
+            return;
+        };
+        match *read {
+            Reads::Below(state) => {
+                let (folder, none) = (&states[state], StringMap::new());
+                accept_container_projection(storage, folder, author, &signers, &none, SIGNED_AT)
+                    .unwrap();
+            }
+            Reads::Group(version) => {
+                let hash = if version == 4 {
+                    newer.clone()
+                } else {
+                    "f".repeat(64)
+                };
+                advance_principal_policy_checkpoint(
+                    storage, "group", TEAM, ORG, version, &hash, SIGNED_AT,
+                )
+                .unwrap();
+            }
+        }
+        lane.note_trust_commit();
+    };
+    let writes = |body: &Value| {
+        let carried = body["containerRekeys"].as_array();
+        if cites_older && carried.is_some_and(|carried| !carried.is_empty()) {
+            return cites_an_older_group(&team.states[AFTER]);
+        }
+        needs_a_key_below(body)
+    };
+    let storage = &mut team.here.storage;
+    let done = repair_while(&mut team.lane, storage, &above, reads, writes, meanwhile);
+    (asked.get(), done)
+}
+
+const GROUP: Reads = Reads::Group(4);
+
+#[test]
+fn a_folder_below_may_be_overtaken_after_the_group_was() {
+    let overtaken = [(0, GROUP), (1, GROUP), (3, Reads::Below(1))];
+    let (asked, done) = repair(&[0, 1], &[BEFORE, AFTER], &overtaken, false);
+    assert_eq!((asked, done.group_reads()), (2, 2), "{:?}", done.result);
+    assert_eq!(done.cited(), [4, 4]);
+}
+
+/// The group changes while the folder below is read, so the folder above is read and
+/// planned anew.
+#[test]
+fn a_group_may_be_overtaken_after_the_folder_below_was() {
+    let overtaken = [(1, Reads::Below(1)), (2, GROUP), (3, GROUP)];
+    let (asked, done) = repair(&[0, 1, 1], &[BEFORE, AFTER], &overtaken, false);
+    assert_eq!((asked, done.group_reads()), (3, 2), "{:?}", done.result);
+    assert_eq!(done.cited(), [3, 4, 4]);
+}
+
+/// The server refuses the rekey because the group is newer. That state is overtaken
+/// while it is read, and again while it is read for the folder. The server has no
+/// newer one, which counts as soon as nothing overtakes the answer.
+#[test]
+fn a_group_may_be_overtaken_after_a_write_that_carries_a_folder() {
+    let newest = Reads::Group(5);
+    let overtaken = [(1, Reads::Below(1)), (3, newest), (4, newest)];
+    let (asked, done) = repair(&[0, 1], &[AFTER, AFTER, AFTER], &overtaken, true);
+    assert_eq!((asked, done.writes.len()), (2, 2), "{:?}", done.result);
+    assert_eq!(done.group_reads(), 3, "{:?}", done.result);
+    assert_refused("group", done.result, KeyingVerificationCode::Rollback);
+}

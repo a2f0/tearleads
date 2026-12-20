@@ -28,6 +28,7 @@ use tearleads_engine::sync::document_write::{
     DocumentCreatePlanExpectation, WriteHeaderSignInput, create_document_on_server, random_uuid_v4,
     sign_write_header,
 };
+use tearleads_engine::sync::folder_key_currency::FolderPublicKey;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
@@ -122,7 +123,7 @@ struct LeafContainerFields<'a> {
     manifest_hash: &'a str,
     key_epoch_id: &'a str,
     key_epoch: u32,
-    public_key_b64: &'a str,
+    public_key: FolderPublicKey,
 }
 
 struct WrappedDekArtifacts {
@@ -213,7 +214,7 @@ fn generate_wrapped_document_dek<R: RngPort + ?Sized>(
             container_manifest_hash: leaf.manifest_hash,
             container_key_epoch_id: leaf.key_epoch_id,
             container_key_epoch: leaf.key_epoch,
-            container_public_key_b64: leaf.public_key_b64,
+            container_public_key_b64: leaf.public_key.for_wrapping()?,
         },
         &document_dek,
     )?;
@@ -470,7 +471,7 @@ fn read_leaf_container_fields(projection: &Value) -> Result<LeafContainerFields<
         manifest_hash: req_non_empty(leaf_bundle, "manifestHash")?,
         key_epoch_id: req_non_empty(leaf_kek, "containerKeyEpochId")?,
         key_epoch,
-        public_key_b64: req_non_empty(state, "containerKeyPublicKey")?,
+        public_key: FolderPublicKey::of_path(path, keks)?,
     })
 }
 

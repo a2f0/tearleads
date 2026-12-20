@@ -30,6 +30,7 @@ export function mapContactSummary(c: ContactSummary): EngineContactSummary {
     birthday: c.birthday,
     containerId: c.containerId ?? null,
     documentId: c.documentId ?? null,
+    effectiveAccessLevel: c.effectiveAccessLevel ?? null,
     encapsulationPublicKey: c.encapsulationPublicKey ?? null,
     firstName: c.firstName,
     isSelf: c.isSelf,
@@ -93,6 +94,7 @@ export function mapPendingWritesResponse(
       name: a.name,
       requeued: a.requeued,
       slotId: a.slotId,
+      syncFailureCode: a.syncFailureCode ?? null,
       title: a.title ?? null,
     })),
     queuedUpdates: res.queuedUpdates.map((u) => ({

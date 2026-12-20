@@ -11,6 +11,18 @@ use tearleads_client::sync::lane::{
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
 
 impl SyncLaneScheduler {
+    /// Whether a read of the name of `container_id` is running or still to come.
+    #[must_use]
+    pub fn will_read_container_name(&self, container_id: &str) -> bool {
+        self.lanes.values().any(|lane| {
+            matches!(&lane.kind, SyncLaneKind::MetadataDocumentSync { container_id: id, .. } if id == container_id)
+                && !matches!(
+                    (&lane.run, &lane.request),
+                    (SyncLaneRun::Idle | SyncLaneRun::BackingOff { .. }, SyncLaneRequest::None)
+                )
+        })
+    }
+
     /// Admits up to `limit` additional idle, runnable `ContainerParent` lanes
     /// so a single batched `POST /containers/parent-lanes/query` can serve them together.
     pub fn admit_ready_container_parents(
@@ -123,6 +135,7 @@ impl SyncLaneScheduler {
                 } => (true, container_id, document_id),
                 SyncLaneKind::ContainerParent { .. }
                 | SyncLaneKind::ContainerDocuments { .. }
+                | SyncLaneKind::ContainerRestorations
                 | SyncLaneKind::LocalIntents
                 | SyncLaneKind::AttachmentSync { .. } => continue,
             };

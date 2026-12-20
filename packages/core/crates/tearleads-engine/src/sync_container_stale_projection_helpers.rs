@@ -15,9 +15,10 @@ use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
-    ContainerShareRecipient, build_child_container_create_plan, build_container_rekey_plan,
-    create_container, move_container, rebase_container_writer_projection, rekey_container,
-    repair_document_ancestors_standalone, replay_move_container, revoke_container, share_container,
+    ContainerShareRecipient, GroupPrincipalPolicyRef, build_child_container_create_plan,
+    build_container_rekey_plan, create_container, move_container,
+    rebase_container_writer_projection, rekey_container, repair_document_ancestors_standalone,
+    replay_move_container, revoke_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -50,6 +51,8 @@ pub(crate) struct World {
     /// Alice gave Bob access to it and took it away again.
     pub(crate) child_shared: Value,
     pub(crate) child_current: Value,
+    /// The group policies that an operation holds.
+    pub(crate) groups: StringMap<GroupPrincipalPolicyRef>,
     rng: TestRng,
     _dir: TempTestDir,
 }
@@ -167,6 +170,7 @@ impl World {
             other,
             child_shared,
             child_current,
+            groups: StringMap::new(),
             rng,
             _dir: dir,
         }
@@ -185,6 +189,7 @@ impl World {
             accept_container_projection(
                 &mut world.db,
                 projection,
+                &world.alice.author,
                 &signers,
                 &StringMap::new(),
                 NOW,
@@ -251,9 +256,8 @@ pub(crate) fn run(
         ("bob".to_owned(), world.bob.target.clone()),
         ("carol".to_owned(), world.carol.target.clone()),
     ]);
-    let groups = StringMap::new();
     let signers = signer_keys_for(&[&world.alice, &world.bob, &world.carol]);
-    let ctx = make_ctx(&world.alice, &keys, &targets, &groups, &signers);
+    let ctx = make_ctx(&world.alice, &keys, &targets, &world.groups, &signers);
     let mut first_write = first_write;
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();

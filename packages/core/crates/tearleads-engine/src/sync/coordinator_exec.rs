@@ -1,5 +1,5 @@
-//! Lane execution, realtime-effect dispatch, and signed container restoration
-//! destination verification for [`super::coordinator::SyncEngine`].
+//! Lane execution and realtime-effect dispatch for
+//! [`super::coordinator::SyncEngine`].
 
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
@@ -22,20 +22,15 @@ use super::containers::{
     crawl_container_document_lane, crawl_container_parent_lane,
     crawl_root_parent_lane_with_membership_with_fenced_cache,
 };
+use super::containers_types::ParentLaneCrawlOutcome;
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
-    ContainerRestorationVerification, SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor,
-    extract_restoration_leaf_bundle, load_interest_nodes,
+    SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor, load_interest_nodes,
 };
 use super::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
 };
-use super::projections::{
-    ContainerBundleVerificationContext, VerifiedContainerManifestSummary,
-    query_container_writer_projections, verify_container_manifest_bundle,
-};
-use super::projections_wire::DecodedContainerProjectionItem;
 
 impl SyncEngine {
     /// Authenticates via ML-DSA-87 challenge-response and binds the session.
@@ -141,67 +136,6 @@ impl SyncEngine {
         sync_principal_policy(deps.storage, &mut client, req)
     }
 
-    /// Verifies a container's signed writer projection before clearing a
-    /// multi-generation restoration fence (`ContainerTombstoneRecovery.tla`).
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if logged out, or if the projection is missing, refused,
-    /// or fails ML-DSA-87 checks.
-    pub fn verify_container_restoration_destination<S, H, W, B, C, K, R>(
-        &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
-        container_id: &str,
-        verification: &ContainerRestorationVerification<'_>,
-    ) -> Result<VerifiedContainerManifestSummary, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        W: WebSocketPort + ?Sized,
-        B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
-        self.ensure_active()?;
-        let mut client = self.http_client(deps.http, deps.clock)?;
-        let batch = query_container_writer_projections(
-            &mut client,
-            &[container_id.to_owned()],
-            false,
-            self.held_citations_mut(),
-        )?;
-        let Some(DecodedContainerProjectionItem::Projection { projection, .. }) =
-            batch.results.into_iter().next()
-        else {
-            return Err(SyncError::Crypto(format!(
-                "container {container_id} restoration destination projection unavailable"
-            )));
-        };
-        let Some(bundle) = extract_restoration_leaf_bundle(&projection) else {
-            return Err(SyncError::Crypto(format!(
-                "container {container_id} writer projection missing leaf manifest bundle"
-            )));
-        };
-        let ctx = ContainerBundleVerificationContext {
-            bundle,
-            signer_public_key: verification.signer_public_key,
-            previous_manifest: verification.previous_manifest,
-            previous_container_path: verification.previous_container_path,
-            parent_container_path: verification.parent_container_path,
-            destination_parent_container_path: verification.destination_parent_container_path,
-            principal_policies: verification.principal_policies,
-            persist_checkpoint: verification.persist_checkpoint,
-            now_iso: verification.now_iso,
-        };
-        let summary = verify_container_manifest_bundle(deps.storage, &ctx)?;
-        if summary.container_id != container_id {
-            return Err(SyncError::crypto(
-                "verified restoration manifest containerId mismatch",
-            ));
-        }
-        Ok(summary)
-    }
-
     pub(super) fn execute_admitted_lane<S, H, W, B, C, K, R, E>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -226,6 +160,9 @@ impl SyncEngine {
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.execute_document_lane(deps, container_id, now_iso)
             }
+            SyncLaneKind::ContainerRestorations => {
+                self.execute_container_restorations(deps, executor, now_iso)
+            }
             SyncLaneKind::LocalIntents => Err(SyncError::Protocol(
                 "local-intents lane replay requires the step-driven intent replay runtime"
                     .to_owned(),
@@ -249,6 +186,7 @@ impl SyncEngine {
                     document_id,
                     now_iso,
                 )?;
+                self.request_corrected_name(deps.storage, container_id, document_id)?;
                 Ok(true)
             }
             SyncLaneKind::DocumentSync {
@@ -295,6 +233,23 @@ impl SyncEngine {
                 Ok(true)
             }
         }
+    }
+
+    /// Asks for a folder's name again if its signed head names another document
+    /// than `document_id`, which a listing gave.
+    fn request_corrected_name<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: &str,
+        document_id: &str,
+    ) -> Result<(), SyncError> {
+        let signed_id = get_container(storage, container_id)?
+            .and_then(|folder| folder.metadata_document_id)
+            .filter(|signed_id| signed_id != document_id);
+        if let Some(signed_id) = signed_id {
+            self.request_metadata_document_sync(container_id.to_owned(), signed_id);
+        }
+        Ok(())
     }
 
     fn execute_parent_lane<S, H, W, B, C, K, R>(
@@ -360,6 +315,7 @@ impl SyncEngine {
                         self.request_document_lane_crawl(cid);
                     }
                 }
+                self.request_container_restorations();
                 if let Some(crawl_id) = root_crawl_id {
                     self.realtime_mut().record_reconnect_crawl_finished(
                         crawl_id,
@@ -377,15 +333,7 @@ impl SyncEngine {
             citations.bundles.clear();
             citations.kek_levels.clear();
         }
-        if !outcome.hydrated_container_ids.is_empty() {
-            self.replay_parked_lanes();
-        }
-        for cid in &outcome.hydrated_container_ids {
-            self.request_document_lane_crawl(cid.clone());
-        }
-        for cid in &outcome.roster_profile_admin_promoted_ids {
-            self.request_document_lane_crawl(cid.clone());
-        }
+        self.request_listed_followups(&outcome);
         if let Some(crawl_id) = root_crawl_id {
             let complete = outcome.lane_failure.is_none();
             let refresh_out = if complete {
@@ -400,6 +348,37 @@ impl SyncEngine {
                 finished_at_ms,
             );
         }
+        self.declare_interest(deps);
+        Ok(true)
+    }
+
+    pub(super) fn request_listed_followups(&mut self, outcome: &ParentLaneCrawlOutcome) {
+        if !outcome.hydrated_container_ids.is_empty() {
+            self.replay_parked_lanes();
+        }
+        for cid in &outcome.hydrated_container_ids {
+            self.request_document_lane_crawl(cid.clone());
+        }
+        for cid in &outcome.roster_profile_admin_promoted_ids {
+            self.request_document_lane_crawl(cid.clone());
+        }
+        if outcome.owes_restoration {
+            self.request_container_restorations();
+        }
+    }
+
+    pub(super) fn declare_interest<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+    ) where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
         let ready = self.is_tree_ready();
         match load_interest_nodes(deps.storage)
             .and_then(|nodes| self.realtime_mut().sync_interest(deps.ws, &nodes, ready))
@@ -407,7 +386,6 @@ impl SyncEngine {
             Ok(()) => self.clear_lane_failure("realtime:interest"),
             Err(err) => self.record_interest_sync_error(&err),
         }
-        Ok(true)
     }
 
     fn execute_document_lane<S, H, W, B, C, K, R>(
@@ -434,6 +412,7 @@ impl SyncEngine {
         let mut client = self.http_client(deps.http, deps.clock)?;
         let outcome = crawl_container_document_lane(
             deps.storage,
+            deps.rng,
             &mut client,
             container_id,
             &app_kind,

@@ -29,7 +29,7 @@ fn finalize_sync_preserves_pending_or_blocked_placement_and_reconciles_parked() 
         "contentKeyBundle": { "contentKeyEpoch": 1 },
         "documentManifest": {
             "manifestHash": "mh-finalized",
-            "state": { "linkedContainerIds": ["drafts"] }
+            "state": { "epoch": 1, "linkedContainerIds": ["drafts"] }
         }
     });
 

@@ -21,7 +21,7 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root, start_sync,
 };
 
-fn enrollment(host: &NativeCallbackHost) -> UserDeviceEnrollment {
+pub(crate) fn enrollment(host: &NativeCallbackHost) -> UserDeviceEnrollment {
     let mut storage = HostStoragePort::new(host);
     get_user_device_enrollment(&mut storage, "https://api.tearleads.test", TEST_USER_ID)
         .unwrap()
@@ -30,7 +30,7 @@ fn enrollment(host: &NativeCallbackHost) -> UserDeviceEnrollment {
 
 /// Enrolls a phone, which removes the device that `removed` belongs to. Returns
 /// the phone's enrollment, with the user's new key.
-fn remove_from_a_phone(
+pub(crate) fn remove_from_a_phone(
     server: &mut MockAuthServer,
     keys: &RootKeys,
     removed: &NativeCallbackHost,
@@ -72,16 +72,20 @@ pub(crate) fn go_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     );
 }
 
+pub(crate) fn is_live(state: &WasmEngineState) -> bool {
+    state.sync.as_ref().unwrap().executor.is_some()
+}
+
 fn live_executor(state: &mut WasmEngineState) -> &mut DefaultSyncLaneExecutor {
     state.sync.as_mut().unwrap().executor.as_mut().unwrap()
 }
 
-fn live_key_epoch(state: &mut WasmEngineState) -> u32 {
+pub(crate) fn live_key_epoch(state: &mut WasmEngineState) -> u32 {
     let targets = live_executor(state).user_targets();
     targets.get(TEST_USER_ID).unwrap().user_key_epoch
 }
 
-fn create_organization(
+pub(crate) fn create_organization(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     server: &mut MockAuthServer,

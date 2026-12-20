@@ -12,6 +12,9 @@ use zeroize::Zeroizing;
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_rotation_marker::{
+    keep_rotation_marker, read_rotation_marker, refuse_unmarked_request,
+};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{
     RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
@@ -24,6 +27,15 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
+
+/// The body of the newest answer that arrived.
+fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
+    let answers = completed.iter().rev();
+    answers
+        .filter_map(|step| step.response.as_ref().ok())
+        .map(|response| Zeroizing::new(response.body.clone()))
+        .next()
+}
 
 impl WasmSyncRuntime {
     pub(crate) fn deliver_tape_workflow<H: EngineHostCallbacks>(
@@ -132,15 +144,11 @@ impl WasmSyncRuntime {
             )),
             _ => None,
         };
-        let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|step| {
-            step.response
-                .as_ref()
-                .ok()
-                .map(|r| Zeroizing::new(r.body.clone()))
-        });
+        let last_ok_body = last_ok_body(completed);
 
         let mut executor_scratch = self.executor.clone();
         let mut captured_keying_err: Option<SyncError> = None;
+        let mut marker = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
@@ -164,7 +172,15 @@ impl WasmSyncRuntime {
             let completed_len = returned_completed.len();
             *completed = returned_completed;
             match phase {
-                TapePhase::Captured(captured) => RemoteStepOutcome::Yield(captured),
+                TapePhase::Captured(captured) => {
+                    match read_rotation_marker(tx, &api_origin, input.spec, &captured) {
+                        Ok(written) => {
+                            marker = written;
+                            RemoteStepOutcome::Yield(captured)
+                        }
+                        Err(err) => refuse_unmarked_request(&err, completed),
+                    }
+                }
                 TapePhase::Replaying { cursor } if cursor >= completed_len => match exec_res {
                     Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
                         ok: true,
@@ -173,13 +189,14 @@ impl WasmSyncRuntime {
                     },
                     Err(err) => {
                         let payload = encode_sync_error_payload(&err, may_have_committed);
+                        let invalidate_slices = refused_folder_slices(input.spec, &err);
                         if matches!(err, SyncError::Keying(_)) {
                             captured_keying_err = Some(err);
                         }
                         RemoteStepOutcome::Finished {
                             ok: false,
                             payload,
-                            invalidate_slices: Vec::new(),
+                            invalidate_slices,
                         }
                     }
                 },
@@ -191,6 +208,11 @@ impl WasmSyncRuntime {
                 },
             }
         });
+        if let Some(marker) = &marker
+            && let Err(err) = keep_rotation_marker(&mut storage, &api_origin, marker, input.now_iso)
+        {
+            step_result = refuse_unmarked_request(&err, completed);
+        }
         if let Some(ref err) = captured_keying_err {
             record_workflow_keying_incident(
                 &mut storage,
@@ -257,12 +279,19 @@ impl WasmSyncRuntime {
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::ApproveDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::Login {
+                                    use_enrolled_device_key: true, ..
+                                }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                         )
                 ) || matches!(
                     input.spec,
                     RemoteTapeSpec::OrgWorkflow(spec)
-                        if matches!(**spec, OrgWorkflowSpec::ProvisionOrganization { .. })
+                        if matches!(
+                            **spec,
+                            OrgWorkflowSpec::ProvisionOrganization { .. }
+                                | OrgWorkflowSpec::FlushPersonalOrgRotation(_)
+                        )
                 ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
                 }
@@ -279,6 +308,17 @@ impl WasmSyncRuntime {
             }
             _ => {}
         }
+    }
+}
+
+/// The slices that showed a folder until a change of it found that it is refused.
+fn refused_folder_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
+    match (spec, err) {
+        (
+            RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_),
+            SyncError::Keying(_),
+        ) => vec!["containers"],
+        _ => Vec::new(),
     }
 }
 

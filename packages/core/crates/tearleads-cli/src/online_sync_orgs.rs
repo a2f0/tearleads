@@ -2,8 +2,6 @@
 //! (`selectTargetOrganizations` parity), and principal policy synchronization
 //! for [`crate::online_sync`].
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
@@ -21,8 +19,10 @@ use tearleads_engine::sync::{
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_policy::{
-    json_array_field_str, json_field_str, json_member_envelopes_str, parse_policy_snapshot,
+    collect_policy_bundle_signer_refs, json_array_field_str, json_field_str,
+    json_member_envelopes_str, parse_policy_snapshot,
 };
+use crate::online_sync_refusals::{RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal};
 
 /// Parsed organization membership row from `GET /organization-memberships`
 /// (or legacy `GET /organizations`).
@@ -182,6 +182,37 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    sync_principal_and_unwrap_with_refusals(
+        session,
+        storage,
+        client,
+        organization_id,
+        principal_type,
+        principal_id,
+        now_iso,
+        None,
+    )
+}
+
+/// Variant of [`sync_principal_and_unwrap`] that, when `refused_items` is
+/// `Some`, records per-group verification refusals in `organization` group
+/// fan-out instead of aborting the entire organization.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_principal_and_unwrap_with_refusals<S, H, K>(
+    session: &mut CliSyncSession,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+    now_iso: &str,
+    refused_items: Option<&mut Vec<RefusedSyncItem>>,
+) -> Result<(), CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let Some(outcome) = fetch_and_sync_principal_policy(
         session,
         storage,
@@ -241,6 +272,7 @@ where
             organization_id,
             principal_id,
             now_iso,
+            refused_items,
         )?;
     }
     Ok(())
@@ -319,6 +351,7 @@ fn sync_organization_group_heads<S, H, K>(
     organization_id: &str,
     principal_id: &str,
     now_iso: &str,
+    mut refused_items: Option<&mut Vec<RefusedSyncItem>>,
 ) -> Result<(), CliError>
 where
     S: StoragePort + ?Sized,
@@ -332,7 +365,7 @@ where
         && let Ok(desc) = parse_organization_authority_descriptor(&org_snap.payload_ciphertext)
     {
         for group_head in desc.group_heads {
-            sync_principal_and_unwrap(
+            match sync_principal_and_unwrap_with_refusals(
                 session,
                 storage,
                 client,
@@ -340,7 +373,22 @@ where
                 "group",
                 &group_head.principal_id,
                 now_iso,
-            )?;
+                None,
+            ) {
+                Ok(()) => {}
+                Err(err) if cli_err_is_item_refusal(&err) => {
+                    if let Some(refused) = refused_items.as_deref_mut() {
+                        refused.push(RefusedSyncItem {
+                            kind: RefusedItemKind::Group,
+                            id: group_head.principal_id,
+                            reason: err.to_string(),
+                        });
+                    } else {
+                        return Err(err);
+                    }
+                }
+                Err(err) => return Err(err),
+            }
         }
     }
     Ok(())
@@ -385,7 +433,6 @@ where
         organization_id,
         principal_type,
         principal_id,
-        external_authority: None,
         expected_reference: None,
         force_unconditional: !has_matching_cached_bundle,
         now_iso,
@@ -427,31 +474,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut signer_refs: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut collect_state = |state: &Value| {
-        if let Some(uid) = state
-            .get("signerUserId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            let did = state
-                .get("signerDeviceId")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let _ = signer_refs.insert((uid.to_owned(), did.to_owned()));
-        }
-    };
-    if let Some(cur) = bundle.get("currentState") {
-        collect_state(cur);
-    }
-    if let Some(prevs) = bundle.get("previousStates").and_then(Value::as_array) {
-        for prev in prevs {
-            if let Some(st) = prev.get("state") {
-                collect_state(st);
-            }
-        }
-    }
-    for (uid, did) in signer_refs {
+    for (uid, did) in collect_policy_bundle_signer_refs(bundle) {
         session.ensure_signer_chain_current(storage, client, &uid, &did, now_iso)?;
     }
     Ok(())

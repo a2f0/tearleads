@@ -144,7 +144,7 @@ fn build_initial_document_record(
         last_commit_lsn: None,
         pending_base_version: Some(pending_base_version.to_owned()),
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: options.peer_salt.clone(),
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,

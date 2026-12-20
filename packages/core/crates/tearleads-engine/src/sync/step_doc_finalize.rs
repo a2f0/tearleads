@@ -1,11 +1,12 @@
 //! Stale-heal DEK log settlement, projection refresh transitions, and final
 //! post-sync tail compaction for [`super::step_doc::DocumentSyncStepMachine`].
 
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_client::repos::history::{
     HistoryUpdateState, has_queued_history_updates, list_queued_history_updates,
 };
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
@@ -29,6 +30,21 @@ use super::step_repair::RepairDocumentAncestorsStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 impl DocumentSyncStepMachine {
+    /// Whether queued edits have to wait for a move of the note or of a folder above it.
+    pub(super) fn waits_for_move<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+    ) -> Result<bool, SyncError> {
+        let local_id = self.local_id.as_str();
+        self.outgoing = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            self.outgoing.after_container_moves(storage, local_id)?
+        } else {
+            self.outgoing
+                .after_document_moves(storage, local_id, &self.document_id)?
+        };
+        Ok(self.outgoing != OutgoingWrites::Send)
+    }
+
     pub(super) fn step_fetch_stale_heal_dek_log<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -166,7 +182,7 @@ impl DocumentSyncStepMachine {
             )
             .map_err(|err| SyncError::Protocol(err.to_string()))?;
         }
-        let clear_sync_failure = !self.pull_only
+        let clear_sync_failure = self.outgoing == OutgoingWrites::Send
             || !has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
         if clear_sync_failure {
             let _ = set_document_sync_failure(
@@ -199,14 +215,14 @@ impl DocumentSyncStepMachine {
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let still_queued =
             list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        let queued_ids: std::collections::BTreeSet<&str> = still_queued
-            .iter()
-            .filter_map(|row| match &row.state {
-                HistoryUpdateState::QueuedLocal { update_id, .. }
-                | HistoryUpdateState::Outbox { update_id, .. } => Some(update_id.as_str()),
-                HistoryUpdateState::SettledTail { .. } => None,
-            })
-            .collect();
+        let queued_ids: std::collections::BTreeSet<&str> =
+            tearleads_core::canonical::collect_btree_set(still_queued.iter().filter_map(|row| {
+                match &row.state {
+                    HistoryUpdateState::QueuedLocal { update_id, .. }
+                    | HistoryUpdateState::Outbox { update_id, .. } => Some(update_id.as_str()),
+                    HistoryUpdateState::SettledTail { .. } => None,
+                }
+            }));
         let remaining_sent: Vec<SentUpdateMeta> = sent_meta
             .iter()
             .filter(|(id, _, _)| queued_ids.contains(id.as_str()))
@@ -409,6 +425,7 @@ mod tests {
             "documentId": "doc-1",
             "organizationId": "org-1",
             "contentKeyBundle": { "contentKeyEpoch": 1 },
+            "documentManifest": { "state": { "epoch": 1 } },
         }));
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,

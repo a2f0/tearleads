@@ -1,9 +1,10 @@
 //! Container primary-document mutation (`setContainerPrimaryDocumentOperation.ts`).
 
-use loro::PeerID;
 use tearleads_client::ports::{RngPort, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
+
+use crate::sync::RecordWriter;
 
 use super::container_metadata_ops::{MetadataEditSpec, persist_container_metadata_edit};
 use super::error::EditingError;
@@ -55,7 +56,7 @@ pub fn set_container_primary_document<S: StoragePort + ?Sized, R: RngPort + ?Siz
     rng: &mut R,
     container_id: &str,
     document_id: Option<&str>,
-    peer_id: PeerID,
+    writer: &RecordWriter,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
     let container = get_container(storage, container_id)?
@@ -92,7 +93,7 @@ pub fn set_container_primary_document<S: StoragePort + ?Sized, R: RngPort + ?Siz
         rng,
         &MetadataEditSpec {
             container: &container,
-            peer_id,
+            writer,
             now_iso,
             savepoint_name: "set_container_primary_doc",
             sync_projection_fields: false,

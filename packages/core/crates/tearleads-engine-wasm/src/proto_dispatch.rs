@@ -13,7 +13,7 @@ use tearleads_proto::engine::v1::{
     dispatch_engine_document_session_service, dispatch_engine_org_service,
     dispatch_engine_query_service, dispatch_engine_remote_workflow_service,
     dispatch_engine_slice_service, dispatch_engine_sync_service, dispatch_engine_system_service,
-    dispatch_engine_thumbnail_service, dispatch_engine_vfs_service,
+    dispatch_engine_thumbnail_service,
 };
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::{DecodeError, Message as _};
@@ -75,6 +75,7 @@ impl EngineProtoError {
             | "sync_not_authenticated"
             | "sync_credentials_missing"
             | "enrollment_required"
+            | "device_removed"
             | "blob_key_not_installed"
             | "equivocation_detected"
             | "policy_journal_error"
@@ -224,7 +225,8 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
         dispatch_engine_org_service,
         dispatch_engine_sync_service,
         dispatch_engine_remote_workflow_service,
-        dispatch_engine_vfs_service,
+        #[cfg(feature = "dev-services")]
+        tearleads_proto::engine::v1::dispatch_engine_vfs_service,
         #[cfg(feature = "billing")]
         dispatch_engine_billing_service,
     ];

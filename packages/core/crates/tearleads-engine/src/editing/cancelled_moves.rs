@@ -19,6 +19,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::canonical::collect_btree_set;
 
 use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
@@ -32,7 +33,7 @@ const CANCELLED_HOLD_KIND: &str = "cancelled";
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
 #[must_use]
-pub(crate) fn is_cancelled(intent: &LocalIntentRecord) -> bool {
+pub fn is_cancelled(intent: &LocalIntentRecord) -> bool {
     matches!(&intent.hold, LocalIntentHold::Held { kind, .. } if kind == CANCELLED_HOLD_KIND)
 }
 
@@ -152,7 +153,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
         }
         if is_cancelled(&prev) {
             // If the server could not be asked, it is asked again.
-            if is_parked {
+            if is_parked || prev.failure_code.is_some() {
                 queue_as_cancelled(tx, prev, now_iso)?;
                 (result.changed, result.intent_enqueued) = (true, true);
             }
@@ -170,8 +171,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
         if restored.is_empty() {
             return Ok(());
         }
-        let newly_restored: BTreeSet<String> =
-            restored.difference(&current_links).cloned().collect();
+        let newly_restored = collect_btree_set(restored.difference(&current_links).cloned());
         if let Err(err) =
             validate_cancel_restored_state(tx, &server_doc_id, &newly_restored, expected_org)
         {

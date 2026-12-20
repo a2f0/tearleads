@@ -5,15 +5,20 @@ use std::io::Write as _;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use tearleads_client::backup::header::{
-    BACKUP_HEADER_SIZE, encode_backup_chunk_header, encode_backup_file_header,
+    BACKUP_CHUNK_HEADER_SIZE, BACKUP_HEADER_SIZE, encode_backup_chunk_header,
+    encode_backup_file_header, parse_backup_chunk_header,
 };
-use tearleads_client::backup::table::{BackupRow, BackupSqlValue, BackupTable};
-use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_client::backup::table::{BackupIndex, BackupRow, BackupSqlValue, BackupTable};
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
+use crate::backup::codec::encode_backup_archive;
 use crate::backup::decoder::{decode_backup_archive, inspect_backup_manifest};
 use crate::backup::validation::validate_backup_schema;
-use crate::backup::{BACKUP_CHUNK_MANIFEST, EngineBackupError};
+use crate::backup::{
+    BACKUP_CHUNK_MANIFEST, BackupArchiveBlob, BackupSourceMetadata, EngineBackupError,
+};
 use crate::blobs::PureRustBulkCrypto;
+use crate::test_support::TestRng;
 
 // Real TypeScript `.tbu` v19 encrypted backup produced by `encodeBackupToSink`
 // (password = "tbu-v19-interop-password", kdfIterations = 1000).
@@ -226,4 +231,93 @@ fn rejects_undeclared_extra_column_in_table_rows_chunk() {
         err.to_string().contains("undeclared column"),
         "unexpected error: {err}"
     );
+}
+
+/// An archive whose chunks were compressed by `flate2`'s own gzip encoder, as
+/// every release did before [`crate::backup`] framed its gzip itself.
+const FLATE2_GZIP_TBU_B64: &str = "VEVBUkxFQURTQkFLABMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADfAAEAAAAAAAAfiwgAAAAAAAD/VY7NasNADITfRWfbrA0N1LekUCg9tqeWHrRexSzdnyDtJpiQd48ckkNAOoz4ZkZnmJiwkNsWGGEww6Y1m7Z/+e7NaNbpjDE/0MA+c8SVKYQcCJ10IU8YWovTfz10EZPfkxRFoxfxad6FbL9KZpzpkxaB8fevAcmVJ4LxDA4LWhT6cBrqbJsTqVf8nNT7rkt8YJ+0MtUQGqhCvJ3pcbgoW2NEXtYwq127pZC29Ka5ybdcV7Z/+ud+VITz6S4GVfpKoIdDo4/E4nNS8Xq5AtsFNsEjAQAAAAAAsAEBAAAAAAABH4sIAAAAAAAA/12O0QqCMBSGX2WcqwSfwDurQ0hlMXahZIi1XQzmJGYgie/emSsor7bz8Z/z/SNoK9WgHCSXEWzTKkhAy6G2Xa9c7fRLQQzuYQhvOKYCWZZvsWDVIlUBO+VEZ0LDqoKAI9rvm5tReTg+B2C6fmgQ3zvzbK3/01kv9F6K2N+dRQ+Rrg/4b9SSXoGFYGeeHVNesj2WMftWoeoCd8gj0k9vxEnbtPoAAAAAAAC3AgEAAAAAAAIfiwgAAAAAAAD/XdBNCsIwEIbhu8y6QiaZyU8P4QXERcUsCmrBFgRL7u5GMp1Zv9/me3Z4L58VxssO8x1GeC1bPTkYYJ2/FUbXhmPAHkLSxfeSSJfQCyLqRJIo68SSMusUe/Le65QkcdEpSypRpyKvQjCH3eGxxRANcoYDxYPIgKCIUDYiKCSMhgTFhNmYoKBwMSgoKtEbFRSWGA0LiktyoV0H2Kbbo56nZ/1PVmg/siyoQUACAAAAAABnAwAAAAAAAAMAAABZeyJieXRlTGVuZ3RoIjoxMCwicGFydEJ5dGVMZW5ndGgiOjEwLCJwYXJ0SW5kZXgiOjAsInN0b3JhZ2VLZXkiOiJhdHQvb25lIiwidG90YWxQYXJ0cyI6MX1hdHRhY2htZW50AAAAXQQBAAAAAAAEH4sIAAAAAAAA/0XMMQqAMAyF4btk7qCCi2M9iZGixZqASRER726QSscP3vtvwMToLw0CQ9u4jyNnUqODec20FfYO9igSafF1Y4+Dz4LOpBOm8AeeF++L+NhfAAAA";
+
+fn notes_table() -> BackupTable {
+    let row = |number: u32| BackupRow {
+        fields: vec![
+            (
+                "id".to_owned(),
+                BackupSqlValue::String(format!("note-{number}")),
+            ),
+            (
+                "size".to_owned(),
+                BackupSqlValue::Number(f64::from(number * 37)),
+            ),
+        ],
+    };
+    BackupTable {
+        name: "notes".to_owned(),
+        sql: r#"CREATE TABLE "notes" ("id" TEXT PRIMARY KEY, "size" INTEGER)"#.to_owned(),
+        columns: vec!["id".to_owned(), "size".to_owned()],
+        rows: (0..20).map(row).collect(),
+    }
+}
+
+/// An archive without a password that holds every type of chunk.
+fn archive_of_every_chunk_type() -> Vec<u8> {
+    let index = BackupIndex {
+        name: "idx_notes_size".to_owned(),
+        sql: r#"CREATE INDEX "idx_notes_size" ON "notes" ("size")"#.to_owned(),
+        table_name: "notes".to_owned(),
+    };
+    let blob = BackupArchiveBlob {
+        storage_key: "att/one".to_owned(),
+        bytes: b"attachment".to_vec(),
+    };
+    let source = BackupSourceMetadata {
+        database_id: Some("db-one".to_owned()),
+        signing_fingerprint: None,
+        user_agent: None,
+    };
+    let (_, archive) = encode_backup_archive(
+        &PureRustBulkCrypto,
+        &mut TestRng(1),
+        &[notes_table()],
+        &[index],
+        &[blob],
+        &[],
+        source,
+        "2026-06-15T10:00:00.000Z",
+        None,
+        None,
+    )
+    .unwrap();
+    archive
+}
+
+#[test]
+fn writes_and_reads_the_archive_that_flate2s_gzip_encoder_wrote() {
+    assert_eq!(
+        encode_canonical_base64(&archive_of_every_chunk_type()),
+        FLATE2_GZIP_TBU_B64
+    );
+
+    let archive = decode_canonical_base64(FLATE2_GZIP_TBU_B64).unwrap();
+    let decoded = decode_backup_archive(&PureRustBulkCrypto, &archive, None).unwrap();
+    assert_eq!(decoded.tables, [notes_table()]);
+    assert_eq!(decoded.indexes[0].name, "idx_notes_size");
+    assert_eq!(decoded.blobs[0].bytes, b"attachment");
+}
+
+#[test]
+fn refuses_an_archive_with_a_wrong_gzip_checksum_or_length() {
+    let archive = archive_of_every_chunk_type();
+    let payload_start = BACKUP_HEADER_SIZE + BACKUP_CHUNK_HEADER_SIZE;
+    let chunk_header =
+        parse_backup_chunk_header(&archive[BACKUP_HEADER_SIZE..payload_start], 0.0).unwrap();
+    let payload_end = payload_start + usize::try_from(chunk_header.payload_length).unwrap();
+    for position in payload_end - 8..payload_end {
+        let mut changed = archive.clone();
+        changed[position] ^= 1;
+        let err = decode_backup_archive(&PureRustBulkCrypto, &changed, None).unwrap_err();
+        assert!(
+            err.to_string().starts_with("gzip decompress failed"),
+            "byte {position}: {err}"
+        );
+    }
 }

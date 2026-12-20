@@ -24,8 +24,6 @@ pub struct PrincipalPolicyResolveSyncRequest<'a> {
     pub principal_type: &'a str,
     /// Principal identifier.
     pub principal_id: &'a str,
-    /// Optional external-authority anchor JSON.
-    pub external_authority: Option<&'a Value>,
     /// Optional expected head reference that the fetched policy chain must satisfy.
     pub expected_reference: Option<&'a ExpectedPrincipalHead>,
     /// When `true`, skips conditional `ifVersion`/`ifStateHash` headers and
@@ -92,7 +90,7 @@ where
     let head = verify_principal_policy_bundle_json(
         &bundle,
         &signers,
-        req.external_authority,
+        None,
         req.expected_reference,
         &existing_cp,
     )?;

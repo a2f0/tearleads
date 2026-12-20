@@ -23,6 +23,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
+use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 
 pub(super) struct PendingPushMeta {
@@ -219,6 +220,7 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     healed: Option<ResolvedStaleHealMaterial>,
     after_409_repair: bool,
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
+    assert_linked_folder_keys_current(proj)?;
     let doc_org_id = extract_doc_org_id(proj)?;
     let auth_refs = build_authorizing_path_refs(proj)?;
     let dep_hashes = collect_authorizing_manifest_hashes(proj)?;

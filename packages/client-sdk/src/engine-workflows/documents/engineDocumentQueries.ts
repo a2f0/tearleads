@@ -1,7 +1,4 @@
-import type {
-  EngineFindDocumentSummaryOptions,
-  EngineListAllDocumentsOptions,
-} from "@tearleads/core/engine-wasm";
+import type { EngineFindDocumentSummaryOptions } from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries } from "../../client";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
@@ -14,19 +11,26 @@ import type {
   RecoveryOrganizationQueryInput,
   RecoverySummary,
 } from "../../workflows/container-contents/documentQueries/types";
-import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
+import {
+  type ContainerDocumentObjectSyncState,
+  createContainerDocumentObjectSyncState,
+  syncedContainerDocumentObjectSyncState,
+} from "../../workflows/container-contents/syncState";
 import {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
 } from "./engineContainerItemWindow";
 import {
-  isEngineFolderMoveIntent,
+  findRefusedDocumentMove,
+  leadingRefusalCode,
   mapEngineDocumentSummary,
   mapEngineLocalSyncNotice,
   mapEnginePendingDownload,
   mapEnginePendingWrites,
   mapEngineRecoveryFolder,
   parseSyncRefusalCode,
+  type RefusedDocumentMove,
+  returnContainerIdOfMove,
 } from "./engineDocumentQueryMappers";
 
 const EMPTY_STRING_LIST: ReadonlyArray<string> = [];
@@ -41,20 +45,6 @@ const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
 };
 
 export { mapEngineDocumentSummary };
-
-export async function listEngineAllDocuments(
-  client: EngineClient,
-  options?: EngineListAllDocumentsOptions,
-): Promise<DocumentSummary[]> {
-  const response = await client.dispatch({
-    method: "listAllDocuments",
-    ...(options ? { options } : {}),
-  });
-  if (response.kind !== "allDocuments") {
-    return [];
-  }
-  return response.result.documents.map(mapEngineDocumentSummary);
-}
 
 export async function loadEngineDocumentSummary(
   client: EngineClient,
@@ -148,11 +138,44 @@ export function countOrgScopedItems(
   return { active, detached };
 }
 
+const UNSETTLED_MOVE_STATUSES = [
+  "pending",
+  "blocked",
+  "denied",
+  "unavailable",
+] as const;
+
+/**
+ * The folders whose move still waits or was refused. Asks by lane, so that
+ * other waiting changes do not use up what the engine lists for one question.
+ */
+async function listEngineFolderMoveIds(
+  client: EngineClient,
+): Promise<string[]> {
+  const responses = await Promise.all(
+    UNSETTLED_MOVE_STATUSES.map((status) =>
+      client.dispatch({
+        lane: "container.move",
+        limit: 1_000,
+        method: "listLocalIntents",
+        status,
+      }),
+    ),
+  );
+  const folderIds = responses.flatMap((response) =>
+    response.kind === "localIntents"
+      ? response.intents.map((intent) => intent.subjectId)
+      : [],
+  );
+  // A move refused between two questions is in both answers.
+  return [...new Set(folderIds)];
+}
+
 export async function loadEngineRecoverySummary(
   client: EngineClient,
   input: RecoveryOrganizationQueryInput,
 ): Promise<RecoverySummary | null> {
-  const [pendingRes, foldersRes, noticesRes, intentsRes] = await Promise.all([
+  const [pendingRes, foldersRes, noticesRes, moveIds] = await Promise.all([
     client.dispatch({ method: "listPendingWrites" }),
     client.dispatch({
       ...(input.accessibleOrganizationIds
@@ -164,7 +187,7 @@ export async function loadEngineRecoverySummary(
       method: "listRecoveryFolders",
     }),
     client.dispatch({ method: "listLocalSyncNotices" }),
-    client.dispatch({ method: "listLocalIntents" }),
+    listEngineFolderMoveIds(client),
   ]);
   if (
     pendingRes.kind !== "pendingWrites" ||
@@ -175,7 +198,6 @@ export async function loadEngineRecoverySummary(
   const accessibleSet = buildAccessibleOrgSet(input);
   const notices =
     noticesRes.kind === "localSyncNotices" ? noticesRes.notices : [];
-  const intents = intentsRes.kind === "localIntents" ? intentsRes.intents : [];
   const noticeCounts = countOrgScopedItems(
     notices.map((n) => n.organizationId),
     accessibleSet,
@@ -184,9 +206,7 @@ export async function loadEngineRecoverySummary(
     foldersRes.recoveryFolders.map((f) => f.organizationId),
     accessibleSet,
   );
-  const pendingFolderMoveCount = intents.filter(
-    isEngineFolderMoveIntent,
-  ).length;
+  const pendingFolderMoveCount = moveIds.length;
   const orphanedDocumentCount = pendingRes.result.orphanedDocumentCount;
   const retainedFolderCount = foldersRes.recoveryFolders.length;
   const noticeCount = noticeCounts.active + noticeCounts.detached;
@@ -210,6 +230,20 @@ export async function loadEngineRecoverySummary(
   };
 }
 
+async function loadRefusedMoveState(
+  client: EngineClient,
+  localId: string,
+  refused: RefusedDocumentMove | null,
+): Promise<Pick<ContainerDocumentObjectSyncState, "refusedMove">> {
+  if (!refused) return {};
+  const shown = await loadEngineDocumentSummary(client, localId);
+  const returnContainerId = returnContainerIdOfMove(
+    refused.intent,
+    shown?.containerId ?? null,
+  );
+  return { refusedMove: { returnContainerId } };
+}
+
 async function loadEngineDocumentSyncState(
   client: EngineClient,
   localId: string,
@@ -224,7 +258,8 @@ async function loadEngineDocumentSyncState(
   const attachments = pending.result.pendingAttachments.filter(
     (entry) => entry.localId === localId,
   );
-  if (!update && attachments.length === 0) {
+  const refused = findRefusedDocumentMove(pending.result.localIntents, localId);
+  if (!update && attachments.length === 0 && refused === null) {
     if (pending.result.orphanedDocumentIds.includes(localId)) {
       const readError = await client
         .dispatch({ localId, method: "readDocument" })
@@ -245,13 +280,22 @@ async function loadEngineDocumentSyncState(
         };
       }
     }
-    return syncedContainerDocumentObjectSyncState;
+    // Nothing is queued while an import holds its document back for the file.
+    const summary = await loadEngineDocumentSummary(client, localId);
+    return createContainerDocumentObjectSyncState({
+      localOnly: summary !== null && !summary.documentId,
+    });
   }
-  const refusalCode = parseSyncRefusalCode(update?.syncFailureCode);
+  const refusalCode = leadingRefusalCode(
+    parseSyncRefusalCode(
+      update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
+    ),
+    refused?.code ?? null,
+  );
   return {
     category:
       refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,
-    lastError: update?.syncFailureMessage ?? null,
+    lastError: update?.syncFailureMessage ?? refused?.intent.lastError ?? null,
     pendingAttachmentBytes: attachments.reduce(
       (sum, att) => sum + att.byteLength,
       0,
@@ -259,6 +303,7 @@ async function loadEngineDocumentSyncState(
     pendingAttachmentCount: attachments.length,
     pendingUpdateCount: update?.updateCount ?? 0,
     refusalCode,
+    ...(await loadRefusedMoveState(client, localId, refused)),
     status: refusalCode !== null ? ("blocked" as const) : ("pending" as const),
   };
 }
@@ -332,17 +377,7 @@ function createEngineRecoveryQueryMethods(
         ? mapEnginePendingWrites(response.result)
         : [];
     },
-    async listRecoveryFolderMoveIds() {
-      const response = await client.dispatch({
-        lane: "container-move",
-        method: "listLocalIntents",
-      });
-      return response.kind === "localIntents"
-        ? response.intents
-            .filter(isEngineFolderMoveIntent)
-            .map((intent) => intent.subjectId)
-        : [];
-    },
+    listRecoveryFolderMoveIds: () => listEngineFolderMoveIds(client),
     async listRecoveryFolders(input) {
       const response = await client.dispatch({
         ...(input.accessibleOrganizationIds

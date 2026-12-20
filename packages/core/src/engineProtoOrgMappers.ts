@@ -1,5 +1,6 @@
 import type {
   EngineDeviceEnrollmentSummary,
+  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOrgDataUsageSummary,
@@ -10,6 +11,10 @@ import type {
   EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
+import {
+  isEngineLocalIntentLane,
+  isEngineLocalIntentStatus,
+} from "./engineLocalIntents";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import { encodeWellFormedStringMap } from "./engineProtoDocumentShared";
 import {
@@ -237,6 +242,18 @@ export function mapOrgSyncPausesResponse(
   };
 }
 
+function decodeIntentLane(lane: string): EngineLocalIntentSummary["lane"] {
+  if (isEngineLocalIntentLane(lane)) return lane;
+  throw new Error(`Invalid local intent lane: ${lane}`);
+}
+
+function decodeIntentStatus(
+  status: string,
+): EngineLocalIntentSummary["syncStatus"] {
+  if (isEngineLocalIntentStatus(status)) return status;
+  throw new Error(`Invalid local intent status: ${status}`);
+}
+
 export function mapLocalIntent(
   r: LocalIntentSummary,
 ): EngineLocalIntentSummary {
@@ -247,12 +264,12 @@ export function mapLocalIntent(
     holdSince: r.holdSince ?? null,
     id: r.id,
     intentType: r.intentType,
-    lane: r.lane,
+    lane: decodeIntentLane(r.lane),
     lastError: r.lastError ?? null,
     localId: r.localId ?? null,
     sourceContainerId: r.sourceContainerId ?? null,
     subjectId: r.subjectId,
-    syncStatus: r.syncStatus,
+    syncStatus: decodeIntentStatus(r.syncStatus),
     targetContainerId: r.targetContainerId,
     updatedAt: r.updatedAt,
   };
@@ -336,6 +353,7 @@ export function mapDeviceEnrollment(
     encapsulationPublicKey: e.encapsulationPublicKey,
     identityTrustDomain: e.identityTrustDomain,
     keyEpochCount: Number(e.keyEpochCount),
+    keyRotationMarked: e.keyRotationMarked,
     signingPublicKey: e.signingPublicKey,
     status: e.status,
     updatedAt: e.updatedAt,
@@ -343,11 +361,9 @@ export function mapDeviceEnrollment(
   };
 }
 
-export function buildListLocalIntentsRequest(options?: {
-  readonly lane?: string;
-  readonly status?: string;
-  readonly limit?: number;
-}) {
+export function buildListLocalIntentsRequest(
+  options?: EngineListLocalIntentsOptions,
+) {
   return {
     ...(options?.lane !== undefined ? { lane: options.lane } : {}),
     ...(options?.limit !== undefined

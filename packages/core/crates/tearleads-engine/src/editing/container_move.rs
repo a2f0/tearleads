@@ -264,7 +264,8 @@ fn cancel_synced_container_move<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<CancelContainerMoveResult, EditingError> {
     let is_asked_already = is_cancelled(&intent);
-    let is_waiting = intent.sync_status == LocalIntentSyncStatus::Pending;
+    let is_waiting =
+        intent.sync_status == LocalIntentSyncStatus::Pending && intent.failure_code.is_none();
     let mut restored_parent_id = None;
     if !(is_asked_already && is_waiting) {
         run_in_savepoint(storage, "cancel_container_move", |tx| {

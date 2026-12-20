@@ -150,12 +150,13 @@ impl Harness {
 }
 
 /// How many statements each read command runs outside a transaction. One
-/// statement is its own transaction, so `ListDocuments` begins none.
+/// statement is its own transaction, so `ListDocuments` begins none. A search also
+/// reads which root folders were refused.
 fn statement_count(name: &str) -> usize {
     match name {
         "getContainer" => 4,
         "listDocuments" => 1,
-        "searchDocuments" => 6,
+        "searchDocuments" => 7,
         _ => 3,
     }
 }

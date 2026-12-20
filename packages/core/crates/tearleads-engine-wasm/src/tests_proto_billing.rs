@@ -270,6 +270,24 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
                 "nativeSubscriptionRestore": true,
             }),
         ),
+        (
+            "remoteOrgWorkflow",
+            json!({
+                "operation": "createOrganization",
+                "finalizeReplacement": true,
+                "nativeSubscriptionRestore": true,
+                "userId": "u-1",
+                "organizationId": "org-1",
+            }),
+        ),
+        (
+            "remoteOrgWorkflow",
+            json!({
+                "operation": "provisionOrganization",
+                "userId": "u-1",
+                "nativeSubscriptionRestore": true,
+            }),
+        ),
     ] {
         let req = serde_json::to_vec(&json!({ "method": method, "params": params }))?;
         let resp: Value = serde_json::from_slice(
@@ -277,6 +295,29 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
         )?;
         assert_eq!(resp["ok"], false);
         assert_eq!(resp["code"], "invalid_params");
+    }
+
+    for (op, finalize) in [
+        (
+            tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ProvisionOrganization,
+            false,
+        ),
+        (
+            tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::CreateOrganization,
+            true,
+        ),
+    ] {
+        let mut restore_req = tearleads_proto::engine::v1::RemoteOrgWorkflowRequest::default();
+        restore_req.set_operation(op);
+        restore_req.user_id = Some("u-1".to_owned());
+        restore_req.organization_id = Some("org-1".to_owned());
+        restore_req.finalize_replacement = finalize;
+        restore_req.native_subscription_restore = true;
+        h.expect_err(
+            "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
+            &restore_req,
+            ErrorCode::InvalidArgument,
+        )?;
     }
     Ok(())
 }

@@ -47,6 +47,8 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         loop {
+            // Each time, since a move can settle without a request.
+            self.resume_writes_after_moves(host);
             let Some(admitted) = self.engine.scheduler_mut().admit_next(now_ms) else {
                 return;
             };
@@ -132,6 +134,9 @@ impl WasmSyncRuntime {
             }
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.start_document_lane(host, now_ms, admitted, container_id, effects)
+            }
+            SyncLaneKind::ContainerRestorations => {
+                self.start_container_restorations(host, now_ms, admitted, effects)
             }
             SyncLaneKind::LocalIntents => {
                 self.start_local_intents_lane(host, now_ms, admitted, effects)
@@ -405,13 +410,13 @@ impl WasmSyncRuntime {
         }
 
         let BuiltParentLaneBatch {
-            lanes: active_lanes,
+            lanes: mut active_lanes,
             root_membership,
         } = self.build_active_parent_lanes(host, batch_admitted)?;
         if active_lanes.is_empty() {
             return Ok(LaneStartOutcome::Settled);
         }
-        let request = match self.capture_parent_lanes_request(host, now_ms, &active_lanes) {
+        let request = match self.capture_parent_lanes_request(host, now_ms, &mut active_lanes) {
             Ok(req) => req,
             Err((code, msg)) => {
                 let err = SyncError::Protocol(format!("{code}: {msg}"));
@@ -441,7 +446,7 @@ impl WasmSyncRuntime {
         &self,
         host: &H,
         now_ms: u64,
-        lanes: &[ParentLaneAdmittedEntry],
+        lanes: &mut [ParentLaneAdmittedEntry],
     ) -> Result<HttpRequest, (&'static str, String)> {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(now_ms);
@@ -456,6 +461,10 @@ impl WasmSyncRuntime {
         let _ =
             step_container_parent_lanes_batch(&mut storage, &mut client, &now_iso, &mut scratch);
         drop(client);
+        // The answer is judged by what this device knew when it asked.
+        for (lane, asked) in lanes.iter_mut().zip(scratch) {
+            lane.entry.removals_at_request = asked.removals_at_request;
+        }
         http.take_captured().ok_or_else(|| {
             (
                 "sync_error",

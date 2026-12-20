@@ -16,6 +16,7 @@ use super::super::crypto_kek::{
 use super::super::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
+use super::super::folder_key_currency::FolderPublicKey;
 use super::ack_verify::{expected_targets_json, req_str};
 use super::author::{ContainerDirectGrantInput, GroupPrincipalPolicyRef};
 
@@ -37,6 +38,38 @@ pub(crate) struct ProjectionLeaf<'a> {
     pub(super) parent_kek: Option<&'a Value>,
     pub(super) path: &'a [Value],
     pub(super) container_keks: &'a [Value],
+}
+
+/// A folder that the new key of a folder below it is wrapped for.
+pub(super) struct ParentTarget<'a> {
+    pub(super) kek: &'a Value,
+    pub(super) public_key: FolderPublicKey,
+}
+
+impl<'a> ProjectionLeaf<'a> {
+    /// This folder, as the parent of a folder that gets a new key.
+    pub(super) fn as_parent(&self) -> Result<ParentTarget<'a>, SyncError> {
+        Ok(ParentTarget {
+            kek: self.kek,
+            public_key: FolderPublicKey::of_path(self.path, self.container_keks)?,
+        })
+    }
+
+    /// The folder above, for a new key of this one.
+    pub(super) fn parent_target(&self) -> Result<Option<ParentTarget<'a>>, SyncError> {
+        let (Some((_, above)), Some((_, keks))) =
+            (self.path.split_last(), self.container_keks.split_last())
+        else {
+            return Ok(None);
+        };
+        let Some(kek) = self.parent_kek else {
+            return Ok(None);
+        };
+        Ok(Some(ParentTarget {
+            kek,
+            public_key: FolderPublicKey::of_path(above, keks)?,
+        }))
+    }
 }
 
 pub(crate) fn read_projection_leaf(projection: &Value) -> Result<ProjectionLeaf<'_>, SyncError> {
@@ -136,22 +169,6 @@ pub(super) fn parent_kek_ref_from_level(parent_kek: &Value) -> Result<Value, Syn
         "containerKeyEpochId": req_str(parent_kek, "containerKeyEpochId", "parent KEK")?,
         "keyEpochHash": req_str(parent_kek, "keyEpochHash", "parent KEK")?,
     }))
-}
-
-pub(super) fn parent_kek_public_key<'a>(
-    parent_manifest_bundle: &'a Value,
-    parent_kek: &Value,
-) -> Result<&'a str, SyncError> {
-    let state = parent_manifest_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("parent bundle missing state"))?;
-    let expected_ep = req_str(parent_kek, "containerKeyEpochId", "parent KEK")?;
-    if state.get("containerKeyEpochId").and_then(Value::as_str) != Some(expected_ep) {
-        return Err(SyncError::protocol(
-            "parent manifest state containerKeyEpochId disagrees with parent KEK",
-        ));
-    }
-    req_str(state, "containerKeyPublicKey", "parent state")
 }
 
 pub(super) fn collect_policy_refs_for_paths(

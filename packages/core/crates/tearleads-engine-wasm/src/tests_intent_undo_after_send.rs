@@ -22,6 +22,7 @@ use crate::tests_intent_replay_holds::{
 };
 use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::tests_moved_note_place::nothing_listed;
 use crate::tests_mutations::ROOT_ID;
 
 const META_DOC_ID: &str = "30000000-0000-4000-8000-000000000069";
@@ -66,7 +67,7 @@ fn assert_f2_is_taken_back(host: &NativeCallbackHost) {
 fn assert_next_is_a_read(host: &NativeCallbackHost, state: &mut WasmEngineState, path: &str) {
     host.advance_ms(60_000);
     let step = call_ok(host, state, "syncStep", &json!({}));
-    let (_, _, url, _) = find_http_effect(&step).expect("a read");
+    let (_, _, url, _) = find_http_effect(&step).unwrap_or_else(|| panic!("a read: {step}"));
     assert!(url.ends_with(path), "{url}");
 }
 
@@ -99,7 +100,12 @@ fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
     let step = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (read, _, _, _) = find_http_effect(&step).expect("the check");
     let denied = json!({ "error": "denied" });
-    let _ = deliver_http_json(&host, &mut state, read, 403, &denied);
+    let step = deliver_http_json(&host, &mut state, read, 403, &denied);
+    // Parking unreconciled starts an owed folder crawl; finish it before checking again.
+    if let Some((crawl, _, url, body)) = find_http_effect(&step) {
+        assert!(url.ends_with("/containers/documents/query"), "{url}");
+        let _ = deliver_http_json(&host, &mut state, crawl, 200, &nothing_listed(&body));
+    }
     // It is not taken for checked, so "Cancel" checks it once more.
     let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
     assert_next_is_a_read(&host, &mut state, HEAD_READ);

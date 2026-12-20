@@ -6,9 +6,8 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
 
 use super::group_commit::GroupCommitInput;
-use super::policy_mutations::{
-    OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
-};
+use super::policy_history_directory::directory_in;
+use super::policy_mutations::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 use super::policy_snapshot::{
     CachedPolicy, build_group_policy_ref, file_group_keys, load_cached_policy,
 };
@@ -28,19 +27,19 @@ fn load_descriptor<S: StoragePort + ?Sized>(
     state_hash: &str,
 ) -> Result<(CachedPolicy, OrganizationAuthorityDescriptor), SyncError> {
     let organization = load_cached_policy(storage, "organization", organization_id, state_hash)?;
-    let descriptor =
-        parse_organization_authority_descriptor(&organization.snapshot.payload_ciphertext)?;
-    if descriptor.organization_id != organization_id {
-        return Err(SyncError::protocol(
-            "organization directory names another organization",
-        ));
-    }
+    let descriptor = directory_in(&organization.snapshot.payload_ciphertext, organization_id)?;
     Ok((organization, descriptor))
 }
 
 /// The groups in an organization's directory, to verify containers against.
 #[derive(Debug)]
 pub struct DirectoryGroups {
+    /// The organization.
+    pub organization_id: String,
+    /// The group of those who administer it.
+    pub admin_group_id: String,
+    /// The group of everyone in it.
+    pub member_group_id: String,
     /// Each group's policy, by its ID.
     pub policies: StringMap<GroupPrincipalPolicyRef>,
     /// Everyone who is in the Admins group or once was.
@@ -74,9 +73,14 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
     let admins = load_directory_group(storage, &descriptor, &descriptor.admin_group_id)?;
     let listed = admins.snapshot.grants.into_iter();
     Ok(DirectoryGroups {
+        organization_id: descriptor.organization_id,
+        admin_group_id: descriptor.admin_group_id,
+        member_group_id: descriptor.member_group_id,
         policies,
         administrators,
-        admins_containers: listed.map(|grant| grant.container_id).collect(),
+        admins_containers: tearleads_core::canonical::collect_btree_set(
+            listed.map(|grant| grant.container_id),
+        ),
     })
 }
 

@@ -301,6 +301,7 @@ describe("engineContainerShareWorkflow", () => {
     const groupKemFp = await toFingerprint(groupKem.publicKey);
 
     let returnMalformedHead = false;
+    let groupRole = "admins";
     const importedUserIds: string[] = [];
     const harness = createShareWorkflowHarness({
       containerId: "folder-2",
@@ -342,8 +343,9 @@ describe("engineContainerShareWorkflow", () => {
         if (kind === "remoteOrgWorkflow" && op === "loadPolicyHistory") {
           return {
             data: returnMalformedHead
-              ? { head: { stateHash: "d".repeat(64) } }
+              ? { groupRole, head: { stateHash: "d".repeat(64) } }
               : {
+                  groupRole,
                   head: {
                     encapsulationPublicKey: groupKemB64,
                     keyEpoch: 4,
@@ -375,15 +377,23 @@ describe("engineContainerShareWorkflow", () => {
         runtime: alice.runtime,
       });
 
-    expect(await invokeGroupShare("Wrong Name", "read")).toBe(false);
-    returnMalformedHead = true;
+    // The server's list calls the group "Engineering". Only the role that the
+    // organization signed counts, or else a name signed for the group.
     expect(await invokeGroupShare("Engineering", "read")).toBe(false);
+    groupRole = "members";
+    expect(await invokeGroupShare("Admins", "read")).toBe(false);
+    groupRole = "custom";
+    expect(await invokeGroupShare("Admins", "read")).toBe(false);
+    expect(await invokeGroupShare("Engineering", "read")).toBe(false);
+    groupRole = "admins";
+    returnMalformedHead = true;
+    expect(await invokeGroupShare("Admins", "read")).toBe(false);
     expect(
       harness.commands.some((c) => c.method === "remoteContainerMutation"),
     ).toBe(false);
 
     returnMalformedHead = false;
-    expect(await invokeGroupShare("Engineering", "write")).toBe(true);
+    expect(await invokeGroupShare("Admins", "write")).toBe(true);
 
     // Null-fingerprint directory user MUST NEVER be imported or added as signer!
     expect(importedUserIds).not.toContain("user-unpinned");

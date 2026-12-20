@@ -12,7 +12,6 @@ use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
 #[cfg(test)]
 use tearleads_engine::admin::policy_journal::DeviceSignerScope;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
-use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 #[cfg(test)]
 use tearleads_engine::admin::{
     org_usage::measure_organization_device_data_usage,
@@ -73,11 +72,18 @@ pub(crate) enum OrgWorkflowSpec {
         roster_profile_nickname: Option<String>,
         system_containers: Vec<ProvisionedSystemContainerSpec>,
         replaces_organization_id: Option<String>,
+        #[cfg(feature = "billing")]
+        native_subscription_restore: bool,
     },
     FinalizeOrganizationReplacement {
         replaces_organization_id: String,
         user_id: String,
         signer_public_key: Option<Vec<u8>>,
+    },
+    #[cfg(feature = "billing")]
+    CompleteNativeSubscriptionRestore {
+        user_id: String,
+        organization_id: String,
     },
     LeaveOrganization {
         organization_id: String,
@@ -111,8 +117,6 @@ pub(crate) enum OrgWorkflowSpec {
         grant: Option<String>,
         known_current_state: Option<Value>,
         signers: Vec<PrincipalPolicySignerKey>,
-        external_authority: Option<Value>,
-        expected_references: Vec<PrincipalHeadRef>,
         stage_id: Option<String>,
     },
     LoadPolicyHistoryPage(Box<PolicyHistoryPageRead>),

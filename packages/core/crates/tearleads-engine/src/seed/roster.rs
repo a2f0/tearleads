@@ -6,10 +6,12 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::identity_pins::VerifiedUserIdentity;
 use tearleads_client::repos::org_read_model::{
     OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole, OrgGroupMemberRow,
 };
 use tearleads_core::identity::user_identity_bundle_fingerprint;
+use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::group_metadata::GroupMetadataKey;
 use crate::admin::http::AdminHttpClient;
@@ -84,6 +86,16 @@ impl RegisteredSeedMember {
             &self.signing_public_key,
             &self.encapsulation_public_key,
         )
+    }
+
+    fn verified_identity(&self, identity_trust_domain: &str) -> VerifiedUserIdentity {
+        VerifiedUserIdentity {
+            identity_trust_domain: identity_trust_domain.to_owned(),
+            user_id: self.user_id.clone(),
+            signing_public_key: encode_canonical_base64(&self.signing_public_key),
+            encapsulation_public_key: encode_canonical_base64(&self.encapsulation_public_key),
+            device_state_hash: self.user_device_state_hash.clone(),
+        }
     }
 
     /// Converts this registered member into a [`MemberEncryptionTarget`].
@@ -374,6 +386,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let identity = member.verified_identity(ctx.identity_trust_domain);
+    ctx.signer.checkpoints.remember_identity(identity);
     let plan = plan_roster_admission(
         &ctx.directory_users,
         Some(ctx.member_group_id),

@@ -10,11 +10,11 @@ export type {
 export { createAsyncEngineHost } from "./engineAsyncMethods";
 export type {
   EngineContactSummary,
-  EngineContainerTombstoneResult,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
   EngineDocumentHistoryItem,
   EngineDomainMethods,
+  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOrgContainerGrantSummary,
@@ -29,6 +29,10 @@ export type {
   EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
+export {
+  isEngineLocalIntentLane,
+  isEngineLocalIntentStatus,
+} from "./engineLocalIntents";
 export type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
@@ -66,7 +70,6 @@ export {
   BlobInfoSortKey,
   BlobThumbnailStatus,
   ContainerSyncState,
-  ContainerTombstoneReason,
   createAsyncEngineProtoClients,
   createEngineProtoClients,
   DocumentSessionAction,
@@ -100,7 +103,10 @@ export type {
   EngineContactIdentityCandidate,
   EngineDatabaseCharacteristicsResult,
   EngineDatabaseTableCharacteristic,
+  EngineDigestDocumentsOptions,
   EngineDismissLocalSyncNoticeResult,
+  EngineDocumentFolderDigest,
+  EngineDocumentShardDigest,
   EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
   EngineListAllDocumentsOptions,

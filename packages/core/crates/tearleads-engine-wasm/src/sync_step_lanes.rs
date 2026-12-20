@@ -30,11 +30,13 @@ use crate::sync_effects::{
     StepHttpPort,
 };
 use crate::sync_lanes::LaneStartOutcome;
+use crate::sync_requeue::HeldWrites;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
-const LIVE_SYNC_INVALIDATION_SLICES: [&str; 6] = [
+const LIVE_SYNC_INVALIDATION_SLICES: [&str; 7] = [
     "explorer",
+    "favorites",
     "document-session",
     "document-history",
     "calendar",
@@ -48,6 +50,16 @@ fn live_sync_invalidation_effect() -> HostEffect {
             .iter()
             .map(|&s| s.to_owned())
             .collect(),
+    }
+}
+
+/// Tells the page about a refusal: a refused root folder was shown until now, and
+/// System Monitor lists the incident.
+pub(crate) fn push_refusal_effect(err: &SyncError, effects: &mut Vec<HostEffect>) {
+    if matches!(err, SyncError::Keying(_)) {
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["containers".to_owned()],
+        });
     }
 }
 
@@ -239,7 +251,16 @@ impl WasmSyncRuntime {
             return LaneStartOutcome::Settled;
         }
         let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
-        match step_res {
+        let read_name = match op {
+            LiveSyncOp::Document(ref doc_op)
+                if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND
+                    && !matches!(step_res, Ok(SyncStepProgress::NeedHttp(_))) =>
+            {
+                Some((doc_op.local_id.clone(), doc_op.document_id.clone()))
+            }
+            _ => None,
+        };
+        let outcome = match step_res {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 let request_id = self.driver.alloc_request_id();
                 self.driver.transition(
@@ -258,6 +279,7 @@ impl WasmSyncRuntime {
                     .settle_lane(op.admitted_key(), op.admitted_token());
                 match op {
                     LiveSyncOp::Document(ref doc_op) => {
+                        self.note_held_writes(HeldWrites::of_document(doc_op));
                         let mut storage = HostStoragePort::new(host);
                         let is_purged =
                             get_document_purge_checkpoint(&mut storage, &doc_op.document_id)
@@ -285,6 +307,7 @@ impl WasmSyncRuntime {
                         }
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
+                        self.note_held_writes(HeldWrites::of_attachments(att_op));
                         let downloads = att_op.machine.take_completed_downloads();
                         if !downloads.is_empty() {
                             let mut storage = HostStoragePort::new(host);
@@ -304,10 +327,15 @@ impl WasmSyncRuntime {
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 }
+                push_refusal_effect(&err, effects);
                 self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled
             }
+        };
+        if let Some((container_id, document_id)) = read_name {
+            self.on_container_name_synced(host, &container_id, &document_id, now_ms);
         }
+        outcome
     }
 
     fn step_live_machine<H: EngineHostCallbacks>(

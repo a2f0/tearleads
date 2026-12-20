@@ -64,14 +64,16 @@ wasm-opt -Oz \
 # Lay similar functions out next to each other, where gzip finds their shared
 # bytes: ~37 KB less for this module and ~49 KB less for inline.js, which
 # carries it as base64. buildEngineWasm.sh explains both steps.
-bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
-wasm-opt \
-  --optimize-level=2 \
-  --shrink-level=2 \
-  --reorder-functions-by-name \
-  --strip-debug \
-  "${features[@]}" \
-  "$WASM_FILE" -o "$WASM_FILE"
+for _ in 1 2; do
+  bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
+  wasm-opt \
+    --optimize-level=2 \
+    --shrink-level=2 \
+    --reorder-functions-by-name \
+    --strip-debug \
+    "${features[@]}" \
+    "$WASM_FILE" -o "$WASM_FILE"
+done
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')

@@ -45,6 +45,7 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
 
         const saved1 = engine.saveDocument({
           containerId: f1.container.id,
+          documentId: "srv-doc-1",
           documentKind: "note",
           fields: { tag: "v1" },
           icon: "lucide:file-text",
@@ -60,6 +61,7 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
 
         engine.saveDocument({
           containerId: f1.container.id,
+          documentId: "srv-doc-1",
           documentKind: "note",
           localId: "doc-1",
           organizationId: "org-d1",
@@ -77,12 +79,12 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
         expect(docs).toHaveLength(1);
         expect(docs[0]?.localId).toBe("doc-1");
 
-        const setLinks = engine.setDocumentContainerLinks("doc-1", [
-          f2.container.id,
-          f1.container.id,
-        ]);
-        expect(setLinks).toEqual([f2.container.id, f1.container.id]);
-        expect(engine.listDocumentContainerLinks("doc-1")).toEqual([
+        const added = engine.relinkDocument({
+          addContainerIds: [f2.container.id],
+          localId: "doc-1",
+        });
+        expect(added.primaryContainerId).toBe(f1.container.id);
+        expect(engine.listDocumentContainerLinks("srv-doc-1")).toEqual([
           f1.container.id,
           f2.container.id,
         ]);

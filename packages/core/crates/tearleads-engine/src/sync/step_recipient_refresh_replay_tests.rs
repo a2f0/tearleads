@@ -107,7 +107,8 @@ fn create(
         container_id: Some("ctr-new"),
         defer_remote_sync: false,
         await_parent_listing: false,
-        peer_id: 7,
+        runtime_seed: "seed",
+        user_id: None,
         now_iso: SIGNED_AT,
     };
     let _ = create_child_container(storage, rng, &input).unwrap();
@@ -169,6 +170,8 @@ fn queued_work_cites_the_group_as_it_is_now() {
         let document = json!({
             "documentId": "doc-1",
             "organizationId": ORG,
+            "documentManifest": {
+                "state": { "documentId": "doc-1", "organizationId": ORG, "epoch": 1 } },
             "authorizingContainerPaths": [&needs_key],
         });
         team.lane

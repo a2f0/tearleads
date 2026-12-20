@@ -41,7 +41,7 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 26-code sync refusal taxonomy shared across SDK, persistence, and UI.
+/// Closed 27-code sync refusal taxonomy shared across SDK, persistence, and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncRefusalCode {
     /// Waiting for parent container listing.
@@ -50,6 +50,9 @@ pub enum SyncRefusalCode {
     SlotTaken,
     /// Parent container is not synced yet.
     ParentNotSynced,
+    /// The move of a folder above was refused. Never stored: it is derived when
+    /// pending writes are listed, so it ends with the move.
+    FolderMoveRefused,
     /// Organization billing is paused (HTTP 402).
     #[cfg(feature = "billing")]
     BillingPaused,
@@ -107,6 +110,7 @@ impl SyncRefusalCode {
             "awaiting_parent_listing" => Some(Self::AwaitingParentListing),
             "slot_taken" => Some(Self::SlotTaken),
             "parent_not_synced" => Some(Self::ParentNotSynced),
+            "folder_move_refused" => Some(Self::FolderMoveRefused),
             #[cfg(feature = "billing")]
             "billing_paused" => Some(Self::BillingPaused),
             "two_factor_required" => Some(Self::TwoFactorRequired),
@@ -142,6 +146,7 @@ impl SyncRefusalCode {
             Self::AwaitingParentListing => "awaiting_parent_listing",
             Self::SlotTaken => "slot_taken",
             Self::ParentNotSynced => "parent_not_synced",
+            Self::FolderMoveRefused => "folder_move_refused",
             #[cfg(feature = "billing")]
             Self::BillingPaused => "billing_paused",
             Self::TwoFactorRequired => "two_factor_required",
@@ -178,6 +183,7 @@ impl SyncRefusalCode {
             Self::AwaitingParentListing
             | Self::SlotTaken
             | Self::ParentNotSynced
+            | Self::FolderMoveRefused
             | Self::TwoFactorRequired => SyncAttentionCategory::Waiting,
             Self::WriteAccessDenied
             | Self::MoveAccessDenied
