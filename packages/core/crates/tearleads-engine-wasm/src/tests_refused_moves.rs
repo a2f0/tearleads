@@ -47,6 +47,7 @@ struct Device {
     stuck: Value,
     answers: StringMap<u16>,
     sent_texts: usize,
+    invalidated: Vec<String>,
 }
 
 impl Device {
@@ -106,6 +107,7 @@ impl Device {
             stuck,
             answers: StringMap::new(),
             sent_texts: 0,
+            invalidated: Vec::new(),
         };
         device.save_note(NOTE, Some(DOC_ID), CTR_ID);
         device
@@ -156,8 +158,21 @@ impl Device {
     /// were asked for, in order.
     fn sync(&mut self) -> Vec<String> {
         let mut changes = Vec::new();
+        self.invalidated.clear();
         let mut step = self.call("syncStep", &json!({}));
-        while let Some((id, _, url, body)) = find_http_effect(&step) {
+        loop {
+            for effect in step["effects"].as_array().into_iter().flatten() {
+                if effect["type"] == "invalidateSlices" {
+                    for slice in effect["sliceKeys"].as_array().into_iter().flatten() {
+                        if let Some(key) = slice.as_str() {
+                            self.invalidated.push(key.to_owned());
+                        }
+                    }
+                }
+            }
+            let Some((id, _, url, body)) = find_http_effect(&step) else {
+                break;
+            };
             let path = url.trim_start_matches("https://api.example");
             let (status, answer) = match path {
                 "/containers/writer-projections/query" => (200, self.folders_asked_for(&body)),
@@ -436,13 +451,23 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
     device.move_folder(STUCK, ARCHIVE);
     device.move_folder(OTHER, CTR_ID);
     assert_eq!(device.sync(), [path("containers", OTHER, "move")]);
+    assert!(
+        device.invalidated.iter().any(|s| s == "containers"),
+        "{:?}",
+        device.invalidated
+    );
     let named = [json!(STUCK), json!("pending"), json!("server_rejected")];
     assert!(device.moves().contains(&named), "{:?}", device.moves());
-    for times in [1, 2] {
+    for times in [1_u64, 2] {
         let found = device.call("listSecurityIncidents", &json!({}));
         assert_eq!(found["incidents"][0]["occurrenceCount"], times, "{found}");
         assert_eq!(found["incidents"].as_array().unwrap().len(), 1, "{found}");
-        device.host.advance_ms(2_000);
+        device.host.advance_ms(2_000 * times);
         assert_eq!(device.sync(), [""; 0]);
+        assert!(
+            device.invalidated.iter().any(|s| s == "containers"),
+            "{times}: {:?}",
+            device.invalidated
+        );
     }
 }

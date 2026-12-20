@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 #[cfg(test)]
 use serde_json::{Value, json};
+#[cfg(test)]
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 #[cfg(test)]
 use tearleads_engine::editing::{
@@ -42,6 +44,8 @@ use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
+#[cfg(test)]
+use crate::sync_refused_moves::clear_refused_move_for_state;
 
 /// Dispatches device-first container/document mutation and local seed commands,
 /// returning `None` for methods owned by other dispatchers.
@@ -328,14 +332,14 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
     let target_parent_id = req_str(params, "targetParentId")?;
     ensure_intent_not_in_flight(
         state,
-        tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
+        LocalIntentLane::ContainerCreate,
         container_id,
         "container_create_in_flight",
         "move",
     )?;
     ensure_intent_not_in_flight(
         state,
-        tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+        LocalIntentLane::ContainerMove,
         container_id,
         "container_move_in_flight",
         "move",
@@ -353,6 +357,7 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
     .map_err(|e| map_editing_error(&e))?;
     // Moved back by hand, the folder has no entry any more, but what waited for it has.
     if res.moved || res.intent_enqueued {
+        clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
         auto_enqueue_local_intents(state);
     }
     Ok(json!({
@@ -373,7 +378,7 @@ pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     let container_id = req_str(params, "containerId")?;
     ensure_intent_not_in_flight(
         state,
-        tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+        LocalIntentLane::ContainerMove,
         container_id,
         "container_move_in_flight",
         "cancel move for",
@@ -383,6 +388,7 @@ pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     let res = cancel_container_move(&mut storage, container_id, &now_iso)
         .map_err(|e| map_editing_error(&e))?;
     if res.cancelled {
+        clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
         auto_enqueue_local_intents(state);
     }
     Ok(json!({
@@ -486,11 +492,6 @@ fn cmd_empty_trash<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    run_purge_or_empty_trash_json(
-        host,
-        state,
-        req_str(params, "trashContainerId")?,
-        true,
-        params,
-    )
+    let trash_id = req_str(params, "trashContainerId")?;
+    run_purge_or_empty_trash_json(host, state, trash_id, true, params)
 }

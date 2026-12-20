@@ -83,10 +83,17 @@ export function DocumentAttentionBannerView(params: {
   refusedMove: ContainerDocumentObjectSyncState["refusedMove"];
 }) {
   const { banner, controls, documentId } = params;
-  const [isCancellingMove, setIsCancellingMove] = useState(false);
+  const [cancellingDocumentId, setCancellingDocumentId] = useState<
+    string | null
+  >(null);
   // The move can end while the question is open.
-  const canCancelMove = banner?.actions.includes("cancel-move") ?? false;
-  if (isCancellingMove && !canCancelMove) setIsCancellingMove(false);
+  const canCancelMove = Boolean(
+    controls && banner?.actions.includes("cancel-move"),
+  );
+  const isCancellingMove = canCancelMove && cancellingDocumentId === documentId;
+  if (cancellingDocumentId !== null && !isCancellingMove) {
+    setCancellingDocumentId(null);
+  }
   if (!banner) return null;
 
   const renderedActions =
@@ -96,7 +103,7 @@ export function DocumentAttentionBannerView(params: {
             key={actionId}
             onClick={() =>
               actionId === "cancel-move"
-                ? setIsCancellingMove(true)
+                ? setCancellingDocumentId(documentId)
                 : runDocumentBannerAction(actionId, controls, documentId)
             }
             variant={
@@ -123,9 +130,9 @@ export function DocumentAttentionBannerView(params: {
         <WriteQueueConfirmDialog
           mode="cancel-move"
           name={params.documentName}
-          onCancel={() => setIsCancellingMove(false)}
+          onCancel={() => setCancellingDocumentId(null)}
           onConfirm={() => {
-            setIsCancellingMove(false);
+            setCancellingDocumentId(null);
             runDocumentBannerAction("cancel-move", controls, documentId);
           }}
           returnPath={getMoveReturnPath(

@@ -47,6 +47,7 @@ pub(crate) struct PendingAttachmentRow {
     pub(crate) container_id: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) sync_failure_code: Option<String>,
+    pub(crate) document_has_sync_failure: bool,
 }
 
 pub(crate) struct PendingWritesCoreResult {
@@ -310,8 +311,11 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
         .exec(&SqlQuery {
             sql: r#"SELECT
                       a.local_id, a.slot_id, a.name, a.mime_type, a.byte_length,
-                      a.created_at, a.requeued, p.document_id, p.container_id, p.title
+                      a.created_at, a.requeued, p.document_id, p.container_id, p.title,
+                      d.sync_failure_code, d.sync_failure_message
                     FROM "document_pending_attachments" a
+                    LEFT JOIN "documents" d
+                      ON d.app_kind = 'documents' AND d.local_id = a.local_id
                     LEFT JOIN "document_projection" p ON p.local_id = a.local_id
                     ORDER BY a.created_at ASC, a.local_id ASC, a.slot_id ASC
                     LIMIT ?1"#
@@ -334,6 +338,8 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
             container_id: sql_str(row, "container_id"),
             title: sql_str(row, "title"),
             sync_failure_code: None,
+            document_has_sync_failure: sql_str(row, "sync_failure_code").is_some()
+                || sql_str(row, "sync_failure_message").is_some(),
         })
         .collect())
 }
@@ -397,7 +403,11 @@ fn name_writes_behind<H: EngineHostCallbacks>(
     for row in attachments {
         let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
         let holds = refused.hold_document(&row.local_id, document, folder);
-        if holds && row.sync_failure_code.is_none() && !failed.contains(&row.local_id) {
+        if holds
+            && row.sync_failure_code.is_none()
+            && !row.document_has_sync_failure
+            && !failed.contains(&row.local_id)
+        {
             row.sync_failure_code = reason();
         }
     }

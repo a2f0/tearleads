@@ -258,6 +258,11 @@ pub(crate) fn handle_move_container<H: EngineHostCallbacks>(
     .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
     // Moved back by hand, the folder has no entry any more, but what waited for it has.
     if res.moved || res.intent_enqueued {
+        crate::sync_refused_moves::clear_refused_move_for_state(
+            ctx.state,
+            LocalIntentLane::ContainerMove,
+            container_id,
+        );
         auto_enqueue_local_intents(ctx.state);
     }
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
@@ -287,6 +292,11 @@ pub(crate) fn handle_cancel_container_move<H: EngineHostCallbacks>(
     let res = cancel_container_move(&mut storage, container_id, &now_iso)
         .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
     if res.cancelled {
+        crate::sync_refused_moves::clear_refused_move_for_state(
+            ctx.state,
+            LocalIntentLane::ContainerMove,
+            container_id,
+        );
         auto_enqueue_local_intents(ctx.state);
     }
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);

@@ -242,16 +242,18 @@ impl WasmSyncRuntime {
                         &invalidate_slices,
                         effects,
                     );
-                } else if replay_err
-                    .as_ref()
-                    .is_none_or(|err| !self.put_refused_move_aside(host, &op, err, effects))
-                {
+                } else {
+                    if let Some(err) = replay_err.as_ref() {
+                        push_refusal_effect(err, effects);
+                        if self.put_refused_move_aside(host, &op, err, effects) {
+                            return LaneStartOutcome::Settled;
+                        }
+                    }
                     let msg = payload
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("local intent replay failed");
                     let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
-                    push_refusal_effect(&err, effects);
                     self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
                 }
                 LaneStartOutcome::Settled

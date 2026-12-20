@@ -11,11 +11,12 @@ use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::classify_sync_error;
 
+use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_effects::IntentReplayOpState;
 use crate::sync_intent_lanes::{INTENT_REPLAY_SLICES, ReplayWorkItem};
 use crate::sync_intent_select::ReplayFollowup;
-use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_runtime::{AdoptionRetry, WasmSyncRuntime};
 
 /// Whether other changes would fail as well, so that the whole queue waits.
 fn stops_everything(err: &SyncError) -> bool {
@@ -63,12 +64,25 @@ fn reason_of_refusal(err: &SyncError, was_refused_before: bool) -> Option<SyncRe
     }
 }
 
-/// What the pause of an entry is stored under. A new move of the same folder or note is
-/// a new entry, so it is tried at once.
-fn pause_key(intent: &LocalIntentRecord) -> &str {
-    match intent.lane {
-        LocalIntentLane::ContainerCreate => &intent.subject_id,
-        LocalIntentLane::ContainerMove | LocalIntentLane::DocumentPlacement => &intent.id,
+/// Key under which a refused move's backoff is kept: one slot per `(lane, subject_id)`,
+/// tagged with the active `intent.id` so a replaced move overwrites the old entry and
+/// retries immediately.
+fn move_retry_key(lane: LocalIntentLane, subject_id: &str) -> String {
+    let prefix = match lane {
+        LocalIntentLane::ContainerMove => "m",
+        LocalIntentLane::DocumentPlacement => "p",
+        LocalIntentLane::ContainerCreate => "c",
+    };
+    format!("{prefix}:{subject_id}")
+}
+
+pub(crate) fn clear_refused_move_for_state(
+    state: &mut WasmEngineState,
+    lane: LocalIntentLane,
+    subject_id: &str,
+) {
+    if let Some(sync) = state.sync.as_mut() {
+        sync.clear_refused_move_retry(lane, subject_id);
     }
 }
 
@@ -106,7 +120,7 @@ impl WasmSyncRuntime {
         if intent.lane == LocalIntentLane::ContainerCreate || stops_everything(err) {
             return false;
         }
-        let was_refused_before = self.adoption_retry_until_ms(pause_key(intent)).is_some();
+        let was_refused_before = self.refused_retry_until_ms(intent).is_some();
         if let Some(reason) = reason_of_refusal(err, was_refused_before)
             && intent.failure_code.as_deref() != Some(reason.as_str())
         {
@@ -128,9 +142,49 @@ impl WasmSyncRuntime {
                 slice_keys: INTENT_REPLAY_SLICES.map(str::to_owned).to_vec(),
             });
         }
-        let _ = self.record_adoption_retry_backoff(pause_key(intent), host.now_ms());
+        let _ = self.record_refused_move_retry(intent, host.now_ms());
         self.finish_intent_replay_lane(host, op, ReplayFollowup::Normal);
         true
+    }
+
+    fn refused_retry_until_ms(&self, intent: &LocalIntentRecord) -> Option<u64> {
+        match intent.lane {
+            LocalIntentLane::ContainerCreate => self.adoption_retry_until_ms(&intent.subject_id),
+            LocalIntentLane::ContainerMove | LocalIntentLane::DocumentPlacement => {
+                let key = move_retry_key(intent.lane, &intent.subject_id);
+                self.refused_move_retry_state
+                    .get(&key)
+                    .filter(|(id, _)| id == &intent.id)
+                    .map(|(_, retry)| retry.retry_at_ms)
+            }
+        }
+    }
+
+    fn record_refused_move_retry(&mut self, intent: &LocalIntentRecord, now_ms: u64) -> u64 {
+        let key = move_retry_key(intent.lane, &intent.subject_id);
+        let prev = self
+            .refused_move_retry_state
+            .get(&key)
+            .filter(|(id, _)| id == &intent.id)
+            .map_or(0_u8, |(_, r)| r.attempts);
+        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
+        let retry_at_ms = now_ms.saturating_add(delay);
+        self.refused_move_retry_state.insert(
+            key,
+            (
+                intent.id.clone(),
+                AdoptionRetry {
+                    attempts: prev.saturating_add(1).min(5),
+                    retry_at_ms,
+                },
+            ),
+        );
+        retry_at_ms
+    }
+
+    pub(crate) fn clear_refused_move_retry(&mut self, lane: LocalIntentLane, subject_id: &str) {
+        self.refused_move_retry_state
+            .remove(&move_retry_key(lane, subject_id));
     }
 
     /// Returns `intent` if it was not refused before, and else keeps it in `later`.
@@ -139,7 +193,7 @@ impl WasmSyncRuntime {
         intent: LocalIntentRecord,
         later: &mut RefusedBefore,
     ) -> Option<LocalIntentRecord> {
-        let Some(retry_at_ms) = self.adoption_retry_until_ms(pause_key(&intent)) else {
+        let Some(retry_at_ms) = self.refused_retry_until_ms(&intent) else {
             return Some(intent);
         };
         if later.now_ms < retry_at_ms {
@@ -152,7 +206,12 @@ impl WasmSyncRuntime {
     }
 
     pub(crate) fn forget_refused_try(&mut self, intent: &LocalIntentRecord) {
-        self.clear_adoption_retry_for(pause_key(intent));
+        match intent.lane {
+            LocalIntentLane::ContainerCreate => self.clear_adoption_retry_for(&intent.subject_id),
+            LocalIntentLane::ContainerMove | LocalIntentLane::DocumentPlacement => {
+                self.clear_refused_move_retry(intent.lane, &intent.subject_id);
+            }
+        }
     }
 }
 
@@ -233,5 +292,61 @@ mod tests {
             assert_eq!(reason_of_refusal(&err, false), first, "{err}");
             assert_eq!(reason_of_refusal(&err, true), again, "{err}");
         }
+    }
+
+    #[test]
+    fn move_retry_state_is_isolated_from_adoption_backoff_and_prunes_on_replace_or_cancel() {
+        use tearleads_client::repos::intents::LocalIntentHold;
+        use tearleads_engine::sync::coordinator::SyncEngineConfig;
+
+        let mut rt = WasmSyncRuntime::new(SyncEngineConfig {
+            api_origin: "https://api.example".to_owned(),
+            app_kind: "documents".to_owned(),
+            user_id: "user-1".to_owned(),
+            device_id: "dev-1".to_owned(),
+        });
+        let first = LocalIntentRecord {
+            id: "intent-1".to_owned(),
+            lane: LocalIntentLane::ContainerMove,
+            subject_id: "folder-1".to_owned(),
+            intent_type: "container.move".to_owned(),
+            local_id: None,
+            source_container_id: None,
+            target_container_id: "target-a".to_owned(),
+            replace_linked_containers: false,
+            remote_container_id: None,
+            remote_metadata_document_id: None,
+            remote_metadata_access_state_hash: None,
+            sync_status: LocalIntentSyncStatus::Pending,
+            failure_code: None,
+            last_error: None,
+            last_attempted_at: None,
+            hold: LocalIntentHold::None,
+            created_at: "2026-04-01T00:00:00.000Z".to_owned(),
+            updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
+        };
+        let _ = rt.record_refused_move_retry(&first, 1_000);
+        assert_eq!(rt.earliest_adoption_retry_after(), None);
+
+        // An adoption retry backoff is never clamped by a past/earlier move retry.
+        let _ = rt.record_adoption_retry_backoff("create-1", 10_000);
+        let adoption_retry = rt.record_adoption_retry_backoff("create-1", 12_000);
+        assert_eq!(rt.earliest_adoption_retry_after(), Some(adoption_retry));
+
+        // Replacing the move with a new intent id is tried at once and overwrites cleanly.
+        let mut replaced = first.clone();
+        replaced.id = "intent-2".to_owned();
+        let mut later = RefusedBefore::at(1_500);
+        assert!(rt.unless_refused_before(first, &mut later).is_none());
+        assert!(
+            rt.unless_refused_before(replaced.clone(), &mut later)
+                .is_some()
+        );
+        let _ = rt.record_refused_move_retry(&replaced, 2_000);
+        assert_eq!(rt.refused_move_retry_state.len(), 1);
+
+        // Cancelling removes the move retry entry completely.
+        rt.clear_refused_move_retry(LocalIntentLane::ContainerMove, "folder-1");
+        assert!(rt.refused_move_retry_state.is_empty());
     }
 }

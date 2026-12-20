@@ -307,4 +307,13 @@ fn a_failure_of_the_note_itself_is_shown_before_the_refused_folder() {
     for list in lists {
         assert_eq!(device.reason(list, NOTE), Value::Null, "{list}");
     }
+
+    // Also when only the attachment waits, with no queued history update.
+    let drop_updates = r#"DELETE FROM "document_history_updates" WHERE local_id = ?1"#;
+    exec_sql(
+        &device.host,
+        drop_updates,
+        vec![SqlValue::Text(NOTE.to_owned())],
+    );
+    assert_eq!(device.reason("pendingAttachments", NOTE), Value::Null);
 }

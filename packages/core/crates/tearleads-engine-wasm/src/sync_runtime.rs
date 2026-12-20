@@ -69,6 +69,9 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) claimed_role_ids: BTreeSet<String>,
     /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
+    /// Per-(lane, subject) backoff for refused moves, carrying the active intent id
+    /// so replaced moves retry immediately and stale entries never clamp adoption backoffs.
+    pub(crate) refused_move_retry_state: StringMap<(String, AdoptionRetry)>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
     /// Locally authored writer projections & KEKs from `register_user` awaiting `syncInstallCredentials`.
@@ -116,6 +119,7 @@ impl WasmSyncRuntime {
             pending_deleted_create_widening: BTreeSet::new(),
             claimed_role_ids: BTreeSet::new(),
             adoption_retry_state: StringMap::new(),
+            refused_move_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
