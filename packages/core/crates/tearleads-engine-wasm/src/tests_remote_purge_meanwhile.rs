@@ -252,6 +252,31 @@ fn a_document_that_the_user_puts_elsewhere_during_its_unlink_is_not_purged() {
         let mut shown = shown;
         shown.sort_unstable();
         assert_eq!(links, shown);
+        // Not in a folder that the user has taken it out of.
+        let folder = shown_folder(&host, "l-shared").unwrap();
+        assert!(links.contains(&folder), "{folder} is not in {links:?}");
+    }
+}
+
+#[test]
+fn an_unlink_that_the_user_makes_needless_leaves_the_local_links_alone() {
+    // The folder is restored and the document linked before the unlink is signed.
+    let read = "/containers/writer-projections/query";
+    let (host, data, asked) = empty_two_folders(read, |host, state| {
+        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+        let saved_sync = state.sync.take();
+        let input = json!({ "localId": "l-shared", "addContainerIds": [HOME] });
+        let _ = call_ok(host, state, "relinkDocument", &input);
+        state.sync = saved_sync;
+    });
+    assert_eq!(asked, Vec::<String>::new());
+    assert_eq!(data["keptDocumentCount"], 1);
+    let links = list_document_container_links(&mut HostStoragePort::new(&host), SHARED).unwrap();
+    for folder in [CHILD, HOME, KEEP] {
+        assert!(
+            links.iter().any(|id| id == folder),
+            "{folder} is not in {links:?}"
+        );
     }
 }
 
@@ -262,9 +287,10 @@ fn a_checked_folder_that_is_gone_here_later_does_not_end_the_run() {
     let (data, _) = run_with_an_edit(&mut trash, "/purge", |host, _| {
         delete_containers_cascade(&mut HostStoragePort::new(host), &[CHILD]).unwrap();
     });
-    // The documents after it are in no folder that this device still shows.
-    assert_eq!(data["purgedDocumentCount"], 2);
-    assert_eq!(data["keptDocumentCount"], 2);
+    // Only the one that the server was deleting goes: the others are in no folder
+    // that this device still shows, also the first, which takes no request.
+    assert_eq!(data["purgedDocumentCount"], 1);
+    assert_eq!(data["keptDocumentCount"], 3);
     assert_eq!(data["deletedContainerIds"], json!([PARENT]));
 }
 

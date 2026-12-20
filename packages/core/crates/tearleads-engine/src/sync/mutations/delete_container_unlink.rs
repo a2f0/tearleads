@@ -1,5 +1,7 @@
 //! Taking a document of a confirmed deletion out of one of the selected folders.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
@@ -96,9 +98,12 @@ where
         }),
         now_iso,
     )?;
-    if !unsent.is_empty() {
+    let has_left = !outcome.linked_container_ids.iter().any(|id| id == folder);
+    if has_left && let Some(shown) = unsent.first().cloned() {
         let unsent: Vec<&str> = unsent.iter().map(String::as_str).collect();
         replace_document_container_links(storage, document_id, &unsent, now_iso)?;
+        let left = BTreeSet::from([folder.to_owned()]);
+        repoint_unlinked_doc_primary(storage, local_id, &left, &shown, now_iso)?;
     }
     Ok(outcome)
 }
