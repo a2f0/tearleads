@@ -259,21 +259,36 @@ fn a_rotation_whose_answer_was_lost_is_reported_by_the_next_run() {
     assert_eq!(org.http.wrapped_epoch(MEMBER_GRP, BOB), 1);
 }
 
-/// If the final member read reaches the per-run request limit (`stop_at = 24`),
+/// If the final admission read reaches the per-run request limit (`stop_at = 24`),
 /// the run yields before starting `rotate_group` instead of risking the 64-step
 /// remote tape limit.
 #[test]
 fn a_run_that_hits_the_request_limit_on_the_last_member_yields_before_rotating() {
     let mut rng = TestRng(101);
     let mut many = ManyRng(101);
-    // 1 (Bob) + 2 (org+Admins) + 1 (Members) + 1 (Alice) + 19 pinned members = 24 requests.
-    let mut members: Vec<_> = (0..19)
+    // 1 (Bob) + 2 (org+Admins) + 1 (Members) + 1 (Alice) + 18 members = 23 requests;
+    // the 18th member is Observed so `admit_recipients` sends the 24th request
+    // (Members history) on the last member and returns `Done` right at `stop_at`.
+    let mut members: Vec<_> = (0..18)
         .map(|n| {
             let id = format!("ffffffff-ffff-4fff-8fff-{n:012}");
             RosterUser::create_with_device(&mut many, Box::leak(id.into_boxed_str()))
         })
         .collect();
-    let specs: Vec<_> = members.iter().map(|(user, _)| linked(user)).collect();
+    let specs: Vec<_> = members
+        .iter()
+        .enumerate()
+        .map(|(idx, (user, _))| {
+            if idx + 1 == members.len() {
+                Member {
+                    user,
+                    pin: Some(IdentityPinProvenance::Observed),
+                }
+            } else {
+                linked(user)
+            }
+        })
+        .collect();
     let mut org = SharedOrg::create(&mut rng, &specs);
     let (last, phone) = members.last_mut().unwrap();
     last.renew_key(&mut many, phone);
