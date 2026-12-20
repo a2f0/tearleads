@@ -299,16 +299,33 @@ pub(super) fn refresh_principal_heads(
     by_id.into_values().collect()
 }
 
+/// Convenience wrapper around [`refresh_user_device_heads`] for a [`ContainerRotationPlanInput`].
+pub(super) fn refresh_user_device_heads_for_input(
+    state: &Value,
+    direct_grants: &[Value],
+    input: &super::plan_rekey::ContainerRotationPlanInput<'_>,
+) -> Result<Vec<Value>, SyncError> {
+    refresh_user_device_heads(
+        state,
+        direct_grants,
+        &input.author.signer_user_id,
+        input.user_targets,
+        input.checkpoints,
+    )
+}
+
 /// The device states to cite for the people in `direct_grants` of the verified folder
 /// `state`.
 ///
 /// # Errors
-/// Returns [`SyncError::PeopleUnread`] for those who are not in `user_targets`, or only
-/// with an older key than the folder names.
+/// Returns [`SyncError::PeopleUnread`] for those who are not in `user_targets`, or whose
+/// held state is older than or not proven to contain the device state that the folder names.
 pub(super) fn refresh_user_device_heads(
     state: &Value,
     direct_grants: &[Value],
+    author_user_id: &str,
     user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<Value>, SyncError> {
     let mut out = Vec::new();
     let mut unread = BTreeMap::new();
@@ -322,13 +339,21 @@ pub(super) fn refresh_user_device_heads(
             let named = heads.and_then(|heads| heads.iter().find(is_theirs));
             let field = |name| named.and_then(|head| head.get(name));
             let key_epoch = field("userKeyEpoch").and_then(Value::as_u64);
+            let named_hash = field("userDeviceStateHash").and_then(Value::as_str);
             match user_targets.get(uid) {
-                Some(target) if key_epoch <= Some(target.user_key_epoch.into()) => {
+                Some(target)
+                    if checkpoints.target_has_named_state(
+                        uid,
+                        author_user_id,
+                        target,
+                        key_epoch,
+                        named_hash,
+                    ) =>
+                {
                     out.push(target.referenced_user_device_head_json());
                 }
                 _ => {
-                    let named = field("userDeviceStateHash").and_then(Value::as_str);
-                    let named = named.map(str::to_owned).into_iter().collect();
+                    let named = named_hash.map(str::to_owned).into_iter().collect();
                     let _ = unread.insert(uid.to_owned(), named);
                 }
             }

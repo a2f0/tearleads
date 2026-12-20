@@ -65,6 +65,44 @@ pub(super) fn fetch_and_verify_container_projection<
 }
 
 /// Fetches, warms any unknown peer chains and referenced `group` principal
+/// policies (plus caller group ML-KEM unwrap keys), and cryptographically
+/// verifies a batch of `ContainerWriterProjection`s in one query round trip.
+pub(super) fn fetch_and_verify_container_projections_batch<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_ids: &[String],
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let Some((primary_id, extra_ids)) = container_ids.split_first() else {
+        return Ok(());
+    };
+    let mut step = if extra_ids.is_empty() {
+        FetchVerifiedProjectionStep::container(primary_id)
+    } else {
+        FetchVerifiedProjectionStep::container_batch(primary_id, extra_ids.to_vec())
+    };
+    let mut warmed_users = BTreeSet::new();
+    let mut rng = NoopRng;
+    let _ = run_step_machine_blocking(
+        exec,
+        storage,
+        client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        held,
+        now_iso,
+        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+    )?;
+    Ok(())
+}
+
+/// Fetches, warms any unknown peer chains and referenced `group` principal
 /// policies, and cryptographically verifies two `ContainerWriterProjection`s
 /// in one batched `POST /containers/writer-projections/query` round trip.
 #[allow(clippy::too_many_arguments)]

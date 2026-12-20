@@ -8,7 +8,7 @@ use super::super::SyncError;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::plan_helpers::{read_projection_leaf, sort_grants_and_heads};
-use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads};
+use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads_for_input};
 use super::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, RotationFinalizeInput,
     finalize_rotation_plan,
@@ -86,7 +86,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
                 && h.get("principalId").and_then(Value::as_str) == Some(subject_id))
         })
         .collect();
-    let user_heads = refresh_user_device_heads(leaf.state, &remaining_grants, input.user_targets)?;
+    let user_heads = refresh_user_device_heads_for_input(leaf.state, &remaining_grants, input)?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(remaining_grants, principal_heads, user_heads);
 

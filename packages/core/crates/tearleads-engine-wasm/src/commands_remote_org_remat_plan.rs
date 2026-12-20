@@ -14,8 +14,8 @@ use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
     MAX_ROTATION_CONTAINER_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
-    build_container_revoke_plan, build_container_share_plan, rebase_on_deepest_ancestor,
-    speculative_projection_from_rotation_plan,
+    build_container_revoke_plan, build_container_share_plan, check_unread_people_of_folders,
+    rebase_on_deepest_ancestor, speculative_projection_from_rotation_plan,
 };
 use tearleads_engine::sync::projections::query_container_writer_projections;
 use tearleads_engine::sync::projections_wire::{
@@ -23,7 +23,9 @@ use tearleads_engine::sync::projections_wire::{
 };
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
-use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
+use tearleads_engine::sync::{
+    SyncError, TrustedUserChainHistory, WriterKeyMap, warm_missing_projection_device_signers,
+};
 use zeroize::Zeroizing;
 
 use crate::commands_remote_org_remat_targets::{GrantTargetOp, expand_and_sort_grant_targets};
@@ -54,6 +56,7 @@ pub(crate) struct PlannedGroupBatch {
 pub(crate) struct RematMutationInputs<'a> {
     pub(crate) author: &'a ContainerMutationAuthor,
     pub(crate) user_targets: &'a StringMap<UserEncryptionTarget>,
+    pub(crate) user_chain_histories: Option<&'a StringMap<TrustedUserChainHistory>>,
     pub(crate) caller_keys: &'a CallerUnwrapKeys,
     pub(crate) group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
     pub(crate) now_iso: &'a str,
@@ -65,6 +68,7 @@ impl RematMutationInputs<'_> {
             author: self.author,
             caller_keys: self.caller_keys,
             user_targets: self.user_targets,
+            user_chain_histories: self.user_chain_histories,
             group_policies: self.group_policies,
             signer_public_keys: signers,
             now_iso: self.now_iso,
@@ -200,6 +204,25 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
     })?;
     let targets = expand_and_sort_grant_targets(target, state)?;
 
+    // Check every rotating target's direct user grants at once so all omitted users are read
+    // in a single round instead of one container per retry.
+    let mut rotating = Vec::new();
+    for (_, cid, op) in &targets {
+        let is_revoked = target.revoked_container_id == Some(cid.as_str());
+        if matches!(op, GrantTargetOp::IntermediateRekey) || is_revoked || target.key_rotated {
+            let base_proj = state.projections_by_id.get(cid).ok_or_else(|| {
+                SyncError::Protocol(format!("missing projection for container '{cid}'"))
+            })?;
+            rotating.push(base_proj);
+        }
+    }
+    check_unread_people_of_folders(
+        rotating,
+        &ctx.author.signer_user_id,
+        ctx.user_targets,
+        checkpoints,
+    )?;
+
     let crypto = &PureRustBulkCrypto;
     let mut heads = Vec::with_capacity(targets.len());
     let mut requests = Vec::with_capacity(targets.len());
@@ -283,6 +306,7 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
         author: ctx.author,
         caller_keys: ctx.caller_keys,
         user_targets: ctx.user_targets,
+        user_chain_histories: ctx.user_chain_histories,
         group_policies: &member_policies,
         signer_public_keys: ctx.signer_public_keys,
         now_iso: ctx.now_iso,
@@ -343,11 +367,28 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         inputs.now_iso,
     )?;
     let crypto = &PureRustBulkCrypto;
-    let checkpoints = RecipientCheckpoints::load(ports.storage)?;
+    let checkpoints = inputs
+        .as_ctx(ports.signers)
+        .load_checkpoints(ports.storage)?;
+    let mut served_list = Vec::with_capacity(to_fetch.len());
     for cid in &to_fetch {
         let served = fetched.get(cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
         })?;
+        let _ = rebase_on_deepest_ancestor(served, &state.authored_paths).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "carried descendant '{cid}' does not sit below any planned rotation"
+            ))
+        })?;
+        served_list.push((cid, served));
+    }
+    check_unread_people_of_folders(
+        served_list.iter().map(|(_, served)| *served),
+        &inputs.author.signer_user_id,
+        inputs.user_targets,
+        &checkpoints,
+    )?;
+    for (cid, served) in served_list {
         let rebased =
             rebase_on_deepest_ancestor(served, &state.authored_paths).ok_or_else(|| {
                 SyncError::Protocol(format!(

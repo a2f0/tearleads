@@ -36,6 +36,9 @@ use super::step_recipient_refresh_identity_tests::{Here, introduce, root_key_of}
 use super::step_recipient_refresh_user_tests::{answer, opened, read_on_the_page, target_of};
 use super::{SyncError, hex_lower};
 
+#[path = "unread_people_guard_tests.rs"]
+mod guards;
+
 const MOVED: &str = "ctr-moved";
 const SHELF: &str = "ctr-shelf";
 
@@ -253,18 +256,33 @@ fn a_move_reads_who_signed_the_folders_below() {
         "ctr-danas",
         &at_her_device(&dana),
     );
-    let folders = [&moved, &shared_below, &danas];
-    let answer = || needs_keys_for(&["ctr-shared", "ctr-danas"]);
+    let danas_two = folder_in(
+        &mut SplitMixRng(11),
+        &shared_below,
+        "ctr-danas-2",
+        &at_her_device(&dana),
+    );
+    let folders = [&moved, &shared_below, &danas, &danas_two];
+    let answer = || needs_keys_for(&["ctr-shared", "ctr-danas", "ctr-danas-2"]);
 
     let refused = here.send_move(&folders, |request| introduce(&invented, request), answer());
     assert_eq!(refused.writes.len(), 1, "{:?}", refused.result);
     assert!(refused.result.is_err());
     here.assert_knows_nothing_of(dana.user_id, "invented");
 
-    let honest = here.send_move(&folders, |request| introduce(&dana, request), answer());
+    let queries = std::cell::Cell::new(0_usize);
+    let track = |request: &HttpRequest| {
+        if request.url.ends_with("/query") {
+            queries.set(queries.get() + 1);
+        }
+        introduce(&dana, request)
+    };
+    let honest = here.send_move(&folders, track, answer());
     assert_eq!(honest.writes.len(), 3, "{:?}", honest.result);
+    // Initial pair + first 409 batch + ONE batched unread-signer fetch + retry 409 batch.
+    assert_eq!(queries.get(), 4, "unread signers must batch into one query");
     let carried = honest.writes[2].body.as_ref().unwrap()["containerRekeys"].as_array();
-    assert_eq!(carried.unwrap().len(), 2);
+    assert_eq!(carried.unwrap().len(), 3);
     assert_eq!(opened(&honest.writes, &dana.ep1_secret), 1);
     assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
 }
@@ -310,21 +328,33 @@ fn a_move_is_not_planned_again_without_end() {
     assert_eq!(opened(&sent.writes, &people[0].ep1_secret), 0);
 }
 
-/// The server asks for a new key of a folder that does not lie below the one that moves.
+/// The server asks for a new key of a folder that does not lie below the one that moves,
+/// whether shared with or signed by an unread user.
 #[test]
 fn a_folder_beside_the_moved_one_gets_no_key() {
     let dana = build_device_chain_fixture();
     let mut here = Here::new();
     let moved = private_folder(&here.alice);
     let root = make_root_plan(&mut TestRng(5), ORG, "ctr-root", &here.alice).writer_projection;
-    let beside = folder_in(&mut SplitMixRng(9), &root, "ctr-beside", &here.alice);
-    let beside = shared(&beside, &here.alice, &target_of(&dana));
+    let beside_shared = folder_in(&mut SplitMixRng(9), &root, "ctr-beside", &here.alice);
+    let beside_shared = shared(&beside_shared, &here.alice, &target_of(&dana));
+    let beside_signed = folder_in(
+        &mut SplitMixRng(10),
+        &beside_shared,
+        "ctr-beside-signed",
+        &at_her_device(&dana),
+    );
 
-    let answer = needs_keys_for(&["ctr-beside"]);
     let people = |request: &HttpRequest| introduce(&dana, request);
-    let refused = here.send_move(&[&moved, &beside], people, answer);
-    assert_eq!((refused.writes.len(), refused.reads.len()), (1, 0));
-    let refusal = format!("{:?}", refused.result.unwrap_err());
-    assert!(refusal.contains("does not sit below"), "{refusal}");
-    here.assert_knows_nothing_of(dana.user_id, "beside");
+    for (id, folder) in [
+        ("ctr-beside", &beside_shared),
+        ("ctr-beside-signed", &beside_signed),
+    ] {
+        let ids = [id];
+        let refused = here.send_move(&[&moved, folder], people, needs_keys_for(&ids));
+        assert_eq!((refused.writes.len(), refused.reads.len()), (1, 0), "{id}");
+        let refusal = format!("{:?}", refused.result.unwrap_err());
+        assert!(refusal.contains("does not sit below"), "{id}: {refusal}");
+        here.assert_knows_nothing_of(dana.user_id, id);
+    }
 }

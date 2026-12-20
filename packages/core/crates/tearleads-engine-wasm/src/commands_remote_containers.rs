@@ -261,6 +261,9 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
         author: spec.author.loaded()?,
         caller_keys: &merged_keys,
         user_targets: &user_targets,
+        user_chain_histories: executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::trusted_chain_histories),
         group_policies: &merged_policies,
         signer_public_keys: &merged_signers,
         now_iso,

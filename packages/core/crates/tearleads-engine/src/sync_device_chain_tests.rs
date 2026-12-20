@@ -58,7 +58,7 @@ pub(crate) fn make_session(user_id: &str) -> SessionContext {
     }
 }
 
-fn sign_device_state(unsigned: &Value, signer_sk: &[u8]) -> (Value, String) {
+pub(crate) fn sign_device_state(unsigned: &Value, signer_sk: &[u8]) -> (Value, String) {
     let art = artifact_from_json(unsigned).unwrap();
     let (signing_bytes, hash_hex) = read_artifact(Some(&art), "state", |val| {
         let st = UserDeviceState::normalize(val)?;

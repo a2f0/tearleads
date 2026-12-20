@@ -77,9 +77,9 @@ pub use self::author::{
     sign_access_event,
 };
 pub use self::carried_rekeys::{
-    SubmittedContainerRotation, ancestor_projection, outdated_folder_above,
-    plan_carried_descendant_rekeys, rebase_container_writer_projection, rebase_on_deepest_ancestor,
-    submit_rotation_carrying_descendants,
+    SubmittedContainerRotation, ancestor_projection, check_unread_people_of_folders,
+    outdated_folder_above, plan_carried_descendant_rekeys, rebase_container_writer_projection,
+    rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{

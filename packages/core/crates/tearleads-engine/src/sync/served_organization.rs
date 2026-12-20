@@ -66,7 +66,7 @@ pub(super) enum FalseRecord {
 /// # Errors
 /// Returns [`SyncError::Keying`] (`ObjectMismatch`) for another organization, or
 /// [`SyncError`] if the projection has no identity or storage fails.
-pub(super) fn hold_to_known_organization<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<BTreeSet<FalseRecord>, SyncError> {

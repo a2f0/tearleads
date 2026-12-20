@@ -17,7 +17,9 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::commit_warmed_group_policies;
-use super::executor_trust::fetch_and_verify_container_projection;
+use super::executor_trust::{
+    fetch_and_verify_container_projection, fetch_and_verify_container_projections_batch,
+};
 use super::held_people::HeldPeople;
 use super::http::SyncHttpClient;
 use super::mutations::GroupPrincipalPolicyRef;
@@ -449,9 +451,16 @@ where
         if outdated.is_empty() {
             return Ok(false);
         }
-        for folder in &outdated.folders {
-            // Stores whoever signed it, if this device did not know them, once it is verified.
-            let _ = self.verify_folder(folder, now_iso)?;
+        if !outdated.folders.is_empty() {
+            // Reads all folders in one batched query and stores unknown signers only once verified.
+            fetch_and_verify_container_projections_batch(
+                self.exec,
+                self.storage,
+                self.client,
+                self.held,
+                &outdated.folders,
+                now_iso,
+            )?;
         }
         if outdated.users.is_empty() && outdated.groups.is_empty() {
             return Ok(true);

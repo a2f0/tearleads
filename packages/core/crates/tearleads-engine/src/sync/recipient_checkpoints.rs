@@ -14,6 +14,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
+use super::executor_chains::TrustedUserChainHistory;
 use super::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use crate::admin::policy_types::PrincipalProjectionEntry;
 
@@ -56,6 +57,7 @@ pub struct RecipientCheckpoints {
     users: StringMap<Vec<String>>,
     principals: StringMap<(u64, String)>,
     identities: Identities,
+    user_histories: Option<StringMap<Vec<String>>>,
 }
 
 /// What is known of the identities behind the users' devices.
@@ -116,6 +118,49 @@ impl RecipientCheckpoints {
             users: StringMap::new(),
             principals: StringMap::new(),
             identities,
+            user_histories: None,
+        }
+    }
+
+    /// Attaches the executor's verified device-chain histories so rotation planners can
+    /// check that a folder's cited `userDeviceStateHash` lies on the held target's chain.
+    #[must_use]
+    pub fn with_user_histories(mut self, histories: &StringMap<TrustedUserChainHistory>) -> Self {
+        let mut map = StringMap::new();
+        for (uid, history) in histories {
+            let states = history.state_hashes().map(str::to_owned).collect();
+            let _ = map.insert(uid.clone(), states);
+        }
+        self.user_histories = Some(map);
+        self
+    }
+
+    /// Whether `target` for `user_id` is at or past the folder's cited `named_epoch` and
+    /// proven to include `named_hash` (either directly, as the caller's own target, or in
+    /// the verified device-chain history).
+    #[must_use]
+    pub(crate) fn target_has_named_state(
+        &self,
+        user_id: &str,
+        author_user_id: &str,
+        target: &UserEncryptionTarget,
+        named_epoch: Option<u64>,
+        named_hash: Option<&str>,
+    ) -> bool {
+        if named_epoch > Some(target.user_key_epoch.into()) {
+            return false;
+        }
+        let Some(hash) = named_hash else {
+            return true;
+        };
+        if user_id == author_user_id || target.user_device_state_hash == hash {
+            return true;
+        }
+        match &self.user_histories {
+            Some(histories) => histories
+                .get(user_id)
+                .is_some_and(|states| states.iter().any(|state| state == hash)),
+            None => named_epoch < Some(target.user_key_epoch.into()),
         }
     }
 

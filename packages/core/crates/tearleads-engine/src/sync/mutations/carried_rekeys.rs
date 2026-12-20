@@ -8,16 +8,17 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
-use super::super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use super::super::served_organization::hold_to_known_organization;
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::ancestor_repair::first_stale_kek_level_id;
 use super::author::UserEncryptionTarget;
 use super::plan_helpers::read_projection_leaf;
 use super::plan_kek_rotate::refresh_user_device_heads;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
+use super::projection_verify::is_missing_projection_signer;
 use super::wire_types::{
     ContainerMutationPlanHead, ContainerRotationAck, MAX_ROTATION_CONTAINER_REKEYS,
     classify_container_mutation_http_error, parse_descendant_rekeys_required,
@@ -170,7 +171,7 @@ where
         }
     }
 
-    let planned = plan_served_descendant_rekeys(
+    plan_served_descendant_rekeys(
         storage,
         crypto,
         rng,
@@ -179,17 +180,7 @@ where
         &served_by_id,
         ctx,
         base_known_keks,
-    );
-    if matches!(planned, Err(SyncError::Crypto(_))) {
-        let is_unread = |folder: &Value| {
-            !collect_missing_projection_signer_users(folder, ctx.signer_public_keys).is_empty()
-        };
-        served_by_id.retain(|_, folder| is_unread(folder));
-        if !served_by_id.is_empty() {
-            return Err(SyncError::SignersUnread(served_by_id.into_keys().collect()));
-        }
-    }
-    planned
+    )
 }
 
 /// The container ids in `required_ids`, each once.
@@ -245,13 +236,47 @@ pub(in crate::sync) fn place_served_descendant(
     })
 }
 
-fn people_of_folder(
-    projection: &Value,
+/// Checks that `user_targets` and `checkpoints` cover every direct user grant across all
+/// verified `projections`, returning every unread or outdated person at once.
+///
+/// # Errors
+/// Returns [`SyncError::PeopleUnread`] if any direct user recipient is unread or outdated,
+/// or [`SyncError::Protocol`] if a projection leaf is malformed.
+pub fn check_unread_people_of_folders<'a>(
+    projections: impl IntoIterator<Item = &'a Value>,
+    author_user_id: &str,
     user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
-) -> Result<Vec<Value>, SyncError> {
-    let state = read_projection_leaf(projection)?.state;
-    let grants = state.get("directGrants").and_then(Value::as_array);
-    refresh_user_device_heads(state, grants.map_or(&[], Vec::as_slice), user_targets)
+    checkpoints: &RecipientCheckpoints,
+) -> Result<(), SyncError> {
+    let mut unread = BTreeMap::new();
+    for projection in projections {
+        let state = read_projection_leaf(projection)?.state;
+        let grants = state.get("directGrants").and_then(Value::as_array);
+        match refresh_user_device_heads(
+            state,
+            grants.map_or(&[], Vec::as_slice),
+            author_user_id,
+            user_targets,
+            checkpoints,
+        ) {
+            Err(SyncError::PeopleUnread(people)) => {
+                for (id, states) in people {
+                    let entry = unread.entry(id).or_insert_with(Vec::new);
+                    for state in states {
+                        if !entry.contains(&state) {
+                            entry.push(state);
+                        }
+                    }
+                }
+            }
+            read => drop(read?),
+        }
+    }
+    if unread.is_empty() {
+        Ok(())
+    } else {
+        Err(SyncError::PeopleUnread(unread))
+    }
 }
 
 /// Plans the rekeys of `unique_ids`, which `primary_plan` carries, from what
@@ -273,7 +298,7 @@ where
     R: RngPort + ?Sized,
 {
     let primary_org_id = &primary_plan.head.organization_id;
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
     let mut known_keks = base_known_keks.clone();
     let _ = known_keks.insert(
@@ -282,33 +307,45 @@ where
     );
     let mut planned = Vec::with_capacity(unique_ids.len());
 
-    // All the people to read are named at once, so that each folder costs no request.
-    let mut unread = BTreeMap::new();
-    let mut accepted = Vec::with_capacity(unique_ids.len());
+    // Check every served descendant's identity, organization, and placement under the
+    // primary rotation before verifying signatures or asking to read unknown signers.
+    let mut placed = Vec::with_capacity(unique_ids.len());
     for container_id in unique_ids {
         let served = served_by_id.get(container_id).ok_or_else(|| {
             SyncError::Protocol(format!(
                 "missing served writer projection for required descendant {container_id}"
             ))
         })?;
-        ctx.accept(storage, served)?;
+        // Refuse a folder already known in another organization before placement or reads.
+        let _ = hold_to_known_organization(storage, served)?;
         let below =
             place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
-        match people_of_folder(&below, ctx.user_targets) {
-            Err(SyncError::PeopleUnread(people)) => {
-                for (id, states) in people {
-                    unread.entry(id).or_insert_with(Vec::new).extend(states);
-                }
-            }
-            read => drop(read?),
-        }
-        accepted.push((container_id, served));
-    }
-    if !unread.is_empty() {
-        return Err(SyncError::PeopleUnread(unread));
+        placed.push((container_id, served, below));
     }
 
-    for (container_id, served) in accepted {
+    let mut unread_signers = Vec::new();
+    for (container_id, served, _) in &placed {
+        match ctx.accept(storage, served) {
+            Ok(()) => {}
+            Err(err) if is_missing_projection_signer(&err) => {
+                unread_signers.push((*container_id).clone());
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    if !unread_signers.is_empty() {
+        return Err(SyncError::SignersUnread(unread_signers));
+    }
+
+    // All the people to read are named at once, so that each folder costs no request.
+    check_unread_people_of_folders(
+        placed.iter().map(|(_, _, below)| below),
+        &ctx.author.signer_user_id,
+        ctx.user_targets,
+        &checkpoints,
+    )?;
+
+    for (container_id, served, _) in placed {
         let rebased =
             place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
         let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);

@@ -447,6 +447,12 @@ pub(super) fn verify_signed_access_bundle_event<'a>(
     ))
 }
 
+const MISSING_TRUSTED_SIGNER_PREFIX: &str = "missing trusted ML-DSA-87 public key for signer ";
+
+pub(super) fn is_missing_projection_signer(err: &SyncError) -> bool {
+    matches!(err, SyncError::Crypto(msg) if msg.starts_with(MISSING_TRUSTED_SIGNER_PREFIX))
+}
+
 pub(super) fn resolve_signer_pk<'a>(
     signed_obj: &Value,
     signer_public_keys: &'a super::super::WriterKeyMap,
@@ -465,9 +471,7 @@ pub(super) fn resolve_signer_pk<'a>(
             }
         })
         .ok_or_else(|| {
-            SyncError::Crypto(format!(
-                "missing trusted ML-DSA-87 public key for signer {uid}/{did}/{fp}"
-            ))
+            SyncError::Crypto(format!("{MISSING_TRUSTED_SIGNER_PREFIX}{uid}/{did}/{fp}"))
         })?;
     if hex_lower(&sha256_bytes(pk)) != fp {
         return Err(SyncError::Crypto(format!(
