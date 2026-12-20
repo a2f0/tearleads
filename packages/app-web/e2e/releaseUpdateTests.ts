@@ -64,6 +64,13 @@ async function openTabWithEngine(
   return enginePaths(page);
 }
 
+/** Waits for the page's engine, also if the page has to ask for it twice. */
+async function expectEngine(page: Page, engine: string[]): Promise<void> {
+  await expect
+    .poll(() => enginePaths(page), { timeout: ENGINE_AFTER_LOST_REQUEST_MS })
+    .toEqual(engine);
+}
+
 /** Has a later release on the server for as long as `run` takes. */
 async function withNextRelease(
   site: ProductionSite,
@@ -107,12 +114,12 @@ export function testReleaseUpdate(site: () => ProductionSite): void {
       // Neither page ever runs the engine of the other one's release.
       expect(enginePaths(page)).toEqual(openEngine);
       await page.close();
-      await expect.poll(() => enginePaths(updated)).toEqual([next.enginePath]);
+      await expectEngine(updated, [next.enginePath]);
 
       await context.setOffline(true);
       await updated.reload();
       await expect(menuButton(updated)).toBeVisible();
-      await expect.poll(() => enginePaths(updated)).toEqual([next.enginePath]);
+      await expectEngine(updated, [next.enginePath]);
     });
   });
 
@@ -127,11 +134,7 @@ export function testReleaseUpdate(site: () => ProductionSite): void {
       await expect(menuButton(updated)).toBeVisible();
       // Whichever service worker is in charge now, and whether it answers.
       await page.close();
-      await expect
-        .poll(() => enginePaths(updated), {
-          timeout: ENGINE_AFTER_LOST_REQUEST_MS,
-        })
-        .toEqual([next.enginePath]);
+      await expectEngine(updated, [next.enginePath]);
     });
   });
 
@@ -149,10 +152,6 @@ export function testReleaseUpdate(site: () => ProductionSite): void {
     const lostBefore = site().lostRequests();
     await page.close();
     await expect.poll(() => site().lostRequests()).toBe(lostBefore + 1);
-    await expect
-      .poll(() => enginePaths(follower), {
-        timeout: ENGINE_AFTER_LOST_REQUEST_MS,
-      })
-      .toEqual(engine);
+    await expectEngine(follower, engine);
   });
 }
