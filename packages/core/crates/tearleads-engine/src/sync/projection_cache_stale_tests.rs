@@ -2,6 +2,7 @@
 //! there to wrap keys for, has passed the same comparison as any other container.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
@@ -144,6 +145,48 @@ fn relink(
     (http.requests, result.map(drop))
 }
 
+/// The refused attempt and the next one sign for different heads, and only the
+/// caller knows whether the newer one still calls for the change.
+#[test]
+fn a_refused_link_change_is_signed_again_only_if_it_is_still_wanted() {
+    for (wanted_again, attempts) in [(true, 2), (false, 1)] {
+        let mut world = World::new();
+        let (id, document) = document_in(&world, &world.root, &world.shared);
+        let other = world.other.writer_projection.clone();
+        let mut exec = lane_of(&world.alice);
+        exec.prime_verified_doc_projection(id.clone(), document.clone());
+        exec.prime_verified_container_projection("ctr-other".to_owned(), other.clone());
+        let refused = Cell::new(false);
+        let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+            if req.url.ends_with("/documents/writer-projections/query") {
+                encode_document_query_response(&document)
+            } else if req.url.ends_with("/containers/writer-projections/query") {
+                encode_container_query_response(&[&other])
+            } else if req.url.ends_with("/link") && !refused.replace(true) {
+                status_resp(409, &json!({ "error": "Document manifest is stale" }))
+            } else {
+                status_resp(200, &json!([]))
+            }
+        });
+        let clock = FixedClock(2_000);
+        let outcome = mutate_document_link_set(
+            &mut exec,
+            &mut world.db,
+            &mut authed_mock_client(&mut http, &clock),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0x4E1),
+            &mut HeldProjectionCitations::default(),
+            &id,
+            "ctr-other",
+            DocumentLinkSetOp::Link.only_if(&|_, _, _| Ok(wanted_again || !refused.get())),
+            NOW,
+        );
+        assert_eq!(outcome.unwrap().mutated, wanted_again);
+        let sent = http.requests.iter().filter(|r| r.url.ends_with("/link"));
+        assert_eq!(sent.count(), attempts);
+    }
+}
+
 /// Taking a document out of a folder gives it a new key, for the containers that
 /// the lane's copy of the document names.
 #[test]
@@ -269,7 +312,8 @@ fn a_queued_move_asks_for_both_folders_at_once() {
     );
     let rebase = |folder: &Value| rebase_container_writer_projection(folder, &next_other).unwrap();
     for (label, child_now, then) in [
-        ("signed by Alice", &child, "/containers/ctr-child/move"),
+        // The folder it goes into needs a new key before anything is wrapped for it.
+        ("signed by Alice", &child, "/containers/ctr-next/rekey"),
         ("signed by Carol", &by_carol, "carol"),
     ] {
         let mut world = World::up_to_date();

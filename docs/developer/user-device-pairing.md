@@ -117,6 +117,31 @@ device key is gone) leaves the install signed out with the reason and the way
 out (log in, pair it again, or restore the recovery key), not a sign-in in
 progress.
 
+Live sync gets no key at all, not even the root key of an install that has one,
+while the install's own record of its device says `removed` or cannot be read
+([`sync_stored_device.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_stored_device.rs)).
+If the page offers a key all the same, a removed install is signed out with that
+reason at once. If the page already knows, it offers none, and the next request
+signs the install out, because the API has ended its sessions. Nothing else does:
+a paired install that signs out removes itself first, and is not to be told that
+it was removed. An unreadable record is read again until it answers.
+
+## Changing organizations and shares
+
+The enrolled device signs every change to an organization or to who can open a
+container: creating and deleting groups, their members and grants, sharing,
+revoking a grant, and asking to leave. That includes an install that still holds
+the root key, which signs these changes only where no device was ever enrolled.
+
+The page names the device
+([`engineOrgSigner.ts`](../../packages/client-sdk/src/engine-workflows/org/engineOrgSigner.ts))
+and never holds its key. The engine loads the key from its own database
+([`enrolled_signer.rs`](../../packages/core/crates/tearleads-engine/src/auth/enrolled_signer.rs)),
+with the user's encryption keys that the device holds. Before it signs, it
+compares the enrollment with its checkpoint of the user's device list, and reads
+the list from the API if it has moved on. A device that is no longer in the list
+signs nothing, and its stored keys are erased.
+
 ## Logging out
 
 A paired or recovered install's log out always destroys its local data. Its

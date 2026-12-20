@@ -417,6 +417,7 @@ pub(super) fn make_policy_snapshot(
     let envs = wrap_principal_secret_for_members(
         rng,
         &sk,
+        std::slice::from_ref(owner_proj),
         std::slice::from_ref(owner_enc_target),
         &RecipientCheckpoints::none(),
     )

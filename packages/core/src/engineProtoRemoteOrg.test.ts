@@ -321,6 +321,21 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
         [
+          {
+            actor: { kind: "enrolledDevice" },
+            membersHead: HEAD,
+            operation: "leaveOrganization",
+            organizationId: ORG_ID,
+            userId: USER_ID,
+          },
+          {
+            // This engine has no enrolled device, and nothing else signs for it.
+            errorIncludes: "enrolled",
+            kind: "local",
+            ok: false,
+          },
+        ],
+        [
           { operation: "listUserOrganizations" },
           { kind: "http", method: "GET", path: "/organization-memberships" },
         ],
@@ -453,7 +468,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
       ];
-      expect(cases).toHaveLength(27);
+      expect(cases).toHaveLength(28);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),

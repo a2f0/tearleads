@@ -10,7 +10,6 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
-use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
 use super::SyncError;
@@ -294,13 +293,7 @@ pub(super) fn build_attachment_access_material(
     let mut wrap_targets = Vec::with_capacity(verified_targets.len());
     let mut container_public_keys_by_epoch_id = tearleads_core::canonical::StringMap::new();
     for t in verified_targets {
-        let pk_bytes = decode_canonical_base64(&t.key_public_key).ok_or_else(|| {
-            SyncError::Crypto(format!(
-                "invalid base64 containerKeyPublicKey for container {}",
-                t.id
-            ))
-        })?;
-        let _ = container_public_keys_by_epoch_id.insert(t.key_epoch_id.clone(), pk_bytes);
+        let _ = container_public_keys_by_epoch_id.insert(t.key_epoch_id.clone(), t.public_key);
         wrap_targets.push(BlobContentKeyTargetRef {
             binding_id: String::new(),
             document_id: document_id.to_owned(),

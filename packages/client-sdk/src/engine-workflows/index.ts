@@ -1,3 +1,4 @@
+export { EngineLostError } from "../sqlite/engine-worker/engineLostError";
 export {
   DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS,
   type EngineRegisterOutcome,
@@ -62,6 +63,7 @@ export {
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
 } from "./auth/engineIdentityLinks";
+export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
 export {
   approveEngineDevicePairing,
   cancelEngineDevicePairing,
@@ -97,6 +99,7 @@ export {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
 } from "./documents/engineContainerItemWindow";
+export { runEngineCheckHeldAttachments } from "./documents/engineDocumentHeldFiles";
 export {
   type AsyncLoadableDocumentHistory,
   inspectEngineDocumentBlame,
@@ -106,11 +109,16 @@ export {
   pullEngineDocumentHistoryPage,
 } from "./documents/engineDocumentHistory";
 export {
+  createEngineDocumentList,
+  digestEngineDocumentFolders,
+  type EngineDocumentList,
+  listEngineAllDocuments,
+} from "./documents/engineDocumentList";
+export {
   countOrgScopedItems,
   createEngineDocumentQueries,
   discardEngineDocumentLocalState,
   findEngineDocumentOwner,
-  listEngineAllDocuments,
   loadEngineDocumentSummary,
   loadEngineRecoverySummary,
   mapEngineDocumentSummary,
@@ -155,34 +163,36 @@ export {
   type EngineDocumentStoreState,
 } from "./documents/engineDocumentStoreLifecycle";
 export {
-  applyInitialRowsToCreatedSession,
   applyJoiningOpenOptions,
   createEngineDocumentStoreMethods,
-  type EngineDocumentSessionConfig,
 } from "./documents/engineDocumentStoreMutations";
 export {
   type EngineDocumentOpsContext,
   requestEngineDocumentSync,
   runEngineAttachFiles,
-  runEngineCheckHeldAttachments,
   runEngineRelinkDocument,
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
 } from "./documents/engineDocumentStoreOps";
+export type { EngineDocumentSessionConfig } from "./documents/engineDocumentStoreState";
 export { raceWithAbort } from "./engineClientQueue";
 export {
   type EngineDocumentWriteProbe,
+  type EngineUnsavedDocuments,
   hasPendingEngineDocumentWrites,
+  readEngineUnsavedDocuments,
+  refreshEngineUnsavedDocuments,
   registerEngineDocumentWriteProbe,
+  subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
+export { isDeviceRemovedError } from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
   buildLiveSyncTarget,
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
   type EngineLiveSyncSessionTarget,
-  type ExplicitSyncInstallCredentialsPayload,
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
@@ -194,15 +204,18 @@ export {
 } from "./engineLiveSyncCredentials";
 export {
   DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
-  type EngineLiveSyncConfigKey,
-  type EngineLiveSyncEffect,
-  type EngineLiveSyncEvent,
-  type EngineLiveSyncState,
-  type EngineLiveSyncTarget,
-  type EngineLiveSyncTransition,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
+  isLiveSyncRetryPending,
   transitionEngineLiveSyncState,
 } from "./engineLiveSyncMachine";
+export type {
+  EngineLiveSyncConfigKey,
+  EngineLiveSyncEffect,
+  EngineLiveSyncEvent,
+  EngineLiveSyncState,
+  EngineLiveSyncTarget,
+  EngineLiveSyncTransition,
+} from "./engineLiveSyncTypes";
 export {
   dispatchAndAwaitWorkflowResult,
   EngineRemoteWorkflowError,
@@ -221,11 +234,11 @@ export {
   runTypedRemoteWorkflow,
   runWithPolicy,
 } from "./engineRemoteWorkflow";
+export { isEngineSyncHttpBusyError } from "./engineRemoteWorkflowError";
 export {
   awaitWorkflowCompletion,
   extractStartedWorkflowId,
   findMatchingBufferedResult,
-  isEngineSyncHttpBusyError,
   isFreshWorkflowResult,
   type MatchingWorkflowPredicate,
   recordConsumedWorkflowRequestId,

@@ -30,7 +30,7 @@ export function mapEngineContactsToEntries(
     return {
       ...(hydrated?.avatar !== undefined ? { avatar: hydrated.avatar } : {}),
       ...(birthday.length > 0 ? { birthday } : {}),
-      canWrite,
+      canWrite: canWrite && contact.effectiveAccessLevel !== "read",
       documentId: contact.documentId,
       encapsulationPublicKey: contact.encapsulationPublicKey,
       firstName: contact.firstName.trim(),

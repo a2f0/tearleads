@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { DocumentRelinkedNotice } from "../../components/shared/DocumentRelinkedNotice";
+import { DocumentUnsavedNotice } from "../../components/shared/DocumentUnsavedNotice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
@@ -286,10 +287,12 @@ function DocumentsProviderSession({
     return engineStore.retainSession();
   }, [engineStore]);
 
-  // Opening the document is the first access that checks its held files.
+  // Opening the document is the first access that checks its held files. A lost
+  // one can only be fetched while online and for the user who is signed in, so a
+  // new connection and another user check again.
   useEffect(() => {
     void store.checkHeldAttachments();
-  }, [store]);
+  }, [runtime.auth.userId, runtime.state.online, store]);
 
   useEffect(() => {
     store.requestSync();
@@ -297,7 +300,6 @@ function DocumentsProviderSession({
     runtime.auth.isAuthenticated,
     runtime.auth.organizationId,
     runtime.auth.userId,
-    runtime.crypto.artifactSigner,
     runtime.crypto.encapsulationKeyPair,
     runtime.crypto.signingFingerprint,
     runtime.crypto.signingKeyPair,
@@ -311,7 +313,7 @@ function DocumentsProviderSession({
       <DocumentEngineSliceContext.Provider value={engineSlice}>
         <DocumentWriteScopeContext.Provider value={writeScope}>
           <DocumentReadOnlyContext.Provider value={readOnly}>
-            <RelinkedDocumentNotice onReopen={onReopen} store={store} />
+            <DocumentNotices onReopen={onReopen} store={store} />
             {historyView === null ? (
               children
             ) : (
@@ -326,14 +328,21 @@ function DocumentsProviderSession({
   );
 }
 
-function RelinkedDocumentNotice(params: {
+function DocumentNotices(params: {
   onReopen: () => void;
   store: DocumentStore;
 }) {
-  const snapshot = useTearleadsExternalStoreSnapshot(params.store);
-  return snapshot.relinkedElsewhere ? (
-    <DocumentRelinkedNotice onReopen={params.onReopen} />
-  ) : null;
+  const { relinkedElsewhere, unsaved } = useTearleadsExternalStoreSnapshot(
+    params.store,
+  );
+  return (
+    <>
+      {relinkedElsewhere ? (
+        <DocumentRelinkedNotice onReopen={params.onReopen} />
+      ) : null}
+      {unsaved ? <DocumentUnsavedNotice reason={unsaved} /> : null}
+    </>
+  );
 }
 
 // Serves the children a past version of the live document above them. The

@@ -411,7 +411,7 @@ test("useAppRuntimeEngineBridge handles delayed client commit and logs close() r
       state: hostState,
       subscribeHostState: () => noop,
       terminateNow: noop,
-      waitingForAnotherTab: false,
+      engineWait: null,
     };
     captured.lifecycle = useAppRuntimeEngineBridge({
       bootstrapSystem: async () => undefined,

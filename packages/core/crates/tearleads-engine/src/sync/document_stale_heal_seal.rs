@@ -21,14 +21,13 @@ use super::crypto_dek_wrap::{
 use super::crypto_kek::derive_container_kek_wrapping_key_pair;
 use super::document_stale_heal::ResolvedStaleHealMaterial;
 use super::document_stale_heal_support::{
-    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash,
+    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash, verified_targets,
 };
 use super::document_sync_wire::DocumentPullFrontier;
 use super::http::SyncHttpClient;
-use super::mutations::ancestor_repair::{
-    first_stale_document_container, repair_document_ancestors_standalone,
-};
+use super::mutations::ancestor_repair::repair_document_ancestors_standalone;
 use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::mutations::workflows::ContainerMutationContext;
 use super::projections::{
     query_document_writer_projections, verify_signed_document_content_key_bundle,
@@ -48,9 +47,10 @@ pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     let mut target_refs = Vec::with_capacity(verified_targets.len());
     let mut opening_hashes = BTreeSet::new();
     for target in verified_targets {
+        let public_key = target.public_key.for_wrapping()?;
         if let Some(kek) = collected_keks.get(&target.key_epoch_id) {
             let pair = derive_container_kek_wrapping_key_pair(&target.id, kek)?;
-            if encode_canonical_base64(&pair.public_key) != target.key_public_key {
+            if encode_canonical_base64(&pair.public_key) != public_key {
                 return Err(SyncError::Crypto(format!(
                     "container {} public key disagrees with held KEK",
                     target.id
@@ -66,7 +66,7 @@ pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
                 container_manifest_hash: &target.manifest_hash,
                 container_key_epoch_id: &target.key_epoch_id,
                 container_key_epoch: target.key_epoch,
-                container_public_key_b64: &target.key_public_key,
+                container_public_key_b64: public_key,
             },
             new_dek,
         )?;
@@ -342,7 +342,12 @@ pub(super) fn build_refreshed_frontier(
     frontier.content_key_epoch = content_key_epoch;
     verified_link_set_manifest_hash(doc_projection, kek_targets)?
         .clone_into(&mut frontier.expected_link_set_manifest_hash);
-    req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?
-        .clone_into(&mut frontier.expected_target_hash);
+    frontier.expected_target_hash = verified_target_hash(doc_projection)?;
     Ok(frontier)
+}
+
+/// The hash of the folder keys that the document's key has to be wrapped for, as
+/// a write header signs it. The one in `documentKekTargets` is the server's word.
+fn verified_target_hash(doc_projection: &Value) -> Result<String, SyncError> {
+    compute_document_content_key_target_hash(&Value::Array(verified_targets(doc_projection)?))
 }

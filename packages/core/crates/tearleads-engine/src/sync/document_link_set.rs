@@ -6,9 +6,11 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
+use super::document_link_set_authority::{Evidence, assert_link_set_author_access};
 use super::document_link_set_bundle::{
-    LinkSetBundleSpec, ParsedDocLinkState, build_link_set_content_key_bundle,
-    build_updated_doc_projection, collect_keks_for_link_set, parse_doc_link_state,
+    DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
+    build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
+    parse_doc_link_state,
 };
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
@@ -20,10 +22,12 @@ use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
+use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use super::projections_citations::HeldProjectionCitations;
+use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
 const MAX_LINK_SET_ATTEMPTS: usize = 3;
@@ -52,6 +56,19 @@ pub struct DocumentLinkSetOutcome {
     pub mutated: bool,
 }
 
+fn unchanged_link_set(
+    document_id: &str,
+    parsed: &ParsedDocLinkState<'_>,
+) -> DocumentLinkSetOutcome {
+    DocumentLinkSetOutcome {
+        document_id: document_id.to_owned(),
+        linked_container_ids: parsed.current_linked.clone(),
+        manifest_hash: parsed.prev_manifest_hash.to_owned(),
+        content_key_epoch: parsed.current_ck_epoch,
+        mutated: false,
+    }
+}
+
 fn check_idempotent_link_set<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
@@ -72,16 +89,10 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 document_id,
                 &parsed.current_linked,
                 parsed.prev_manifest_hash,
-                parsed.current_ck_epoch,
+                ManifestEpoch::of_state(parsed.doc_state)?,
                 now_iso,
             )?;
-            Ok(Some(DocumentLinkSetOutcome {
-                document_id: document_id.to_owned(),
-                linked_container_ids: parsed.current_linked.clone(),
-                manifest_hash: parsed.prev_manifest_hash.to_owned(),
-                content_key_epoch: parsed.current_ck_epoch,
-                mutated: false,
-            }))
+            Ok(Some(unchanged_link_set(document_id, parsed)))
         }
         DocumentLinkSetOp::Unlink if !already_linked => {
             persist_link_set_local_ack(
@@ -90,16 +101,10 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 document_id,
                 &parsed.current_linked,
                 parsed.prev_manifest_hash,
-                parsed.current_ck_epoch,
+                ManifestEpoch::of_state(parsed.doc_state)?,
                 now_iso,
             )?;
-            Ok(Some(DocumentLinkSetOutcome {
-                document_id: document_id.to_owned(),
-                linked_container_ids: parsed.current_linked.clone(),
-                manifest_hash: parsed.prev_manifest_hash.to_owned(),
-                content_key_epoch: parsed.current_ck_epoch,
-                mutated: false,
-            }))
+            Ok(Some(unchanged_link_set(document_id, parsed)))
         }
         DocumentLinkSetOp::Unlink if parsed.current_linked.len() <= 1 => {
             Err(SyncError::Protocol(format!(
@@ -320,7 +325,7 @@ fn commit_link_set_success<S: StoragePort + ?Sized>(
         document_id,
         &sub.next_linked_ids,
         &sub.next_manifest_hash,
-        sub.final_ck_epoch,
+        ManifestEpoch::of_projection(&sub.primed_projection)?,
         now_iso,
     )?;
     exec.prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
@@ -337,10 +342,13 @@ fn commit_link_set_success<S: StoragePort + ?Sized>(
 /// mutation, repairing stale container KEK paths if needed, rotating the
 /// document DEK on unlink or stale bundle, and rewrapping active attachments.
 ///
+/// Signs nothing, and reports the current links, if `change` is not wanted for
+/// the head it would sign for, which may be newer than the caller's.
+///
 /// # Errors
 /// Returns [`SyncError`] on HTTP refusal, verification failure, crypto error, or SQLite error.
 #[allow(clippy::too_many_arguments)]
-pub fn mutate_document_link_set<S, H, K, C, R>(
+pub fn mutate_document_link_set<'w, S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -349,11 +357,11 @@ pub fn mutate_document_link_set<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     document_id: &str,
     target_container_id: &str,
-    op: DocumentLinkSetOp,
+    change: impl Into<DocumentLinkSetChange<'w, S>>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
-    S: StoragePort + ?Sized,
+    S: StoragePort + ?Sized + 'w,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -361,13 +369,14 @@ where
 {
     validate_path_segment(document_id, "documentId")?;
     validate_path_segment(target_container_id, "targetContainerId")?;
-    let path = match op {
-        DocumentLinkSetOp::Link => format!("/documents/{document_id}/link"),
-        DocumentLinkSetOp::Unlink => format!("/documents/{document_id}/unlink"),
-    };
-    let mut attempt = 0_usize;
+    let change = change.into();
+    let op = change.op;
+    let path = format!("/documents/{document_id}/{}", op.route());
+    let mut conflicts = 0_usize;
+    let mut evidence = Evidence::Cached;
     loop {
-        attempt += 1;
+        let may_use_cache = evidence == Evidence::Cached;
+        let checked = evidence.held(exec, document_id, target_container_id);
         let doc_proj = load_current_document(
             exec,
             storage,
@@ -376,10 +385,13 @@ where
             rng,
             held,
             document_id,
-            attempt == 1,
+            may_use_cache,
             now_iso,
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
+        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
+            return Ok(unchanged_link_set(document_id, &parsed));
+        }
         if let Some(idempotent) = check_idempotent_link_set(
             storage,
             document_id,
@@ -396,9 +408,33 @@ where
             client,
             held,
             target_container_id,
-            attempt == 1,
+            may_use_cache,
             now_iso,
         )?;
+        let mut ports = MutationPorts {
+            exec: &mut *exec,
+            storage: &mut *storage,
+            client: &mut *client,
+            crypto,
+            rng: &mut *rng,
+            held: &mut *held,
+        };
+        match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
+            Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
+                let folders = [&doc_proj, &target_proj];
+                let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
+                evidence = next.ok_or(denied)?;
+                exec.remove_verified_doc_projection(document_id);
+                exec.remove_verified_container_projection(target_container_id);
+                continue;
+            }
+            access => access?,
+        }
+        let target_proj = match op {
+            // Nothing is encrypted for the folder that the document leaves.
+            DocumentLinkSetOp::Unlink => target_proj,
+            DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
+        };
         let sub = prepare_link_set_submission(
             exec,
             storage,
@@ -411,14 +447,22 @@ where
             &doc_proj,
             &target_proj,
             &parsed,
-            attempt > 1,
+            !may_use_cache,
             now_iso,
         )?;
+        // Signing took reads, and the user goes on working meanwhile.
+        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
+            return Ok(unchanged_link_set(document_id, &parsed));
+        }
         match client.post_json(&path, Some(&sub.req_body), true) {
             Ok(_) => {
                 return commit_link_set_success(exec, storage, document_id, sub, now_iso);
             }
-            Err(SyncError::HttpStatus { status: 409, .. }) if attempt < MAX_LINK_SET_ATTEMPTS => {
+            Err(SyncError::HttpStatus { status: 409, .. })
+                if conflicts + 1 < MAX_LINK_SET_ATTEMPTS =>
+            {
+                conflicts += 1;
+                evidence = evidence.max(Evidence::Served);
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
             }

@@ -227,12 +227,12 @@ pub(crate) fn restore_backup_core<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(now_ms);
     let mut storage = HostStoragePort::new(host);
     let mut blobs = enc.open_store(host)?;
-    let crypto = PureRustBulkCrypto;
     let clock = FixedClock(now_ms);
     restore_local_backup(
         &mut storage,
         &mut blobs,
-        &crypto,
+        &PureRustBulkCrypto,
+        &mut HostRng::new(host),
         &clock,
         archive_bytes,
         &RestoreLocalBackupOptions {

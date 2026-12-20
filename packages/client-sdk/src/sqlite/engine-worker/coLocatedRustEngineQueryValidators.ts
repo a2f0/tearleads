@@ -8,6 +8,8 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "getDatabaseCharacteristics",
   "listLocalOrganizations",
   "listAllDocuments",
+  "digestDocuments",
+  "digestDocumentFolders",
   "loadDocumentSummary",
   "findDocumentSummary",
   "searchDocumentsDetailed",
@@ -174,10 +176,24 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
         isOptStr(prop(opts, "sort")) &&
         isOptNonNegInt(prop(opts, "offset")) &&
         isOptPosInt(prop(opts, "limit")) &&
-        isOptBool(prop(opts, "requireHydrated"))
+        isOptBool(prop(opts, "requireHydrated")) &&
+        isOptStringList(prop(opts, "shards"))
       );
     },
   ],
+  [
+    "digestDocuments",
+    (obj) => {
+      const opts = prop(obj, "options");
+      return (
+        opts === undefined ||
+        (isPlainRecord(opts) &&
+          isOptStr(prop(opts, "containerId")) &&
+          isOptStr(prop(opts, "documentKind")))
+      );
+    },
+  ],
+  ["digestDocumentFolders", () => true],
   [
     "loadDocumentSummary",
     (obj) =>

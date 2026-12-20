@@ -2,10 +2,13 @@
 //! [`super::tests_remote_mutations`].
 
 use serde_json::{Value, json};
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
@@ -14,17 +17,20 @@ use tearleads_engine::sync::crypto_kek_wrap::{
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
-    AccessEventSignInput, ContainerMutationAuthor, UserEncryptionTarget,
-    build_container_key_epoch_json, build_container_user_wrap,
-    derive_container_manifest_from_state, sign_access_event,
+    AccessEventSignInput, CallerUnwrapKeys, ContainerMutationAuthor, ContainerRotationPlanInput,
+    GroupPrincipalPolicyRef, UserEncryptionTarget, build_container_key_epoch_json,
+    build_container_rekey_plan, build_container_user_wrap, derive_container_manifest_from_state,
+    rebase_container_writer_projection, sign_access_event,
 };
 use tearleads_engine::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
-use crate::host_bridge::HostRng;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
+use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
 
 pub(crate) struct ActorFixture {
     author: ContainerMutationAuthor,
@@ -81,7 +87,7 @@ pub(crate) fn build_root_projection(
         "systemSlot": Value::Null,
         "containerKeyEpochId": key_epoch_id,
         "containerKeyPublicKey": key_pk_b64,
-        "directGrants": [{ "subjectType": "user", "subjectId": "alice", "accessLevel": "admin" }],
+        "directGrants": [{ "subjectType": "user", "subjectId": alice.target.user_id, "accessLevel": "admin" }],
         "referencedPrincipalHeads": [],
         "referencedUserDeviceHeads": [user_head],
     });
@@ -107,7 +113,7 @@ pub(crate) fn build_root_projection(
         "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
         "metadataDocumentId": format!("meta-{container_id}"), "systemSlot": Value::Null,
         "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
-        "directGrants": [{ "subjectType": "user", "subjectId": "alice", "accessLevel": "admin" }],
+        "directGrants": [{ "subjectType": "user", "subjectId": alice.target.user_id, "accessLevel": "admin" }],
         "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
     }))
     .unwrap();
@@ -214,17 +220,83 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     })
 }
 
+/// `ctr-sub`, which `alice` made in `ctr-root`. A group can write to the root. If
+/// `outdated`, the root has a new key since, which the folder does not follow yet.
+pub(crate) fn folder_below_a_group(
+    host: &NativeCallbackHost,
+    alice: &ActorFixture,
+    outdated: bool,
+) -> Value {
+    let mut rng = HostRng::new(host);
+    let (group_key, _) = ml_kem1024_keygen(&[0x71; 64]).unwrap();
+    let group = GroupPrincipalPolicyRef {
+        principal_id: "group-1".to_owned(),
+        version: 1,
+        key_epoch: 1,
+        state_hash: "a".repeat(64),
+        key_fingerprint: hex_lower(&sha256_bytes(&group_key)),
+        encapsulation_public_key_b64: encode_canonical_base64(&group_key),
+        member_user_ids: vec!["alice".to_owned()],
+        historical_heads: Vec::new(),
+    };
+    let readers = [Reader::Admin(&alice.target), Reader::Group(&group, "write")];
+    let mut made = |id: &str, parent, readers: &[Reader<'_>]| {
+        build_shared_container_fixture(&mut rng, "org-1", id, parent, None, &alice.author, readers)
+    };
+    let root = made("ctr-root", None, &readers);
+    let sub = made("ctr-sub", Some(("ctr-root", &root)), &[]);
+    let full = |wire: &Value, path: Value| {
+        let mut projection = wire.clone();
+        projection["path"] = path;
+        projection["policyEvidence"] = json!({ "organizationPayloads": [] });
+        projection
+    };
+    let folder = full(&sub.proj_wire, json!([root.bundle, sub.bundle]));
+    if !outdated {
+        return folder;
+    }
+    let mut caller_keys = CallerUnwrapKeys::default();
+    let _ = caller_keys
+        .user_secret_keys_by_fingerprint
+        .insert(alice.target.key_fingerprint.clone(), alice.kem_sk.clone());
+    let renewed = build_container_rekey_plan(
+        &PureRustBulkCrypto,
+        &mut rng,
+        &ContainerRotationPlanInput {
+            projection: &full(&root.proj_wire, json!([root.bundle])),
+            keyring_entries_override: None,
+            author: &alice.author,
+            caller_keys: &caller_keys,
+            user_targets: &StringMap::from([("alice".to_owned(), alice.target.clone())]),
+            group_policies: &StringMap::from([("group-1".to_owned(), group)]),
+            checkpoints: &RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+            known_keks: &StringMap::new(),
+            signed_at: "2026-04-02T00:00:00.000Z",
+        },
+    )
+    .unwrap();
+    rebase_container_writer_projection(&folder, &renewed.writer_projection).unwrap()
+}
+
+/// The server's answer to a query for the folder that `proj` describes.
 pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
-    let bundle = &proj["path"][0];
-    let mh = bundle["manifestHash"].as_str().unwrap().to_owned();
     let mut bundles = serde_json::Map::new();
-    bundles.insert(
-        mh.clone(),
-        to_served_access_manifest_bundle(bundle).unwrap(),
-    );
+    let mut cite = |states: &Value| -> Value {
+        let cited = states.as_array().unwrap().iter().map(|bundle| {
+            let hash = bundle["manifestHash"].as_str().unwrap().to_owned();
+            let served = to_served_access_manifest_bundle(bundle).unwrap();
+            let _ = bundles.insert(hash.clone(), served);
+            Value::String(hash)
+        });
+        cited.collect()
+    };
     let mut wire = proj.as_object().unwrap().clone();
     wire.remove("policyEvidence");
-    wire.insert("path".to_owned(), json!([mh]));
+    wire["path"] = cite(&proj["path"]);
+    for level in wire["containerKeks"].as_array_mut().unwrap() {
+        let older = cite(&level["containerManifestHistory"]);
+        level["containerManifestHistory"] = older;
+    }
     json!({
         "bundles": Value::Object(bundles),
         "omittedBundles": [],
@@ -245,7 +317,7 @@ pub(crate) fn build_share_command_params(
         "recipient": { "kind": "user", "userId": "bob", "accessLevel": "write" },
         "author": {
             "organizationId": "org-1",
-            "signerUserId": "alice",
+            "signerUserId": alice.target.user_id,
             "signerDeviceId": "dev-a",
             "signerPublicKeyBase64": encode_canonical_base64(&alice.author.signer_public_key),
             "signerSecretKeyBase64": encode_canonical_base64(&alice.author.signer_secret_key),
@@ -257,7 +329,7 @@ pub(crate) fn build_share_command_params(
         },
         "userTargets": [
             {
-                "userId": "alice",
+                "userId": alice.target.user_id,
                 "userDeviceStateHash": alice.target.user_device_state_hash,
                 "userKeyEpoch": 1,
                 "publicKeyBase64": encode_canonical_base64(&alice.target.public_key),
@@ -272,7 +344,7 @@ pub(crate) fn build_share_command_params(
             },
         ],
         "signerPublicKeys": [{
-            "userId": "alice",
+            "userId": alice.target.user_id,
             "deviceId": "dev-a",
             "keyFingerprint": alice.signer_fp,
             "publicKeyBase64": encode_canonical_base64(&alice.author.signer_public_key),

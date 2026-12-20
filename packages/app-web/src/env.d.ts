@@ -4,6 +4,8 @@ declare namespace NodeJS {
     /** Build identity, stamped by scripts/lib/withBuildInfoEnv.sh. */
     BUN_PUBLIC_APP_VERSION?: string;
     BUN_PUBLIC_APP_VARIANT?: string;
+    /** The engine worker's file, set by scripts/buildApp.ts; unset in development. */
+    BUN_PUBLIC_ENGINE_WORKER_URL?: string;
     BUN_PUBLIC_NAVIGATION_MODE?: string;
     BUN_PUBLIC_GIT_SHA?: string;
     /** The page core's file, set by scripts/buildApp.ts; unset in development. */

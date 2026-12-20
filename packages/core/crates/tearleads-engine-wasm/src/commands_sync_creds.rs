@@ -5,9 +5,6 @@
 #[cfg(test)]
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
-};
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
@@ -15,8 +12,7 @@ use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
-use tearleads_engine::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
-use tearleads_engine::auth::device_keys::GeneratedDeviceKeys;
+use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::coordinator::{SyncEngineConfig, SyncEngineLifecycle};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
@@ -27,6 +23,7 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -38,13 +35,26 @@ use crate::commands_remote_containers_parse::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
+use crate::sync_stored_device::{EnrolledDevice, StoredDevice, read_stored_device};
 
 pub(crate) enum SyncAuthorInputCore {
     Explicit(ContainerMutationAuthor),
+    /// This install's enrolled device, whose key only the engine holds.
     Enrolled {
         organization_id: String,
         signer_user_id: String,
+        /// The device the page means, if it named one.
+        device_id: Option<String>,
     },
+}
+
+impl std::fmt::Debug for SyncAuthorInputCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Explicit(author) => author.fmt(f),
+            Self::Enrolled { device_id, .. } => f.debug_tuple("Enrolled").field(device_id).finish(),
+        }
+    }
 }
 
 pub(crate) struct SyncInstallCredentialsCoreInput {
@@ -56,8 +66,6 @@ pub(crate) struct SyncInstallCredentialsCoreInput {
     pub(crate) known_keks: StringMap<Zeroizing<[u8; 32]>>,
     pub(crate) runtime_peer_seed: String,
 }
-
-type EnrolledDevice = (UserDeviceEnrollment, GeneratedDeviceKeys);
 
 struct SelfEnrolledChainSeed {
     device_id: String,
@@ -75,6 +83,7 @@ fn resolve_author_core(
         SyncAuthorInputCore::Enrolled {
             organization_id,
             signer_user_id,
+            device_id: _,
         } => {
             let (row, keys) = enrolled.ok_or_else(|| {
                 (
@@ -106,7 +115,9 @@ fn resolve_author_core(
 }
 
 #[cfg(test)]
-fn parse_author_input_json(params: &Value) -> Result<SyncAuthorInputCore, (&'static str, String)> {
+pub(crate) fn parse_author_input_json(
+    params: &Value,
+) -> Result<SyncAuthorInputCore, (&'static str, String)> {
     let use_enrolled = params
         .get("author")
         .and_then(|a| a.get("useEnrolledDeviceSigner"))
@@ -121,6 +132,7 @@ fn parse_author_input_json(params: &Value) -> Result<SyncAuthorInputCore, (&'sta
     Ok(SyncAuthorInputCore::Enrolled {
         organization_id: req_str(obj, "organizationId")?.to_owned(),
         signer_user_id: req_str(obj, "signerUserId")?.to_owned(),
+        device_id: crate::commands::opt_str(obj, "signerDeviceId")?.map(str::to_owned),
     })
 }
 
@@ -276,15 +288,20 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     }
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let enrolled = match get_user_device_enrollment(&mut storage, &cfg.api_origin, &cfg.user_id) {
-        Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
-            decode_enrollment_keys(&row).ok().map(|keys| (row, keys))
+    let enrolled = match read_stored_device(&mut storage, &cfg)? {
+        StoredDevice::Enrolled(device) => Some(*device),
+        // Until a device is enrolled here, the page signs with its own key.
+        StoredDevice::Absent | StoredDevice::Pending => None,
+        StoredDevice::Removed => {
+            runtime.executor = None;
+            return Err((
+                "device_removed",
+                "this device was removed from the account".to_owned(),
+            ));
         }
-        _ => None,
     };
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
-        .ok()
-        .flatten();
+        .map_err(crate::cmd_errors::repo_err)?;
 
     let (author, use_enrolled_author) = resolve_author_core(input.author, enrolled.as_ref())?;
     validate_sync_author(&author, &cfg, use_enrolled_author, enrolled.as_ref())?;
@@ -381,27 +398,31 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
 /// Refreshes the live sync executor's enrolled user encryption keys, self
 /// encryption target, and device signer identity from SQLite after a device
 /// chain mutation (pairing, removal, key-epoch rotation, or cold recovery).
+///
+/// If this device was removed itself, the executor goes, with the keys it holds:
+/// live sync would sign with them until the page reacts.
 pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
     host: &H,
     runtime: &mut crate::sync_runtime::WasmSyncRuntime,
 ) {
     let cfg = runtime.engine.config().clone();
-    let Some(executor) = runtime.executor.as_mut() else {
-        return;
-    };
     let mut storage = HostStoragePort::new(host);
-    let enrolled = match get_user_device_enrollment(&mut storage, &cfg.api_origin, &cfg.user_id) {
-        Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
-            decode_enrollment_keys(&row).ok().map(|keys| (row, keys))
+    let (row, keys) = match read_stored_device(&mut storage, &cfg) {
+        Ok(StoredDevice::Enrolled(device)) => *device,
+        Ok(StoredDevice::Removed) => {
+            runtime.executor = None;
+            return;
         }
-        _ => None,
+        // There are no newer keys to take over.
+        Ok(StoredDevice::Absent | StoredDevice::Pending) | Err(_) => return,
     };
-    let Some((row, keys)) = enrolled else {
+    let Some(executor) = runtime.executor.as_mut() else {
         return;
     };
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
         .ok()
         .flatten();
+    let checkpoints = RecipientCheckpoints::load(&mut storage);
     let _ = storage;
 
     let epoch_secrets = decode_key_epoch_secrets(&row.key_epoch_secrets).unwrap_or_default();
@@ -421,13 +442,17 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
     if let Some((epoch, pk, fp)) = latest_epoch
         && !row.chain_state_hash.is_empty()
     {
-        executor.register_user_target(UserEncryptionTarget {
+        let target = UserEncryptionTarget {
             user_id: cfg.user_id.clone(),
             user_device_state_hash: row.chain_state_hash.clone(),
             user_key_epoch: epoch,
             public_key: pk,
             key_fingerprint: fp,
-        });
+        };
+        // The executor may have read a newer state that this row does not have yet.
+        if checkpoints.is_ok_and(|newest| newest.check_target(&target).is_ok()) {
+            executor.register_user_target(target);
+        }
     }
     let dev_fp = hex_lower(&sha256_bytes(&keys.signing_public_key));
     if let Some(canonical_dev_signer) = device_signer_name(&keys.device_id, &row.chain_state_hash) {

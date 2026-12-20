@@ -22,6 +22,7 @@ use crate::editing::{
     LocalProjectionCoordinator, OpenDocumentSessionOptions, ProjectionDocumentSummary,
     list_recovery_folders, load_container_projection_nodes, set_container_primary_document,
 };
+use crate::sync::RecordWriter;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 fn insert_container(
@@ -153,7 +154,10 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
         &mut rng,
         "c-tail",
         Some("srv-2"),
-        801,
+        &RecordWriter {
+            peer_id: 801,
+            new_row_salt: None,
+        },
         "2026-04-01T00:05:00Z",
     )?;
     assert_eq!(updated.primary_document_id.as_deref(), Some("srv-2"));

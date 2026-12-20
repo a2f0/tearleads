@@ -1,7 +1,4 @@
-import type {
-  EngineFindDocumentSummaryOptions,
-  EngineListAllDocumentsOptions,
-} from "@tearleads/core/engine-wasm";
+import type { EngineFindDocumentSummaryOptions } from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries } from "../../client";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
@@ -14,7 +11,10 @@ import type {
   RecoveryOrganizationQueryInput,
   RecoverySummary,
 } from "../../workflows/container-contents/documentQueries/types";
-import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
+import {
+  createContainerDocumentObjectSyncState,
+  syncedContainerDocumentObjectSyncState,
+} from "../../workflows/container-contents/syncState";
 import {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
@@ -41,20 +41,6 @@ const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
 };
 
 export { mapEngineDocumentSummary };
-
-export async function listEngineAllDocuments(
-  client: EngineClient,
-  options?: EngineListAllDocumentsOptions,
-): Promise<DocumentSummary[]> {
-  const response = await client.dispatch({
-    method: "listAllDocuments",
-    ...(options ? { options } : {}),
-  });
-  if (response.kind !== "allDocuments") {
-    return [];
-  }
-  return response.result.documents.map(mapEngineDocumentSummary);
-}
 
 export async function loadEngineDocumentSummary(
   client: EngineClient,
@@ -245,7 +231,11 @@ async function loadEngineDocumentSyncState(
         };
       }
     }
-    return syncedContainerDocumentObjectSyncState;
+    // Nothing is queued while an import holds its document back for the file.
+    const summary = await loadEngineDocumentSummary(client, localId);
+    return createContainerDocumentObjectSyncState({
+      localOnly: summary !== null && !summary.documentId,
+    });
   }
   const refusalCode = parseSyncRefusalCode(update?.syncFailureCode);
   return {

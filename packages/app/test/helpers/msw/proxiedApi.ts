@@ -17,6 +17,8 @@ export interface TestApiAppHandlerOptions {
   /** Holds a request (e.g. registration) until the returned promise settles. */
   holdRequest?: (request: Request) => Promise<void> | undefined;
   responseDelayMs?: number;
+  /** Serves another answer than the API's, as a dishonest server would. */
+  rewriteResponse?: (request: Request, response: Response) => Promise<Response>;
 }
 
 interface ActiveProxiedApiRequest {
@@ -164,7 +166,9 @@ export async function proxyRequestToApiApp(
     await options.holdRequest?.(request);
     const apiApp = await ensureTestApiApp();
     const { forwarded, requestBody } = await cloneRequestForForwarding(request);
-    const response = await apiApp.fetch(forwarded);
+    const answer = await apiApp.fetch(forwarded);
+    const response =
+      (await options.rewriteResponse?.(request, answer)) ?? answer;
     if (options.responseDelayMs !== undefined && options.responseDelayMs > 0) {
       await delay(options.responseDelayMs);
     }

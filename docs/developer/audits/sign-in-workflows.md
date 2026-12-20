@@ -120,6 +120,23 @@ wrote itself.
 
 ### 1. Removed devices keep their access
 
+**Half closed.** If the rotation of the personal organization fails, the install
+that removed the device finishes it, after a restart too, and so does any other
+install once it signs in again
+([when it runs](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)).
+The same install also follows up a removal whose answer never arrived.
+These cases are still open, and each needs a change in the engine:
+
+- **Shared organizations never rotate.** Nothing starts it. Starting it showed
+  that an administrator cannot rotate what another one has signed, and that a
+  failed read counts as nothing to do.
+- **A personal organization with a member this install never verified** does not
+  rotate, for example one that another administrator added. The engine has no
+  pinned identity for them and stops. Sharing asks the signed member list
+  instead (`verifyRosterRecipient`), and the rotation does not.
+
+The rest of this section describes `3bc45ccf7`.
+
 Removing a device ends its sessions and opens a new key epoch for the user. The
 device still holds the keys of every group the user belongs to, until those
 groups rotate. [User device state](../user-device-state.md) promises both
@@ -194,6 +211,10 @@ is closed, recovery could also offer to remove the other devices.
 
 ### 4. Paired installs cannot change an organization
 
+**Fixed** since, as step 2 of the order proposes
+([how](../user-device-pairing.md#changing-organizations-and-shares)). What
+follows describes `3bc45ccf7`.
+
 This one is a broken feature, not a way in for the server. Creating a group,
 changing its members and sharing with a group are signed by the key that
 `resolveSignerMaterial` finds: the runtime's `artifactSigner`, or else the root
@@ -219,7 +240,7 @@ above. The case with root keys was read in the code, not run.
 | Area | Exists | Missing |
 | --- | --- | --- |
 | Older, forked or mismatched chains | `auth_device_security_tests.rs:38`, `sync_device_chain_security_tests.rs` | an empty or older chain on an install without a checkpoint |
-| Rotation after a removal | `admin_personal_org_rotation_tests.rs:303` and `:354`, and the two scenarios above | anything that fails when the app does not start the rotation |
+| Rotation after a removal | `admin_personal_org_rotation_tests.rs:303` and `:354`, the two scenarios above, and `deviceRemovalRotationRetry` | anything that fails while nothing starts the rotation of shared organizations |
 | Organization changes from a paired install | the `devicePairing` scenario | anything that uses the signer the app supplies |
 | Sign-in, recovery, pairing, two-factor | `engineAuthWorkflows`, `engineAuthRaces`, `engineAuthHooks` and `engineIdentityHooks` integration tests in [`packages/app/src/providers/engine`](../../../packages/app/src/providers/engine/), `deviceSignIn` and `devicePairing` scenarios | a direct test of `resolveEngineLoginKey` for each lookup that fails |
 | Interrupted multi-step operations | none found | a fold or a removal that stops between two calls |
@@ -231,23 +252,18 @@ files" are `remote.proto`, `remote_operations.rs`, `workflow-policies.json` and
 `coLocatedRustEngineWorkflowPolicies.ts`, which the organization work in #4060 is
 changing too.
 
-1. **Start the rotations again.** Send both operations from the SDK after an
-   authenticated sync start and after a membership refresh, with the enrolled
-   device as the actor, so no secret leaves the page. That needs `apiBaseUrl` in
-   each call, or the SDK falls back to the root keys. Delete the harness's own
-   calls in the same PR, so that the scenarios fail without the fix. Add the
-   restart case for the install that removed the device, and a recovery that
-   removes the others. Changes
+1. **Start the rotations again** (done for the personal organization). Send both
+   operations from the SDK after an authenticated sync start and after a
+   membership refresh, with the enrolled device as the actor, so no secret leaves
+   the page. That needs `apiBaseUrl` in each call, or the SDK falls back to the
+   root keys. Delete the harness's own calls in the same PR, so that the scenarios
+   fail without the fix. Add the restart case for the install that removed the
+   device, and a recovery that removes the others. Changes
    `engine-workflows/auth`, its callers and the
    [scenarios](../../../packages/bob-and-alice/), and none of the shared files.
    Step 8 moves the trigger into the engine.
-2. **Sign organization changes with the device key.** Name the enrolled device in
-   the request, as live sync does with `useEnrolledDeviceSigner`, and let the
-   engine supply the key. The organization commands refuse that flag today
-   (`decode_explicit_author_proto`,
-   [`proto_sync_creds.rs:87`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_sync_creds.rs)),
-   so the engine changes too. Remove the harness's own signer in the same PR.
-   Belongs with the organization work, in `engine-workflows/org`.
+2. **Sign organization changes with the device key.** Done, see
+   [gap 4](#4-paired-installs-cannot-change-an-organization).
 3. **Refuse an empty chain** in enrollment and recovery. Engine only. Several
    tests start from an empty chain and need a registered user instead.
 4. **Document the fresh-install limit** for a user's own devices.

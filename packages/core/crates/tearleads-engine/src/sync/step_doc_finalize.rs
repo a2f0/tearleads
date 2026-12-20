@@ -409,6 +409,7 @@ mod tests {
             "documentId": "doc-1",
             "organizationId": "org-1",
             "contentKeyBundle": { "contentKeyEpoch": 1 },
+            "documentManifest": { "state": { "epoch": 1 } },
         }));
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,

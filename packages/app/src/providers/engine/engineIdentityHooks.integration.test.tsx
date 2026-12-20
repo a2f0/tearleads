@@ -58,7 +58,7 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
         if (command.method === "listAllDocuments") {
           return {
             kind: "allDocuments",
-            result: { documents: [], totalCount: 0 },
+            result: { documents: [], shards: [], totalCount: 0 },
           };
         }
         return { kind: "syncStatus", status: makeBaseSyncStatus() };

@@ -7,11 +7,12 @@ use serde_json::json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
-    RemoteDeviceActorKind, RemoteGroupCommit, RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest,
-    RemotePolicyHistorySigner, SyncCallerUnwrapKeys, SyncTrustedSignerPublicKey,
-    SyncUserEncryptionTarget,
+    RemoteDeviceActor, RemoteDeviceActorKind, RemoteGroupCommit, RemoteOrgWorkflowOperation,
+    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner, SyncCallerUnwrapKeys,
+    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
 };
 use tearleads_proto::v1::ErrorCode;
 use zeroize::Zeroizing;
@@ -20,6 +21,7 @@ use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::proto_remote_org::decode_remote_org_workflow_request;
+use crate::remote_tape::RemoteTapeSpec;
 use crate::tests_remote_auth_parse::{actor_with, sample_root_keys};
 use crate::tests_remote_container_proto::{HEX64_A, HEX64_B, sample_author};
 use crate::tests_remote_org_proto::{
@@ -91,7 +93,7 @@ fn group_commit_decoder_preserves_every_field() {
     assert_eq!(commit.group_id, "grp-1");
     assert_eq!(commit.read_model_cursor.as_deref(), Some("cur-1"));
     assert_eq!(commit.organization_state_hash, HEX64_A);
-    assert_eq!(commit.author.signer_user_id, "u-1");
+    assert_eq!(commit.author.identity().1, "u-1");
     let keys = &commit.caller_keys.user_secret_keys_by_fingerprint;
     assert_eq!(keys.get(HEX64_B).map(|k| k.to_vec()), Some(vec![7; 4]));
     let target = commit.user_targets.get("u-2").unwrap();
@@ -141,6 +143,72 @@ fn group_commit_decoder_preserves_every_field() {
             metadata_projection: json!({ "containerKeks": [] }),
         }
     );
+}
+
+#[test]
+fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
+    let req = group_commit_req(RemoteOrgWorkflowOperation::DeleteGroup, |c| {
+        let author = c.author.as_mut().unwrap();
+        author.use_enrolled_device_signer = true;
+        author.signer_device_id = Some("d-1".to_owned());
+        author.signer_public_key = None;
+        author.signer_secret_key = None;
+    });
+    let mut spec = RemoteTapeSpec::OrgWorkflow(Box::new(decode_spec(&req)));
+    let awaited = spec.awaited_signer().unwrap();
+    assert_eq!(
+        (awaited.user_id.as_str(), awaited.device_id.as_deref()),
+        ("u-1", Some("d-1"))
+    );
+    let signer = EnrolledSigner {
+        device_id: "d-1".to_owned(),
+        signer_name: "device:d-1:head".to_owned(),
+        signing_public_key: vec![1; 4],
+        signing_secret_key: Zeroizing::new(vec![2; 4]),
+        user_secret_keys_by_fingerprint: [(HEX64_A.to_owned(), Zeroizing::new(vec![9; 4]))].into(),
+    };
+    let fingerprint = signer.fingerprint();
+    spec.load_signer(signer);
+    assert!(spec.awaited_signer().is_none());
+    let RemoteTapeSpec::OrgWorkflow(loaded) = spec else {
+        panic!("expected an organization workflow");
+    };
+    let OrgWorkflowSpec::GroupCommit(commit) = *loaded else {
+        panic!("expected a group commit");
+    };
+    let author = commit.author.loaded().unwrap();
+    assert_eq!(author.signer_device_id, "device:d-1:head");
+    assert_eq!(author.signer_secret_key.to_vec(), vec![2; 4]);
+    // A commit that is saved now can be opened only with the key that signs it.
+    assert_eq!(commit.scope.signing_fingerprint, fingerprint);
+    assert_eq!(
+        commit.scope.device_signer.as_ref().unwrap().fingerprint,
+        fingerprint
+    );
+    let keys = &commit.caller_keys.user_secret_keys_by_fingerprint;
+    assert!(keys.contains_key(HEX64_A) && keys.contains_key(HEX64_B));
+
+    let leave = |edit: fn(&mut RemoteOrgWorkflowRequest)| {
+        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.members_head = Some(sample_head(None));
+            r.user_id = Some("u-1".to_owned());
+            r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
+            edit(r);
+        })
+    };
+    let spec = RemoteTapeSpec::OrgWorkflow(Box::new(decode_spec(&leave(|_| {}))));
+    assert_eq!(spec.awaited_signer().unwrap().user_id, "u-1");
+    for bad in [
+        leave(|r| r.user_id = None),
+        leave(|r| r.members_head = None),
+        leave(|r| r.signer = Some(sample_signer())),
+        leave(|r| r.withdraw = true),
+        leave(|r| r.actor = Some(RemoteDeviceActor::default())),
+    ] {
+        let refused = decode_remote_org_workflow_request(&bad);
+        assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
+    }
 }
 
 #[test]

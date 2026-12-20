@@ -5,6 +5,7 @@
 //! (`GET /auth/two-factor`, `POST /auth/two-factor/*`), and active session
 //! listing/revocation (`GET /auth/sessions`, `DELETE /auth/sessions/{sessionId}`).
 
+pub(crate) mod current_enrollment;
 mod device_chain_pins;
 mod device_chain_read;
 mod device_chain_read_step;
@@ -31,12 +32,14 @@ pub mod device_recovery;
 mod device_recovery_enroll;
 mod device_state_author;
 mod device_state_envelopes;
+/// The enrolled device of an install as the signer of its user's changes.
+pub mod enrolled_signer;
 /// User registration and personal organization bootstrap (`POST /auth/register`).
 pub mod register;
 mod register_bundle;
 mod register_containers;
 mod register_documents;
-mod register_org_create;
+pub(crate) mod register_org_create;
 mod register_persist;
 mod register_policies;
 mod register_priming;
@@ -46,6 +49,7 @@ mod register_types;
 pub mod sessions;
 /// Two-factor authentication status, setup, enable, disable, and recovery codes.
 pub mod two_factor;
+pub mod unanswered_rotation;
 
 use std::borrow::Cow;
 
@@ -58,7 +62,7 @@ use zeroize::Zeroizing;
 
 use crate::sync::error::find_header;
 use crate::sync::http::canonical_auth_origin;
-use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_lower};
+use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_lower, hex_nibble};
 
 /// Namespace UUID used by `deriveRegistrationOrganizationId` (`bootstrapRootContainer.ts`).
 pub(crate) const PERSONAL_ORG_NAMESPACE: [u8; 16] = [
@@ -156,14 +160,6 @@ pub(crate) fn decode_lower_hex(hex: &str) -> Result<Vec<u8>, SyncError> {
         out.push((hi << 4) | lo);
     }
     Ok(out)
-}
-
-fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        _ => Err(SyncError::crypto("invalid lowercase hex digit")),
-    }
 }
 
 /// Derives a deterministic UUIDv4-shaped identifier matching `deriveStableUuidV4Shaped`

@@ -350,3 +350,20 @@ pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
         } if c == "container_not_found"
     )
 }
+
+/// Whether the user lacks the access, as to something moved to another's folder.
+/// An organization that wants a second factor refuses everything alike, which is
+/// for the user to hear and not about one item.
+pub(super) fn is_forbidden_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus { status: 403, code, .. }
+            if code.as_deref() != Some("organization_two_factor_required")
+    )
+}
+
+/// Whether `err` is about this document or folder alone: it has changed since it
+/// was read, or is out of reach. It is kept, and the rest of the deletion goes on.
+pub(super) fn keeps_one_item(err: &SyncError) -> bool {
+    is_forbidden_error(err) || matches!(err, SyncError::HttpStatus { status: 409, .. })
+}

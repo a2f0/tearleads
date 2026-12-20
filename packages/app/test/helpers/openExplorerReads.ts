@@ -6,6 +6,8 @@ type EngineMethod = Parameters<EngineClient["dispatch"]>[0]["method"];
 
 /** What an open Explorer asks of the engine, none of which sends a request. */
 const LOCAL_READS: ReadonlySet<EngineMethod> = new Set<EngineMethod>([
+  "digestDocumentFolders",
+  "digestDocuments",
   "listAllDocuments",
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",

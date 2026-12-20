@@ -107,7 +107,8 @@ fn create(
         container_id: Some("ctr-new"),
         defer_remote_sync: false,
         await_parent_listing: false,
-        peer_id: 7,
+        runtime_seed: "seed",
+        user_id: None,
         now_iso: SIGNED_AT,
     };
     let _ = create_child_container(storage, rng, &input).unwrap();
@@ -127,8 +128,18 @@ fn move_into(
 ) -> Result<(), SyncError> {
     let storage = &mut team.here.storage;
     let _ = move_container(storage, rng, "ctr-mine", "ctr-team", SIGNED_AT).unwrap();
-    let intent = queued(storage, LocalIntentLane::ContainerMove, "ctr-mine");
-    let (lane, crypto) = (&mut team.lane, &PureRustBulkCrypto);
+    replay_move(team, "ctr-mine", client, rng, held)
+}
+
+fn replay_move(
+    team: &mut Team,
+    id: &str,
+    client: &mut Client<'_>,
+    rng: &mut SplitMixRng,
+    held: &mut Held,
+) -> Result<(), SyncError> {
+    let (lane, storage, crypto) = (&mut team.lane, &mut team.here.storage, &PureRustBulkCrypto);
+    let intent = queued(storage, LocalIntentLane::ContainerMove, id);
     replay_container_move_intent(lane, storage, client, crypto, rng, held, &intent, SIGNED_AT)
         .map(drop)
 }
@@ -159,6 +170,8 @@ fn queued_work_cites_the_group_as_it_is_now() {
         let document = json!({
             "documentId": "doc-1",
             "organizationId": ORG,
+            "documentManifest": {
+                "state": { "documentId": "doc-1", "organizationId": ORG, "epoch": 1 } },
             "authorizingContainerPaths": [&needs_key],
         });
         team.lane
@@ -166,5 +179,25 @@ fn queued_work_cites_the_group_as_it_is_now() {
         let sent = sent_by(&mut team, &needs_key, work);
         assert_eq!(sent.cited(), [3, 4], "{name}: {:?}", sent.result);
         assert_eq!(sent.group_reads(), 1, "{name}: {:?}", sent.result);
+    }
+}
+
+/// The queue holds the ids of the two folders and no key. A move that has waited
+/// since before a removal is authored when it is sent, for whoever is left.
+#[test]
+fn a_move_queued_before_a_removal_gives_the_removed_member_no_key() {
+    for (hears_of_it, cited, opened) in [(false, vec![3, 4], 1), (true, vec![4], 0)] {
+        let mut team = Team::new();
+        let needs_key = folders(&mut team);
+        let (storage, rng) = (&mut team.here.storage, &mut TestRng(5));
+        let _ = move_container(storage, rng, "ctr-team", "ctr-mine", SIGNED_AT).unwrap();
+        if hears_of_it {
+            team.read_history_on_the_page();
+        }
+        let sent = sent_by(&mut team, &needs_key, |team, client, rng, held| {
+            replay_move(team, "ctr-team", client, rng, held)
+        });
+        assert_eq!(sent.cited(), cited, "{:?}", sent.result);
+        assert_eq!(team.opened_by_bob(&sent.writes), opened);
     }
 }

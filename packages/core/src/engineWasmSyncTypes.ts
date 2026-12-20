@@ -1,7 +1,6 @@
 import type { EngineRemoteOrgWorkflowInput } from "./engineRemoteOrgWorkflowTypes";
 import type {
   EngineRemoteAuthWorkflowInput,
-  EngineRemoteContainerMutationAuthorInput,
   EngineRemoteContainerMutationBaseInput,
   EngineRemoteContainerMutationInput,
   EngineRemoteRootAdminInput,
@@ -30,20 +29,13 @@ export interface EngineWasmSyncSessionInput {
 }
 
 export type EngineWasmSyncAuthorInput =
-  | EngineRemoteContainerMutationAuthorInput
-  | {
-      readonly organizationId: string;
-      readonly signerUserId: string;
-      readonly signerDeviceId?: string;
-      readonly useEnrolledDeviceSigner: true;
-    };
+  EngineRemoteContainerMutationBaseInput["author"];
 
 export interface EngineWasmSyncCredentialsInput
   extends Omit<
     EngineRemoteContainerMutationBaseInput,
-    "author" | "claimToken" | "nowIso"
+    "claimToken" | "nowIso"
   > {
-  readonly author: EngineWasmSyncAuthorInput;
   readonly runtimePeerSeed?: string;
 }
 

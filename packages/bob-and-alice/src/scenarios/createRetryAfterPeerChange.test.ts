@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
-import { type Folder, World } from "../harness/world";
+import { World } from "../harness/world";
 import {
+  createTrash,
   expectRetryConverged,
   holdDocument,
   lostCreateInDrafts,
@@ -76,6 +76,19 @@ test.each([
   240_000,
 );
 
+// The listing that names the document also says that somebody edited it. It
+// cannot bind the pending create, so the adoption itself has to read the
+// document: the retry has nothing of its own to send here.
+test("a seeded create retried after a peer edited the document shows that edit", async () => {
+  world = await World.create();
+  const { alice, drafts, lost, peer } = await lostCreateWithPeer(world, true);
+  await world.editDocument(alice, lost.document, "edited meanwhile", peer);
+
+  const { device, store } = await retryLostCreate(world, alice, lost, [drafts]);
+  expect(store.getSnapshot().text).toBe("edited meanwhile");
+  await expectRetryConverged(world, alice, lost, device, [drafts]);
+}, 240_000);
+
 // A device-first host lists folders in the background. The record taking
 // its id wakes the reconciler for the lanes whose listings it released, so
 // the document is placed without waiting for a later hint, pass or restart.
@@ -95,18 +108,7 @@ test("a seeded create retried under a background reconciler is placed without an
 test("a create retried after a peer deleted the document settles in Trash", async () => {
   world = await World.create();
   const { alice, drafts, lost, peer } = await lostCreateWithPeer(world);
-  const created = await (await peer.tree()).ensureSystemContainer(
-    deriveOrganizationTrashSystemSlot(peer.organizationId),
-    "Trash",
-  );
-  if (!created) throw peer.failure("could not create Trash");
-  await peer.idle();
-  const trash: Folder = { id: created.id, name: "Trash" };
-  expect(created.parentId).toBe(world.root(alice).id);
-  world.model.addContainer({
-    containerId: trash.id,
-    parentId: world.root(alice).id,
-  });
+  const trash = await createTrash(world, alice, peer);
   await moveDocument(world, peer, lost.document, drafts, trash);
 
   const { device } = await retryLostCreate(world, alice, lost);

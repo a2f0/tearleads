@@ -17,7 +17,6 @@ import {
   applyTrackedDocumentSummaryUpdates,
   type ExplorerRouteDocumentSummaryResult,
   loadExplorerRouteSummary,
-  mergeDocumentSummaryLists,
   mergeSingleDocumentSummaryList,
 } from "./documentSummaryUtils";
 import { isExplorerOrphanedDocumentsId } from "./orphanedDocuments";
@@ -273,13 +272,9 @@ export function useExplorerDocumentSummaryState(
     (nextDocuments: ReadonlyArray<DocumentSummary>) => {
       setDocumentListRevision((revision) => revision + 1);
       setDocumentSummaries((currentDocumentSummaries) =>
-        mergeDocumentSummaryLists(
+        applyTrackedDocumentSummaryUpdates(
           currentDocumentSummaries,
-          nextDocuments.filter((nextDocument) =>
-            currentDocumentSummaries.some(
-              (currentDocument) => currentDocument.id === nextDocument.id,
-            ),
-          ),
+          nextDocuments,
         ),
       );
     },

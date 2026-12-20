@@ -3,11 +3,14 @@ import type {
   EngineLiveSyncEffect,
   EngineLiveSyncEvent,
   EngineLiveSyncState,
+  EngineLiveSyncTarget,
 } from "@tearleads/client-sdk/engine-workflows";
 import {
   buildSyncCredentialsPayload,
   type EngineLiveSyncSessionTarget,
   enqueueClientWorkflow,
+  isDeviceRemovedError,
+  isLiveSyncRetryPending,
   type LiveSyncSigner,
   runEngineSyncStart,
   transitionEngineLiveSyncState,
@@ -22,6 +25,7 @@ export interface LiveSyncRunnerRefs {
     (message: string | Error, cause?: unknown) => void
   >;
   readonly mountedRef: MutableRefObject<boolean>;
+  readonly onDeviceRemovedRef: MutableRefObject<() => void>;
   readonly queueRef: MutableRefObject<Promise<void>>;
   readonly retryBaseDelayMsRef: MutableRefObject<number>;
   readonly retryTimerRef: MutableRefObject<ReturnType<
@@ -157,8 +161,10 @@ async function runInstallCredentialsEffect(
     );
     if (isRunnerActiveFor(refs, client)) {
       dispatchLiveSyncEvent(client, refs, {
+        baseRetryDelayMs: refs.retryBaseDelayMsRef.current,
         credentialsFingerprint: credsFp,
         generation: effect.generation,
+        isDeviceRemoved: isDeviceRemovedError(error),
         type: "credentials-install-failed",
       });
     }
@@ -231,6 +237,26 @@ async function runSetOnlineEffect(
   }
 }
 
+/** Calls `onDue` after `delayMs`, unless the runner moved on by then. */
+function scheduleRetry(
+  client: EngineClient,
+  refs: LiveSyncRunnerRefs,
+  effect: { readonly delayMs: number; readonly generation: number },
+  onDue: () => void,
+): void {
+  clearPendingRetryTimer(refs);
+  refs.retryTimerRef.current = setTimeout(() => {
+    refs.retryTimerRef.current = null;
+    if (isRunnerActiveFor(refs, client, effect.generation)) onDue();
+  }, effect.delayMs);
+}
+
+/** What sync should run for now, or null for nothing. */
+function currentTarget(refs: LiveSyncRunnerRefs): EngineLiveSyncTarget | null {
+  const session = refs.sessionTargetRef.current;
+  return session && { ...session, suspended: refs.suspendedRef.current };
+}
+
 async function runLiveSyncEffect(
   client: EngineClient,
   effect: EngineLiveSyncEffect,
@@ -245,16 +271,25 @@ async function runLiveSyncEffect(
       await runStartEffect(client, effect, refs);
       return;
     case "schedule-retry":
-      clearPendingRetryTimer(refs);
-      refs.retryTimerRef.current = setTimeout(() => {
-        refs.retryTimerRef.current = null;
-        if (isRunnerActiveFor(refs, client, effect.generation)) {
-          dispatchLiveSyncEvent(client, refs, {
-            generation: effect.generation,
-            type: "retry-start",
-          });
-        }
-      }, effect.delayMs);
+      scheduleRetry(client, refs, effect, () =>
+        dispatchLiveSyncEvent(client, refs, {
+          generation: effect.generation,
+          type: "retry-start",
+        }),
+      );
+      return;
+    case "schedule-credentials-retry":
+      scheduleRetry(client, refs, effect, () =>
+        dispatchLiveSyncEvent(client, refs, {
+          credentialsFingerprint: effect.credentialsFingerprint,
+          generation: effect.generation,
+          target: currentTarget(refs),
+          type: "credentials-retry-due",
+        }),
+      );
+      return;
+    case "report-device-removed":
+      refs.onDeviceRemovedRef.current();
       return;
     case "set-session":
       try {
@@ -308,7 +343,7 @@ function dispatchLiveSyncEvent(
     refs.stateRef.current,
     event,
   );
-  if (state.status !== "retrying") {
+  if (!isLiveSyncRetryPending(state)) {
     clearPendingRetryTimer(refs);
   }
   refs.stateRef.current = state;
@@ -324,11 +359,19 @@ export function applyLiveSyncInputs(
 ): ReadonlyArray<EngineLiveSyncEffect> {
   const client = refs.activeClientRef.current;
   if (!client) return [];
-  const session = refs.sessionTargetRef.current;
   return dispatchLiveSyncEvent(client, refs, {
-    target: session && { ...session, suspended: refs.suspendedRef.current },
+    target: currentTarget(refs),
     type: "inputs-changed",
   });
+}
+
+/** Starts sync again, with the sign-in data, in an engine that has neither. */
+export function restartLiveSync(refs: LiveSyncRunnerRefs): void {
+  const client = refs.activeClientRef.current;
+  if (!client) return;
+  refs.syncStartedClientRef.current = null;
+  dispatchLiveSyncEvent(client, refs, { type: "engine-restarted" });
+  applyLiveSyncInputs(refs);
 }
 
 /**

@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
 import type { DocumentStore } from "@tearleads/client-sdk";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import { readDocument } from "../harness/documentReads";
 import {
@@ -56,7 +57,7 @@ export interface LostCreate {
 }
 
 /**
- * `actor`'s first device creates a document in `folder`. The API commits the
+ * `device` of `actor` creates a document in `folder`. The API commits the
  * create and the device never sees the response: its connection is down from
  * then on, so it holds a create it still believes is unsent, and it queues
  * an edit behind it. With `seedOnly` the document is born with its text, so
@@ -68,8 +69,8 @@ export async function loseCommittedCreate(
   actor: User,
   folder: Folder,
   seedOnly = false,
+  device = actor.devices[0],
 ): Promise<LostCreate> {
-  const [device] = actor.devices;
   if (!device) throw new Error(`${actor.name} has no device`);
   const lost = device.transport.hold("after-response", isDocumentCreate);
   // The connection that drops the response stays down, so no retry reaches
@@ -150,6 +151,24 @@ export async function holdDocument(
   if (!store) throw device.failure("cannot discover the document");
 }
 
+/** `owner`'s device creates the Trash of its organization. */
+export async function createTrash(
+  world: World,
+  owner: User,
+  device: Device,
+): Promise<Folder> {
+  const created = await (await device.tree()).ensureSystemContainer(
+    deriveOrganizationTrashSystemSlot(device.organizationId),
+    "Trash",
+  );
+  if (!created) throw device.failure("could not create Trash");
+  await device.idle();
+  const parentId = world.root(owner).id;
+  expect(created.parentId).toBe(parentId);
+  world.model.addContainer({ containerId: created.id, parentId });
+  return { id: created.id, name: "Trash" };
+}
+
 async function requireNothingPending(
   device: Device,
   document: SharedDocument,
@@ -191,7 +210,7 @@ export async function moveDocument(
 }
 
 /** The folders the API holds `document` in, read through `device`. */
-async function committedLinks(
+export async function committedLinks(
   device: Device,
   document: SharedDocument,
 ): Promise<string[]> {

@@ -248,6 +248,7 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
         storage,
         client,
         &input_projs,
+        None,
         &mut merged_signers,
         &mut warmed_chains,
         now_iso,
@@ -259,7 +260,7 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
     }
     let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
     let ctx = ContainerMutationContext {
-        author: &spec.author,
+        author: spec.author.loaded()?,
         caller_keys: &merged_keys,
         user_targets: &user_targets,
         group_policies: &merged_policies,

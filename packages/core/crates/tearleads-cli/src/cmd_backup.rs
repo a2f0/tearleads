@@ -258,7 +258,7 @@ pub(crate) fn resolve_backup_password<I: CliIo>(
 /// cross-identity refusal without `--force`, security-anchor/purge conflict
 /// refusal, or missing confirmation.
 pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
-    env: &CliEnv<K, F>,
+    env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
     archive_path: &Path,
     inspect_only: bool,
@@ -335,6 +335,7 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             db,
             blobs,
             &crypto,
+            &mut env.rng,
             &env.clock,
             &archive_source,
             &restore_opts,

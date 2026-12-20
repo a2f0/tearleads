@@ -15,14 +15,13 @@ import {
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
 } from "@tearleads/client-sdk/engine-workflows";
-import { readEnrolledDeviceCryptoFromDb } from "./engineDeviceDb";
 import { syncLiveEngineCredentials } from "./engineDeviceSyncControl";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
 export function createEngineTwoFactorFacade(
   deps: EngineAuthFacadeDeps,
 ): TwoFactor {
-  const { engine, origin, shell, storage } = deps;
+  const { engine, origin, shell } = deps;
   let pendingSetupChallenge = "";
   let cachedStatus: TwoFactorStatus | null = null;
   const listeners = new Set<() => void>();
@@ -62,7 +61,7 @@ export function createEngineTwoFactorFacade(
         sessionVerified: true,
       };
       emit();
-      await syncLiveEngineCredentials(engine, shell, origin, storage);
+      await syncLiveEngineCredentials(engine, shell, origin);
       await engine.dispatch({ method: "syncNow" }).catch(() => undefined);
       return recoveryCodes;
     },
@@ -148,28 +147,17 @@ export function createEngineUserIdentitiesFacade(
 export function createEngineRuntimeFacade(
   deps: EngineAuthFacadeDeps,
 ): Tearleads["runtime"] {
-  const { origin, shell, storage } = deps;
+  const { shell } = deps;
   return {
     get version() {
       return shell.runtime.version;
     },
     input(containerId) {
       const base = shell.runtime.input(containerId);
-      const dbCrypto = readEnrolledDeviceCryptoFromDb(
-        storage.sql,
-        base.auth.userId,
-        origin,
-      );
+      // Nothing but the app's own runtime: keys that only a harness supplies
+      // hide an app that cannot work without them.
       return {
         ...base,
-        crypto: {
-          ...base.crypto,
-          artifactSigner: dbCrypto.artifactSigner ?? base.crypto.artifactSigner,
-          userEncryptionSecretKeys:
-            dbCrypto.userEncryptionSecretKeys.length > 0
-              ? dbCrypto.userEncryptionSecretKeys
-              : base.crypto.userEncryptionSecretKeys,
-        },
         infra: {
           ...base.infra,
           dbStatus: "ready",

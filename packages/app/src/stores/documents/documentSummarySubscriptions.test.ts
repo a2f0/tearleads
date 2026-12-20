@@ -26,7 +26,6 @@ test("discovery reloads local rows without replaying old titles or overriding a 
   let current = true;
   let notifyView = () => {};
   let notifyPersisted = (_summary: DocumentSummary) => {};
-  let rows = [shell];
   const stop = subscribeToDocumentSummaryDirectory({
     isCurrent: () => current,
     load: () => (++readCount === 1 ? first.promise : second.promise),
@@ -40,9 +39,6 @@ test("discovery reloads local rows without replaying old titles or overriding a 
       return () => {};
     },
     view: {
-      getSnapshot: () => ({
-        documentSummariesByContainerId: new Map([["root", rows]]),
-      }),
       subscribe: (listener) => {
         notifyView = listener;
         return () => {};
@@ -59,15 +55,16 @@ test("discovery reloads local rows without replaying old titles or overriding a 
   await second.promise;
   expect(loads).toEqual([[hydrated]]);
 
-  rows = [summary("note", "An older view title")];
-  notifyView();
-  expect(readCount).toBe(2);
-  rows = [...rows, summary("newly-discovered")];
+  // The view tells of every change in the engine, and the list is asked again.
   notifyView();
   expect(readCount).toBe(3);
+  await Bun.sleep(0);
+  expect(loads.splice(0)).toEqual([[hydrated], [hydrated]]);
+  notifyView();
+  expect(readCount).toBe(4);
   current = false;
   await second.promise;
-  expect(loads).toEqual([[hydrated]]);
+  expect(loads).toEqual([]);
   notifyPersisted(summary("old-domain"));
   expect(persisted).toEqual([hydrated]);
   stop();
@@ -96,7 +93,6 @@ function directoryHarness() {
   const persisted: DocumentSummary[] = [];
   let notifyView = () => {};
   let notifyPersisted = (_summary: DocumentSummary) => {};
-  let rows = [summary("note")];
   const stop = subscribeToDocumentSummaryDirectory({
     isCurrent: () => true,
     load: () => {
@@ -112,9 +108,6 @@ function directoryHarness() {
       return () => {};
     },
     view: {
-      getSnapshot: () => ({
-        documentSummariesByContainerId: new Map([["root", rows]]),
-      }),
       subscribe: (listener) => {
         notifyView = listener;
         return () => {};
@@ -122,12 +115,9 @@ function directoryHarness() {
     },
   });
   return {
-    discover: (id: string) => {
-      rows = [...rows, summary(id)];
-      notifyView();
-    },
     errors,
     loads,
+    notifyView: () => notifyView(),
     persist: (next: DocumentSummary) => notifyPersisted(next),
     persisted,
     reads,
@@ -139,8 +129,8 @@ test("writes during a query discard its answer and coalesce into one more pass",
   const directory = directoryHarness();
   expect(directory.reads).toHaveLength(1);
   directory.persist(summary("note", "Written"));
-  directory.discover("found");
-  directory.discover("found-again");
+  directory.notifyView();
+  directory.notifyView();
   directory.reads[0]?.resolve([summary("stale")]);
   await Bun.sleep(0);
   expect(directory.loads).toEqual([]);
@@ -164,7 +154,7 @@ test("a failed query reports only when no write landed since it started", async 
   directory.reads[1]?.reject(failure);
   await Bun.sleep(0);
   expect(directory.errors).toEqual([failure]);
-  directory.discover("found");
+  directory.notifyView();
   expect(directory.reads).toHaveLength(3);
   directory.stop();
 });
@@ -176,7 +166,7 @@ test("disposal drops the in-flight answer and ignores later events", async () =>
   directory.reads[0]?.resolve([summary("stale")]);
   await Bun.sleep(0);
   directory.persist(summary("late"));
-  directory.discover("late");
+  directory.notifyView();
   expect(directory.loads).toEqual([]);
   expect(directory.reads).toHaveLength(1);
   expect(directory.persisted).toEqual([summary("note", "Written")]);

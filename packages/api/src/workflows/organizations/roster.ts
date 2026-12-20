@@ -43,6 +43,9 @@ export function toOrganizationDirectoryUser(input: {
     updatedAt: input.rosterEntry.updatedAt.toISOString(),
     disabledAt: input.rosterEntry.disabledAt?.toISOString() ?? null,
     disabledByUserId: input.rosterEntry.disabledByUserId,
+    ...(input.user.userKeyEpoch === null
+      ? {}
+      : { userKeyEpoch: input.user.userKeyEpoch }),
   };
 }
 

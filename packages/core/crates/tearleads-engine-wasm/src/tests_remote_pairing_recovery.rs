@@ -13,13 +13,13 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root, setup_host,
 };
 
-pub(super) const CLAIM_TOKEN: &str = "claim-pair-rec-0123456789abcdef";
+pub(crate) const CLAIM_TOKEN: &str = "claim-pair-rec-0123456789abcdef";
 
-struct PairingApprovalSpec<'a> {
-    root_verify_b64: &'a str,
-    root_encap_b64: &'a str,
-    label: &'a str,
-    actor: Value,
+pub(super) struct PairingApprovalSpec<'a> {
+    pub(super) root_verify_b64: &'a str,
+    pub(super) root_encap_b64: &'a str,
+    pub(super) label: &'a str,
+    pub(super) actor: Value,
 }
 
 /// Exports a pairing that is being finished. An export never waits, so it may take
@@ -41,9 +41,29 @@ fn pair_new_device(
     spec: &PairingApprovalSpec<'_>,
 ) -> (NativeCallbackHost, WasmEngineState) {
     let (init_host, mut init_state) = setup_host(TEST_USER_ID, false);
-    let started_raw = call_ok(
+    pair_device(
         &init_host,
         &mut init_state,
+        approver_host,
+        approver_state,
+        server,
+        spec,
+    );
+    (init_host, init_state)
+}
+
+/// Pairs the install `init_host`, which may have had a device before.
+pub(super) fn pair_device(
+    init_host: &NativeCallbackHost,
+    init_state: &mut WasmEngineState,
+    approver_host: &NativeCallbackHost,
+    approver_state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    spec: &PairingApprovalSpec<'_>,
+) {
+    let started_raw = call_ok(
+        init_host,
+        init_state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "startDevicePairing",
@@ -51,13 +71,13 @@ fn pair_new_device(
             "descriptor": { "platform": "web", "os": "macOS" }
         }),
     );
-    let started = drive_workflow(&init_host, &mut init_state, server, started_raw);
+    let started = drive_workflow(init_host, init_state, server, started_raw);
     let swf = &started["lastWorkflowResult"];
     assert_eq!(swf["ok"], true);
     assert!(swf["data"].get("pairingToken").is_none());
     let claimed = call_ok(
-        &init_host,
-        &mut init_state,
+        init_host,
+        init_state,
         "takeRemoteWorkflowResult",
         &json!({ "workflowId": swf["requestId"].as_u64().unwrap(), "claimToken": CLAIM_TOKEN }),
     );
@@ -95,17 +115,17 @@ fn pair_new_device(
     assert_eq!(approved["lastWorkflowResult"]["ok"], true, "{approved}");
 
     let poll_raw = call_ok(
-        &init_host,
-        &mut init_state,
+        init_host,
+        init_state,
         "remoteAuthWorkflow",
         &json!({ "operation": "pollDevicePairingStatus", "pairingId": pair_id }),
     );
-    let polled = drive_workflow(&init_host, &mut init_state, server, poll_raw);
+    let polled = drive_workflow(init_host, init_state, server, poll_raw);
     assert_eq!(polled["lastWorkflowResult"]["data"]["status"], "approved");
 
     let missing_ct = call_raw(
-        &init_host,
-        &mut init_state,
+        init_host,
+        init_state,
         "remoteAuthWorkflow",
         &json!({ "operation": "finishDevicePairing", "pairingId": pair_id }),
     );
@@ -113,21 +133,21 @@ fn pair_new_device(
     assert_eq!(missing_ct["code"], "invalid_params");
 
     let fin_raw = call_ok(
-        &init_host,
-        &mut init_state,
+        init_host,
+        init_state,
         "remoteAuthWorkflow",
         &json!({ "operation": "finishDevicePairing", "pairingId": pair_id, "claimToken": CLAIM_TOKEN }),
     );
-    take_pairing_away(&init_host, &mut init_state, &pair_id);
-    let finished = drive_workflow(&init_host, &mut init_state, server, fin_raw);
+    take_pairing_away(init_host, init_state, &pair_id);
+    let finished = drive_workflow(init_host, init_state, server, fin_raw);
     let fwf = &finished["lastWorkflowResult"];
     assert_eq!(fwf["ok"], true, "{fwf}");
     assert_eq!(fwf["sensitiveResultAvailable"], true);
     assert!(fwf["data"].get("token").is_none());
     assert_eq!(finished["authenticated"], true);
     let claimed_fin = call_ok(
-        &init_host,
-        &mut init_state,
+        init_host,
+        init_state,
         "takeRemoteWorkflowResult",
         &json!({ "workflowId": fwf["requestId"].as_u64().unwrap(), "claimToken": CLAIM_TOKEN }),
     );
@@ -137,12 +157,11 @@ fn pair_new_device(
             .unwrap()
             .starts_with("secret-tok-")
     );
-    let mut storage = HostStoragePort::new(&init_host);
+    let mut storage = HostStoragePort::new(init_host);
     let row = get_user_device_enrollment(&mut storage, "https://api.tearleads.test", TEST_USER_ID)
         .unwrap()
         .unwrap();
     assert_eq!(row.status, DeviceEnrollmentStatus::Enrolled);
-    (init_host, init_state)
 }
 
 #[test]

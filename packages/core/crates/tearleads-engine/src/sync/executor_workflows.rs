@@ -17,15 +17,18 @@ use super::executor::{
 use super::executor_attach::execute_attachment_sync;
 use super::executor_authz::build_current_document_authorization;
 use super::executor_doc::execute_document_sync;
+use super::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
 use super::executor_doc_ops::create_document_in_container;
 use super::executor_doc_promote::promote_local_document_in_container;
 use super::executor_doc_purge::{
     fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
 };
 use super::executor_keys::verify_and_unwrap_container_impl;
+use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
+use super::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use super::step_attach::{AttachmentSyncStepMachine, HydratedAttachmentDownload};
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
@@ -44,6 +47,7 @@ pub enum DocumentSyncPassOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct DocumentSyncPrefetchOptions {
     /// Additional document IDs to prefetch in a batched writer-projection query.
+    /// Unused for a folder's name document, which is asked for by its folder.
     pub extra_prefetch_doc_ids: Vec<String>,
     /// Additional `(container_id, metadata_document_id)` pairs to prefetch in a
     /// batched container metadata query.
@@ -200,8 +204,10 @@ impl DefaultSyncLaneExecutor {
         )
     }
 
-    /// Signs and submits `POST /documents/{document_id}/purge`, then verifies and
-    /// commits the returned terminal purge proof in SQLite.
+    /// Reads the document's verified head and, only if it is still where it is
+    /// `expected`, signs and submits `POST /documents/{document_id}/purge` and
+    /// commits the returned terminal purge proof in SQLite. A note that is held for
+    /// somebody else's document is freed from it and kept.
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, HTTP, signature, or SQLite failure.
@@ -218,17 +224,33 @@ impl DefaultSyncLaneExecutor {
         rng: &mut R,
         held_citations: &mut HeldProjectionCitations,
         app_kind: &str,
+        local_id: &str,
         document_id: &str,
+        expected: &ExpectedPurgePlacement,
         now_iso: &str,
-    ) -> Result<CommittedDocumentPurge, SyncError> {
+    ) -> Result<DocumentPurgeOutcome, SyncError> {
+        let head = fetch_and_verify_document_projection(
+            self,
+            storage,
+            client,
+            held_citations,
+            document_id,
+            now_iso,
+        )?;
+        let note = HeldNote::new(app_kind, local_id, document_id);
+        if is_freed_before_purge(self, storage, rng, client, note, &head, now_iso)? {
+            return Ok(DocumentPurgeOutcome::Kept);
+        }
         submit_and_commit_document_purge(
             self,
             storage,
             client,
             rng,
-            held_citations,
             app_kind,
+            local_id,
             document_id,
+            &head,
+            expected,
             now_iso,
         )
     }

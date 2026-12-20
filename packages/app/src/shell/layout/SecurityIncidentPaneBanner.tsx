@@ -27,7 +27,7 @@ function SecurityIncidentPaneBannerView({
 }) {
   const incident = getMostUrgentSecurityIncident(incidents);
   if (!incident) return null;
-  const { recovery } = getSecurityIncidentGuidance(incident.code);
+  const { recovery } = getSecurityIncidentGuidance(incident);
   return (
     <div className="security-incident-pane-banner" hidden={hidden}>
       <MiniAppNoticeBanner
