@@ -186,12 +186,14 @@ export async function runEngineCheckHeldAttachments(
     await checkFile(ctx, slotId);
   }
   if (unaskedLostFiles(ctx).length === 0) return;
+  const scope = ctx.getDomainScope();
   const isReady = await ctx.client.dispatch({ method: "syncStatus" }).then(
     (answer) =>
       answer.kind === "syncStatus" && isEngineSyncReady(answer.status),
     () => false,
   );
-  if (isReady) await requestLostFiles(ctx);
+  // An answer from before another sign-in says nothing about its sync.
+  if (isReady && ctx.getDomainScope() === scope) await requestLostFiles(ctx);
 }
 
 /** After a sync: looks again for the files that were lost, and only for them. */

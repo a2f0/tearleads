@@ -49,21 +49,32 @@ test("opening a document, a new connection, and a new sign-in check its held fil
     view.rerender(open());
     expect(check).toHaveBeenCalledTimes(2);
 
-    // The same user signs in twice.
-    for (const calls of [3, 4]) {
+    const setSession = (isAuthenticated: boolean, authToken: string | null) => {
       client.session.setContext({
-        authToken: `token-${calls}`,
+        authToken,
         containerId: "folder",
         defaultOrganizationId: "organization",
-        isAuthenticated: true,
+        isAuthenticated,
         isRoot: false,
         organizationId: "organization",
-        userId: "another-user",
+        userId: "user",
       });
       runtime.mockReturnValue({ ...offline });
       view.rerender(open());
-      expect(check).toHaveBeenCalledTimes(calls);
-    }
+    };
+    // After a reload the user is known, but not signed in yet.
+    setSession(false, null);
+    const { domainScope } = client.runtime.input().state;
+    expect(check).toHaveBeenCalledTimes(2);
+
+    setSession(true, "first");
+    expect(client.runtime.input().state.domainScope).toBe(domainScope);
+    expect(check).toHaveBeenCalledTimes(3);
+
+    // The same user signs in once more.
+    setSession(true, "second");
+    expect(client.runtime.input().state.domainScope).not.toBe(domainScope);
+    expect(check).toHaveBeenCalledTimes(4);
   } finally {
     resolve.mockRestore();
     check.mockRestore();

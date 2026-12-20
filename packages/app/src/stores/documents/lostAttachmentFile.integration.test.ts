@@ -312,6 +312,28 @@ test("a request that a sign-out cuts off does not count after the next sign-in",
   expect(requests()).toBe(2);
 });
 
+test("a sync that was ready before another sign-in is no reason to ask", async () => {
+  const { engine, requests } = engineWithRequests();
+  const answer = Promise.withResolvers<void>();
+  const reached = Promise.withResolvers<void>();
+  const late = engineWithDispatch(engine, async (command, send) => {
+    const status = await send(command);
+    if (command.method !== "syncStatus") return status;
+    reached.resolve();
+    await answer.promise;
+    return status;
+  });
+  signIn("alice");
+  await loseFile();
+  const check = checkFiles(late);
+  await reached.promise;
+  vault.tearleads.session.logout();
+  signIn("alice");
+  answer.resolve();
+  await check;
+  expect(requests()).toBe(0);
+});
+
 test("a note from an earlier sign-in does not make requests repeat", async () => {
   const otherNote = await vault.openNote(vault.client, "note-other-file");
   await otherNote.attachFiles([UPLOAD]);
