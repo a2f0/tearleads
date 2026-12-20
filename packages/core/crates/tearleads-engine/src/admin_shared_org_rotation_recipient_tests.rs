@@ -2,17 +2,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin,
+    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use crate::admin::policy_types::PrincipalHeadRef;
 use crate::admin::roster_vouching::RosterRecipientAdmission;
-use crate::admin::shared_org_rotation::ROTATION_OPERATION;
+use crate::admin::shared_org_rotation::{KeyLookState, ROTATION_OPERATION};
 use crate::admin::shared_org_rotation_members::pin_of_admitted;
 use crate::admin_roster_vouching_fixtures::RosterUser;
 use crate::admin_shared_org_rotation_fixtures::{
-    ADMIN_GRP, ALICE, CAROL, DAVE, FounderPin, MEMBER_GRP, Member, ORG_ID, ORIGIN, SharedOrg,
+    ADMIN_GRP, ALICE, CAROL, DAVE, Failure, FounderPin, MEMBER_GRP, Member, ORG_ID, ORIGIN,
+    SharedOrg,
 };
 use crate::admin_shared_org_rotation_history_fixtures::{ManyRng, STATES_PER_PAGE};
 use crate::sync::SyncError;
@@ -46,6 +47,17 @@ fn org(
     org
 }
 
+/// Alice, Bob and Dave, whom Bob's install knows by `daves_pin`.
+fn org_with_dave(rng: &mut TestRng, daves_pin: IdentityPinProvenance) -> (RosterUser, SharedOrg) {
+    let dave = RosterUser::create(rng, DAVE);
+    let member = Member {
+        user: &dave,
+        pin: Some(daves_pin),
+    };
+    let org = SharedOrg::create(rng, &[member]);
+    (dave, org)
+}
+
 /// Runs until the rotation ends with a refusal that is about Dave, and returns it.
 fn refusal(org: &mut SharedOrg, rng: &mut TestRng) -> String {
     let (rotated, refusals) = org.rotate_what_is_possible(rng);
@@ -77,12 +89,7 @@ fn a_verified_administrator_vouches_for_the_members_they_added() {
 #[test]
 fn a_long_history_is_read_to_its_end() {
     let mut rng = TestRng(119);
-    let dave = RosterUser::create(&mut rng, DAVE);
-    let member = Member {
-        user: &dave,
-        pin: ON_SIGHT,
-    };
-    let mut org = SharedOrg::create(&mut rng, &[member]);
+    let (dave, mut org) = org_with_dave(&mut rng, IdentityPinProvenance::Observed);
     assert_eq!(org.rotate_all(&mut rng), [""; 0]);
 
     let newer = STATES_PER_PAGE + 8;
@@ -99,6 +106,50 @@ fn a_long_history_is_read_to_its_end() {
             |request: &String| request.contains(&path) && request.ends_with(&second_page);
         assert!(org.http.requests.iter().any(reads_it), "{kind}");
     }
+}
+
+/// Alice's device signed the newest states. Its key is only in her device chain.
+#[test]
+fn a_signer_whose_devices_cannot_be_read_now_is_not_refused() {
+    let mut rng = TestRng(120);
+    let (dave, mut org) = org_with_dave(&mut rng, IdentityPinProvenance::Link);
+    org.renew_members_key(&mut ManyRng(0), &[&dave], 1);
+    let devices = format!("/auth/device-states/{ALICE}");
+    org.http.fail(&devices, Failure::Status(503), 1);
+
+    let err = org.rotate(&mut rng).unwrap_err();
+    assert!(
+        matches!(err, SyncError::HttpStatus { status: 503, .. }),
+        "{err}"
+    );
+    assert_eq!(org.rotate_all(&mut rng), [""; 0]);
+}
+
+/// Bob opens Alice's link while his install looks at a large organization. She
+/// vouches for everyone then, also for those who were refused before.
+#[test]
+fn a_look_takes_in_whom_the_user_verifies_meanwhile() {
+    let mut rng = TestRng(116);
+    let mut many = ManyRng(0);
+    let users: Vec<_> = (0..30)
+        .map(|n| {
+            let user_id = format!("eeeeeeee-eeee-4eee-8eee-{n:012}");
+            RosterUser::create_with_device(&mut many, Box::leak(user_id.into_boxed_str())).0
+        })
+        .collect();
+    let members: Vec<_> = users
+        .iter()
+        .map(|user| Member { user, pin: None })
+        .collect();
+    let by_sight = FounderPin::Hers(IdentityPinProvenance::Observed);
+    let mut org = SharedOrg::create_trusting(&mut rng, &members, &by_sight);
+    org.renew_founders_key(&mut rng);
+    let first = org.rotate(&mut rng).unwrap();
+    assert!(matches!(first.state, KeyLookState::Unfinished));
+
+    let verified = org.alice.pin(IdentityPinProvenance::Link);
+    let _ = upsert_trusted_user_identity_pin(&mut org.bob_device.db, &verified).unwrap();
+    assert_eq!(org.rotate_all(&mut rng), [ADMIN_GRP, MEMBER_GRP]);
 }
 
 /// Bob's install knows Alice only by sight, so she vouches for nobody.

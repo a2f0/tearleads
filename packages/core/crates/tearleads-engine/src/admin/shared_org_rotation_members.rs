@@ -1,7 +1,7 @@
 //! How [`super::shared_org_rotation`] learns the members' keys, and which of
 //! them it may wrap to.
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
@@ -10,14 +10,13 @@ use tearleads_client::repos::identity_pins::{
 
 use super::http::AdminHttpClient;
 use super::member_key_look::{ReadMemberChain, UnfinishedKeyLook};
-use super::personal_org_rotation_trust::ResolvedRotationTrust;
+use super::personal_org_rotation_trust::{ResolvedRotationTrust, read_device_chain};
 use super::roster_vouching::{RosterRecipientAdmission, VerifyRosterRecipientInput};
 use super::roster_vouching_cache::decode_pin_root_keys;
 use super::roster_vouching_session::{RosterVouching, record_refused_user};
 use super::shared_org_rotation::{ROTATION_OPERATION, RotationRun};
 use super::shared_org_rotation_refusals::is_temporary;
 use crate::sync::SyncError;
-use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
 
 /// Whether a step of the look got through all members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,13 +27,13 @@ pub(super) enum Progress {
 }
 
 /// Reads the current key of every user in `user_ids`.
-pub(super) fn read_member_keys<'a, S, H, K>(
+pub(super) fn read_member_keys<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     trust: &mut ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     run: &RotationRun<'_>,
-    user_ids: impl Iterator<Item = &'a str>,
+    user_ids: &BTreeSet<String>,
 ) -> Result<Progress, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -52,7 +51,7 @@ where
             Ok(()) => {}
             Err(err) if is_temporary(&err) => return Err(err),
             Err(err) => {
-                let _ = look.refused.insert(user_id.to_owned(), Arc::new(err));
+                look.refuse_member(user_id.clone(), err);
             }
         }
     }
@@ -78,16 +77,13 @@ where
         None => admitted_identity(storage, client, trust, look, run, user_id)?,
     };
     let (root_signing_public_key, root_recovery_public_key) = decode_pin_root_keys(&pin)?;
-    let synced = sync_user_device_chain(
+    let synced = read_device_chain(
         storage,
-        client.as_sync_client_mut(),
-        SyncUserDeviceChainParams {
-            user_id,
-            root_signing_public_key: &root_signing_public_key,
-            root_recovery_public_key: &root_recovery_public_key,
-            starting_chain: None,
-            now_iso: run.now_iso,
-        },
+        client,
+        user_id,
+        &root_signing_public_key,
+        &root_recovery_public_key,
+        run.now_iso,
     )
     .inspect_err(|err| {
         record_refused_user(
@@ -139,7 +135,7 @@ where
             Err(err) if is_temporary(&err) => return Err(err),
             Err(err) => {
                 trust.remove_target(&user_id);
-                let _ = look.refused.insert(user_id, Arc::new(err));
+                look.refuse_member(user_id, err);
             }
         }
     }

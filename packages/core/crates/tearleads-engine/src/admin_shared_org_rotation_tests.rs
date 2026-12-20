@@ -3,11 +3,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_client::repos::incidents::list_security_incidents;
 
 use crate::admin::shared_org_rotation::KeyLookState;
 use crate::admin_roster_vouching_fixtures::RosterUser;
 use crate::admin_shared_org_rotation_fixtures::{
-    ADMIN_GRP, ALICE, BOB, CAROL, CommitFate, FounderPin, MEMBER_GRP, Member, SharedOrg,
+    ADMIN_GRP, ALICE, BOB, CAROL, CommitFate, Failure, FounderPin, MEMBER_GRP, Member, SharedOrg,
 };
 use crate::admin_shared_org_rotation_history_fixtures::ManyRng;
 use crate::sync::SyncError;
@@ -48,17 +49,25 @@ fn an_administrator_who_is_not_the_founder_rotates() {
     assert_eq!(org.http.rotated, [MEMBER_GRP]);
 }
 
-/// The whole organization is signed with the root key that the server shows as
-/// Alice's. It counts only if it is the one that Bob has pinned.
+/// The whole organization is signed with a root key that is not the one that Bob
+/// has pinned as Alice's. The server shows the devices of that key, or Alice's.
 #[test]
 fn the_root_key_of_an_administrator_comes_from_the_pinned_identity() {
-    let mut rng = TestRng(92);
-    let another = RosterUser::create(&mut rng, ALICE);
-    let mut org = org_after_carols_removal(&mut rng, &FounderPin::Of(Box::new(another)));
+    for shows_her_devices in [false, true] {
+        let mut rng = TestRng(92);
+        let pinned = FounderPin::Of(Box::new(RosterUser::create(&mut rng, ALICE)));
+        let mut org = org_after_carols_removal(&mut rng, &pinned);
+        if shows_her_devices && let FounderPin::Of(alice) = &pinned {
+            org.http.show_user(alice);
+        }
 
-    let result = org.rotate(&mut rng);
-    assert!(matches!(result, Err(SyncError::Keying(_))), "{result:?}");
-    assert_eq!(org.http.rotated, [""; 0]);
+        let result = org.rotate(&mut rng);
+        assert!(
+            matches!(result, Err(SyncError::Keying(_))),
+            "{shows_her_devices}: {result:?}"
+        );
+        assert_eq!(org.http.rotated, [""; 0]);
+    }
 }
 
 /// Bob's install has never seen Alice's identity, which is no fault of the server.
@@ -72,22 +81,28 @@ fn an_unknown_founder_stops_the_rotation_without_blaming_the_server() {
     assert!(!matches!(err, SyncError::Keying(_)), "{err}");
 }
 
-/// Nobody may take it for a look that found nothing.
+/// Nobody may take it for a look that found nothing, or for a refusal.
 #[test]
 fn a_look_fails_if_the_server_does_not_answer() {
     let carols_chain = format!("/auth/device-states/{CAROL}");
     let members = format!("/principals/group/{MEMBER_GRP}/policy");
-    for path in [carols_chain, members] {
-        let mut rng = TestRng(94);
-        let mut org = org_after_carols_removal(&mut rng, &HERS);
-        org.http.fail(&path, 503, 1);
+    let failures = [
+        Failure::Status(503),
+        Failure::NoConnection,
+        Failure::IsCutOff,
+    ];
+    for path in [&carols_chain, &members] {
+        for failure in failures {
+            let mut rng = TestRng(94);
+            let mut org = org_after_carols_removal(&mut rng, &HERS);
+            org.http.fail(path, failure, 1);
 
-        let err = org.rotate(&mut rng).unwrap_err();
-        assert!(
-            matches!(err, SyncError::HttpStatus { status: 503, .. }),
-            "{path}: {err}"
-        );
-        assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP], "{path}");
+            let outcome = org.rotate(&mut rng);
+            assert!(outcome.is_err(), "{path}, {failure:?}: {outcome:?}");
+            let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+            assert!(incidents.is_empty(), "{path}, {failure:?}: {incidents:?}");
+            assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP], "{path}");
+        }
     }
 }
 

@@ -1,0 +1,92 @@
+//! The signed policies that [`super::shared_org_rotation`] reads.
+
+use serde_json::Value;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+
+use super::http::AdminHttpClient;
+use super::personal_org_rotation_trust::{
+    ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
+    load_org_and_descriptor,
+};
+use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_types::OrganizationAuthorityDescriptor;
+use super::shared_org_rotation::RotationRun;
+use crate::sync::SyncError;
+
+pub(super) struct LoadedOrganization {
+    pub(super) summary: VerifiedPrincipalHistorySummary,
+    pub(super) descriptor: OrganizationAuthorityDescriptor,
+    pub(super) admins: VerifiedPrincipalHistorySummary,
+    /// The `Admins` history as the states of the other groups cite it.
+    pub(super) admins_authority: Value,
+}
+
+pub(super) fn load_organization<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &ResolvedRotationTrust,
+    organization_id: &str,
+    now_iso: &str,
+    now_epoch_ms: i64,
+) -> Result<LoadedOrganization, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let (summary, descriptor) = load_org_and_descriptor(
+        storage,
+        client,
+        trust,
+        organization_id,
+        now_iso,
+        now_epoch_ms,
+    )?;
+    let admins = load_group_summary(
+        storage,
+        client,
+        trust,
+        organization_id,
+        &descriptor.admin_group_id,
+        find_group_head_hash(&descriptor, &descriptor.admin_group_id),
+        None,
+        now_iso,
+        now_epoch_ms,
+    )?;
+    let admins_authority = build_ext_auth_json(&admins);
+    Ok(LoadedOrganization {
+        summary,
+        descriptor,
+        admins,
+        admins_authority,
+    })
+}
+
+pub(super) fn load_group<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &ResolvedRotationTrust,
+    run: &RotationRun<'_>,
+    organization: &LoadedOrganization,
+    group_id: &str,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    if group_id == organization.descriptor.admin_group_id {
+        return Ok(organization.admins.clone());
+    }
+    load_group_summary(
+        storage,
+        client,
+        trust,
+        run.organization_id,
+        group_id,
+        find_group_head_hash(&organization.descriptor, group_id),
+        Some(&organization.admins_authority),
+        run.now_iso,
+        run.now_epoch_ms,
+    )
+}

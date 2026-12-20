@@ -200,6 +200,14 @@ impl WasmSyncRuntime {
                 err,
                 input.now_iso,
             );
+            // Nobody asked for a rotation, so nobody else tells who shows incidents.
+            if input.spec.operation_name() == "flushPersonalOrgRotation"
+                && let RemoteStepOutcome::Finished {
+                    invalidate_slices, ..
+                } = &mut step_result
+            {
+                invalidate_slices.push("system-monitor");
+            }
         }
 
         self.apply_tape_step_outcome(

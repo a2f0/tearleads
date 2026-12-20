@@ -79,6 +79,23 @@ pub(super) fn missing_device_signers(
     missing.into_iter().collect()
 }
 
+/// Whether nobody who signed one of `entries` with a key that `signers` lacks is
+/// pinned here. This install cannot check their signatures then, which is no
+/// evidence against the server. A pinned user's chain without the key is.
+pub(super) fn lacks_only_unpinned_signers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    entries: &[Value],
+    signers: &[PrincipalPolicySignerKey],
+) -> bool {
+    let unknown = missing_device_signers(entries, signers, &BTreeSet::new());
+    !unknown.is_empty()
+        && unknown.iter().all(|user_id| {
+            let pin = get_trusted_user_identity_pin(storage, api_origin, user_id);
+            matches!(pin, Ok(None))
+        })
+}
+
 pub(super) fn pinned_chain_target<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,

@@ -34,6 +34,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SessionContext;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, hex_lower};
+use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
@@ -41,6 +42,7 @@ pub(crate) const BOB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 pub(crate) const NOW_MS: u64 = 1_775_100_000_000;
 
 const STALE: &str = "Principal policy state is stale";
+const FOLDER_QUERY: &str = "/containers/writer-projections/query";
 
 /// What becomes of a rotation that the server gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,13 +57,26 @@ pub(crate) enum CommitFate {
     AnswerIsLost,
 }
 
+/// Why a request gets no usable answer.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Failure {
+    Status(u16),
+    NoConnection,
+    /// The answer breaks off.
+    IsCutOff,
+}
+
 /// Answers for one organization, and takes new states of its groups.
 pub(crate) struct SharedOrgHttp {
     users: BTreeMap<String, (Value, Value)>,
+    /// Device lists that are shown once, before the ones in `users`.
+    shown_first: BTreeMap<String, Value>,
     /// States by principal id, oldest first.
     pub(crate) policies: BTreeMap<String, Vec<StoredPolicy>>,
-    /// Paths that fail, with the status and how many times they still do.
-    pub(crate) failures: Vec<(String, u16, usize)>,
+    /// The folders that `Members` may read, by id.
+    pub(crate) folders: Vec<Value>,
+    /// Paths that fail, how, and how many times they still do.
+    failures: Vec<(String, Failure, usize)>,
     pub(crate) requests: Vec<String>,
     /// The groups that got a new key, in order.
     pub(crate) rotated: Vec<String>,
@@ -81,14 +96,25 @@ impl SharedOrgHttp {
             .insert(user.user_id.to_owned(), (user.identity_response(), chain));
     }
 
-    pub(crate) fn fail(&mut self, path: &str, status: u16, times: usize) {
-        self.failures.push((path.to_owned(), status, times));
+    /// Shows the device list of `user` once, then the one it shows now.
+    pub(crate) fn show_list_first(&mut self, user: &RosterUser) {
+        let chain = json!({ "head": user.device_head, "links": user.device_links });
+        let _ = self.shown_first.insert(user.user_id.to_owned(), chain);
+    }
+
+    pub(crate) fn fail(&mut self, path: &str, failure: Failure, times: usize) {
+        self.failures.push((path.to_owned(), failure, times));
     }
 
     /// How often the device chain of `user_id` was read.
     pub(crate) fn chain_reads(&self, user_id: &str) -> usize {
         let path = format!("/auth/device-states/{user_id}");
         let is_read = |request: &&String| request.split('?').next() == Some(path.as_str());
+        self.requests.iter().filter(is_read).count()
+    }
+
+    pub(crate) fn folder_reads(&self) -> usize {
+        let is_read = |request: &&String| request.as_str() == FOLDER_QUERY;
         self.requests.iter().filter(is_read).count()
     }
 
@@ -195,13 +221,30 @@ impl HttpPort for SharedOrgHttp {
         let target = request.url.strip_prefix(ORIGIN).unwrap_or(&request.url);
         self.requests.push(target.to_owned());
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        if let Some((_, status, times)) = self
+        if let Some((_, failure, times)) = self
             .failures
             .iter_mut()
             .find(|(failing, _, times)| failing == path && *times > 0)
         {
             *times -= 1;
-            return Ok(json_resp(*status, &json!({ "error": "not now" })));
+            return match *failure {
+                Failure::Status(status) => Ok(json_resp(status, &json!({ "error": "not now" }))),
+                Failure::NoConnection => Err(PortError::Network("no connection".to_owned())),
+                Failure::IsCutOff => {
+                    let mut answer = json_resp(200, &json!({ "links": [] }));
+                    let _ = answer.body.pop();
+                    Ok(answer)
+                }
+            };
+        }
+        if let Some(user_id) = path.strip_prefix("/auth/device-states/")
+            && let Some(first) = self.shown_first.remove(user_id)
+        {
+            return Ok(json_resp(200, &first));
+        }
+        if path == FOLDER_QUERY {
+            let folders: Vec<&Value> = self.folders.iter().collect();
+            return Ok(encode_container_query_response(&folders));
         }
         if request.method == HttpMethod::Put {
             let group_id = path
@@ -286,7 +329,9 @@ impl SharedOrg {
 
         let mut http = SharedOrgHttp {
             users: BTreeMap::new(),
+            shown_first: BTreeMap::new(),
             policies: BTreeMap::new(),
+            folders: Vec::new(),
             failures: Vec::new(),
             requests: Vec::new(),
             rotated: Vec::new(),
@@ -309,6 +354,7 @@ impl SharedOrg {
             .insert(MEMBER_GRP.to_owned(), stored(&member_states));
         let [_, newest_organization] = organization;
         let newest = NewestStates {
+            others: Vec::new(),
             admins: newest_admins,
             members: member_states.into_iter().next_back().unwrap(),
             organization: newest_organization,

@@ -9,9 +9,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
+use tearleads_client::repos::identity_pins::list_verified_user_ids;
 
 use super::http::AdminHttpClient;
 use super::member_key_look::{LookedAtMembers, UnfinishedKeyLook, WrappedMember};
@@ -19,13 +18,12 @@ use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotation
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::{is_rotation_pending, recover_pending_rotation_journal};
 use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
-    load_org_and_descriptor, trust_own_devices,
+    ResolvedRotationTrust, find_group_head_hash, trust_own_devices,
 };
-use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use super::policy_types::OrganizationAuthorityDescriptor;
 use super::shared_org_rotation_members::{Progress, admit_recipients, read_member_keys};
+use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use super::shared_org_rotation_refusals::{KeyRefusal, is_temporary, list_refusals, refuse_group};
 use crate::sync::SyncError;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -59,6 +57,8 @@ pub struct SharedOrgRotationOutcome {
     pub rotated_group_ids: Vec<String>,
     /// Whether the caller has to run the rotation again.
     pub state: KeyLookState,
+    /// Whether this run refused a member or a group, which may be an incident.
+    pub refused_now: bool,
     /// Cache/executor warming side effects.
     pub effects: PersonalOrgRotationEffects,
 }
@@ -70,14 +70,6 @@ pub(super) struct RotationRun<'a> {
     pub(super) stop_at: usize,
     pub(super) now_iso: &'a str,
     pub(super) now_epoch_ms: i64,
-}
-
-struct LoadedOrganization {
-    summary: VerifiedPrincipalHistorySummary,
-    descriptor: OrganizationAuthorityDescriptor,
-    admins: VerifiedPrincipalHistorySummary,
-    /// The `Admins` history as the states of the other groups cite it.
-    admins_authority: Value,
 }
 
 /// Whether the group's key is wrapped for a key that a member has replaced.
@@ -100,107 +92,34 @@ fn groups_to_rotate(
     trust: &ResolvedRotationTrust,
     descriptor: &OrganizationAuthorityDescriptor,
 ) -> Vec<String> {
-    let wraps_of = |state_hash: &str| look.groups.get(state_hash).map(Arc::as_ref);
     let knows_all = |wraps: &[WrappedMember]| {
         wraps
             .iter()
             .all(|wrap| trust.member_targets.contains_key(&wrap.user_id))
     };
-    let admins = find_group_head_hash(descriptor, &descriptor.admin_group_id).and_then(wraps_of);
+    let admins = find_group_head_hash(descriptor, &descriptor.admin_group_id)
+        .and_then(|state_hash| look.wraps_of(state_hash));
     if !admins.is_some_and(knows_all) {
         return Vec::new();
     }
-    let mut stale: Vec<String> = descriptor
-        .group_heads
-        .iter()
-        .filter(|head| !look.refused_groups.contains_key(&head.state_hash))
-        .filter(|head| {
-            wraps_of(&head.state_hash)
-                .is_some_and(|wraps| knows_all(wraps) && has_outdated_member(wraps, trust))
-        })
-        .map(|head| head.principal_id.clone())
-        .collect();
-    let rank = |group_id: &String| match group_id {
-        id if *id == descriptor.admin_group_id => 0,
-        id if *id == descriptor.member_group_id => 2,
-        _ => 1,
-    };
-    sort_stable_by(&mut stale, |a, b| {
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| compare_canonical_strings(a, b))
-    });
-    stale
-}
-
-fn load_organization<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    trust: &ResolvedRotationTrust,
-    organization_id: &str,
-    now_iso: &str,
-    now_epoch_ms: i64,
-) -> Result<LoadedOrganization, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let (summary, descriptor) = load_org_and_descriptor(
-        storage,
-        client,
-        trust,
-        organization_id,
-        now_iso,
-        now_epoch_ms,
-    )?;
-    let admins = load_group_summary(
-        storage,
-        client,
-        trust,
-        organization_id,
-        &descriptor.admin_group_id,
-        find_group_head_hash(&descriptor, &descriptor.admin_group_id),
-        None,
-        now_iso,
-        now_epoch_ms,
-    )?;
-    let admins_authority = build_ext_auth_json(&admins);
-    Ok(LoadedOrganization {
-        summary,
-        descriptor,
-        admins,
-        admins_authority,
-    })
-}
-
-fn load_group<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    trust: &ResolvedRotationTrust,
-    run: &RotationRun<'_>,
-    organization: &LoadedOrganization,
-    group_id: &str,
-) -> Result<VerifiedPrincipalHistorySummary, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    if group_id == organization.descriptor.admin_group_id {
-        return Ok(organization.admins.clone());
+    let (mut first, mut others, mut last) = (Vec::new(), Vec::new(), Vec::new());
+    for head in &descriptor.group_heads {
+        let is_stale = !look.refused_groups.contains_key(&head.state_hash)
+            && look
+                .wraps_of(&head.state_hash)
+                .is_some_and(|wraps| knows_all(wraps) && has_outdated_member(wraps, trust));
+        if is_stale {
+            let turn = match &head.principal_id {
+                id if *id == descriptor.admin_group_id => &mut first,
+                id if *id == descriptor.member_group_id => &mut last,
+                _ => &mut others,
+            };
+            turn.push(head.principal_id.clone());
+        }
     }
-    load_group_summary(
-        storage,
-        client,
-        trust,
-        run.organization_id,
-        group_id,
-        find_group_head_hash(&organization.descriptor, group_id),
-        Some(&organization.admins_authority),
-        run.now_iso,
-        run.now_epoch_ms,
-    )
+    first.append(&mut others);
+    first.append(&mut last);
+    first
 }
 
 /// Reads the members of every group. A read that failed ends the look with an
@@ -245,15 +164,16 @@ where
                 continue;
             }
         };
-        let wraps = snapshot
-            .member_envelopes
-            .into_iter()
-            .map(|envelope| WrappedMember {
+        let mut wraps = Vec::with_capacity(snapshot.member_envelopes.len());
+        for envelope in snapshot.member_envelopes {
+            wraps.push(WrappedMember {
                 user_id: envelope.user_id,
                 user_key_epoch: envelope.user_key_epoch,
-            })
-            .collect();
-        let _ = look.groups.insert(head.state_hash.clone(), wraps);
+            });
+        }
+        let _ = look
+            .groups
+            .insert(head.state_hash.clone(), Arc::from(wraps));
     }
     Ok(Progress::Done)
 }
@@ -277,14 +197,14 @@ where
     if read_groups(storage, client, trust, look, run, organization)? == Progress::OutOfRequests {
         return Ok(None);
     }
-    let member_ids: BTreeSet<String> = descriptor
-        .group_heads
-        .iter()
-        .filter_map(|head| look.groups.get(&head.state_hash))
-        .flat_map(|wraps| wraps.iter().map(|wrap| wrap.user_id.clone()))
-        .collect();
-    let member_ids = member_ids.iter().map(String::as_str);
-    if read_member_keys(storage, client, trust, look, run, member_ids)? == Progress::OutOfRequests {
+    let mut member_ids = BTreeSet::new();
+    for head in &descriptor.group_heads {
+        for wrap in look.wraps_of(&head.state_hash).unwrap_or_default() {
+            let _ = member_ids.insert(wrap.user_id.clone());
+        }
+    }
+    if read_member_keys(storage, client, trust, look, run, &member_ids)? == Progress::OutOfRequests
+    {
         return Ok(None);
     }
     if groups_to_rotate(look, trust, descriptor).is_empty() {
@@ -404,6 +324,7 @@ where
     let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let mut effects = PersonalOrgRotationEffects::default();
     let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
+    trust.is_shared = true;
     let recovered =
         recover_pending_rotation_journal(storage, client, actor, organization_id, &mut effects)?;
     let mut rotated_group_ids: Vec<String> = recovered.into_iter().collect();
@@ -426,17 +347,20 @@ where
         return Ok(SharedOrgRotationOutcome {
             rotated_group_ids,
             state: KeyLookState::Finished,
+            refused_now: false,
             effects,
         });
     }
 
     let members_state_hash = find_group_head_hash(descriptor, &descriptor.member_group_id)
         .ok_or_else(|| SyncError::protocol("the organization names no Members state"))?;
+    let verified = list_verified_user_ids(storage, client.as_sync_client().api_origin())?;
     look.resume(
         &LookedAtMembers {
             organization_id: organization_id.to_owned(),
             state_hash: members_state_hash.to_owned(),
         },
+        verified,
         now_ms,
     );
     for (user_id, chain) in look.usable_chains() {
@@ -480,6 +404,7 @@ where
             !is_rotated || !rest.is_empty()
         }
     };
+    let refused_now = look.end_run();
     let state = if more_to_rotate {
         KeyLookState::Unfinished
     } else {
@@ -494,6 +419,7 @@ where
     Ok(SharedOrgRotationOutcome {
         rotated_group_ids,
         state,
+        refused_now,
         effects,
     })
 }

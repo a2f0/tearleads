@@ -1,7 +1,6 @@
 //! In-memory staged identity-pin and verified device-chain cache for
 //! [`super::roster_vouching`]. Never writes to SQLite until vouching succeeds.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
@@ -10,6 +9,7 @@ use tearleads_client::repos::identity_pins::{
     upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
@@ -28,9 +28,9 @@ use crate::sync::device_chain_history::{
 pub(super) struct StagedAdmissionCache {
     api_origin: String,
     now_iso: String,
-    durable_pins: BTreeMap<String, Option<TrustedUserIdentityPin>>,
-    staged_pins: BTreeMap<String, TrustedUserIdentityPin>,
-    chains: BTreeMap<String, Option<Arc<StagedVerifiedDeviceChain>>>,
+    durable_pins: StringMap<Option<TrustedUserIdentityPin>>,
+    staged_pins: StringMap<TrustedUserIdentityPin>,
+    chains: StringMap<Option<Arc<StagedVerifiedDeviceChain>>>,
 }
 
 impl StagedAdmissionCache {
@@ -38,9 +38,9 @@ impl StagedAdmissionCache {
         Self {
             api_origin,
             now_iso,
-            durable_pins: BTreeMap::new(),
-            staged_pins: BTreeMap::new(),
-            chains: BTreeMap::new(),
+            durable_pins: StringMap::new(),
+            staged_pins: StringMap::new(),
+            chains: StringMap::new(),
         }
     }
 

@@ -1,6 +1,5 @@
 //! Verified device-chain trust resolution and history loading helpers for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use serde_json::Value;
@@ -10,13 +9,11 @@ use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
-use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::PersonalOrgRotationActor;
 use super::policy_history::{
-    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
-    fetch_and_verify_principal_policy_history,
+    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary, read_principal_history,
 };
 use super::policy_mutations::{
     MemberEncryptionTarget, OrganizationAuthorityDescriptor,
@@ -30,16 +27,20 @@ use crate::sync::device_chain::{
 use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::verified_read::ask_again_if_older;
 use crate::sync::{SyncError, WriterKeyMap, f64_to_u64, hex_lower};
 
 pub(super) struct ResolvedRotationTrust {
     pub(super) policy_signers: Vec<PrincipalPolicySignerKey>,
     pub(super) writer_signers: WriterKeyMap,
-    pub(super) member_targets: BTreeMap<String, MemberEncryptionTarget>,
+    pub(super) member_targets: StringMap<MemberEncryptionTarget>,
     pub(super) user_targets: StringMap<UserEncryptionTarget>,
     /// Groups whose policy was refused. A folder that is shared with one of them
     /// cannot get a new key, and neither can the groups it is shared with too.
     pub(super) unreadable_groups: BTreeSet<String>,
+    /// Whether the organization is shared, so that administrators whom this
+    /// install does not know may have signed its policies.
+    pub(super) is_shared: bool,
 }
 
 impl ResolvedRotationTrust {
@@ -47,9 +48,10 @@ impl ResolvedRotationTrust {
         Self {
             policy_signers: Vec::new(),
             writer_signers: WriterKeyMap::new(),
-            member_targets: BTreeMap::new(),
+            member_targets: StringMap::new(),
             user_targets: StringMap::new(),
             unreadable_groups: BTreeSet::new(),
+            is_shared: false,
         }
     }
 
@@ -193,6 +195,35 @@ impl ResolvedRotationTrust {
 
 /// Reads the devices of the user who rotates, and trusts them. Nothing is sent,
 /// not even a rotation stored earlier, for a device that was removed itself.
+/// Reads a user's device chain, and checks it against the root keys.
+pub(super) fn read_device_chain<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    now_iso: &str,
+) -> Result<SyncedUserDeviceChain, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    ask_again_if_older(|| {
+        sync_user_device_chain(
+            storage,
+            client.as_sync_client_mut(),
+            SyncUserDeviceChainParams {
+                user_id,
+                root_signing_public_key,
+                root_recovery_public_key,
+                starting_chain: None,
+                now_iso,
+            },
+        )
+    })
+}
+
 pub(super) fn trust_own_devices<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
@@ -204,16 +235,13 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let own_chain = sync_user_device_chain(
+    let own_chain = read_device_chain(
         storage,
-        client.as_sync_client_mut(),
-        SyncUserDeviceChainParams {
-            user_id: actor.user_id,
-            root_signing_public_key: actor.root_signing_public_key,
-            root_recovery_public_key: actor.root_recovery_public_key,
-            starting_chain: None,
-            now_iso,
-        },
+        client,
+        actor.user_id,
+        actor.root_signing_public_key,
+        actor.root_recovery_public_key,
+        now_iso,
     )?;
     require_active_signer(&own_chain, actor.device_id)?;
     let mut trust = ResolvedRotationTrust::new();
@@ -283,6 +311,7 @@ where
     let org_summary = read_history(
         storage,
         client,
+        trust,
         &PrincipalHistoryFetchRequest {
             organization_id,
             principal_type: "organization",
@@ -321,6 +350,7 @@ where
     read_history(
         storage,
         client,
+        trust,
         &PrincipalHistoryFetchRequest {
             organization_id,
             principal_type: "group",
@@ -336,11 +366,10 @@ where
     )
 }
 
-/// Reads a history whose signers this install may not all know. That is no
-/// evidence against the server, so it must not end as a keying refusal.
 fn read_history<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
+    trust: &ResolvedRotationTrust,
     request: &PrincipalHistoryFetchRequest<'_>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>
 where
@@ -348,16 +377,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    fetch_and_verify_principal_policy_history(storage, client, request).map_err(|err| match err {
-        SyncError::Keying(KeyingRefusal {
-            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
-            message,
-        }) => SyncError::Protocol(format!(
-            "cannot verify {} {}: {message}",
-            request.principal_type, request.principal_id
-        )),
-        err => err,
-    })
+    ask_again_if_older(|| read_principal_history(storage, client, request, trust.is_shared))
 }
 
 pub(super) fn find_group_head_hash<'a>(

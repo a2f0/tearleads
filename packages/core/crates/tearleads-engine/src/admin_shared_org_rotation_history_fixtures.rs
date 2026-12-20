@@ -13,7 +13,7 @@ use crate::admin::policy_mutations_ops::{
     build_initial_group_policy, build_initial_organization_policy, build_rotate_group_key_policy,
 };
 use crate::admin::policy_types::{
-    OrganizationAuthorityDescriptor, PrincipalHeadRef, SignedPrincipalPolicyOutput,
+    OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalSigner, SignedPrincipalPolicyOutput,
 };
 use crate::admin_personal_org_rotation_fixtures::stored_policy;
 use crate::admin_policy_tests::snapshot_from_output;
@@ -44,6 +44,8 @@ pub(crate) struct NewestStates {
     pub(crate) admins: PrincipalHeadRef,
     pub(crate) members: SignedPrincipalPolicyOutput,
     pub(crate) organization: SignedPrincipalPolicyOutput,
+    /// Groups other than `Admins` and `Members`.
+    pub(crate) others: Vec<PrincipalHeadRef>,
 }
 
 /// Cuts a whole history to the page that `query` asks for, as the API does.
@@ -61,24 +63,21 @@ pub(crate) fn one_page(mut history: Value, query: &str) -> Value {
 }
 
 impl SharedOrg {
-    /// Alice gives `Members` a new key `times` times, for the keys that the
-    /// members had at the start. The organization gets a new state each time.
+    /// Alice's device gives `Members` a new key `times` times, for the keys that
+    /// the members had at the start. The organization gets a new state each time.
     pub(crate) fn renew_members_key(
         &mut self,
         rng: &mut ManyRng,
         members: &[&RosterUser],
         times: usize,
     ) {
-        let founder = self.alice.root_signer();
-        let admins = [&self.alice, &self.bob];
-        let admin_projection = admins.map(|user| user.projection("admin"));
-        let admin_targets = admins.map(RosterUser::target);
+        let device_id = self.alice.device_signer_id();
         let mut projection = vec![
             self.alice.projection("admin"),
             self.bob.projection("member"),
         ];
         projection.extend(members.iter().map(|user| user.projection("member")));
-        let mut targets = admin_targets.to_vec();
+        let mut targets = vec![self.alice.target(), self.bob.target()];
         targets.extend(members.iter().map(|user| user.target()));
         for _ in 0..times {
             let current = snapshot_from_output(&self.newest.members, projection.clone(), vec![]);
@@ -88,36 +87,65 @@ impl SharedOrg {
                 signed_at: NOW_ISO,
                 container_mutations: None,
             };
+            let founder = device_signer(&self.alice, &device_id);
             let group = build_rotate_group_key_policy(rng, &founder, &context, &targets).unwrap();
-            let organization = build_organization_directory_successor_policy(
-                rng,
-                &founder,
-                &OrgDirectorySuccessorInput {
-                    current: &snapshot_from_output(
-                        &self.newest.organization,
-                        admin_projection.to_vec(),
-                        vec![],
-                    ),
-                    next_descriptor: &OrganizationAuthorityDescriptor {
-                        organization_id: ORG_ID.to_owned(),
-                        admin_group_id: ADMIN_GRP.to_owned(),
-                        member_group_id: MEMBER_GRP.to_owned(),
-                        group_heads: vec![self.newest.admins.clone(), group.head.clone()],
-                    },
-                    admin_projection: &admin_projection,
-                    admin_targets: &admin_targets,
-                    signer_encryption_secret_key: Some(&self.alice.enc_sk),
-                    signed_at: NOW_ISO,
-                },
-            )
-            .unwrap();
-            for (id, state) in [(MEMBER_GRP, &group), (ORG_ID, &organization)] {
-                let states = self.http.policies.get_mut(id).unwrap();
-                states.push(stored_policy(state));
-            }
+            let states = self.http.policies.get_mut(MEMBER_GRP).unwrap();
+            states.push(stored_policy(&group));
+            let heads = vec![self.newest.admins.clone(), group.head.clone()];
             self.newest.members = group;
-            self.newest.organization = organization;
+            self.sign_organization(rng, heads);
         }
+    }
+
+    /// Alice adds the group whose first state is `founded`.
+    pub(crate) fn add_group(&mut self, rng: &mut TestRng, founded: &SignedPrincipalPolicyOutput) {
+        let id = founded.head.principal_id.clone();
+        let _ = self.http.policies.insert(id, vec![stored_policy(founded)]);
+        self.newest.others.push(founded.head.clone());
+        let mut heads = vec![self.newest.admins.clone(), self.newest.members.head.clone()];
+        heads.extend(self.newest.others.iter().cloned());
+        self.sign_organization(rng, heads);
+    }
+
+    /// Alice's device signs that the organization has the groups `group_heads`.
+    pub(crate) fn sign_organization<R: RngPort>(
+        &mut self,
+        rng: &mut R,
+        group_heads: Vec<PrincipalHeadRef>,
+    ) {
+        let admins = [&self.alice, &self.bob];
+        let admin_projection = admins.map(|user| user.projection("admin"));
+        let current = &self.newest.organization;
+        let next = build_organization_directory_successor_policy(
+            rng,
+            &device_signer(&self.alice, &self.alice.device_signer_id()),
+            &OrgDirectorySuccessorInput {
+                current: &snapshot_from_output(current, admin_projection.to_vec(), vec![]),
+                next_descriptor: &OrganizationAuthorityDescriptor {
+                    organization_id: ORG_ID.to_owned(),
+                    admin_group_id: ADMIN_GRP.to_owned(),
+                    member_group_id: MEMBER_GRP.to_owned(),
+                    group_heads,
+                },
+                admin_projection: &admin_projection,
+                admin_targets: &admins.map(RosterUser::target),
+                signer_encryption_secret_key: Some(&self.alice.enc_sk),
+                signed_at: NOW_ISO,
+            },
+        )
+        .unwrap();
+        let states = self.http.policies.get_mut(ORG_ID).unwrap();
+        states.push(stored_policy(&next));
+        self.newest.organization = next;
+    }
+}
+
+fn device_signer<'a>(user: &'a RosterUser, device_id: &'a str) -> PrincipalSigner<'a> {
+    PrincipalSigner {
+        device_id,
+        signing_public_key: &user.device_sig_pk,
+        signing_secret_key: &user.device_sig_sk,
+        ..user.root_signer()
     }
 }
 

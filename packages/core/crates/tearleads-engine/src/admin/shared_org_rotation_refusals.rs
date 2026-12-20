@@ -1,15 +1,19 @@
 //! The groups that [`super::shared_org_rotation`] gives no new key, and why.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
 use super::personal_org_rotation_trust::{ResolvedRotationTrust, find_group_head_hash};
 use super::policy_types::OrganizationAuthorityDescriptor;
 use super::shared_org_rotation::{ROTATION_OPERATION, RotationRun, has_outdated_member};
-use crate::sync::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::step_projection_checkpoints::{
+    keying_incident_code, record_keying_security_incident,
+};
 use crate::sync::{SyncError, f64_to_u64};
 
 /// A group that keeps its key, although a member's key may have changed.
@@ -45,6 +49,7 @@ pub(super) fn is_temporary(err: &SyncError) -> bool {
         return true;
     }
     err.is_transient_failure()
+        || err.is_unreadable_answer()
         || matches!(
             err,
             SyncError::Port(_)
@@ -85,17 +90,71 @@ pub(super) fn refuse_group<S: StoragePort + ?Sized>(
         user_id,
         error: Arc::new(err),
     };
-    let _ = look.refused_groups.insert(state_hash.to_owned(), refusal);
+    look.refuse_group(state_hash, refusal);
+}
+
+/// Why a rotation cannot accept `folder`. A signer who has access only through a
+/// group that this look could not read looks like one without access. That is no
+/// incident if the folder, or one above it in its path, names such a group. It
+/// stays one if this install knows that such a group is another organization's.
+///
+/// The folder failed its check, so the server may have made up the grants. That
+/// decides only whether an incident is recorded: the folder is refused either
+/// way, and the group keeps its key.
+pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    err: SyncError,
+    folder: &Value,
+    organization_id: &str,
+    unread_groups: &BTreeSet<String>,
+) -> SyncError {
+    if keying_incident_code(&err) != Some("unauthorized") {
+        return err;
+    }
+    let mut unread = None;
+    for group_id in named_groups(folder) {
+        if !unread_groups.contains(group_id) {
+            continue;
+        }
+        let Ok(known) = get_principal_policy_checkpoint(storage, "group", group_id) else {
+            return err;
+        };
+        if known.is_some_and(|known| known.organization_id != organization_id) {
+            return err;
+        }
+        unread = Some(group_id);
+    }
+    match unread {
+        Some(group_id) => SyncError::Protocol(format!(
+            "a folder cannot be checked without the group {group_id}, which could not be read: {err}"
+        )),
+        None => err,
+    }
+}
+
+/// The groups that have access to `folder` or to a folder above it. A path or
+/// grants that cannot be read name none.
+fn named_groups(folder: &Value) -> impl Iterator<Item = &str> {
+    let path = folder.get("path").and_then(Value::as_array);
+    path.into_iter()
+        .flatten()
+        .filter_map(|above| above.pointer("/state/directGrants")?.as_array())
+        .flatten()
+        .filter(|grant| grant.get("subjectType").and_then(Value::as_str) == Some("group"))
+        .filter_map(|grant| grant.get("subjectId")?.as_str())
 }
 
 /// The member that an error names. It does so in its text only.
 fn named_member(look: &UnfinishedKeyLook, err: &SyncError) -> Option<String> {
     let text = err.to_string();
-    look.groups
-        .values()
-        .flat_map(|wraps| wraps.iter())
-        .find(|wrap| text.contains(&wrap.user_id))
-        .map(|wrap| wrap.user_id.clone())
+    for (_, wraps) in &look.groups {
+        for wrap in wraps.iter() {
+            if text.contains(&wrap.user_id) {
+                return Some(wrap.user_id.clone());
+            }
+        }
+    }
+    None
 }
 
 /// Whether the group may be wrapped for a key that a member has replaced. Nobody
@@ -125,9 +184,8 @@ pub(super) fn list_refusals(
     trust: &ResolvedRotationTrust,
     descriptor: &OrganizationAuthorityDescriptor,
 ) -> Vec<KeyRefusal> {
-    let wraps_of = |state_hash: &str| look.groups.get(state_hash).map(Arc::as_ref);
-    let admins: &[WrappedMember] = find_group_head_hash(descriptor, &descriptor.admin_group_id)
-        .and_then(wraps_of)
+    let admins = find_group_head_hash(descriptor, &descriptor.admin_group_id)
+        .and_then(|state_hash| look.wraps_of(state_hash))
         .unwrap_or_default();
     let mut refusals = Vec::new();
     for head in &descriptor.group_heads {
@@ -135,21 +193,22 @@ pub(super) fn list_refusals(
             refusals.push(refusal.clone());
             continue;
         }
-        let wraps = wraps_of(&head.state_hash).unwrap_or_default();
+        let wraps = look.wraps_of(&head.state_hash).unwrap_or_default();
         if !may_be_outdated(look, trust, wraps) {
             continue;
         }
-        let is_member = |user_id: &str| wraps.iter().any(|wrap| wrap.user_id == user_id);
-        let concerned = wraps
-            .iter()
-            .chain(admins.iter().filter(|admin| !is_member(&admin.user_id)));
-        refusals.extend(concerned.filter_map(|wrap| {
-            Some(KeyRefusal {
-                group_id: head.principal_id.clone(),
-                user_id: Some(wrap.user_id.clone()),
-                error: Arc::clone(look.refused.get(&wrap.user_id)?),
-            })
-        }));
+        let mut named = BTreeSet::new();
+        for wrap in wraps.iter().chain(admins) {
+            if let Some(error) = look.refused.get(&wrap.user_id)
+                && named.insert(wrap.user_id.clone())
+            {
+                refusals.push(KeyRefusal {
+                    group_id: head.principal_id.clone(),
+                    user_id: Some(wrap.user_id.clone()),
+                    error: Arc::clone(error),
+                });
+            }
+        }
     }
     refusals
 }

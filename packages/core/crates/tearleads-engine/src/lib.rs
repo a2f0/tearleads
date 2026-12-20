@@ -83,6 +83,10 @@ mod admin_roster_vouching_tests;
 #[cfg(test)]
 mod admin_shared_org_rotation_fixtures;
 #[cfg(test)]
+mod admin_shared_org_rotation_folder_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_folder_tests;
+#[cfg(test)]
 mod admin_shared_org_rotation_history_fixtures;
 #[cfg(test)]
 mod admin_shared_org_rotation_recipient_tests;

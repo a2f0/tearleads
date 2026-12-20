@@ -144,9 +144,9 @@ impl Install {
             .unwrap();
     }
 
-    /// The user opens the member's link.
-    fn verify(&mut self, user_id: &str) {
-        let user = RosterUser::create(&mut TestRng(9), DAVE);
+    /// The user opens somebody's link. Everyone has a seed of their own.
+    fn verify(&mut self, user_id: &str, seed: u8) {
+        let user = RosterUser::create(&mut TestRng(seed), DAVE);
         let pin = TrustedUserIdentityPin {
             identity_trust_domain: ORIGIN.to_owned(),
             user_id: user_id.to_owned(),
@@ -337,10 +337,11 @@ fn an_unfinished_look_does_not_count() {
     }
 }
 
-/// Opening the member's link ends such a refusal, and costs no request.
+/// Opening the link of the member ends such a refusal, and so does that of an
+/// administrator who can vouch for them. Neither costs a request.
 #[test]
-fn a_refused_member_is_tried_again_once_this_install_has_verified_them() {
-    let mut install = Install::new(&["alice", "bob"], &["alice"]);
+fn a_refused_member_is_tried_again_once_somebody_is_verified_who_can_end_it() {
+    let mut install = Install::new(&["alice", "bob", "carol"], &["alice", "carol"]);
     let refused = KeyLookState::Refused(vec![KeyRefusal {
         group_id: "members".to_owned(),
         user_id: Some("bob".to_owned()),
@@ -361,9 +362,13 @@ fn a_refused_member_is_tried_again_once_this_install_has_verified_them() {
     };
     look(&mut install);
     assert_eq!(install.begin(NOW_MS), None);
-    install.verify("bob");
-    look(&mut install);
-    // A refusal that this did not end waits again.
+    for (seed, verified) in [(9, "bob"), (10, "carol")] {
+        install.verify(verified, seed);
+        look(&mut install);
+        // A refusal that this did not end waits again.
+        assert_eq!(install.begin(NOW_MS), None);
+    }
+    install.verify("somebody else", 11);
     assert_eq!(install.begin(NOW_MS), None);
 }
 

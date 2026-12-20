@@ -11,15 +11,13 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin,
-};
+use tearleads_client::repos::identity_pins::list_verified_user_ids;
 use tearleads_client::repos::key_looks::{
     OrganizationKeyLook, get_organization_key_look, save_organization_key_look,
 };
 use tearleads_client::repos::org_read_model::{
-    OrgDirectoryUserStatus, OrgGroupRow, load_org_directory_users, load_org_groups,
-    load_org_read_model_requester,
+    OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupRow, load_org_directory_users,
+    load_org_groups, load_org_read_model_requester,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 
@@ -71,8 +69,8 @@ pub struct KeyLookFacts {
     pub feed_cursor: String,
     /// What this install knows without a request and a look could act on: member
     /// keys that are newer than the ones a group is wrapped for, as
-    /// `{userId}:{keyEpoch}`, and refused members whom it has verified itself, as
-    /// `{userId}:verified`.
+    /// `{userId}:{keyEpoch}`, and after a refusal the members whom it has verified
+    /// itself, as `{userId}:verified`.
     pub reasons: BTreeSet<String>,
     /// Whether the organization has somebody besides the user.
     pub has_other_members: bool,
@@ -174,8 +172,14 @@ pub fn record_finished_key_look<S: StoragePort + ?Sized>(
             .saturating_add(1)
     };
     let mut reasons = facts.reasons;
-    reasons.extend(verified_members(storage, api_origin, &refusals)?);
-    let reasons: Vec<String> = reasons.into_iter().collect();
+    if !refusals.is_empty() {
+        let members = load_org_directory_users(storage, organization_id)?;
+        add_verified_members(storage, api_origin, &members, &mut reasons)?;
+    }
+    let mut reasons_json = Vec::with_capacity(reasons.len());
+    for reason in &reasons {
+        reasons_json.push(Value::String(reason.clone()));
+    }
     save_organization_key_look(
         storage,
         organization_id,
@@ -183,8 +187,8 @@ pub fn record_finished_key_look<S: StoragePort + ?Sized>(
         &OrganizationKeyLook {
             looked_at_ms: now_ms,
             feed_cursor: facts.feed_cursor,
-            reasons_json: Value::from(reasons).to_string(),
-            refusals_json: Value::from(refusals).to_string(),
+            reasons_json: Value::Array(reasons_json).to_string(),
+            refusals_json: Value::Array(refusals).to_string(),
             refused_times: i64::from(refused_times),
         },
     )?;
@@ -207,20 +211,21 @@ fn read_facts<S: StoragePort + ?Sized>(
         return Ok(None);
     }
     let groups = load_org_groups(storage, organization_id)?;
-    let has_other_members = load_org_directory_users(storage, organization_id)?
+    let members = load_org_directory_users(storage, organization_id)?;
+    let has_other_members = members
         .iter()
         .any(|user| user.user_id != user_id && user.status == OrgDirectoryUserStatus::Active);
     let last =
         get_organization_key_look(storage, organization_id, user_id)?.map(|last| FinishedKeyLook {
             at_ms: last.looked_at_ms,
             feed_cursor: last.feed_cursor,
-            reasons: serde_json::from_str(&last.reasons_json).unwrap_or_default(),
-            refusals: serde_json::from_str(&last.refusals_json).unwrap_or_default(),
+            reasons: read_reasons(&last.reasons_json),
+            refusals: read_array(&last.refusals_json),
             refused_times: u32::try_from(last.refused_times).unwrap_or(0),
         });
     let mut reasons = known_newer_keys(storage, executor, api_origin, user_id, &groups)?;
-    if let Some(last) = &last {
-        reasons.extend(verified_members(storage, api_origin, &last.refusals)?);
+    if last.as_ref().is_some_and(|last| !last.refusals.is_empty()) {
+        add_verified_members(storage, api_origin, &members, &mut reasons)?;
     }
     Ok(Some(KeyLookFacts {
         feed_cursor: requester.applied_cursor,
@@ -230,25 +235,39 @@ fn read_facts<S: StoragePort + ?Sized>(
     }))
 }
 
-/// The members in `refusals` whom this install has verified itself, which is a
-/// reason to try again if it had not when they were refused.
-fn verified_members<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    refusals: &[Value],
-) -> Result<BTreeSet<String>, SyncError> {
-    let user_ids = refusals
-        .iter()
-        .filter_map(|refusal| refusal.get("userId").and_then(Value::as_str));
-    let mut verified = BTreeSet::new();
-    for user_id in user_ids.collect::<BTreeSet<_>>() {
-        if get_trusted_user_identity_pin(storage, api_origin, user_id)?
-            .is_some_and(|pin| pin.provenance >= IdentityPinProvenance::Link)
-        {
-            let _ = verified.insert(format!("{user_id}:verified"));
+fn read_array(text: &str) -> Vec<Value> {
+    match serde_json::from_str(text) {
+        Ok(Value::Array(items)) => items,
+        _ => Vec::new(),
+    }
+}
+
+fn read_reasons(text: &str) -> BTreeSet<String> {
+    let mut reasons = BTreeSet::new();
+    for reason in read_array(text) {
+        if let Value::String(reason) = reason {
+            let _ = reasons.insert(reason);
         }
     }
-    Ok(verified)
+    reasons
+}
+
+/// Adds the members whom this install has verified itself. One it had not verified
+/// when somebody was refused is a reason to try again: it may be that member, or
+/// an administrator who vouches for them.
+fn add_verified_members<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    members: &[OrgDirectoryUserRow],
+    reasons: &mut BTreeSet<String>,
+) -> Result<(), SyncError> {
+    let verified = list_verified_user_ids(storage, api_origin)?;
+    for member in members {
+        if verified.contains(&member.user_id) {
+            let _ = reasons.insert(format!("{}:verified", member.user_id));
+        }
+    }
+    Ok(())
 }
 
 /// Compares the wraps of the cached groups with the user's own keys, and with

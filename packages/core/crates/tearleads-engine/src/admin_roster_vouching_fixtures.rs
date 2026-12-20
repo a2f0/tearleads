@@ -80,9 +80,22 @@ impl RosterUser {
         rng: &mut R,
         user_id: &'static str,
     ) -> (Self, RosterDevice) {
+        let root = gen_root_keys(rng);
+        Self::enroll(rng, user_id, root)
+    }
+
+    /// The same user and root key, with a device list that starts differently.
+    pub(crate) fn with_another_list(&self, rng: &mut TestRng) -> Self {
+        Self::enroll(rng, self.user_id, self.root.clone()).0
+    }
+
+    fn enroll<R: RngPort>(
+        rng: &mut R,
+        user_id: &'static str,
+        root: RootKeyMaterial,
+    ) -> (Self, RosterDevice) {
         let dir = TempTestDir::new("roster-user");
         let mut db = open_chacha_db(&dir, "roster.db", 0x11);
-        let root = gen_root_keys(rng);
         let mut chain_http = StatefulDeviceChainHttp::new();
         let clock = FixedClock(1_775_000_000_000);
         let mut client = SyncHttpClient::new(ORIGIN, &mut chain_http, &clock).unwrap();
@@ -241,6 +254,8 @@ impl RosterUser {
 pub(crate) struct MockRosterHttp {
     pub(crate) identities: BTreeMap<String, Value>,
     pub(crate) device_states: BTreeMap<String, Value>,
+    /// Device lists that are shown once, before the ones in `device_states`.
+    pub(crate) shown_first: BTreeMap<String, Value>,
     pub(crate) policies: BTreeMap<String, Value>,
     pub(crate) member_envelopes: BTreeMap<String, Value>,
     pub(crate) requests: Vec<String>,
@@ -251,6 +266,7 @@ impl MockRosterHttp {
         Self {
             identities: BTreeMap::new(),
             device_states: BTreeMap::new(),
+            shown_first: BTreeMap::new(),
             policies: BTreeMap::new(),
             member_envelopes: BTreeMap::new(),
             requests: Vec::new(),
@@ -331,6 +347,9 @@ impl HttpPort for MockRosterHttp {
         }
         if let Some(rest) = path.strip_prefix("/auth/device-states/") {
             let uid = rest.split('?').next().unwrap_or(rest);
+            if let Some(first) = self.shown_first.remove(uid) {
+                return Ok(json_resp(200, &first));
+            }
             return Ok(self.device_states.get(uid).map_or_else(
                 || json_resp(404, &json!({ "error": "not found" })),
                 |v| json_resp(200, v),

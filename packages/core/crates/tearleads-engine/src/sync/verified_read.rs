@@ -8,7 +8,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
 use super::http::SyncHttpClient;
@@ -98,6 +98,37 @@ pub const fn is_rollback_refusal(err: &SyncError) -> bool {
         SyncError::Repo(RepoError::RollbackDetected { .. }) => true,
         _ => false,
     }
+}
+
+/// Runs `read`, and once more if its answer is older than a local checkpoint,
+/// which another operation may have moved meanwhile. What still contradicts the
+/// checkpoint is a refusal and not a storage error.
+pub(crate) fn ask_again_if_older<T>(
+    mut read: impl FnMut() -> Result<T, SyncError>,
+) -> Result<T, SyncError> {
+    let mut may_ask_again = true;
+    loop {
+        match read() {
+            Err(err) if may_ask_again && is_rollback_refusal(&err) => may_ask_again = false,
+            answer => return answer.map_err(as_contradiction),
+        }
+    }
+}
+
+fn as_contradiction(err: SyncError) -> SyncError {
+    let code = match &err {
+        SyncError::Repo(RepoError::RollbackDetected { .. }) => KeyingVerificationCode::Rollback,
+        // Two lists that differ at one version cannot both be true.
+        SyncError::Repo(RepoError::EquivocationDetected { .. }) => {
+            KeyingVerificationCode::Equivocation
+        }
+        // It was verified for another organization before, which never changes.
+        SyncError::Repo(RepoError::OwnershipMismatch { .. }) => {
+            KeyingVerificationCode::Unauthorized
+        }
+        _ => return err,
+    };
+    SyncError::Keying(KeyingRefusal::verification(code, err.to_string()))
 }
 
 /// Why an answer may be older than a checkpoint without the server being at fault.

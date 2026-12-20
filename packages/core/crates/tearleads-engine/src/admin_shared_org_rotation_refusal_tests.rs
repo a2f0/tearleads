@@ -2,14 +2,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, get_trusted_user_identity_pin, list_user_device_chain_heads,
+};
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use crate::admin::shared_org_rotation::ROTATION_OPERATION;
 use crate::admin::shared_org_rotation_refusals::encode_key_refusals;
 use crate::admin_roster_vouching_fixtures::RosterUser;
 use crate::admin_shared_org_rotation_fixtures::{
-    ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, MEMBER_GRP, Member, SharedOrg,
+    ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, MEMBER_GRP, Member, ORIGIN, SharedOrg,
 };
 use crate::test_support::TestRng;
 
@@ -68,6 +70,97 @@ fn a_refused_member_stops_only_their_own_groups() {
     assert_eq!(refusals.len(), 1);
     assert_eq!(refusals[0].group_id, MEMBER_GRP);
     assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
+}
+
+/// Dave's pin, the newest device list of his that was verified, and the key that
+/// `Members` is wrapped for.
+fn what_is_known_about_dave(org: &mut SharedOrg) -> (String, Vec<(String, String)>, u64) {
+    let db = &mut org.bob_device.db;
+    let pin = get_trusted_user_identity_pin(db, ORIGIN, DAVE).unwrap();
+    let mut heads = list_user_device_chain_heads(db).unwrap();
+    heads.retain(|(user_id, _)| user_id == DAVE);
+    let wrapped = org.http.wrapped_epoch(MEMBER_GRP, DAVE);
+    (format!("{pin:?}"), heads, wrapped)
+}
+
+/// An answer may cross a newer one on its way. The second answer is right.
+#[test]
+fn a_device_list_that_is_only_older_is_asked_for_again() {
+    let mut rng = TestRng(128);
+    let (mut dave, mut device) = RosterUser::create_with_device(&mut rng, DAVE);
+    let member = Member {
+        user: &dave,
+        pin: Some(IdentityPinProvenance::Link),
+    };
+    let mut org = SharedOrg::create(&mut rng, &[member]);
+    let links = dave.device_links.clone();
+    let head = dave.device_head.clone();
+    // `TestRng` repeats itself, so a new key needs one that starts elsewhere.
+    dave.renew_key(&mut TestRng(157), &mut device);
+    org.http.show_user(&dave);
+    assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP]);
+
+    org.renew_founders_key(&mut TestRng(158));
+    dave.device_links = links;
+    dave.device_head = head;
+    org.http.show_list_first(&dave);
+    assert_eq!(org.rotate_all(&mut rng), [ADMIN_GRP, MEMBER_GRP]);
+    assert_eq!(org.http.wrapped_epoch(MEMBER_GRP, DAVE), 2);
+    let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+    assert_eq!(incidents.len(), 0, "{incidents:?}");
+}
+
+/// Dave signed both lists that the server shows. An older one may have crossed
+/// a newer one on its way, so it is asked for again.
+#[test]
+fn a_member_with_a_contradicting_device_list_stops_only_their_own_groups() {
+    for (is_older, code, reads) in [(false, "equivocation", 1), (true, "rollback", 2)] {
+        let mut rng = TestRng(127);
+        let (mut dave, mut device) = RosterUser::create_with_device(&mut rng, DAVE);
+        let member = Member {
+            user: &dave,
+            pin: Some(IdentityPinProvenance::Link),
+        };
+        let mut org = SharedOrg::create(&mut rng, &[member]);
+        let mut contradicting = dave.with_another_list(&mut rng);
+        if is_older {
+            contradicting.device_links.clone_from(&dave.device_links);
+            contradicting.device_head = dave.device_head.clone();
+            dave.renew_key(&mut rng, &mut device);
+            org.http.show_user(&dave);
+        }
+        let _ = org.rotate_all(&mut rng);
+        org.renew_founders_key(&mut rng);
+        org.http.show_user(&contradicting);
+        let before = org.http.chain_reads(DAVE);
+        let known = what_is_known_about_dave(&mut org);
+
+        let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
+        assert_eq!(rotated, [ADMIN_GRP], "{code}");
+        assert_eq!(refusals.len(), 1, "{code}");
+        assert_eq!(refusals[0].group_id, MEMBER_GRP);
+        assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
+        assert_eq!(org.http.chain_reads(DAVE) - before, reads, "{code}");
+        // Nothing of the list is kept, and Dave stays in the group.
+        assert_eq!(what_is_known_about_dave(&mut org), known, "{code}");
+        let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+        assert_eq!(incidents.len(), 1, "{incidents:?}");
+        assert_eq!(incidents[0].code, code);
+        assert_eq!(incidents[0].object_id.as_deref(), Some(DAVE));
+    }
+}
+
+/// The caller announces an incident only after a run that may have recorded one.
+#[test]
+fn a_run_says_whether_it_refused_something() {
+    for is_forged in [false, true] {
+        let mut rng = TestRng(126);
+        let mut org = org(&mut rng);
+        if is_forged {
+            org.http.show_user(&RosterUser::create(&mut rng, DAVE));
+        }
+        assert_eq!(org.rotate(&mut rng).unwrap().refused_now, is_forged);
+    }
 }
 
 /// The next look can follow at once, so it must not read everybody again.

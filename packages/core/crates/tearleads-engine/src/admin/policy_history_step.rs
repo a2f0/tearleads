@@ -17,13 +17,15 @@ use super::policy_history_persist::{
     FinalizeHistoryContext, finalize_verified_history, names_outdated_group,
 };
 use super::policy_history_signers::{
-    add_device_signers, add_pinned_root_signers, missing_device_signers, pinned_chain_target,
+    add_device_signers, add_pinned_root_signers, lacks_only_unpinned_signers,
+    missing_device_signers, pinned_chain_target,
 };
 use super::policy_history_walk::{
     HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, extract_state_hash,
     parse_policy_page, validate_principal_kind, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
+use super::shared_org_rotation_refusals::is_temporary;
 use super::wire::push_query_param;
 use crate::sync::device_chain_step::DeviceChainSyncStep;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -104,6 +106,8 @@ pub struct PolicyHistoryReadStep {
     read: PolicyHistoryRead,
     phase: Phase,
     restarts: Restarts,
+    /// See [`lacks_only_unpinned_signers`], for the page that was refused.
+    pub(super) unpinned_signers_only: bool,
 }
 
 /// How often a read started over, by what another operation did meanwhile. Each
@@ -136,6 +140,7 @@ impl PolicyHistoryReadStep {
                 checkpoint_moved: 0,
                 group_read: 0,
             },
+            unpinned_signers_only: false,
         }
     }
 
@@ -292,7 +297,7 @@ impl PolicyHistoryReadStep {
         loop {
             if warmup.active.is_none() {
                 let Some(user_id) = warmup.remaining.pop_front() else {
-                    return self.check_page(storage, now_iso, walk, &warmup.page);
+                    return self.check_page(storage, api_origin, now_iso, walk, &warmup.page);
                 };
                 let _ = walk.warmed_users.insert(user_id.clone());
                 let Some(target) = pinned_chain_target(storage, api_origin, &user_id) else {
@@ -311,7 +316,9 @@ impl PolicyHistoryReadStep {
                 Ok(VerifiedReadProgress::Done(synced)) => {
                     add_device_signers(&mut walk.signers, user_id, &synced);
                 }
-                Err(err @ (SyncError::Port(_) | SyncError::Keying(_))) => return Err(err),
+                Err(err) if is_temporary(&err) || matches!(err, SyncError::Keying(_)) => {
+                    return Err(err);
+                }
                 // The page check reports a signer that stays unknown.
                 Err(_) => {}
             }
@@ -322,6 +329,7 @@ impl PolicyHistoryReadStep {
     fn check_page<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
+        api_origin: &str,
         now_iso: &str,
         mut walk: Box<Walk>,
         page: &VerifiedPageSlice,
@@ -339,7 +347,11 @@ impl PolicyHistoryReadStep {
                 checkpoint_json: checkpoint.as_ref(),
                 more: page.next_after_version.is_some(),
             },
-        )?;
+        )
+        .inspect_err(|_| {
+            self.unpinned_signers_only =
+                lacks_only_unpinned_signers(storage, api_origin, &page.entries, &walk.signers);
+        })?;
         let Some(next) = page.next_after_version else {
             return self.finish(storage, now_iso, *walk, page);
         };

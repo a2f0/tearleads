@@ -1,6 +1,8 @@
 //! Immutable user identity pins (`trusted_user_identity_pins`) and verified
 //! user device-chain checkpoints (`user_device_chain_checkpoints`).
 
+use std::collections::BTreeSet;
+
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
@@ -128,6 +130,27 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         first_seen_at: req_text(row, "trusted_user_identity_pins", "first_seen_at")?,
         provenance,
     }))
+}
+
+/// Lists the users whose identity this install did not just take from the server.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_verified_user_ids<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    identity_trust_domain: &str,
+) -> Result<BTreeSet<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT user_id FROM "trusted_user_identity_pins"
+           WHERE identity_trust_domain = ?1 AND provenance IN ('link', 'self')"#,
+        vec![SqlValue::Text(identity_trust_domain.to_owned())],
+    )?;
+    let mut user_ids = BTreeSet::new();
+    for row in &res.rows {
+        let _ = user_ids.insert(req_text(row, "trusted_user_identity_pins", "user_id")?);
+    }
+    Ok(user_ids)
 }
 
 /// Reads the pinned `user_id` bound to `(identity_trust_domain, signing_key_fingerprint)`.

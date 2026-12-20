@@ -89,7 +89,8 @@ the look is finished, but drops it when the session ends or the `Members` group
 changes, and reads a chain again after 10 minutes.
 
 - **A failed read is an error**, not a look that found nothing. It is tried again
-  with the pauses above and counts for no day.
+  with the pauses above and counts for no day. An answer that breaks off counts
+  as a failed read.
 - **Every recipient must be known.** A member whom this install has not verified
   itself, through a link, must be vouched for by the signed member lists, as when
   a folder is shared. If nobody does, the groups of this member keep their keys.
@@ -100,8 +101,21 @@ changes, and reads a chain again after 10 minutes.
 - **A refused group does not stop the others.** This also holds for a group
   whose policy or rotation was refused. It is tried again at the next question
   after the organization changed, a newer key became known, or the user verified
-  the member through a link. Without such a sign, it is tried again after 10
-  minutes, and each further refusal doubles the wait, up to a day.
+  a member through a link: the refused one, or an administrator who vouches for
+  them. Without such a sign, it is tried again after 10 minutes, and each further
+  refusal doubles the wait, up to a day.
+- **A policy that contradicts a pinned user is an incident.** A policy whose
+  signer this install has never seen is not: the install cannot check it, so it
+  leaves the rotation to another administrator. Nor is a folder whose last change
+  the install cannot check for lack of such a group, if the group has access to
+  that folder or to one above it. The folder's other groups keep their keys then.
+- **So is a list that contradicts an earlier one.** If the server shows an older
+  device list or policy than the install has seen, the engine asks once more,
+  because a newer answer may have arrived in between. What still contradicts is
+  refused like a wrong signature.
+- **Leaving ends a look.** So do pausing the organization, signing out, and
+  closing the app. What the engine still answers then counts for nothing, and
+  the refused groups are no longer listed.
 - **The user is told.** `getGroupKeyRefusals` lists the groups that keep their
   keys and the members it is about, also after a restart. The app names both in
   a banner above the taskbar and in the Security tab.

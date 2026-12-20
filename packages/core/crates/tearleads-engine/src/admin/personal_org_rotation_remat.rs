@@ -254,7 +254,7 @@ where
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let mut plan_state = RekeyPlanState {
-        projections_by_id: fetch_verified_projections(storage, client, held, &ids, &ctx)?,
+        projections_by_id: fetch_verified_projections(storage, client, held, &ids, &ctx, trust)?,
         authored_paths: Vec::new(),
         temp_keks: StringMap::new(),
         heads: Vec::new(),
@@ -274,6 +274,7 @@ where
         group_policy_req,
         org_policy_req,
         &ctx,
+        trust,
         &mut plan_state,
         effects,
     )?;
@@ -307,6 +308,7 @@ fn submit_with_carried_rekeys<S, H, K, R, C>(
     mut group_policy_req: Value,
     org_policy_req: &Value,
     ctx: &ContainerMutationContext<'_>,
+    trust: &ResolvedRotationTrust,
     plan_state: &mut RekeyPlanState,
     effects: &mut PersonalOrgRotationEffects,
 ) -> Result<Value, SyncError>
@@ -367,7 +369,8 @@ where
                 {
                     return Err(error);
                 }
-                let fetched = fetch_verified_projections(storage, client, held, &missing, ctx)?;
+                let fetched =
+                    fetch_verified_projections(storage, client, held, &missing, ctx, trust)?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;
