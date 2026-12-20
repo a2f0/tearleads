@@ -2,6 +2,7 @@
 //! [`super::document_relink`] and post-adoption create-retry move queueing.
 
 use std::collections::BTreeSet;
+use tearleads_core::canonical::collect_btree_set;
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -412,8 +413,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
         if restored.is_empty() {
             return Ok(unchanged(false));
         }
-        let newly_restored: BTreeSet<String> =
-            restored.difference(&current_links).cloned().collect();
+        let newly_restored = collect_btree_set(restored.difference(&current_links).cloned());
         if let Err(err) =
             validate_cancel_restored_state(tx, server_doc_id, &newly_restored, expected_org)
         {

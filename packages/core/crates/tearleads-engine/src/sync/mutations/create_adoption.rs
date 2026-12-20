@@ -25,7 +25,7 @@ use super::super::step_projection_checkpoints::container_projection_is_current;
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
 use super::create_adoption_verify::{park_create_intent_cas, try_adopt_existing_container_create};
 use super::wire_types::{
-    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP,
+    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP, is_outdated_state_error,
     park_or_propagate_intent_http_error,
 };
 use super::workflows::{CreatedContainerResult, create_container};
@@ -300,7 +300,14 @@ where
         &parent_proj,
         now_iso,
     );
-    if used_primed_parent && matches!(create_res, Err(SyncError::HttpStatus { status: 409, .. })) {
+    // Without a copy of its own, a lane has just read the parent, and only a change
+    // since then is a reason to read it again.
+    let read_again = matches!(
+        &create_res,
+        Err(err @ SyncError::HttpStatus { status: 409, .. })
+            if used_primed_parent || is_outdated_state_error(err)
+    );
+    if read_again {
         ports
             .exec
             .remove_verified_container_projection(&intent.target_container_id);

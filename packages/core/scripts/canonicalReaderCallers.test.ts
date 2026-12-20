@@ -41,10 +41,16 @@ const NOT_SCANNED = /^tearleads-(?:core|proto|bench|fuzz|sim)\//;
 /** Tests, and the server that the command line mocks for itself. */
 const TEST_SOURCE = /(?:^|[/_])(?:tests?|fixtures?|mock)(?:[/_.]|$)/;
 
+/** A character, a raw string, a string, or a comment, whichever starts first. */
+const LITERAL_OR_COMMENT =
+  /'(?:[^'\\]|\\.)'|\b[bc]?r(#*)"[\s\S]*?"\1|"(?:[^"\\]|\\[\s\S])*"|\/\/.*$/gm;
+
 /** The source without comments, and without imports that rename nothing here. */
 function codeOf(source: string): string {
   return source
-    .replace(/\/\/.*$/gm, "")
+    .replace(LITERAL_OR_COMMENT, (found) =>
+      found.startsWith("//") ? "" : found,
+    )
     .replace(/^\s*(?:pub(?:\([^)]*\))? )?use [^;]*;/gm, (statement) =>
       /(?:_json(?:_within)?|ArtifactJson) as /.test(statement) ? statement : "",
     );
@@ -52,7 +58,8 @@ function codeOf(source: string): string {
 
 /**
  * Whether `serde_json` wrote `text` in the function that `before` ends in.
- * Any later mention but `&text` may give the name to another text.
+ * Any later mention but `&text` may give the name to another text, and so may
+ * a fallback for what `serde_json` could not write.
  */
 function isWritten(text: string, before: string): boolean {
   const start = [...before.matchAll(/\bfn\s+\w+/g)].at(-1)?.index ?? 0;
@@ -62,12 +69,11 @@ function isWritten(text: string, before: string): boolean {
     "g",
   );
   const last = [...body.matchAll(written)].at(-1);
-  return (
-    last !== undefined &&
-    !new RegExp(`(?<!&)\\b${text}\\b`).test(
-      body.slice(last.index + last[0].length),
-    )
-  );
+  if (last === undefined) return false;
+  const since = body.slice(last.index + last[0].length);
+  return !new RegExp(
+    `(?<!&)\\b${text}\\b|\\.(?:unwrap_or|or_else|or|map_or)\\w*\\(`,
+  ).test(since);
 }
 
 /** For each mention of a reader, whether it reads text `serde_json` wrote. */
@@ -112,9 +118,12 @@ describe("the scan", () => {
       `${written} for raw in texts { canonicalize_json(&raw)`,
       `${written} let (raw, _) = texts; canonicalize_json(&raw)`,
       `${written} canonicalize_json(&response.text)`,
+      "let raw = serde_json::to_string(v).unwrap_or_else(|_| text); canonicalize_json(&raw)",
       "let mut raw = serde_json::to_string(v)?; raw = text; canonicalize_json(&raw)",
       `${written} let raw; raw = response.text; canonicalize_json(&raw)`,
       `${written} texts.map(canonicalize_json)`,
+      codeOf('let raw = get("https://a"); canonicalize_json(&raw)'),
+      codeOf('let raw = [br"\\", b"//"]; canonicalize_json(&raw)'),
     ]) {
       expect(readsOf(code), code).toEqual([false]);
     }

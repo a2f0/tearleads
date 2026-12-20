@@ -37,9 +37,9 @@ pub(super) fn read_missing_signers<P: StepPorts>(
         missing = missing_among(deps.exec.signer_public_keys());
     }
     let signers = deps.exec.signer_public_keys();
-    let device_users = served()
-        .flat_map(|one| collect_missing_projection_device_chain_users(one, signers))
-        .collect();
+    let device_users = tearleads_core::canonical::collect_btree_set(
+        served().flat_map(|one| collect_missing_projection_device_chain_users(one, signers)),
+    );
     Ok(PeerChainWarmupStep::of_all(missing, warmed_users)
         .holding()
         .with_device_chain_filter(device_users))
