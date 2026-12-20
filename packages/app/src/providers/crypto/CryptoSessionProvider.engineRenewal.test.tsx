@@ -12,7 +12,7 @@ import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import {
   mockProviderSurroundings,
   TEST_API_BASE_URL,
-} from "./cryptoSessionProvider.testUtils";
+} from "./cryptoSessionProvider.testFixtures";
 
 const restores: Array<() => void> = [];
 

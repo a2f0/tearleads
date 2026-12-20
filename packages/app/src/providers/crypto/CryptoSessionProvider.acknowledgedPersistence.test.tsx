@@ -3,7 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import * as IdentityProvider from "../identity/IdentityProvider";
 import type * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
-import { mockProviderSurroundings } from "./cryptoSessionProvider.testUtils";
+import { mockProviderSurroundings } from "./cryptoSessionProvider.testFixtures";
 import * as SessionPersistence from "./localCryptoSessionPersistence";
 
 type IdentityContext = ReturnType<typeof IdentityProvider.useIdentity>;

@@ -11,7 +11,7 @@ import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import {
   mockProviderSurroundings,
   TEST_API_BASE_URL,
-} from "./cryptoSessionProvider.testUtils";
+} from "./cryptoSessionProvider.testFixtures";
 import * as SessionPersistence from "./localCryptoSessionPersistence";
 
 type StoredSession = Awaited<

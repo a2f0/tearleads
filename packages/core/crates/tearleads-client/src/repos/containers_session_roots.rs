@@ -57,6 +57,19 @@ pub fn upsert_verified_session_root<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn query_verified_root_column<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    sql: &str,
+    bindings: Vec<SqlValue>,
+    column: &'static str,
+) -> Result<Option<String>, RepoError> {
+    let res = exec_sql(storage, sql, bindings)?;
+    res.rows
+        .first()
+        .map(|row| req_text(row, "verified_session_roots", column))
+        .transpose()
+}
+
 /// The folder id of the verified root of `organization_id`: the one that
 /// `create_signer_user_id` signed, or the first one verified when it is `None`.
 ///
@@ -67,7 +80,7 @@ pub fn get_verified_organization_root<S: StoragePort + ?Sized>(
     organization_id: &str,
     create_signer_user_id: Option<&str>,
 ) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
+    query_verified_root_column(
         storage,
         r#"SELECT container_id FROM "verified_session_roots"
            WHERE organization_id = ?1 AND parent_id IS NULL AND system_slot IS NULL
@@ -77,11 +90,8 @@ pub fn get_verified_organization_root<S: StoragePort + ?Sized>(
             SqlValue::Text(organization_id.to_owned()),
             opt_text_bind(create_signer_user_id),
         ],
-    )?;
-    res.rows
-        .first()
-        .map(|row| req_text(row, "verified_session_roots", "container_id"))
-        .transpose()
+        "container_id",
+    )
 }
 
 /// Who signed the creation of `container_id`, when this install has verified it
@@ -94,7 +104,7 @@ pub fn get_verified_root_signer<S: StoragePort + ?Sized>(
     organization_id: &str,
     container_id: &str,
 ) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
+    query_verified_root_column(
         storage,
         r#"SELECT create_signer_user_id FROM "verified_session_roots"
            WHERE organization_id = ?1 AND container_id = ?2
@@ -103,11 +113,8 @@ pub fn get_verified_root_signer<S: StoragePort + ?Sized>(
             SqlValue::Text(organization_id.to_owned()),
             SqlValue::Text(container_id.to_owned()),
         ],
-    )?;
-    res.rows
-        .first()
-        .map(|row| req_text(row, "verified_session_roots", "create_signer_user_id"))
-        .transpose()
+        "create_signer_user_id",
+    )
 }
 
 /// Records an immutable `superseded_container_bindings` replay fence.

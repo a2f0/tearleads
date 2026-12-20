@@ -342,6 +342,39 @@ pub(crate) fn commit_verified_reconciliation<S: StoragePort + ?Sized>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn reconcile_verified_target<S, H, K, F>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    local_id: &str,
+    remote_id: &str,
+    remote_org_id: &str,
+    now_iso: &str,
+    verify: F,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    F: FnOnce(&serde_json::Value, &str) -> Result<VerifiedSessionRoot, SyncError>,
+{
+    let user_id = exec.author().signer_user_id.clone();
+    require_own_identity_pin(storage, client.api_origin(), &user_id)?;
+    let proj =
+        fetch_and_verify_container_projection(exec, storage, client, held, remote_id, now_iso)?;
+    let verified = verify(&proj, &user_id)?;
+    commit_verified_reconciliation(
+        storage,
+        &verified,
+        local_id,
+        remote_id,
+        remote_org_id,
+        now_iso,
+    )
+}
+
 /// Fetches & cryptographically verifies `remote_root_id`, enforces that the
 /// session user signed its epoch-1 `container.create`, records
 /// `verified_session_roots`, and folds `local_root_id` into `remote_root_id`
@@ -366,25 +399,18 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let user_id = exec.author().signer_user_id.clone();
-    require_own_identity_pin(storage, client.api_origin(), &user_id)?;
-    let proj = fetch_and_verify_container_projection(
+    reconcile_verified_target(
         exec,
         storage,
         client,
         held,
-        remote_root_id,
-        now_iso,
-    )?;
-    let verified =
-        verify_root_reconciliation_target(&proj, remote_root_id, remote_org_id, &user_id)?;
-    commit_verified_reconciliation(
-        storage,
-        &verified,
         local_root_id,
         remote_root_id,
         remote_org_id,
         now_iso,
+        |proj, user_id| {
+            verify_root_reconciliation_target(proj, remote_root_id, remote_org_id, user_id)
+        },
     )
 }
 
@@ -415,30 +441,24 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let user_id = exec.author().signer_user_id.clone();
-    require_own_identity_pin(storage, client.api_origin(), &user_id)?;
-    let proj = fetch_and_verify_container_projection(
+    reconcile_verified_target(
         exec,
         storage,
         client,
         held,
-        remote_container_id,
-        now_iso,
-    )?;
-    let verified = verify_system_reconciliation_target(
-        &proj,
-        remote_container_id,
-        remote_root_id,
-        remote_org_id,
-        system_slot,
-        &user_id,
-    )?;
-    commit_verified_reconciliation(
-        storage,
-        &verified,
         local_container_id,
         remote_container_id,
         remote_org_id,
         now_iso,
+        |proj, user_id| {
+            verify_system_reconciliation_target(
+                proj,
+                remote_container_id,
+                remote_root_id,
+                remote_org_id,
+                system_slot,
+                user_id,
+            )
+        },
     )
 }

@@ -2,7 +2,7 @@ import { generateSigningKeyPair } from "@tearleads/crypto";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
-import type { EngineClient } from "../../engine";
+import type { EngineClient, EngineClientCommandResult } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { bindEngineSessionRoot } from "./engineSessionRoot";
 
@@ -24,11 +24,13 @@ export function createRootEngine() {
   const restartListeners = new Set<() => void>();
   let localRoot: string | null = null;
   let whileAnswering: (() => void) | null = null;
-  const client = {
-    async dispatch(command: Command) {
+  const client: EngineClient = {
+    close: async () => undefined,
+    deleteDatabase: async () => undefined,
+    async dispatch(command: Command): Promise<EngineClientCommandResult> {
       if (command.method === "recordSecurityIncident") {
         incidents.push(command.input);
-        return { incident: {}, kind: "securityIncident" };
+        return { incident: null, kind: "securityIncidentRecorded" };
       }
       if (command.method !== "getOrganizationRoot")
         throw new Error(`unexpected command: ${command.method}`);
@@ -43,15 +45,33 @@ export function createRootEngine() {
       interrupt?.();
       return { kind: "organizationRoot", root };
     },
+    getRevisions: async () => [],
+    getSnapshot: (slice) => ({
+      error: null,
+      revision: null,
+      slice,
+      state: null,
+      status: "loading",
+    }),
     onEngineRestart(listener: () => void) {
       restartListeners.add(listener);
-      return () => restartListeners.delete(listener);
+      return () => {
+        restartListeners.delete(listener);
+      };
+    },
+    onSyncError: () => () => undefined,
+    onSyncStatus: () => () => undefined,
+    refreshSlice: async () => {
+      throw new Error("not used");
     },
     subscribe(_slice: string, listener: () => void) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
-  } as unknown as EngineClient;
+    terminateNow: () => undefined,
+  };
   return {
     asked,
     client,

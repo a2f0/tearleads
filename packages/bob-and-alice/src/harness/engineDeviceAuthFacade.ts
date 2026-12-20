@@ -160,13 +160,50 @@ const SESSION_FIELDS = [
 function createSessionGetters(
   shell: Tearleads,
 ): Pick<Session, (typeof SESSION_FIELDS)[number]> {
-  const getters = {} as Pick<Session, (typeof SESSION_FIELDS)[number]>;
-  for (const field of SESSION_FIELDS)
-    Object.defineProperty(getters, field, {
-      enumerable: true,
-      get: () => shell.session[field],
-    });
-  return getters;
+  return {
+    get authToken() {
+      return shell.session.authToken;
+    },
+    get containerId() {
+      return shell.session.containerId;
+    },
+    get defaultOrganizationId() {
+      return shell.session.defaultOrganizationId;
+    },
+    get deviceSignInRemoved() {
+      return shell.session.deviceSignInRemoved;
+    },
+    get documentContainerId() {
+      return shell.session.documentContainerId;
+    },
+    get isAuthenticated() {
+      return shell.session.isAuthenticated;
+    },
+    get isRoot() {
+      return shell.session.isRoot;
+    },
+    get needsLocalRoot() {
+      return shell.session.needsLocalRoot;
+    },
+    get organizationId() {
+      return shell.session.organizationId;
+    },
+    get pendingInitialSignIn() {
+      return shell.session.pendingInitialSignIn;
+    },
+    get snapshot() {
+      return shell.session.snapshot;
+    },
+    get syncEnabled() {
+      return shell.session.syncEnabled;
+    },
+    get userId() {
+      return shell.session.userId;
+    },
+    get userIdAcknowledged() {
+      return shell.session.userIdAcknowledged;
+    },
+  };
 }
 
 export function createEngineSessionFacade(deps: EngineAuthFacadeDeps): Session {

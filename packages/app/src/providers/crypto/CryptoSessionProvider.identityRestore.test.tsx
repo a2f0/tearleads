@@ -2,7 +2,7 @@ import { expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
 import type * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
-import { mockProviderSurroundings } from "./cryptoSessionProvider.testUtils";
+import { mockProviderSurroundings } from "./cryptoSessionProvider.testFixtures";
 import * as SessionPersistence from "./localCryptoSessionPersistence";
 
 test("a persisted session cannot bind to an identity switched before React cleanup", async () => {

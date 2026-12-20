@@ -87,6 +87,37 @@ pub(super) fn fetch_and_verify_available_container_projection<
     }
 }
 
+/// Runs `step` to completion and sets `answer_status` to the HTTP status of the
+/// last answer when provided.
+#[allow(clippy::too_many_arguments)]
+fn run_projection_step<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    step: &mut FetchVerifiedProjectionStep,
+    warmed_users: &mut BTreeSet<String>,
+    now_iso: &str,
+    mut answer_status: Option<&mut u16>,
+) -> Result<Value, SyncError> {
+    let mut rng = NoopRng;
+    run_step_machine_blocking(
+        exec,
+        storage,
+        client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        held,
+        now_iso,
+        |deps, incoming| {
+            if let (Some(slot), Some(Ok(answer))) = (answer_status.as_deref_mut(), &incoming) {
+                *slot = answer.status;
+            }
+            step.step(deps, incoming, warmed_users)
+        },
+    )
+}
+
 /// Sets `answer_status` to the HTTP status of the last answer.
 fn read_container_projection<
     S: StoragePort + ?Sized,
@@ -103,21 +134,15 @@ fn read_container_projection<
 ) -> Result<Value, SyncError> {
     let mut step = FetchVerifiedProjectionStep::container(container_id);
     let mut warmed_users = BTreeSet::new();
-    let mut rng = NoopRng;
-    run_step_machine_blocking(
+    run_projection_step(
         exec,
         storage,
         client,
-        &PureRustBulkCrypto,
-        &mut rng,
         held,
+        &mut step,
+        &mut warmed_users,
         now_iso,
-        |deps, incoming| {
-            if let Some(Ok(answer)) = &incoming {
-                *answer_status = answer.status;
-            }
-            step.step(deps, incoming, &mut warmed_users)
-        },
+        Some(answer_status),
     )
 }
 
@@ -144,7 +169,6 @@ pub(super) fn fetch_and_verify_container_projections_batch<
         .cloned()
         .collect();
     let mut warmed_users = BTreeSet::new();
-    let mut rng = NoopRng;
     for chunk in unique_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
         let Some((primary_id, extra_ids)) = chunk.split_first() else {
             continue;
@@ -154,15 +178,15 @@ pub(super) fn fetch_and_verify_container_projections_batch<
         } else {
             FetchVerifiedProjectionStep::container_batch(primary_id, extra_ids.to_vec())
         };
-        let _ = run_step_machine_blocking(
+        let _ = run_projection_step(
             exec,
             storage,
             client,
-            &PureRustBulkCrypto,
-            &mut rng,
             held,
+            &mut step,
+            &mut warmed_users,
             now_iso,
-            |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+            None,
         )?;
         for eid in extra_ids {
             if !step.verified_extra_ids.contains(eid) {
@@ -201,16 +225,15 @@ pub(super) fn fetch_and_verify_container_projections_pair<
     let mut step =
         FetchVerifiedProjectionStep::container_batch(primary_id, vec![secondary_id.to_owned()]);
     let mut warmed_users = BTreeSet::new();
-    let mut rng = NoopRng;
-    let primary = run_step_machine_blocking(
+    let primary = run_projection_step(
         exec,
         storage,
         client,
-        &PureRustBulkCrypto,
-        &mut rng,
         held,
+        &mut step,
+        &mut warmed_users,
         now_iso,
-        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+        None,
     )?;
     let cached = if step.verified_extra_ids.contains(secondary_id) {
         exec.cached_container_projection(storage, secondary_id)?
@@ -249,16 +272,15 @@ pub(super) fn fetch_and_verify_document_projection<
 ) -> Result<Value, SyncError> {
     let mut step = FetchVerifiedProjectionStep::document(document_id);
     let mut warmed_users = BTreeSet::new();
-    let mut rng = NoopRng;
-    run_step_machine_blocking(
+    run_projection_step(
         exec,
         storage,
         client,
-        &PureRustBulkCrypto,
-        &mut rng,
         held,
+        &mut step,
+        &mut warmed_users,
         now_iso,
-        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+        None,
     )
 }
 
