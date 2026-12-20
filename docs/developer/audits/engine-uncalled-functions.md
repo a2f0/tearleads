@@ -134,6 +134,12 @@ of the engine. All of this is read, not run.
 | The security incident for a group whose signed name differs from the shown one. The share is still refused, but [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logs it and returns `false` | The share fails without a reason, and System Monitor lists no incident | Let the engine record it. Then `recordSecurityIncident` can go |
 | Text in an open note that could not be saved, when another device purges the note. The engine keeps a purged note if something in the database is unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), but does not ask the open note, and then closes it ([`session_manager.rs:129`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs)). Whether the old client lost it too was not checked | The note closes and that text is gone. Rare: every edit is saved at once, so it takes a failed save just before | Count an open note with unsaved text as unsent work |
 
+One more command that nobody sends is no loss. `rotateDeviceKeyEpoch` renews a
+user's key without removing a device. The old client (commit `337225559`) had no
+caller for it either. It sent `removeDevice`, which renews the key itself
+([`device_management_ops.rs:35`](../../../packages/core/crates/tearleads-engine/src/auth/device_management_ops.rs)),
+and the app still does. So the command can go.
+
 ## Called
 
 `diff_organization_group_heads` and `diff_principal_projection_members` run for

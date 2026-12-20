@@ -22,10 +22,6 @@ import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 type ExtraDispatchResult =
   | CoLocatedRustEngineExtraResultPayload
-  | {
-      readonly kind: "containers";
-      readonly containers: ReturnType<EngineDomainMethods["listContainers"]>;
-    }
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
 
 type ContainerDocExtraRequest = Extract<

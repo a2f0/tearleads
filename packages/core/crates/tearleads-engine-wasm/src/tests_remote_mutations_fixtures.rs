@@ -31,7 +31,6 @@ use zeroize::Zeroizing;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
-use crate::tests_live_sync::ORG_ID;
 
 pub(crate) struct ActorFixture {
     author: ContainerMutationAuthor,
@@ -309,7 +308,8 @@ pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
 /// The container that `projection` describes, as the server answers a request for it.
 pub(crate) fn served(projection: &Value) -> Value {
     let mut answer = encode_projection_query_body(projection);
-    answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+    let org_id = projection["organizationId"].as_str().unwrap();
+    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
     let level = &projection["containerKeks"][0];
     let history = level["containerManifestHistory"].as_array().unwrap();
     let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
