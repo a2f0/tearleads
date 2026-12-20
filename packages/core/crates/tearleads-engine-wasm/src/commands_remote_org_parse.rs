@@ -311,7 +311,6 @@ fn parse_load_policy_history_page(
                 expected_references: Vec::new(),
                 now_epoch_ms: 0,
             },
-            authority: None,
             before_version: params.get("beforeVersion").and_then(Value::as_u64),
         },
     )))
@@ -349,10 +348,6 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
             .filter(|v| v.is_object())
             .cloned(),
         signers,
-        external_authority: params
-            .get("externalAuthority")
-            .filter(|v| v.is_object())
-            .cloned(),
         expected_references,
         stage_id: opt_str(params, "stageId")?.map(str::to_owned),
     })

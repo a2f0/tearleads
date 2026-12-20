@@ -15,7 +15,6 @@ import {
   type EngineOrgMetadataContainer,
   loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
-  loadEnginePrincipalPolicyHistory,
   openEngineGroupName,
 } from "./enginePolicyResolution";
 
@@ -26,10 +25,6 @@ const hydratedGroupNamesByClient = new WeakMap<
 const inFlightGroupHydrationByClient = new WeakMap<
   EngineClient,
   Map<string, Promise<void>>
->();
-const adminsAuthorityCacheByClient = new WeakMap<
-  EngineClient,
-  Map<string, Readonly<Record<string, unknown>>>
 >();
 const metadataContainerCacheByClient = new WeakMap<
   EngineClient,
@@ -161,46 +156,6 @@ async function loadOrGetCachedMetadataContainer(
   }
 }
 
-async function resolveAdminsExternalAuthority(input: {
-  readonly client: EngineClient;
-  readonly directory: OrganizationDirectoryAndGroups;
-  readonly organizationId: string;
-  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
-}): Promise<Readonly<Record<string, unknown>> | undefined> {
-  const { client, directory, organizationId, signers } = input;
-  const adminsGroup = directory.groups.find(
-    (group) => group.isBuiltin && group.groupId !== directory.memberGroupId,
-  );
-  if (!adminsGroup) {
-    return undefined;
-  }
-  const adminsHash = adminsGroup.currentState?.stateHash;
-  const authCache = getClientMap(adminsAuthorityCacheByClient, client);
-  const authKey = adminsHash ? `${adminsGroup.groupId}:${adminsHash}` : null;
-  const cachedAuth = authKey ? authCache.get(authKey) : undefined;
-  if (cachedAuth) {
-    return cachedAuth;
-  }
-  try {
-    const adminsHistory = await loadEnginePrincipalPolicyHistory({
-      client,
-      organizationId,
-      ...(adminsHash ? { pinnedStateHash: adminsHash } : {}),
-      principalId: adminsGroup.groupId,
-      principalType: "group",
-      signers,
-    });
-    const authority = adminsHistory.externalAuthority;
-    if (authKey && authority) {
-      authCache.set(authKey, authority);
-    }
-    return authority;
-  } catch {
-    // Proceed without external authority if Admins history is unavailable.
-    return undefined;
-  }
-}
-
 /** A cached container may predate the key that a new name is sealed under. */
 async function openGroupNameWithContainerRefresh(input: {
   readonly bundle: Awaited<ReturnType<typeof loadEnginePrincipalPolicyBundle>>;
@@ -235,9 +190,6 @@ async function openGroupNameWithContainerRefresh(input: {
 }
 
 async function hydrateSingleGroupName(input: {
-  readonly adminsExternalAuthority:
-    | Readonly<Record<string, unknown>>
-    | undefined;
   readonly cache: Map<string, string | null>;
   readonly callerKeys: OrgMetadataCallerKeys;
   readonly client: EngineClient;
@@ -247,7 +199,6 @@ async function hydrateSingleGroupName(input: {
   readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
 }): Promise<void> {
   const {
-    adminsExternalAuthority,
     cache,
     callerKeys,
     client,
@@ -263,9 +214,6 @@ async function hydrateSingleGroupName(input: {
   try {
     const bundle = await loadEnginePrincipalPolicyBundle({
       client,
-      ...(adminsExternalAuthority
-        ? { externalAuthority: adminsExternalAuthority }
-        : {}),
       organizationId,
       pinnedStateHash: stateHash,
       principalId: group.groupId,
@@ -331,15 +279,8 @@ async function runHydrateCustomGroupNames(
     signer: auth.signer,
     userId: auth.userId,
   });
-  const adminsExternalAuthority = await resolveAdminsExternalAuthority({
-    client: input.client,
-    directory: input.directory,
-    organizationId: auth.organizationId,
-    signers,
-  });
   for (const group of unresolved) {
     await hydrateSingleGroupName({
-      adminsExternalAuthority,
       cache,
       callerKeys,
       client: input.client,

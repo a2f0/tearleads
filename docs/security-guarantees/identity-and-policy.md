@@ -62,6 +62,15 @@ current signed state contract:
   descriptor before it accepts a group that cites an authority, and refuses a
   citation of any other group or of a newer `Admins` head than it names. The
   first state of such a group cites `Admins` or is the organization founder's.
+  The app's own reads of a group take `Admins` and the group's state from the
+  descriptor too: a state that the server lists only has to be in that history,
+  and a roster check refuses a `Members` group that the descriptor does not name.
+- **Stored false policies:** Earlier app versions let the server's list say which
+  group is `Admins` when the app loaded a group, so a device may have stored a
+  policy that an admin of another group signed. The app refuses such a group when
+  it loads it and records one incident for it. The stored policy stays, and a
+  backup of that device contains it, so only a new local database without that
+  backup ends this.
 
 > **Compromised-server residual:** A removed admin colluding with a compromised
 > server can append using historical authority until a current admin's

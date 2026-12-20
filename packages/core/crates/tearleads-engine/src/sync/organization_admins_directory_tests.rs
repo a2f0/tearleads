@@ -27,7 +27,7 @@ use super::executor_principals::{StagedGroupPolicyWarmup, StagedPolicyCheckpoint
 use super::organization_admins_folder_fixtures::CHILD;
 use super::organization_admins_other_org_tests::two_organizations;
 use super::organization_admins_tests::{
-    FOLDER, FOREIGN, Install, actor, founded_by, signed_from_outside,
+    FOLDER, FOREIGN, Install, actor, founded_by, group_ref, signed_from_outside,
 };
 use super::step_projection::ProjectionTarget;
 use super::step_projection_codec::verify_and_filter_staged_batch;
@@ -45,6 +45,22 @@ impl Install {
 
     pub(super) fn serve_directory(&mut self, states: &[&SignedPrincipalPolicyOutput]) {
         self.server.register_policy("organization", ORG_ID, states);
+    }
+
+    /// The newest real state of Members.
+    fn members_head(&self) -> PrincipalHeadRef {
+        if self.group == MEMBER_GRP {
+            return self.held.head.clone();
+        }
+        let members = group_ref(&self.server, MEMBER_GRP);
+        PrincipalHeadRef {
+            principal_type: "group".to_owned(),
+            principal_id: members.principal_id,
+            version: members.version,
+            key_epoch: members.key_epoch,
+            state_hash: members.state_hash,
+            key_fingerprint: members.key_fingerprint,
+        }
     }
 
     /// The policy that follows `current`, whose admins `before` are. It names
@@ -66,8 +82,8 @@ impl Install {
                 next_descriptor: &OrganizationAuthorityDescriptor {
                     organization_id: ORG_ID.to_owned(),
                     admin_group_id: admins.principal_id.clone(),
-                    member_group_id: self.group.to_owned(),
-                    group_heads: vec![admins.clone(), self.held.head.clone()],
+                    member_group_id: MEMBER_GRP.to_owned(),
+                    group_heads: vec![admins.clone(), self.members_head()],
                 },
                 admin_projection: &after.map(|it| it.projection("admin")),
                 admin_targets: &after.map(RosterUser::target),

@@ -259,15 +259,12 @@ export {
   buildUserShareTargetsAndSigners,
   hasMatchingDirectUserGrant,
   loadContainerProjection,
-  loadGroupSharePolicyHistory,
   type ParsedGroupPolicyHead,
   parseGroupPolicyHead,
   parsePolicyHistoryCurrentBundle,
-  resolveGroupShareTargetInfo,
   resolveShareAuthorContext,
   resolveUserShareRecipientFingerprint,
   type ShareAuthorContext,
-  verifyCustomGroupShareName,
   verifyEngineRosterRecipient,
 } from "./org/engineContainerShareHelpers";
 export {

@@ -55,8 +55,8 @@ pub(crate) struct GroupFixture {
     pub(crate) members: SignedPrincipalPolicyOutput,
     pub(crate) alice: TestKeys,
     bob: TestKeys,
-    admins: Value,
-    directory: Value,
+    pub(crate) admins: Value,
+    pub(crate) directory: Value,
 }
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {

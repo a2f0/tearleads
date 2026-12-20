@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{PortError, StoragePort};
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
-use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+use tearleads_client::repos::principal_policy::{
+    get_current_principal_policy_bundle, save_current_principal_policy_bundle,
+};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
-use crate::admin::policy_history_page_step::{
-    PolicyAuthorityHead, PolicyHistoryPageRead, PolicyHistoryPageReadStep,
-};
+use crate::admin::policy_history_page_step::{PolicyHistoryPageRead, PolicyHistoryPageReadStep};
 use crate::admin::policy_types::{PrincipalGrantEntry, parse_organization_authority_descriptor};
 use crate::admin_group_commit_fixtures::{
     ADMINS, CONTAINER, MEMBERS, ORG, Organization, SIGNED_AT, TEAM, request_of,
@@ -37,6 +37,8 @@ pub(crate) struct Server {
     /// Every principal's entries, oldest first.
     pub(crate) histories: BTreeMap<String, Vec<Value>>,
     pub(crate) directories: Vec<String>,
+    /// The payload and the envelopes of the organization's newest state.
+    organization: [(&'static str, Value); 2],
     /// Paths it was asked for.
     pub(crate) asked: Vec<String>,
     /// Requests it answers before it stops.
@@ -114,12 +116,41 @@ impl World {
             }));
             let _ = histories.insert(id.to_owned(), entries);
         }
+        let held = get_current_principal_policy_bundle(&mut self.org.storage, "organization", ORG);
+        let held = held.unwrap().unwrap();
+        let json = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+        let state = json(&held.current_state_json);
+        let envelopes = json!({
+            "principalType": "organization",
+            "principalId": ORG,
+            "epoch": state["keyEpoch"],
+            "stateHash": state["stateHash"],
+            "envelopes": json(&held.current_member_envelopes_json),
+        });
         Server {
             histories,
             directories: self.directories.clone(),
+            organization: [
+                ("currentPayload", json(&held.current_payload_json)),
+                ("currentMemberEnvelopes", envelopes),
+            ],
             asked: Vec::new(),
             answers: usize::MAX,
         }
+    }
+
+    /// Stores a principal's newest policy on `device`, as sync does.
+    pub(crate) fn copy_to<S: StoragePort>(&mut self, device: &mut S, kind: &str, id: &str) {
+        let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id);
+        let held = held.unwrap().unwrap();
+        let state: Value = serde_json::from_str(&held.current_state_json).unwrap();
+        let version = state["version"].as_i64().unwrap();
+        let hash = &held.state_hash;
+        let _ =
+            advance_principal_policy_checkpoint(device, kind, id, ORG, version, hash, SIGNED_AT)
+                .unwrap();
+        let saved = save_current_principal_policy_bundle(device, &held, version, None, None, &[]);
+        assert!(saved.unwrap());
     }
 
     pub(crate) fn read(&self, before_version: Option<u64>) -> PolicyHistoryPageRead {
@@ -137,12 +168,11 @@ impl World {
                 expected_references: Vec::new(),
                 now_epoch_ms: 1_765_000_000_000,
             },
-            authority: None,
             before_version,
         }
     }
 
-    /// A read of a group's own page, whose states cite Admins.
+    /// A read of a group's own page, up to the state that `server` lists.
     pub(crate) fn group_read(&self, server: &Server, group_id: &str) -> PolicyHistoryPageRead {
         let mut read = self.read(None);
         read.history.principal_type = "group".to_owned();
@@ -151,10 +181,6 @@ impl World {
             pinned_state_hash: Some(server.newest_hash(group_id)),
             stage_id: None,
         };
-        read.authority = Some(PolicyAuthorityHead {
-            group_id: ADMINS.to_owned(),
-            state_hash: server.newest_hash(ADMINS),
-        });
         read
     }
 }
@@ -294,8 +320,16 @@ impl Server {
             self.directory_page(path)
         } else if path.starts_with("/principals/history") {
             self.history_up_to(query(path, "grant"))
-        } else {
+        } else if path.contains("?stateHash=") {
             self.history_up_to(query(path, "stateHash"))
+        } else {
+            // Only the organization's newest policy is asked for without a hash.
+            assert_eq!(path, format!("/principals/organization/{ORG}/policy"));
+            let mut answer = self.history_up_to(&self.newest_hash(ORG));
+            for (name, part) in &self.organization {
+                answer[name] = part.clone();
+            }
+            answer
         })
     }
 

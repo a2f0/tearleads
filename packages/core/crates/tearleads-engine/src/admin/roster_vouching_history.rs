@@ -12,12 +12,13 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 
 use super::http::AdminHttpClient;
 use super::policy_history_bundle::verify_and_build_current_bundle;
+use super::policy_history_directory::{directory_in, held_directory};
 use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_walk::{
     HistoryWalkState, WalkPageContext, checkpoint_to_json, extract_state_hash,
     parse_head_from_state, parse_policy_page, walk_and_verify_page,
 };
-use super::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
+use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 pub(super) use super::roster_vouching_cache::{
     StagedAdmissionCache, decode_pin_root_keys, pin_bundle_fingerprint,
 };
@@ -51,7 +52,7 @@ fn fetch_staged_org_authority_descriptor<S, H, K>(
     cache: &mut StagedAdmissionCache,
     signers: &mut Vec<PrincipalPolicySignerKey>,
     organization_id: &str,
-) -> Result<super::policy_types::OrganizationAuthorityDescriptor, SyncError>
+) -> Result<OrganizationAuthorityDescriptor, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -73,7 +74,7 @@ where
         .and_then(|p| p.get("ciphertext"))
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::protocol("org policy missing currentPayload.ciphertext"))?;
-    parse_organization_authority_descriptor(payload_ct)
+    directory_in(payload_ct, organization_id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -120,12 +121,6 @@ where
 {
     let desc =
         fetch_staged_org_authority_descriptor(storage, client, cache, signers, organization_id)?;
-    if desc.member_group_id != member_group_id {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::Unauthorized,
-            "explicit membersGroupId disagrees with organization authority descriptor",
-        )));
-    }
     let admins_hash = desc
         .group_heads
         .iter()
@@ -172,40 +167,43 @@ where
 {
     validate_path_segment(organization_id, "organizationId")?;
     let mut signers = seed_signers.to_vec();
-    let (member_group_id, members_pin, admin_group_id, admins_pin) =
-        if let Some(mgid) = explicit_members_group_id {
-            validate_path_segment(mgid, "membersGroupId")?;
-            (
-                mgid.to_owned(),
-                explicit_members_state_hash.map(str::to_owned),
-                None,
-                None,
-            )
-        } else {
-            let desc = fetch_staged_org_authority_descriptor(
-                storage,
-                client,
-                cache,
-                &mut signers,
-                organization_id,
-            )?;
-            let find_head = |pid: &str| {
-                desc.group_heads
-                    .iter()
-                    .find(|h| h.principal_id == pid)
-                    .map(|h| h.state_hash.clone())
-            };
-            let members_hash = explicit_members_state_hash
-                .map(str::to_owned)
-                .or_else(|| find_head(&desc.member_group_id));
-            let admins_hash = find_head(&desc.admin_group_id);
-            (
-                desc.member_group_id,
-                members_hash,
-                Some(desc.admin_group_id),
-                admins_hash,
-            )
-        };
+    let held = match explicit_members_group_id {
+        Some(_) => held_directory(storage, organization_id)?,
+        None => None,
+    };
+    let desc = match held {
+        Some(held) => held,
+        None => fetch_staged_org_authority_descriptor(
+            storage,
+            client,
+            cache,
+            &mut signers,
+            organization_id,
+        )?,
+    };
+    let find_head = |pid: &str| {
+        let mut heads = desc.group_heads.iter();
+        heads
+            .find(|h| h.principal_id == pid)
+            .map(|h| h.state_hash.clone())
+    };
+    let explicit_hash = explicit_members_state_hash.map(str::to_owned);
+    let (members_pin, admin_group_id, admins_pin) = match explicit_members_group_id {
+        // The server's list only calls the group Members.
+        Some(mgid) if mgid != desc.member_group_id => {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Unauthorized,
+                "explicit membersGroupId disagrees with organization authority descriptor",
+            )));
+        }
+        Some(_) => (explicit_hash, None, None),
+        None => (
+            explicit_hash.or_else(|| find_head(&desc.member_group_id)),
+            Some(desc.admin_group_id.clone()),
+            find_head(&desc.admin_group_id),
+        ),
+    };
+    let member_group_id = desc.member_group_id;
     let ext_authority = load_staged_admins_external_authority(
         storage,
         client,

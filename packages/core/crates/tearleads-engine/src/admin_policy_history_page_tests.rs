@@ -15,6 +15,7 @@ use crate::admin_group_commit_fixtures::{
 };
 use crate::admin_policy_history_page_fixtures::{World, create, grant, new_device, query};
 use crate::sync::SyncError;
+use crate::sync::verified_read::is_rollback_refusal;
 use crate::test_support::TempTestDir;
 
 fn versions(page: &Value) -> Vec<u64> {
@@ -215,14 +216,14 @@ fn a_group_history_that_fails_verification_is_refused() {
 }
 
 #[test]
-fn a_group_page_reads_the_admins_that_its_states_cite() {
+fn a_group_page_reads_the_admins_that_the_organization_names() {
     let mut world = World::with_team();
     let mut server = world.server();
     let dir = TempTestDir::new("history-page-group");
     let mut device = new_device(&dir);
     let read = world.group_read(&server, TEAM);
 
-    // Without Admins there is nothing to check the group against.
+    // Without the organization there is nothing to check the group against.
     server.answers = 0;
     let page = server.read(&mut device, read.clone()).unwrap();
     assert_eq!(page["entries"], Value::Null);
@@ -234,8 +235,46 @@ fn a_group_page_reads_the_admins_that_its_states_cite() {
     assert_eq!(page["principalType"], "group");
     assert_eq!(page["entries"][1]["changes"], json!([added(BOB, "member")]));
     assert!(page["entries"][0].get("groupChanges").is_none());
-    assert!(server.asked[0].contains(ADMINS));
-    assert!(server.asked[1].contains(TEAM));
+    for (path, id) in server.asked.iter().zip([ORG, ADMINS, TEAM]) {
+        assert!(path.contains(id), "{path}");
+    }
+    assert_eq!(server.asked.len(), 3);
+}
+
+/// Another device changes Team while a page that lists its older state is open.
+/// This device learns of the group and of the organization at different times.
+#[test]
+fn a_group_and_the_organization_may_be_known_to_different_states() {
+    for ahead in ["group", "stored group", "organization"] {
+        let mut world = World::with_team();
+        let mut server = world.server();
+        let listed = world.group_read(&server, TEAM);
+        let dir = TempTestDir::new("history-page-apart");
+        let mut device = new_device(&dir);
+        let page = server.read(&mut device, listed.clone()).unwrap();
+        assert_eq!(versions(&page), [3, 2, 1]);
+
+        // The new states cite the state of Admins in which Bob is one.
+        world.move_on(true);
+        for level in ["read", "write", "read"] {
+            let step = format!("regrant-{}", world.directories.len());
+            world.commit(&step, &grant(level));
+        }
+        let mut server = world.server();
+        if ahead == "organization" {
+            world.copy_to(&mut device, "organization", ORG);
+        } else {
+            server.sync_checkpoint(&mut device, ADMINS);
+            server.sync_checkpoint(&mut device, TEAM);
+            if ahead == "stored group" {
+                world.copy_to(&mut device, "group", TEAM);
+            }
+        }
+        for read in [listed, world.group_read(&server, TEAM)] {
+            let page = server.read(&mut device, read).unwrap();
+            assert_eq!(versions(&page), [7, 6, 5, 4, 3, 2, 1], "{ahead}");
+        }
+    }
 }
 
 #[test]
@@ -244,7 +283,7 @@ fn a_group_page_behind_the_local_checkpoints_is_no_rollback() {
     // newest state cites them.
     for (promoted, synced, expected) in [
         (false, &[TEAM][..], vec![4, 3, 2, 1]),
-        (true, &[ADMINS][..], vec![3, 2, 1]),
+        (true, &[ADMINS][..], vec![4, 3, 2, 1]),
         (true, &[ADMINS, TEAM][..], vec![4, 3, 2, 1]),
     ] {
         let mut world = World::with_team();
@@ -290,8 +329,25 @@ fn admins_held_from_before_the_checkpoint_are_read_again() {
     }
 }
 
+/// The server hides the newest policies from a device that knows Team's newest
+/// state, which cites a state of Admins that the device has not read.
 #[test]
-fn a_head_that_the_checkpoint_does_not_descend_from_is_refused() {
+fn a_withheld_policy_is_the_servers_fault() {
+    let mut world = World::with_team();
+    let mut withholding = world.server();
+    let read = world.group_read(&withholding, TEAM);
+    let dir = TempTestDir::new("history-page-withheld");
+    let mut device = new_device(&dir);
+    world.copy_to(&mut device, "group", ADMINS);
+    world.move_on(true);
+    world.copy_to(&mut device, "group", TEAM);
+
+    let refused = withholding.read(&mut device, read).unwrap_err();
+    assert!(is_rollback_refusal(&refused), "{refused:?}");
+}
+
+#[test]
+fn a_head_that_the_organization_does_not_know_is_refused() {
     let mut world = World::with_team();
     let mut server = world.server();
     // Another history of Team, which parted from this one after it was created.
@@ -315,7 +371,7 @@ fn a_head_that_the_checkpoint_does_not_descend_from_is_refused() {
     assert!(
         refused
             .to_string()
-            .contains("conflicts with the local checkpoint"),
+            .contains("conflicts with the organization's policy"),
         "{refused}"
     );
 }
@@ -344,7 +400,11 @@ fn a_group_held_whole_is_shown_without_asking_the_server() {
     let mut world = World::with_team();
     let mut server = world.server();
     let read = world.group_read(&server, TEAM);
-    let page = server.read(&mut world.org.storage, read).unwrap();
+    let dir = TempTestDir::new("history-page-offline");
+    let mut device = new_device(&dir);
+    world.copy_to(&mut device, "organization", ORG);
+    world.copy_to(&mut device, "group", TEAM);
+    let page = server.read(&mut device, read).unwrap();
     assert_eq!(versions(&page), [3, 2, 1]);
     assert!(server.asked.is_empty(), "{:?}", server.asked);
 }

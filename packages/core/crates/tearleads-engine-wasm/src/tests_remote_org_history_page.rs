@@ -5,16 +5,23 @@
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::policy_history::PolicyHistorySource;
-use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
+use tearleads_engine::admin::policy_mutations::{
+    InitialOrgPolicyInput, PrincipalSigner, build_initial_organization_policy,
+};
+use tearleads_engine::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_proto::engine::v1::{
     RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest, RemotePolicyHistorySigner,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::proto_remote_org::decode_remote_org_workflow_request;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_answered_workflows::hold_directory;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
-use crate::tests_remote_container_proto::{HEX64_A, HEX64_B};
+use crate::tests_remote_container_proto::HEX64_A;
 use crate::tests_remote_org_mutations::{
     BOB_ID, GROUP_ID, ORG_ID, TestKeys, USER_ID, build_two_version_group_chain, gen_keys,
     two_version_history,
@@ -37,19 +44,12 @@ fn page_request(build: impl FnOnce(&mut RemoteOrgWorkflowRequest)) -> RemoteOrgW
 }
 
 #[test]
-fn the_decoder_reads_the_page_and_the_admins_it_cites() {
-    let request = page_request(|r| {
-        r.authority_group_id = Some("grp-admins".to_owned());
-        r.authority_state_hash = Some(HEX64_B.to_owned());
-        r.before_version = Some(40);
-    });
+fn the_decoder_reads_the_page() {
+    let request = page_request(|r| r.before_version = Some(40));
     let OrgWorkflowSpec::LoadPolicyHistoryPage(read) = decode_spec(&request) else {
         panic!("expected LoadPolicyHistoryPage");
     };
     assert_eq!(read.before_version, Some(40));
-    let admins = read.authority.as_ref().unwrap();
-    assert_eq!(admins.group_id, "grp-admins");
-    assert_eq!(admins.state_hash, HEX64_B);
     assert_eq!(read.history.organization_id, "org-1");
     assert_eq!(read.history.principal_type, "group");
     assert_eq!(read.history.principal_id, "grp-1");
@@ -62,17 +62,47 @@ fn the_decoder_reads_the_page_and_the_admins_it_cites() {
 }
 
 #[test]
-fn the_decoder_refuses_an_unpinned_page_and_half_an_authority() {
-    for incomplete in [
-        page_request(|r| r.pinned_state_hash = None),
-        page_request(|r| r.authority_group_id = Some("grp-admins".to_owned())),
-        page_request(|r| r.authority_state_hash = Some(HEX64_B.to_owned())),
-    ] {
-        let Err(err) = decode_remote_org_workflow_request(&incomplete) else {
-            panic!("expected invalid_argument");
-        };
-        assert_eq!(err.code, ErrorCode::InvalidArgument);
-    }
+fn the_decoder_refuses_an_unpinned_page() {
+    let unpinned = page_request(|r| r.pinned_state_hash = None);
+    let Err(err) = decode_remote_org_workflow_request(&unpinned) else {
+        panic!("expected invalid_argument");
+    };
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+}
+
+/// The device holds an organization's policy, in which the group with `head` is
+/// Admins.
+pub(crate) fn hold_directory_with(
+    host: &NativeCallbackHost,
+    alice: &TestKeys,
+    head: &PrincipalHeadRef,
+) {
+    let members = PrincipalHeadRef {
+        principal_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee".to_owned(),
+        ..head.clone()
+    };
+    let (projection, target) = alice.group_member(USER_ID, "admin");
+    let directory = build_initial_organization_policy(
+        &mut HostRng::new(host),
+        &PrincipalSigner {
+            user_id: USER_ID,
+            device_id: "root",
+            signing_public_key: &alice.verify_key,
+            signing_secret_key: &alice.sign_key,
+            checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+        },
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: &head.principal_id,
+            member_group_id: &members.principal_id,
+            group_heads: &[head.clone(), members.clone()],
+            founder_projection: &projection,
+            founder_target: &target,
+            signed_at: "2026-04-01T12:00:00.000Z",
+        },
+    )
+    .unwrap();
+    hold_directory(host, &directory.request_json);
 }
 
 fn read_page(head: &SignedPrincipalPolicyOutput, alice: &TestKeys) -> Value {
@@ -94,6 +124,7 @@ fn a_page_names_the_signer_and_the_change_of_every_version() {
     let (host, mut state) = setup_sync(true);
     let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
+    hold_directory_with(&host, &alice, &g2.head);
     let read = read_page(&g2, &alice);
 
     // A lost connection is no refusal: the page is only not there yet.
@@ -144,6 +175,7 @@ fn a_page_whose_signature_does_not_verify_is_refused() {
     let (host, mut state) = setup_sync(true);
     let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
+    hold_directory_with(&host, &alice, &g2.head);
     let started = call_ok(
         &host,
         &mut state,

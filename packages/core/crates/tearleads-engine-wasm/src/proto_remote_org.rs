@@ -3,9 +3,7 @@
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
 use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
-use tearleads_engine::admin::policy_history_page_step::{
-    PolicyAuthorityHead, PolicyHistoryPageRead,
-};
+use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
 use tearleads_proto::engine::v1::{
     IdentityPinProvenance as ProtoPinProvenance, RemoteOrgWorkflowOperation,
     RemoteOrgWorkflowRequest,
@@ -203,10 +201,6 @@ fn decode_load_policy_history(
             "knownCurrentState",
         )?,
         signers: decode_policy_signers_proto(&req.policy_signers)?,
-        external_authority: decode_opt_json_object(
-            req.external_authority_json.as_deref(),
-            "externalAuthority",
-        )?,
         expected_references,
         stage_id: opt_string(req.stage_id.as_deref(), "stageId")?,
     })
@@ -232,22 +226,9 @@ fn decode_load_policy_history_page(
         expected_references: Vec::new(),
         now_epoch_ms: 0,
     };
-    let (group_id, state_hash) = (
-        req.authority_group_id.as_deref(),
-        req.authority_state_hash.as_deref(),
-    );
-    let authority = if group_id.is_none() && state_hash.is_none() {
-        None
-    } else {
-        Some(PolicyAuthorityHead {
-            group_id: require_opt_non_empty(group_id, "authorityGroupId")?.to_owned(),
-            state_hash: require_opt_non_empty(state_hash, "authorityStateHash")?.to_owned(),
-        })
-    };
     Ok(OrgWorkflowSpec::LoadPolicyHistoryPage(Box::new(
         PolicyHistoryPageRead {
             history,
-            authority,
             before_version: req.before_version,
         },
     )))

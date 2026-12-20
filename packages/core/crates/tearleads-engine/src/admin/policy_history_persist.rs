@@ -24,7 +24,9 @@ use super::policy_history_bundle::{
     extract_projection_member_user_ids, verify_and_build_current_bundle,
 };
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
-use super::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
+use super::policy_types::{
+    OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
+};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
@@ -357,13 +359,13 @@ pub(super) fn assert_no_checkpoint_rollback(
     Ok(())
 }
 
-/// Whether the directory that `organization` signs names a group by a state older
+/// The directory that `organization` signs, if it names a group by a state older
 /// than its checkpoint. Both change in one commit, so the server has a newer
 /// directory then.
-pub(super) fn names_outdated_group<S: StoragePort + ?Sized>(
+pub(super) fn outdated_directory<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization: &VerifiedPrincipalHistorySummary,
-) -> Result<bool, SyncError> {
+) -> Result<Option<OrganizationAuthorityDescriptor>, SyncError> {
     let Some(directory) = organization
         .current_bundle
         .as_ref()
@@ -371,10 +373,10 @@ pub(super) fn names_outdated_group<S: StoragePort + ?Sized>(
         .and_then(Value::as_str)
         .and_then(|payload| parse_organization_authority_descriptor(payload).ok())
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let checkpoints = RecipientCheckpoints::load(storage)?;
-    Ok(directory.group_heads.iter().any(|group| {
+    let outdated = directory.group_heads.iter().any(|group| {
         checkpoints
             .check_principal(
                 "group",
@@ -383,5 +385,6 @@ pub(super) fn names_outdated_group<S: StoragePort + ?Sized>(
                 &group.state_hash,
             )
             .is_err()
-    }))
+    });
+    Ok(outdated.then_some(directory))
 }

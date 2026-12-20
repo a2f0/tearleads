@@ -21,6 +21,29 @@ use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::verified_read::is_rollback_refusal;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
+const OTHER_GRP: &str = "66666666-6666-4666-8666-666666666666";
+
+fn founded_by(
+    rng: &mut TestRng,
+    founder: &RosterUser,
+    [admins, members]: [&SignedPrincipalPolicyOutput; 2],
+) -> SignedPrincipalPolicyOutput {
+    build_initial_organization_policy(
+        rng,
+        &founder.root_signer(),
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: ADMIN_GRP,
+            member_group_id: MEMBER_GRP,
+            group_heads: &[admins.head.clone(), members.head.clone()],
+            founder_projection: &founder.projection("admin"),
+            founder_target: &founder.target(),
+            signed_at: NOW_ISO,
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn roster_vouching_returns_verified_immediately_for_link_pinned_user() {
     let mut rng = TestRng(41);
@@ -94,20 +117,7 @@ fn roster_vouching_two_hop_departed_and_device_signed_commits_observed_pins() {
     )
     .unwrap();
     let admins = init_group(&mut rng, &alice.root_signer(), ADMIN_GRP, &alice);
-    let org = build_initial_organization_policy(
-        &mut rng,
-        &alice.root_signer(),
-        &InitialOrgPolicyInput {
-            organization_id: ORG_ID,
-            admin_group_id: ADMIN_GRP,
-            member_group_id: MEMBER_GRP,
-            group_heads: &[admins.head.clone(), m4.head.clone()],
-            founder_projection: &alice.projection("admin"),
-            founder_target: &alice.target(),
-            signed_at: NOW_ISO,
-        },
-    )
-    .unwrap();
+    let org = founded_by(&mut rng, &alice, [&admins, &m4]);
 
     let mut http = MockRosterHttp::new();
     for u in [&alice, &carol, &dave] {
@@ -162,17 +172,44 @@ fn eve_adds_dave(
         &eve.enc_sk,
     );
 
+    let admins = init_group(rng, &eve.root_signer(), ADMIN_GRP, &eve);
+    let org = founded_by(rng, &eve, [&admins, &m2]);
     let mut http = MockRosterHttp::new();
     http.register_user(&eve);
     http.register_user(&dave);
+    http.register_policy("organization", ORG_ID, &[&org]);
+    http.register_policy("group", ADMIN_GRP, &[&admins]);
     http.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
     (eve, [m1, m2], http)
+}
+
+/// The server lists a group of Eve's as Members. It says so of the Admins group,
+/// which is the organization's own, and of one that the organization never had.
+#[test]
+fn roster_vouching_refuses_a_group_that_is_only_listed_as_members() {
+    let mut rng = TestRng(45);
+    let (eve, _, mut http) = eve_adds_dave(&mut rng);
+    let other = init_group(&mut rng, &eve.root_signer(), OTHER_GRP, &eve);
+    http.register_policy("group", OTHER_GRP, &[&other]);
+    for listed in [ADMIN_GRP, OTHER_GRP] {
+        let dir = TempTestDir::new("roster-listed");
+        let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+        upsert_trusted_user_identity_pin(&mut db, &eve.pin(IdentityPinProvenance::Link)).unwrap();
+        http.requests.clear();
+        let err = run_verify(&mut db, &mut http, DAVE, Some(listed), None).unwrap_err();
+        assert!(err.to_string().contains("disagrees with"), "{err}");
+        // The group itself is not even read.
+        let path = format!("/principals/group/{listed}/");
+        assert!(!http.requests.iter().any(|it| it.starts_with(&path)));
+        let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
+        assert!(pin.is_none());
+    }
 }
 
 #[test]
 fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     let mut rng = TestRng(43);
-    let (eve, [m1, m2], mut http) = eve_adds_dave(&mut rng);
+    let (eve, [_, m2], mut http) = eve_adds_dave(&mut rng);
     let dir = TempTestDir::new("roster-unvouched");
     let mut db = open_chacha_db(&dir, "roster.db", 0x11);
 
@@ -198,15 +235,12 @@ fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
 
     // Server substitutes Dave's identity keys -> Keying refusal + security incident + zero pins!
     let impostor = RosterUser::create(&mut rng, DAVE);
-    let mut http2 = MockRosterHttp::new();
-    http2.register_user(&eve);
-    http2.register_user(&impostor);
-    http2.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
+    http.register_user(&impostor);
     let _ =
         upsert_trusted_user_identity_pin(&mut db, &eve.pin(IdentityPinProvenance::Link)).unwrap();
     let err = run_verify(
         &mut db,
-        &mut http2,
+        &mut http,
         DAVE,
         Some(MEMBER_GRP),
         Some(&m2.head.state_hash),

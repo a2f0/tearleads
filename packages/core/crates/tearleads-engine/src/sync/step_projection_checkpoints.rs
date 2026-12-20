@@ -404,9 +404,16 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
             KeyingRefusalKind::Verification(code) => Some(code.as_str()),
             _ => Some("invalid_shape"),
         },
+        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => {
+            Some(KeyingVerificationCode::Unauthorized.as_str())
+        }
         _ => None,
     }
 }
+
+/// Operation of an incident about a group whose stored policy is false. The app
+/// tells the user that this device had accepted it.
+const FALSE_GROUP_ACCEPTED: &str = "group.accepted";
 
 /// Best-effort durable persistence of a `security_incidents` row whenever a
 /// keying verification refusal (`SyncError::Keying`) occurs.
@@ -423,6 +430,19 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
 ) {
     let Some(code) = keying_incident_code(err) else {
         return;
+    };
+    // One incident for the group, whatever was being done with it.
+    let (operation, object_kind, object_id, organization_id) = match err {
+        SyncError::Repo(RepoError::FalseGroupPolicy {
+            organization_id,
+            group_id,
+        }) => (
+            FALSE_GROUP_ACCEPTED,
+            "principal",
+            Some(group_id.as_str()),
+            Some(organization_id.as_str()),
+        ),
+        _ => (operation, object_kind, object_id, organization_id),
     };
     let _ = append_security_incident(
         storage,

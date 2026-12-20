@@ -208,7 +208,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.policySigners ?? []) {
         assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
       }
-      assertWellFormedString("external authority json", request?.externalAuthorityJson);
       for (const item of request?.expectedReferences ?? []) {
         assertWellFormedString("expected references.principal type", item?.principalType);
       }
@@ -264,8 +263,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
       assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
-      assertWellFormedString("authority group id", request?.authorityGroupId);
-      assertWellFormedString("authority state hash", request?.authorityStateHash);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     remoteRootAdmin(request) {
@@ -509,7 +506,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       for (const item of request?.policySigners ?? []) {
         assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
       }
-      assertWellFormedString("external authority json", request?.externalAuthorityJson);
       for (const item of request?.expectedReferences ?? []) {
         assertWellFormedString("expected references.principal type", item?.principalType);
       }
@@ -565,8 +561,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
       assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
-      assertWellFormedString("authority group id", request?.authorityGroupId);
-      assertWellFormedString("authority state hash", request?.authorityStateHash);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     async remoteRootAdmin(request) {

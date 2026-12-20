@@ -11,6 +11,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
 };
+use tearleads_engine::admin::policy_history_directory::{GroupHistoryReadStep, GroupRole};
 use tearleads_engine::admin::policy_history_page_step::{
     PolicyHistoryPageRead, PolicyHistoryPageReadStep,
 };
@@ -60,7 +61,6 @@ pub(crate) fn prepare_load_policy_history(
         grant,
         known_current_state,
         signers,
-        external_authority,
         expected_references,
         stage_id,
     } = spec
@@ -70,7 +70,7 @@ pub(crate) fn prepare_load_policy_history(
         ));
     };
     let is_group = principal_type == "group";
-    let step = PolicyHistoryReadStep::new(PolicyHistoryRead {
+    let read = PolicyHistoryRead {
         organization_id,
         principal_type,
         principal_id,
@@ -85,13 +85,14 @@ pub(crate) fn prepare_load_policy_history(
             },
         },
         signers: merge_trusted_signers(signers, executor),
-        external_authority,
+        external_authority: None,
         expected_references,
         now_epoch_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
-    });
-    Ok(PreparedRead::Remote(VerifiedRead::PolicyHistory {
-        step: Box::new(step),
-        is_group,
+    };
+    Ok(PreparedRead::Remote(if is_group {
+        VerifiedRead::GroupHistory(Box::new(GroupHistoryReadStep::new(read)))
+    } else {
+        VerifiedRead::PolicyHistory(Box::new(PolicyHistoryReadStep::new(read)))
     }))
 }
 
@@ -109,7 +110,12 @@ pub(crate) fn prepare_load_policy_history_page(
     )))
 }
 
-pub(crate) fn encode_policy_history(summary: VerifiedPrincipalHistorySummary) -> Value {
+/// `group_role` is what the organization's policy says the principal is, if it
+/// is a group.
+pub(crate) fn encode_policy_history(
+    summary: VerifiedPrincipalHistorySummary,
+    group_role: Option<GroupRole>,
+) -> Value {
     let external_authority = summary.external_authority();
     let mut head_json = summary.head.to_json();
     if let Some(obj) = head_json.as_object_mut() {
@@ -123,6 +129,7 @@ pub(crate) fn encode_policy_history(summary: VerifiedPrincipalHistorySummary) ->
         "scopeId": summary.scope_id,
         "head": head_json,
         "currentBundle": summary.current_bundle,
+        "groupRole": group_role.map(GroupRole::as_str),
         "externalAuthority": external_authority,
         "indexRootHash": summary.index_root_hash,
         "treeSize": summary.tree_size,

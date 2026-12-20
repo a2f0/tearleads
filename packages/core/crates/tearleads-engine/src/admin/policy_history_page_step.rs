@@ -17,7 +17,10 @@ use tearleads_client::repos::principal_policy::get_current_principal_policy_bund
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
-use super::policy_history_catch_up::{CaughtUpHistoryRead, Reach, contains_head, newer_checkpoint};
+use super::policy_history_catch_up::{
+    CaughtUpHistoryRead, Reach, check_citations, contains_head, newer_checkpoint,
+};
+use super::policy_history_directory::GroupHistoryReadStep;
 use super::policy_history_org::{
     OrganizationGroupHeadDiff, PolicyHistorySource as HistoryGrant,
     organization_policy_history_path, parse_organization_policy_history_page,
@@ -29,22 +32,11 @@ use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep, take_read_response};
 
-/// A head of the group whose members may sign for a principal.
-#[derive(Debug, Clone)]
-pub struct PolicyAuthorityHead {
-    /// The Admins group.
-    pub group_id: String,
-    /// State hash of its newest known state.
-    pub state_hash: String,
-}
-
 /// Owned parameters of one [`PolicyHistoryPageReadStep`].
 #[derive(Debug, Clone)]
 pub struct PolicyHistoryPageRead {
     /// The principal's history, pinned to the head the page belongs to.
     pub history: PolicyHistoryRead,
-    /// Admins, if the principal's states cite them. Their history is read first.
-    pub authority: Option<PolicyAuthorityHead>,
     /// Version after the newest one wanted, or `None` for the newest page.
     pub before_version: Option<u64>,
 }
@@ -68,17 +60,15 @@ struct GroupReads {
     queue: VecDeque<GroupRead>,
 }
 
-/// Whose history is being read before the page's versions are known.
-#[derive(Debug, Clone, Copy)]
-enum HistoryOf {
-    /// Admins, whom the principal's states cite.
-    Authority,
-    Principal,
+/// The history that the page shows versions of.
+enum HistoryRead {
+    Organization(CaughtUpHistoryRead),
+    Group(GroupHistoryReadStep),
 }
 
 enum Phase {
     Start,
-    History(HistoryOf, Box<CaughtUpHistoryRead>),
+    History(Box<HistoryRead>),
     AwaitDirectories(Box<PageWindow>),
     Groups(Box<GroupReads>, Box<CaughtUpHistoryRead>),
 }
@@ -110,21 +100,6 @@ impl PolicyHistoryPageReadStep {
         }
     }
 
-    /// Parameters for one of the organization's groups with the page's signers.
-    fn group_read(&self, group_id: &str, source: PolicyHistorySource) -> PolicyHistoryRead {
-        let history = &self.read.history;
-        PolicyHistoryRead {
-            organization_id: history.organization_id.clone(),
-            principal_type: "group".to_owned(),
-            principal_id: group_id.to_owned(),
-            source,
-            signers: history.signers.clone(),
-            external_authority: None,
-            expected_references: Vec::new(),
-            now_epoch_ms: history.now_epoch_ms,
-        }
-    }
-
     /// Where the page's history ends: the head it was asked for.
     fn pinned_hash(&self) -> Result<&str, SyncError> {
         match &self.read.history.source {
@@ -136,32 +111,14 @@ impl PolicyHistoryPageReadStep {
         }
     }
 
-    /// The first history to read. One that is held whole needs no Admins.
-    fn first_history<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-    ) -> Result<(HistoryOf, CaughtUpHistoryRead), SyncError> {
-        let history = &self.read.history;
-        let pinned = self.pinned_hash()?;
-        if let Some(admins) = &self.read.authority
-            && try_load_cached_principal_history(
-                storage,
-                &history.principal_type,
-                &history.principal_id,
-                pinned,
-            )?
-            .is_none()
-        {
-            let source = PolicyHistorySource::Principal {
-                pinned_state_hash: Some(admins.state_hash.clone()),
-                stage_id: None,
-            };
-            let read = self.group_read(&admins.group_id, source);
-            let step = CaughtUpHistoryRead::new(read, admins.state_hash.clone(), Reach::Newest);
-            return Ok((HistoryOf::Authority, step));
-        }
-        let step = CaughtUpHistoryRead::new(history.clone(), pinned.to_owned(), Reach::Cited);
-        Ok((HistoryOf::Principal, step))
+    fn history(&self) -> Result<HistoryRead, SyncError> {
+        let history = self.read.history.clone();
+        let pinned = self.pinned_hash()?.to_owned();
+        Ok(if history.principal_type == "group" {
+            HistoryRead::Group(GroupHistoryReadStep::new(history))
+        } else {
+            HistoryRead::Organization(CaughtUpHistoryRead::new(history, pinned, Reach::Cited))
+        })
     }
 
     /// The page without what the server did not answer.
@@ -169,7 +126,7 @@ impl PolicyHistoryPageReadStep {
         let window = match phase {
             Phase::AwaitDirectories(window) => *window,
             Phase::Groups(reads, _) => reads.window,
-            Phase::Start | Phase::History(..) => {
+            Phase::Start | Phase::History(_) => {
                 let history = &self.read.history;
                 return Ok(VerifiedReadProgress::Done(encode_unavailable(
                     &history.principal_type,
@@ -243,6 +200,7 @@ impl PolicyHistoryPageReadStep {
             let newest = newest.as_ref().unwrap_or(&source.head.state_hash);
             match held {
                 Some(held) if contains_head(&held, newest) => {
+                    check_citations(&page.organization_id, &held, None)?;
                     reads.authority = Some(held.external_authority());
                 }
                 _ => reads.queue.push_front(GroupRead {
@@ -276,7 +234,7 @@ impl PolicyHistoryPageReadStep {
         let read = PolicyHistoryRead {
             external_authority: reads.authority.clone(),
             expected_references: next.needed.clone(),
-            ..self.group_read(&head.principal_id, source)
+            ..self.read.history.about("group", &head.principal_id, source)
         };
         let step = CaughtUpHistoryRead::new(
             read,
@@ -290,34 +248,28 @@ impl PolicyHistoryPageReadStep {
         self.read_groups(storage, api_origin, now_iso, Box::new(reads), step, None)
     }
 
-    /// Reads the Admins history, if `of` is it, and then the principal's with it.
     fn read_history<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         api_origin: &str,
         now_iso: &str,
-        mut of: HistoryOf,
-        mut step: CaughtUpHistoryRead,
-        mut incoming: Option<Result<Value, SyncError>>,
+        mut read: Box<HistoryRead>,
+        incoming: Option<Result<Value, SyncError>>,
     ) -> Result<Progress, SyncError> {
-        loop {
-            let summary = match step.step(storage, api_origin, now_iso, incoming.take())? {
-                VerifiedReadProgress::Get(path) => {
-                    self.phase = Phase::History(of, Box::new(step));
-                    return Ok(VerifiedReadProgress::Get(path));
-                }
-                VerifiedReadProgress::Done(summary) => summary,
-            };
-            match of {
-                HistoryOf::Principal => return self.on_principal(&summary),
-                HistoryOf::Authority => {
-                    let mut history = self.read.history.clone();
-                    history.external_authority = Some(summary.external_authority());
-                    let pinned = self.pinned_hash()?.to_owned();
-                    of = HistoryOf::Principal;
-                    step = CaughtUpHistoryRead::new(history, pinned, Reach::Cited);
-                }
+        use VerifiedReadProgress::{Done, Get};
+        let progress = match read.as_mut() {
+            HistoryRead::Organization(step) => step.step(storage, api_origin, now_iso, incoming)?,
+            HistoryRead::Group(step) => match step.step(storage, api_origin, now_iso, incoming)? {
+                Get(path) => Get(path),
+                Done(group) => Done(group.summary),
+            },
+        };
+        match progress {
+            Get(path) => {
+                self.phase = Phase::History(read);
+                Ok(Get(path))
             }
+            Done(summary) => self.on_principal(&summary),
         }
     }
 
@@ -380,12 +332,10 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
         };
         match phase {
             Phase::Start => {
-                let (of, step) = self.first_history(storage)?;
-                self.read_history(storage, api_origin, now_iso, of, step, None)
+                let read = Box::new(self.history()?);
+                self.read_history(storage, api_origin, now_iso, read, None)
             }
-            Phase::History(of, step) => {
-                self.read_history(storage, api_origin, now_iso, of, *step, incoming)
-            }
+            Phase::History(read) => self.read_history(storage, api_origin, now_iso, read, incoming),
             Phase::AwaitDirectories(window) => {
                 let body = take_read_response(incoming)?;
                 let reads = Self::on_directories(storage, *window, &body)?;

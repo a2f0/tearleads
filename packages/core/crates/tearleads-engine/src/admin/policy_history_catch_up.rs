@@ -6,8 +6,11 @@
 //! rolled back. It is read up to the checkpoint instead, and must still contain
 //! the head it was asked for.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -87,26 +90,74 @@ impl CaughtUpHistoryRead {
             {
                 self.restarts += 1;
                 self.step = PolicyHistoryReadStep::new(PolicyHistoryRead {
-                    source: PolicyHistorySource::Principal {
-                        pinned_state_hash: Some(checkpoint.clone()),
-                        stage_id: None,
-                    },
+                    source: PolicyHistorySource::pinned(&checkpoint),
                     ..self.read.clone()
                 });
                 self.pinned_hash = Some(checkpoint);
                 continue;
             }
-            if let Ok(VerifiedReadProgress::Done(summary)) = &result
-                && !contains_head(summary, &self.cited_hash)
-            {
-                return Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::Equivocation,
-                    "Requested principal history conflicts with the local checkpoint",
-                )));
+            if let Ok(VerifiedReadProgress::Done(summary)) = &result {
+                if !contains_head(summary, &self.cited_hash) {
+                    return Err(SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::Equivocation,
+                        "Requested principal history conflicts with the local checkpoint",
+                    )));
+                }
+                if summary.head.state_hash != self.cited_hash {
+                    let authority = self.read.external_authority.as_ref();
+                    check_citations(&self.read.organization_id, summary, authority)?;
+                }
             }
             return result;
         }
     }
+}
+
+/// Refuses a history whose states cite anything but a state of `authority`.
+///
+/// An answer of the server has just been checked against the authority. A history
+/// that this device holds was checked when it was stored, and earlier versions
+/// let the server choose the authority. A state that cites nobody is signed by an
+/// admin of the group itself, whom no authority has to vouch for.
+pub(super) fn check_citations(
+    organization_id: &str,
+    summary: &VerifiedPrincipalHistorySummary,
+    authority: Option<&Value>,
+) -> Result<(), SyncError> {
+    let hashes = |entries: Option<&Value>, path: &str| -> BTreeSet<String> {
+        let entries = entries.and_then(Value::as_array).into_iter().flatten();
+        entries
+            .filter_map(|entry| entry.pointer(path)?.as_str().map(str::to_owned))
+            .collect()
+    };
+    let vouching = hashes(authority.and_then(|it| it.get("states")), "/head/stateHash");
+    let vouched = citations(summary).all(|cited| {
+        let hash = cited.get("stateHash").and_then(Value::as_str);
+        hash.is_some_and(|hash| vouching.contains(hash))
+    });
+    if vouched {
+        return Ok(());
+    }
+    Err(false_group_policy(
+        organization_id,
+        &summary.head.principal_id,
+    ))
+}
+
+/// The authorities that the states of a history cite.
+pub(super) fn citations(summary: &VerifiedPrincipalHistorySummary) -> impl Iterator<Item = &Value> {
+    summary
+        .entries
+        .iter()
+        .filter_map(|entry| entry.pointer("/state/externalAuthority"))
+        .filter(|cited| !cited.is_null())
+}
+
+pub(super) fn false_group_policy(organization_id: &str, group_id: &str) -> SyncError {
+    SyncError::Repo(RepoError::FalseGroupPolicy {
+        organization_id: organization_id.to_owned(),
+        group_id: group_id.to_owned(),
+    })
 }
 
 /// State hash of the local checkpoint, if it is newer than `version`.

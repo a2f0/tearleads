@@ -23,6 +23,7 @@ use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
+use crate::tests_remote_org_history_page::hold_directory_with;
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const OLD_ORG_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -421,6 +422,7 @@ fn remote_org_load_verified_merkle_policy_history() {
     let alice = gen_keys(0x65);
     let bob = gen_keys(0x75);
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
+    hold_directory_with(&host, &alice, &g2.head);
     let bad_fp = call_raw(
         &host,
         &mut state,

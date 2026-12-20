@@ -111,7 +111,6 @@ pub(crate) enum OrgWorkflowSpec {
         grant: Option<String>,
         known_current_state: Option<Value>,
         signers: Vec<PrincipalPolicySignerKey>,
-        external_authority: Option<Value>,
         expected_references: Vec<PrincipalHeadRef>,
         stage_id: Option<String>,
     },
