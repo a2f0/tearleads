@@ -34,7 +34,7 @@ use crate::commands_document_purge::cmd_purge_document;
 use crate::commands_documents::resolve_record_writer;
 #[cfg(test)]
 use crate::commands_projection::encode_projection_container_node;
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-services"))]
 use crate::commands_seed::{
     cmd_seed_local_continuity, cmd_seed_local_sync_refusals, cmd_seed_verify_local,
 };
@@ -72,8 +72,11 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
         "purgeDocument" => Some(cmd_purge_document(host, state, params)),
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
         "restoreDocumentContent" => Some(cmd_restore_document_content(host, state, params)),
+        #[cfg(feature = "dev-services")]
         "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
+        #[cfg(feature = "dev-services")]
         "seedLocalSyncRefusals" => Some(cmd_seed_local_sync_refusals(host, state, params)),
+        #[cfg(feature = "dev-services")]
         "seedVerifyLocal" => Some(cmd_seed_verify_local(host, state, params)),
         _ => None,
     }
