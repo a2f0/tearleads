@@ -1,0 +1,197 @@
+//! A sign-in that names a newer state of the user's devices than the install has.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
+use tearleads_client::repos::incidents::list_security_incidents;
+
+use crate::host_bridge::HostStoragePort;
+use crate::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::tests_remote_org_removed_device::{go_live, live_key_epoch};
+use crate::tests_remote_pairing_fixtures::{
+    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
+};
+use crate::tests_remote_unanswered_rotation::{Install, pending};
+
+fn start_sign_in(install: &mut Install) -> Value {
+    call_ok(
+        &install.host,
+        &mut install.state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "login",
+            "userId": TEST_USER_ID,
+            "useEnrolledDeviceKey": true,
+        }),
+    )
+}
+
+/// Runs `status` to its end, and returns the paths it asked for and its result.
+/// A request whose path contains `down` fails.
+fn finish(
+    install: &mut Install,
+    server: &mut MockAuthServer,
+    mut status: Value,
+    down: Option<&str>,
+) -> (Vec<String>, Value) {
+    let mut paths = Vec::new();
+    for _ in 0..16 {
+        if !status["lastWorkflowResult"].is_null() {
+            return (paths, status["lastWorkflowResult"].clone());
+        }
+        let request = pending(&status).expect("a request");
+        let path = request.url.replace("https://api.tearleads.test", "");
+        paths.push(path.split('?').next().unwrap().to_owned());
+        status = if down.is_some_and(|down| request.url.contains(down)) {
+            let body = json!({ "error": "down" });
+            deliver_json(&install.host, &mut install.state, request.id, 503, &body)
+        } else {
+            answer_request(
+                &install.host,
+                &mut install.state,
+                server,
+                &status,
+                request.id,
+            )
+        };
+    }
+    panic!("the sign-in did not end");
+}
+
+fn sign_in(
+    install: &mut Install,
+    server: &mut MockAuthServer,
+    down: Option<&str>,
+) -> (Vec<String>, Value) {
+    let started = start_sign_in(install);
+    finish(install, server, started, down)
+}
+
+fn device_reads(paths: &[String]) -> Vec<&str> {
+    let reads = paths.iter().map(String::as_str);
+    reads
+        .filter(|path| path.contains("/device-state"))
+        .collect()
+}
+
+/// A laptop has removed the phone. The tablet has not heard of it.
+fn removed_elsewhere() -> (MockAuthServer, RootKeys, Install, Install) {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let mut laptop = Install::enroll(&mut server, &keys);
+    let phone = Install::enroll(&mut server, &keys);
+    let tablet = Install::enroll(&mut server, &keys);
+    let started = laptop.start_removal(&keys, &phone.row().device_id);
+    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, started);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    assert_eq!(tablet.held_key_epochs(), 1);
+    (server, keys, laptop, tablet)
+}
+
+#[test]
+fn a_sign_in_brings_the_key_that_another_device_made() {
+    let (mut server, _keys, laptop, mut tablet) = removed_elsewhere();
+    go_live(&tablet.host, &mut tablet.state);
+    assert_eq!(live_key_epoch(&mut tablet.state), 1);
+    let (paths, result) = sign_in(&mut tablet, &mut server, None);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(
+        device_reads(&paths),
+        [
+            format!("/auth/device-states/{TEST_USER_ID}").as_str(),
+            "/auth/device-state/keys"
+        ]
+    );
+    assert_eq!(tablet.held_key_epochs(), 2);
+    assert_eq!(live_key_epoch(&mut tablet.state), 2);
+    assert_eq!(tablet.row().chain_state_hash, laptop.row().chain_state_hash);
+
+    // The next one names a state that is stored now.
+    let (paths, result) = sign_in(&mut tablet, &mut server, None);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(device_reads(&paths), [] as [&str; 0]);
+}
+
+#[test]
+fn a_failed_read_does_not_undo_the_sign_in_and_the_next_one_looks_again() {
+    for down in ["/auth/device-states/", "/auth/device-state/keys"] {
+        let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
+        let before = tablet.row();
+        let (_, result) = sign_in(&mut tablet, &mut server, Some(down));
+        assert_eq!(result["ok"], true, "{down}: {result}");
+        assert_eq!(tablet.row(), before, "{down}");
+
+        let (paths, _) = sign_in(&mut tablet, &mut server, None);
+        assert_eq!(device_reads(&paths).len(), 2, "{down}: {paths:?}");
+        assert_eq!(tablet.held_key_epochs(), 2, "{down}");
+    }
+}
+
+#[test]
+fn an_older_state_is_not_read() {
+    let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
+    let before = laptop.row();
+    server.head = Some(json!({
+        "userId": TEST_USER_ID, "version": 1, "stateHash": "a".repeat(64),
+    }));
+    let (paths, result) = sign_in(&mut laptop, &mut server, None);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(device_reads(&paths), [] as [&str; 0]);
+    assert_eq!(laptop.row(), before);
+}
+
+#[test]
+fn another_state_at_the_stored_version_is_refused_and_recorded() {
+    let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
+    let before = laptop.row();
+    server.head = Some(json!({
+        "userId": TEST_USER_ID, "version": before.chain_version, "stateHash": "a".repeat(64),
+    }));
+    let (_, result) = sign_in(&mut laptop, &mut server, None);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(laptop.row(), before);
+    let mut storage = HostStoragePort::new(&laptop.host);
+    let incidents = list_security_incidents(&mut storage, 20).unwrap();
+    assert_eq!(incidents.len(), 1, "{incidents:?}");
+    assert_eq!(incidents[0].operation, "login");
+}
+
+#[test]
+fn an_install_that_the_list_shows_as_removed_drops_its_keys() {
+    let (mut server, keys, mut laptop, mut tablet) = removed_elsewhere();
+    let started = laptop.start_removal(&keys, &tablet.row().device_id);
+    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, started);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+
+    // An honest server refuses this sign-in. One that does not still lists the truth.
+    let (_, result) = sign_in(&mut tablet, &mut server, None);
+    assert_eq!(result["ok"], true, "{result}");
+    let row = tablet.row();
+    assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
+    assert_eq!(row.key_epoch_secrets, "[]");
+}
+
+#[test]
+fn a_session_that_the_engine_renews_by_itself_brings_the_key_too() {
+    let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
+    let mut status = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
+    let first = pending(&status).expect("a request");
+    let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
+    status = deliver_json(&tablet.host, &mut tablet.state, first.id, 401, &expired);
+    assert_eq!(status["sessionStanding"], "renewing", "{status}");
+    for _ in 0..8 {
+        if status["sessionStanding"] == "usable" {
+            assert_eq!(tablet.held_key_epochs(), 2);
+            return;
+        }
+        let request = pending(&status).expect("a request of the renewal");
+        status = answer_request(
+            &tablet.host,
+            &mut tablet.state,
+            &mut server,
+            &status,
+            request.id,
+        );
+    }
+    panic!("the session was never renewed");
+}

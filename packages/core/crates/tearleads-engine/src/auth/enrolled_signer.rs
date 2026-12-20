@@ -150,6 +150,55 @@ fn load_signing_enrollment(
     read_newest_enrollment(storage, client, crypto, user_id, roots, &row, now_iso)
 }
 
+/// The newest state of the user's device chain, as a sign-in's answer names it.
+#[derive(Clone, Copy, Debug)]
+pub struct NamedDeviceHead<'a> {
+    /// Version of the chain.
+    pub version: i64,
+    /// Hash of that state.
+    pub state_hash: &'a str,
+}
+
+/// Reads the user's device chain if `named` is not the state this install has
+/// stored. The newer state may bring a new user key, for example because the user
+/// removed a device elsewhere. Sends nothing for a state that is already stored.
+///
+/// `named` only says when to look: the chain itself is verified. A state older
+/// than the stored one is ignored.
+///
+/// # Errors
+/// Returns [`SyncError`] if the chain cannot be read and verified, or on a
+/// storage error.
+pub fn follow_named_device_head<S, H, K, C>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    user_id: &str,
+    named: NamedDeviceHead<'_>,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let api_origin = client.api_origin().to_owned();
+    let Some(row) = get_user_device_enrollment(storage, &api_origin, user_id)?
+        .filter(|row| row.status == DeviceEnrollmentStatus::Enrolled)
+    else {
+        return Ok(());
+    };
+    if named.version < row.chain_version
+        || (named.version == row.chain_version && named.state_hash == row.chain_state_hash)
+    {
+        return Ok(());
+    }
+    let (root_signing, root_recovery) = pinned_root_keys(storage, &api_origin, user_id)?;
+    let roots = (root_signing.as_slice(), root_recovery.as_slice());
+    read_newest_enrollment(storage, client, crypto, user_id, roots, &row, now_iso).map(|_| ())
+}
+
 /// Reads the user's device chain, and brings the enrolled `row` to its newest
 /// state with the keys of that state, or scrubs it if the device was removed.
 pub(super) fn read_newest_enrollment(
