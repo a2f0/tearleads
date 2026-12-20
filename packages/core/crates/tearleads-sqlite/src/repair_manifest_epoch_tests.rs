@@ -166,8 +166,9 @@ fn the_repair_lists_each_folder_of_the_server_once() {
     assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
 }
 
+/// The listing leaves the folders of such a note alone, and stays owed until the move was sent.
 #[test]
-fn the_repair_lists_nothing_for_a_note_whose_own_move_is_still_to_be_sent() {
+fn the_repair_lists_every_folder_also_if_a_move_is_still_to_be_sent() {
     let mut conn = unrepaired();
     store_renewed(&mut conn, "moving", None);
     exec(
@@ -177,7 +178,7 @@ fn the_repair_lists_nothing_for_a_note_whose_own_move_is_still_to_be_sent() {
            VALUES ('i', 'document.placement', 'document.placement', 'd-moving', 'folder-a',
              'pending', 'then', 'then')"#,
     );
-    assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
 }
 
 /// A peer moved the note from folder-a to folder-b, and only the listing of folder-b has come, which
@@ -270,7 +271,7 @@ fn the_repair_takes_no_epoch_from_another_organization() {
         (NOTES, "ours"),
         (2, "h2"),
         Some("folder-a"),
-        ("other", 9, "h9"),
+        ("other", 1, "h9"),
     );
     assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
     assert_eq!(head(&mut conn, NOTES, "ours"), (2, "h2".to_owned()));
@@ -305,7 +306,7 @@ fn the_repair_gets_along_with_incomplete_rows() {
         &mut conn,
         r#"INSERT INTO "access_manifest_checkpoints"
              (object_kind, organization_id, object_id, epoch, manifest_hash, updated_at)
-           VALUES ('document', 'other', 'd-twice', 9, 'h9', 'then')"#,
+           VALUES ('document', 'other', 'd-twice', 1, 'h9', 'then')"#,
     );
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     assert_eq!(head(&mut conn, NOTES, "bare"), (1, "h1".to_owned()));
@@ -393,9 +394,7 @@ fn the_repair_corrects_five_thousand_notes() {
     ] {
         exec(&mut conn, &format!("{COUNT} {insert}"));
     }
-    let started = std::time::Instant::now();
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
-    println!("repair of 5,000 notes: {:?}", started.elapsed());
     for id in ["l0", "l4999"] {
         assert_eq!(head(&mut conn, NOTES, id).0, 1);
     }

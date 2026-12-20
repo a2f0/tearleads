@@ -28,11 +28,11 @@ const MANIFEST_EPOCHS: &str = "manifest_epochs_1";
 /// A record is in the organization of the folders that hold it, or else in the
 /// one its projection names. Only a pin of that organization is its `own`: a
 /// server can have made the device pin a head of another one. `unplaced` is a
-/// record whose organization is unknown, and `moving` one whose own move is
-/// still to be sent. `CROSS JOIN` and `MATERIALIZED` keep the work at one index
-/// lookup per pin: without them the update below walks every record per pin.
+/// record whose organization is unknown. `CROSS JOIN` and `MATERIALIZED` keep the
+/// work at one index lookup per pin: without them the update below walks every
+/// record per pin.
 const WRONG: &str = r#"WITH placed AS MATERIALIZED (
-  SELECT d.app_kind, d.local_id, d.document_id, c.epoch, c.organization_id AS pinned,
+  SELECT d.app_kind, d.local_id, c.epoch, c.organization_id AS pinned,
          coalesce(
            (SELECT min(f.organization_id) FROM "document_container_projection" AS l
               JOIN "containers" AS f ON f.id = l.container_id
@@ -54,13 +54,7 @@ const WRONG: &str = r#"WITH placed AS MATERIALIZED (
 ), wrong AS MATERIALIZED (
   SELECT app_kind, local_id, epoch,
          placed_in IS pinned AS own,
-         placed_in IS NULL AS unplaced,
-         EXISTS (
-           SELECT 1 FROM "local_intents" AS i
-            WHERE i.lane = 'document.placement' AND i.subject_id = placed.document_id
-              AND (i.sync_status = 'pending' OR (i.sync_status = 'blocked'
-                   AND i.failure_code IS NULL AND i.last_error IS NULL))
-         ) AS moving
+         placed_in IS NULL AS unplaced
     FROM placed
 )"#;
 
@@ -137,8 +131,7 @@ SELECT f.id, '{FULL_RESCAN_REVALIDATION_PREFIX}manifest-epochs', f.local_updated
    AND NOT EXISTS (SELECT 1 FROM "container_hydration_tombstones" AS t
                     WHERE t.container_id = f.id AND t.cleared = 0)
    AND EXISTS (SELECT 1 FROM wrong
-                WHERE wrong.app_kind = 'documents' AND (wrong.own OR wrong.unplaced)
-                  AND NOT wrong.moving)
+                WHERE wrong.app_kind = 'documents' AND (wrong.own OR wrong.unplaced))
     ON CONFLICT (container_id) DO UPDATE SET
        revision = excluded.revision, requested_at = excluded.requested_at"#
         ),
