@@ -376,8 +376,6 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
         grant,
         known_current_state,
         signers,
-        external_authority,
-        expected_references,
         stage_id,
     } = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::LoadPolicyHistory,
@@ -389,8 +387,6 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
             r.grant = Some("grant-tok".to_owned());
             r.known_current_state_json = Some(r#"{"version":1}"#.to_owned());
             r.policy_signers = vec![policy_signer];
-            r.external_authority_json = Some(r#"{"principalId":"org-1"}"#.to_owned());
-            r.expected_references = vec![sample_head(Some("group"))];
             r.stage_id = Some("stage-1".to_owned());
         },
     ))
@@ -410,9 +406,6 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
     assert_eq!(known_current_state.unwrap()["version"], 1);
     assert_eq!(signers.len(), 1);
     assert_eq!(signers[0].signing_key_fingerprint, signer_fp);
-    assert_eq!(external_authority.unwrap()["principalId"], "org-1");
-    assert_eq!(expected_references.len(), 1);
-    assert_eq!(expected_references[0].state_hash, HEX64_A);
     assert_eq!(stage_id.as_deref(), Some("stage-1"));
 
     let OrgWorkflowSpec::ImportVerifiedUser {

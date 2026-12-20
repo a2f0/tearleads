@@ -1,4 +1,4 @@
-//! Local persistence of committed group principal policy bundles into
+//! Local persistence of committed principal policy bundles into
 //! `principal_policy_bundles` and monotonic policy checkpoints.
 
 use serde_json::{Value, json};
@@ -10,12 +10,12 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
 };
+use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, compute_authored_policy_head};
+use tearleads_engine::sync::SyncError;
 
-struct CommittedGroupPolicyFields<'a> {
-    pid: &'a str,
-    version: u64,
-    version_i64: i64,
-    state_hash: &'a str,
+use crate::remote_tape::run_in_commit_savepoint;
+
+struct CommittedPolicyFields<'a> {
     ciphertext: &'a str,
     projection: &'a Value,
     grants: Value,
@@ -23,30 +23,34 @@ struct CommittedGroupPolicyFields<'a> {
     current_state: Value,
 }
 
-fn extract_committed_group_policy_fields<'a>(
-    req_pol: &'a Value,
-    resp_pol: &'a Value,
-    now_iso: &str,
-) -> Option<CommittedGroupPolicyFields<'a>> {
-    let state_val = req_pol.get("state")?;
-    if state_val.get("principalType").and_then(Value::as_str) != Some("group") {
-        return None;
+/// The head of `req_pol`, which the server has to acknowledge in `resp_pol`.
+///
+/// # Errors
+/// Returns [`SyncError`] if the server acknowledged another state than the one that
+/// this device signed.
+fn acknowledged_head(
+    req_pol: &Value,
+    resp_pol: Option<&Value>,
+) -> Result<PrincipalHeadRef, SyncError> {
+    let head = compute_authored_policy_head(req_pol)?;
+    let stored = resp_pol.and_then(|it| {
+        it.pointer("/head/stateHash")
+            .or_else(|| it.pointer("/currentState/stateHash"))
+    });
+    if stored.and_then(Value::as_str) != Some(head.state_hash.as_str()) {
+        return Err(SyncError::protocol(
+            "the server acknowledged another policy than the one that was signed",
+        ));
     }
-    let pid = state_val.get("principalId").and_then(Value::as_str)?;
-    let version = state_val.get("version").and_then(Value::as_u64)?;
-    let _ = state_val.get("keyEpoch").and_then(Value::as_u64)?;
-    let version_i64 = i64::try_from(version).ok()?;
-    let state_hash = resp_pol
-        .get("head")
-        .and_then(|h| h.get("stateHash"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            resp_pol
-                .get("currentState")
-                .and_then(|s| s.get("stateHash"))
-                .and_then(Value::as_str)
-        })
-        .or_else(|| resp_pol.get("stateHash").and_then(Value::as_str))?;
+    Ok(head)
+}
+
+fn extract_committed_policy_fields<'a>(
+    req_pol: &'a Value,
+    state_hash: &str,
+    now_iso: &str,
+) -> Option<CommittedPolicyFields<'a>> {
+    let state_val = req_pol.get("state")?;
     let ciphertext = req_pol
         .get("encryptedPayload")
         .and_then(|p| p.get("ciphertext"))
@@ -74,11 +78,7 @@ fn extract_committed_group_policy_fields<'a>(
         }
     }
 
-    Some(CommittedGroupPolicyFields {
-        pid,
-        version,
-        version_i64,
-        state_hash,
+    Some(CommittedPolicyFields {
         ciphertext,
         projection,
         grants,
@@ -89,6 +89,7 @@ fn extract_committed_group_policy_fields<'a>(
 
 fn load_previous_policy_states<S: StoragePort + ?Sized>(
     storage: &mut S,
+    kind: &str,
     pid: &str,
     version: u64,
 ) -> Option<Vec<Value>> {
@@ -96,7 +97,7 @@ fn load_previous_policy_states<S: StoragePort + ?Sized>(
     if version <= 1 {
         return Some(previous_states);
     }
-    let prev_stored = get_current_principal_policy_bundle(storage, "group", pid).ok()??;
+    let prev_stored = get_current_principal_policy_bundle(storage, kind, pid).ok()??;
     let prev_st = serde_json::from_str::<Value>(&prev_stored.current_state_json).ok()?;
     let prev_proj = serde_json::from_str::<Value>(&prev_stored.current_projection_json).ok()?;
     let prev_grants = serde_json::from_str::<Value>(&prev_stored.current_grants_json).ok()?;
@@ -119,20 +120,30 @@ fn load_previous_policy_states<S: StoragePort + ?Sized>(
     Some(previous_states)
 }
 
-fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
+/// Stores one policy of a commit and returns its ID and state hash, or `None` if
+/// this device does not hold the state before it.
+fn persist_single_committed_policy<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     req_pol: &Value,
-    resp_pol: &Value,
+    head: &PrincipalHeadRef,
     now_iso: &str,
-) -> Option<(String, String)> {
-    let fields = extract_committed_group_policy_fields(req_pol, resp_pol, now_iso)?;
-    let previous_states = load_previous_policy_states(storage, fields.pid, fields.version)?;
+) -> Result<Option<(String, String)>, SyncError> {
+    let (kind, pid) = (head.principal_type.as_str(), head.principal_id.as_str());
+    let Some(fields) = extract_committed_policy_fields(req_pol, &head.state_hash, now_iso) else {
+        return Ok(None);
+    };
+    let Some(previous_states) = load_previous_policy_states(storage, kind, pid, head.version)
+    else {
+        return Ok(None);
+    };
+    let version = i64::try_from(head.version)
+        .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
 
     let payload_val = json!({
-        "principalType": "group",
-        "principalId": fields.pid,
-        "stateHash": fields.state_hash,
+        "principalType": kind,
+        "principalId": pid,
+        "stateHash": head.state_hash,
         "ciphertext": fields.ciphertext,
     });
     let (
@@ -151,22 +162,23 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
         serde_json::to_string(&previous_states),
     )
     else {
-        return None;
+        return Ok(None);
     };
-    let _ = pin_principal_policy_owner(storage, "group", fields.pid, organization_id);
+    let _ = pin_principal_policy_owner(storage, kind, pid, organization_id)?;
     let _ = advance_principal_policy_checkpoint(
         storage,
-        "group",
-        fields.pid,
+        kind,
+        pid,
         organization_id,
-        fields.version_i64,
-        fields.state_hash,
+        version,
+        &head.state_hash,
         now_iso,
-    );
+    )?;
+    let checkpoint = Some((version, head.state_hash.as_str()));
     let bundle = PrincipalPolicyBundle {
-        principal_type: "group".to_owned(),
-        principal_id: fields.pid.to_owned(),
-        state_hash: fields.state_hash.to_owned(),
+        principal_type: kind.to_owned(),
+        principal_id: pid.to_owned(),
+        state_hash: head.state_hash.clone(),
         is_current: true,
         identity_bundle_format: 1,
         current_state_json,
@@ -177,44 +189,49 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
         previous_states_json,
         updated_at: now_iso.to_owned(),
     };
-    save_current_principal_policy_bundle(
-        storage,
-        &bundle,
-        fields.version_i64,
-        None,
-        Some((fields.version_i64, fields.state_hash)),
-        &[],
-    )
-    .ok()?;
-    Some((bundle.principal_id, bundle.state_hash))
+    let _ = save_current_principal_policy_bundle(storage, &bundle, version, None, checkpoint, &[])?;
+    Ok(Some((bundle.principal_id, bundle.state_hash)))
 }
 
-/// Persists locally authored and server-acknowledged `initialGroupPolicy`,
-/// `memberPolicy`, and `groupPolicy` bundles into `principal_policy_bundles`
-/// so immediate follow-up operations reuse the verified head without re-fetching.
-/// Returns the group ID and state hash of each one it stored.
-pub(crate) fn persist_committed_group_policy_bundles<S: StoragePort + ?Sized>(
+/// Stores the policies that a commit signed, in one step: those of its groups, and
+/// the organization's, which names them. Whatever comes next then goes on from
+/// them without asking the server for what this device has just sent it.
+///
+/// Nothing is stored if the server did not acknowledge exactly what was signed, nor
+/// the organization's policy without all of the commit's groups. The next read asks
+/// for what is missing. Returns the ID and state hash of each group it stored.
+pub(crate) fn persist_committed_policy_bundles<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     request: &Value,
     response: &Value,
     now_iso: &str,
 ) -> Vec<(String, String)> {
-    let mut stored = Vec::new();
-    for (req_key, resp_key) in [
-        ("memberPolicy", "memberPolicy"),
-        ("groupPolicy", "groupPolicy"),
-        ("initialGroupPolicy", "group"),
-    ] {
-        if let (Some(req_pol), Some(resp_pol)) = (request.get(req_key), response.get(resp_key)) {
-            stored.extend(persist_single_committed_group_policy(
-                storage,
-                organization_id,
-                req_pol,
-                resp_pol,
-                now_iso,
-            ));
+    let stored = run_in_commit_savepoint(storage, |tx| {
+        let mut signed = Vec::new();
+        for (req_key, resp_key) in [
+            ("memberPolicy", "memberPolicy"),
+            ("groupPolicy", "groupPolicy"),
+            ("initialGroupPolicy", "group"),
+            ("organizationPolicy", "organizationPolicy"),
+        ] {
+            if let Some(req_pol) = request.get(req_key).filter(|it| !it.is_null()) {
+                signed.push((req_pol, acknowledged_head(req_pol, response.get(resp_key))?));
+            }
         }
-    }
-    stored
+        let mut groups = Vec::new();
+        for (req_pol, head) in &signed {
+            let is_group = head.principal_type == "group";
+            let stored =
+                persist_single_committed_policy(tx, organization_id, req_pol, head, now_iso)?;
+            match stored {
+                Some(stored) if is_group => groups.push(stored),
+                Some(_) => {}
+                // The organization's policy comes last and would name this group.
+                None => break,
+            }
+        }
+        Ok(groups)
+    });
+    stored.unwrap_or_default()
 }
