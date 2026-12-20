@@ -311,8 +311,10 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
             found_containers.push(c);
         }
     }
-    let shown = shown_container_ids(&mut storage)?;
-    found_containers.retain(|it| shown.contains(&it.id));
+    if !found_containers.is_empty() {
+        let shown = shown_container_ids(&mut storage)?;
+        found_containers.retain(|it| shown.contains(&it.id));
+    }
     let containers = encode_container_summaries(
         &mut storage,
         &found_containers,

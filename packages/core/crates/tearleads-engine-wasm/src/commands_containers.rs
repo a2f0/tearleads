@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{
     ContainerRecord, count_pending_container_intents, delete_containers_cascade, get_container,
     list_all_containers, list_child_containers, upsert_container,

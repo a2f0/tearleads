@@ -4,6 +4,8 @@
 //! shown or not. Otherwise a true one could stay hidden for good.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::RefCell;
+
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
@@ -25,6 +27,10 @@ use crate::tests_live_sync_fixtures::{
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_remote_purge::{
+    CHILD, KEEP, ONLY, PARENT, PurgeMock, SHARED, TRASH, drive_purge_tape, setup_trash_tree,
+};
+use crate::tests_remote_purge_fixtures::build_trash_purge_projections;
 use crate::tests_root_membership::{T0, T1, seed_synced_ctr, step_until_parent_lanes_request};
 use crate::tests_root_membership_sweep::{ids_row, paired_batch_resp};
 use crate::tests_wave8b_runtime::init_authed_sync;
@@ -182,6 +188,11 @@ fn a_hidden_folder_is_no_favorite_until_it_is_verified() {
     assert_eq!(favorites(&mut page), [ABOVE]);
 }
 
+fn reads_folders_again(step: &Value) -> bool {
+    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    step["effects"].as_array().unwrap().contains(&read_again)
+}
+
 /// The first to find out about a folder may be a note that waits for it.
 #[test]
 fn a_refused_replay_makes_the_page_read_its_folders_again() {
@@ -206,7 +217,36 @@ fn a_refused_replay_makes_the_page_read_its_folders_again() {
         !incidents["incidents"].as_array().unwrap().is_empty(),
         "{refused}"
     );
-    let effects = refused["effects"].as_array().unwrap();
-    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
-    assert!(effects.contains(&read_again), "{refused}");
+    assert!(reads_folders_again(&refused), "{refused}");
+}
+
+/// Or the user empties the Trash, and the path of a note in it is refused.
+#[test]
+fn a_refused_deletion_makes_the_page_read_its_folders_again() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
+    setup_trash_tree(&host, &mut state, ids);
+    let path = [ROOT_ID, TRASH, PARENT, CHILD, KEEP];
+    let notes = (SHARED, ONLY);
+    let there = build_trash_purge_projections(&host, "org-elsewhere", path, notes, None, &actor);
+    let mock = PurgeMock {
+        proof: &RefCell::new(None),
+        doc_shared: SHARED,
+        doc_only: ONLY,
+        shared_proj: &there.shared_after,
+        only_proj: &there.only_proj,
+        child_ctr_batch: &there.child_ctr_batch,
+        trash_ctr_batch: &there.trash_ctr_batch,
+        fail_delete_contains: None,
+        gone_delete_contains: None,
+    };
+    let trash = json!({ "trashContainerId": TRASH });
+    let start = call_ok(&host, &mut state, "emptyTrash", &trash)["syncStatus"].clone();
+    let (end, requests) = drive_purge_tape(&host, &mut state, start, &mock);
+    let result = &end["lastWorkflowResult"];
+    assert_eq!(result["kind"], "containerDeletePurge", "{end}");
+    assert_eq!(result["ok"], false, "{end}");
+    let deletes = |it: &String| !it.starts_with("READ:");
+    assert!(!requests.iter().any(deletes), "{requests:?}");
+    assert!(reads_folders_again(&end), "{end}");
 }
