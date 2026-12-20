@@ -121,7 +121,7 @@ test("a new group is created while people leave the organization", async () => {
     request.path.endsWith("/containers/writer-projections/query"),
   );
   const created = behind.sdk.organizations.createGroup("Family Care");
-  await read.wait();
+  await read.wait({ during: created });
   await world.removeFromGroup(alice, { id, name: "Members" }, carol);
   read.release();
 

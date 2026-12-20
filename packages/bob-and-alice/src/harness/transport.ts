@@ -17,8 +17,44 @@ export interface Exchange extends ObservedRequest {
 type Phase = "before-request" | "after-response";
 type Decision = "release" | "drop";
 
+interface GateWait {
+  /** The operation that should reach the gate, and cannot end before it does. */
+  readonly during?: Promise<unknown>;
+  readonly timeoutMs?: number;
+}
+
+type Progress =
+  | { readonly status: "pending" }
+  | { readonly status: "succeeded" }
+  | { readonly status: "failed"; readonly error: unknown };
+
+function progressOf(operation: Promise<unknown>): () => Progress {
+  let progress: Progress = { status: "pending" };
+  void operation.then(
+    () => {
+      progress = { status: "succeeded" };
+    },
+    (error: unknown) => {
+      progress = { status: "failed", error };
+    },
+  );
+  return () => progress;
+}
+
+function describeProgress(progress: Progress): string {
+  switch (progress.status) {
+    case "pending":
+      return "The awaited operation is still pending.";
+    case "succeeded":
+      return "The awaited operation has succeeded.";
+    case "failed":
+      return `The awaited operation has failed: ${String(progress.error)}`;
+  }
+}
+
 /** A single request or response held at an explicit network boundary. */
 export class NetworkGate {
+  private readonly setAt = performance.now();
   private exchange: Exchange | null = null;
   private resolve: (decision: Decision) => void = () => {};
   private readonly decision = new Promise<Decision>((resolve) => {
@@ -30,14 +66,34 @@ export class NetworkGate {
     readonly matches: (request: ObservedRequest) => boolean,
   ) {}
 
-  async wait(timeoutMs?: number): Promise<Exchange> {
-    await until(
-      () => this.exchange !== null,
-      `network gate ${this.phase}`,
-      timeoutMs,
+  /**
+   * Waits for a matching request. With `during`, it fails as soon as that
+   * operation ends without one, since the request would never come.
+   */
+  async wait(options: number | GateWait = {}): Promise<Exchange> {
+    const { during, timeoutMs }: GateWait =
+      typeof options === "number" ? { timeoutMs: options } : options;
+    const progress = during && progressOf(during);
+    const ended = () =>
+      progress !== undefined && progress().status !== "pending";
+    const label = `network gate ${this.phase}`;
+    let failure = `The scenario never reached ${label}`;
+    try {
+      await until(() => this.exchange !== null || ended(), label, timeoutMs);
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    if (this.exchange) return this.exchange;
+    throw new Error(
+      [
+        failure,
+        ...(progress ? [describeProgress(progress())] : []),
+        "Requests since the gate was set:",
+        ...[...openTransports].flatMap((transport) =>
+          transport.requestsSince(this.setAt),
+        ),
+      ].join("\n"),
     );
-    if (!this.exchange) throw new Error("Network gate was not reached");
-    return this.exchange;
   }
 
   pause(exchange: Exchange): Promise<Decision> {
@@ -63,9 +119,15 @@ interface ResponseOverride {
   readonly respond: (request: ObservedRequest) => Response | null;
 }
 
+const openTransports = new Set<DeviceTransport>();
+
 /** Device-local HTTP proxy; requests still run through the real API. */
 export class DeviceTransport {
   readonly history: Exchange[] = [];
+  private readonly sent: {
+    readonly at: number;
+    readonly exchange: Exchange;
+  }[] = [];
   private readonly pending: NetworkGate[] = [];
   private readonly gates: NetworkGate[] = [];
   private readonly overrides: ResponseOverride[] = [];
@@ -73,7 +135,10 @@ export class DeviceTransport {
   private readonly requestRewrites: BodyRewrite[] = [];
   private readonly server: ReturnType<typeof Bun.serve>;
 
-  constructor(private readonly upstream: string) {
+  constructor(
+    private readonly upstream: string,
+    private readonly label = `device ${openTransports.size + 1}`,
+  ) {
     this.server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -81,6 +146,26 @@ export class DeviceTransport {
       idleTimeout: 120,
       fetch: (request) => this.forward(request),
     });
+    openTransports.add(this);
+  }
+
+  /**
+   * A line for each request received since `start`, or still unanswered. It
+   * leaves out headers and bodies, which can hold credentials.
+   */
+  requestsSince(start: number): string[] {
+    return this.sent
+      .filter(({ at, exchange }) => at >= start || !exchange.status)
+      .map(({ at, exchange: { errorCode, method, path, status } }) =>
+        [
+          `  ${this.label}`,
+          `${Math.round(at - start)} ms`,
+          method,
+          path,
+          status ?? "unanswered",
+          ...(errorCode ? [errorCode] : []),
+        ].join(" "),
+      );
   }
 
   get origin(): string {
@@ -183,6 +268,7 @@ export class DeviceTransport {
   private async forward(request: Request): Promise<Response> {
     const exchange = await observeRequest(request);
     this.history.push(exchange);
+    this.sent.push({ at: performance.now(), exchange });
     const index = this.pending.findIndex((gate) => gate.matches(exchange));
     const gate = index < 0 ? undefined : this.pending.splice(index, 1)[0];
     // A deliberate hold may outlast Bun's normal socket idle timeout.
@@ -216,6 +302,7 @@ export class DeviceTransport {
   }
 
   dispose(): void {
+    openTransports.delete(this);
     for (const gate of this.gates) gate.drop();
     this.server.stop(true);
   }
