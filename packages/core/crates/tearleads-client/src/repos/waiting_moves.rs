@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::intents::CANCELLED_HOLD_KIND;
 use super::{RepoError, exec_sql, req_text};
 
 /// Whether a sync pass may send what this device wrote.
@@ -202,8 +203,8 @@ pub fn document_waits_for_move<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
 ) -> Result<bool, RepoError> {
-    let (folders, own) = (FOLDERS_OF_DOCUMENT, OWN_PLACEMENT);
-    waits_for_move(storage, folders, own, document_id, local_id)
+    let own = own_placement_sql();
+    waits_for_move(storage, FOLDERS_OF_DOCUMENT, &own, document_id, local_id)
 }
 
 /// Whether a move of the folder, or of a folder above it, is not settled.
@@ -238,8 +239,12 @@ pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
 /// the document a further folder; one that also takes it out of a folder is a `document.move`.
 /// The document keeps its readers, so nothing is written for others than it has. A cancelled
 /// placement still holds writes until a fresh read confirms whether the server accepted it.
-const OWN_PLACEMENT: &str = "i.lane = 'document.placement' AND i.subject_id = ?1
-         AND (i.intent_type <> 'document.link' OR i.hold_kind = 'cancelled')";
+fn own_placement_sql() -> String {
+    format!(
+        "i.lane = 'document.placement' AND i.subject_id = ?1 \
+         AND (i.intent_type <> 'document.link' OR i.hold_kind = '{CANCELLED_HOLD_KIND}')"
+    )
+}
 
 /// `UNION` drops folders that were seen before, so a cycle ends the walk.
 fn waits_for_move<S: StoragePort + ?Sized>(

@@ -5,7 +5,7 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::container_hierarchy::validate_container_reparent;
 use super::intent_ops::cas_intent_binds;
-use super::intents::{LocalIntentLane, LocalIntentSyncStatus};
+use super::intents::{CANCELLED_HOLD_KIND, LocalIntentLane, LocalIntentSyncStatus};
 use super::{RepoError, exec_sql, req_text};
 
 /// CAS input for parking a cancelled `container.move` intent whose verified
@@ -80,11 +80,12 @@ pub(crate) fn wake_blocked_cancelled_container_moves_in_tx<S: StoragePort + ?Siz
            FROM "local_intents"
            WHERE lane = 'container.move'
              AND sync_status = ?1
-             AND hold_kind = 'cancelled'
+             AND hold_kind = ?2
              AND failure_code IN ('missing_local_container', 'container_cycle', 'path_too_deep')"#,
-        vec![SqlValue::Text(
-            LocalIntentSyncStatus::Blocked.as_str().to_owned(),
-        )],
+        vec![
+            SqlValue::Text(LocalIntentSyncStatus::Blocked.as_str().to_owned()),
+            SqlValue::Text(CANCELLED_HOLD_KIND.to_owned()),
+        ],
     )?;
     let mut woken = 0_u64;
     for row in &blocked.rows {

@@ -290,6 +290,7 @@ pub fn set_container_parent<S: StoragePort + ?Sized>(
             SqlValue::Text(now_iso.to_owned()),
         ],
     )?;
+    let _ = super::intent_cancel_ops::wake_blocked_cancelled_container_moves_in_tx(tx, now_iso)?;
     Ok(())
 }
 

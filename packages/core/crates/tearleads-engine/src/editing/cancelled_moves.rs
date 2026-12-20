@@ -17,7 +17,8 @@ use tearleads_client::repos::document_runtime::{
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+    CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentLane, LocalIntentRecord,
+    LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::collect_btree_set;
@@ -30,9 +31,6 @@ use super::document_relink_intent::{
     ParkedPlacementState, classify_parked_placement_state, fallback_primary_container,
     is_replayable_placement_intent, load_relink_doc_and_links, write_relink_projections,
 };
-
-/// `local_intents.hold_kind` of a move that the user has cancelled.
-const CANCELLED_HOLD_KIND: &str = "cancelled";
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
 #[must_use]
@@ -76,13 +74,19 @@ fn take_back_targets<S: StoragePort + ?Sized>(
         .remove(&prev.id)
         .unwrap_or_default();
     if targets.is_empty() {
-        return Ok(match prev.source_container_id {
-            Some(ref source) if *source != prev.target_container_id => vec![
-                (IntentLinkOperation::Keep, source.clone()),
-                (IntentLinkOperation::Undo, prev.target_container_id.clone()),
-            ],
-            _ => Vec::new(),
-        });
+        let mut fallback = Vec::new();
+        if let Some(ref source) = prev.source_container_id
+            && !source.is_empty()
+            && *source != prev.target_container_id
+        {
+            fallback.push((IntentLinkOperation::Keep, source.clone()));
+        }
+        if !prev.target_container_id.is_empty()
+            && prev.source_container_id.as_deref() != Some(prev.target_container_id.as_str())
+        {
+            fallback.push((IntentLinkOperation::Undo, prev.target_container_id.clone()));
+        }
+        return Ok(fallback);
     }
     let take_back = |op| match op {
         IntentLinkOperation::Link | IntentLinkOperation::Undo => IntentLinkOperation::Undo,

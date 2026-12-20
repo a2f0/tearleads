@@ -259,6 +259,43 @@ fn a_legacy_targetless_move_that_is_moved_back_takes_back_on_the_server() {
 }
 
 #[test]
+fn a_legacy_targetless_link_that_is_cancelled_takes_back_the_link() {
+    use tearleads_client::ports::{SqlQuery, StoragePort as _};
+    let (host, mut state, _, _) = setup_placement_doc_and_folders(
+        &[(MOVE_F1, "F1"), (MOVE_F2, "F2")],
+        MOVE_DOC_ID,
+        MOVE_F1,
+        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2] }),
+        MOVE_F2,
+        META_DOC_ID,
+    );
+    // Simulate a legacy target-less `document.link` row (`source_container_id IS NULL`).
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: r#"DELETE FROM "document_intent_link_targets""#.to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    }
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": "doc-pl" }),
+    );
+    assert_eq!(
+        list_document_container_links(&mut HostStoragePort::new(&host), MOVE_DOC_ID).unwrap(),
+        [MOVE_F1]
+    );
+    assert_eq!(
+        placement_intent_targets(&host, MOVE_DOC_ID),
+        [(IntentLinkOperation::Undo, MOVE_F2.to_owned())]
+    );
+}
+
+#[test]
 fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() {
     use crate::tests_intent_replay_extra::upsert_synced_ctr;
     use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};

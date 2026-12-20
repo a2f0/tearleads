@@ -3,7 +3,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::container_hierarchy::validate_container_reparent;
+use super::container_hierarchy::{set_container_parent, validate_container_reparent};
 pub use super::intent_cancel_ops::{
     ParkCancelledMoveForParentCas, park_cancelled_container_move_for_parent_cas,
 };
@@ -358,11 +358,8 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
         if rows_affected == 0 {
             return Ok(false);
         }
-        let _ = exec_sql_text3(
+        set_container_parent(
             tx,
-            r#"UPDATE "containers"
-               SET parent_id = ?2, local_updated_at = ?3
-               WHERE id = ?1"#,
             input.container_id,
             input.previous_parent_id,
             input.now_iso,

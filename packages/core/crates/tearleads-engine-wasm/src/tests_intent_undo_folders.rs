@@ -196,8 +196,6 @@ fn answer_the_read(
     answer_the_read_step(host, state, batch).1
 }
 
-/// Drives the scheduled parent-lane crawl returning `listed_item` under `ROOT_ID`,
-/// then answers the woken cancelled-move projection read with `batch`.
 fn settle_cancelled_after_parent_crawl(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -206,8 +204,7 @@ fn settle_cancelled_after_parent_crawl(
     batch: &Value,
 ) {
     let root_lane = format!("parent:{ROOT_ID}");
-    let mut delivered_parent = false;
-    let mut delivered_recheck = false;
+    let (mut got_parent, mut got_recheck) = (false, false);
     for _ in 0..16 {
         let Some((req, _, url, body)) = find_http_effect(&step) else {
             break;
@@ -217,37 +214,33 @@ fn settle_cancelled_after_parent_crawl(
             let results: Vec<Value> = lanes
                 .iter()
                 .map(|lane| {
-                    let lane_id = lane["laneId"].as_str().unwrap();
-                    let items = if !delivered_parent && lane_id == root_lane {
+                    let id = lane["laneId"].as_str().unwrap();
+                    let items = if !got_parent && id == root_lane {
                         json!([listed_item])
                     } else {
                         json!([])
                     };
-                    json!({ "laneId": lane_id, "page": {
+                    json!({ "laneId": id, "page": {
                         "items": items, "tombstones": [], "hasMore": false, "nextWatermark": null,
                     }})
                 })
                 .collect();
-            if lanes
+            got_parent |= lanes
                 .iter()
-                .any(|l| l["laneId"].as_str() == Some(&root_lane))
-            {
-                delivered_parent = true;
-            }
+                .any(|l| l["laneId"].as_str() == Some(&root_lane));
             step = deliver_http_json(host, state, req, 200, &json!({ "results": results }));
         } else if url.ends_with(FOLDER_READ) {
-            delivered_recheck = true;
+            got_recheck = true;
             step = deliver_http_json(host, state, req, 200, batch);
         } else if url.ends_with("/containers/documents/query") {
             step = deliver_http_json(host, state, req, 200, &nothing_listed(&body));
         } else {
-            panic!("unexpected url during crawl settlement: {url}");
+            panic!("unexpected url: {url}");
         }
     }
-    assert!(delivered_parent, "expected parent crawl for ROOT_ID");
     assert!(
-        delivered_recheck,
-        "expected cancelled move to wake and re-check after parent crawl"
+        got_parent && got_recheck,
+        "crawl={got_parent} recheck={got_recheck}"
     );
 }
 
@@ -361,9 +354,25 @@ fn a_refused_onward_folder_move_does_not_revert_to_stale_source_after_lost_answe
     assert_ne!(shown.unwrap().parent_id.as_deref(), Some(ROOT_ID));
 }
 
+fn assert_parked_for_crawl(
+    host: &NativeCallbackHost,
+    next: Option<(u64, String)>,
+    expected_code: Option<&str>,
+) {
+    use tearleads_client::repos::waiting_moves::container_waits_for_move;
+    let parked = move_intent(host).expect("cancelled move must stay parked");
+    assert_eq!(parked.sync_status, LocalIntentSyncStatus::Blocked);
+    assert!(tearleads_engine::editing::is_cancelled(&parked));
+    if let Some(code) = expected_code {
+        assert_eq!(parked.failure_code.as_deref(), Some(code));
+    }
+    assert!(container_waits_for_move(&mut HostStoragePort::new(host), MOVED).unwrap());
+    let (_, url) = next.expect("must schedule parent crawl");
+    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+}
+
 #[test]
 fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_and_crawls() {
-    use tearleads_client::repos::waiting_moves::container_waits_for_move;
     const UNKNOWN_PARENT: &str = "20000000-0000-4000-8000-0000000000a9";
     let (host, mut state, actor) = setup_authed_engine(true);
     seed_root_moved_team(&host, &mut state);
@@ -377,18 +386,8 @@ fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_a
     let _ = cancel_moved(&host, &mut state);
     let batch = projection_batch(ORG_ID, &[&root, &unknown, &moved]);
     let (step, next) = answer_the_read_step(&host, &mut state, &batch);
-    let parked = move_intent(&host).expect("cancelled move must stay parked when parent missing");
-    assert_eq!(parked.sync_status, LocalIntentSyncStatus::Blocked);
-    assert!(tearleads_engine::editing::is_cancelled(&parked));
-    assert_eq!(
-        parked.failure_code.as_deref(),
-        Some("missing_local_container")
-    );
-    assert!(container_waits_for_move(&mut HostStoragePort::new(&host), MOVED).unwrap());
-    let (_, url) = next.expect("must schedule parent crawl to discover missing parent");
-    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+    assert_parked_for_crawl(&host, next, Some("missing_local_container"));
 
-    // Delivering UNKNOWN_PARENT from the crawl must wake and settle the cancelled move.
     let listed = listed_under_root(UNKNOWN_PARENT, "30000000-0000-4000-8000-0000000000a9");
     settle_cancelled_after_parent_crawl(&host, &mut state, step, &listed, &batch);
     assert_settled_under(&host, UNKNOWN_PARENT);
@@ -397,7 +396,6 @@ fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_a
 #[test]
 fn a_cancelled_folder_move_with_local_cycle_conflict_stays_parked() {
     use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-    use tearleads_client::repos::waiting_moves::container_waits_for_move;
     let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
     let _ = cancel_moved(&host, &mut state);
     {
@@ -414,15 +412,35 @@ fn a_cancelled_folder_move_with_local_cycle_conflict_stays_parked() {
     }
     batch["results"].as_array_mut().unwrap().truncate(1);
     let (step, next) = answer_the_read_step(&host, &mut state, &batch);
-    let parked = move_intent(&host).expect("cancelled move must stay parked on local cycle");
-    assert_eq!(parked.sync_status, LocalIntentSyncStatus::Blocked);
-    assert!(tearleads_engine::editing::is_cancelled(&parked));
-    assert!(container_waits_for_move(&mut HostStoragePort::new(&host), MOVED).unwrap());
-    let (_, url) = next.expect("must schedule parent crawl on local hierarchy conflict");
-    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+    assert_parked_for_crawl(&host, next, Some("container_cycle"));
 
-    // Delivering TEAM under ROOT_ID breaks the local cycle and wakes the cancelled move.
     let listed = listed_under_root(TEAM, "30000000-0000-4000-8000-0000000000a2");
     settle_cancelled_after_parent_crawl(&host, &mut state, step, &listed, &batch);
     assert_settled_under(&host, TEAM);
+}
+
+#[test]
+fn a_local_reparent_that_breaks_a_cycle_wakes_a_blocked_cancelled_folder_move() {
+    let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
+    let _ = cancel_moved(&host, &mut state);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "moveContainer",
+        &json!({ "containerId": TEAM, "targetParentId": MOVED }),
+    );
+    batch["results"].as_array_mut().unwrap().truncate(1);
+    let (_, next) = answer_the_read_step(&host, &mut state, &batch);
+    assert_parked_for_crawl(&host, next, Some("container_cycle"));
+
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "cancelContainerMove",
+        &json!({ "containerId": TEAM }),
+    );
+    let woken = move_intent(&host).expect("cancelled move must wake to Pending");
+    assert_eq!(woken.sync_status, LocalIntentSyncStatus::Pending);
+    assert_eq!(woken.failure_code, None);
+    assert!(tearleads_engine::editing::is_cancelled(&woken));
 }

@@ -10,6 +10,8 @@ use super::{
 pub const MAX_LOCAL_SYNC_NOTICES: usize = 200;
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
+/// `local_intents.hold_kind` marker for a move cancelled by the user until verified.
+pub const CANCELLED_HOLD_KIND: &str = "cancelled";
 
 /// Closed lane identifiers for `local_intents`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -465,13 +467,9 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
 pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<LocalSyncNoticeRecord>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT id, kind, organization_id, object_id, refusal_code, message, created_at
-           FROM "local_sync_notices"
-           ORDER BY created_at DESC, id DESC"#,
-        Vec::new(),
-    )?;
+    let sql = r#"SELECT id, kind, organization_id, object_id, refusal_code, message, created_at
+           FROM "local_sync_notices" ORDER BY created_at DESC, id DESC"#;
+    let res = exec_sql(storage, sql, Vec::new())?;
     res.rows
         .iter()
         .map(|row| {
