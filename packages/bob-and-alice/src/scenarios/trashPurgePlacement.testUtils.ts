@@ -64,6 +64,16 @@ export function listDocumentIn(
   from: Folder,
   to: Folder,
 ) {
+  listMatchingDocumentIn(device, (id) => id === documentId, from, to);
+}
+
+/** The same for the first document that matches, so also for one not made yet. */
+export function listMatchingDocumentIn(
+  device: Device,
+  matches: (documentId: string) => boolean,
+  from: Folder,
+  to: Folder,
+) {
   let listed: { id: string; updatedAt: string } | undefined;
   device.transport.rewriteResponses(
     ({ path }) => path === DOCUMENT_LISTINGS,
@@ -71,7 +81,7 @@ export function listDocumentIn(
       const { results } = body as DocumentListings;
       for (const { laneId, page } of results) {
         if (!page || laneId !== `docs:${from.id}`) continue;
-        const item = page.items.find(({ id }) => id === documentId);
+        const item = page.items.find(({ id }) => matches(id));
         if (item) listed = { ...item, ...{ linkedContainerIds: [to.id] } };
         page.items = [];
       }

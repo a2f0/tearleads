@@ -8,7 +8,7 @@ import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import { openPrivateAndSharedFolder } from "./privateAndSharedFolder.testUtils";
-import { listDocumentIn } from "./trashPurgePlacement.testUtils";
+import { listMatchingDocumentIn } from "./trashPurgePlacement.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
@@ -63,6 +63,8 @@ test("a note is never sent as the document that somebody else created under its 
     "the laptop to send the create",
   );
 
+  // From now on, so the laptop never hears where the document really is.
+  listMatchingDocumentIn(laptop, () => true, team, diary);
   await malloryDevice.holdFolder(team.id);
   const bait = malloryDevice.sdk.documents.open({
     containerId: team.id,
@@ -72,10 +74,8 @@ test("a note is never sent as the document that somebody else created under its 
   await malloryDevice.idle();
   const { documentId } = bait.getSnapshot();
   if (!documentId) throw malloryDevice.failure("created no document");
-  const document = { containerId: team.id, documentId };
   world.model.addDocument(documentId, team.id, "bait");
 
-  listDocumentIn(laptop, document, team, diary);
   for (const folder of [team, diary]) {
     await laptop.holdFolder(folder.id);
     await laptop.sdk.containerContents.discoverContainerDocuments(folder.id);
@@ -83,6 +83,8 @@ test("a note is never sent as the document that somebody else created under its 
   await note.setText("a private note, continued");
   withheld = false;
   note.requestSync();
+  await laptop.idle();
+  expect(updatesSentTo(laptop, documentId)).toBe(0);
   await until(async () => {
     const writes = await pendingWriteSummariesFor(laptop, localId, "document");
     return JSON.stringify(writes).includes("foreign_document_create");
