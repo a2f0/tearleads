@@ -115,7 +115,6 @@ impl WasmSyncRuntime {
                     unproven_role_ids,
                     confirmed_at: now_iso.clone(),
                 });
-                self.give_up_unreachable_roles();
             }
             Err(err) => {
                 self.engine
@@ -222,14 +221,6 @@ impl WasmSyncRuntime {
             ids.insert(claim.container_id);
         }
         Ok(ids)
-    }
-
-    /// Ends a refresh that waits for roles while a failed listing holds the name
-    /// requests back. Waiting on would last as long as that listing fails.
-    pub(crate) fn give_up_unreachable_roles(&mut self) {
-        if self.engine.scheduler().is_held_back_by_failed_lane() {
-            self.transition_root_refresh(RootListingRefreshEvent::RolesOutOfReach);
-        }
     }
 
     /// Stops waiting for roles that nothing will look into any more, such as the

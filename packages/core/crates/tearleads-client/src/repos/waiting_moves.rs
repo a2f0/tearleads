@@ -214,7 +214,7 @@ pub fn container_waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
-    waits_for_move(storage, "SELECT ?2", OWN_PLACEMENT, "", container_id)
+    waits_for_move(storage, "SELECT ?2", "0", "", container_id)
 }
 
 /// Whether nothing may be put into the folder yet: its creation is not settled, or a

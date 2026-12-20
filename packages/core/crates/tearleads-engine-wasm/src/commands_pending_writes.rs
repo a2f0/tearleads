@@ -362,14 +362,16 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
     name_writes_behind(storage, &refused, code, updates, attachments, intents)?;
     #[cfg(feature = "billing")]
     {
-        let code = SyncRefusalCode::BillingPaused;
-        let is_paused =
-            |row: &LocalIntentRecord| row.failure_code.as_deref() == Some(code.as_str());
-        if intents.iter().any(is_paused) {
-            let paused = RefusedFolderMoves::load_paused_for_billing(storage)
-                .map_err(crate::cmd_errors::repo_err)?;
-            name_writes_behind(storage, &paused, code, updates, attachments, intents)?;
-        }
+        let paused = RefusedFolderMoves::load_paused_for_billing(storage)
+            .map_err(crate::cmd_errors::repo_err)?;
+        name_writes_behind(
+            storage,
+            &paused,
+            SyncRefusalCode::BillingPaused,
+            updates,
+            attachments,
+            intents,
+        )?;
     }
     Ok(())
 }

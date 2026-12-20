@@ -121,6 +121,7 @@ impl WasmSyncRuntime {
             return false;
         }
         let was_refused_before = self.refused_retry_until_ms(intent).is_some();
+        let mut still_active = true;
         if let Some(reason) = reason_of_refusal(err, was_refused_before)
             && intent.failure_code.as_deref() != Some(reason.as_str())
         {
@@ -135,14 +136,17 @@ impl WasmSyncRuntime {
                 hold: None,
                 now_iso: &op.now_iso,
             };
-            if record_local_intent_error_cas(&mut HostStoragePort::new(host), &refusal).is_err() {
-                return false;
+            match record_local_intent_error_cas(&mut HostStoragePort::new(host), &refusal) {
+                Ok(true) => effects.push(HostEffect::InvalidateSlices {
+                    slice_keys: INTENT_REPLAY_SLICES.map(str::to_owned).to_vec(),
+                }),
+                Ok(false) => still_active = false,
+                Err(_) => return false,
             }
-            effects.push(HostEffect::InvalidateSlices {
-                slice_keys: INTENT_REPLAY_SLICES.map(str::to_owned).to_vec(),
-            });
         }
-        let _ = self.record_refused_move_retry(intent, host.now_ms());
+        if still_active {
+            let _ = self.record_refused_move_retry(intent, host.now_ms());
+        }
         self.finish_intent_replay_lane(host, op, ReplayFollowup::Normal);
         true
     }
