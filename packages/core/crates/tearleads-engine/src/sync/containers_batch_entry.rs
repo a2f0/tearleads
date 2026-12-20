@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use super::containers::ContainerLanePageStep;
-use super::containers_membership::ParentLaneMode;
-use super::containers_types::ParentLaneCrawlOutcome;
-use super::containers_wire::{ContainerParentIdItemWire, SyncWatermarkWire};
+use crate::sync::containers::ContainerLanePageStep;
+use crate::sync::containers_membership::ParentLaneMode;
+use crate::sync::containers_types::ParentLaneCrawlOutcome;
+use crate::sync::containers_wire::{ContainerParentIdItemWire, SyncWatermarkWire};
 
 /// How often one crawl asks for a page again because a folder in it was removed
 /// while the page was on its way.
@@ -15,7 +15,7 @@ const MAX_REPEATS: u8 = 3;
 /// page was asked for. A server can report a removal with every answer, so the
 /// crawl goes on after a few repeats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LatePages {
+pub(in crate::sync) enum LatePages {
     /// Asks for it again, as it did this many times before.
     AskAgain(u8),
     /// Takes it without its removed folders.
@@ -37,7 +37,7 @@ impl LatePages {
     }
 }
 
-/// Input state for one container parent lane in [`super::containers::step_container_parent_lanes_batch`].
+/// Input state for one container parent lane in [`crate::sync::containers::step_container_parent_lanes_batch`].
 #[derive(Debug, Clone)]
 pub struct ParentLaneBatchEntry {
     /// Parent container ID (`None` for root lane).
@@ -63,7 +63,7 @@ pub struct ParentLaneBatchEntry {
     /// that waits for the answer keeps it, so a folder removed meanwhile is noticed.
     pub removals_at_request: Option<i64>,
     /// What to do with a page that a removal overtook.
-    pub(super) late_pages: LatePages,
+    pub(in crate::sync) late_pages: LatePages,
     /// Accumulated crawl outcome across pages.
     pub outcome: ParentLaneCrawlOutcome,
 }
@@ -95,7 +95,7 @@ impl ParentLaneBatchEntry {
     }
 
     /// Has the page asked for once more.
-    pub(super) fn ask_again(&mut self) -> ContainerLanePageStep {
+    pub(in crate::sync) fn ask_again(&mut self) -> ContainerLanePageStep {
         self.late_pages = self.late_pages.after_repeat();
         ContainerLanePageStep {
             applied: true,

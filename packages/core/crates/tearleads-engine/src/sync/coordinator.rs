@@ -24,8 +24,8 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::{encode_base64, get_import_blob_metadata};
 
 use super::SyncError;
+use super::container_restorations::coordinator_restorations::RestorationPace;
 pub use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
-use super::coordinator_restorations::RestorationPace;
 use super::coordinator_types::{LaneFailure, OrganizationPauseGate};
 pub use super::coordinator_types::{
     SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor, SyncStepReport,

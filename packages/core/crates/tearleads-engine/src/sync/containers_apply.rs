@@ -29,11 +29,11 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
-use super::containers_batch_entry::LatePages;
-use super::containers_fence::{
+use super::container_restorations::containers_batch_entry::LatePages;
+use super::container_restorations::containers_fence::{
     ContainerFence, is_parent_lane_open, list_late_folders, take_listed_container,
 };
-use super::containers_lane_parents::validate_parent_lane_entries;
+use super::container_restorations::containers_lane_parents::validate_parent_lane_entries;
 use super::containers_types::{ParentLaneCrawlOutcome, build_hydrated_container_record};
 use super::containers_wire::{
     ContainerParentIdItemWire, ContainerSummaryWire, ContainerTombstoneWire, SyncWatermarkWire,
@@ -229,11 +229,8 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             is_root_lane && existing.as_ref().is_some_and(|e| !e.root_lane_member);
         if access_or_parent_changed && let Some(prev) = existing.as_ref() {
             changed_existing.push((item.id.clone(), prev.effective_access_level.clone()));
-            buf.access_changed = true;
         }
-        if root_member_gained {
-            buf.access_changed = true;
-        }
+        buf.access_changed |= access_or_parent_changed || root_member_gained;
         if !opts.skip_watermark_write
             || !was_held_and_synced
             || access_or_parent_changed

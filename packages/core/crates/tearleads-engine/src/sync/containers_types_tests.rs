@@ -356,8 +356,8 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
     use tearleads_client::repos::container_reconcile::list_dormant_container_metadata_by_org;
     use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 
-    use super::super::containers_fence::listed_container;
-    use super::super::containers_restore::show_restored_container;
+    use super::super::container_restorations::containers_fence::listed_container;
+    use super::super::container_restorations::containers_restore::show_restored_container;
 
     use super::super::mutations::create_adoption::tests::{
         crawl_parent_page_once, seed_local_pending_create,

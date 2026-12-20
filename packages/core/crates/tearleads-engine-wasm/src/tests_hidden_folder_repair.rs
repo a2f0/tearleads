@@ -125,6 +125,8 @@ fn requests_of_a_start(hides_a_folder: bool) -> BTreeMap<String, usize> {
                 "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 },
             }),
         ),
+        // The page asks for a listing right after it has set the session.
+        ("syncRequestCrawl", json!({})),
     ] {
         let _ = call_ok(&host, &mut state, method, &params);
     }
@@ -162,7 +164,18 @@ fn the_repair_for_hidden_folders_is_cheap_for_a_device_with_500_folders() {
     let repaired = requests_of_a_start(true);
     let total = |requests: &BTreeMap<String, usize>| requests.values().sum::<usize>();
     println!("usual {usual:?}\nrepaired {repaired:?}");
-    assert!(total(&repaired) >= total(&usual));
+    // Without these two, a start that asks for nothing would pass as cheap.
+    let listings = |requests: &BTreeMap<String, usize>| {
+        requests
+            .get("/containers/parent-lanes/query")
+            .copied()
+            .unwrap_or(0)
+    };
+    assert!(listings(&usual) > 0, "{usual:?}");
+    assert!(
+        listings(&repaired) > listings(&usual),
+        "usual {usual:?}, repaired {repaired:?}"
+    );
     assert!(
         total(&repaired) - total(&usual) <= 60,
         "usual {usual:?}, repaired {repaired:?}"

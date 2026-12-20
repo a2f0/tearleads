@@ -16,15 +16,15 @@ use tearleads_client::repos::container_restorations::{
     settle_container_restoration,
 };
 
-use super::SyncError;
 use super::containers_fence::listed_container;
 use super::containers_restore::{
     RestorationVerdict, groups_on_path, judge_listed_container, show_restored_container,
 };
-use super::containers_types::ParentLaneCrawlOutcome;
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
-use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
+use crate::sync::SyncError;
+use crate::sync::containers_types::ParentLaneCrawlOutcome;
+use crate::sync::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_projection::FetchVerifiedProjectionStep;
+use crate::sync::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 
 /// Folders that one run reads, which is what one projection query may name.
 const MAX_FOLDERS_PER_RUN: usize = 32;

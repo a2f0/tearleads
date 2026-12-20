@@ -18,11 +18,11 @@ use tearleads_core::canonical::StringMap;
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
+use super::container_restorations::{ContainerRestorationOutcome, ContainerRestorationStep};
 use super::coordinator_lanes::SyncLaneKind;
 use super::http::SyncHttpClient;
 use super::projections_wire::HeldProjectionCitations;
 use super::realtime_interest::InterestContainerNode;
-use super::step_container_restore::{ContainerRestorationOutcome, ContainerRestorationStep};
 
 /// Closed lifecycle state of one [`super::coordinator::SyncEngine`] instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -18,6 +18,9 @@ use tearleads_engine::sync::attachments::{
     HydrateAttachmentsInput, VerifiedDocumentBindVersion, hydrate_document_attachments,
     reconcile_removed_attachment_slots, upload_and_bind_document_attachment,
 };
+use tearleads_engine::sync::container_restorations::{
+    ContainerRestorationOutcome, ContainerRestorationStep,
+};
 use tearleads_engine::sync::coordinator::SyncLaneExecutor;
 use tearleads_engine::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
@@ -29,9 +32,6 @@ use tearleads_engine::sync::document_push::{
 use tearleads_engine::sync::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::step_container_restore::{
-    ContainerRestorationOutcome, ContainerRestorationStep,
-};
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
 

@@ -45,12 +45,12 @@ use crate::crdt::{
 use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 use crate::test_support::{FixedClock, TestRng, seed_document_stub};
 
+use super::container_restorations::containers_batch_entry::LatePages;
 use super::containers::{
     DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, ParentLaneBatchEntry, ParentLaneCrawlOutcome,
     step_container_document_lanes_batch, step_container_parent_lanes_batch,
 };
 use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
-use super::containers_batch_entry::LatePages;
 use super::containers_wire::ContainerSummaryWire;
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_push::{

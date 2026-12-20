@@ -25,11 +25,11 @@ use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 
 use super::SyncError;
+use super::container_restorations::containers_batch_entry::LatePages;
+pub use super::container_restorations::containers_batch_entry::ParentLaneBatchEntry;
 use super::containers_apply::{
     PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
 };
-use super::containers_batch_entry::LatePages;
-pub use super::containers_batch_entry::ParentLaneBatchEntry;
 pub use super::containers_docs::{
     DocumentLaneBatchEntry, crawl_container_document_lane, step_container_document_lane_page,
     step_container_document_lanes_batch,

@@ -18,6 +18,7 @@ use super::SyncError;
 use super::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
 };
+use super::container_restorations::ContainerRestorationStep;
 use super::containers::{
     crawl_container_document_lane, crawl_container_parent_lane,
     crawl_root_parent_lane_with_membership_with_fenced_cache,
@@ -31,7 +32,6 @@ use super::coordinator_types::{
 use super::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
 };
-use super::step_container_restore::ContainerRestorationStep;
 
 impl SyncEngine {
     /// Authenticates via ML-DSA-87 challenge-response and binds the session.

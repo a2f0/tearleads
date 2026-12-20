@@ -19,19 +19,19 @@ use crate::sync_container_test_helpers::{
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, seed_container};
 
-use super::containers_apply::{
-    PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
-};
 use super::containers_batch_entry::LatePages;
-use super::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
-use super::document_sync_wire::WriterKeyIdentity;
-use super::executor::DefaultSyncLaneExecutor;
-use super::projections_wire::HeldProjectionCitations;
 use super::step_container_restore::{
     ContainerRestorationOutcome, ContainerRestorationStep, RestorationResult,
 };
-use super::step_http::run_step_machine_blocking;
-use super::step_repair_stale_tests::lane_of;
+use crate::sync::containers_apply::{
+    PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
+};
+use crate::sync::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
+use crate::sync::document_sync_wire::WriterKeyIdentity;
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::step_http::run_step_machine_blocking;
+use crate::sync::step_repair_stale_tests::lane_of;
 
 pub(super) const FOLDER_QUERY: &str = "/containers/writer-projections/query";
 
@@ -157,12 +157,21 @@ impl Device {
 
     /// Takes in a page of the root lane.
     pub(super) fn list(&mut self, rows: &[ContainerSummaryWire]) -> ParentLaneCrawlOutcome {
+        self.list_in(None, rows)
+    }
+
+    /// Takes in a page of the folders in `parent_id`, or of the root lane.
+    pub(super) fn list_in(
+        &mut self,
+        parent_id: Option<&str>,
+        rows: &[ContainerSummaryWire],
+    ) -> ParentLaneCrawlOutcome {
         let mut outcome = ParentLaneCrawlOutcome::default();
         let applied = apply_parent_lane_page(
             &mut self.db,
             &ParentLanePageApplyOptions {
-                lane_key: &ContainerSyncLane::Parent(None),
-                expected_parent_id: None,
+                lane_key: &ContainerSyncLane::Parent(parent_id.map(str::to_owned)),
+                expected_parent_id: parent_id,
                 next_watermark: None,
                 revalidation_revision: "listed",
                 now_iso: NOW,

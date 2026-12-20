@@ -3,13 +3,13 @@
 //! A listing is unsigned, so a server could start a read with each one it sends.
 //! Every run that shows no folder therefore doubles the time to the next.
 
-use super::coordinator::SyncEngine;
-use super::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
 use super::step_container_restore::{ContainerRestorationOutcome, RestorationResult};
+use crate::sync::coordinator::SyncEngine;
+use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
 
 /// When the next run may start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum RestorationPace {
+pub(in crate::sync) enum RestorationPace {
     /// At once.
     #[default]
     Free,

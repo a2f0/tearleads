@@ -11,11 +11,11 @@ use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
 #[cfg(test)]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_engine::sync::container_restorations::ContainerRestorationStep;
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
-use tearleads_engine::sync::step_container_restore::ContainerRestorationStep;
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use zeroize::Zeroizing;
 

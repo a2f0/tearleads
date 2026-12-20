@@ -1,9 +1,9 @@
 //! Refuses a listing page whose entries cannot belong to the lane that was asked for.
 
-use super::SyncError;
-use super::containers_wire::{ContainerSummaryWire, ContainerTombstoneWire};
+use crate::sync::SyncError;
+use crate::sync::containers_wire::{ContainerSummaryWire, ContainerTombstoneWire};
 
-pub(super) fn validate_parent_lane_entries(
+pub(in crate::sync) fn validate_parent_lane_entries(
     expected_parent_id: Option<&str>,
     items: &[ContainerSummaryWire],
     tombstones: &[ContainerTombstoneWire],

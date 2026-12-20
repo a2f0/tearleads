@@ -8,10 +8,10 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind};
-use tearleads_engine::sync::step_container_restore::{
+use tearleads_engine::sync::container_restorations::{
     ContainerRestorationOutcome, ContainerRestorationStep,
 };
+use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind};
 use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
 };

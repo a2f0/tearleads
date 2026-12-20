@@ -17,10 +17,10 @@ use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, export_all_updates};
 use crate::sync::SyncError;
+use crate::sync::container_restorations::{ContainerRestorationOutcome, ContainerRestorationStep};
 use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor};
 use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::step_container_restore::{ContainerRestorationOutcome, ContainerRestorationStep};
 use crate::sync_realtime_tests::MockWs;
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{

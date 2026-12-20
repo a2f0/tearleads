@@ -12,13 +12,13 @@ use tearleads_client::repos::container_restorations::{
 };
 use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
 
-use super::SyncError;
-use super::containers_types::ContainerSummaryWire;
-use super::containers_wire::parse_container_summary;
+use crate::sync::SyncError;
+use crate::sync::containers_types::ContainerSummaryWire;
+use crate::sync::containers_wire::parse_container_summary;
 
 /// What this device has recorded about a folder that a listing names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ContainerFence {
+pub(in crate::sync) enum ContainerFence {
     /// No removal is open, so the listing applies.
     Open,
     /// It was deleted, which nothing takes back.
@@ -30,7 +30,7 @@ pub(super) enum ContainerFence {
     },
 }
 
-pub(super) fn load_container_fence<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn load_container_fence<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<ContainerFence, RepoError> {
@@ -46,7 +46,7 @@ pub(super) fn load_container_fence<S: StoragePort + ?Sized>(
 }
 
 /// Whether the folders in `parent_id` may be shown. The root lane has no parent.
-pub(super) fn is_parent_lane_open<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn is_parent_lane_open<S: StoragePort + ?Sized>(
     storage: &mut S,
     parent_id: Option<&str>,
 ) -> Result<bool, RepoError> {
@@ -57,7 +57,7 @@ pub(super) fn is_parent_lane_open<S: StoragePort + ?Sized>(
 
 /// Whether a listed folder may be shown. For a removed one, the read of its
 /// signed state is recorded as owed.
-pub(super) fn take_listed_container<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn take_listed_container<S: StoragePort + ?Sized>(
     tx: &mut S,
     item: &ContainerSummaryWire,
     root_lane: bool,
@@ -71,7 +71,7 @@ pub(super) fn take_listed_container<S: StoragePort + ?Sized>(
 
 /// The folders in `items` that may have been removed after the page was asked
 /// for: all removed ones, if any folder was removed since.
-pub(super) fn list_late_folders<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn list_late_folders<S: StoragePort + ?Sized>(
     tx: &mut S,
     removals_at_request: Option<i64>,
     items: &[ContainerSummaryWire],
@@ -128,7 +128,7 @@ fn container_summary_to_json(item: &ContainerSummaryWire) -> Value {
 }
 
 /// Reads back the row that [`take_listed_container`] stored.
-pub(super) fn listed_container(
+pub(in crate::sync) fn listed_container(
     owed: &ContainerRestoration,
 ) -> Result<ContainerSummaryWire, SyncError> {
     let row = serde_json::from_str(&owed.listed_row)

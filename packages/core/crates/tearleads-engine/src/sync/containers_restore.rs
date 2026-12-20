@@ -13,21 +13,21 @@ use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
-use super::SyncError;
-use super::containers_apply::{
-    ParentLanePageApplyOptions, ParentLanePageBuffer, apply_listed_containers_in_tx,
-};
 use super::containers_batch_entry::LatePages;
 use super::containers_fence::{ContainerFence, is_parent_lane_open, load_container_fence};
-use super::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
-use super::executor::DefaultSyncLaneExecutor;
-use super::executor_principal_signers::{ReferencedGroupTarget, collect_bundle_group_refs};
-use super::mutations::GroupPrincipalPolicyRef;
-use super::mutations::wraps::resolve_author_access_on_projection;
+use crate::sync::SyncError;
+use crate::sync::containers_apply::{
+    ParentLanePageApplyOptions, ParentLanePageBuffer, apply_listed_containers_in_tx,
+};
+use crate::sync::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::executor_principal_signers::{ReferencedGroupTarget, collect_bundle_group_refs};
+use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::mutations::wraps::resolve_author_access_on_projection;
 
 /// What the signed state of a removed folder says.
 #[derive(Debug)]
-pub(super) enum RestorationVerdict {
+pub(in crate::sync) enum RestorationVerdict {
     /// The user can reach the folder. It may be shown as listed here.
     Reachable(ContainerSummaryWire),
     /// The state gives this user no access, as far as the groups are known.
@@ -37,7 +37,7 @@ pub(super) enum RestorationVerdict {
 }
 
 /// Compares what a listing said about a folder with its verified `projection`.
-pub(super) fn judge_listed_container(
+pub(in crate::sync) fn judge_listed_container(
     exec: &DefaultSyncLaneExecutor,
     listed: ContainerSummaryWire,
     projection: &Value,
@@ -93,7 +93,7 @@ const fn access_level_name(level: ContainerAccessLevel) -> &'static str {
 }
 
 /// The groups that the path of `projection` is shared with, each as last cited.
-pub(super) fn groups_on_path(projection: &Value) -> Vec<ReferencedGroupTarget> {
+pub(in crate::sync) fn groups_on_path(projection: &Value) -> Vec<ReferencedGroupTarget> {
     let mut cited = Vec::new();
     for bundle in projection
         .get("path")
@@ -114,7 +114,7 @@ pub(super) fn groups_on_path(projection: &Value) -> Vec<ReferencedGroupTarget> {
 ///
 /// Returns `false` if that removal is no longer the open one, or if a newer
 /// listing has to be judged first. Nothing is shown then.
-pub(super) fn show_restored_container<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     owed: &ContainerRestoration,
     verified: &ContainerSummaryWire,

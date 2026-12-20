@@ -17,11 +17,11 @@ use crate::sync_container_test_helpers::{DynamicMockHttp, UserActor, authed_mock
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
-use super::executor_trust::fetch_and_verify_container_projection;
-use super::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
-use super::projections_wire::HeldProjectionCitations;
 use super::step_container_restore_fixtures::{Answer, Device, FOLDER_QUERY, Run, folder_answer};
-use super::step_recipient_refresh_fixtures::{Folder, policy_answer, remove, team_of};
+use crate::sync::executor_trust::fetch_and_verify_container_projection;
+use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::step_recipient_refresh_fixtures::{Folder, group_of, policy_answer, remove};
 
 /// Bob is in the group, was removed from it, and is in it again.
 const JOINED: usize = 0;
@@ -31,6 +31,7 @@ const REJOINED: usize = 2;
 /// Alice's organization with a group that Bob left and joined again, and Bob's
 /// device, which has read the group without him.
 struct Rejoined {
+    group: &'static str,
     alice: UserActor,
     states: Vec<GroupPrincipalPolicyRef>,
     served: Vec<StringMap<Value>>,
@@ -41,6 +42,10 @@ struct Rejoined {
 
 impl Rejoined {
     fn new() -> Self {
+        Self::in_group(TEAM)
+    }
+
+    fn in_group(group: &'static str) -> Self {
         let mut states = Vec::new();
         let mut served = Vec::new();
         let mut at_removal = None;
@@ -50,16 +55,16 @@ impl Rejoined {
                 payload_ciphertext: "sealed-name".to_owned(),
             };
             let changes = [
-                ("create", create),
-                ("add-bob", org.bob.addition()),
-                ("remove-bob", remove(BOB)),
-                ("add-bob-again", org.bob.addition()),
+                ("create", TEAM, create),
+                ("add-bob", group, org.bob.addition()),
+                ("remove-bob", group, remove(BOB)),
+                ("add-bob-again", group, org.bob.addition()),
             ];
-            for (step, change) in changes.into_iter().take(last + 2) {
-                let commit = org.author(step, TEAM, &change).unwrap();
+            for (step, changed, change) in changes.into_iter().take(last + 2) {
+                let commit = org.author(step, changed, &change).unwrap();
                 org.apply(&commit);
             }
-            states.push(team_of(&mut org));
+            states.push(group_of(&mut org, group));
             served.push(StringMap::from([
                 (ORG.to_owned(), org.served("organization", ORG)),
                 (ADMINS.to_owned(), org.served_group(ADMINS)),
@@ -76,6 +81,7 @@ impl Rejoined {
         let db = std::mem::replace(&mut org.storage, empty);
         let device = Device::new(db, &org.bob.actor(), &alice);
         let mut it = Self {
+            group,
             alice,
             states,
             served,
@@ -117,7 +123,7 @@ impl Rejoined {
 
     /// Whether the group has Bob in the state that his device holds.
     fn device_counts_bob_in(&self) -> bool {
-        let held = self.device.lane.group_policies().get(TEAM).unwrap();
+        let held = self.device.lane.group_policies().get(self.group).unwrap();
         held.member_user_ids.iter().any(|id| id == BOB)
     }
 
@@ -152,7 +158,7 @@ impl Rejoined {
             .iter()
             .zip(&self.served)
             .map(|(head, served)| {
-                let envelopes = &served.get(TEAM).unwrap()["currentMemberEnvelopes"];
+                let envelopes = &served.get(self.group).unwrap()["currentMemberEnvelopes"];
                 (head.state_hash.clone(), envelopes.clone())
             })
             .collect();
@@ -163,8 +169,8 @@ impl Rejoined {
     }
 }
 
-fn group_reads(run: &Run) -> usize {
-    let path = format!("/principals/group/{TEAM}/policy");
+fn group_reads(run: &Run, group: &str) -> usize {
+    let path = format!("/principals/group/{group}/policy");
     run.requests
         .iter()
         .filter(|request| request.url.contains(&path))
@@ -172,16 +178,20 @@ fn group_reads(run: &Run) -> usize {
 }
 
 /// The device holds the state that the folder cites, so without asking again it
-/// would never hear that Bob is back.
+/// would never hear that Bob is back. The stored copy of Admins even verifies on
+/// its own, because that group has no other one above it.
 #[test]
 fn a_folder_comes_back_through_a_group_that_took_the_user_in_again() {
-    for cites in [JOINED, REMOVED] {
-        let mut it = Rejoined::new();
-        let run = it.run_with(cites, REJOINED);
-        assert!(run.shown(), "{cites}: {:?}", run.outcome.retry);
-        assert!(group_reads(&run) >= 1, "{cites}");
-        let shown = get_container(&mut it.device.db, "ctr-team").unwrap();
-        assert_eq!(shown.unwrap().effective_access_level, "write");
+    for group in [TEAM, ADMINS] {
+        for cites in [JOINED, REMOVED] {
+            let mut it = Rejoined::in_group(group);
+            let run = it.run_with(cites, REJOINED);
+            let case = format!("{group} {cites}: {:?}", run.outcome.retry);
+            assert!(run.shown(), "{case}");
+            assert!(group_reads(&run, group) >= 1, "{case}");
+            let shown = get_container(&mut it.device.db, "ctr-team").unwrap();
+            assert_eq!(shown.unwrap().effective_access_level, "write", "{case}");
+        }
     }
 }
 
@@ -189,7 +199,7 @@ fn a_folder_comes_back_through_a_group_that_took_the_user_in_again() {
 fn a_group_without_the_user_keeps_the_folder_hidden() {
     let mut it = Rejoined::new();
     let run = it.run_with(REMOVED, REMOVED);
-    assert_eq!(group_reads(&run), 1);
+    assert_eq!(group_reads(&run, TEAM), 1);
     assert!(run.turned_down() && !run.shown());
     assert!(!it.device.shows("ctr-team"));
     // It is settled, and a later listing asks again.

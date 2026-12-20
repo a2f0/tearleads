@@ -4,17 +4,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
-use tearleads_client::repos::containers::{get_container, get_container_tombstone};
+use tearleads_client::repos::containers::{
+    get_container, get_container_tombstone, quarantine_containers_discovery,
+};
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_core::canonical::StringMap;
 
 use crate::sync_container_stale_projection_helpers::{NOW, World};
 use crate::sync_container_test_helpers::signer_keys_for;
 use crate::sync_transport_tests::json_resp;
+use crate::test_support::seed_container;
 
-use super::containers_types::ContainerSummaryWire;
 use super::step_container_restore_fixtures::{Answer, Device, PARENT, Shared, folder_answer};
-use super::step_projection_checkpoints::accept_container_projection;
+use crate::sync::containers_types::ContainerSummaryWire;
+use crate::sync::step_projection_checkpoints::accept_container_projection;
 
 fn answers(of: &[(&str, Answer)]) -> BTreeMap<String, Answer> {
     of.iter()
@@ -145,11 +148,7 @@ fn a_folder_removed_during_the_read_stays_hidden() {
         |db| {
             step += 1;
             if step == 2 {
-                let _ = tearleads_client::repos::containers::quarantine_containers_discovery(
-                    db,
-                    &[("ctr-a", NOW)],
-                )
-                .unwrap();
+                let _ = quarantine_containers_discovery(db, &[("ctr-a", NOW)]).unwrap();
             }
         },
     );
@@ -159,6 +158,58 @@ fn a_folder_removed_during_the_read_stays_hidden() {
     assert_eq!(generation(device), before + 1);
     // Only a listing after the new removal asks again.
     assert_eq!(device.tries(), []);
+}
+
+#[test]
+fn a_folder_in_one_that_is_removed_during_the_read_stays_hidden() {
+    for removes_parent in [false, true] {
+        let mut shared = Shared::new();
+        let folder = shared.share(&shared.private("ctr-a"), "write");
+        let found = answers(&[("ctr-a", Ok(folder))]);
+        let device = &mut shared.device;
+        let organization_id = device.organization_id.clone();
+        seed_container(&mut device.db, PARENT, &organization_id, None, true);
+        device.remove(&["ctr-a"]);
+        let row = device.row("ctr-a", PARENT);
+        let _ = device.list_in(Some(PARENT), &[row]);
+        let mut step = 0;
+        let run = device.run_while(
+            BTreeSet::new(),
+            |request| folder_answer(&found, request),
+            |db| {
+                step += 1;
+                if removes_parent && step == 2 {
+                    let _ = quarantine_containers_discovery(db, &[(PARENT, NOW)]).unwrap();
+                }
+            },
+        );
+        assert_eq!((step, run.requests.len()), (2, 1), "{removes_parent}");
+        assert_eq!(run.shown(), !removes_parent);
+        assert_eq!(device.shows("ctr-a"), !removes_parent);
+        // It is listed again once the folder around it is back.
+        assert_eq!(device.tries(), [], "{removes_parent}");
+    }
+}
+
+/// The device still holds the state that it verified before the removal. That is
+/// no answer for a folder that the server refuses now.
+#[test]
+fn a_state_read_before_the_removal_shows_nothing_after_it() {
+    let mut shared = Shared::new();
+    let [first, second] = ["ctr-a", "ctr-b"].map(|id| shared.share(&shared.private(id), "write"));
+    shared.remove_and_list(&["ctr-a", "ctr-b"]);
+    let found = answers(&[("ctr-a", Ok(first.clone())), ("ctr-b", Ok(second))]);
+    let _ = shared.device.run(|request| folder_answer(&found, request));
+    assert!(shared.device.shows("ctr-a") && shared.device.shows("ctr-b"));
+    let held = &shared.device.lane;
+    assert!(held.cached_verified_container_projection("ctr-b").is_some());
+
+    shared.remove_and_list(&["ctr-a", "ctr-b"]);
+    let found = answers(&[("ctr-a", Ok(first)), ("ctr-b", Err(403))]);
+    let run = shared.device.run(|request| folder_answer(&found, request));
+    assert_eq!(run.folders_asked(), [vec!["ctr-a", "ctr-b"], vec!["ctr-b"]]);
+    assert!(shared.device.shows("ctr-a") && !shared.device.shows("ctr-b"));
+    assert_eq!(shared.device.tries(), []);
 }
 
 /// Each folder of a batch gets its own verdict, whichever comes first in it. The

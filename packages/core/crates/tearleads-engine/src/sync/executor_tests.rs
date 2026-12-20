@@ -23,10 +23,10 @@ use zeroize::Zeroizing;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::test_support::{FixedClock, TestRng};
 
+use super::container_restorations::containers_batch_entry::LatePages;
 use super::containers_apply::{
     PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
 };
-use super::containers_batch_entry::LatePages;
 use super::containers_types::{
     ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
 };

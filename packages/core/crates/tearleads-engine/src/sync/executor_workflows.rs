@@ -8,6 +8,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
+use super::container_restorations::{ContainerRestorationOutcome, ContainerRestorationStep};
 use super::coordinator_types::SyncLaneExecutor;
 use super::document_sync_types::DocumentWriteAuthorizationEvidence;
 use super::executor::{
@@ -29,7 +30,6 @@ use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
 use super::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use super::step_attach::{AttachmentSyncStepMachine, HydratedAttachmentDownload};
-use super::step_container_restore::{ContainerRestorationOutcome, ContainerRestorationStep};
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
 
