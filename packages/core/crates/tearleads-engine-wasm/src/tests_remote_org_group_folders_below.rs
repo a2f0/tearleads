@@ -21,15 +21,20 @@ impl SharedFolder {
         let bob = shared.keys_of_bob();
         shared.below = Some(shared.make_folder_below(&alice));
 
-        let commit = shared.change_grant("setGrant", "read");
-        assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
-        let state = shared.state_below();
-        let _ = shared.accept(&commit, &[&state]);
-        let _ = shared.change_folder(change_of(BELOW_ID, &commit, "groupPolicy"));
+        shared.share_the_folder_below();
         let below = shared.below.take();
         let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
         shared.below = below;
         (shared, bob)
+    }
+
+    /// The first grant in the folder below, for Members.
+    fn share_the_folder_below(&mut self) {
+        let commit = self.change_grant("setGrant", "read");
+        assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
+        let state = self.state_below();
+        let _ = self.accept(&commit, &[&state]);
+        let _ = self.change_folder(change_of(BELOW_ID, &commit, "groupPolicy"));
     }
 
     /// Commits a change of the group's members, which gives the folder a new key as well.
@@ -142,6 +147,27 @@ fn a_folder_below_gets_its_new_key_before_it_is_shared_for_the_first_time() {
     assert_eq!(renewed, [BELOW_ID]);
     assert!(!shared.bob_reads_what_is_sent(&bob, &before, &commit));
     assert_eq!(shared.incidents(), 0);
+}
+
+/// The folder below is shared already, so an honest server would have asked for its new
+/// key together with the one of the folder above. This one did not, and refuses it now.
+#[test]
+fn a_shared_folder_below_is_not_shared_further_without_its_new_key() {
+    let mut shared = SharedFolder::new();
+    shared.commit_with_the_folder("addUserToGroup", &add_bob());
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    shared.below = Some(shared.make_folder_below(&alice));
+    shared.share_the_folder_below();
+    shared.commit_with_the_folder("removeUserFromGroup", &remove_bob());
+
+    let Change { id, url, body } = shared.change_grant("setGrant", "write");
+    assert!(url.ends_with("/rekey"), "{url}");
+    assert_eq!(body["event"]["objectId"], BELOW_ID);
+    let refusal = json!({ "error": "not now", "code": "forbidden" });
+    let Groups { host, state, .. } = &mut shared.groups;
+    let refused = deliver_json(host, state, id, 403, &refusal);
+    assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");
+    assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
 }
 
 /// The commit itself gives the folder below a new key, for the key of the folder above.
