@@ -34,11 +34,9 @@ test("a refused detach is dropped once the attachment is restored", async () => 
   const [bobDevice] = bob.devices;
   if (!aliceDevice || !bobDevice) throw new Error("Expected original devices");
   const { documentId } = document;
+  const note = world.documentRef(document);
 
-  const aliceStore = await readDocument(
-    aliceDevice,
-    world.documentRef(document),
-  );
+  const aliceStore = await readDocument(aliceDevice, note);
   if (!aliceStore) throw aliceDevice.failure("cannot open the document");
   const slotId = await attachAndBind(
     aliceDevice,
@@ -64,7 +62,7 @@ test("a refused detach is dropped once the attachment is restored", async () => 
 
   const beforeDetach = bobDevice.transport.history.length;
   const bobDetach = bobDevice.transport.hold("before-request", isDetach);
-  const bobReads = readDocument(bobDevice, world.documentRef(document));
+  const bobReads = readDocument(bobDevice, note);
   await bobDetach.wait();
   // Alice restores the file while Bob's detach is on its way.
   const before = aliceStore.getSnapshot();
@@ -94,12 +92,12 @@ test("a refused detach is dropped once the attachment is restored", async () => 
   // Bob reads the restore and syncs again. His version now covers it, so the API
   // would accept the detach that his device still remembers.
   await until(async () => {
-    const store = await readDocument(bobDevice, world.documentRef(document));
+    const store = await readDocument(bobDevice, note);
     return (
       store?.getSnapshot().attachments.some((a) => a.slotId === slotId) ?? false
     );
   }, "Bob to read the restored attachment");
-  await readDocument(bobDevice, world.documentRef(document));
+  await readDocument(bobDevice, note);
   expect(detaches()).toHaveLength(1);
 
   expect(await listServerAttachmentSlotIds(aliceDevice, documentId)).toContain(
