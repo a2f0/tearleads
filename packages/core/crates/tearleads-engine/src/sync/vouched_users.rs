@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_set};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::document_stale_heal_support::req_field;
@@ -46,7 +46,7 @@ impl VouchedUsers {
 
     /// The one exception: the signers of a group's policy are stored before it is verified.
     pub(super) fn signers_of_unverified_policy(user_ids: &[String]) -> Self {
-        Self(user_ids.iter().cloned().collect())
+        Self(collect_btree_set(user_ids.iter().cloned()))
     }
 }
 
