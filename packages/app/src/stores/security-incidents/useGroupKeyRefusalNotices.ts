@@ -32,8 +32,13 @@ export function useNamedGroupKeyRefusals(input: {
 }): ReadonlyArray<GroupKeyRefusalNotice> {
   const { client, logError, source, userId } = input;
   const refusals = useTearleadsExternalStoreSnapshot(source);
-  // Notices belong to the refusals that they were named for, and to no others.
-  const [named, setNamed] = useState({ notices: NO_NOTICES, refusals });
+  // Notices belong to the refusals, client, and user that they were named for.
+  const [named, setNamed] = useState<{
+    readonly client: EngineClient | null;
+    readonly notices: ReadonlyArray<GroupKeyRefusalNotice>;
+    readonly refusals: ReadonlyArray<GroupKeyRefusal>;
+    readonly userId: string | null;
+  }>({ client, notices: NO_NOTICES, refusals, userId });
 
   useEffect(() => {
     if (!client || refusals.length === 0) return;
@@ -51,7 +56,9 @@ export function useNamedGroupKeyRefusals(input: {
         }
         return describeGroupKeyRefusalsByIds(refusals);
       });
-      if (active && current === latest) setNamed({ notices, refusals });
+      if (active && current === latest) {
+        setNamed({ client, notices, refusals, userId });
+      }
     };
     // Member names arrive with contacts; group and organization names arrive with org-manager.
     const unsubContacts = client.subscribe("contacts", () => void load());
@@ -64,9 +71,15 @@ export function useNamedGroupKeyRefusals(input: {
     };
   }, [client, logError, refusals, userId]);
 
-  return refusals.length > 0 && named.refusals === refusals
-    ? named.notices
-    : NO_NOTICES;
+  if (!client || refusals.length === 0) return NO_NOTICES;
+  if (named.client !== client || named.userId !== userId) return NO_NOTICES;
+  if (named.refusals === refusals) return named.notices;
+  // Keep already-named notices for refusals that are still active while the
+  // updated list is naming, so transient empty frames do not clear dismissals.
+  const activeIds = new Set(
+    describeGroupKeyRefusalsByIds(refusals).map(({ id }) => id),
+  );
+  return named.notices.filter(({ id }) => activeIds.has(id));
 }
 
 /** The groups of the user's organizations whose key could not be renewed. */

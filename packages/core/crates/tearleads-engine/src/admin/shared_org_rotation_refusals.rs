@@ -259,13 +259,23 @@ fn named_member(look: &UnfinishedKeyLook, state_hash: &str, err: &SyncError) -> 
     if let SyncError::RecipientBehind(Recipient::User(user_id)) = err {
         return Some(user_id.clone());
     }
-    if !matches!(err, SyncError::Protocol(_) | SyncError::Keying(_)) {
-        return None;
-    }
-    let text = err.to_string();
-    if text.starts_with("a folder cannot be checked without the group ")
-        || (!text.contains("member ") && !text.contains("identity") && !text.contains("recipient"))
-    {
+    let text = match err {
+        SyncError::Protocol(msg) => {
+            if msg.starts_with("a folder cannot be checked without the group ") {
+                return None;
+            }
+            msg.as_str()
+        }
+        SyncError::Keying(_) => {
+            return named_member_in_text(look, state_hash, &err.to_string());
+        }
+        _ => return None,
+    };
+    named_member_in_text(look, state_hash, text)
+}
+
+fn named_member_in_text(look: &UnfinishedKeyLook, state_hash: &str, text: &str) -> Option<String> {
+    if !text.contains("member ") && !text.contains("identity") && !text.contains("recipient") {
         return None;
     }
     for wrap in look.wraps_of(state_hash).unwrap_or_default() {
@@ -334,4 +344,33 @@ pub(super) fn list_refusals(
         }
     }
     refusals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unread_group_folder_refusal_never_blames_a_member() {
+        const USER: &str = "11111111-1111-4111-8111-111111111111";
+        let mut look = UnfinishedKeyLook::default();
+        let wraps: Arc<[WrappedMember]> = Arc::from([WrappedMember {
+            user_id: USER.to_owned(),
+            user_key_epoch: 1,
+            member_key_fingerprint: "fp".to_owned(),
+        }]);
+        let _ = look.groups.insert("state-1".to_owned(), wraps);
+
+        let folder_err = SyncError::Protocol(format!(
+            "a folder cannot be checked without the group grp-1, which could not be read: recipient {USER} unauthorized"
+        ));
+        assert_eq!(named_member(&look, "state-1", &folder_err), None);
+
+        let member_err =
+            SyncError::Protocol(format!("missing trusted identity pin for member {USER}"));
+        assert_eq!(
+            named_member(&look, "state-1", &member_err).as_deref(),
+            Some(USER)
+        );
+    }
 }

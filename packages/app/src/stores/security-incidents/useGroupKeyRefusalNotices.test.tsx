@@ -5,12 +5,20 @@ import type {
 } from "@tearleads/client-sdk";
 import type { GroupKeyRefusal } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineWasmDocumentSummary } from "@tearleads/core/engine-wasm";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
 import {
   makeOrgReadModelStateFixture,
   makeOrgReadModelUserFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { GroupKeyRefusalPaneBannerView } from "../../shell/layout/GroupKeyRefusalPaneBanner";
 import { useNamedGroupKeyRefusals } from "./useGroupKeyRefusalNotices";
 
 afterEach(() => cleanup());
@@ -198,4 +206,96 @@ test("without a refusal, nothing is read", () => {
   const { current } = follow(device, createSource([]));
   expect(current()).toEqual([]);
   expect(device.asked).toEqual([]);
+});
+
+test("dismissed refusal stays hidden while an added refusal is loading names", async () => {
+  const device = createDevice();
+  const secondRefusal: GroupKeyRefusal = {
+    groupId: "grp-members",
+    organizationId: ORG,
+    reason: "not for the user",
+    userId: null,
+  };
+  let blockSecondLoad: PromiseWithResolvers<void> | null = null;
+  const origDispatch = device.client.dispatch;
+  const gatedClient: EngineClient = {
+    ...device.client,
+    dispatch: async (command) => {
+      if (blockSecondLoad && command.method === "getOrgReadModel") {
+        await blockSecondLoad.promise;
+      }
+      return origDispatch(command);
+    },
+  };
+  const source = createSource([carolInDesign]);
+  function Harness() {
+    const notices = useNamedGroupKeyRefusals({
+      client: gatedClient,
+      logError: () => undefined,
+      source,
+      userId: "alice",
+    });
+    return (
+      <GroupKeyRefusalPaneBannerView
+        notices={notices}
+        onOpenSecurity={() => undefined}
+        userId="alice"
+      />
+    );
+  }
+  const view = render(<Harness />);
+  await waitFor(() => expect(view.container.textContent).toContain("Design"));
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  expect(view.container.textContent).toBe("");
+
+  blockSecondLoad = Promise.withResolvers<void>();
+  act(() => source.set([carolInDesign, secondRefusal]));
+  // While the updated list is loading names, the dismissed refusal must not resurrect.
+  expect(view.container.textContent).toBe("");
+
+  blockSecondLoad.resolve();
+  await waitFor(() =>
+    expect(view.container.textContent).toContain("grp-members"),
+  );
+  expect(view.container.textContent).not.toContain("Design");
+});
+
+test("changing userId or client clears stale notices even for the same refusals reference", async () => {
+  const deviceA = createDevice();
+  const deviceB = createDevice();
+  const pendingB = Promise.withResolvers<void>();
+  const origB = deviceB.client.dispatch;
+  const slowClientB: EngineClient = {
+    ...deviceB.client,
+    dispatch: async (command) => {
+      if (command.method === "getOrgReadModel") await pendingB.promise;
+      return origB(command);
+    },
+  };
+  const source = createSource([carolInDesign]);
+  const hook = renderHook(
+    ({ client, userId }: { client: EngineClient; userId: string | null }) =>
+      useNamedGroupKeyRefusals({
+        client,
+        logError: () => undefined,
+        source,
+        userId,
+      }),
+    {
+      initialProps: {
+        client: deviceA.client,
+        userId: "alice" as string | null,
+      },
+    },
+  );
+  await waitFor(() => expect(hook.result.current).toHaveLength(1));
+
+  hook.rerender({ client: deviceA.client, userId: "bob" });
+  expect(hook.result.current).toEqual([]);
+  await waitFor(() => expect(hook.result.current).toHaveLength(1));
+
+  hook.rerender({ client: slowClientB, userId: "bob" });
+  expect(hook.result.current).toEqual([]);
+  pendingB.resolve();
+  await waitFor(() => expect(hook.result.current).toHaveLength(1));
 });
