@@ -318,7 +318,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    match leave_foreign_document_before_move(exec, storage, client, held, intent, now_iso) {
+    match leave_foreign_document_before_move(exec, storage, rng, client, held, intent, now_iso) {
         Ok(false) => {}
         Ok(true) => return Ok(true),
         Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),

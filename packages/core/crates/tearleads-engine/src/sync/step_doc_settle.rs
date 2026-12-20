@@ -15,7 +15,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
-use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document};
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
 use super::folder_key_currency::assert_linked_folder_keys_current;
@@ -25,6 +25,7 @@ use super::step_doc::{
     PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_push::{
     PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
     init_stale_heal_state, settle_push_http_response,
@@ -94,8 +95,18 @@ impl DocumentSyncStepMachine {
                 local_id: &self.local_id,
                 document_id: &self.document_id,
             };
-            let (api_origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
-            if leave_foreign_document(deps.storage, deps.exec, held, proj, api_origin, now_iso)? {
+            // First, so that a note shows nothing of a stranger's document.
+            if leave_foreign_document_in_pass(deps, held, proj)? {
+                return Ok(None);
+            }
+            if !ensure_verified_document_placeholder_projection(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                proj,
+                deps.env.now_iso,
+            )? {
                 return Ok(None);
             }
         }

@@ -38,31 +38,7 @@ pub(crate) fn setup_authed_engine(
     let mut state = WasmEngineState::new();
     let actor = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID);
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example",
-            "appKind": "documents",
-            "userId": USER_ID,
-            "deviceId": DEV_ID,
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": USER_ID,
-            "token": "bearer-live-1",
-            "issuedAtMs": host.now_ms(),
-            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
-        }),
-    );
-    // Advance once to open WS so structural/doc lanes are unblocked.
-    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let _ = call_ok(&host, &mut state, "syncOnWsOpen", &json!({}));
+    start_authed_session(&host, &mut state);
     if install_creds {
         let st = call_ok(
             &host,
@@ -73,6 +49,35 @@ pub(crate) fn setup_authed_engine(
         assert_eq!(st["credentialsInstalled"], true);
     }
     (host, state, actor)
+}
+
+/// Starts an engine on the data of `host`, without the keys of its user.
+pub(crate) fn start_authed_session(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let _ = call_ok(
+        host,
+        state,
+        "syncInit",
+        &json!({
+            "apiOrigin": "https://api.example",
+            "appKind": "documents",
+            "userId": USER_ID,
+            "deviceId": DEV_ID,
+        }),
+    );
+    let _ = call_ok(
+        host,
+        state,
+        "syncSetSession",
+        &json!({
+            "userId": USER_ID,
+            "token": "bearer-live-1",
+            "issuedAtMs": host.now_ms(),
+            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
+        }),
+    );
+    // Advance once to open WS so structural/doc lanes are unblocked.
+    let _ = call_ok(host, state, "syncStep", &json!({}));
+    let _ = call_ok(host, state, "syncOnWsOpen", &json!({}));
 }
 
 fn build_remote_signed_update(

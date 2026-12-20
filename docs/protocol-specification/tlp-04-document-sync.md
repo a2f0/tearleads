@@ -101,8 +101,10 @@ names the [containers](../glossary/access.md#container) linked to the document.
   a document made on its device to a document whose birth manifest another user
   signed, and **MUST NOT** change that document's folders for it. Earlier
   clients bound records from listings, so before each push and each queued move
-  the client frees such a record from that document, keeps its text parked as
-  `foreign_document_create`, and records a security incident
+  the client frees such a record from that document, queues its whole text and
+  its attachments again, as a part may already have gone to that document,
+  keeps them parked as `foreign_document_create` until the user moves the
+  record, and records a security incident
   ([`leave_foreign_document`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs)).
   Profiles of an organization, which any of its admins may create, are exempt.
   A read of

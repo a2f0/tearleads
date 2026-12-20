@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
     clear_document_create_targets, delete_document_local_records, find_document_by_server_id,
@@ -32,7 +32,9 @@ use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
-use super::remote_reset::RESET_DOC_COMMON_COLS;
+use super::remote_reset::{RESET_DOC_COMMON_COLS, run_sync_savepoint};
+use super::remote_reset_clear::queue_whole_document;
+use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::tail_settlement::reconstruct_document_from_storage;
 
 const FOREIGN_DOCUMENT_CREATE_MSG: &str =
@@ -117,19 +119,25 @@ pub(super) struct HeldNote<'a> {
 /// the document of that id. An earlier version took the id from an unsigned
 /// listing and could so tie a note to a document that somebody else had created,
 /// whose key then protected the note's text. The text of such a note stays, as a
-/// copy that cannot sync, and a security incident names the note. Who moved the
-/// document later, and where it is now, do not matter.
+/// copy that cannot sync, and a security incident names the note. All of it waits
+/// to be sent again, as the stranger's document may already have got a part. Who
+/// moved the document later, and where it is now, do not matter.
 ///
 /// A document that came from the server has the server's id for its local id. It
 /// may be anybody's, also after a reset that keeps the id for its recovery.
-pub(super) fn leave_foreign_document<S: StoragePort + ?Sized>(
+fn leave_foreign_document<S, R>(
     storage: &mut S,
+    rng: &mut R,
     exec: &DefaultSyncLaneExecutor,
     held: HeldNote<'_>,
     doc_projection: &Value,
     api_origin: &str,
     now_iso: &str,
-) -> Result<bool, SyncError> {
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+{
     let HeldNote {
         app_kind,
         local_id,
@@ -149,13 +157,17 @@ pub(super) fn leave_foreign_document<S: StoragePort + ?Sized>(
         && (note.recovery_document_id.as_deref() == Some(document_id)
             || derive_stable_document_id(local_id) == document_id);
     if !was_made_here
-        || note.document_id.as_deref() != Some(document_id)
         || document_creator(doc_projection) == Some(exec.author().signer_user_id.as_str())
     {
         return Ok(false);
     }
-    run_in_savepoint(storage, "leave_foreign_document", |tx| {
+    if note.document_id.as_deref() != Some(document_id) {
+        // Freed before and moved since: a pass that was asked for earlier ends here.
+        return Ok(true);
+    }
+    run_sync_savepoint(storage, "leave_foreign_document", |tx| {
         free_note_from_document(tx, app_kind, local_id, document_id, now_iso)?;
+        queue_whole_document(tx, rng, app_kind, local_id, now_iso)?;
         let incident = SecurityIncidentWrite {
             trust_domain: Some(api_origin.to_owned()),
             code: "signer_mismatch".to_owned(),
@@ -168,17 +180,36 @@ pub(super) fn leave_foreign_document<S: StoragePort + ?Sized>(
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,
         };
-        append_security_incident(tx, &incident).map(drop)
+        let _ = append_security_incident(tx, &incident)?;
+        Ok(())
     })?;
     Ok(true)
+}
+
+/// Does that for a pass, with the document that it has just read.
+pub(super) fn leave_foreign_document_in_pass<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    held: HeldNote<'_>,
+    doc_projection: &Value,
+) -> Result<bool, SyncError> {
+    leave_foreign_document(
+        deps.storage,
+        deps.rng,
+        deps.exec,
+        held,
+        doc_projection,
+        deps.env.api_origin,
+        deps.env.now_iso,
+    )
 }
 
 /// Does the same for a note that waits to be moved, before its move is sent: the
 /// move would change the folders of somebody else's document, and would hold the
 /// note's own check back for as long as it is refused.
-pub(super) fn leave_foreign_document_before_move<S, H, K>(
+pub(super) fn leave_foreign_document_before_move<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
+    rng: &mut R,
     client: &mut SyncHttpClient<'_, H, K>,
     citations: &mut HeldProjectionCitations,
     waiting_move: &LocalIntentRecord,
@@ -188,6 +219,7 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let document_id = waiting_move.subject_id.as_str();
     let app_kind = exec.default_app_kind.clone();
@@ -216,7 +248,15 @@ where
         document_id,
     };
     let api_origin = client.api_origin();
-    leave_foreign_document(storage, exec, held, &doc_projection, api_origin, now_iso)
+    leave_foreign_document(
+        storage,
+        rng,
+        exec,
+        held,
+        &doc_projection,
+        api_origin,
+        now_iso,
+    )
 }
 
 pub(super) fn free_note_from_document<S: StoragePort + ?Sized>(

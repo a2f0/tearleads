@@ -52,6 +52,16 @@ pub(super) fn bind_note(
         }),
     );
     stage_attachment(host, local_id);
+    ask_for_sync(host, state, local_id, doc_id);
+}
+
+/// Asks for the note and its attachments as the document `doc_id`.
+pub(super) fn ask_for_sync(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    doc_id: &str,
+) {
     for method in ["syncRequestDocumentSync", "syncRequestAttachmentSync"] {
         let request = json!({ "localId": local_id, "documentId": doc_id });
         let _ = call_ok(host, state, method, &request);
@@ -324,18 +334,27 @@ pub(super) fn move_note_to_archive(
     doc_id: &str,
     since: &Value,
 ) {
+    bind_note(host, state, LOCAL_ID, doc_id);
+    let moved = move_to_archive(host, state, since);
+    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+}
+
+/// Moves the note as it is.
+pub(super) fn move_to_archive(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    since: &Value,
+) -> Value {
     let folder = json!({
         "id": ARCHIVE_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
         "displayName": "Archive", "effectiveAccessLevel": "admin", "serverCreatedAt": since,
     });
     let _ = call_ok(host, state, "upsertContainer", &folder);
-    bind_note(host, state, LOCAL_ID, doc_id);
     let to_archive = json!({
         "localId": LOCAL_ID, "targetContainerId": ARCHIVE_ID,
         "addContainerIds": [ARCHIVE_ID], "removeContainerIds": [ROOT_ID],
     });
-    let moved = call_ok(host, state, "relinkDocument", &to_archive);
-    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+    call_ok(host, state, "relinkDocument", &to_archive)
 }
 
 #[test]

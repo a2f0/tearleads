@@ -12,7 +12,7 @@ use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 
 use super::SyncError;
-use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document};
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_keys::build_attachment_access_material;
 use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_attach_detach::DetachRemovedSlotsStep;
@@ -187,9 +187,7 @@ impl AttachmentSyncStepMachine {
             local_id: &self.local_id,
             document_id: &self.document_id,
         };
-        let (api_origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
-        let proj = &doc_projection;
-        if leave_foreign_document(deps.storage, deps.exec, held, proj, api_origin, now_iso)? {
+        if leave_foreign_document_in_pass(deps, held, &doc_projection)? {
             return Ok(());
         }
         self.phase = AttachPhase::hydrate_keks(doc_projection, FolderKeys::AsServed);

@@ -2,16 +2,25 @@
 //! note tied to it. A pass that fails still lets the page learn of its incident.
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::attachments::{
+    list_attachment_blob_projections, list_pending_attachments,
+};
 use tearleads_client::repos::documents::get_document_projection;
+use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::crdt::document_shape::read_document_text;
+use tearleads_engine::crdt::{create_document_with_peer_id, import_update_slice};
 
 use super::bound::{
-    ARCHIVE_ID, LOCAL_ID, TEXT, assert_syncs, bind_note, forget_unsent_text, incidents,
-    move_note_to_archive, private_document, root_and_archive, stage_attachment, stranger,
+    ARCHIVE_ID, LOCAL_ID, TEXT, ask_for_sync, assert_syncs, bind_note, forget_unsent_text,
+    incidents, move_note_to_archive, move_to_archive, private_document, root_and_archive,
+    stage_attachment, stranger,
 };
 use super::listing::{Server, already_exists};
 use super::*;
 use crate::host_bridge::HostRng;
 use crate::session_state::WasmEngineState;
+use crate::tests_live_sync::{USER_ID, start_authed_session};
 use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
 use crate::tests_query_ops::{exec_sql, slice_rev};
 
@@ -38,18 +47,27 @@ fn let_only_the_attachment_wait(
     let _ = call_ok(host, state, "syncRequestAttachmentSync", &request);
 }
 
+/// A server with the user's folders, and with a stranger's document under the note's id.
+fn server_of_a_stranger(host: &NativeCallbackHost, actor: &LiveActor, doc_id: &str) -> Server {
+    let mut rng = HostRng::new(host);
+    let foreign = stranger();
+    let ([root, _], folders) = root_and_archive(&mut rng, actor, &foreign);
+    let theirs = build_doc_projection_for_container(
+        &mut rng, ORG_ID, ROOT_ID, &root, None, doc_id, &foreign,
+    );
+    Server::new(doc_id, folders, theirs.projection)
+}
+
+fn since() -> Value {
+    json!("2026-04-07T00:00:00.000Z")
+}
+
 #[test]
 fn a_waiting_move_frees_its_note_and_leaves_the_strangers_document_alone() {
-    let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
+    let (host, mut state, actor, _) = setup_foreign_collision_engine();
     let doc_id = derive_stable_document_id(LOCAL_ID);
-    let since = json!("2026-04-07T00:00:00.000Z");
-    move_note_to_archive(&host, &mut state, &doc_id, &since);
-    let mut rng = HostRng::new(&host);
-    let ([root, _], folders) = root_and_archive(&mut rng, &actor, &foreign);
-    let theirs = build_doc_projection_for_container(
-        &mut rng, ORG_ID, ROOT_ID, &root, None, &doc_id, &foreign,
-    );
-    let mut server = Server::new(&doc_id, folders, theirs.projection);
+    move_note_to_archive(&host, &mut state, &doc_id, &since());
+    let mut server = server_of_a_stranger(&host, &actor, &doc_id);
     server.serve(&host, &mut state);
 
     let changes = |url: &&String| url.ends_with("/link") || url.ends_with("/unlink");
@@ -78,6 +96,166 @@ fn a_waiting_attachment_frees_its_note_whether_the_strangers_folder_opens_or_not
         assert_eq!(incidents(&host).len(), 1, "opens: {opens}");
         assert!(slice_rev(&host, &mut state, "system-monitor") > seen);
     }
+}
+
+/// Lets an earlier version have sent all that the note holds.
+fn settle_all(host: &NativeCallbackHost) {
+    for sql in [
+        r#"UPDATE "document_history_updates" SET update_id = NULL,
+           partial_start_version_vector = NULL, partial_end_version_vector = NULL
+           WHERE local_id = ?1"#,
+        r#"INSERT OR REPLACE INTO "document_attachment_blob_projection"
+           (local_id, slot_id, blob_id, storage_key, mime_type, byte_length, content_sha256,
+            updated_at)
+           SELECT local_id, slot_id, 'blob-of-theirs', storage_key, mime_type, byte_length,
+                  content_sha256, created_at
+           FROM "document_pending_attachments" WHERE local_id = ?1"#,
+        r#"DELETE FROM "document_pending_attachments" WHERE local_id = ?1"#,
+    ] {
+        exec_sql(host, sql, vec![SqlValue::Text(LOCAL_ID.to_owned())]);
+    }
+    assert_eq!(waiting_updates(host), Vec::<Vec<u8>>::new());
+    assert_eq!(waiting_files(host), (vec![], vec!["blob-1".to_owned()]));
+}
+
+/// The updates of the note that wait to be sent.
+fn waiting_updates(host: &NativeCallbackHost) -> Vec<Vec<u8>> {
+    let mut storage = HostStoragePort::new(host);
+    let queued = list_queued_history_updates(&mut storage, "documents", LOCAL_ID).unwrap();
+    let updates = queued.iter();
+    updates
+        .map(|update| decode_canonical_base64(&update.update_data).unwrap())
+        .collect()
+}
+
+/// The note's files that wait to be sent, and those that the server has.
+fn waiting_files(host: &NativeCallbackHost) -> (Vec<String>, Vec<String>) {
+    let mut storage = HostStoragePort::new(host);
+    let waiting = list_pending_attachments(&mut storage, LOCAL_ID).unwrap();
+    let sent = list_attachment_blob_projections(&mut storage, LOCAL_ID).unwrap();
+    (
+        waiting.into_iter().map(|file| file.storage_key).collect(),
+        sent.into_iter().map(|file| file.storage_key).collect(),
+    )
+}
+
+#[test]
+fn a_freed_note_waits_with_all_it_holds_once_also_after_a_restart() {
+    for was_sent in [false, true] {
+        let (host, mut state, actor, _) = setup_foreign_collision_engine();
+        let doc_id = derive_stable_document_id(LOCAL_ID);
+        bind_note(&host, &mut state, LOCAL_ID, &doc_id);
+        if was_sent {
+            settle_all(&host);
+        }
+        let before = (waiting_updates(&host), waiting_files(&host));
+        let mut server = server_of_a_stranger(&host, &actor, &doc_id);
+
+        // The app stops in the middle: nothing of it has happened.
+        let no_ledger = r#"ALTER TABLE "security_incidents" RENAME TO "no_ledger""#;
+        exec_sql(&host, no_ledger, vec![]);
+        server.serve(&host, &mut state);
+        assert_eq!((waiting_updates(&host), waiting_files(&host)), before);
+        let ledger = r#"ALTER TABLE "no_ledger" RENAME TO "security_incidents""#;
+        exec_sql(&host, ledger, vec![]);
+
+        // It starts again, frees the note, and does not do so twice. The device has no
+        // bytes for the file: the file still waits where the user can see it.
+        for _ in 0..2 {
+            state = WasmEngineState::new();
+            start_authed_session(&host, &mut state);
+            install_credentials_with_extra_signer(&host, &mut state, &actor, &stranger());
+            ask_for_sync(&host, &mut state, LOCAL_ID, &doc_id);
+            server.serve(&host, &mut state);
+            assert_waits_once(&host, was_sent);
+            assert_eq!(server.creates, 0, "the user has not seen it yet");
+        }
+
+        // The user moves it. The server has somebody else's document under that id.
+        let _ = move_to_archive(&host, &mut state, &since());
+        server.create_status = already_exists();
+        server.serve(&host, &mut state);
+        assert_eq!(server.creates, 1, "{:?}", server.urls);
+        assert_waits_once(&host, was_sent);
+        assert_eq!(server.read_sent(), Vec::<String>::new());
+    }
+}
+
+/// The note is parked, named by one incident, and waits with its text and its file.
+fn assert_waits_once(host: &NativeCallbackHost, was_sent: bool) {
+    assert_parked_foreign_doc(host, LOCAL_ID);
+    assert_eq!(incidents(host).len(), 1, "sent before: {was_sent}");
+    let waiting = waiting_updates(host);
+    assert_eq!(waiting.len(), 1, "sent before: {was_sent}");
+    assert_eq!(text_on_a_device(9, &[&waiting]), TEXT, "{was_sent}");
+    let (waiting, _) = waiting_files(host);
+    assert_eq!(waiting, ["blob-1"], "sent before: {was_sent}");
+}
+
+/// The note's text on another device that gets these updates, one after the other.
+fn text_on_a_device(number: u64, sent: &[&[Vec<u8>]]) -> String {
+    let device = create_document_with_peer_id(number).unwrap();
+    for update in sent.iter().copied().flatten() {
+        import_update_slice(&device, update).unwrap();
+    }
+    read_document_text(&device)
+}
+
+#[test]
+fn another_device_reads_a_freed_note_whole_and_what_was_typed_afterwards() {
+    let (host, mut state, actor, _) = setup_foreign_collision_engine();
+    let doc_id = derive_stable_document_id(LOCAL_ID);
+    bind_note(&host, &mut state, LOCAL_ID, &doc_id);
+    let sent_before = waiting_updates(&host);
+    settle_all(&host);
+    server_of_a_stranger(&host, &actor, &doc_id).serve(&host, &mut state);
+    assert_parked_foreign_doc(&host, LOCAL_ID);
+
+    // The note goes on with its history, and so under the writer number that it has.
+    let text = format!("{TEXT}, typed afterwards");
+    let typed = json!({
+        "localId": LOCAL_ID, "containerId": ROOT_ID, "organizationId": ORG_ID,
+        "documentKind": "note", "title": TEXT, "text": text, "userId": USER_ID,
+        "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let _ = call_ok(&host, &mut state, "saveDocument", &typed);
+    let sent = waiting_updates(&host);
+    assert!(sent.len() > 1, "all that it held, and the edit");
+    assert_eq!(text_on_a_device(9, &[&sent]), text);
+    // A device that knows the number from the stranger's document loses nothing either.
+    assert_eq!(text_on_a_device(10, &[&sent_before, &sent]), text);
+}
+
+#[test]
+fn a_pass_asked_for_before_a_note_was_freed_sends_nothing_after_its_move() {
+    let (host, mut state, actor, _) = setup_foreign_collision_engine();
+    let doc_id = derive_stable_document_id(LOCAL_ID);
+    bind_note(&host, &mut state, LOCAL_ID, &doc_id);
+    let mut server = server_of_a_stranger(&host, &actor, &doc_id);
+    server.serve(&host, &mut state);
+    assert_parked_foreign_doc(&host, LOCAL_ID);
+
+    // The page still knows the note by the stranger's document.
+    let _ = move_to_archive(&host, &mut state, &since());
+    ask_for_sync(&host, &mut state, LOCAL_ID, &doc_id);
+    server.serve(&host, &mut state);
+    assert_eq!(server.read_sent(), Vec::<String>::new());
+    assert!(!server.urls.iter().any(|url| url.contains("/blobs")));
+    assert_eq!(waiting_updates(&host).len(), 1);
+}
+
+#[test]
+fn a_freed_note_is_not_shown_in_the_folder_of_the_strangers_document() {
+    let (host, mut state, actor, _) = setup_foreign_collision_engine();
+    let doc_id = derive_stable_document_id(LOCAL_ID);
+    bind_note(&host, &mut state, LOCAL_ID, &doc_id);
+    let not_shown = r#"DELETE FROM "document_projection" WHERE local_id = ?1"#;
+    exec_sql(&host, not_shown, vec![SqlValue::Text(LOCAL_ID.to_owned())]);
+    let mut server = server_of_a_stranger(&host, &actor, &doc_id);
+    server.serve(&host, &mut state);
+    assert_parked_foreign_doc(&host, LOCAL_ID);
+    let shown = get_document_projection(&mut HostStoragePort::new(&host), LOCAL_ID).unwrap();
+    assert_eq!(shown.map(|note| note.container_id), None);
 }
 
 #[test]
