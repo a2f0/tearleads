@@ -11,6 +11,7 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::intent_ops::{get_local_intent, reset_local_intent_to_pending_cas};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
@@ -38,6 +39,35 @@ pub(crate) fn nothing_listed(body: &Value) -> Value {
         }})
     });
     json!({ "results": lanes.collect::<Vec<_>>() })
+}
+
+/// `own`, a note as the device keeps it, in the form in which a server answers for it:
+/// each signed state is listed once, and named by its hash everywhere else.
+fn served_note(own: &Value) -> Value {
+    fn cite(part: &Value, bundles: &mut serde_json::Map<String, Value>) -> Value {
+        if let (Some(hash), Some(_)) = (part["manifestHash"].as_str(), part.get("state")) {
+            let served = to_served_access_manifest_bundle(part).unwrap();
+            let _ = bundles.insert(hash.to_owned(), served);
+            return json!(hash);
+        }
+        match part {
+            Value::Array(list) => list.iter().map(|inner| cite(inner, bundles)).collect(),
+            Value::Object(map) => {
+                let cited = map
+                    .iter()
+                    .map(|(key, inner)| (key.clone(), cite(inner, bundles)));
+                Value::Object(cited.collect())
+            }
+            _ => part.clone(),
+        }
+    }
+    let mut bundles = serde_json::Map::new();
+    let projection = cite(own, &mut bundles);
+    json!({
+        "bundles": bundles, "omittedBundles": [],
+        "policyEvidenceByOrganization": { ORG_ID: { "organizationPayloads": [] } },
+        "results": [{ "documentId": DOC_ID, "projection": projection }],
+    })
 }
 
 /// A device with a note that its user moves from Drafts to Archive, and the server.
@@ -202,8 +232,8 @@ impl Device {
             step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
             if self.moves > 0 && self.is_moved {
                 let executor = self.state.sync.as_ref().unwrap().executor.as_ref();
-                let signed = executor.and_then(|own| own.cached_verified_doc_projection(DOC_ID));
-                self.signed_here = signed.cloned().or(self.signed_here.take());
+                let own = executor.and_then(|own| own.cached_verified_doc_projection(DOC_ID));
+                self.signed_here = own.map(served_note).or(self.signed_here.take());
             }
         }
         panic!("the device does not come to rest");
