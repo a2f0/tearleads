@@ -27,7 +27,8 @@ use super::delete_container_remote::{delete_folder_in_its_place, false_if_out_of
 use super::delete_container_unlink::{next_unlink, show_where_still_linked, take_out_of};
 use super::purge_limits::has_room;
 use super::wire_types::{
-    is_already_deleted_container_error, is_already_purged_or_missing_doc_error, keeps_one_item,
+    is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
+    is_unrenewable_folder_error, keeps_one_item,
 };
 
 enum DocPurgeDisposition {
@@ -185,8 +186,12 @@ where
                 &folder,
                 now_iso,
             ) {
-                // The folder is gone, so the head that names it must be old.
-                Err(ref err) if is_already_deleted_container_error(err) => {
+                // The folder is gone, or one that the document stays in gets no
+                // new key from here. A newer head may name neither.
+                Err(ref err)
+                    if is_already_deleted_container_error(err)
+                        || is_unrenewable_folder_error(err) =>
+                {
                     exec.remove_verified_doc_projection(document_id);
                     if fetched {
                         return Ok(DocPurgeDisposition::Kept);

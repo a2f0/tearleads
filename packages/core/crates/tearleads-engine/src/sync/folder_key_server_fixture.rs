@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -25,7 +25,7 @@ use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_attach::execute_attachment_sync;
 use super::super::http::SyncHttpClient;
-use super::super::mutations::rebase_container_writer_projection;
+use super::super::mutations::{MAX_ROTATION_CONTAINER_REKEYS, rebase_container_writer_projection};
 use super::super::projections_wire::HeldProjectionCitations;
 use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 
@@ -36,6 +36,8 @@ pub(super) struct Server {
     document: RefCell<Option<Value>>,
     /// A folder that this user may not open.
     closed: Option<&'static str>,
+    /// More folders than one change may renew hang on each folder here.
+    is_crowded: bool,
     /// What the document has become when a file is first bound to it.
     next_document: Option<Value>,
 }
@@ -46,6 +48,7 @@ impl Server {
             folders: RefCell::new(folders.iter().map(|&f| f.clone()).collect()),
             document: RefCell::new(document.cloned()),
             closed: None,
+            is_crowded: false,
             next_document: None,
         }
     }
@@ -57,6 +60,11 @@ impl Server {
 
     pub(super) fn closing(mut self, folder: &'static str) -> Self {
         self.closed = Some(folder);
+        self
+    }
+
+    pub(super) const fn crowded(mut self) -> Self {
+        self.is_crowded = true;
         self
     }
 
@@ -104,6 +112,19 @@ impl Server {
         json_resp(200, &ack)
     }
 
+    /// That `id` is deleted, as the API says it of each folder in a query.
+    fn gone(id: &Value) -> HttpResponse {
+        let code = "container_not_found";
+        let failure = json!({ "status": 404, "code": code, "error": "Container not found" });
+        json_resp(
+            200,
+            &json!({
+                "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+                "results": [{ "containerId": id, "failure": failure }],
+            }),
+        )
+    }
+
     /// Takes everything else it is sent with an error, and keeps it.
     pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
@@ -112,17 +133,40 @@ impl Server {
             if asked.iter().any(|id| id.as_str() == self.closed) {
                 return status_resp(403, &json!({ "code": "forbidden", "error": "no access" }));
             }
+            let is_here = |id: &&Value| {
+                let folders = self.folders.borrow();
+                folders.iter().any(|f| f["containerId"] == **id)
+            };
+            if let Some(gone) = asked.iter().find(|id| !is_here(id)) {
+                return Self::gone(gone);
+            }
             let found: Vec<Value> = asked.iter().map(|id| self.folder(id)).collect();
             return encode_container_query_response(&found.iter().collect::<Vec<_>>());
         }
         if req.url.ends_with("/documents/writer-projections/query") {
             return encode_document_query_response(self.document.borrow().as_ref().unwrap());
         }
+        if req.url.ends_with("/rekey") && self.is_crowded {
+            let below = vec!["ctr-below"; MAX_ROTATION_CONTAINER_REKEYS + 1];
+            let code = "container_descendant_rekeys_required";
+            let body = json!({ "code": code, "error": "renew", "requiredContainerIds": below });
+            return status_resp(409, &body);
+        }
         if let Some(url) = req.url.strip_suffix("/rekey") {
             return self.rekey(&json!(url.rsplit('/').next()), &body);
         }
-        if req.url.ends_with("/link") {
+        if req.url.ends_with("/link") || req.url.ends_with("/unlink") {
             return json_resp(200, &json!({}));
+        }
+        if req.url.ends_with("/purge") {
+            let proof = json!({
+                "documentId": DOCUMENT, "documentManifest": self.document()["documentManifest"],
+                "purgeEvent": { "event": body["event"], "body": body["body"] },
+            });
+            return json_resp(200, &proof);
+        }
+        if req.method == HttpMethod::Delete {
+            return json_resp(200, &json!({ "deletedAt": NOW }));
         }
         if req.url.ends_with("/attachments") {
             return json_resp(200, &json!([]));
