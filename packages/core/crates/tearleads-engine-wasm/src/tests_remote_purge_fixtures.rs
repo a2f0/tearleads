@@ -169,6 +169,92 @@ fn wrap_dek_for_ctrs(
     (wraps, target_refs, target_hash)
 }
 
+/// A document that `creator` created in the first folder and `mover` then moved to the
+/// second one, which lies in the first.
+pub(crate) fn build_moved_doc_projection(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    (org_id, document_id): (&str, &str),
+    folders: [(&str, &ContainerFixture); 2],
+    signers: (&LiveActor, &LiveActor),
+) -> Value {
+    sign_document_into_second(rng, (org_id, document_id), folders, signers, false)
+}
+
+/// The same before the last step, if `is_in_both`: the document lies in both folders.
+pub(crate) fn sign_document_into_second(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    (org_id, document_id): (&str, &str),
+    folders: [(&str, &ContainerFixture); 2],
+    (creator, mover): (&LiveActor, &LiveActor),
+    is_in_both: bool,
+) -> Value {
+    let [(from_id, from), (to_id, to)] = folders;
+    let mut holding = folders.to_vec();
+    holding.sort_by(|a, b| compare_canonical_strings(a.0, b.0));
+    holding.retain(|(id, _)| is_in_both || *id == to_id);
+    let heads: Vec<&ContainerFixture> = holding.iter().map(|(_, folder)| *folder).collect();
+    let dek = [0x9A_u8; 32];
+    let commitment = derive_document_content_key_commitment(document_id, 1, &dek).unwrap();
+    let (wraps, refs, target_hash) = wrap_dek_for_ctrs(rng, document_id, &dek, &holding);
+    let mut history: Vec<(String, Value)> = Vec::new();
+    for (epoch, event, folder_id, folder, linked, signer) in [
+        (1, "document.link", from_id, from, &[from_id][..], creator),
+        (2, "document.link", to_id, to, &[from_id, to_id][..], mover),
+        (3, "document.unlink", from_id, from, &[to_id][..], mover),
+    ]
+    .into_iter()
+    .take(if is_in_both { 2 } else { 3 })
+    {
+        let mut linked = linked.to_vec();
+        linked.sort_by(|a, b| compare_canonical_strings(a, b));
+        let deps = if epoch == 1 { from } else { to }.path_hashes();
+        let previous = history.last().map(|(hash, _)| hash.clone());
+        history.push(build_doc_event_bundle(
+            rng,
+            (org_id, document_id, event),
+            previous.as_deref(),
+            &deps,
+            &linked,
+            (
+                folder_id,
+                &folder.manifest_hash,
+                epoch,
+                &format!("00000000-0000-4000-8000-00000000004{epoch}"),
+                &format!("2026-04-07T00:00:0{epoch}.000Z"),
+            ),
+            signer,
+        ));
+    }
+    let (head_hash, head) = history.pop().unwrap();
+    let signed = sign_document_content_key_bundle(
+        rng,
+        &json!({
+            "version": 1, "documentId": document_id, "organizationId": org_id,
+            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": folder_heads(&heads),
+            "authorizingManifestHashes": signed_paths(&heads), "contentKeyEpoch": 1,
+            "contentKeyCommitment": commitment,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": mover.author.signer_user_id,
+            "signerDeviceId": mover.author.signer_device_id,
+            "signerKeyFingerprint": mover.signer_fp, "signedAt": "2026-04-07T00:00:03.000Z",
+        }),
+        &mover.author.signer_secret_key,
+    )
+    .unwrap();
+    let earlier: Vec<_> = history.iter().map(|(h, b)| (h.as_str(), b)).collect();
+    assemble_doc_projection(
+        (org_id, document_id, &commitment, &target_hash),
+        (&head_hash, &head),
+        &earlier,
+        &[from],
+        &[from, to],
+        &heads,
+        &refs,
+        &wraps,
+        (&signed.signed_bundle, &signed.bundle_hash),
+    )
+}
+
 fn signed_paths(containers: &[&ContainerFixture]) -> Vec<String> {
     let mut hashes: Vec<String> = containers.iter().flat_map(|c| c.path_hashes()).collect();
     hashes.sort_by(|a, b| compare_canonical_strings(a, b));
@@ -184,7 +270,7 @@ fn folder_heads(containers: &[&ContainerFixture]) -> Vec<String> {
 }
 
 /// The server's answer for a document whose only signed folder is this one.
-fn sign_document_in(
+pub(crate) fn sign_document_in(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     org_id: &str,
     document_id: &str,

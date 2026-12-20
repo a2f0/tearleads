@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_create_targets, set_document_sync_failure,
 };
@@ -354,6 +354,15 @@ fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
     assert_eq!(state.sync.as_ref().unwrap().trust_epoch(), before + 3);
     assert_adopted(&host, local_id, &doc_id);
 }
+
+#[path = "tests_foreign_doc_bound.rs"]
+mod bound;
+#[path = "tests_foreign_doc_listing.rs"]
+mod listing;
+#[path = "tests_foreign_doc_trash.rs"]
+mod trash;
+#[path = "tests_foreign_doc_waiting.rs"]
+mod waiting;
 
 #[test]
 fn inflight_relink_during_foreign_409_projection_check_skips_parking_and_retries_live_folder() {

@@ -312,14 +312,13 @@ pub struct DocumentLaneCrawlOutcome {
     /// Total pages consumed.
     pub pages_fetched: usize,
     /// True once any page in this crawl skipped a listing or tombstone due to a
-    /// replayable `document.placement` intent; later pages keep holding the
-    /// durable lane watermark back so the skipped item is not lost.
+    /// replayable `document.placement` intent, or a listing of a document that
+    /// this device has yet to create; later pages keep holding the durable lane
+    /// watermark back so the skipped item is not lost.
     pub skipped_for_placement: bool,
-    /// True when discovery deferred an ambiguous multi-target pending local
-    /// create to the verified 409 retry path, or adopted a local-only document
-    /// and queued a replayable `document.placement` intent (including for
-    /// seedless `update_count == 0` documents), so the runtime should wake the
-    /// local-intent replay lane.
+    /// True when discovery left a pending local create to the verified 409 retry
+    /// path, or met a replayable `document.placement` intent of a document made
+    /// here, so the runtime should wake the local-intent replay lane.
     pub wake_local_intents: bool,
 }
 
