@@ -68,6 +68,9 @@ attachments were missing.
   ([`document_restore.rs`](../../../packages/core/crates/tearleads-engine/src/editing/document_restore.rs)).
   Attachments detached past the 24-hour grace period with no local bytes left
   cannot be recovered.
+- A replaced file is fetched before the content is written. Its entry changes
+  only if the file is then on this device and undamaged, in one step with its
+  upload. Otherwise the document keeps the newer file.
 - It is always its own stop, even in the same second as the edit before it:
   the restore closes the changes before it and commits under a message of its
   own, so the change merge interval never folds it into the version it
