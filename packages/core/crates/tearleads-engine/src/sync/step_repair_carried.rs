@@ -29,12 +29,6 @@ use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase}
 use super::{SyncError, validate_path_segment};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
-#[derive(Clone, Copy)]
-pub(super) enum InaccessiblePolicy {
-    ServerDecides,
-    Refuse,
-}
-
 pub(super) fn plan_carried_rekeys_local<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     primary_plan: &ContainerRotationPlan,
@@ -88,29 +82,22 @@ pub(super) fn commit_rotation_ack<P: StepPorts>(
     Ok(())
 }
 
-pub(super) fn handle_rekey_error(
-    err: SyncError,
-    inaccessible_policy: InaccessiblePolicy,
-    stale_level_id: String,
-) -> Result<(), SyncError> {
+/// What the failed rekey of `stale_level_id` means for the document below it.
+pub(super) fn rekey_error(err: SyncError, stale_level_id: &str) -> SyncError {
     if is_rekey_inaccessible_error(&err) {
-        match inaccessible_policy {
-            InaccessiblePolicy::ServerDecides => Ok(()),
-            InaccessiblePolicy::Refuse => Err(SyncError::ContainerKekRepairInaccessible {
-                container_id: stale_level_id,
-            }),
+        SyncError::ContainerKekRepairInaccessible {
+            container_id: stale_level_id.to_owned(),
         }
     } else {
-        Err(err)
+        err
     }
 }
 
 pub(super) fn build_primary_rekey_request<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     stale_proj: &Value,
-    stale_level_id: String,
-    inaccessible_policy: InaccessiblePolicy,
-) -> Result<Option<(String, ContainerRotationPlan, HttpRequest)>, SyncError> {
+    stale_level_id: &str,
+) -> Result<(String, ContainerRotationPlan, HttpRequest), SyncError> {
     let stale_leaf = stale_proj
         .get("path")
         .and_then(Value::as_array)
@@ -118,7 +105,7 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
         .ok_or_else(|| SyncError::protocol("stale container projection missing signed state"))?;
     let stale_org_id = req_field(stale_leaf, "organizationId", "stale container state")?;
     let checkpoints = RecipientCheckpoints::load(deps.storage)?;
-    let plan_res = {
+    let plan = {
         let author = deps.exec.author_for_organization(stale_org_id);
         let (ctx, known_keks) = deps
             .exec
@@ -128,20 +115,14 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
             deps.rng,
             &ctx.rotation_input(stale_proj, None, &checkpoints, known_keks),
         )
-    };
-    let plan = match plan_res {
-        Ok(p) => p,
-        Err(err) => {
-            handle_rekey_error(err, inaccessible_policy, stale_level_id)?;
-            return Ok(None);
-        }
-    };
+    }
+    .map_err(|err| rekey_error(err, stale_level_id))?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
     let req =
         deps.env
             .build_json_request(HttpMethod::Post, &endpoint, Some(&plan.request), true)?;
-    Ok(Some((endpoint, plan, req)))
+    Ok((endpoint, plan, req))
 }
 
 pub(super) fn build_carried_rekey_request<P: StepPorts>(
@@ -150,17 +131,10 @@ pub(super) fn build_carried_rekey_request<P: StepPorts>(
     primary_plan: &ContainerRotationPlan,
     unique_ids: &[String],
     served_by_id: &BTreeMap<String, Value>,
-    stale_level_id: String,
-    inaccessible_policy: InaccessiblePolicy,
-) -> Result<Option<(Vec<ContainerRotationPlan>, HttpRequest)>, SyncError> {
-    let carried_plans =
-        match plan_carried_rekeys_local(deps, primary_plan, unique_ids, served_by_id) {
-            Ok(plans) => plans,
-            Err(err) => {
-                handle_rekey_error(err, inaccessible_policy, stale_level_id)?;
-                return Ok(None);
-            }
-        };
+    stale_level_id: &str,
+) -> Result<(Vec<ContainerRotationPlan>, HttpRequest), SyncError> {
+    let carried_plans = plan_carried_rekeys_local(deps, primary_plan, unique_ids, served_by_id)
+        .map_err(|err| rekey_error(err, stale_level_id))?;
     let mut body = primary_plan.request.clone();
     let carried_reqs: Vec<Value> = carried_plans.iter().map(|p| p.request.clone()).collect();
     if let Some(obj) = body.as_object_mut() {
@@ -169,7 +143,7 @@ pub(super) fn build_carried_rekey_request<P: StepPorts>(
     let req = deps
         .env
         .build_json_request(HttpMethod::Post, endpoint, Some(&body), true)?;
-    Ok(Some((carried_plans, req)))
+    Ok((carried_plans, req))
 }
 
 pub(super) fn build_descendant_batch_request<P: StepPorts>(
@@ -292,15 +266,7 @@ impl RepairDocumentAncestorsStep {
             self.read_target_again(ctx.target, &ctx.stale_level_id);
             return Ok(None);
         }
-        let Some((_, plan, _)) = build_primary_rekey_request(
-            deps,
-            &ctx.stale_proj,
-            ctx.stale_level_id.clone(),
-            ctx.inaccessible_policy,
-        )?
-        else {
-            return Ok(None);
-        };
+        let (_, plan, _) = build_primary_rekey_request(deps, &ctx.stale_proj, &ctx.stale_level_id)?;
         *ctx.primary_plan = plan;
         let planned = build_carried_rekey_request(
             deps,
@@ -308,17 +274,15 @@ impl RepairDocumentAncestorsStep {
             &ctx.primary_plan,
             &unique_ids,
             served_by_id,
-            ctx.stale_level_id.clone(),
-            ctx.inaccessible_policy,
+            &ctx.stale_level_id,
         );
         // Planning moved the checkpoints of the folders it accepted.
         deps.exec.note_trust_commit();
         match planned {
-            Ok(Some((carried_plans, req))) => {
+            Ok((carried_plans, req)) => {
                 self.phase = RepairPhase::AwaitCarriedRekeyPost { ctx, carried_plans };
                 Ok(Some(req))
             }
-            Ok(None) => Ok(None),
             Err(err) if self.rollback.excuses(&err) => {
                 self.query_descendants(deps, ctx, unique_ids).map(Some)
             }

@@ -93,6 +93,7 @@ exec bun test \
   src/services/blobs/bindDocumentSyncLockOrder.pg.test.ts \
   src/services/blobs/bindDocumentVersionRace.pg.test.ts \
   src/services/blobs/multipartStageCleanup.pg.test.ts \
+  src/services/blobs/pendingDeletions.pg.test.ts \
   src/services/blobs/stageOrganizationLock.pg.test.ts \
   src/services/blobs/stageOrganizationFailure.pg.test.ts \
   src/services/billing/organizationPurgeStages.test.ts \

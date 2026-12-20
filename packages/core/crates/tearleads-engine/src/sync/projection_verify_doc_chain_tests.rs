@@ -156,7 +156,7 @@ fn verify_document_writer_projection_enforces_multi_step_chain_floors_and_refuse
     let seq = build_stale_ancestor_repair_sequence(&mut rng, &actor, ORG_ID, DOC_ID, false);
     let held = HeldProjectionCitations::default();
     // doc_batches[1] serves [root_v2, mid_v2, leaf] with root_v1 & mid_v1 in history;
-    // leaf's parentManifestHash is still mid_v1 so only cross-manifest lineage floors
+    // leaf's parentManifestHash is older still, so only cross-manifest lineage floors
     // forbid a successor document manifest from regressing ctr-mid back to mid_v1.
     let decoded =
         decode_document_writer_projections_batch(&seq.doc_batches[1], &[DOC_ID.to_owned()], &held)
