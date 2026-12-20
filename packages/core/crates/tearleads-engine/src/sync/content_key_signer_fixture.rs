@@ -47,12 +47,13 @@ fn leaf_of(projection: &Value) -> Leaf<'_> {
     }
 }
 
-/// A document and the folder states that it was linked into.
+/// A document, the folders it is in, and every folder state that it cites.
 pub(super) struct LinkedDocument {
     pub(super) manifest: Value,
     pub(super) history: Vec<Value>,
     pub(super) folders: Vec<Value>,
     pub(super) commitment: String,
+    linked: Vec<Value>,
 }
 
 fn path_hashes<'a>(projections: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
@@ -75,15 +76,55 @@ pub(super) fn link_document(
     first_key: &[u8; 32],
     previous: Option<&LinkedDocument>,
 ) -> LinkedDocument {
+    let commitment = derive_document_content_key_commitment(DOC, 1, first_key).unwrap();
+    let mut linked = previous.map_or_else(Vec::new, |document| document.linked.clone());
+    linked.push(folder.clone());
+    let event = ("document.link", folder, linked.as_slice());
+    let mut document = change_link_set(rng, event, author, &linked, previous);
+    document.commitment = commitment;
+    document
+}
+
+/// Takes the document out of `folder` again.
+pub(super) fn unlink_document(
+    rng: &mut SplitMixRng,
+    folder: &Value,
+    author: &UserActor,
+    previous: &LinkedDocument,
+) -> LinkedDocument {
+    let mut linked = previous.linked.clone();
+    linked.retain(|it| leaf_of(it).container_id != leaf_of(folder).container_id);
+    let event = ("document.unlink", folder, previous.linked.as_slice());
+    let mut document = change_link_set(rng, event, author, &linked, Some(previous));
+    document.commitment.clone_from(&previous.commitment);
+    document
+}
+
+/// Signs `event`: its type, the folder it is about, and the folders it cites.
+fn change_link_set(
+    rng: &mut SplitMixRng,
+    event: (&str, &Value, &[Value]),
+    author: &UserActor,
+    linked: &[Value],
+    previous: Option<&LinkedDocument>,
+) -> LinkedDocument {
+    let (event_type, folder, cited) = event;
     let leaf = leaf_of(folder);
+    let mut ids: Vec<&str> = linked.iter().map(|it| leaf_of(it).container_id).collect();
+    ids.sort_unstable();
+    let mut history = previous.map_or_else(Vec::new, |document| document.history.clone());
+    history.extend(previous.map(|document| document.manifest.clone()));
     let mut folders = previous.map_or_else(Vec::new, |document| document.folders.clone());
-    folders.push(folder.clone());
-    let mut linked: Vec<&str> = folders.iter().map(|it| leaf_of(it).container_id).collect();
-    linked.sort_unstable();
+    for state in linked {
+        if !folders.contains(state) {
+            folders.push(state.clone());
+        }
+    }
+    let epoch = history.len() + 1;
     let previous_hash =
         previous.map(|document| document.manifest["manifestHash"].as_str().unwrap());
     let body = json!({
-        "blobRewraps": [], "eventType": "document.link",
+        "blobRewraps": [], "eventType": event_type,
         "containerId": leaf.container_id, "containerManifestHash": leaf.manifest_hash,
     });
     let signed = sign_access_event(
@@ -92,24 +133,22 @@ pub(super) fn link_document(
             object_kind: "document",
             object_id: DOC,
             organization_id: ORG,
-            event_type: "document.link",
+            event_type,
             previous_manifest_hash: previous_hash,
-            dependency_manifest_hashes: &path_hashes(&folders),
+            dependency_manifest_hashes: &path_hashes(cited),
             body: &body,
-            event_id: &format!("00000000-0000-4000-8000-00000000010{}", folders.len()),
+            event_id: &format!("00000000-0000-4000-8000-00000000010{epoch}"),
             signed_at: SIGNED_AT,
         },
         &author.author,
     )
     .unwrap();
     let derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1, "documentId": DOC, "organizationId": ORG, "epoch": folders.len(),
+        "version": 1, "documentId": DOC, "organizationId": ORG, "epoch": epoch,
         "previousManifestHash": previous_hash, "eventHash": signed.event_hash,
-        "linkedContainerIds": linked,
+        "linkedContainerIds": ids,
     }))
     .unwrap();
-    let mut history = previous.map_or_else(Vec::new, |document| document.history.clone());
-    history.extend(previous.map(|document| document.manifest.clone()));
     LinkedDocument {
         manifest: json!({
             "event": { "body": body, "event": signed.event, "eventHash": signed.event_hash },
@@ -118,7 +157,8 @@ pub(super) fn link_document(
         }),
         history,
         folders,
-        commitment: derive_document_content_key_commitment(DOC, 1, first_key).unwrap(),
+        commitment: String::new(),
+        linked: linked.to_vec(),
     }
 }
 
@@ -139,6 +179,29 @@ pub(super) fn content_key_bundle(
     rng: &mut SplitMixRng,
     document: &LinkedDocument,
     spec: &BundleSpec<'_>,
+) -> Value {
+    content_key_bundle_citing(rng, document, spec, spec.opening)
+}
+
+/// The key that `spec` made for `opened`, as it is served once the document is
+/// at `current` with no new key.
+pub(super) fn carried_key_bundle(
+    rng: &mut SplitMixRng,
+    opened: &LinkedDocument,
+    spec: &BundleSpec<'_>,
+    current: &LinkedDocument,
+) -> Value {
+    let mut bundle = content_key_bundle(rng, opened, spec);
+    bundle["linkSetManifestHash"] = current.manifest["manifestHash"].clone();
+    bundle
+}
+
+/// [`content_key_bundle`], whose signer claims access through `authorizing`.
+pub(super) fn content_key_bundle_citing(
+    rng: &mut SplitMixRng,
+    document: &LinkedDocument,
+    spec: &BundleSpec<'_>,
+    authorizing: &[&Value],
 ) -> Value {
     let commitment = derive_document_content_key_commitment(DOC, spec.epoch, spec.key).unwrap();
     let (targets, wrapped): (Vec<Value>, Vec<Value>) = spec
@@ -187,7 +250,7 @@ pub(super) fn content_key_bundle(
             "version": 1, "documentId": DOC, "organizationId": ORG,
             "linkSetManifestHash": link_set,
             "openingContainerManifestHashes": opening,
-            "authorizingManifestHashes": path_hashes(spec.opening.iter().copied()),
+            "authorizingManifestHashes": path_hashes(authorizing.iter().copied()),
             "contentKeyEpoch": spec.epoch, "contentKeyCommitment": commitment,
             "predecessorBridgeHash": bridge_hash, "sealedKeyringHash": keyring_hash,
             "signerUserId": author.signer_user_id, "signerDeviceId": author.signer_device_id,
@@ -208,7 +271,8 @@ pub(super) fn content_key_bundle(
 
 /// The writer projection of the document while its folders are at `current`.
 /// As the API does, it serves the path of every folder state that the document
-/// or its key cites, here `cited` and those the document was linked into.
+/// or its key cites, here `cited` and those the document was linked into, and the
+/// states before them.
 pub(super) fn document_projection(
     document: &LinkedDocument,
     current: &[&Value],
@@ -232,11 +296,15 @@ pub(super) fn document_projection(
             .collect::<Value>()
     };
     let paths = document.folders.iter().chain(cited.iter().copied());
+    let earlier = paths
+        .clone()
+        .flat_map(|folder| folder["containerKeks"].as_array().unwrap())
+        .flat_map(|level| level["containerManifestHistory"].as_array().unwrap());
     json!({
         "documentId": DOC, "organizationId": ORG,
         "documentManifest": document.manifest,
         "documentManifestHistory": document.history,
-        "documentContainerManifestHistory": [],
+        "documentContainerManifestHistory": earlier.cloned().collect::<Value>(),
         "documentManifestContainerPaths":
             paths.map(|folder| folder["path"].clone()).collect::<Value>(),
         "authorizingContainerPaths": current,

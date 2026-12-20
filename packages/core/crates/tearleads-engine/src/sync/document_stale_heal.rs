@@ -31,6 +31,7 @@ use super::mutations::projection_verify::verify_document_writer_projection;
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::projections_wire::HeldProjectionCitations;
+use super::step_doc_key_trust::refuse_replaced_key;
 
 /// Whether the document needs a new key before its next edit: its link set
 /// changed, or a linked folder is not at the state that the key is wrapped for.
@@ -341,6 +342,7 @@ where
             )?;
         }
 
+        refuse_replaced_key(storage, app_kind, local_id, &doc_projection, &[])?;
         let active = resolve_active_push_material(
             client,
             crypto,

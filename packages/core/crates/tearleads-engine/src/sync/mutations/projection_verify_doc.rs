@@ -21,7 +21,8 @@ use super::projection_verify_doc_chain::{
     ensure_cited_containers_verified, verify_document_manifest_chain_with_core,
 };
 use super::projection_verify_doc_key::{
-    KeyBundleEvidence, cited_folder_hashes, verify_content_key_bundle_authority,
+    KeyBundleEvidence, cited_folder_hashes, current_document, opening_document,
+    verify_content_key_bundle_authority,
 };
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
@@ -113,6 +114,13 @@ pub fn verify_document_writer_projection(
     let bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+    verify_key_bundle_signature(
+        bundle,
+        document_id,
+        &doc_org_id,
+        &documents,
+        signer_public_keys,
+    )?;
     ensure_cited_containers_verified(
         "document content-key bundle",
         cited_folder_hashes(bundle)?,
@@ -130,13 +138,7 @@ pub fn verify_document_writer_projection(
         citations: collect_container_event_dependencies(&history_by_hash),
         organization_id: &doc_org_id,
     };
-    verify_document_content_key_bundle_in_projection(
-        bundle,
-        document_id,
-        &evidence,
-        signer_public_keys,
-        group_policies,
-    )
+    verify_content_key_bundle_authority(bundle, &evidence, group_policies)
 }
 
 #[allow(clippy::type_complexity)]
@@ -327,30 +329,6 @@ fn verify_dependency_container_paths<'a>(
     Ok(())
 }
 
-#[inline(never)]
-fn verify_document_content_key_bundle_in_projection(
-    bundle: &Value,
-    document_id: &str,
-    evidence: &KeyBundleEvidence<'_>,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &StringMap<GroupPrincipalPolicyRef>,
-) -> Result<(), SyncError> {
-    let manifest_hash = req_str(bundle, "linkSetManifestHash", "contentKeyBundle")?;
-    if !evidence.documents.contains_key(manifest_hash) {
-        return Err(SyncError::Crypto(
-            "contentKeyBundle linkSetManifestHash is not in verified document manifest chain"
-                .to_owned(),
-        ));
-    }
-    verify_content_key_bundle(
-        bundle,
-        document_id,
-        evidence,
-        signer_public_keys,
-        group_policies,
-    )
-}
-
 /// Verifies a served content-key bundle of any epoch: its signature, its
 /// signer's right to write to the document, and what its key is wrapped to.
 ///
@@ -364,6 +342,24 @@ pub(in crate::sync) fn verify_content_key_bundle(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
+    verify_key_bundle_signature(
+        bundle,
+        document_id,
+        evidence.organization_id,
+        &evidence.documents,
+        signer_public_keys,
+    )?;
+    verify_content_key_bundle_authority(bundle, evidence, group_policies)
+}
+
+#[inline(never)]
+fn verify_key_bundle_signature(
+    bundle: &Value,
+    document_id: &str,
+    organization_id: &str,
+    documents: &StringMap<&Value>,
+    signer_public_keys: &super::super::WriterKeyMap,
+) -> Result<(), SyncError> {
     if req_str(bundle, "documentId", "contentKeyBundle")? != document_id {
         return Err(SyncError::crypto(
             "contentKeyBundle documentId disagrees with document projection",
@@ -372,15 +368,16 @@ pub(in crate::sync) fn verify_content_key_bundle(
     let signed = bundle
         .get("signedBundle")
         .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
-    let _ = evidence.opening_document(signed)?;
+    let _ = current_document(bundle, documents)?;
+    let _ = opening_document(signed, documents)?;
     let _ = verify_content_key_bundle_signature(
         bundle,
         resolve_signer_pk(signed, signer_public_keys)?,
-        evidence.organization_id,
+        organization_id,
         Some(req_str(signed, "linkSetManifestHash", "signedBundle")?),
         false,
     )?;
-    verify_content_key_bundle_authority(bundle, evidence, group_policies)
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

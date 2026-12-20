@@ -1,6 +1,8 @@
 //! Which served document keys a sync pass may use: before an edit is encrypted,
 //! and before a pulled page is opened.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -37,8 +39,8 @@ pub(super) fn load_pinned_content_key_bundle<S: StoragePort + ?Sized>(
 }
 
 /// Refuses keys that the document's writers did not make, and records a security
-/// incident: the current key if this device already used another one for the same
-/// epoch, and each of the `older` keys that a pull serves beside the projection.
+/// incident: a second key for an epoch, and each of the `older` keys that a pull
+/// serves beside the projection if no writer signed it.
 /// The projection itself was verified when it was fetched.
 pub(super) fn verify_served_document_keys<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
@@ -49,8 +51,8 @@ pub(super) fn verify_served_document_keys<P: StepPorts>(
 ) -> Result<(), SyncError> {
     let document_id = req_field(doc_projection, "documentId", "document projection")?;
     let organization_id = extract_doc_org_id(doc_projection)?;
-    let pinned = load_pinned_content_key_bundle(deps.storage, app_kind, local_id);
-    let verdict = refuse_replaced_key(pinned.as_ref(), doc_projection).and_then(|()| {
+    let one_key = refuse_replaced_key(deps.storage, app_kind, local_id, doc_projection, older);
+    let verdict = one_key.and_then(|()| {
         if older.is_empty() {
             return Ok(());
         }
@@ -80,21 +82,34 @@ pub(super) fn verify_served_document_keys<P: StepPorts>(
     verdict
 }
 
-/// A document has one key per epoch, whoever signed the bundle that carries it.
-fn refuse_replaced_key(pinned: Option<&Value>, doc_projection: &Value) -> Result<(), SyncError> {
-    let served = doc_projection
+/// A document has one key per epoch, whoever signed the bundles that carry it:
+/// the one this device has read the document with, and those served now.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] (`Equivocation`) if two of them differ.
+pub(super) fn refuse_replaced_key<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    doc_projection: &Value,
+    older: &[Value],
+) -> Result<(), SyncError> {
+    let current = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
-    let Some(pinned) = pinned else {
-        return Ok(());
-    };
-    let replaced = pinned.get("contentKeyEpoch") == served.get("contentKeyEpoch")
-        && pinned.get("contentKeyCommitment") != served.get("contentKeyCommitment");
-    if replaced {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::Equivocation,
-            "document content-key bundle replaces the key that this device has for its epoch",
-        )));
+    let pinned = load_pinned_content_key_bundle(storage, app_kind, local_id);
+    let mut commitments = BTreeMap::new();
+    for bundle in pinned.iter().chain([current]).chain(older) {
+        let Some(epoch) = bundle.get("contentKeyEpoch").and_then(Value::as_u64) else {
+            continue;
+        };
+        let commitment = bundle.get("contentKeyCommitment");
+        if *commitments.entry(epoch).or_insert(commitment) != commitment {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Equivocation,
+                "document content-key bundle replaces the key that this device has for its epoch",
+            )));
+        }
     }
     Ok(())
 }

@@ -114,7 +114,10 @@ pub(super) fn is_wrapped_to_verified_heads(
     if targets.len() != linked.len() {
         return Ok(false);
     }
-    for folder in linked.iter().filter_map(Value::as_str) {
+    for folder in linked {
+        let folder = folder
+            .as_str()
+            .ok_or_else(|| SyncError::protocol("linkedContainerIds entry must be a string"))?;
         let (manifest_hash, key_epoch_id, key_epoch, _) = heads.get(folder).ok_or_else(|| {
             SyncError::Protocol(format!(
                 "missing verified container head for linked {folder}"

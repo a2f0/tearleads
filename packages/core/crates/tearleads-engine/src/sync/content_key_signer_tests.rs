@@ -5,9 +5,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_client::repos::incidents::list_security_incidents;
 
 use crate::sync_container_test_helpers::UserActor;
 use crate::test_support::TestRng;
@@ -15,6 +12,7 @@ use crate::test_support::TestRng;
 use super::content_key_signer_device::{Device, Pass, opens};
 use super::content_key_signer_fixture::{BundleSpec, ORG};
 use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
+use super::step_projection_checkpoints::keying_incident_code;
 
 /// The key that the server chose and keeps.
 const PLANTED_KEY: [u8; 32] = [0x66; 32];
@@ -25,11 +23,6 @@ fn made_up_account() -> UserActor {
     let fingerprint = account.author.signer_key_fingerprint();
     account.author.signer_device_id = format!("signing-key:{fingerprint}");
     account
-}
-
-fn incident_codes(device: &mut Device) -> Vec<String> {
-    let incidents = list_security_incidents(&mut device.storage, 8).unwrap();
-    incidents.into_iter().map(|it| it.code).collect()
 }
 
 /// The device ended the pass with `code`: it told nobody the edit, kept it, and
@@ -45,10 +38,8 @@ fn assert_refused(device: &mut Device, pass: &Pass, code: &str) {
         pass.result
     );
     assert!(pass.result.is_err(), "the pass was not refused");
-    assert_eq!(incident_codes(device), [code], "{:?}", pass.result);
-    let queued =
-        list_queued_history_updates(&mut device.storage, device.app_kind, device.local_id).unwrap();
-    assert_eq!(queued.len(), 1, "the edit is no longer queued");
+    assert_eq!(device.incident_codes(), [code], "{:?}", pass.result);
+    assert_eq!(device.queued(), 1, "the edit is no longer queued");
 }
 
 /// Alice edits while the server serves a key of its own choice, signed by
@@ -83,7 +74,7 @@ fn an_edit_is_sent_under_the_key_of_the_folders_owner() {
     pass.result.as_ref().unwrap();
     assert!(opens(&pass, 1, &FIRST_KEY));
     assert!(!opens(&pass, 1, &PLANTED_KEY));
-    assert_eq!(incident_codes(&mut device), [] as [String; 0]);
+    assert_eq!(device.incident_codes(), [] as [String; 0]);
 }
 
 #[test]
@@ -151,8 +142,9 @@ fn a_new_folder_name_is_not_sent_under_a_key_the_server_made() {
 }
 
 /// Alice's device after a sync that served the key of epoch 2 as current and
-/// the one of epoch 1, signed by `signer`, beside it.
-fn sync_with_older_key(signer: &UserActor) -> (Device, Pass) {
+/// the one of epoch 1, signed by `signer`, beside it. It has `read` the document
+/// with a key for epoch 1 before.
+fn sync_with_older_key(signer: &UserActor, read: Option<&[u8; 32]>) -> (Device, Pass) {
     let mut folder = Folder::new();
     let (alice, created) = (twin(&folder.alice), folder.created.clone());
     let current = BundleSpec {
@@ -172,19 +164,34 @@ fn sync_with_older_key(signer: &UserActor) -> (Device, Pass) {
     let projection = folder.serve(&current, &[&created]);
     let mut device = Device::new(&folder.alice, &[&folder.alice, &folder.bob]);
     device.older = vec![folder.bundle(&older)];
+    if let Some(key) = read {
+        device.has_read(&folder.bundle(&BundleSpec { key, ..older }));
+    }
     let pass = device.sync(&projection, &[signer]);
     (device, pass)
 }
 
 #[test]
 fn an_older_key_beside_pulled_edits_needs_a_writers_signature_too() {
-    let (mut device, pass) = sync_with_older_key(&Folder::new().alice);
+    let (mut device, pass) = sync_with_older_key(&Folder::new().alice, None);
     pass.result.unwrap();
-    assert_eq!(incident_codes(&mut device), [] as [String; 0]);
+    assert_eq!(device.incident_codes(), [] as [String; 0]);
 
-    let (mut device, pass) = sync_with_older_key(&made_up_account());
+    let (mut device, pass) = sync_with_older_key(&made_up_account(), None);
     assert!(pass.result.is_err());
-    assert_eq!(incident_codes(&mut device), ["unauthorized"]);
+    assert_eq!(device.incident_codes(), ["unauthorized"]);
+}
+
+#[test]
+fn another_older_key_for_an_epoch_this_device_has_read_is_refused() {
+    let alice = Folder::new().alice;
+    let (mut device, pass) = sync_with_older_key(&alice, Some(&FIRST_KEY));
+    pass.result.unwrap();
+    assert_eq!(device.incident_codes(), [] as [String; 0]);
+
+    let (mut device, pass) = sync_with_older_key(&alice, Some(&PLANTED_KEY));
+    assert!(pass.result.is_err());
+    assert_eq!(device.incident_codes(), ["equivocation"]);
 }
 
 #[test]
@@ -202,14 +209,7 @@ fn another_key_for_an_epoch_this_device_has_read_is_refused_whoever_signed_it() 
     let replaced = folder.serve(&spec, &[&created]);
     let device_that_read = |projection: &Value| {
         let mut device = Device::new(&alice, &[&alice]);
-        let bundle = known["contentKeyBundle"].to_string();
-        let _ = device
-            .storage
-            .exec(&SqlQuery {
-                sql: r#"UPDATE "documents" SET content_key_bundle = ?1"#.to_owned(),
-                bindings: vec![SqlValue::Text(bundle)],
-            })
-            .unwrap();
+        device.has_read(&known["contentKeyBundle"]);
         let pass = device.sync(projection, &[]);
         (device, pass)
     };
@@ -220,4 +220,8 @@ fn another_key_for_an_epoch_this_device_has_read_is_refused_whoever_signed_it() 
 
     let (mut device, pass) = device_that_read(&replaced);
     assert_refused(&mut device, &pass, "equivocation");
+
+    let pushed = device.push_directly(&alice, &replaced);
+    let code = pushed.as_ref().err().and_then(keying_incident_code);
+    assert_eq!(code, Some("equivocation"), "{pushed:?}");
 }

@@ -16,7 +16,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::super::SyncError;
 use super::super::cited_paths::{
     CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
-    container_path_entry_from_bundle, descends_from, index_verified_projection_manifests,
+    container_path_entry_from_bundle, descends_from, index_all_verified_projection_manifests,
     reconstruct_cited_container_paths,
 };
 use super::super::cited_paths_floors::assert_container_heads_descend_from_floors;
@@ -52,13 +52,7 @@ impl<'a> KeyBundleEvidence<'a> {
         projection: &'a Value,
         organization_id: &'a str,
     ) -> Result<Self, SyncError> {
-        let (documents, mut bundles) = index_verified_projection_manifests(projection);
-        for path in json_array(projection, "linkedContainerPublicPaths") {
-            for bundle in json_array(path, "path") {
-                let hash = req_str(bundle, "manifestHash", "public path")?;
-                let _ = bundles.insert(hash.to_owned(), bundle);
-            }
-        }
+        let (documents, bundles) = index_all_verified_projection_manifests(projection);
         let mut folders = StringMap::new();
         for (hash, bundle) in &bundles {
             let _ = folders.insert(hash.clone(), container_path_entry_from_bundle(bundle)?);
@@ -70,17 +64,35 @@ impl<'a> KeyBundleEvidence<'a> {
             organization_id,
         })
     }
+}
 
-    /// The document manifest whose folders `signed` was made for.
-    pub(super) fn opening_document(&self, signed: &Value) -> Result<&'a Value, SyncError> {
-        let hash = req_str(signed, "linkSetManifestHash", "signedBundle")?;
-        self.documents.get(hash).copied().ok_or_else(|| {
-            refusal(
-                KeyingVerificationCode::MissingDependency,
-                "signedBundle.linkSetManifestHash is not in verified document manifest chain",
-            )
-        })
-    }
+/// The document manifest whose folders `signed` was made for.
+pub(super) fn opening_document<'a>(
+    signed: &Value,
+    documents: &StringMap<&'a Value>,
+) -> Result<&'a Value, SyncError> {
+    let hash = req_str(signed, "linkSetManifestHash", "signedBundle")?;
+    documents.get(hash).copied().ok_or_else(|| {
+        refusal(
+            KeyingVerificationCode::MissingDependency,
+            "signedBundle.linkSetManifestHash is not in verified document manifest chain",
+        )
+    })
+}
+
+/// The document manifest whose folders the bundle's key is wrapped for now: the
+/// opening one, or a later one that only added folders. It is not signed, and a
+/// newer one than this projection knows is no integrity failure.
+pub(super) fn current_document<'a>(
+    bundle: &Value,
+    documents: &StringMap<&'a Value>,
+) -> Result<&'a Value, SyncError> {
+    let hash = req_str(bundle, "linkSetManifestHash", "contentKeyBundle")?;
+    documents.get(hash).copied().ok_or_else(|| {
+        SyncError::crypto(
+            "contentKeyBundle linkSetManifestHash is not in verified document manifest chain",
+        )
+    })
 }
 
 /// The folder manifests that a bundle cites: the states it was signed at, the
@@ -113,7 +125,9 @@ pub(super) fn verify_content_key_bundle_authority(
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
     let signed = signed_bundle(bundle)?;
-    let document = evidence.opening_document(signed)?;
+    let document = opening_document(signed, &evidence.documents)?;
+    let current = current_document(bundle, &evidence.documents)?;
+    let links = links_since(document, current, &evidence.documents)?;
     let opening = hash_list(signed, "openingContainerManifestHashes")?;
     let authorizing = hash_list(signed, "authorizingManifestHashes")?;
     let entries =
@@ -127,7 +141,7 @@ pub(super) fn verify_content_key_bundle_authority(
 
     let opened = opening_folders(&opening, document, evidence.organization_id, &entries)?;
     assert_container_heads_descend_from_floors(&opened, &entries, &floors)?;
-    assert_targets_match(key_targets(bundle)?, &opened, &evidence.documents, &entries)?;
+    assert_targets_match(key_targets(bundle)?, current, &opened, &links, &entries)?;
 
     let author = req_str(signed, "signerUserId", "signedBundle")?;
     for path in &reconstruct_cited_container_paths(&authorizing, &entries, &floors)? {
@@ -143,13 +157,6 @@ pub(super) fn verify_content_key_bundle_authority(
         KeyingVerificationCode::Unauthorized,
         "signer lacks write access on any linked container",
     ))
-}
-
-fn json_array<'a>(owner: &'a Value, field: &str) -> &'a [Value] {
-    owner
-        .get(field)
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
 }
 
 fn signed_bundle(bundle: &Value) -> Result<&Value, SyncError> {
@@ -204,15 +211,8 @@ fn opening_folders<'a>(
             ));
         }
     }
-    let linked = document
-        .pointer("/state/linkedContainerIds")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("document manifest missing linkedContainerIds"))?;
-    let same = linked.len() == opened.len()
-        && linked
-            .iter()
-            .all(|id| id.as_str().is_some_and(|id| opened.contains_key(id)));
-    if !same {
+    let linked = linked_folders(document)?;
+    if linked.len() != opened.len() || !linked.iter().all(|id| opened.contains_key(id)) {
         return Err(refusal(
             KeyingVerificationCode::ObjectMismatch,
             "opening container manifests do not match the opening link set",
@@ -221,13 +221,59 @@ fn opening_folders<'a>(
     Ok(opened)
 }
 
-/// Every opening folder has one target, and every target is wrapped to the
-/// folder key that the document's writers signed for, at the signed state of the
-/// folder or a later one with the same key.
+fn linked_folders(document: &Value) -> Result<Vec<&str>, SyncError> {
+    document
+        .pointer("/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .and_then(|ids| ids.iter().map(Value::as_str).collect())
+        .ok_or_else(|| SyncError::protocol("document manifest missing linkedContainerIds"))
+}
+
+/// The state of each folder that the document was linked to after `opening`, up
+/// to `current`. Such a folder gets the key with no new signature on it. An
+/// unlink takes a folder's readers away, so no key outlives one.
+fn links_since<'a>(
+    opening: &Value,
+    current: &'a Value,
+    documents: &StringMap<&'a Value>,
+) -> Result<BTreeMap<&'a str, &'a str>, SyncError> {
+    let opening = req_str(opening, "manifestHash", "document manifest")?;
+    let mut links = BTreeMap::new();
+    let mut at = current;
+    while req_str(at, "manifestHash", "document manifest")? != opening {
+        let body = at.pointer("/event/body").unwrap_or(&Value::Null);
+        if req_str(body, "eventType", "document event")? != "document.link" {
+            return Err(refusal(
+                KeyingVerificationCode::ObjectMismatch,
+                "carries its key over an unlink",
+            ));
+        }
+        let folder = req_str(body, "containerId", "document event")?;
+        let state = req_str(body, "containerManifestHash", "document event")?;
+        let _ = links.entry(folder).or_insert(state);
+        at = at
+            .pointer("/event/event/previousManifestHash")
+            .and_then(Value::as_str)
+            .and_then(|previous| documents.get(previous).copied())
+            .ok_or_else(|| {
+                refusal(
+                    KeyingVerificationCode::Rollback,
+                    "is for an older link set than the one it was signed for",
+                )
+            })?;
+    }
+    Ok(links)
+}
+
+/// Every folder of the link set `current` has one target, wrapped to the folder
+/// key that the document's writers signed for: in the bundle, or in the event
+/// that linked the folder later. The target names that folder state, or a later
+/// one with the same key.
 fn assert_targets_match(
     targets: &[Value],
+    current: &Value,
     opened: &StringMap<&Value>,
-    documents: &StringMap<&Value>,
+    links: &BTreeMap<&str, &str>,
     entries: &StringMap<&Value>,
 ) -> Result<(), SyncError> {
     let mut by_folder: BTreeMap<&str, &Value> = BTreeMap::new();
@@ -240,13 +286,11 @@ fn assert_targets_match(
             ));
         }
     }
-    if let Some(folder) = opened
-        .keys()
-        .find(|it| !by_folder.contains_key(it.as_str()))
-    {
+    let linked = linked_folders(current)?;
+    if linked.len() != by_folder.len() || !linked.iter().all(|id| by_folder.contains_key(id)) {
         return Err(refusal(
             KeyingVerificationCode::ObjectMismatch,
-            format!("target for container {folder} is missing"),
+            "targets do not match its link set",
         ));
     }
     for (folder, target) in by_folder {
@@ -256,11 +300,12 @@ fn assert_targets_match(
                 format!("target for container {folder} {what}"),
             )
         };
+        let linked_at = || entries.get(links.get(folder)?).copied();
         let signed = opened
             .get(folder)
             .copied()
-            .or_else(|| linked_state(folder, documents, entries))
-            .ok_or_else(|| mismatch("is not for a linked container"))?;
+            .or_else(linked_at)
+            .ok_or_else(|| mismatch("is for a container with no signed state"))?;
         let key = state_str(signed, "containerKeyEpochId")?;
         if req_str(target, "containerKeyEpochId", "contentKeyBundle target")? != key {
             return Err(mismatch("has another key than its signed manifest"));
@@ -283,26 +328,6 @@ fn assert_targets_match(
         }
     }
     Ok(())
-}
-
-/// The state that `folder` had when the document was last linked to it. A key
-/// is carried to a folder that is linked later, with no new signature on it.
-fn linked_state<'a>(
-    folder: &str,
-    documents: &StringMap<&Value>,
-    entries: &StringMap<&'a Value>,
-) -> Option<&'a Value> {
-    let link = documents
-        .values()
-        .filter_map(|manifest| {
-            let body = manifest.pointer("/event/body")?;
-            let is_link = body.get("eventType")?.as_str()? == "document.link"
-                && body.get("containerId")?.as_str()? == folder;
-            is_link.then_some((manifest.pointer("/state/epoch")?.as_u64()?, body))
-        })
-        .max_by_key(|(epoch, _)| *epoch)?;
-    let hash = link.1.get("containerManifestHash")?.as_str()?;
-    entries.get(hash).copied()
 }
 
 fn state_str<'a>(entry: &'a Value, field: &str) -> Result<&'a str, SyncError> {

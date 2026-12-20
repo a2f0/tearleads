@@ -102,6 +102,12 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
         .flatten()
         .map(|path| path.as_array().unwrap().iter().map(&mut cite).collect())
         .collect();
+    let wire_earlier: Vec<Value> = doc_proj["documentContainerManifestHistory"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(&mut cite)
+        .collect();
     let wire_auth: Vec<Value> = doc_proj["authorizingContainerPaths"]
         .as_array()
         .unwrap()
@@ -121,7 +127,7 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
                     "organizationId": oid,
                     "documentManifest": dm_hash,
                     "documentManifestHistory": wire_doc_hist,
-                    "documentContainerManifestHistory": [],
+                    "documentContainerManifestHistory": wire_earlier,
                     "documentManifestContainerPaths": wire_cited_paths,
                     "authorizingContainerPaths": wire_auth,
                     "linkedContainerPublicPaths": wire_public_paths,

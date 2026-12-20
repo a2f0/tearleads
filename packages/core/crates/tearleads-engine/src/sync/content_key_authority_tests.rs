@@ -12,20 +12,41 @@ use crate::sync_container_test_helpers::{
 };
 use crate::test_support::TestRng;
 
-use super::SyncError;
-use super::content_key_signer_fixture::{BundleSpec, ORG, SIGNED_AT, link_document};
+use super::content_key_signer_fixture::{
+    BundleSpec, DOC, ORG, SIGNED_AT, carried_key_bundle, content_key_bundle_citing,
+    document_projection, link_document, unlink_document,
+};
 use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chain_tests::build_chain_fixture;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::projection_verify::verify_document_writer_projection;
+use super::mutations::projection_verify_doc::verify_content_key_bundle;
+use super::mutations::projection_verify_doc_key::KeyBundleEvidence;
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::step_projection_checkpoints::keying_incident_code;
+use super::{SyncError, WriterKeyMap};
 
 const KEY: [u8; 32] = [0x22; 32];
 
 fn judge(projection: &Value, signers: &[&UserActor]) -> Result<(), SyncError> {
-    verify_document_writer_projection(projection, &signer_keys_for(signers), &StringMap::new())
+    judge_with(projection, &signer_keys_for(signers), &StringMap::new())
+}
+
+/// What a device says of the key as the current one. It has to say the same of
+/// it as an older one, which a pull serves beside the projection.
+fn judge_with(
+    projection: &Value,
+    keys: &WriterKeyMap,
+    policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<(), SyncError> {
+    let current = verify_document_writer_projection(projection, keys, policies);
+    let evidence = KeyBundleEvidence::of_verified_projection(projection, ORG).unwrap();
+    let bundle = &projection["contentKeyBundle"];
+    let older = verify_content_key_bundle(bundle, DOC, &evidence, keys, policies);
+    let code = |verdict: &Result<(), SyncError>| verdict.as_ref().err().map(keying_incident_code);
+    assert_eq!(code(&current), code(&older), "{current:?} {older:?}");
+    current
 }
 
 /// Serves the key that `signer` made and returns what a device of Alice says.
@@ -44,6 +65,27 @@ fn judge_key(
         targets,
     };
     let projection = folder.serve(&spec, current);
+    judge(&projection, &[&folder.alice, &folder.bob])
+}
+
+/// [`judge_key`] for a signer who claims access through `authorizing` instead.
+fn judge_access(
+    folder: &mut Folder,
+    signer: &UserActor,
+    states: &[&Value],
+    authorizing: &[&Value],
+    current: &[&Value],
+) -> Result<(), SyncError> {
+    let spec = BundleSpec {
+        signer,
+        epoch: 1,
+        key: &KEY,
+        opening: states,
+        targets: states,
+    };
+    let bundle = content_key_bundle_citing(&mut folder.rng, &folder.document, &spec, authorizing);
+    let cited = [states, authorizing].concat();
+    let projection = document_projection(&folder.document, current, &cited, &bundle);
     judge(&projection, &[&folder.alice, &folder.bob])
 }
 
@@ -143,7 +185,7 @@ fn a_key_is_wrapped_once_for_each_folder() {
     assert_refusal(
         judge_key(&mut folder, &alice, &[&created], &[], &[&shared]),
         "object_mismatch",
-        "is missing",
+        "targets do not match its link set",
     );
 }
 
@@ -185,6 +227,81 @@ fn a_signature_covers_the_key_that_is_served() {
     );
 }
 
+#[test]
+fn a_wrap_names_the_folder_state_whose_key_it_is_for() {
+    let mut folder = Folder::new();
+    let mut projection = folder.serve_first_key();
+    let newer = rekeyed(&folder.created, &folder.alice)["path"].clone();
+    projection["contentKeyBundle"]["targets"][0]["containerManifestHash"] =
+        newer[0]["manifestHash"].clone();
+    projection["documentManifestContainerPaths"]
+        .as_array_mut()
+        .unwrap()
+        .push(newer);
+    assert_refusal(
+        judge(&projection, &[&folder.alice]),
+        "object_mismatch",
+        "does not match its signed manifest",
+    );
+}
+
+#[test]
+fn write_access_to_another_folder_does_not_count() {
+    let mut folder = Folder::new();
+    let (bob, shared) = (twin(&folder.bob), folder.shared_with_bob("read"));
+    let own = make_root_plan(&mut TestRng(9), ORG, "ctr-own", &bob).writer_projection;
+    assert_refusal(
+        judge_access(&mut folder, &bob, &[&shared], &[&shared, &own], &[&shared]),
+        "unauthorized",
+        "signer lacks write access on any linked container",
+    );
+}
+
+/// Alice may sign through her private folder alone. She still cannot name the
+/// other folder as it was before the state that the document was linked at.
+#[test]
+fn no_folder_is_older_than_the_document_says_whichever_gives_access() {
+    let mut folder = Folder::new();
+    let (alice, created) = (twin(&folder.alice), folder.created.clone());
+    let (_, private, shared) = folder.in_two_folders(&alice);
+    let states = [&private, &created];
+    assert_refusal(
+        judge_access(
+            &mut folder,
+            &alice,
+            &states,
+            &[&private],
+            &[&private, &shared],
+        ),
+        "rollback",
+        "",
+    );
+}
+
+#[test]
+fn a_key_is_wrapped_for_the_folders_of_its_link_set_and_no_others() {
+    let mut folder = Folder::new();
+    let alice = twin(&folder.alice);
+    let (first, private, shared) = folder.in_two_folders(&alice);
+    let both = [&private, &shared];
+    for (link_set, targets) in [(&folder.document, &both[1..]), (&first, &both[..])] {
+        let spec = BundleSpec {
+            signer: &alice,
+            epoch: 1,
+            key: &KEY,
+            opening: &[&shared],
+            targets,
+        };
+        let bundle = carried_key_bundle(&mut folder.rng, &first, &spec, link_set);
+        let projection = document_projection(&folder.document, &both, &[], &bundle);
+        assert_refusal(
+            judge(&projection, &[&alice]),
+            "object_mismatch",
+            "targets do not match its link set",
+        );
+    }
+}
+
 // Honest bundles
 
 #[test]
@@ -217,10 +334,7 @@ fn a_member_may_make_the_first_key_of_a_document_in_a_shared_folder() {
 fn access_to_one_of_the_documents_folders_is_enough() {
     let mut folder = Folder::new();
     let (alice, bob) = (twin(&folder.alice), twin(&folder.bob));
-    let shared = folder.shared_with_bob("write");
-    let private = make_root_plan(&mut TestRng(7), ORG, "ctr-private", &alice).writer_projection;
-    let first = link_document(&mut folder.rng, &shared, &alice, &FIRST_KEY, None);
-    folder.document = link_document(&mut folder.rng, &private, &alice, &FIRST_KEY, Some(&first));
+    let (_, private, shared) = folder.in_two_folders(&alice);
     let both = [&private, &shared];
     judge_key(&mut folder, &bob, &both, &both, &both).unwrap();
 }
@@ -291,11 +405,7 @@ fn membership_in_a_group_counts_as_it_was_when_the_folder_cited_it() {
         // The group changed since: the members it has now are the other way round.
         let now = if good { ["carol"] } else { ["bob"] };
         let policies = StringMap::from([("team".to_owned(), later_policy(&team, &now))]);
-        let result = verify_document_writer_projection(
-            &projection,
-            &signer_keys_for(&[&alice, &bob]),
-            &policies,
-        );
+        let result = judge_with(&projection, &signer_keys_for(&[&alice, &bob]), &policies);
         if good {
             result.unwrap();
         } else {
@@ -327,4 +437,27 @@ fn a_key_stays_good_when_the_device_that_made_it_is_removed() {
     }
     verify_document_writer_projection(&projection, exec.signer_public_keys(), &StringMap::new())
         .unwrap();
+}
+
+/// A key got the private folder with no new signature. Then the folder was taken
+/// out, got a new key of its own, and was linked again under a later key.
+#[test]
+fn an_older_key_stays_good_when_a_folder_was_unlinked_and_linked_again() {
+    let mut folder = Folder::new();
+    let alice = twin(&folder.alice);
+    let (first, private, shared) = folder.in_two_folders(&alice);
+    let spec = BundleSpec {
+        signer: &alice,
+        epoch: 1,
+        key: &KEY,
+        opening: &[&shared],
+        targets: &[&private, &shared],
+    };
+    let bundle = carried_key_bundle(&mut folder.rng, &first, &spec, &folder.document);
+    let rng = &mut folder.rng;
+    let alone = unlink_document(rng, &private, &alice, &folder.document);
+    let changed = rekeyed(&private, &alice);
+    let again = link_document(rng, &changed, &alice, &FIRST_KEY, Some(&alone));
+    let projection = document_projection(&again, &[&changed, &shared], &[], &bundle);
+    judge(&projection, &[&alice]).unwrap();
 }

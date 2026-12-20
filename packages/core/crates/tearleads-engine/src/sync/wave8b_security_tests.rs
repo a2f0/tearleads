@@ -83,6 +83,11 @@ fn projection_verify_accepts_carried_signed_bundle_and_refuses_forged_opening_ha
         .unwrap()
         .to_owned();
     let mid_mh = mid_bundle["manifestHash"].as_str().unwrap().to_owned();
+    // The link wraps the key for the folder that it adds.
+    let mut mid_target = proj["contentKeyBundle"]["targets"][0].clone();
+    mid_target["containerId"] = mid_bundle["state"]["containerId"].clone();
+    mid_target["containerManifestHash"] = mid_bundle["manifestHash"].clone();
+    mid_target["containerKeyEpochId"] = mid_bundle["state"]["containerKeyEpochId"].clone();
     let link_body = json!({
         "blobRewraps": [],
         "eventType": "document.link",
@@ -126,6 +131,8 @@ fn projection_verify_accepts_carried_signed_bundle_and_refuses_forged_opening_ha
     proj["documentKekTargets"]["linkSetManifestHash"] =
         Value::String(v2_derived.manifest_hash.clone());
     proj["contentKeyBundle"]["linkSetManifestHash"] = Value::String(v2_derived.manifest_hash);
+    let targets = proj["contentKeyBundle"]["targets"].as_array_mut();
+    targets.unwrap().push(mid_target);
     // Carried v1 signedBundle (signedBundle.linkSetManifestHash == v1_mh in verified history) passes.
     verify_document_writer_projection(&proj, &signers, &groups).unwrap();
 

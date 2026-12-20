@@ -54,6 +54,17 @@ impl Folder {
         share_container_at(rng, created, &self.alice, &self.bob, level, SIGNED_AT).0
     }
 
+    /// Puts the document into this folder, which Bob may write to, and then into a
+    /// private one of `alice`. Returns the document before that, the private folder
+    /// and this one.
+    pub(super) fn in_two_folders(&mut self, alice: &UserActor) -> (LinkedDocument, Value, Value) {
+        let shared = self.shared_with_bob("write");
+        let private = make_root_plan(&mut TestRng(7), ORG, "ctr-private", alice).writer_projection;
+        let first = link_document(&mut self.rng, &shared, alice, &FIRST_KEY, None);
+        self.document = link_document(&mut self.rng, &private, alice, &FIRST_KEY, Some(&first));
+        (first, private, shared)
+    }
+
     /// `folder` once Alice removed Bob, which gave it a new key.
     pub(super) fn without_bob(&mut self, folder: &Value) -> Value {
         build_container_revoke_plan(
