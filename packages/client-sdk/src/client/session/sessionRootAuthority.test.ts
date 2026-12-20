@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { acknowledgeSessionRoot } from "./sessionRootAuthority";
+import {
+  acknowledgeSessionRoot,
+  restoreSessionRoots,
+} from "./sessionRootAuthority";
 
 const verified = {
   organizationId: "org-1",
@@ -26,6 +29,13 @@ test("roots of an earlier identity are neither compared nor kept", () => {
     acknowledgeSessionRoot(earlier, { ...verified, rootContainerId: null })
       .rootAcknowledgments,
   ).toEqual([]);
+});
+
+test("a host cannot restore a root as confirmed", () => {
+  const { signingFingerprint, userId } = verified;
+  expect(
+    restoreSessionRoots([], [acknowledged], signingFingerprint, userId),
+  ).toEqual([verified]);
 });
 
 test("a repeated answer changes nothing", () => {

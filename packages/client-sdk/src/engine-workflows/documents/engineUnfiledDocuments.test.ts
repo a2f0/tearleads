@@ -45,6 +45,16 @@ function createEngine(folders: Map<string, string | null>) {
     },
   } as unknown as EngineClient;
   const logError = (message: string) => void errors.push(message);
+  const knowNow = (organizationId: string | null, containerId: string | null) =>
+    setUnfiledDocumentFolder(
+      client,
+      {
+        containerId,
+        isOwn: organizationId === null || organizationId === "own-org",
+        organizationId,
+      },
+      logError,
+    );
   return {
     afterNextLook(change: () => void) {
       afterLook = change;
@@ -72,19 +82,9 @@ function createEngine(folders: Map<string, string | null>) {
       await Bun.sleep(0);
     },
     /** Says where documents go without waiting for what follows. */
-    knowNow(organizationId: string | null, containerId: string | null) {
-      setUnfiledDocumentFolder(
-        client,
-        { containerId, organizationId },
-        logError,
-      );
-    },
+    knowNow,
     async know(organizationId: string | null, containerId: string | null) {
-      setUnfiledDocumentFolder(
-        client,
-        { containerId, organizationId },
-        logError,
-      );
+      knowNow(organizationId, containerId);
       await Bun.sleep(0);
     },
   };
@@ -214,6 +214,48 @@ test("a root that is replaced during the look takes no document", async () => {
   await engine.know("bobs-org", "stale-root");
   await engine.settle();
   expect(folders.get("note")).toBe("bobs-root");
+});
+
+test("a root that is dropped before a switch takes no document", async () => {
+  const folders = new Map<string, string | null>();
+  const engine = createEngine(folders);
+  await engine.make("note", "bobs-org");
+  engine.afterNextLook(() => {
+    engine.knowNow("bobs-org", null);
+    engine.knowNow("own-org", "own-root");
+  });
+  await engine.know("bobs-org", "stale-root");
+  expect(folders.get("note")).toBeNull();
+  await engine.know("bobs-org", "bobs-root");
+  expect(folders.get("note")).toBe("bobs-root");
+});
+
+test("a session that ended during the look files and reports nothing", async () => {
+  for (const fails of [false, true]) {
+    const folders = new Map<string, string | null>();
+    const engine = createEngine(folders);
+    await engine.make("note", "bobs-org");
+    engine.afterNextLook(() => {
+      void engine.stop();
+      engine.knowNow("own-org", "own-root");
+      if (fails) throw new Error("the engine is gone");
+    });
+    await engine.know("bobs-org", "bobs-root");
+    expect(folders.get("note")).toBeNull();
+    expect(engine.errors).toEqual([]);
+    await engine.know("bobs-org", "bobs-root");
+    expect(folders.get("note")).toBe("bobs-root");
+  }
+});
+
+test("a document made before any session goes to the user's own root only", async () => {
+  const folders = new Map<string, string | null>();
+  const engine = createEngine(folders);
+  await engine.make("note", null);
+  await engine.know("bobs-org", "bobs-root");
+  expect(folders.get("note")).toBeNull();
+  await engine.know("own-org", "own-root");
+  expect(folders.get("note")).toBe("own-root");
 });
 
 test("a switch during the look still files it in its own organization", async () => {

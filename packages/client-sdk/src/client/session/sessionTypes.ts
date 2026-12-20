@@ -19,8 +19,15 @@ export interface ClearRemoteSyncStateResult {
 export type SessionSignInRefusal = "device_removed" | null;
 
 export interface SessionContext {
-  /** Fingerprint-bound host restore only; view selections never acknowledge roots. */
+  /**
+   * Fingerprint-bound host restore only; view selections never acknowledge
+   * roots. A restored one is not `confirmed`, whatever it says.
+   */
   rootAcknowledgments?: SessionSnapshot["rootAcknowledgments"] | undefined;
+  /** What the engine verified. Set by `bindEngineSessionRoot` alone. */
+  engineRootAcknowledgments?:
+    | SessionSnapshot["rootAcknowledgments"]
+    | undefined;
   authToken?: string | null | undefined;
   /** The folder shown as selected; new documents never take it. */
   containerId?: string | null | undefined;

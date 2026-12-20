@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { EngineClient } from "../../engine";
 import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { Tearleads } from "../../Tearleads";
@@ -87,6 +87,39 @@ describe("bindEngineSessionRoot", () => {
       expect(tab.session.documentContainerId).toBe(OWN_ROOT);
       expect(needed).toEqual([false, false]);
     }
+  });
+
+  test("an answer for another organization does not count after a switch", async () => {
+    const engine = createRootEngine();
+    const tab = signedInTab();
+    tab.session.setOrganizationId("org-bob");
+    follow(engine, tab);
+    await settle();
+    expect(tab.session.snapshot.localRoot?.containerId).toBeNull();
+    engine.verified.set("org-1", OWN_ROOT);
+    tab.session.setOrganizationId("org-1");
+    expect(tab.session.needsLocalRoot).toBe(false);
+    await settle();
+    expect(tab.session.needsLocalRoot).toBe(false);
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+  });
+
+  test("an answer that fails is reported, unless the engine is gone", async () => {
+    const errors: unknown[] = [];
+    for (const error of [new Error("busy"), new EngineLostError("gone")]) {
+      const engine = createRootEngine();
+      engine.whileAnswering(() => {
+        throw error;
+      });
+      const tab = signedInTab();
+      const log = spyOn(tab, "logError").mockImplementation(
+        (_message, reason) => void errors.push(reason),
+      );
+      follow(engine, tab);
+      await settle();
+      log.mockRestore();
+    }
+    expect(errors.map(String)).toEqual(["Error: busy"]);
   });
 
   test("the selected folder alone does not become the root", async () => {

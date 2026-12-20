@@ -98,7 +98,7 @@ export function mergeSessionContext(
       ? (context.organizationId ?? null)
       : previous.organizationId;
   const rootAcknowledgments = restoreSessionRoots(
-    previous.rootAcknowledgments,
+    context.engineRootAcknowledgments ?? previous.rootAcknowledgments,
     context.rootAcknowledgments,
     signingFingerprint,
     userId,

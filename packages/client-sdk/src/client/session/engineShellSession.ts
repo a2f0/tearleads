@@ -251,7 +251,13 @@ export class EngineShellSession implements Session {
   }
 
   setOrganizationId(organizationId: string | null): void {
-    this.setSnapshot({ ...this.snapshotValue, organizationId });
+    this.setSnapshot(
+      mergeSessionContext(
+        this.snapshotValue,
+        { organizationId },
+        this.dependencies.identity.snapshot.signingFingerprint,
+      ),
+    );
   }
 
   setSyncEnabled(enabled: boolean): void {

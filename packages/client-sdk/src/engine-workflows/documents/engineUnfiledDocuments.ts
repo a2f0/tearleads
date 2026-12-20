@@ -1,22 +1,27 @@
 import type { EngineClient } from "../../engine";
+import {
+  type DocumentFolder,
+  type DocumentFoldersState,
+  type FilingTarget,
+  filingTargetOf,
+  INITIAL_DOCUMENT_FOLDERS,
+  isBindingCurrent,
+  isTargetCurrent,
+  transitionDocumentFolders,
+} from "./engineDocumentFoldersMachine";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
-
-/** Where an organization's new documents go; null until that is known. */
-interface DocumentFolder {
-  readonly containerId: string | null;
-  readonly organizationId: string | null;
-}
 
 type LogError = (message: string, error: unknown) => void;
 
 interface WaitingDocument {
   readonly hasFailed: boolean;
-  /** The organization it was made in. */
+  /** The organization it was made in; null before any session was there. */
   readonly organizationId: string | null;
 }
 
 interface UnfiledDocuments {
-  folder: DocumentFolder | null;
+  folders: DocumentFoldersState;
+  /** Without those that are being filed right now. */
   readonly waiting: Map<string, WaitingDocument>;
 }
 
@@ -25,35 +30,17 @@ const unfiledByClient = new WeakMap<EngineClient, UnfiledDocuments>();
 function unfiledDocuments(client: EngineClient): UnfiledDocuments {
   let unfiled = unfiledByClient.get(client);
   if (!unfiled) {
-    unfiled = { folder: null, waiting: new Map() };
+    unfiled = { folders: INITIAL_DOCUMENT_FOLDERS, waiting: new Map() };
     unfiledByClient.set(client, unfiled);
   }
   return unfiled;
-}
-
-/**
- * Whether `containerId` stopped being where the organization's documents go. A
- * switch to another organization does not change that.
- */
-function isFolderReplaced(
-  client: EngineClient,
-  organizationId: string | null,
-  containerId: string,
-): boolean {
-  const { folder } = unfiledDocuments(client);
-  return (
-    folder === null ||
-    (folder.organizationId === organizationId &&
-      folder.containerId !== containerId)
-  );
 }
 
 /** Files a document, or returns false when it has to wait for a new folder. */
 async function fileDocument(
   client: EngineClient,
   localId: string,
-  organizationId: string | null,
-  containerId: string,
+  target: FilingTarget,
 ): Promise<boolean> {
   const summary = await loadEngineDocumentSummary(client, localId);
   // Deleted, or filed by somebody else meanwhile: a document without a folder is
@@ -65,24 +52,22 @@ async function fileDocument(
     summary.documentId !== null
   )
     return true;
-  if (isFolderReplaced(client, organizationId, containerId)) return false;
+  if (!isTargetCurrent(unfiledDocuments(client).folders, target)) return false;
   await client.dispatch({
     method: "relinkDocument",
-    params: { localId, targetContainerId: containerId },
+    params: { localId, targetContainerId: target.containerId },
   });
   return true;
 }
 
 function fileWaitingDocuments(client: EngineClient, logError: LogError): void {
   const unfiled = unfiledDocuments(client);
-  const { folder, waiting } = unfiled;
-  const containerId = folder?.containerId;
-  if (!folder || !containerId) return;
+  const { waiting } = unfiled;
   for (const [localId, document] of [...waiting]) {
-    const { hasFailed, organizationId } = document;
-    if (organizationId !== folder.organizationId) continue;
+    const target = filingTargetOf(unfiled.folders, document.organizationId);
+    if (!target) continue;
     waiting.delete(localId);
-    void fileDocument(client, localId, organizationId, containerId).then(
+    void fileDocument(client, localId, target).then(
       (isSettled) => {
         if (isSettled) return;
         waiting.set(localId, document);
@@ -91,12 +76,12 @@ function fileWaitingDocuments(client: EngineClient, logError: LogError): void {
       (error: unknown) => {
         // The next change of the session or of the folders tries again. An
         // error while the engine goes away says nothing about the document.
-        const isFailure = unfiled.folder !== null;
+        const isFailure = isBindingCurrent(unfiled.folders, target);
         waiting.set(localId, {
-          hasFailed: hasFailed || isFailure,
-          organizationId,
+          ...document,
+          hasFailed: document.hasFailed || isFailure,
         });
-        if (isFailure && !hasFailed)
+        if (isFailure && !document.hasFailed)
           logError(
             "Failed to file a document that waited for its folder",
             error,
@@ -112,7 +97,11 @@ export function setUnfiledDocumentFolder(
   folder: DocumentFolder | null,
   logError: LogError,
 ): void {
-  unfiledDocuments(client).folder = folder;
+  const unfiled = unfiledDocuments(client);
+  unfiled.folders = transitionDocumentFolders(
+    unfiled.folders,
+    folder ? { folder, type: "folder-set" } : { type: "unbound" },
+  );
   fileWaitingDocuments(client, logError);
 }
 

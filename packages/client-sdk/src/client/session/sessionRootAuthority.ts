@@ -4,7 +4,10 @@ import type { SessionContext, SessionSnapshot } from "./sessionTypes";
 type RootAcknowledgments = SessionSnapshot["rootAcknowledgments"];
 type RootAcknowledgment = RootAcknowledgments[number];
 
-/** Only the encrypted host restore may supply previously acknowledged roots. */
+/**
+ * Only the encrypted host restore may supply previously acknowledged roots. The
+ * engine has to confirm them again.
+ */
 export function restoreSessionRoots(
   known: RootAcknowledgments,
   restored: RootAcknowledgments | undefined,
@@ -26,7 +29,7 @@ export function restoreSessionRoots(
         "Restored roots differ from the active identity",
       );
     }
-    return restored.map((entry) => ({ ...entry }));
+    return restored.map(({ confirmed: _, ...entry }) => entry);
   }
   return known.every(matches) ? known : known.filter(matches);
 }
@@ -117,7 +120,9 @@ export function sessionRootsAreUnanswered(
 }
 
 /** Whether what is made on this device before a sign-in belongs here. */
-function ownsSelectedOrganization(snapshot: SessionSnapshot): boolean {
+export function ownsSelectedOrganization(
+  snapshot: Pick<SessionSnapshot, "defaultOrganizationId" | "organizationId">,
+): boolean {
   return (
     snapshot.organizationId === null ||
     snapshot.organizationId === snapshot.defaultOrganizationId
@@ -164,11 +169,18 @@ export function sessionRootsContext(
     readonly rootAcknowledgments?: RootAcknowledgments;
   },
 ): SessionContext {
+  const { localRoot, rootAcknowledgments } = roots;
   const selected = sessionDocumentContainerId(
     { ...snapshot, ...roots },
-    roots.localRoot.signingFingerprint,
+    localRoot.signingFingerprint,
   );
-  return selected === null ? roots : { ...roots, containerId: selected };
+  return {
+    localRoot,
+    ...(rootAcknowledgments
+      ? { engineRootAcknowledgments: rootAcknowledgments }
+      : {}),
+    ...(selected === null ? {} : { containerId: selected }),
+  };
 }
 
 /**

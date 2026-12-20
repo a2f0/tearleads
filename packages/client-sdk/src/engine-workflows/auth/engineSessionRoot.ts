@@ -2,10 +2,12 @@ import { CONTAINER_TREE_ENGINE_SLICE_ID } from "@tearleads/core/engine-wasm";
 import {
   acknowledgeSessionRoot,
   localSessionRoot,
+  ownsSelectedOrganization,
   sessionRootsAreUnanswered,
   sessionRootsContext,
 } from "../../client/session/sessionRootAuthority";
 import type { EngineClient } from "../../engine";
+import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { Tearleads } from "../../Tearleads";
 import { setUnfiledDocumentFolder } from "../documents/engineUnfiledDocuments";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
@@ -172,7 +174,11 @@ export function bindEngineSessionRoot(
   let state: SessionRootReaderState = { status: "idle" };
   const read = async (question: SessionRootQuestion): Promise<void> => {
     const answer = await askEngine(client, trustDomain, question).catch(
-      () => null,
+      (error: unknown) => {
+        if (state.status !== "stopped" && !isEngineLostError(error))
+          tearleads.logError("Failed to read the root of the session", error);
+        return null;
+      },
     );
     const isCurrent =
       state.status === "reading" &&
@@ -206,6 +212,7 @@ export function bindEngineSessionRoot(
       client,
       {
         containerId: tearleads.session.documentContainerId,
+        isOwn: ownsSelectedOrganization(tearleads.session.snapshot),
         organizationId: tearleads.session.organizationId,
       },
       tearleads.logError,
