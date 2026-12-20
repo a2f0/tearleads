@@ -132,6 +132,7 @@ const CACHE_NAME = ${JSON.stringify(params.cacheName)};
 const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const PRECACHE_URLS = ${JSON.stringify(params.precacheUrls)};
 const APP_SHELL_URL = "/";
+const PAGE_LIMIT_MS = 3000;
 const PAGE_CORE_URL_PATTERN = ${PAGE_CORE_URL_PATTERN};
 
 // This release first. A file it does not have may still be in the cache kept
@@ -186,6 +187,35 @@ async function fetchPastCache(event, request, pathname) {
   return (await matchCached(request)) ?? response ?? Response.error();
 }
 
+// SPA navigations: prefer the network so deploys are picked up immediately, and
+// fall back to the cached shell when offline. A server that takes the request and
+// then says nothing counts as offline once PAGE_LIMIT_MS is over: without a limit
+// the app would not start at all. The limit covers the whole page, since a page
+// that stops halfway is of no use either.
+async function loadPage(request) {
+  const limit = new AbortController();
+  const page = fetch(request, { signal: limit.signal }).then(
+    async (response) => {
+      await response.clone().arrayBuffer();
+      return response;
+    },
+  );
+  const inTime = await Promise.race([
+    page.catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, PAGE_LIMIT_MS)),
+  ]);
+  if (inTime) {
+    return inTime;
+  }
+  const cached = await matchCached(APP_SHELL_URL);
+  if (!cached) {
+    return page.catch(() => Response.error());
+  }
+  // Its answer is neither shown nor stored, so this release's files stay together.
+  limit.abort();
+  return cached;
+}
+
 self.addEventListener("install", (event) => {
   self.skipWaiting();
   event.waitUntil(
@@ -209,14 +239,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // SPA navigations: prefer the network so deploys are picked up immediately,
-  // and fall back to the cached shell when offline.
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request).catch(() =>
-        matchCached(APP_SHELL_URL).then((cached) => cached ?? Response.error()),
-      ),
-    );
+    event.respondWith(loadPage(request));
     return;
   }
 

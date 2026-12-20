@@ -33,6 +33,11 @@ until the Rust code changes. The development servers keep the inline copy.
 - The service worker stores the file for offline use. It also keeps the files
   that only the release before had, so a page opened before a deploy still finds
   its own.
+- A page load asks the server first, so a deploy is picked up at once. If the
+  whole page has not arrived after 3 seconds, the service worker starts the app
+  from its own copy, as it does offline. The late answer is dropped and not
+  stored, so files of two releases never mix. The next page load asks the server
+  again.
 
 There is no fallback to the inline copy. The database and the sync engine are
 `.wasm` files too, so a network that blocks them stops the app either way.
