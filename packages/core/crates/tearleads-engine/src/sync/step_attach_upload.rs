@@ -16,6 +16,7 @@ use super::attachments::{
     AttachmentAccessMaterial, MAX_DOCUMENT_VERSION_REFRESHES, PreparedBindEnvelope,
     is_multipart_stage_replaceable, parse_document_attachments_list, parse_multipart_stage,
 };
+use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::step_attach_bind::{
     BindPostOutcome, settle_adopt_bindings_response, settle_bind_post_response,
     verify_grant_and_build_put, verify_part_put_etag,
@@ -221,6 +222,8 @@ impl UploadPendingAttachmentsStep {
         if pending_rows.is_empty() {
             return Ok(Some(self.finished(OutgoingWrites::Send)));
         }
+        // Before any file is sent, as its key could not be wrapped afterwards.
+        assert_linked_folder_keys_current(&self.doc_projection)?;
         let app_kind = deps.exec.default_app_kind();
         let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
         let recorded = tearleads_core::canonical::collect_btree_set(restore_attachment_slots(

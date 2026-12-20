@@ -4144,6 +4144,8 @@ export type components = {
             twoFactorRequired: boolean;
             updatedAt: string;
             userId: string;
+            /** @description Key epoch of the newest device state the server holds for the user. A hint to read and verify the user's device chain; left out when there is none. */
+            userKeyEpoch?: number;
         } & {
             [key: string]: unknown;
         };
@@ -4341,6 +4343,7 @@ export type components = {
                         twoFactorRequired: boolean;
                         updatedAt: string;
                         userId: string;
+                        userKeyEpoch?: number;
                     }[];
                 };
                 grants?: {
@@ -4450,6 +4453,7 @@ export type components = {
                         twoFactorRequired: boolean;
                         updatedAt: string;
                         userId: string;
+                        userKeyEpoch?: number;
                     }[];
                 };
                 grants?: {
@@ -4547,6 +4551,7 @@ export type components = {
                         twoFactorRequired: boolean;
                         updatedAt: string;
                         userId: string;
+                        userKeyEpoch?: number;
                     }[];
                 };
                 grants: {

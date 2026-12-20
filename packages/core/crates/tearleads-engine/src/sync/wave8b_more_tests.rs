@@ -24,10 +24,8 @@ use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
-use tearleads_client::repos::intent_ops::{
-    delete_local_intent_by_lane_subject, new_container_move_intent,
-};
-use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
+use tearleads_client::repos::intent_ops::new_container_move_intent;
+use tearleads_client::repos::intents::upsert_local_intent;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
@@ -127,6 +125,16 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
         wrap_targets: Vec::new(),
         container_public_keys_by_epoch_id: StringMap::new(),
     };
+    let folder = json!({
+        "containerId": "ctr-1", "containerKeyEpochId": "key-1", "containerKeyPublicKey": "pk",
+    });
+    let document = json!({
+        "documentManifest": { "state": { "linkedContainerIds": ["ctr-1"] } },
+        "authorizingContainerPaths": [{
+            "path": [{ "manifestHash": "b".repeat(64), "state": folder }],
+            "containerKeks": [{ "containerKeyEpochId": "key-1", "containerKeyEpoch": 1 }],
+        }],
+    });
     let actor = TestActor::new(94, "org-1", "alice", "dev-1");
     let mut exec = DefaultSyncLaneExecutor::new(actor.author, actor.caller_keys, "note", 21);
     let mut rng = TestRng(0x94);
@@ -138,7 +146,7 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     let mut fresh_step = UploadPendingAttachmentsStep::new(
         "loc-up".to_owned(),
         "doc-up".to_owned(),
-        json!({}),
+        document.clone(),
         access.clone(),
     );
     let SyncStepProgress::NeedHttp(req_fresh) =
@@ -153,40 +161,13 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
         req_fresh.url
     );
 
-    // After a version conflict the next round reads the list again. What was added to the
-    // note after a move of its folder stays here.
-    let mut moved = pending.clone();
-    moved.slot_id = "slot-2".to_owned();
-    upsert_pending_attachment(deps.storage, &moved).unwrap();
-    let now = SEC_ENV.now_iso.to_owned();
-    replace_document_container_links(deps.storage, "doc-up", &["shared"], &now).unwrap();
-    let source = "root".to_owned();
-    let waiting = new_container_move_intent(
-        "m".to_owned(),
-        "shared",
-        "private",
-        source,
-        false,
-        now.clone(),
-        &now,
-    );
-    upsert_local_intent(deps.storage, &waiting).unwrap();
-    fresh_step.phase = UploadPhase::StartRound;
-    let SyncStepProgress::Done(held) = fresh_step.step(&mut deps, None, &mut warmed).unwrap()
-    else {
-        panic!("expected no request while the move waits");
-    };
-    assert_eq!(held.outgoing, OutgoingWrites::HeldByMove);
-    let lane = LocalIntentLane::ContainerMove;
-    assert!(delete_local_intent_by_lane_subject(deps.storage, lane, "shared").unwrap());
-
     // Requeued row -> MUST list existing server bindings first via GET /documents/doc-up/attachments.
     pending.requeued = true;
     upsert_pending_attachment(deps.storage, &pending).unwrap();
     let mut requeued_step = UploadPendingAttachmentsStep::new(
         "loc-up".to_owned(),
         "doc-up".to_owned(),
-        json!({}),
+        document.clone(),
         access,
     );
     let SyncStepProgress::NeedHttp(req_list) =
@@ -196,6 +177,20 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     };
     assert_eq!(req_list.method, HttpMethod::Get);
     assert!(req_list.url.ends_with("/documents/doc-up/attachments"));
+
+    // Each round asks again, so a move of the folder made since counts.
+    let now = SEC_ENV.now_iso;
+    replace_document_container_links(deps.storage, "doc-up", &["ctr-1"], now).unwrap();
+    let (id, at) = ("move".to_owned(), now.to_owned());
+    let waiting =
+        new_container_move_intent(id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
+    upsert_local_intent(deps.storage, &waiting).unwrap();
+    fresh_step.phase = UploadPhase::StartRound;
+    let SyncStepProgress::Done(held) = fresh_step.step(&mut deps, None, &mut warmed).unwrap()
+    else {
+        panic!("expected no request while the move waits");
+    };
+    assert_eq!(held.outgoing, OutgoingWrites::HeldByMove);
 }
 
 #[test]
@@ -406,8 +401,9 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         .unwrap();
         let prev_b = full_by_cid.get(cid).unwrap();
         let prev_st = &prev_b["state"];
+        let epoch = prev_b["manifest"]["epoch"].as_u64().unwrap() + 1;
         let derived = derive_container_manifest_from_state(&json!({
-            "version": 1, "containerId": cid, "organizationId": org_id, "epoch": 2,
+            "version": 1, "containerId": cid, "organizationId": org_id, "epoch": epoch,
             "previousManifestHash": prev_b["manifestHash"], "eventHash": ev_hash,
             "parentContainerId": prev_st["parentContainerId"],
             "parentManifestHash": prev_st["parentManifestHash"],
@@ -433,7 +429,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             "organizationId": org_id,
             "parentId": prev_st["parentContainerId"],
             "systemSlot": Value::Null,
-            "manifestHead": { "epoch": 2, "manifestHash": body["expectedManifestHash"] },
+            "manifestHead": { "epoch": epoch, "manifestHash": body["expectedManifestHash"] },
             "eventHash": ev_hash,
             "createdAt": SEC_ENV.now_iso,
             "updatedAt": SEC_ENV.now_iso,

@@ -15,6 +15,7 @@ use crate::sync::document_sync_wire::{
     DocumentOutgoingUpdateWire, MAX_DOCUMENT_SYNC_REQUEST_BYTES,
 };
 use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_write_header};
+use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
     sign_access_event,
@@ -66,7 +67,7 @@ struct ExtractedContainerLeaf<'a> {
     container_id: &'a str,
     leaf_manifest_hash: &'a str,
     leaf_key_epoch_id: &'a str,
-    leaf_key_pk_b64: &'a str,
+    leaf_key_pk_b64: String,
     leaf_key_epoch: u32,
     path_refs: Vec<Value>,
     dep_hashes: Vec<String>,
@@ -92,7 +93,13 @@ fn extract_container_path_leaf(
         .get("state")
         .ok_or_else(|| SeedError::InvalidSpec("container leaf missing state".to_owned()))?;
     let leaf_key_epoch_id = req_json_str(leaf_state, "containerKeyEpochId")?;
-    let leaf_key_pk_b64 = req_json_str(leaf_state, "containerKeyPublicKey")?;
+    let keks = container_projection
+        .get("containerKeks")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let leaf_key_pk_b64 = FolderPublicKey::of_path(path, keks)?
+        .for_wrapping()?
+        .to_owned();
     let leaf_key_epoch = container_projection
         .get("containerKeks")
         .and_then(Value::as_array)
@@ -234,7 +241,7 @@ fn mint_and_wrap_document_dek<R: RngPort + ?Sized>(
             container_manifest_hash: leaf.leaf_manifest_hash,
             container_key_epoch_id: leaf.leaf_key_epoch_id,
             container_key_epoch: leaf.leaf_key_epoch,
-            container_public_key_b64: leaf.leaf_key_pk_b64,
+            container_public_key_b64: &leaf.leaf_key_pk_b64,
         },
         &document_dek,
     )?;
@@ -411,4 +418,34 @@ fn req_json_str<'a>(val: &'a Value, field: &str) -> Result<&'a str, SeedError> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SeedError::InvalidSpec(format!("missing required JSON string '{field}'")))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::sync::SyncError;
+    use crate::sync::mutations::rebase_container_writer_projection;
+    use crate::sync_container_stale_projection_helpers::{World, folder_in};
+    use crate::test_support::TestRng;
+
+    #[test]
+    fn a_document_is_seeded_for_a_current_folder_key_only() {
+        let world = World::up_to_date();
+        let folder = folder_in(&mut TestRng(91), &world.shared, "ctr-sub", &world.alice);
+        assert!(extract_container_path_leaf(&folder).is_ok());
+
+        let outdated = rebase_container_writer_projection(&folder, &world.current).unwrap();
+        assert!(matches!(
+            extract_container_path_leaf(&outdated),
+            Err(SeedError::Sync(SyncError::ContainerKekRepairRequired { container_id }))
+                if container_id == "ctr-sub"
+        ));
+
+        // Without its key levels, nothing says whether the key is current.
+        let mut unknown = outdated;
+        let levels = unknown["containerKeks"].as_array_mut().unwrap();
+        let _ = levels.remove(0);
+        assert!(extract_container_path_leaf(&unknown).is_err());
+    }
 }

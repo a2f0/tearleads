@@ -20,6 +20,7 @@ use super::projections_wire::{
     HeldProjectionCitations, decode_container_writer_projections_batch,
     decode_document_writer_projections_batch,
 };
+use super::served_organization::hold_to_known_organization;
 use super::step_projection::ProjectionTarget;
 
 #[inline(never)]
@@ -346,6 +347,26 @@ pub(super) fn decode_projection_query_result(
     }
 }
 
+/// The extras that name only groups of their own organization, and whether any
+/// other was left out.
+fn with_own_groups<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    staged: &StagedGroupPolicyWarmup,
+    extras: Vec<(String, Value)>,
+) -> Result<(Vec<(String, Value)>, bool), SyncError> {
+    let served = extras.len();
+    let mut kept = Vec::with_capacity(served);
+    for (id, extra) in extras {
+        match check_group_owners(storage, staged, &extra) {
+            Ok(()) => kept.push((id, extra)),
+            Err(SyncError::Keying(_)) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    let left_out = kept.len() < served;
+    Ok((kept, left_out))
+}
+
 #[inline(never)]
 pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -361,17 +382,9 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     let mut merged_groups = groups.clone();
     merged_groups.extend(staged.policies.clone());
     let mut verified_extras = Vec::new();
-    let mut any_extra_rejected = false;
     check_group_owners(storage, staged, projection)?;
-    let mut own_groups = Vec::with_capacity(extras.len());
-    for (id, extra) in extras {
-        match check_group_owners(storage, staged, &extra) {
-            Ok(()) => own_groups.push((id, extra)),
-            Err(SyncError::Keying(_)) => any_extra_rejected = true,
-            Err(err) => return Err(err),
-        }
-    }
-    let extras = own_groups;
+    let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
+    let mut hold = |projection: &Value| hold_to_known_organization(storage, projection).map(drop);
     match target {
         ProjectionTarget::Document(_) => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
@@ -379,7 +392,10 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
         ProjectionTarget::DocumentBatch { .. } => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
             for (eid, eproj) in extras {
-                if verify_document_writer_projection(&eproj, signers, &merged_groups).is_ok() {
+                if verify_document_writer_projection(&eproj, signers, &merged_groups)
+                    .and_then(|()| hold(&eproj))
+                    .is_ok()
+                {
                     verified_extras.push((eid, eproj));
                 } else {
                     any_extra_rejected = true;
@@ -392,7 +408,9 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
         ProjectionTarget::ContainerBatch { .. } => {
             verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
             for (eid, eproj) in extras {
-                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
+                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups)
+                    .and_then(|()| hold(&eproj))
+                    .is_ok()
                 {
                     verified_extras.push((eid, eproj));
                 } else {
@@ -408,7 +426,7 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
                 } else {
                     verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
                 };
-                if ok {
+                if ok && hold(&eproj).is_ok() {
                     verified_extras.push((eid, eproj));
                 } else {
                     any_extra_rejected = true;
@@ -416,6 +434,7 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
             }
         }
     }
+    hold(projection)?;
     if any_extra_rejected {
         let mut refs = Vec::new();
         collect_projection_group_refs(projection, &mut refs);

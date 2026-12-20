@@ -20,8 +20,8 @@ so they are not elapsed time.
 | `speed up` | 5 | 291.6 |
 | `needs sim feature` | 1 | 7.6 |
 | `retire` | 1 | 0.2 |
-| `after Phase 4` | 25 | 848.0 |
-| Total | 62 | 1,704.2 |
+| `after Phase 4` | 30 | 848.0 |
+| Total | 67 | 1,704.2 |
 
 - Almost nothing can be retired today. The one `retire` row saves 0.2 seconds.
 - Half of the time waits for Phase 4 of
@@ -32,10 +32,10 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 63 test files: 57 scenarios, 5 harness tests, and
+There are 67 test files: 61 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The missing ones are `staleDirectory`, added by #4099
-a day after #4092 last refreshed the table, and `deviceRemovalRotationRetry`.
+The timings table has 61. The six missing ones were added after #4092 last
+refreshed it. Their rows say `not timed`, and the seconds above leave them out.
 
 ## How the verdicts were given
 
@@ -218,7 +218,11 @@ No single test matches the whole file. Each assertion has its own:
 | [`firstMemberAdd`](../../../packages/bob-and-alice/src/scenarios/firstMemberAdd.test.ts) | 10.8 | Adding a member sends no profile create and no profile read. | No `409` from provisioning. | None. |
 | [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. The test injects that refusal. | Accepting the combined commit. | None. |
 | [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a member from a group without knowing that they are now an admin. | Accepting the commits. | None. |
-| [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart, also without root keys, and after a reload. Later starts look once, with two reads. | Accepting the late commit. | The unit tests of the trigger, which use a fake engine. |
+| [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart, also without root keys, and after a reload. If it stays closed, a paired install does it at its next sign-in. Later starts look once, with two reads. A removal whose answer is lost, or whose app closes first, is followed up, and one that never arrived can be repeated. | Accepting the late commit, and a removal that the server took unheard. | The unit tests of the trigger, which use a fake engine. |
+| [`deviceSignedOrganizationChanges`](../../../packages/bob-and-alice/src/scenarios/deviceSignedOrganizationChanges.test.ts) | not timed | A recovered install holds no root key on the page, changes its organization and a group with its device key, and does so again after a restart. | Accepting the device's signature on both. | None. |
+| [`falseTrashListing`](../../../packages/bob-and-alice/src/scenarios/falseTrashListing.test.ts) | not timed | A server that lists a document or a folder in Trash, or an ordinary folder as the Trash, cannot have it purged. A head older than the verified one is refused before anything is signed. | Little. The lies are rewritten answers. | None. |
+| [`organizationProfileDevices`](../../../packages/bob-and-alice/src/scenarios/organizationProfileDevices.test.ts) | not timed | Every device of an organization opens the one profile and creates no second one. | The directory's document ID and the listing. | None. |
+| [`trashPurgePlacement`](../../../packages/bob-and-alice/src/scenarios/trashPurgePlacement.test.ts) | not timed | Emptying Trash purges what is still in it and keeps what another device took out meanwhile, with folders, unsent edits, and a purge done elsewhere first. | The purge, its proof, and the refused unlink. | Live 05 purges one document. Left out: every race. |
 
 ## Simulator features that would help
 

@@ -216,6 +216,8 @@ export interface EngineDeviceEnrollmentSummary {
   readonly chainStateHash: string;
   readonly keyEpochCount?: number;
   readonly contactsSystemSlotV2?: string | null;
+  /** Whether a key rotation of this install still has to be followed up. */
+  readonly keyRotationMarked?: boolean;
   readonly updatedAt: string;
 }
 

@@ -20,7 +20,7 @@ use super::plan_create_assemble::{
 };
 use super::plan_helpers::{
     collect_policy_refs_for_paths, initial_group_grant_lists, mint_epoch_one_kek,
-    parent_kek_public_key, parent_kek_ref_from_level, path_refs_from_bundles, read_projection_leaf,
+    parent_kek_ref_from_level, path_refs_from_bundles, read_projection_leaf,
     unique_sorted_path_hashes,
 };
 use super::wire_types::{ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH};
@@ -253,7 +253,8 @@ fn build_child_create_wraps<R: RngPort + ?Sized>(
     initial_group_grants: &[(&GroupPrincipalPolicyRef, &str)],
     checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<Value>, SyncError> {
-    let parent_pk = parent_kek_public_key(parent.manifest_bundle, parent.kek)?;
+    let target = parent.as_parent()?;
+    let parent_pk = target.public_key.for_wrapping()?;
     assert_parent_public_key_matches_held_kek(
         parent.container_id,
         parent.key_epoch_id,

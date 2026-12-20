@@ -405,6 +405,8 @@ describeSchema(
     profileDocumentId: "Encrypted roster profile document, or null.",
     status:
       "`active` members have access; `disabled` entries stay visible without access.",
+    userKeyEpoch:
+      "Key epoch of the newest device state the server holds for the user. A hint to read and verify the user's device chain; left out when there is none.",
   },
 );
 

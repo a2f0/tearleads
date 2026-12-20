@@ -18,7 +18,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intent_ops::{
     RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
 };
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
@@ -33,6 +33,7 @@ use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
+use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::wire_types::classify_parkable_intent_http_error;
@@ -95,23 +96,25 @@ pub(super) fn authorizing_path_refs_for_link_set(
 pub(super) fn target_wrap_from_container_projection(
     container_projection: &Value,
 ) -> Result<VerifiedDocWrapTarget, SyncError> {
-    let leaf_bundle = container_projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let levels = |field: &str| {
+        container_projection
+            .get(field)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let (path, keks) = (levels("path"), levels("containerKeks"));
+    let leaf_bundle = path
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf bundle"))?;
-    let leaf_kek = container_projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let leaf_kek = keks
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf containerKek"))?;
     let state = leaf_bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("container leaf bundle missing state"))?;
     let id = req_field(state, "containerId", "container leaf state")?.to_owned();
     let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
-    let key_public_key =
-        req_field(state, "containerKeyPublicKey", "container leaf state")?.to_owned();
+    let public_key = FolderPublicKey::of_path(path, keks)?;
     let key_epoch_id = req_field(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
     let key_epoch_u64 = leaf_kek
         .get("containerKeyEpoch")
@@ -127,7 +130,7 @@ pub(super) fn target_wrap_from_container_projection(
         manifest_hash,
         key_epoch_id,
         key_epoch,
-        key_public_key,
+        public_key,
     })
 }
 
@@ -420,8 +423,14 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     err: SyncError,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Some((status, code)) = classify_parkable_intent_http_error(&err, "write_access_denied")
-    else {
+    let parked = match &err {
+        // What the server would refuse with a 403.
+        SyncError::ContainerAuthorAccess(_) => {
+            Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
+        }
+        _ => classify_parkable_intent_http_error(&err, "write_access_denied"),
+    };
+    let Some((status, code)) = parked else {
         return Err(err);
     };
     let msg = err.to_string();

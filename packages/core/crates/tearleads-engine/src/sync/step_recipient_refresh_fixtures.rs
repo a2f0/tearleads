@@ -48,8 +48,12 @@ pub(super) const BEFORE: usize = 0;
 pub(super) const AFTER: usize = 1;
 
 pub(super) fn team_of(org: &mut Organization) -> GroupPrincipalPolicyRef {
-    let hash = org.served_group(TEAM)["currentState"]["stateHash"].clone();
-    let summary = load_cached_group_policy(&mut org.storage, TEAM, hash.as_str().unwrap()).unwrap();
+    group_of(org, TEAM)
+}
+
+pub(super) fn group_of(org: &mut Organization, id: &str) -> GroupPrincipalPolicyRef {
+    let hash = org.served_group(id)["currentState"]["stateHash"].clone();
+    let summary = load_cached_group_policy(&mut org.storage, id, hash.as_str().unwrap()).unwrap();
     group_policy_ref(&summary)
 }
 

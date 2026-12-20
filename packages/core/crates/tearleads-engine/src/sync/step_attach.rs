@@ -8,11 +8,13 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::executor_keys::build_attachment_access_material;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
@@ -21,6 +23,7 @@ use super::step_attach_upload::UploadPendingAttachmentsStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_repair::RepairDocumentAncestorsStep;
 
 enum AttachPhase {
     Init,
@@ -28,11 +31,34 @@ enum AttachPhase {
     HydrateInitialKeks {
         doc_projection: Value,
         sub: Box<HydrateContainerKeksStep>,
+        folders: FolderKeys,
     },
+    RepairAncestors(Box<RepairDocumentAncestorsStep>),
     UploadPending(Box<UploadPendingAttachmentsStep>),
     DetachRemoved(Box<DetachRemovedSlotsStep>),
     HydrateMissing(Box<HydrateAttachmentsStep>),
     Done,
+}
+
+impl AttachPhase {
+    fn hydrate_keks(doc_projection: Value, folders: FolderKeys) -> Self {
+        Self::HydrateInitialKeks {
+            sub: Box::new(HydrateContainerKeksStep::new(
+                doc_projection.clone(),
+                false,
+                false,
+            )),
+            doc_projection,
+            folders,
+        }
+    }
+}
+
+/// Whether this pass has tried to renew the outdated keys of the folders above.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FolderKeys {
+    AsServed,
+    Repaired,
 }
 
 /// Resumable step-phase state machine for one `AttachmentSync` lane pass.
@@ -149,6 +175,7 @@ impl AttachmentSyncStepMachine {
             self.phase = AttachPhase::HydrateInitialKeks {
                 doc_projection: proj,
                 sub,
+                folders: FolderKeys::AsServed,
             };
             return Ok(None);
         }
@@ -168,9 +195,31 @@ impl AttachmentSyncStepMachine {
         self.phase = AttachPhase::HydrateMissing(Box::new(next));
     }
 
-    fn advance_after_kek_hydration(&mut self, doc_projection: Value) -> Result<(), SyncError> {
+    fn advance_after_kek_hydration<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        doc_projection: Value,
+        folders: FolderKeys,
+    ) -> Result<(), SyncError> {
         if self.outgoing == OutgoingWrites::ReadOnly {
             self.hydrate_missing(doc_projection);
+            return Ok(());
+        }
+        let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
+        // While a move holds the files back, nothing needs a new key.
+        if uploads
+            && folders == FolderKeys::AsServed
+            && first_stale_document_container(&doc_projection).is_some()
+            && self.outgoing.after_document_moves(
+                deps.storage,
+                &self.local_id,
+                &self.document_id,
+            )? == OutgoingWrites::Send
+        {
+            self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
+                self.document_id.clone(),
+                doc_projection,
+            )));
         } else {
             let access = build_attachment_access_material(&doc_projection, &self.document_id)?;
             self.phase = AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
@@ -197,12 +246,7 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(proj) => {
-                        let sub =
-                            Box::new(HydrateContainerKeksStep::new(proj.clone(), false, false));
-                        self.phase = AttachPhase::HydrateInitialKeks {
-                            doc_projection: proj,
-                            sub,
-                        };
+                        self.phase = AttachPhase::hydrate_keks(proj, FolderKeys::AsServed);
                         Ok(None)
                     }
                 }
@@ -210,19 +254,33 @@ impl AttachmentSyncStepMachine {
             AttachPhase::HydrateInitialKeks {
                 doc_projection,
                 mut sub,
+                folders,
             } => match sub.step(deps, incoming)? {
                 SyncStepProgress::NeedHttp(req) => {
                     self.phase = AttachPhase::HydrateInitialKeks {
                         doc_projection,
                         sub,
+                        folders,
                     };
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    self.advance_after_kek_hydration(doc_projection)?;
+                    self.advance_after_kek_hydration(deps, doc_projection, folders)?;
                     Ok(None)
                 }
             },
+            AttachPhase::RepairAncestors(mut sub) => {
+                match sub.step(deps, incoming, &mut self.warmed_users)? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = AttachPhase::RepairAncestors(sub);
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(proj) => {
+                        self.phase = AttachPhase::hydrate_keks(proj, FolderKeys::Repaired);
+                        Ok(None)
+                    }
+                }
+            }
             AttachPhase::UploadPending(mut sub) => {
                 match sub.step(deps, incoming, &mut self.warmed_users)? {
                     SyncStepProgress::NeedHttp(req) => {

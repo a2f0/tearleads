@@ -11,7 +11,7 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
     DocumentAttachment, list_document_attachments as list_loro_attachments,
 };
-use crate::crdt::{decode_base64, derive_peer_id, encode_version_vector};
+use crate::crdt::{derive_peer_id, encode_version_vector};
 use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, BlobContentKeyTargetRef, delete_unnamed_local_file,
@@ -19,6 +19,7 @@ use crate::sync::attachments::{
 };
 use crate::sync::document_pull::read_sendable_processed_cursor;
 use crate::sync::document_stale_heal::fetch_single_document_projection;
+use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
@@ -231,11 +232,11 @@ pub(super) fn build_attachment_access_material(
         .get("containerKeyEpochId")
         .and_then(Value::as_str)
         .ok_or_else(|| SeedError::InvalidSpec("leaf missing containerKeyEpochId".to_owned()))?;
-    let key_pk_b64 = state
-        .get("containerKeyPublicKey")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SeedError::InvalidSpec("leaf missing containerKeyPublicKey".to_owned()))?;
-    let key_pk = decode_base64(key_pk_b64)?;
+    let keks = container_projection
+        .get("containerKeks")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let public_key = FolderPublicKey::of_path(path, keks).map_err(SeedError::Sync)?;
     let key_epoch = container_projection
         .get("containerKeks")
         .and_then(Value::as_array)
@@ -253,7 +254,7 @@ pub(super) fn build_attachment_access_material(
 
     let (path_refs, path_hashes) = extract_container_path_refs(container_projection)?;
     let mut pks = tearleads_core::canonical::StringMap::new();
-    let _ = pks.insert(key_epoch_id.to_owned(), key_pk);
+    let _ = pks.insert(key_epoch_id.to_owned(), public_key);
     Ok(AttachmentAccessMaterial {
         organization_id: organization_id.to_owned(),
         document_manifest_hash: document_manifest_hash.to_owned(),

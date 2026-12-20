@@ -130,7 +130,8 @@ Protocol version 6 includes these lanes:
   encapsulation key fingerprints, plus each member's pending signed leave
   request (see [organization
   memberships](../principals/organization-memberships.md)). Rows carry no public
-  keys: a client takes keys only from its trusted identity store;
+  keys: a client takes keys only from its trusted identity store. A row may name
+  the member's [newest key epoch](#newer-member-keys);
 - `groups`: visible group catalog rows and state-head summaries;
 - `groupMemberships`: state-hash-bound membership projections for individual
   groups, including the reserved `Members` group that is hidden from the group
@@ -171,6 +172,26 @@ whole lane. The client stores a directory delta by writing only the rows that
 differ from its stored lane and deleting users the lane no longer lists. A
 `groupMemberships` delta replaces each changed group's state-bound membership
 head and deletes each tombstoned group.
+
+### Newer member keys
+
+When a user removes a device, they get a new key, and every group they belong
+to still wraps to the old one until an administrator rotates it. The optional
+`userKeyEpoch` of a directory row says which key epoch the server's newest
+[device state](../developer/user-device-state.md) for that member has. It is a
+hint and nothing more: a client compares it with the epoch it has verified, and
+if the hint is newer, reads and verifies the member's device chain. It never
+wraps to a key because of the hint. A server can leave it out or lie about it,
+so clients also look for newer keys without it.
+
+A device state that opens a key epoch stamps the `directory` lane of every
+organization its user is an active member of. This is the one stamp outside the
+source mutation's transaction: an organization mutation locks its head before
+the members' device chains, and a device commit holds its chain, so stamping
+inside the commit could deadlock. The stamps follow the commit, one short
+transaction per organization, each waiting at most two seconds for a busy head.
+One that fails is reported and leaves the device change as it is. The row is
+then right in the next directory the client reads for another reason.
 
 ## Protocol versioning
 
