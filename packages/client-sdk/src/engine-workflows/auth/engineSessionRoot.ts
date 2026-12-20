@@ -180,9 +180,13 @@ export function bindEngineSessionRoot(
       // The folders changed meanwhile, so "none" may be out of date. A root that
       // was found stays one, and a long sync must not hold it back.
       !(state.stale && answer !== null && namesNoRoot(answer));
-    dispatch({ next: currentQuestion(tearleads), question, type: "read" });
-    if (answer && isCurrent)
-      commitAnswer(client, tearleads, trustDomain, question, answer);
+    try {
+      if (answer && isCurrent)
+        commitAnswer(client, tearleads, trustDomain, question, answer);
+    } finally {
+      // Last, so that the commit itself does not count as a new question.
+      dispatch({ next: currentQuestion(tearleads), question, type: "read" });
+    }
   };
   const dispatch = (event: SessionRootReaderEvent) => {
     const previous = state;

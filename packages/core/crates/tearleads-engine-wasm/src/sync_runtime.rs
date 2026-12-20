@@ -56,8 +56,9 @@ pub(crate) struct WasmSyncRuntime {
     /// used only as a candidate selector; local root folding still requires cryptographic
     /// epoch-1 `container.create` verification.
     pub(crate) session_root_binding: Option<(String, String, String)>,
-    /// Container IDs rejected by cryptographic creator verification in this session.
-    pub(crate) rejected_reconcile_targets: BTreeSet<String>,
+    /// Pairs of organization and container that creator verification rejected in
+    /// this session.
+    pub(crate) rejected_reconcile_targets: BTreeSet<(String, String)>,
     /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
     /// parent widening; removed once widened.
     pub(crate) pending_deleted_create_widening: BTreeSet<String>,

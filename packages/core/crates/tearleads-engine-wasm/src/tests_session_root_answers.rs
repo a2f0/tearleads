@@ -150,7 +150,7 @@ fn a_sign_in_names_no_root_before_it_is_verified_and_then_only_that_one() {
 fn a_page_without_a_session_gets_no_root_when_the_user_founded_several() {
     let (host, _state) = setup_sync(false);
     pin_user(&host);
-    let mut without_session = |organization_id: &str, root_id: &str| {
+    let without_session = |organization_id: &str, root_id: &str| {
         verify_root_of(&host, organization_id, root_id);
         let row = remote_root_row(root_id, organization_id);
         upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();

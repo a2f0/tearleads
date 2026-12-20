@@ -363,7 +363,7 @@ describe("bindEngineSessionRoot", () => {
     tab.session.setContext({ rootAcknowledgments: [stored] });
     await settle();
     expect(tab.session.documentContainerId).toBeNull();
-    expect(engine.asked.length - asked).toBeLessThanOrEqual(2);
+    expect(engine.asked.length - asked).toBe(1);
   });
 
   test("a session without stored roots raises no alarm", async () => {
@@ -384,9 +384,11 @@ describe("bindEngineSessionRoot", () => {
     follow(engine, tab);
     await settle();
     engine.verified.clear();
+    const asked = engine.asked.length;
     engine.foldersChanged();
     await settle();
     expect(tab.session.documentContainerId).toBeNull();
+    expect(engine.asked.length - asked).toBe(1);
   });
 
   test("a new engine answers for the same session", async () => {

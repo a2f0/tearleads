@@ -456,11 +456,14 @@ fn the_root_of_an_organization_founded_by_somebody_else_is_verified_and_kept() {
         &remote_root_row(SHARED_ID, OTHER_ORG_ID),
     )
     .unwrap();
+    let batch = root_batch(&host, OTHER_ORG_ID, SHARED_ID, &founder);
+    // A sign-in that names it as the user's own root does not spoil it.
+    name_root(&mut state, SHARED_ID);
+    replay_answer(&host, &mut state, 200, &batch);
     assert_eq!(
         selected_root(&host, &state),
         Some((SHARED_ID.to_owned(), false))
     );
-    let batch = root_batch(&host, OTHER_ORG_ID, SHARED_ID, &founder);
     replay_answer(&host, &mut state, 200, &batch);
 
     let root = |owner| ask_root(&host, OTHER_ORG_ID, owner).root_container_id;

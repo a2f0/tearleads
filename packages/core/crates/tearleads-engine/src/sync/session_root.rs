@@ -12,7 +12,7 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
-    get_verified_organization_root, get_verified_root_signer, list_all_containers,
+    ContainerRecord, get_verified_organization_root, get_verified_root_signer, list_all_containers,
     upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::{
@@ -76,9 +76,15 @@ pub(super) fn require_own_identity_pin<S: StoragePort + ?Sized>(
     if own_identity_is_pinned(storage, trust_domain, user_id)? {
         return Ok(());
     }
-    Err(SyncError::crypto(
+    // Not a refusal: it says nothing about the folder the server named.
+    Err(SyncError::protocol(
         "the user's own identity is not pinned on this install",
     ))
+}
+
+/// Whether the row stands at the top of the tree and is no system folder.
+fn is_root_row(container: &ContainerRecord) -> bool {
+    container.parent_id.is_none() && container.system_slot.as_deref().is_none_or(str::is_empty)
 }
 
 /// The verified root of `organization_id`, or `None` while this install has not
@@ -106,8 +112,7 @@ pub fn known_organization_root<S: StoragePort + ?Sized>(
     }
     for container in list_all_containers(storage)? {
         if container.organization_id == organization_id
-            && container.parent_id.is_none()
-            && container.system_slot.is_none()
+            && is_root_row(&container)
             && root_creator_on_record(storage, organization_id, &container.id)?
                 .is_some_and(|creator| owner.is_none_or(|user_id| user_id == creator))
         {
@@ -130,10 +135,7 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
 ) -> Result<Option<String>, SyncError> {
     let mut own_root = None;
     for container in list_all_containers(storage)? {
-        if container.organization_id.is_empty()
-            || container.parent_id.is_some()
-            || container.system_slot.is_some()
-        {
+        if container.organization_id.is_empty() || !is_root_row(&container) {
             continue;
         }
         let creator =

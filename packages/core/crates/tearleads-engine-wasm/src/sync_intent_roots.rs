@@ -139,7 +139,7 @@ fn select_unverified_root<S: StoragePort + ?Sized>(
     organization_id: &str,
     owner: Option<&str>,
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
-    if runtime.rejected_reconcile_targets.contains(root_id)
+    if runtime.is_refused_target(organization_id, root_id)
         || runtime.engine.is_organization_sync_blocked(organization_id)
         || known_organization_root(
             storage,
@@ -186,7 +186,7 @@ fn select_fold(
             .engine
             .is_organization_sync_blocked(&c.organization_id)
     })?;
-    if !runtime.rejected_reconcile_targets.contains(&remote_root.id)
+    if !runtime.is_refused_target(&remote_root.organization_id, &remote_root.id)
         && let Some(local_root) = all
             .iter()
             .find(|c| c.id != remote_root.id && is_local_only_root(c))
@@ -217,7 +217,7 @@ fn select_system_fold(
             || remote_sys.metadata_document_id.is_none()
             || remote_sys.parent_id.as_deref() != Some(remote_root.id.as_str())
             || remote_sys.organization_id != remote_root.organization_id
-            || runtime.rejected_reconcile_targets.contains(&remote_sys.id)
+            || runtime.is_refused_target(&remote_sys.organization_id, &remote_sys.id)
         {
             return None;
         }
@@ -241,6 +241,12 @@ fn select_system_fold(
 }
 
 impl WasmSyncRuntime {
+    fn is_refused_target(&self, organization_id: &str, container_id: &str) -> bool {
+        self.rejected_reconcile_targets
+            .iter()
+            .any(|(organization, target)| organization == organization_id && target == container_id)
+    }
+
     /// Remembers a root that replay refused, so that it is not asked for again
     /// before the next sign-in, and records a served one as an incident.
     pub(crate) fn note_refused_root<H: EngineHostCallbacks>(
@@ -254,22 +260,26 @@ impl WasmSyncRuntime {
         let Some(refused_id) = text("rejectedTargetId").filter(|s| !s.is_empty()) else {
             return Ok(());
         };
-        self.rejected_reconcile_targets
-            .insert(refused_id.to_owned());
-        let organization_id = match work {
+        let (organization_id, is_served_root) = match work {
             ReplayWorkItem::VerifyOrganizationRoot {
                 organization_id, ..
-            } => organization_id,
-            ReplayWorkItem::ReconcileLocalRoot { remote_org_id, .. }
-                if self
-                    .session_root_binding
-                    .as_ref()
-                    .is_some_and(|(_, _, root_id)| root_id == refused_id) =>
-            {
-                remote_org_id
+            } => (organization_id, true),
+            ReplayWorkItem::ReconcileLocalRoot { remote_org_id, .. } => {
+                let bound = self.session_root_binding.as_ref();
+                let is_bound = bound.is_some_and(|(_, _, root_id)| root_id == refused_id);
+                (remote_org_id, is_bound)
+            }
+            ReplayWorkItem::ReconcileLocalSystemContainer { remote_org_id, .. } => {
+                (remote_org_id, false)
             }
             _ => return Ok(()),
         };
+        // The same folder may well be the root of another organization.
+        self.rejected_reconcile_targets
+            .insert((organization_id.to_owned(), refused_id.to_owned()));
+        if !is_served_root {
+            return Ok(());
+        }
         // Without a code the folder was only out of reach, which proves nothing.
         let Some(code) = text("refusalCode") else {
             return Ok(());

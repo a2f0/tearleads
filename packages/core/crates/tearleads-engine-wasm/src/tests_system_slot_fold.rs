@@ -26,6 +26,7 @@ use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
 };
+use tearleads_engine::sync::session_root::root_refusal_code;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 
 use crate::WasmEngineState;
@@ -378,7 +379,7 @@ fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
             .as_ref()
             .unwrap()
             .rejected_reconcile_targets
-            .contains(REMOTE_CONTACTS_ID),
+            .contains(&(ORG_ID.to_owned(), REMOTE_CONTACTS_ID.to_owned())),
         "foreign remote system twin must be recorded in rejected_reconcile_targets"
     );
     let mut storage = HostStoragePort::new(&host);
@@ -418,8 +419,6 @@ fn nothing_is_folded_before_this_install_has_pinned_the_users_identity() {
             if matches!(*work, ReplayWorkItem::ReconcileLocalRoot { .. }))
     };
     assert!(!is_folding(&state), "only the server said who the user is");
-
-    // The folds themselves refuse too, before they ask the server.
     let mut http = QueueHttp(VecDeque::new());
     let clock = FixedClock(1_765_000_000_000);
     let mut client = SyncHttpClient::new("https://api.example", &mut http, &clock).unwrap();
@@ -448,8 +447,9 @@ fn nothing_is_folded_before_this_install_has_pinned_the_users_identity() {
         NOW,
     );
     for refused in [root, system] {
-        let err = refused.unwrap_err().to_string();
-        assert!(err.contains("identity is not pinned"), "{err}");
+        let err = refused.unwrap_err();
+        assert!(err.to_string().contains("identity is not pinned"), "{err}");
+        assert_eq!(root_refusal_code(&err), None, "it is no proof of a swap");
     }
 
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
