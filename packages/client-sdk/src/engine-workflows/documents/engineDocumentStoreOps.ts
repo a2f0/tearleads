@@ -19,15 +19,13 @@ import type {
 } from "../../stores/documents/types";
 import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
-import {
-  relinkDocumentAcrossEngineLoss,
-  restoreContentAcrossEngineLoss,
-} from "./engineDocumentEngineLoss";
+import { relinkDocumentAcrossEngineLoss } from "./engineDocumentEngineLoss";
 import {
   requestEngineAttachmentSync,
   runEngineCheckHeldAttachments,
 } from "./engineDocumentHeldFiles";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
+import { restoreContentAcrossEngineLoss } from "./engineDocumentRestoreLoss";
 import {
   prepareAttachmentUploadPayload,
   probeEngineAttachmentBlobKey,

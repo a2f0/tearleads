@@ -1,4 +1,5 @@
 import { ApiClient } from "@tearleads/api-client";
+import type { EngineLocalIntentSummary } from "@tearleads/core/engine-wasm";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import { createDocumentProjectorRegistry } from "../../data/documents/documentKindRegistry";
@@ -49,6 +50,8 @@ export class ReplaceableEngine {
   readonly folders = new Map<string, string>();
   /** All linked folders of a document when explicitly seeded or relinked. */
   readonly linkedFolders = new Map<string, string[]>();
+  /** Parked placement intents keyed by localId or documentId, cleared on relink. */
+  readonly parkedIntents = new Map<string, EngineLocalIntentSummary>();
   /**
    * When true, `saveDocument` mirrors real Rust `save_document_core`: it keeps
    * an existing document's kind while writing raw Loro fields, and session
@@ -138,6 +141,11 @@ export class ReplaceableEngine {
         return {
           containerIds: this.linkedFolders.get(command.localId) ?? [],
           kind: "documentContainerLinks",
+        };
+      case "listLocalIntents":
+        return {
+          intents: [...this.parkedIntents.values()],
+          kind: "localIntents",
         };
       case "readBlob":
         if (this.blobReadError) throw this.blobReadError;
@@ -261,8 +269,10 @@ export class ReplaceableEngine {
     const documentId =
       this.disk.get(localId)?.documentId ?? params.documentId ?? null;
     this.folders.set(localId, containerId);
+    this.parkedIntents.delete(localId);
     if (documentId !== null) {
       this.linkedFolders.set(documentId, [containerId]);
+      this.parkedIntents.delete(documentId);
     } else {
       // Matches Rust write_relink_projections clearing localId links when unsynced.
       this.linkedFolders.set(localId, []);

@@ -6,7 +6,10 @@ import type {
   DocumentStructuredFieldPatch,
 } from "../../stores/documents/types";
 import { MAX_EDIT_ATTEMPTS } from "./engineDocumentEditRecovery";
-import { findSavedDocumentUpgrade } from "./engineDocumentEngineLoss";
+import {
+  findSavedDocumentUpgrade,
+  rawDocumentMatchesBeforeSave,
+} from "./engineDocumentEngineLoss";
 import { runEngineCheckHeldAttachments } from "./engineDocumentHeldFiles";
 import {
   type EngineDocumentOpsContext,
@@ -81,10 +84,18 @@ async function upgradeEngineDocumentKindAndReopen(input: {
   readonly kind: Exclude<StoredDocumentKind, "note">;
   readonly patch: EngineDocumentFieldPatch;
   readonly runtime: DocumentsRuntime;
+  readonly savedText: string;
   readonly setInitialDocumentKind: (kind: StoredDocumentKind) => void;
 }): Promise<void> {
-  const { ctx, isSessionOpen, kind, patch, runtime, setInitialDocumentKind } =
-    input;
+  const {
+    ctx,
+    isSessionOpen,
+    kind,
+    patch,
+    runtime,
+    savedText,
+    setInitialDocumentKind,
+  } = input;
   const snap = ctx.getSnapshot();
   const savedFields = applyFieldPatch(snap.structuredFields, patch);
   let actualKind: StoredDocumentKind = kind;
@@ -103,7 +114,7 @@ async function upgradeEngineDocumentKindAndReopen(input: {
         ...(runtime.auth.organizationId
           ? { organizationId: runtime.auth.organizationId }
           : {}),
-        text: snap.text,
+        text: savedText,
         ...(runtime.auth.userId ? { userId: runtime.auth.userId } : {}),
       },
     });
@@ -124,23 +135,10 @@ async function upgradeEngineDocumentKindAndReopen(input: {
   }
 }
 
-function sessionHoldsPatchAndText(
-  ctx: EngineDocumentOpsContext,
-  patch: EngineDocumentFieldPatch,
-  expectedText: string,
-): boolean {
-  const session = ctx.getEngineSession();
-  if (!session || session.text !== expectedText) return false;
-  return Object.entries(patch).every(([key, value]) =>
-    value === null
-      ? !(key in session.structuredFields)
-      : session.structuredFields[key] === value,
-  );
-}
-
-type OpenAsKindInput = Parameters<
-  typeof upgradeEngineDocumentKindAndReopen
->[0] & {
+type OpenAsKindInput = Omit<
+  Parameters<typeof upgradeEngineDocumentKindAndReopen>[0],
+  "savedText"
+> & {
   readonly isCurrent: () => boolean;
 };
 
@@ -174,15 +172,42 @@ type KindUpgradeOutcome = "open" | "open-after-loss" | "refused" | "saved";
 
 async function attemptSaveKind(
   input: OpenAsKindInput,
+  savedText: string,
   attempt: number,
 ): Promise<"retry" | "saved"> {
   try {
-    await upgradeEngineDocumentKindAndReopen(input);
+    await upgradeEngineDocumentKindAndReopen({ ...input, savedText });
     return "saved";
   } catch (error) {
     if (attempt >= MAX_EDIT_ATTEMPTS || !isEngineLostError(error)) throw error;
     return "retry";
   }
+}
+
+async function captureAndSaveKind(
+  input: OpenAsKindInput,
+  attempt: number,
+): Promise<
+  | { readonly kind: "refused" | "saved" }
+  | {
+      readonly beforeAlreadyMatched: boolean;
+      readonly kind: "retry";
+      readonly savedText: string;
+    }
+> {
+  const savedText = input.ctx.getSnapshot().text;
+  const beforeAlreadyMatched = await rawDocumentMatchesBeforeSave({
+    client: input.ctx.client,
+    expectedText: savedText,
+    localId: input.ctx.localId,
+    patch: input.patch,
+    stillCurrent: input.isCurrent,
+  });
+  if (beforeAlreadyMatched === "cancelled") return { kind: "refused" };
+  const result = await attemptSaveKind(input, savedText, attempt);
+  return result === "saved"
+    ? { kind: "saved" }
+    : { beforeAlreadyMatched, kind: "retry", savedText };
 }
 
 /**
@@ -194,13 +219,8 @@ async function attemptSaveKind(
 async function openAsKind(input: OpenAsKindInput): Promise<KindUpgradeOutcome> {
   if (!(await input.ctx.openForWriting(input.isCurrent))) return "refused";
   if (input.ctx.getSnapshot().documentKind === input.kind) return "open";
-  const savedText = input.ctx.getSnapshot().text;
-  const beforeAlreadyMatched = sessionHoldsPatchAndText(
-    input.ctx,
-    input.patch,
-    savedText,
-  );
-  if ((await attemptSaveKind(input, 1)) === "saved") return "saved";
+  let lastAttempt = await captureAndSaveKind(input, 1);
+  if (lastAttempt.kind !== "retry") return lastAttempt.kind;
   for (let attempt = 2; ; attempt += 1) {
     if (!(await input.ctx.openForWriting(input.isCurrent))) return "refused";
     if (input.ctx.getSnapshot().documentKind === input.kind) {
@@ -208,12 +228,13 @@ async function openAsKind(input: OpenAsKindInput): Promise<KindUpgradeOutcome> {
     }
     const recovered = await checkSavedKindAfterLoss(
       input,
-      beforeAlreadyMatched,
-      savedText,
+      lastAttempt.beforeAlreadyMatched,
+      lastAttempt.savedText,
     );
     if (recovered === "cancelled") return "refused";
     if (recovered === "done") return "saved";
-    if ((await attemptSaveKind(input, attempt)) === "saved") return "saved";
+    lastAttempt = await captureAndSaveKind(input, attempt);
+    if (lastAttempt.kind !== "retry") return lastAttempt.kind;
   }
 }
 

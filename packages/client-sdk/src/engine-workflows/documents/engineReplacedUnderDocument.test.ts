@@ -244,4 +244,28 @@ test("restore, relink, and kind-save finish across a real engine worker crash", 
     expect(raw.document.fields).toMatchObject({ name: "Ada" });
   }
   expect(store.getSnapshot().unsaved).toBeUndefined();
+
+  // Structured contact restore verifies against raw fields (not padded projection).
+  const contact = getOrCreateEngineDocumentStore(
+    only.client,
+    "contact-1",
+    makeDocumentsRuntime(),
+    { containerId: FOLDER, initialDocumentKind: "contact" },
+  );
+  contact.retainSession();
+  expect(await contact.ensureInitialized()).toBe(true);
+  await contact.setStructuredFields("contact", { firstName: "Grace" });
+  const restoreContact = contact.restoreContent({
+    rows: [],
+    structuredFields: { firstName: "Ada" },
+    text: "Bio.",
+  });
+  await Promise.resolve();
+  workers[3]?.crash();
+  expect(await restoreContact).toBe(true);
+  expect(contact.getSnapshot()).toMatchObject({
+    documentKind: "contact",
+    structuredFields: { firstName: "Ada" },
+    text: "Bio.",
+  });
 });

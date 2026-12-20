@@ -163,6 +163,48 @@ for (const [fate, commands] of [
       expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
     });
 
+    test("clears a raw field once when engine preserves an existing note kind", async () => {
+      const { engine, store } = await openNote(true, {
+        structuredFields: { name: "Ada" },
+      });
+      engine.preservesExistingKind = true;
+      engine.nextSteps.push(fate);
+      await store.setStructuredFields("contact", { name: undefined });
+      expect(engine.steps).toEqual(Array(commands).fill("saveDocument"));
+      expect(engine.disk.get(NOTE)?.structuredFields).toEqual({});
+      expect(store.getSnapshot().unsaved).toBeUndefined();
+    });
+
+    test("retries a parked move to the same target until the intent clears", async () => {
+      const serverDocId = "server-doc-2";
+      const { engine, store } = await openNote(true, {
+        documentId: serverDocId,
+      });
+      engine.folders.set(NOTE, "c-2");
+      engine.linkedFolders.set(serverDocId, ["c-2"]);
+      engine.parkedIntents.set(serverDocId, {
+        createdAt: "2026-01-01T00:00:00.000Z",
+        failureCode: "access_denied",
+        holdKind: null,
+        holdSince: null,
+        id: "intent-1",
+        intentType: "relink",
+        lane: "document.placement",
+        lastError: "forbidden",
+        localId: NOTE,
+        sourceContainerId: "c-1",
+        subjectId: serverDocId,
+        syncStatus: "denied",
+        targetContainerId: "c-2",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      engine.nextSteps.push(fate);
+      const moved = await store.relink({ ...MOVE, documentId: serverDocId });
+      expect(moved).toMatchObject({ containerId: "c-2", id: NOTE });
+      expect(engine.parkedIntents.size).toBe(0);
+      expect(engine.steps).toEqual(Array(commands).fill("relinkDocument"));
+    });
+
     test("saves a document as another kind once", async () => {
       const { engine, store } = await openNote();
       engine.nextSteps.push(fate);
@@ -389,16 +431,18 @@ test("a restore that nobody wants any more is not sent again", async () => {
   expect(engine.text(NOTE)).toBe("As it is");
 });
 
-test("a move that nobody wants any more is not sent again", async () => {
-  const { engine, store } = await openNote();
-  engine.nextSteps.push("lost-before");
-  const moved = await store.relink({
-    ...MOVE,
-    stillCurrent: () => engine.steps.length === 0,
-  });
-  expect(moved).toBeNull();
-  expect(engine.steps).toHaveLength(1);
-  expect(engine.folders.size).toBe(0);
+test("a move that nobody wants any more is not sent again or finalized", async () => {
+  for (const fate of ["lost-before", "lost-after"] as const) {
+    const { engine, store } = await openNote();
+    engine.nextSteps.push(fate);
+    const moved = await store.relink({
+      ...MOVE,
+      stillCurrent: () => engine.steps.length === 0,
+    });
+    expect(moved).toBeNull();
+    expect(engine.steps).toHaveLength(1);
+    expect(engine.folders.size).toBe(fate === "lost-after" ? 1 : 0);
+  }
 });
 
 test("engines that keep stopping end a move as failed", async () => {
