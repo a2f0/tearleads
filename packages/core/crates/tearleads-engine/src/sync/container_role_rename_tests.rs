@@ -17,9 +17,7 @@ use crate::sync::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::SyncStepProgress;
 use crate::sync::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
-use crate::sync::step_machine_repair_fixture::{
-    StaleAncestorRepairSequence, TestActor, build_stale_ancestor_repair_sequence,
-};
+use crate::sync::step_machine_repair_fixture::{TestActor, build_stale_ancestor_repair_sequence};
 use crate::sync::step_projection::ProjectionTarget;
 use crate::sync::step_projection_codec::decode_projection_query_result;
 use crate::test_support::{TestRng, seed_container};
@@ -32,8 +30,8 @@ const NOTE: &str = "shared-note";
 /// A document in the folder, and the updates that the server was sent for it.
 struct Served {
     id: &'static str,
-    answers: StaleAncestorRepairSequence,
-    reads: usize,
+    /// The document in its folder, whose keys are all current.
+    answer: Value,
     received: Vec<Value>,
 }
 
@@ -43,16 +41,10 @@ impl Served {
         let mut rng = TestRng(seed);
         Self {
             id,
-            answers: build_stale_ancestor_repair_sequence(&mut rng, actor, ORG_ID, id, false),
-            reads: 0,
+            answer: build_stale_ancestor_repair_sequence(&mut rng, actor, ORG_ID, id, false)
+                .current_doc_batch,
             received: Vec::new(),
         }
-    }
-
-    fn read(&mut self) -> &Value {
-        let batches = &self.answers.doc_batches;
-        self.reads += 1;
-        &batches[(self.reads - 1).min(batches.len() - 1)]
     }
 
     fn accept(&mut self, body: &Value) -> Value {
@@ -72,7 +64,6 @@ impl Served {
 struct Server {
     note: Served,
     name: Served,
-    folder_reads: usize,
     /// Calls the note the folder's name document.
     is_lying: bool,
 }
@@ -89,31 +80,20 @@ impl Server {
             }
             let is_asked_for = body.to_string().contains(document.id);
             if is_asked_for && request.url.ends_with("/documents/writer-projections/query") {
-                return sec_json_resp(200, document.read());
+                return sec_json_resp(200, &document.answer);
             }
         }
         let is_folder_query = request
             .url
             .ends_with("/containers/writer-projections/query");
-        assert!(is_folder_query, "unexpected request: {}", request.url);
-        if body["includeMetadataDocument"] == json!(true) {
-            let served = if self.is_lying {
-                &mut self.note
-            } else {
-                &mut self.name
-            };
-            return sec_json_resp(200, &as_name_answer(served.read().clone()));
-        }
-        if body["containerIds"][0] == json!(self.name.answers.stale_mid_id) {
-            let refused = json!({ "code": "forbidden", "error": "no access" });
-            return sec_json_resp(403, &refused);
-        }
-        let batches = &self.name.answers.leaf_batches;
-        self.folder_reads += 1;
-        sec_json_resp(
-            200,
-            &batches[(self.folder_reads - 1).min(batches.len() - 1)],
-        )
+        let is_name_query = is_folder_query && body["includeMetadataDocument"] == json!(true);
+        assert!(is_name_query, "unexpected request: {}", request.url);
+        let served = if self.is_lying {
+            &self.note
+        } else {
+            &self.name
+        };
+        sec_json_resp(200, &as_name_answer(served.answer.clone()))
     }
 }
 
@@ -161,7 +141,6 @@ fn rename_while_the_note_is_listed(seed: u8, is_note_held: bool) {
     let mut server = Server {
         note: Served::new(seed, &actor, NOTE),
         name: Served::new(seed, &actor, SIGNED),
-        folder_reads: 0,
         is_lying: true,
     };
     let mut db = open_db();
@@ -184,8 +163,7 @@ fn rename_while_the_note_is_listed(seed: u8, is_note_held: bool) {
     if is_note_held {
         let target = ProjectionTarget::Document(NOTE.to_owned());
         let (note, _, _) =
-            decode_projection_query_result(&target, &server.note.answers.doc_batches[0], &held)
-                .unwrap();
+            decode_projection_query_result(&target, &server.note.answer, &held).unwrap();
         exec.insert_prefetched_doc_projection(NOTE.to_owned(), note);
     }
     let mut device = Device {
