@@ -1,6 +1,4 @@
 import { ApiClient } from "@tearleads/api-client";
-import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
-import { sha256Hex } from "@tearleads/crypto";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import { createDocumentProjectorRegistry } from "../../data/documents/documentKindRegistry";
@@ -12,78 +10,17 @@ import type {
 } from "../../engine";
 import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
-import { localAttachmentStorageKey } from "./engineDocumentStoreHelpers";
-
-type StoredDocument = Pick<
-  EngineDocumentSessionSnapshot,
-  | "attachments"
-  | "canWrite"
-  | "documentId"
-  | "documentKind"
-  | "icon"
-  | "rows"
-  | "structuredFields"
-  | "text"
->;
-type EditCommand = Extract<
-  EngineClientCommand,
-  { readonly method: "applyDocumentSessionEdit" }
->;
-type SaveCommand = Extract<
-  EngineClientCommand,
-  { readonly method: "saveDocument" }
->;
-type RestoreCommand = Extract<
-  EngineClientCommand,
-  { readonly method: "restoreDocumentContent" }
->;
-type RelinkCommand = Extract<
-  EngineClientCommand,
-  { readonly method: "relinkDocument" }
->;
-type Edit = Extract<EditCommand["params"], { readonly edit: unknown }>["edit"];
-
-const EMPTY: StoredDocument = {
-  attachments: [],
-  canWrite: true,
-  documentId: null,
-  documentKind: "note",
-  icon: null,
-  rows: [],
-  structuredFields: {},
-  text: "",
-};
-
-const UNDATED = {
-  createdAt: null,
-  createdBy: null,
-  updatedAt: null,
-  updatedBy: null,
-};
-
-function applied(document: StoredDocument, edit: Edit): StoredDocument {
-  switch (edit.kind) {
-    case "setText":
-      return { ...document, text: edit.text };
-    case "patchFields": {
-      const structuredFields = { ...document.structuredFields };
-      for (const [key, value] of Object.entries(edit.patch)) {
-        if (value === null) delete structuredFields[key];
-        else structuredFields[key] = value;
-      }
-      return { ...document, structuredFields };
-    }
-    case "upsertRow": {
-      const others = document.rows.filter((row) => row.id !== edit.rowId);
-      const held = document.rows.find((row) => row.id === edit.rowId);
-      const fields = { ...held?.fields, ...edit.fields };
-      const row = { ...UNDATED, fields, id: edit.rowId };
-      return { ...document, rows: [...others, row] };
-    }
-    default:
-      throw new Error(`The fake engine knows no ${edit.kind}.`);
-  }
-}
+import {
+  applyFakeEdit,
+  applyFakeRestore,
+  type Edit,
+  type EditCommand,
+  EMPTY_STORED_DOCUMENT,
+  type RelinkCommand,
+  type RestoreCommand,
+  type SaveCommand,
+  type StoredDocument,
+} from "./replaceableEngineDoc.testUtils";
 
 /**
  * An engine whose documents are on disk and whose open sessions are only in
@@ -112,6 +49,12 @@ export class ReplaceableEngine {
   readonly folders = new Map<string, string>();
   /** All linked folders of a document when explicitly seeded or relinked. */
   readonly linkedFolders = new Map<string, string[]>();
+  /**
+   * When true, `saveDocument` mirrors real Rust `save_document_core`: it keeps
+   * an existing document's kind while writing raw Loro fields, and session
+   * snapshots project `{}` for `"note"` while `readDocument` returns raw fields.
+   */
+  preservesExistingKind = false;
   /** Runs after a document was opened, before its first edit arrives. */
   onOpened: () => void = () => undefined;
   /** Runs after each one-step command loses its engine. */
@@ -150,7 +93,7 @@ export class ReplaceableEngine {
   };
 
   store(localId: string, document: Partial<StoredDocument>): void {
-    const held = this.disk.get(localId) ?? EMPTY;
+    const held = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
     this.disk.set(localId, { ...held, ...document });
   }
 
@@ -187,6 +130,8 @@ export class ReplaceableEngine {
         return this.step(command.method, () => this.restore(command.params));
       case "relinkDocument":
         return this.step(command.method, () => this.relink(command.params));
+      case "readDocument":
+        return this.read(command.localId);
       case "loadDocumentSummary":
         return this.summary(command.localId);
       case "listDocumentContainerLinks":
@@ -229,7 +174,7 @@ export class ReplaceableEngine {
       if (params.createIfMissing === false) {
         throw new Error("[NOT_FOUND] [not_found] document not found");
       }
-      this.disk.set(params.localId, EMPTY);
+      this.disk.set(params.localId, EMPTY_STORED_DOCUMENT);
     }
     this.sessions.add(params.localId);
     const answer = this.answer(params.localId);
@@ -257,29 +202,16 @@ export class ReplaceableEngine {
   private restore(params: RestoreCommand["params"]): EngineClientCommandResult {
     const { content, localId } = params;
     if (!content) throw new Error("only explicit restore is known");
-    const held = this.disk.get(localId) ?? EMPTY;
-    const survivingIds = new Set(held.rows.map((row) => row.id));
-    const rows = (content.rows ?? []).map((row) => ({
-      ...UNDATED,
-      fields: { ...row.fields },
-      id: survivingIds.has(row.id)
-        ? row.id
-        : `restored-row-${++this.freshRowSeq}`,
-    }));
-    const attachments = this.restoreAttachments(
-      held.attachments,
-      content.attachments,
+    const held = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
+    this.store(
+      localId,
+      applyFakeRestore(
+        held,
+        content,
+        this.blobs,
+        () => `restored-row-${++this.freshRowSeq}`,
+      ),
     );
-    const structuredFields =
-      held.documentKind === DEFAULT_DOCUMENT_KIND
-        ? held.structuredFields
-        : { ...content.structuredFields };
-    this.store(localId, {
-      attachments,
-      rows,
-      structuredFields,
-      text: content.text,
-    });
     return {
       kind: "documentContentRestored",
       result: {
@@ -294,36 +226,32 @@ export class ReplaceableEngine {
     };
   }
 
-  private restoreAttachments(
-    live: StoredDocument["attachments"],
-    targets: NonNullable<RestoreCommand["params"]["content"]>["attachments"],
-  ): StoredDocument["attachments"] {
-    if (!targets) return live;
-    const next = [...live];
-    for (const target of targets) {
-      const index = next.findIndex((entry) => entry.slotId === target.slotId);
-      if (index === -1) {
-        next.push({
-          ...target,
-          mimeType: target.mimeType ?? null,
-          storageKey: null,
-        });
-        continue;
-      }
-      const current = next[index];
-      if (!current || current.contentSha256 === target.contentSha256) continue;
-      const key = localAttachmentStorageKey(target.contentSha256);
-      const bytes = this.blobs.get(key);
-      if (bytes && sha256Hex(bytes) === target.contentSha256) {
-        next[index] = {
-          ...target,
-          byteLength: bytes.byteLength,
-          mimeType: target.mimeType ?? null,
-          storageKey: key,
-        };
-      }
-    }
-    return next;
+  private read(localId: string): EngineClientCommandResult {
+    const held = this.disk.get(localId);
+    if (!held) throw new Error("[NOT_FOUND] [not_found] document not found");
+    return {
+      document: {
+        attachments: held.attachments.map(
+          ({ byteLength, contentSha256, mimeType, name, slotId }) => ({
+            byteLength,
+            contentSha256,
+            mimeType,
+            name,
+            slotId,
+          }),
+        ),
+        documentKind: held.documentKind,
+        fields: { ...held.structuredFields },
+        localId,
+        rows: held.rows.map(({ fields, id }) => ({
+          fields: { ...fields },
+          id,
+        })),
+        text: held.text,
+        versionVector: "{}",
+      },
+      kind: "documentRead",
+    };
   }
 
   private relink(params: RelinkCommand["params"]): EngineClientCommandResult {
@@ -376,9 +304,15 @@ export class ReplaceableEngine {
       this.nextEdits.shift();
       throw new Error("[INTERNAL] [repo_error] disk full");
     }
+    const existing = this.disk.get(localId);
+    const storedKind =
+      this.preservesExistingKind && existing
+        ? existing.documentKind
+        : documentKind;
+    const base = existing ?? EMPTY_STORED_DOCUMENT;
     const patch = { kind: "patchFields", patch: fields } as const;
     this.store(localId, {
-      ...applied({ ...EMPTY, documentKind }, patch),
+      ...applyFakeEdit({ ...base, documentKind: storedKind }, patch),
       text,
     });
     return {
@@ -388,7 +322,7 @@ export class ReplaceableEngine {
         calendarItemCount: 0,
         contactChanged: false,
         contactProjected: false,
-        documentKind,
+        documentKind: storedKind,
         localId,
         queuedUpdateId: "update-1",
         searchIndexed: false,
@@ -417,7 +351,7 @@ export class ReplaceableEngine {
       throw new Error("[NOT_FOUND] [not_found] blob not found");
     if (fate !== "lost-before") {
       this.edits.push(params.edit);
-      this.disk.set(localId, applied(document, params.edit));
+      this.disk.set(localId, applyFakeEdit(document, params.edit));
     }
     if (fate) {
       this.sessions = new Set();
@@ -427,7 +361,12 @@ export class ReplaceableEngine {
   }
 
   private answer(localId: string): EngineClientCommandResult {
-    const document = this.disk.get(localId) ?? EMPTY;
+    const document = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
+    const structuredFields =
+      this.preservesExistingKind &&
+      document.documentKind === DEFAULT_DOCUMENT_KIND
+        ? {}
+        : document.structuredFields;
     return {
       kind: "documentSessionSnapshot",
       snapshot: {
@@ -444,6 +383,7 @@ export class ReplaceableEngine {
         queuedUpdateId: null,
         relinkedElsewhere: false,
         seedTag: null,
+        structuredFields,
         title: document.text,
         unsavedLocalEdits: false,
         versionVector: "{}",

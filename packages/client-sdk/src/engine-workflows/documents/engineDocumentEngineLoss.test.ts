@@ -121,6 +121,48 @@ for (const [fate, commands] of [
       expect(engine.steps).toEqual(Array(commands).fill("relinkDocument"));
     });
 
+    test("restores a row whose fields match a live row under a different id", async () => {
+      const { engine, store } = await openNote(true, {
+        documentKind: "contact",
+        rows: [
+          {
+            createdAt: null,
+            createdBy: null,
+            fields: { done: "no" },
+            id: "live-row-1",
+            updatedAt: null,
+            updatedBy: null,
+          },
+        ],
+        structuredFields: { place: "Bern" },
+        text: "As it was",
+      });
+      engine.nextSteps.push(fate);
+      expect(await store.restoreContent(OLDER)).toBe(true);
+      expect(engine.steps).toEqual(
+        Array(commands).fill("restoreDocumentContent"),
+      );
+      expect(store.getSnapshot().rows).toHaveLength(1);
+      expect(store.getSnapshot().rows[0]?.id).not.toBe("live-row-1");
+      expect(store.getSnapshot().rows[0]?.fields).toEqual({ done: "no" });
+    });
+
+    test("saves fields once when engine preserves an existing document kind", async () => {
+      const { engine, store } = await openNote();
+      engine.preservesExistingKind = true;
+      engine.nextSteps.push(fate);
+      await store.setStructuredFields("contact", { name: "Ada" });
+      expect(engine.steps).toEqual(Array(commands).fill("saveDocument"));
+      expect(engine.edits).toEqual([]);
+      expect(engine.disk.get(NOTE)).toMatchObject({
+        documentKind: "note",
+        structuredFields: { name: "Ada" },
+        text: "As it is",
+      });
+      expect(store.getSnapshot().unsaved).toBeUndefined();
+      expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+    });
+
     test("saves a document as another kind once", async () => {
       const { engine, store } = await openNote();
       engine.nextSteps.push(fate);

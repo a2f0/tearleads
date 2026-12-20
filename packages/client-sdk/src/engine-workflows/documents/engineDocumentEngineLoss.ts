@@ -15,6 +15,7 @@ import {
   localAttachmentStorageKey,
 } from "./engineDocumentStoreHelpers";
 import type { EngineDocumentOpenOutcome } from "./engineDocumentStoreState";
+import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 
 export const FIRST_ENGINE_WAIT_MS = 250;
 export const MAX_ENGINE_WAIT_MS = 8_000;
@@ -353,4 +354,55 @@ export function relinkDocumentAcrossEngineLoss(input: {
     },
     stillCurrent,
   });
+}
+
+function rawFieldsHoldPatch(
+  fields: Readonly<Record<string, unknown>>,
+  patch: EngineDocumentFieldPatch,
+): boolean {
+  return Object.entries(patch).every(([key, value]) =>
+    value === null ? !(key in fields) : fields[key] === value,
+  );
+}
+
+/**
+ * Checks via `readDocument` whether a lost `saveDocument` already persisted its
+ * fields/text on the engine. Real Rust `save_document_core` preserves an
+ * existing document's kind while writing raw Loro fields, so reopening the
+ * session alone can still report the old kind even when the save landed.
+ */
+export async function findSavedDocumentUpgrade(input: {
+  readonly beforeAlreadyMatched: boolean;
+  readonly client: EngineClient;
+  readonly expectedKind: string;
+  readonly expectedText: string;
+  readonly localId: string;
+  readonly patch: EngineDocumentFieldPatch;
+  readonly stillCurrent: () => boolean;
+}): Promise<
+  | { readonly actualKind: string; readonly kind: "done" }
+  | { readonly kind: "cancelled" | "pending" }
+> {
+  const check = await checkDoneAcrossEngineLoss<string>({
+    client: input.client,
+    findDone: async () => {
+      const response = await input.client.dispatch({
+        localId: input.localId,
+        method: "readDocument",
+      });
+      if (response.kind !== "documentRead") return null;
+      const { documentKind, fields, text } = response.document;
+      if (!rawFieldsHoldPatch(fields, input.patch)) return null;
+      if (documentKind === input.expectedKind) return documentKind;
+      if (!input.beforeAlreadyMatched && text === input.expectedText) {
+        return documentKind;
+      }
+      return null;
+    },
+    stillCurrent: input.stillCurrent,
+  });
+  if (check.kind === "done") {
+    return { actualKind: check.value, kind: "done" };
+  }
+  return check;
 }
