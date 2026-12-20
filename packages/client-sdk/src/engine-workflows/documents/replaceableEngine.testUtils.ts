@@ -1,5 +1,6 @@
 import { ApiClient } from "@tearleads/api-client";
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
+import { sha256Hex } from "@tearleads/crypto";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import { createDocumentProjectorRegistry } from "../../data/documents/documentKindRegistry";
 import { createDomainScope } from "../../data/shared/domainScope";
@@ -10,6 +11,7 @@ import type {
 } from "../../engine";
 import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
+import { localAttachmentStorageKey } from "./engineDocumentStoreHelpers";
 
 type StoredDocument = Pick<
   EngineDocumentSessionSnapshot,
@@ -28,6 +30,14 @@ type EditCommand = Extract<
 type SaveCommand = Extract<
   EngineClientCommand,
   { readonly method: "saveDocument" }
+>;
+type RestoreCommand = Extract<
+  EngineClientCommand,
+  { readonly method: "restoreDocumentContent" }
+>;
+type RelinkCommand = Extract<
+  EngineClientCommand,
+  { readonly method: "relinkDocument" }
 >;
 type Edit = Extract<EditCommand["params"], { readonly edit: unknown }>["edit"];
 
@@ -77,6 +87,7 @@ function applied(document: StoredDocument, edit: Edit): StoredDocument {
  * memory, so that a new one knows the documents and none of the sessions.
  */
 export class ReplaceableEngine {
+  readonly blobs = new Map<string, Uint8Array>();
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
@@ -86,10 +97,17 @@ export class ReplaceableEngine {
   readonly nextEdits: Array<
     "lost-after" | "lost-before" | "part-missing" | "refused"
   > = [];
+  /** What happens to the next commands that are one step: they are done. */
+  readonly nextSteps: Array<"lost-after" | "lost-before"> = [];
+  /** Every such command that arrived. */
+  readonly steps: string[] = [];
+  /** The folder of each document that was moved. */
+  readonly folders = new Map<string, string>();
   /** Runs after a document was opened, before its first edit arrives. */
   onOpened: () => void = () => undefined;
   /** No engine answers while this is false. */
   isRunning = true;
+  private freshRowSeq = 0;
   private readonly restartListeners = new Set<() => void>();
   private sessions = new Set<string>();
 
@@ -153,7 +171,18 @@ export class ReplaceableEngine {
       case "applyDocumentSessionEdit":
         return this.edit(command.params);
       case "saveDocument":
-        return this.save(command.params);
+        return this.step(command.method, () => this.save(command.params));
+      case "restoreDocumentContent":
+        return this.step(command.method, () => this.restore(command.params));
+      case "relinkDocument":
+        return this.step(command.method, () => this.relink(command.params));
+      case "loadDocumentSummary":
+        return this.summary(command.localId);
+      case "readBlob":
+        return {
+          bytes: this.blobs.get(command.storageKey) ?? null,
+          kind: "blobRead",
+        };
       case "closeDocumentSession": {
         const closed = this.sessions.delete(command.localId);
         return {
@@ -189,6 +218,103 @@ export class ReplaceableEngine {
     const answer = this.answer(params.localId);
     this.onOpened();
     return answer;
+  }
+
+  private step(
+    method: string,
+    run: () => EngineClientCommandResult,
+  ): EngineClientCommandResult {
+    this.steps.push(method);
+    const fate = this.nextSteps.shift();
+    const result = fate === "lost-before" ? null : run();
+    if (result && !fate) return result;
+    this.forgetSessions();
+    throw new EngineLostError("The engine stopped.");
+  }
+
+  private restore(params: RestoreCommand["params"]): EngineClientCommandResult {
+    const { content, localId } = params;
+    if (!content) throw new Error("only explicit restore is known");
+    const held = this.disk.get(localId) ?? EMPTY;
+    const survivingIds = new Set(held.rows.map((row) => row.id));
+    const rows = (content.rows ?? []).map((row) => ({
+      ...UNDATED,
+      fields: { ...row.fields },
+      id: survivingIds.has(row.id)
+        ? row.id
+        : `restored-row-${++this.freshRowSeq}`,
+    }));
+    const attachments = this.restoreAttachments(
+      held.attachments,
+      content.attachments,
+    );
+    this.store(localId, {
+      attachments,
+      rows,
+      structuredFields: { ...content.structuredFields },
+      text: content.text,
+    });
+    return {
+      kind: "documentContentRestored",
+      result: { documentId: null, localId },
+    } as unknown as EngineClientCommandResult;
+  }
+
+  private restoreAttachments(
+    live: StoredDocument["attachments"],
+    targets: NonNullable<RestoreCommand["params"]["content"]>["attachments"],
+  ): StoredDocument["attachments"] {
+    if (!targets) return live;
+    const next = [...live];
+    for (const target of targets) {
+      const index = next.findIndex((entry) => entry.slotId === target.slotId);
+      if (index === -1) {
+        next.push({
+          ...target,
+          mimeType: target.mimeType ?? null,
+          storageKey: null,
+        });
+        continue;
+      }
+      const current = next[index];
+      if (!current || current.contentSha256 === target.contentSha256) continue;
+      const key = localAttachmentStorageKey(target.contentSha256);
+      const bytes = this.blobs.get(key);
+      if (bytes && sha256Hex(bytes) === target.contentSha256) {
+        next[index] = {
+          ...target,
+          byteLength: bytes.byteLength,
+          mimeType: target.mimeType ?? null,
+          storageKey: key,
+        };
+      }
+    }
+    return next;
+  }
+
+  private relink(params: RelinkCommand["params"]): EngineClientCommandResult {
+    const { localId, targetContainerId } = params;
+    if (!localId) throw new Error("relink requires localId");
+    const containerId = targetContainerId ?? "c-1";
+    this.folders.set(localId, containerId);
+    return {
+      kind: "documentRelinked",
+      result: { localId, primaryContainerId: containerId },
+    } as unknown as EngineClientCommandResult;
+  }
+
+  private summary(localId: string): EngineClientCommandResult {
+    return {
+      document: {
+        containerId: this.folders.get(localId) ?? "c-1",
+        documentId: null,
+        documentKind: this.disk.get(localId)?.documentKind ?? "note",
+        id: localId,
+        title: this.text(localId) ?? "",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      kind: "documentSummary",
+    } as unknown as EngineClientCommandResult;
   }
 
   private save(params: SaveCommand["params"]): EngineClientCommandResult {

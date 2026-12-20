@@ -1,9 +1,11 @@
 import type { DocumentStore, DocumentsRuntime } from "../../client";
 import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
+import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type {
   DocumentMutationOptions,
   DocumentStructuredFieldPatch,
 } from "../../stores/documents/types";
+import { MAX_EDIT_ATTEMPTS } from "./engineDocumentEditRecovery";
 import { runEngineCheckHeldAttachments } from "./engineDocumentHeldFiles";
 import {
   type EngineDocumentOpsContext,
@@ -91,6 +93,30 @@ async function upgradeEngineDocumentKindAndReopen(input: {
     setInitialDocumentKind(kind);
     ctx.storedTypedFields(input.edit);
   });
+  // A document that nobody has open is not opened again, which would show it.
+  ctx.showUnconfirmed();
+}
+
+/**
+ * Opens the document as one of `kind`, and saves it as one if it is another.
+ * A lost engine may have saved it, so the document is opened again to see.
+ */
+async function openAsKind(
+  input: Parameters<typeof upgradeEngineDocumentKindAndReopen>[0] & {
+    readonly isCurrent: () => boolean;
+  },
+): Promise<"open" | "refused" | "saved"> {
+  for (let attempt = 1; ; attempt += 1) {
+    if (!(await input.ctx.openForWriting(input.isCurrent))) return "refused";
+    if (input.ctx.getSnapshot().documentKind === input.kind) return "open";
+    try {
+      await upgradeEngineDocumentKindAndReopen(input);
+      return "saved";
+    } catch (error) {
+      if (attempt >= MAX_EDIT_ATTEMPTS || !isEngineLostError(error))
+        throw error;
+    }
+  }
 }
 
 function isEditStillCurrent(
@@ -131,21 +157,17 @@ async function runEngineSetStructuredFields(input: {
   const patch = { ...ctx.unsavedFieldPatch(), ...input.normalized };
   try {
     if (isCurrent() && !input.isSessionOpen()) setInitialDocumentKind(kind);
-    if (!(await ctx.openForWriting(isCurrent))) {
-      giveUp();
-      return;
-    }
-    if (ctx.getSnapshot().documentKind !== kind) {
-      await upgradeEngineDocumentKindAndReopen({
-        ctx,
-        edit,
-        kind,
-        patch,
-        runtime: input.getRuntime(),
-        setInitialDocumentKind,
-      });
-      return;
-    }
+    const opened = await openAsKind({
+      ctx,
+      edit,
+      isCurrent,
+      kind,
+      patch,
+      runtime: input.getRuntime(),
+      setInitialDocumentKind,
+    });
+    if (opened === "refused") giveUp();
+    if (opened !== "open") return;
     const applied = await ctx.applyEdit(
       { kind: "patchFields", patch },
       {

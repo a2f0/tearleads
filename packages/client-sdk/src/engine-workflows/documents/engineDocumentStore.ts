@@ -126,6 +126,7 @@ function createOpsContext(
       return edit;
     },
     showTypedText: writer.showTypedText,
+    showUnconfirmed: lifecycle.showUnconfirmed,
     storedTypedFields: (edit) => changeTypedFields({ edit, type: "stored" }),
     unsavedFieldPatch: () => unsavedFieldPatch(state.typedFields),
     withdrawTypedFields(edit) {

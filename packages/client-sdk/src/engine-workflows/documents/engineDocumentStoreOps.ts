@@ -19,12 +19,15 @@ import type {
 import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
 import {
+  restoreContentAcrossEngineLoss,
+  runAcrossEngineLoss,
+} from "./engineDocumentEngineLoss";
+import {
   requestEngineAttachmentSync,
   runEngineCheckHeldAttachments,
 } from "./engineDocumentHeldFiles";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {
-  buildEngineRestorePayload,
   prepareAttachmentUploadPayload,
   probeEngineAttachmentBlobKey,
 } from "./engineDocumentStoreHelpers";
@@ -63,6 +66,8 @@ export interface EngineDocumentOpsContext {
   ) => void;
   readonly setContainerId: (containerId: string | null) => void;
   readonly settleDeferredInitialUpdate: () => Promise<void>;
+  /** Shows what was typed and is not confirmed yet, or no longer waits for it. */
+  readonly showUnconfirmed: () => void;
   /** Shows the values at once if the document can take them. Returns the edit. */
   readonly showTypedFields: (
     kind: string,
@@ -307,29 +312,32 @@ export async function runEngineRestoreDocumentContent(
   if (!isCurrent()) return false;
   const ready = await ctx.ensureInitialized();
   if (!ready || !mayRestore()) return false;
-  const restored = content.attachments ?? [];
-  let liveBeforeRestore = ctx.getSnapshot().attachments;
+  const targetAttachments = content.attachments ?? [];
+  let liveBeforeRestore: DocumentSnapshot["attachments"] | null = null;
+  let beforeRowIds: ReadonlySet<string> | undefined;
   try {
-    await recoverReplacedFiles(ctx, restored);
+    await recoverReplacedFiles(ctx, targetAttachments);
     if (!mayRestore()) return false;
-    const restoreRes = await ctx.runExclusiveWhileClosed(() => {
-      liveBeforeRestore = ctx.getSnapshot().attachments;
-      const userId = ctx.getUserId();
-      return ctx.client.dispatch({
-        method: "restoreDocumentContent",
-        params: {
-          content: buildEngineRestorePayload(content),
-          localId: ctx.localId,
-          ...(userId ? { userId } : {}),
-        },
-      });
-    });
-    if (restoreRes.kind !== "documentContentRestored") return false;
-    const returned = restored.filter(
-      (target) =>
-        !liveBeforeRestore.some((live) => live.slotId === target.slotId),
+    const restored = await restoreContentAcrossEngineLoss(
+      ctx,
+      content,
+      mayRestore,
+      () => {
+        // A repeated command finds what the first one may have changed.
+        if (liveBeforeRestore === null) {
+          const snapshot = ctx.getSnapshot();
+          liveBeforeRestore = snapshot.attachments;
+          beforeRowIds = new Set(snapshot.rows.map((row) => row.id));
+        }
+      },
+      () => beforeRowIds,
     );
-    await recoverReturnedFiles(ctx, returned, restoreRes.result.documentId);
+    if (!restored?.isRestored) return false;
+    const liveBefore = liveBeforeRestore ?? ctx.getSnapshot().attachments;
+    const returned = targetAttachments.filter(
+      (target) => !liveBefore.some((live) => live.slotId === target.slotId),
+    );
+    await recoverReturnedFiles(ctx, returned, restored.documentId);
     if (content.attachments && options?.onAttachmentsRestored) {
       options.onAttachmentsRestored(
         await countRestoredAttachmentBlobs(ctx.client, content.attachments),
@@ -348,19 +356,38 @@ export async function runEngineRelinkDocument(
   if (input.stillCurrent && !input.stillCurrent()) return null;
   if (!input.containerId) return null;
   try {
+    const { containerId, stillCurrent } = input;
+    const localId = input.localId || ctx.localId;
     const resolvedDocId = input.documentId ?? ctx.getDocumentId();
-    const response = await ctx.client.dispatch({
-      method: "relinkDocument",
-      params: {
-        ...(resolvedDocId ? { documentId: resolvedDocId } : {}),
-        localId: input.localId || ctx.localId,
-        replaceLinkedContainers: true,
-        targetContainerId: input.containerId,
+    const movedTo = await runAcrossEngineLoss<{
+      readonly containerId: string | null;
+      readonly summary?: DocumentSummary | undefined;
+    }>({
+      findDone: async () => {
+        const summary = await loadEngineDocumentSummary(ctx.client, localId);
+        return summary?.containerId === containerId
+          ? { containerId, summary }
+          : null;
       },
+      run: async () => {
+        const response = await ctx.client.dispatch({
+          method: "relinkDocument",
+          params: {
+            ...(resolvedDocId ? { documentId: resolvedDocId } : {}),
+            localId,
+            replaceLinkedContainers: true,
+            targetContainerId: containerId,
+          },
+        });
+        return response.kind === "documentRelinked"
+          ? { containerId: response.result.primaryContainerId }
+          : { containerId: null };
+      },
+      stillCurrent,
     });
-    if (response.kind !== "documentRelinked") return null;
-    ctx.setContainerId(response.result.primaryContainerId);
-    return loadEngineDocumentSummary(ctx.client, input.localId || ctx.localId);
+    if (!movedTo?.containerId) return null;
+    ctx.setContainerId(movedTo.containerId);
+    return movedTo.summary ?? loadEngineDocumentSummary(ctx.client, localId);
   } catch {
     return null;
   }

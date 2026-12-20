@@ -16,6 +16,7 @@ import {
   type EngineDocumentStoreOptions,
   type EngineDocumentStoreState,
   recordedStorageKey,
+  unsavedInputOf,
   unsavedReasonOf,
 } from "./engineDocumentStoreState";
 
@@ -118,6 +119,7 @@ function applyEngineSessionSnapshotToState(
       mapped.structuredFields,
     ),
     unsaved: unsavedReasonOf(state) ?? undefined,
+    unsavedInput: unsavedInputOf(state),
   };
   emit();
 }
@@ -268,6 +270,7 @@ function showUnconfirmedInput(
         ? (engineSession?.text ?? state.snapshot.text)
         : typedText.text,
     unsaved: unsavedReasonOf(state) ?? undefined,
+    unsavedInput: unsavedInputOf(state),
   };
   emit();
 }
