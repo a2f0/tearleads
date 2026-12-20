@@ -172,13 +172,14 @@ type SecretKey = (String, Zeroizing<Vec<u8>>);
 fn opened_with(keys: &[SecretKey], wraps: &Value) -> Vec<Zeroizing<[u8; 32]>> {
     let mut opened = Vec::new();
     for wrap in wraps.as_array().unwrap() {
-        let [kem, key] = ["kemCipherText", "wrappedKey"].map(|name| wrap[name].as_str().unwrap());
+        let [cipher_text, wrapped] =
+            ["kemCipherText", "wrappedKey"].map(|name| wrap[name].as_str().unwrap());
         for (fingerprint, secret) in keys {
             opened.extend(unwrap_container_kek_from_wrap(
                 secret,
                 fingerprint,
-                kem,
-                key,
+                cipher_text,
+                wrapped,
             ));
         }
     }
