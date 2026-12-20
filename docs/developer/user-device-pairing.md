@@ -117,6 +117,12 @@ device key is gone) leaves the install signed out with the reason and the way
 out (log in, pair it again, or restore the recovery key), not a sign-in in
 progress.
 
+Live sync gets no key at all, not even the root key of an install that has one,
+while the install's own record of its device says `removed` or cannot be read
+([`sync_stored_device.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_stored_device.rs)).
+A removed install is signed out with that reason. An unreadable record is read
+again until it answers.
+
 ## Changing organizations and shares
 
 The enrolled device signs every change to an organization or to who can open a

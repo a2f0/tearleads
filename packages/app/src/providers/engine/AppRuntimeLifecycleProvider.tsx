@@ -17,7 +17,10 @@ import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../logging/LogProvider";
-import { useOptionalTearleadsRuntime } from "../sdk/TearleadsProvider";
+import {
+  useOptionalTearleads,
+  useOptionalTearleadsRuntime,
+} from "../sdk/TearleadsProvider";
 import { useSystemBootstrap } from "../system-bootstrap/SystemBootstrapProvider";
 import {
   bootstrapRustEngineSchema,
@@ -153,6 +156,7 @@ function useAppEngineLiveSyncBridge(input: {
   const cryptoSession = useCryptoSession();
   const runtimeSnapshot = useOptionalTearleadsRuntime();
   const syncMode = useOptionalAppSyncMode();
+  const session = useOptionalTearleads()?.session;
   useEngineLiveSync({
     apiBaseUrl: hostConfig.apiBaseUrl,
     authToken:
@@ -163,6 +167,9 @@ function useAppEngineLiveSyncBridge(input: {
     isAuthenticated: cryptoSession.isAuthenticated,
     log,
     logError,
+    // The renewal reads the stored device and sends nothing for a removed one.
+    // It ends the session with that reason, which every sign-in view explains.
+    onDeviceRemoved: () => void session?.renewExpired(),
     online: runtimeSnapshot?.state.online ?? true,
     organizationId:
       cryptoSession.organizationId ??
