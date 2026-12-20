@@ -276,6 +276,18 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
     }
 }
 
+/// Like [`classify_parkable_intent_http_error`], but a move of a folder or note whose
+/// folders are outdated is tried again: the next try reads them anew.
+pub(crate) fn classify_parkable_move_error<'a>(
+    err: &SyncError,
+    denied_code: &'a str,
+) -> Option<(LocalIntentSyncStatus, &'a str)> {
+    if err.is_conflict_with_code(CODE_CONTAINER_MUTATION_STATE_STALE) {
+        return None;
+    }
+    classify_parkable_intent_http_error(err, denied_code)
+}
+
 /// Classifies terminal 4xx HTTP / 2FA intent-replay errors into `local_intents`
 /// error state via CAS and returns `Ok(true)` when parked; transient failures
 /// propagate as `Err(err)`.
@@ -290,7 +302,11 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
     denied_code: &str,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Some((status, code)) = classify_parkable_intent_http_error(&err, denied_code) else {
+    let classify = match lane {
+        LocalIntentLane::ContainerMove => classify_parkable_move_error,
+        _ => classify_parkable_intent_http_error,
+    };
+    let Some((status, code)) = classify(&err, denied_code) else {
         return Err(err);
     };
     let msg = err.to_string();

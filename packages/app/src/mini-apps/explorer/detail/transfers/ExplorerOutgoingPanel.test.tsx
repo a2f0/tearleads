@@ -247,6 +247,41 @@ test("the question before cancelling a move closes when the move has ended", () 
   expect(cancelled).toEqual([]);
 });
 
+for (const objectKind of ["container", "document"] as const) {
+  test(`a ${objectKind} that needs a key from others says so and can be cancelled`, () => {
+    const refusalCode = "ancestor_repair_inaccessible";
+    const move = operation({
+      category: "sync-problem",
+      kind: "move",
+      refusalCode,
+      status: "blocked",
+      targetContainerId: "refused-folder",
+    });
+    const view = renderOutgoingView({
+      writes: [
+        item({
+          objectKind,
+          operations: [move],
+          primaryRefusalCode: refusalCode,
+          status: "blocked",
+        }),
+      ],
+    });
+    const reason = EXPLORER_LABELS.writeQueueRefusalAncestorRepairInaccessible;
+    expect(view.container.textContent).toContain(reason);
+    fireEvent.click(
+      view.getByRole("button", {
+        name: `${EXPLORER_LABELS.writeQueueRowActionsLabel}: Offline note`,
+      }),
+    );
+    expect(
+      view.getByRole("button", {
+        name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+      }),
+    ).toBeTruthy();
+  });
+}
+
 test("an entry's detail replaces the table", () => {
   const view = renderOutgoingView({
     selectedEntryKey: "document::document-local-id",

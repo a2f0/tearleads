@@ -57,7 +57,7 @@ pub(crate) enum ReplayWorkItem {
     },
 }
 
-const INTENT_REPLAY_SLICES: [&str; 6] = [
+pub(crate) const INTENT_REPLAY_SLICES: [&str; 6] = [
     "explorer",
     "favorites",
     "document-session",
@@ -239,7 +239,10 @@ impl WasmSyncRuntime {
                         &invalidate_slices,
                         effects,
                     );
-                } else {
+                } else if replay_err
+                    .as_ref()
+                    .is_none_or(|err| !self.put_refused_move_aside(host, &op, err, effects))
+                {
                     let msg = payload
                         .get("error")
                         .and_then(Value::as_str)
@@ -286,10 +289,8 @@ impl WasmSyncRuntime {
             self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused);
             return;
         }
-        if let ReplayWorkItem::Intent(ref intent) = op.work
-            && intent.lane == tearleads_client::repos::intents::LocalIntentLane::ContainerCreate
-        {
-            self.clear_adoption_retry_for(&intent.subject_id);
+        if let ReplayWorkItem::Intent(ref intent) = op.work {
+            self.forget_refused_try(intent);
         }
         if let (Some(cid), Some(meta_id)) = (
             payload.get("metadataContainerId").and_then(Value::as_str),

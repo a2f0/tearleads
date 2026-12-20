@@ -86,6 +86,27 @@ test("a folder moved into a refused folder keeps waiting and says why", () => {
   ]);
 });
 
+test("a move that is tried again shows why it was refused", () => {
+  const failureCode = "ancestor_repair_inaccessible";
+  const result = pendingWrites({ pendingAttachments: [], queuedUpdates: [] });
+  for (const [moved, objectKind] of [
+    [movedFolder, "container"],
+    [movedNote, "document"],
+  ] as const) {
+    const localIntents = [{ ...moved, failureCode, syncStatus: "pending" }];
+    expect(mapEnginePendingWrites({ ...result, localIntents })).toMatchObject([
+      {
+        objectKind,
+        operations: [
+          { kind: "move", refusalCode: failureCode, status: "blocked" },
+        ],
+        primaryRefusalCode: failureCode,
+        status: "blocked",
+      },
+    ]);
+  }
+});
+
 for (const [name, waiting] of [
   ["text", { pendingAttachments: [], queuedUpdates: [text] }],
   ["a file alone", { pendingAttachments: [file], queuedUpdates: [] }],
@@ -171,6 +192,13 @@ test("a note says that its own move was refused, also before anything is written
       await stateOfNote(nothing, { ...movedNote, failureCode }),
     ).toMatchObject({ ...refused, refusalCode: failureCode });
   }
+  // A move that needs a key from somebody else is tried again, so it stays pending.
+  const stuck = "ancestor_repair_inaccessible";
+  const tried = { ...movedNote, failureCode: stuck, syncStatus: "pending" };
+  expect(await stateOfNote(nothing, tried)).toMatchObject({
+    ...refused,
+    refusalCode: stuck,
+  });
   // The note's own refusal comes first, and its move is still named.
   const readOnly = { ...text, syncFailureCode: "write_access_denied" };
   expect(

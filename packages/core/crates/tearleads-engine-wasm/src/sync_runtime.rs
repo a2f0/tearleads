@@ -30,7 +30,7 @@ use crate::sync_state::{
 };
 
 /// Explicit per-intent completion-time backoff state for recoverable
-/// `container.create` adoption read refusals.
+/// `container.create` adoption read refusals and for refused moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AdoptionRetry {
     pub(crate) attempts: u8,

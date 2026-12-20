@@ -36,7 +36,7 @@ use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
-use super::mutations::wire_types::classify_parkable_intent_http_error;
+use super::mutations::wire_types::classify_parkable_move_error;
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -428,7 +428,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         SyncError::ContainerAuthorAccess(_) => {
             Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
         }
-        _ => classify_parkable_intent_http_error(&err, "write_access_denied"),
+        _ => classify_parkable_move_error(&err, "write_access_denied"),
     };
     let Some((status, code)) = parked else {
         return Err(err);

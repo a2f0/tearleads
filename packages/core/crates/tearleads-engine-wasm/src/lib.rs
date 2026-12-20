@@ -159,6 +159,7 @@ mod sync_lanes;
 mod sync_memberships;
 mod sync_parent_lane_finish;
 mod sync_realtime;
+mod sync_refused_moves;
 mod sync_requeue;
 mod sync_root_membership;
 mod sync_root_refresh;
@@ -278,6 +279,8 @@ mod tests_query_ops;
 mod tests_query_ops_extra;
 #[cfg(test)]
 mod tests_read_transaction;
+#[cfg(test)]
+mod tests_refused_moves;
 #[cfg(test)]
 mod tests_remote;
 #[cfg(test)]

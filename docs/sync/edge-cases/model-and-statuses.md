@@ -70,6 +70,10 @@ with different replay rules:
   synced twin) and `path_too_deep` (row 28) are parked and do not re-post on
   routine passes.
 
+A `pending` move that was refused and is tried again has a `failure_code` and is
+projected as `blocked` too. It is tried again with a pause of its own, and other
+changes go first (row 38).
+
 `error` (item-level rollup) — some operation has a recorded `lastError` or
 durable document failure row. `blocked` outranks `error` in the rollup.
 
