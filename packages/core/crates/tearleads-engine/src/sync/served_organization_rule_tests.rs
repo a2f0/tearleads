@@ -29,7 +29,7 @@ use super::served_organization::{
 use super::served_organization_tests::document_record;
 use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::{
-    enforce_and_advance_projection_checkpoints, record_projection_incident,
+    enforce_and_advance_projection_checkpoints, record_keying_security_incident,
 };
 use crate::test_support::{TempTestDir, open_chacha_db, seed_container};
 
@@ -284,6 +284,13 @@ fn a_document_linked_to_a_folder_served_in_another_organization_is_refused() {
     };
     assert!(refused(&mut db, &linked(FOREIGN)));
     assert!(!refused(&mut db, &linked(HOME)));
+
+    // The link does not tell how old its folder is, so it sets nothing right.
+    let (mut db, _dir) = device_with_a_false_listing();
+    assert!(refused(&mut db, &linked(FOREIGN)));
+    assert_eq!(accept(&mut db, &linked(HOME)), Vec::new());
+    let row = get_container(&mut db, FOLDER).unwrap().unwrap();
+    assert_eq!(row.organization_id, FOREIGN);
 }
 
 fn folder_row(db: &mut NativeSqliteConnection) -> ContainerRecord {
@@ -411,9 +418,18 @@ fn a_folder_that_nothing_tells_the_organization_of_is_refused() {
     }
     assert_eq!(pinned(&mut db, "container", FOLDER), [HOME]);
 
-    let target = ProjectionTarget::Container(FOLDER.to_owned());
     let refusal = hold_to_known_organization(&mut db, &folder_in(HOME)).unwrap_err();
-    record_projection_incident(&mut db, &target, "https://api.test", &refusal, AFTER);
+    let (operation, id) = ("container.create", Some(FOLDER));
+    record_keying_security_incident(
+        &mut db,
+        None,
+        operation,
+        "container",
+        id,
+        None,
+        &refusal,
+        AFTER,
+    );
     let incidents = list_security_incidents(&mut db, 10).unwrap();
     assert_eq!(incidents.len(), 1);
     assert_eq!(incidents[0].operation, ORGANIZATION_UNDECIDED);

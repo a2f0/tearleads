@@ -433,7 +433,7 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         &SecurityIncidentWrite {
             trust_domain: trust_domain.map(str::to_owned),
             code: code.to_owned(),
-            operation: operation.to_owned(),
+            operation: incident_operation(err, operation).to_owned(),
             object_kind: object_kind.to_owned(),
             object_id: object_id.map(str::to_owned),
             organization_id: organization_id.map(str::to_owned),
@@ -466,7 +466,7 @@ pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
     record_keying_security_incident(
         storage,
         Some(api_origin),
-        incident_operation(err, operation),
+        operation,
         object_kind,
         Some(object_id),
         None,

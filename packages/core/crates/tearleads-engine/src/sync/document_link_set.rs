@@ -372,6 +372,7 @@ where
     let op = change.op;
     let path = format!("/documents/{document_id}/{}", op.route());
     let mut attempt = 0_usize;
+    let mut asked_again = false;
     loop {
         attempt += 1;
         let from_cache = attempt == 1
@@ -415,7 +416,8 @@ where
         )?;
         match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
             // Access may have been given since the copies or the groups were read.
-            Err(denied @ SyncError::ContainerAuthorAccess(_)) if attempt == 1 => {
+            Err(denied @ SyncError::ContainerAuthorAccess(_)) if !asked_again => {
+                asked_again = true;
                 let groups = groups_without_author(exec, &doc_proj, &target_proj, &parsed.org_id);
                 let mut ports = MutationPorts {
                     exec: &mut *exec,

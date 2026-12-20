@@ -75,11 +75,15 @@ pub(super) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     if let Some(manifest) = projection.get("documentManifest") {
         let (_, id, organization_id) = served_identity(manifest, "documentId")?;
         false_records.extend(hold_document(storage, id, organization_id)?);
-        for paths in ["authorizingContainerPaths", "linkedContainerPublicPaths"] {
-            let paths = projection.get(paths).and_then(Value::as_array);
-            for container in paths.into_iter().flatten() {
-                hold_path(storage, container, &mut held, &mut false_records)?;
-            }
+        let folders = |paths| projection.get(paths).and_then(Value::as_array);
+        for container in folders("authorizingContainerPaths").into_iter().flatten() {
+            hold_path(storage, container, &mut held, &mut false_records)?;
+        }
+        // No checkpoint is compared with these, so they may be outdated and must set
+        // nothing right.
+        let mut outdated = BTreeSet::new();
+        for container in folders("linkedContainerPublicPaths").into_iter().flatten() {
+            hold_path(storage, container, &mut held, &mut outdated)?;
         }
     } else {
         hold_path(storage, projection, &mut held, &mut false_records)?;
