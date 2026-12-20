@@ -24,6 +24,11 @@ export class EngineRemoteWorkflowError extends Error {
   }
 }
 
+/** Its caller stopped a workflow that was still waiting to start. */
+export class WorkflowNotStartedError extends Error {
+  override readonly name = "WorkflowNotStartedError";
+}
+
 export function isEngineSyncHttpBusyError(error: unknown): boolean {
   const message = unknownErrorMessage(error);
   return (

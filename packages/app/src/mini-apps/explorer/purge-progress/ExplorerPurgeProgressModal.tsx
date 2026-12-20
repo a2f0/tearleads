@@ -8,7 +8,11 @@ import {
   MiniAppStatus,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { EXPLORER_LABELS, getExplorerPurgeProgressStatus } from "../labels";
+import {
+  EXPLORER_LABELS,
+  getExplorerPurgeProgressStatus,
+  getExplorerPurgeStoppedStatus,
+} from "../labels";
 import type { ExplorerPurgeRunState } from "./useExplorerPurgeRun";
 
 function getExplorerPurgeStatusText(run: ExplorerPurgeRunState): string {
@@ -21,14 +25,15 @@ function getExplorerPurgeStatusText(run: ExplorerPurgeRunState): string {
     case "done":
       return EXPLORER_LABELS.purgeProgressDoneStatus;
     case "cancelled":
-      // The purge reports progress before its first destructive step, and a
-      // remote delete can land even when its item later fails or throws, so
-      // only a run stopped before any progress deleted nothing.
-      return run.progress
-        ? EXPLORER_LABELS.purgeProgressCancelledStatus
-        : EXPLORER_LABELS.purgeProgressCancelledUntouchedStatus;
+      // The engine reports what is gone when one of its runs ends. One that
+      // failed can have deleted something as well, and nobody hears of it.
+      return run.progress && run.progress.completedCount > 0
+        ? getExplorerPurgeStoppedStatus(run.progress)
+        : EXPLORER_LABELS.purgeProgressStoppedStatus;
     case "failed":
       return run.error ?? EXPLORER_LABELS.purgeProgressPartialFailure;
+    case "unanswered":
+      return EXPLORER_LABELS.purgeProgressUnansweredError;
   }
 }
 
@@ -41,6 +46,7 @@ function ExplorerPurgeProgressDialog(params: {
   const titleId = useId();
   const actionButtonRef = useRef<HTMLButtonElement>(null);
   const isRunning = run.status === "running";
+  const isError = run.status === "failed" || run.status === "unanswered";
   const handleEscape = useCallback(() => {
     if (!isRunning) {
       onClose();
@@ -71,9 +77,9 @@ function ExplorerPurgeProgressDialog(params: {
           className="explorer-purge-progress"
           label={run.title}
           percent={percent}
-          tone={run.status === "failed" ? "error" : "default"}
+          tone={isError ? "error" : "default"}
         />
-        <MiniAppStatus tone={run.status === "failed" ? "error" : "muted"}>
+        <MiniAppStatus tone={isError ? "error" : "muted"}>
           {getExplorerPurgeStatusText(run)}
         </MiniAppStatus>
         <MiniAppActions>

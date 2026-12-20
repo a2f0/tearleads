@@ -24,7 +24,7 @@ export interface TrashWorld {
 }
 
 /** Alice's laptop, with a Home folder and a Trash. */
-async function createTrashWorld(world: World): Promise<TrashWorld> {
+export async function createTrashWorld(world: World): Promise<TrashWorld> {
   const alice = await world.register("alice");
   const [laptop] = alice.devices;
   if (!laptop) throw new Error("Expected Alice's laptop");
@@ -44,6 +44,20 @@ export function trashWorlds(): () => Promise<TrashWorld> {
     world = await World.create();
     return createTrashWorld(world);
   };
+}
+
+/** A folder that Bob administers through a group, and his first device. */
+export async function shareThroughGroup({ alice, world }: TrashWorld) {
+  const bob = await world.register("bob");
+  const [device] = bob.devices;
+  if (!device) throw new Error("Expected Bob's device");
+  await world.addToOrganization(alice, bob);
+  const group = await world.createGroup(alice, "Admins of Shared");
+  await world.addToGroup(alice, group, bob);
+  const shared = await world.createFolder(alice, world.root(alice), "Shared");
+  const folder = await world.createFolder(alice, shared, "Folder");
+  await world.shareWithGroup(alice, shared, group, "admin");
+  return { bob, device, folder, group };
 }
 
 /** A second device that has read `documents`. */

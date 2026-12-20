@@ -75,6 +75,17 @@ export interface EngineDocumentStoreState {
   writeChain: Promise<void>;
 }
 
+/** The file that the engine recorded for a slot in its last answer. */
+export function recordedStorageKey(
+  state: Pick<EngineDocumentStoreState, "engineSession">,
+  slotId: string,
+): string | undefined {
+  const key = state.engineSession?.attachments.find(
+    (attachment) => attachment.slotId === slotId,
+  )?.storageKey;
+  return key || undefined;
+}
+
 /** Why something typed here could not be stored, if so. */
 export function unsavedReasonOf(
   state: EngineDocumentStoreState,

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
-import { heldSummary } from "../harness/world";
+import { heldSummary, type SharedDocument } from "../harness/world";
 import {
   committedLinks,
   moveDocument,
@@ -13,12 +13,23 @@ import {
   openPhone,
   purged,
   requestsOf,
+  shareThroughGroup,
   shownFolder,
   trashWorlds,
   withholdMoves,
 } from "./trashPurgePlacement.testUtils";
 
 const setUpTrash = trashWorlds();
+
+/** A folder in the Trash, and a document that is both in it and in Home. */
+async function setUpLinkedDocument() {
+  const setup = await setUpTrash();
+  const { alice, home, trash, world } = setup;
+  const folder = await world.createFolder(alice, trash, "Folder");
+  const document = await world.createDocument(alice, folder, "in two folders");
+  await world.linkDocument(alice, document, home);
+  return { ...setup, document, folder };
+}
 
 test("emptying Trash purges what is still in it and keeps what another device took out", async () => {
   const setup = await setUpTrash();
@@ -63,6 +74,38 @@ test("a document deleted forever after another device took it out of Trash is ke
   });
   expect(await shownFolder(phone, document)).toBe(home.id);
   expect(await readText(laptop, world.documentRef(document))).toBe("restored");
+  expectNoSecurityIncidents(world);
+}, 240_000);
+
+test("a document moved to where the user may not read it does not stop the rest", async () => {
+  const setup = await setUpTrash();
+  const { alice, home, laptop, world } = setup;
+  const { device: phone, folder } = await shareThroughGroup(setup);
+  const ids: [localId: string, document: SharedDocument][] = [];
+  for (const text of ["one", "two"]) {
+    const document = await world.createDocument(alice, folder, text);
+    await phone.holdFolder(folder.id);
+    expect(await readText(phone, world.documentRef(document))).toBe(text);
+    ids.push([(await heldSummary(phone, document)).id, document]);
+  }
+  // The phone deletes in this order, so the hidden one comes first.
+  ids.sort(([a], [b]) => (a < b ? -1 : 1));
+  const [hidden, doomed] = ids.map(([, document]) => document);
+  if (!hidden || !doomed) throw new Error("Expected two documents");
+  const kept = await readText(laptop, world.documentRef(hidden));
+  await phone.idle();
+  withholdMoves(phone);
+  await moveDocument(world, laptop, hidden, folder, home);
+
+  const tree = await phone.tree();
+  const { requests, result } = await requestsOf(phone, () =>
+    tree.purgeContainer(folder.id),
+  );
+  expect(result).toBe(false);
+  expect(requests).toContain(purged(doomed));
+  for (const device of [phone, laptop]) await expectGone(device, doomed);
+  expect(kept).not.toBeNull();
+  expect(await readText(laptop, world.documentRef(hidden))).toBe(kept);
   expectNoSecurityIncidents(world);
 }, 240_000);
 
@@ -116,14 +159,12 @@ test("an empty folder that another device restored is not deleted", async () => 
   expect(nodes.find(({ id }) => id === folder.id)?.parentId).toBe(home.id);
   // The API would delete Inner: it is still below the folder selected here.
   expect(nodes.find(({ id }) => id === inner.id)?.parentId).toBe(folder.id);
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a document taken out of a folder that is gone does not stop the rest", async () => {
-  const setup = await setUpTrash();
-  const { alice, home, laptop, trash, world } = setup;
-  const folder = await world.createFolder(alice, trash, "Folder");
-  const inBoth = await world.createDocument(alice, folder, "also at home");
-  await world.linkDocument(alice, inBoth, home);
+  const setup = await setUpLinkedDocument();
+  const { alice, document: inBoth, folder, home, laptop, trash, world } = setup;
   const loose = await world.createDocument(alice, trash, "loose");
   const phone = await openPhone(setup, [inBoth, loose]);
   withholdMoves(phone);
@@ -139,11 +180,8 @@ test("a document taken out of a folder that is gone does not stop the rest", asy
 }, 240_000);
 
 test("a folder restored while a document is being unlinked from it keeps the document", async () => {
-  const setup = await setUpTrash();
-  const { alice, home, laptop, trash, world } = setup;
-  const folder = await world.createFolder(alice, trash, "Restored");
-  const document = await world.createDocument(alice, folder, "in two folders");
-  await world.linkDocument(alice, document, home);
+  const setup = await setUpLinkedDocument();
+  const { alice, document, folder, home, laptop, trash, world } = setup;
   const phone = await openPhone(setup, [document]);
   withholdMoves(phone);
   const tree = await phone.tree();
@@ -189,6 +227,7 @@ test("a document kept while it has an unsent edit still sends it", async () => {
     "the laptop to receive the kept edit",
   );
   expect(await shownFolder(phone, document)).toBe(home.id);
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a document purged along with its folder leaves a device that only syncs", async () => {

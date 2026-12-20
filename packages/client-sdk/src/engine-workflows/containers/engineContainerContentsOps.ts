@@ -10,6 +10,7 @@ import {
   runEngineShareContainerWithUser,
 } from "../org/engineContainerShareWorkflow";
 import { mapEngineProjectionContainerToNode } from "./engineContainerMappers";
+import { runEngineContainerPurge } from "./engineContainerPurge";
 import {
   type EngineContainerOpsContext,
   ensureEngineSystemContainer,
@@ -253,15 +254,6 @@ function createEngineContainerMetadataOps(
   };
 }
 
-/** Whether a deletion left out something that had been moved or was still in use. */
-function keptSomething(data: Readonly<Record<string, unknown>>): boolean {
-  const { keptContainerIds, keptDocumentCount } = data;
-  return (
-    (typeof keptDocumentCount === "number" && keptDocumentCount > 0) ||
-    (Array.isArray(keptContainerIds) && keptContainerIds.length > 0)
-  );
-}
-
 function createEngineContainerDeleteAndShareOps(
   ctx: EngineContainerOpsContext,
 ): Pick<
@@ -277,28 +269,12 @@ function createEngineContainerDeleteAndShareOps(
     ctx.getRuntime().auth.organizationId ??
     null;
 
-  const runDeleteOrPurge = async (
-    command: Parameters<typeof runEngineContainerDeletePurge>[1],
-    operation: Parameters<typeof runEngineContainerDeletePurge>[2],
+  const falseOnError = async (
     errorMessage: string,
+    work: () => Promise<boolean>,
   ): Promise<boolean> => {
     try {
-      const outcome = await runEngineContainerDeletePurge(
-        ctx.client,
-        command,
-        operation,
-      );
-      await ctx.refreshLocalContainers();
-      if (outcome.mode === "local") {
-        if ("deleted" in outcome.result) return outcome.result.deleted;
-        if (operation === "purgeContainer") {
-          return outcome.result.deletedContainerIds.includes(
-            outcome.result.rootContainerId,
-          );
-        }
-        return true;
-      }
-      return !keptSomething(outcome.data);
+      return await work();
     } catch (error) {
       ctx.logError(errorMessage, error);
       return false;
@@ -307,22 +283,32 @@ function createEngineContainerDeleteAndShareOps(
 
   return {
     deleteContainer: (containerId) =>
-      runDeleteOrPurge(
-        { containerId, method: "deleteContainer" },
-        "deleteContainer",
-        "Failed to delete container in engine",
+      falseOnError("Failed to delete container in engine", async () => {
+        const outcome = await runEngineContainerDeletePurge(
+          ctx.client,
+          { containerId, method: "deleteContainer" },
+          "deleteContainer",
+        );
+        await ctx.refreshLocalContainers();
+        return outcome.mode === "local" && "deleted" in outcome.result
+          ? outcome.result.deleted
+          : true;
+      }),
+    emptyTrash: (trashContainerId, options) =>
+      falseOnError("Failed to empty trash in engine", () =>
+        runEngineContainerPurge(
+          ctx,
+          { method: "emptyTrash", trashContainerId },
+          options,
+        ),
       ),
-    emptyTrash: (trashContainerId) =>
-      runDeleteOrPurge(
-        { method: "emptyTrash", trashContainerId },
-        "emptyTrash",
-        "Failed to empty trash in engine",
-      ),
-    purgeContainer: (containerId) =>
-      runDeleteOrPurge(
-        { containerId, method: "purgeContainer" },
-        "purgeContainer",
-        "Failed to purge container in engine",
+    purgeContainer: (containerId, options) =>
+      falseOnError("Failed to purge container in engine", () =>
+        runEngineContainerPurge(
+          ctx,
+          { containerId, method: "purgeContainer" },
+          options,
+        ),
       ),
 
     async shareWithUser(containerId, userId, accessLevel) {

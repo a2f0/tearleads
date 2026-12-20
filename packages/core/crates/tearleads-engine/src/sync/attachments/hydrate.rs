@@ -1,7 +1,7 @@
 //! Verified attachment blob hydration (`hydrate.ts` parity, enforcing
 //! `AttachmentContentIdentity.tla` and `AttachmentKeyReachability.tla`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
@@ -307,6 +307,23 @@ pub(crate) fn rejected_binding_key(
     content_sha256: &str,
 ) -> String {
     format!("{slot_id}\0{binding_id}\0{content_sha256}")
+}
+
+/// Pairs every slot that needs a download with the binding the server lists.
+pub(crate) fn slots_to_hydrate(
+    slots: &[DocumentAttachmentSlotIntent],
+    bindings: &[BlobAttachmentSummaryWire],
+    held_slots: &tearleads_core::canonical::StringMap<(String, Option<String>)>,
+    rejected: &BTreeSet<String>,
+) -> VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)> {
+    slots
+        .iter()
+        .filter_map(|slot| {
+            let binding = bindings.iter().find(|b| b.slot_id == slot.slot_id)?;
+            should_hydrate_slot(slot, binding, held_slots, rejected)
+                .then(|| (slot.clone(), binding.clone()))
+        })
+        .collect()
 }
 
 pub(crate) fn should_hydrate_slot(
