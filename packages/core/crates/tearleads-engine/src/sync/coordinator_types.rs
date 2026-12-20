@@ -325,6 +325,11 @@ impl OrganizationPauseGate {
     }
 
     pub(super) fn park(&mut self, key: String, kind: SyncLaneKind) {
+        if let Some(existing) = self.parked_lanes.get(&key)
+            && super::false_deletions::preserves_existing_local_id(existing, &kind)
+        {
+            return;
+        }
         self.parked_lanes.insert(key, kind);
     }
 

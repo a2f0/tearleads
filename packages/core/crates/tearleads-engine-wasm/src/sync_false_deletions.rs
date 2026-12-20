@@ -23,11 +23,20 @@ impl WasmSyncRuntime {
     /// Asks for one document per organization that has not already ended unsettled
     /// in this session: its check settles all the other documents of that organization.
     pub(crate) fn enqueue_doubtful_deletions<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
+        self.enqueue_doubtful_deletions_except(storage, &BTreeSet::new());
+    }
+
+    fn enqueue_doubtful_deletions_except<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        skip_orgs: &BTreeSet<String>,
+    ) {
         let mut by_org: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for it in list_contradicted_deletions(storage).unwrap_or_default() {
             if !self
                 .unsettled_deletion_orgs
                 .contains(&it.known_organization_id)
+                && !skip_orgs.contains(&it.known_organization_id)
             {
                 by_org
                     .entry(it.known_organization_id)
@@ -97,18 +106,17 @@ impl WasmSyncRuntime {
                     );
                 }
             }
-            DeletionCheckOutcome::Kept => {
-                self.enqueue_doubtful_deletions(storage);
-            }
-            DeletionCheckOutcome::Unsettled => {
-                let has_paused = doubtful_deletion_organizations(storage, &doc_op.document_id)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .any(|org| {
-                        !self.unsettled_deletion_orgs.contains(&org)
-                            && self.engine.is_organization_sync_blocked(&org)
-                    });
-                if has_paused {
+            DeletionCheckOutcome::Kept | DeletionCheckOutcome::Unsettled => {
+                let paused_orgs: BTreeSet<String> =
+                    doubtful_deletion_organizations(storage, &doc_op.document_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|org| {
+                            !self.unsettled_deletion_orgs.contains(org)
+                                && self.engine.is_organization_sync_blocked(org)
+                        })
+                        .collect();
+                if !paused_orgs.is_empty() {
                     let kind = if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
                         SyncLaneKind::MetadataDocumentSync {
                             container_id: doc_op.local_id.clone(),
@@ -121,6 +129,9 @@ impl WasmSyncRuntime {
                         }
                     };
                     self.engine.park_lane(doc_op.admitted_key.clone(), kind);
+                }
+                if matches!(outcome, DeletionCheckOutcome::Kept) {
+                    self.enqueue_doubtful_deletions_except(storage, &paused_orgs);
                 }
             }
         }

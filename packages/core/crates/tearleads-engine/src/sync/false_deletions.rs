@@ -127,19 +127,31 @@ pub struct DoubtfulCheckTarget<'a> {
     pub now_iso: &'a str,
 }
 
+/// Returns `true` when `incoming` is a synthetic deletion-check `DocumentSync`
+/// lane (`local_id == ""`) and `existing` already carries a real `local_id`.
+pub(super) fn preserves_existing_local_id(
+    existing: &SyncLaneKind,
+    incoming: &SyncLaneKind,
+) -> bool {
+    matches!(
+        (existing, incoming),
+        (
+            SyncLaneKind::DocumentSync {
+                local_id: existing_id,
+                ..
+            },
+            SyncLaneKind::DocumentSync {
+                local_id: incoming_id,
+                ..
+            },
+        ) if !existing_id.is_empty() && incoming_id.is_empty()
+    )
+}
+
 impl SyncEngine {
     /// Requests a synthetic contradicted-deletion check for `document_id` without
     /// clobbering any existing real `local_id` on the same document lane.
     pub fn request_doubtful_deletion_check(&mut self, document_id: String) {
-        let key = format!("doc:{document_id}");
-        if let Some(existing) = self.scheduler().lanes.get(&key)
-            && let SyncLaneKind::DocumentSync { local_id, .. } = &existing.kind
-            && !local_id.is_empty()
-        {
-            let local_id = local_id.clone();
-            self.request_document_sync(local_id, document_id);
-            return;
-        }
         self.request_document_sync(String::new(), document_id);
     }
 

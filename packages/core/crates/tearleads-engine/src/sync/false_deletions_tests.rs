@@ -304,3 +304,52 @@ fn blocking_coordinator_requeues_metadata_sync_after_reversal() {
         "{queued:?}"
     );
 }
+
+#[test]
+fn synthetic_requeue_or_park_never_clobbers_real_local_id() {
+    let mut engine = new_test_engine(&[]);
+    engine.request_document_sync("note-real".to_owned(), DOC_ID.to_owned());
+    // Re-queuing a synthetic check (empty local_id) on the same document key
+    // must keep the real local_id intact.
+    engine.request_document_sync(String::new(), DOC_ID.to_owned());
+    let admitted = engine.scheduler_mut().admit_next(1_000).unwrap();
+    assert_eq!(
+        admitted.kind,
+        SyncLaneKind::DocumentSync {
+            local_id: "note-real".to_owned(),
+            document_id: DOC_ID.to_owned(),
+        }
+    );
+    engine
+        .scheduler_mut()
+        .settle_success(&admitted.key, admitted.token);
+
+    // Parking a synthetic lane must also preserve an already-parked real lane.
+    let key = format!("doc:{DOC_ID}");
+    engine.park_lane(
+        key.clone(),
+        SyncLaneKind::DocumentSync {
+            local_id: "note-real".to_owned(),
+            document_id: DOC_ID.to_owned(),
+        },
+    );
+    engine.park_lane(
+        key,
+        SyncLaneKind::DocumentSync {
+            local_id: String::new(),
+            document_id: DOC_ID.to_owned(),
+        },
+    );
+    engine
+        .scheduler_mut()
+        .cancel_document_lanes("note-real", Some(DOC_ID));
+    engine.replay_parked_lanes();
+    let replayed = engine.scheduler_mut().admit_next(2_000).unwrap();
+    assert_eq!(
+        replayed.kind,
+        SyncLaneKind::DocumentSync {
+            local_id: "note-real".to_owned(),
+            document_id: DOC_ID.to_owned(),
+        }
+    );
+}
