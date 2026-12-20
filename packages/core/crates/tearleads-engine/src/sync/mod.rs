@@ -15,6 +15,7 @@ mod cited_paths_floors;
 mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
+mod container_path_access;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
@@ -25,6 +26,18 @@ mod containers_root_crawl;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
 pub mod containers_wire;
+#[cfg(test)]
+mod content_key_authority_tests;
+#[cfg(test)]
+mod content_key_rotation_tests;
+#[cfg(test)]
+mod content_key_signer_device;
+#[cfg(test)]
+mod content_key_signer_fixture;
+#[cfg(test)]
+mod content_key_signer_folder;
+#[cfg(test)]
+mod content_key_signer_tests;
 /// Top-level imperative sync engine coordinator (`SyncEngine`).
 pub mod coordinator;
 mod coordinator_exec;
@@ -129,19 +142,38 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
+/// Whether a folder has the current key of every group it is shared with.
+pub mod folder_group_keys;
+mod group_owners;
+#[cfg(test)]
+mod group_owners_tests;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
 pub mod http_preparation;
 mod http_session;
+#[cfg(test)]
+mod listed_epoch_tests;
 mod listing_reads;
 #[cfg(test)]
 mod listing_reads_tests;
 /// Cryptographically verified local-only root and system container reconciliation.
 pub mod local_root_reconcile;
 mod local_root_reconcile_fold;
+pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod organization_admins;
+#[cfg(test)]
+mod organization_admins_directory_tests;
+#[cfg(test)]
+mod organization_admins_folder_fixtures;
+#[cfg(test)]
+mod organization_admins_folder_tests;
+#[cfg(test)]
+mod organization_admins_other_org_tests;
+#[cfg(test)]
+mod organization_admins_tests;
 mod origin;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
@@ -203,6 +235,7 @@ mod step_attach_upload_retry;
 /// Resumable step-phase state machine for `DocumentSync`.
 pub mod step_doc;
 mod step_doc_finalize;
+mod step_doc_key_trust;
 mod step_doc_pull;
 mod step_doc_pull_apply;
 mod step_doc_pull_dek;
@@ -229,6 +262,10 @@ mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;
+mod step_policy_warmup_authority;
+mod step_policy_warmup_pages;
+#[cfg(test)]
+mod step_policy_warmup_pages_tests;
 mod step_policy_warmup_verify;
 mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.
@@ -247,6 +284,8 @@ mod step_recipient_refresh_tests;
 mod step_recipient_refresh_user_tests;
 mod step_repair;
 mod step_repair_carried;
+#[cfg(test)]
+mod step_repair_overtaken_tests;
 mod step_repair_post;
 #[cfg(test)]
 mod step_repair_stale_tests;

@@ -4,9 +4,11 @@ import type {
 } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
 import {
-  computeContainerMembershipSignatures,
   diffChangedContainerIds,
+  getContainerMembershipSignatures,
 } from "../../../stores/explorer/documentSummaryUtils";
+
+const NO_DOCUMENTS: ReadonlyArray<DocumentSummary> = [];
 
 function trackContainerSignatures(
   previous: ReadonlyMap<string, string> | null,
@@ -57,8 +59,8 @@ export function useExplorerViewProjectionSync(params: {
   );
   const lastViewRef = useRef(view);
   useEffect(() => {
-    // When the view (domain scope) rotates, reset the per-mount active-summaries +
-    // membership tracking so the new scope re-merges and re-signatures. Done here in
+    // When the view (domain scope) rotates, reset the per-mount tracking of rows
+    // and membership so the new scope re-merges and re-signatures. Done here in
     // the effect (commit phase) rather than during render — render-phase ref writes
     // can double-run under StrictMode / concurrent rendering.
     if (lastViewRef.current !== view) {
@@ -66,16 +68,21 @@ export function useExplorerViewProjectionSync(params: {
       lastActiveSummariesRef.current = null;
       lastContainerSignaturesRef.current = null;
     }
-    const applyFromView = () => {
-      const summariesMap = view.getSnapshot().documentSummariesByContainerId;
+    const applyFromView = (hasChange: boolean) => {
+      const { documentFolders, documentSummariesByContainerId } =
+        view.getSnapshot();
       const activeSummaries = activeContainerId
-        ? (summariesMap.get(activeContainerId) ?? [])
-        : [];
-      if (lastActiveSummariesRef.current !== activeSummaries) {
+        ? (documentSummariesByContainerId.get(activeContainerId) ??
+          NO_DOCUMENTS)
+        : NO_DOCUMENTS;
+      // The merge also has the item windows, Recovery and the open document's
+      // details read again. They show more than the view holds, so every change
+      // in the engine counts, not only one to these rows.
+      if (hasChange || lastActiveSummariesRef.current !== activeSummaries) {
         lastActiveSummariesRef.current = activeSummaries;
         mergeDocumentSummaries(activeSummaries);
       }
-      const nextSignatures = computeContainerMembershipSignatures(summariesMap);
+      const nextSignatures = getContainerMembershipSignatures(documentFolders);
       const changedContainerIds = diffChangedContainerIds(
         lastContainerSignaturesRef.current,
         nextSignatures,
@@ -93,7 +100,7 @@ export function useExplorerViewProjectionSync(params: {
       }
     };
 
-    applyFromView();
-    return view.subscribe(applyFromView);
+    applyFromView(false);
+    return view.subscribe(() => applyFromView(true));
   }, [activeContainerId, mergeDocumentSummaries, onDocumentLinksChanged, view]);
 }

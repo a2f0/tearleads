@@ -10,12 +10,13 @@ use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands_document_digests::SHARD_SQL;
 use crate::commands_document_summaries::{EXTRA_META_SQL, decode_extra_meta};
 #[cfg(test)]
 use crate::commands_query_scope::parse_scope_params;
 pub(crate) use crate::commands_query_scope::{
-    ParsedScopeParams, ScopeFilter, resolve_scope_filter_parsed, sql_placeholders, sql_raw_str,
-    sql_str, sql_u64,
+    ParsedScopeParams, ScopeFilter, resolve_scope_filter_parsed, sql_placeholders,
+    sql_placeholders_from, sql_raw_str, sql_str, sql_u64,
 };
 #[cfg(test)]
 pub(crate) use crate::commands_query_scope::{opt_offset, parse_opt_str_list};
@@ -24,6 +25,7 @@ use crate::commands_search::{
     SearchDocumentsCoreInput, SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore,
     search_documents_core,
 };
+use crate::document_placements::{in_container_sql, one_in_container_sql};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
 #[derive(Clone)]
@@ -42,11 +44,13 @@ pub(crate) struct DocExtraMeta {
     pub(crate) avatar: Option<DocAvatarMeta>,
 }
 
+#[derive(Default)]
 pub(crate) struct ListAllDocumentsCoreInput<'a> {
     pub(crate) container_id: Option<&'a str>,
     pub(crate) document_kind: Option<&'a str>,
     pub(crate) organization_id: Option<&'a str>,
     pub(crate) require_hydrated: bool,
+    pub(crate) shards: Option<&'a [String]>,
     pub(crate) sort: &'a str,
     pub(crate) offset: usize,
     pub(crate) limit: usize,
@@ -169,39 +173,13 @@ pub(crate) fn decode_proj_row(row: &SqlRow) -> Option<DocumentProjectionRecord> 
     })
 }
 
-const HYDRATED_SQL: &str =
+pub(crate) const HYDRATED_SQL: &str =
     "NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')";
 
-/// Matches a document that the container bound at `?idx` holds, as its place
-/// or as a link.
-fn in_container_sql(idx: usize) -> String {
-    format!(
-        "(p.container_id = ?{idx} OR EXISTS (SELECT 1 FROM \"document_container_projection\" l \
-          WHERE (l.document_id = p.local_id OR (p.document_id IS NOT NULL AND l.document_id = p.document_id)) \
-            AND l.container_id = ?{idx}))"
-    )
-}
-
-/// Lists documents across containers with optional filters.
-#[inline(never)]
-pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
-    host: &H,
+/// Selects the documents that match, as `p` with its `documents` row `d`.
+pub(crate) fn all_documents_filter(
     input: &ListAllDocumentsCoreInput<'_>,
-) -> Result<(Vec<DocumentProjectionRecord>, u64), (&'static str, String)> {
-    let order_sql = match input.sort {
-        "updated_desc" | "modified_desc" => "p.updated_at DESC, p.local_id ASC",
-        "updated_asc" | "modified_asc" => "p.updated_at ASC, p.local_id ASC",
-        "title_asc" | "name_asc" => "lower(p.title) ASC, p.local_id ASC",
-        "title_desc" | "name_desc" => "lower(p.title) DESC, p.local_id ASC",
-        "kind_asc" | "type_asc" => "p.document_kind ASC, lower(p.title) ASC, p.local_id ASC",
-        other => {
-            return Err((
-                "invalid_params",
-                format!("unsupported document sort '{other}'"),
-            ));
-        }
-    };
-
+) -> (String, Vec<SqlValue>) {
     let mut clauses = vec!["p.document_kind <> ?1".to_owned()];
     let mut bindings = vec![SqlValue::Text(
         ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
@@ -224,10 +202,38 @@ pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
         ));
         bindings.push(SqlValue::Text(org.to_owned()));
     }
+    if let Some(shards) = input.shards {
+        let places = sql_placeholders_from(bindings.len() + 1, shards.len());
+        clauses.push(format!("{SHARD_SQL} IN ({places})"));
+        bindings.extend(shards.iter().cloned().map(SqlValue::Text));
+    }
     if input.require_hydrated {
         clauses.push(HYDRATED_SQL.to_owned());
     }
-    let where_sql = clauses.join(" AND ");
+    (clauses.join(" AND "), bindings)
+}
+
+/// Lists documents across containers with optional filters.
+#[inline(never)]
+pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
+    host: &H,
+    input: &ListAllDocumentsCoreInput<'_>,
+) -> Result<(Vec<DocumentProjectionRecord>, u64), (&'static str, String)> {
+    let order_sql = match input.sort {
+        "updated_desc" | "modified_desc" => "p.updated_at DESC, p.local_id ASC",
+        "updated_asc" | "modified_asc" => "p.updated_at ASC, p.local_id ASC",
+        "title_asc" | "name_asc" => "lower(p.title) ASC, p.local_id ASC",
+        "title_desc" | "name_desc" => "lower(p.title) DESC, p.local_id ASC",
+        "kind_asc" | "type_asc" => "p.document_kind ASC, lower(p.title) ASC, p.local_id ASC",
+        other => {
+            return Err((
+                "invalid_params",
+                format!("unsupported document sort '{other}'"),
+            ));
+        }
+    };
+
+    let (where_sql, mut bindings) = all_documents_filter(input);
     let mut storage = HostStoragePort::new(host);
 
     let count_res = storage
@@ -277,6 +283,7 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
         document_kind: opt_str(params, "documentKind")?,
         organization_id: opt_str(params, "organizationId")?,
         require_hydrated: opt_bool(params, "requireHydrated", false)?,
+        shards: None,
         sort: opt_str(params, "sort")?.unwrap_or("updated_desc"),
         offset: opt_offset(params)?,
         limit: opt_limit(params, "limit", 200, 2000)?,
@@ -317,7 +324,7 @@ pub(crate) fn find_document_summary_core<H: EngineHostCallbacks>(
     let mut bindings = vec![SqlValue::Text(document_id.to_owned())];
     if let Some(container_id) = container_id {
         matching.push_str(" AND ");
-        matching.push_str(&in_container_sql(2));
+        matching.push_str(&one_in_container_sql(2));
         bindings.push(SqlValue::Text(container_id.to_owned()));
     }
     if require_hydrated {

@@ -22,6 +22,7 @@ use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
+use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
@@ -88,7 +89,7 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 document_id,
                 &parsed.current_linked,
                 parsed.prev_manifest_hash,
-                parsed.current_ck_epoch,
+                ManifestEpoch::of_state(parsed.doc_state)?,
                 now_iso,
             )?;
             Ok(Some(unchanged_link_set(document_id, parsed)))
@@ -100,7 +101,7 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 document_id,
                 &parsed.current_linked,
                 parsed.prev_manifest_hash,
-                parsed.current_ck_epoch,
+                ManifestEpoch::of_state(parsed.doc_state)?,
                 now_iso,
             )?;
             Ok(Some(unchanged_link_set(document_id, parsed)))
@@ -324,7 +325,7 @@ fn commit_link_set_success<S: StoragePort + ?Sized>(
         document_id,
         &sub.next_linked_ids,
         &sub.next_manifest_hash,
-        sub.final_ck_epoch,
+        ManifestEpoch::of_projection(&sub.primed_projection)?,
         now_iso,
     )?;
     exec.prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);

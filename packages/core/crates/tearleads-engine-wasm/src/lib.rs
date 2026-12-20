@@ -1,7 +1,7 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
 //! `tearleads-client`, and `tearleads-core`.
 //!
-//! Runs full 76-table SQLite migrations, Loro CRDT document editing, all 26
+//! Runs full 77-table SQLite migrations, Loro CRDT document editing, all 26
 //! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
 //! search, calendar queries, and verified `.tbu` v19 backup/restore
 //! synchronously in-thread over the Dedicated Worker's co-located
@@ -28,6 +28,7 @@ mod commands_containers_summary;
 mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_doc_relink_restore;
+mod commands_document_digests;
 mod commands_document_summaries;
 mod commands_documents;
 mod commands_enrolled_signer;
@@ -90,6 +91,7 @@ mod commands_thumbnails;
 mod commands_verified_device_read;
 mod commands_verified_read;
 mod db_characteristics;
+mod document_placements;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod host_frame;
@@ -163,6 +165,7 @@ mod sync_runtime_events;
 mod sync_state;
 mod sync_step_lanes;
 mod sync_step_setup;
+mod sync_stored_device;
 mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
@@ -240,6 +243,10 @@ mod tests_proto_org;
 mod tests_proto_org_typed;
 #[cfg(test)]
 mod tests_proto_queries;
+#[cfg(test)]
+mod tests_proto_query_contacts;
+#[cfg(test)]
+mod tests_proto_query_digests;
 #[cfg(test)]
 mod tests_proto_query_lookup;
 #[cfg(test)]
@@ -342,6 +349,8 @@ mod tests_sql_codec;
 mod tests_sql_codec_vectors;
 #[cfg(test)]
 mod tests_sync;
+#[cfg(test)]
+mod tests_sync_credentials_device;
 #[cfg(test)]
 mod tests_sync_recovery_regression;
 #[cfg(test)]

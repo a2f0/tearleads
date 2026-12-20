@@ -45,7 +45,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         "async-proto-seed",
       );
 
-      expect((await asyncHost.version()).tableCount).toBe(76);
+      expect((await asyncHost.version()).tableCount).toBe(77);
       expect((await asyncHost.migrateSchema()).schemaVersion).toBe(28);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,
@@ -243,6 +243,8 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       expect((await asyncHost.listAllDocuments()).totalCount).toBe(0);
       expect(await asyncHost.loadDocumentSummary("missing-doc")).toBeNull();
       expect(await asyncHost.findDocumentSummary("missing-doc")).toBeNull();
+      expect(await asyncHost.digestDocuments()).toEqual([]);
+      expect(await asyncHost.digestDocumentFolders()).toEqual([]);
       expect(await asyncHost.searchDocuments("async")).toEqual([]);
       expect(
         (

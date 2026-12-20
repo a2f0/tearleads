@@ -50,6 +50,8 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "getDatabaseCharacteristics",
   "listLocalOrganizations",
   "listAllDocuments",
+  "digestDocuments",
+  "digestDocumentFolders",
   "loadDocumentSummary",
   "findDocumentSummary",
   "searchDocumentsDetailed",

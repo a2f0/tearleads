@@ -81,6 +81,7 @@ export {
   type DocumentAttributionRangesInput,
   type DocumentAttributionRangesPage,
   type DocumentContextValue,
+  type DocumentFolderFingerprints,
   type DocumentHistory,
   type DocumentHistoryChange,
   type DocumentHistoryStop,

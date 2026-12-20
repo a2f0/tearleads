@@ -24,6 +24,7 @@ use crate::crdt::{encode_base64, encode_version_vector, export_updates_since};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
 use super::SyncError;
+use super::container_path_access::resolve_verified_container_write_access_level;
 use super::crypto_dek::derive_document_content_key_commitment;
 use super::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
@@ -34,7 +35,6 @@ use super::document_write::{
     DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
-use super::executor_authz::resolve_verified_container_write_access_level;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::mutations::author::{

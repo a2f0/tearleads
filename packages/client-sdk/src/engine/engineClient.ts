@@ -11,6 +11,10 @@ import {
 } from "@tearleads/core/engine-wasm";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import {
+  describeEngineError,
+  invokeListenerSafely,
+} from "./engineClientListeners";
+import {
   canonicalizeSliceKey,
   createInitialSliceMachineState,
   type EngineClientLifecycleState,
@@ -53,24 +57,10 @@ function createSliceEntryMaps(): SliceEntryMaps {
   return createEngineSliceMapTable<SliceEntryBySlice>();
 }
 
-function describeEngineError(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  return String(error);
-}
-
-function invokeListenerSafely(listener: () => void): void {
-  try {
-    listener();
-  } catch {
-    // Subscriber errors must never disrupt sibling listeners or transport flow.
-  }
-}
-
 class EngineClientImpl implements EngineClient {
   private readonly bySlice: SliceEntryMaps = createSliceEntryMaps();
   private readonly accessOrder = new Map<string, EngineSliceId>();
+  private readonly engineRestartListeners = new Set<() => void>();
   private readonly httpMetricListeners = new Set<
     (event: EngineHttpMetricEvent) => void
   >();
@@ -111,9 +101,7 @@ class EngineClientImpl implements EngineClient {
               this.lifecycle = transitionEngineClientLifecycle(this.lifecycle, {
                 type: "DELETE_ABORTED",
               });
-              for (const slice of ENGINE_SLICE_IDS) {
-                this.invalidateSliceEntries(slice);
-              }
+              this.handleInvalidation(ENGINE_SLICE_IDS);
             }
           }
         });
@@ -127,6 +115,11 @@ class EngineClientImpl implements EngineClient {
     if (typeof transport.subscribePushEvents === "function") {
       this.hasTransportPush = true;
       this.unsubscribeTransportPush = transport.subscribePushEvents({
+        onEngineRestart: () => {
+          // Views are read again: what the old engine announced last may be lost.
+          this.handleInvalidation(ENGINE_SLICE_IDS);
+          this.emitTo(this.engineRestartListeners, undefined);
+        },
         onHttpMetric: (event) => this.emitTo(this.httpMetricListeners, event),
         onInvalidateSlices: (sliceKeys) => this.handleInvalidation(sliceKeys),
         onSyncError: (message) => this.emitTo(this.syncErrorListeners, message),
@@ -239,6 +232,10 @@ class EngineClientImpl implements EngineClient {
     };
   }
 
+  onEngineRestart(listener: () => void): () => void {
+    return this.subscribeSet(this.engineRestartListeners, listener);
+  }
+
   onHttpMetric(listener: (event: EngineHttpMetricEvent) => void): () => void {
     return this.subscribeSet(this.httpMetricListeners, listener);
   }
@@ -294,6 +291,7 @@ class EngineClientImpl implements EngineClient {
       this.bySlice[slice].clear();
     }
     this.accessOrder.clear();
+    this.engineRestartListeners.clear();
     this.httpMetricListeners.clear();
     this.syncStatusListeners.clear();
     this.syncErrorListeners.clear();

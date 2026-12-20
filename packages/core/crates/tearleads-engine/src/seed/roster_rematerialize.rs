@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
@@ -70,6 +71,21 @@ pub(super) fn snapshot_to_policy_ref(
     }
 }
 
+/// Records that the roster's groups are the organization's. The tool makes some of
+/// them itself, and a folder that names a group without an owner is refused.
+pub(super) fn pin_roster_group_owners<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    ctx: &RosterProvisioningContext<'_>,
+) -> Result<(), SeedError> {
+    let custom = ctx.existing_custom_groups.values();
+    for group in custom.chain([&ctx.member_group_policy]) {
+        let group_id = &group.head.principal_id;
+        let _ = pin_principal_policy_owner(storage, "group", group_id, ctx.organization_id)
+            .map_err(SyncError::from)?;
+    }
+    Ok(())
+}
+
 /// Builds `containerMutations` for every grant in `grants` (if any), attaches
 /// them to `signed_group.request_json`, commits `{ groupPolicy, organizationPolicy }`
 /// via `PUT /organizations/{org}/groups/{group_id}/policy-commit`, verifies &
@@ -99,6 +115,7 @@ where
         && let Some(remat) = remat_opt.as_deref_mut()
     {
         let merged = merge_group_policies(remat.mutation_ctx.group_policies, ctx, next_policy_ref);
+        pin_roster_group_owners(remat.storage, ctx)?;
         let (planned, requests) = plan_rematerialization_batch(
             remat,
             crypto,

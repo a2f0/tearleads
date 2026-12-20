@@ -120,7 +120,7 @@ export class Device {
       createDeviceStorage(
         origin,
         label,
-        (upstream) => new DeviceTransport(upstream),
+        (upstream) => new DeviceTransport(upstream, label),
       );
     let engine!: EngineClient;
     let shell!: Tearleads;

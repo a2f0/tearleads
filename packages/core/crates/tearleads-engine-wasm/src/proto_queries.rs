@@ -5,10 +5,11 @@ use tearleads_client::repos::intents::delete_local_sync_notice;
 use tearleads_engine::editing::list_pending_downloads;
 use tearleads_proto::engine::v1::{
     ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, ContactSummary, ContainerSearchItem,
-    DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse, DocumentSummary,
-    EngineQueryServiceHandler, FindDocumentSummaryRequest, FindDocumentSummaryResponse,
-    ListAllDocumentsRequest, ListAllDocumentsResponse, ListCalendarSourcesRequest,
-    ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
+    DigestDocumentFoldersRequest, DigestDocumentFoldersResponse, DigestDocumentsRequest,
+    DigestDocumentsResponse, DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse,
+    DocumentSummary, EngineQueryServiceHandler, FindDocumentSummaryRequest,
+    FindDocumentSummaryResponse, ListAllDocumentsRequest, ListAllDocumentsResponse,
+    ListCalendarSourcesRequest, ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
     ListContactIdentityCandidatesResponse, ListContactsRequest, ListContactsResponse,
     ListDownloadHistoryRequest, ListDownloadHistoryResponse, ListPendingDownloadsRequest,
     ListPendingDownloadsResponse, ListPendingWritesRequest, ListPendingWritesResponse,
@@ -24,7 +25,9 @@ use crate::commands_calendar_queries::{
 };
 use crate::commands_contacts::{
     ListContactIdentityCandidatesCoreInput, list_contact_identity_candidates_core,
+    load_contact_documents,
 };
+use crate::commands_document_digests::{digest_document_folders, digest_documents};
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
@@ -71,6 +74,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         &mut self,
         request: ListAllDocumentsRequest,
     ) -> Result<ListAllDocumentsResponse, Self::Error> {
+        let shards = decode_opt_string_list(request.shards.as_ref(), "shards")?;
         let input = ListAllDocumentsCoreInput {
             container_id: validate_opt_non_empty(request.container_id.as_deref(), "containerId")?,
             document_kind: validate_opt_non_empty(
@@ -82,19 +86,57 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
                 "organizationId",
             )?,
             require_hydrated: request.require_hydrated,
+            shards: shards.as_deref(),
             sort: decode_list_all_documents_sort(request.sort)?,
             offset: decode_opt_offset(request.offset)?,
             limit: validate_opt_limit(request.limit, "limit", 200, 2000)?,
         };
+        // The fingerprints have to be those of the rows that go with them.
+        let _read = ReadTransaction::begin(self.host);
         let (projs, total_count) =
             list_all_documents_core(self.host, &input).map_err(EngineProtoError::from_cmd_err)?;
         let mut storage = HostStoragePort::new(self.host);
         let documents = encode_rich_document_summaries_proto(&mut storage, &projs)
             .map_err(EngineProtoError::from_cmd_err)?;
+        let shards = match input.shards {
+            Some(_) => {
+                digest_documents(&mut storage, &input).map_err(EngineProtoError::from_cmd_err)?
+            }
+            None => Vec::new(),
+        };
         Ok(ListAllDocumentsResponse {
             documents,
             total_count,
+            shards,
         })
+    }
+
+    fn digest_documents(
+        &mut self,
+        request: DigestDocumentsRequest,
+    ) -> Result<DigestDocumentsResponse, Self::Error> {
+        let input = ListAllDocumentsCoreInput {
+            container_id: validate_opt_non_empty(request.container_id.as_deref(), "containerId")?,
+            document_kind: validate_opt_non_empty(
+                request.document_kind.as_deref(),
+                "documentKind",
+            )?,
+            ..ListAllDocumentsCoreInput::default()
+        };
+        let mut storage = HostStoragePort::new(self.host);
+        let shards =
+            digest_documents(&mut storage, &input).map_err(EngineProtoError::from_cmd_err)?;
+        Ok(DigestDocumentsResponse { shards })
+    }
+
+    fn digest_document_folders(
+        &mut self,
+        _request: DigestDocumentFoldersRequest,
+    ) -> Result<DigestDocumentFoldersResponse, Self::Error> {
+        let mut storage = HostStoragePort::new(self.host);
+        let folders =
+            digest_document_folders(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        Ok(DigestDocumentFoldersResponse { folders })
     }
 
     fn load_document_summary(
@@ -278,16 +320,21 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: ListContactsRequest,
     ) -> Result<ListContactsResponse, Self::Error> {
         let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?;
-        let limit = validate_opt_limit(request.limit, "limit", 500, 5000)?;
+        let limit = validate_opt_limit(request.limit, "limit", usize::MAX, usize::MAX)?;
+        let _read = ReadTransaction::begin(self.host);
         let mut storage = HostStoragePort::new(self.host);
         let contacts = list_contact_projections(&mut storage, container_id, limit)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let mut documents = load_contact_documents(&mut storage, container_id)
+            .map_err(EngineProtoError::from_cmd_err)?;
         Ok(ListContactsResponse {
             contacts: contacts
                 .into_iter()
-                .map(|c| ContactSummary {
+                .map(|c| (documents.remove(&c.local_id).unwrap_or_default(), c))
+                .map(|(document, c)| ContactSummary {
                     local_id: c.local_id,
-                    document_id: c.document_id,
+                    document_id: c.document_id.or(document.document_id),
+                    effective_access_level: document.effective_access_level,
                     container_id: c.container_id,
                     first_name: c.first_name,
                     last_name: c.last_name,

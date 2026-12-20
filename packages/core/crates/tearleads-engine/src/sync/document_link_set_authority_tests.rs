@@ -32,8 +32,9 @@ const OTHER: &str = "ctr-other";
 /// Admins answers for itself, the team is under Admins.
 const CASES: [(&str, bool); 4] = [(TEAM, true), (TEAM, false), (ADMINS, true), (ADMINS, false)];
 
-fn groups_served(org: &mut Organization) -> StringMap<Value> {
-    StringMap::from([ADMINS, TEAM].map(|id| (id.to_owned(), org.served_group(id))))
+fn policies_served(org: &mut Organization) -> StringMap<Value> {
+    let policies = [("organization", ORG), ("group", ADMINS), ("group", TEAM)];
+    StringMap::from(policies.map(|(kind, id)| (id.to_owned(), org.served(kind, id))))
 }
 
 /// Links Bob's document into the folder of `group`. His device has read and stored the
@@ -53,7 +54,7 @@ fn link_of_bob(
     let commit = org.author("create", TEAM, &create).unwrap();
     org.apply(&commit);
     let policy = group_of(&mut org, group);
-    let before = groups_served(&mut org);
+    let before = policies_served(&mut org);
     let mut elsewhere = Organization::new();
     elsewhere.apply(&commit);
     if joins {
@@ -61,7 +62,7 @@ fn link_of_bob(
         let commit = elsewhere.author("add-bob", group, &addition).unwrap();
         elsewhere.apply(&commit);
     }
-    let now = groups_served(&mut elsewhere);
+    let now = policies_served(&mut elsewhere);
 
     let (alice, bob) = (org.alice.actor(), org.bob.actor());
     let home = make_root_plan(&mut TestRng(61), ORG, FOLDER, &bob);

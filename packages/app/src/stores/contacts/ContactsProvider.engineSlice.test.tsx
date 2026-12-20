@@ -42,6 +42,7 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
       birthday: "1990-05-10",
       containerId: null,
       documentId: "remote-contact-1",
+      effectiveAccessLevel: null,
       encapsulationPublicKey: "enc-key-1",
       firstName: "Ada",
       isSelf: false,
@@ -255,6 +256,7 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
       birthday: "",
       containerId: null,
       documentId: "remote-contact-2",
+      effectiveAccessLevel: "read",
       encapsulationPublicKey: null,
       firstName: "Grace",
       isSelf: true,
@@ -276,6 +278,12 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
       "Grace",
     ]);
   });
+  // One contact shared for reading does not lock the others.
+  expect(captured.contacts?.canWrite).toBe(true);
+  expect(captured.contacts?.entries.map((entry) => entry.canWrite)).toEqual([
+    true,
+    false,
+  ]);
 
   // Closing the Rust engine seamlessly falls back to legacy contacts.
   await act(async () => {
@@ -308,6 +316,7 @@ test("ContactsProvider fails closed read-only when legacy store is unready and a
                 birthday: "",
                 containerId: null,
                 documentId: "doc-ro",
+                effectiveAccessLevel: null,
                 encapsulationPublicKey: null,
                 firstName: "ReadOnly",
                 isSelf: false,

@@ -79,9 +79,10 @@ const WAITING_FOR_ANOTHER_TAB_DESCRIPTION =
   "Another tab is restoring or updating your local database. Retrying automatically.";
 
 /**
- * What replaces the app while the database cannot serve it, or `null`. A wait
- * that only a reload ends outranks an app that is already open: it would take
- * edits that go nowhere.
+ * What replaces the app while the database cannot serve it, or `null`. An app
+ * that is already open stays through a short wait for another tab. It does not
+ * stay without an engine of its own version: it would take edits that go
+ * nowhere.
  */
 export function databaseBlock(
   status: DatabaseContextValue["status"],
@@ -89,6 +90,7 @@ export function databaseBlock(
 ): "busy" | "failed" | keyof typeof RELOAD_PANELS | null {
   if (engineWait === "other-version") return engineWait;
   if (status === "error") return "failed";
+  if (status === "ready" && engineWait === "busy") return null;
   return engineWait ?? null;
 }
 

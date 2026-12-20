@@ -92,6 +92,7 @@ export type {
 export type {
   DeviceFirst,
   DeviceFirstContainerContents,
+  DocumentFolderFingerprints,
   DocumentIndexes,
   DocumentIndexesSnapshot,
   DocumentIndexName,
