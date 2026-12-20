@@ -316,11 +316,11 @@ fn record_purge_conflict_incident<S: StoragePort + ?Sized>(
 /// recording the security incident), or another [`EngineBackupError`] variant
 /// leaving both SQLite and `blob_store` rolled back.
 #[allow(clippy::cast_precision_loss)]
-pub fn restore_local_backup_from_source<S, B, C, R, K, Src>(
+pub fn restore_local_backup_from_source<S, B, C, K, Src>(
     storage: &mut S,
     blob_store: &mut B,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     clock: &K,
     archive_source: &Src,
     options: &RestoreLocalBackupOptions<'_>,
@@ -329,7 +329,6 @@ where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
     Src: BlobByteSource + ?Sized,
 {
@@ -443,11 +442,11 @@ where
 /// # Errors
 /// Returns [`EngineBackupError::PurgeConflict`] on purge-pin conflict, or
 /// another [`EngineBackupError`] leaving both SQLite and `blob_store` rolled back.
-pub fn restore_local_backup<S, B, C, R, K>(
+pub fn restore_local_backup<S, B, C, K>(
     storage: &mut S,
     blob_store: &mut B,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     clock: &K,
     archive_bytes: &[u8],
     options: &RestoreLocalBackupOptions<'_>,
@@ -456,7 +455,6 @@ where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     let source = SliceBlobSource(archive_bytes);

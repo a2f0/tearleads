@@ -21,9 +21,9 @@ use crate::backup::{
     BackupSourceMetadata, EngineBackupError, ExportLocalBackupOptions, RestoreLocalBackupOptions,
 };
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::crdt::document_shape::read_document_text;
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, decode_version_vector, import_update_slice,
-    read_document_text,
 };
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
