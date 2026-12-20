@@ -8,17 +8,11 @@ use tearleads_client::repos::container_roles::{
     find_container_role_claim, list_claimed_child_roles,
 };
 use tearleads_client::repos::containers::get_container;
+use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
 
 use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
 use crate::sync_root_refresh::{RootListingRefreshEvent, RootListingRefreshState};
 use crate::sync_runtime::WasmSyncRuntime;
-
-/// Names the read of the roles listed under `parent_id` in the sync status while
-/// it fails. One answer can list several parents, and a parent whose roles were
-/// read must not hide the failure of another.
-fn claimed_roles_failure_key(parent_id: Option<&str>) -> String {
-    format!("containers:claimed_roles:{}", parent_id.unwrap_or("root"))
-}
 
 impl WasmSyncRuntime {
     pub(crate) fn enqueue_hydrated_container_followups<
@@ -89,6 +83,7 @@ impl WasmSyncRuntime {
                     unproven_role_ids,
                     confirmed_at: now_iso.clone(),
                 });
+                self.give_up_unreachable_roles();
             }
             Err(err) => {
                 self.engine
@@ -195,6 +190,14 @@ impl WasmSyncRuntime {
         }
         self.claimed_role_ids.extend(ids.iter().cloned());
         Ok(ids)
+    }
+
+    /// Ends a refresh that waits for roles while a failed listing holds the name
+    /// requests back. Waiting on would last as long as that listing fails.
+    pub(crate) fn give_up_unreachable_roles(&mut self) {
+        if self.engine.scheduler().is_held_back_by_failed_lane() {
+            self.transition_root_refresh(RootListingRefreshEvent::RolesOutOfReach);
+        }
     }
 
     /// Continues what waited for a folder's role once a sync of its name ended

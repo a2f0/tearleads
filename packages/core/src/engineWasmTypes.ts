@@ -98,6 +98,11 @@ export interface EngineWasmContainerSummary {
   readonly displayName: string | null;
   readonly icon?: string | null;
   readonly systemSlot: string | null;
+  /**
+   * A role that the unsigned listing claims and no signed head confirms yet. It
+   * only tells which folder's signed head to read; it is not the role.
+   */
+  readonly claimedSystemSlot?: string;
   readonly effectiveAccessLevel: string;
   readonly rootLaneMember: boolean;
   readonly localCreatedAt?: string;

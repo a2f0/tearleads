@@ -23,6 +23,17 @@ use crate::tests_wave8b_runtime::{init_authed_sync, seed_container, seed_doc_row
 
 const NOW: &str = "2026-12-19T00:00:00.000Z";
 
+/// Stores the name of a synced folder as read from `document_id`.
+pub(crate) fn seed_read_name(host: &NativeCallbackHost, folder: &str, document_id: &str) {
+    seed_doc_row(host, folder, document_id, "vv");
+    let mut storage = HostStoragePort::new(host);
+    let mut name = get_document(&mut storage, "documents", folder)
+        .unwrap()
+        .unwrap();
+    CONTAINER_METADATA_APP_KIND.clone_into(&mut name.app_kind);
+    let _ = upsert_document(&mut storage, &name).unwrap();
+}
+
 /// Stores a note and a folder that were read before, both listed as changed
 /// since. The note is in the folder. Their last sync `failed` or not.
 fn seed_owed(host: &NativeCallbackHost, name: &str, failed: bool) {

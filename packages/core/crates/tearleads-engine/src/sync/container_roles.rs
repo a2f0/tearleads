@@ -76,20 +76,20 @@ pub(super) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
         item.to_mut().metadata_document_id.clone_from(document_id);
     }
     // A system folder never moves, so a listing cannot take it elsewhere.
-    if held.system_slot.is_some()
-        && held.server_created_at.is_some()
-        && held.parent_id != listed.parent_id
-    {
-        item.to_mut().parent_id.clone_from(&held.parent_id);
+    let is_elsewhere =
+        held.parent_id != listed.parent_id || held.organization_id != listed.organization_id;
+    if is_elsewhere && held.system_slot.is_some() && held.server_created_at.is_some() {
+        let item = item.to_mut();
+        item.parent_id.clone_from(&held.parent_id);
+        item.organization_id.clone_from(&held.organization_id);
     }
     if !has_listed_role {
         item.to_mut().system_slot.clone_from(&held.system_slot);
     }
     // A signed head gives a role only where it puts the folder, so a listing
     // that shows it elsewhere is a reason to read that head again.
-    let is_open = !is_proven
-        || held.parent_id != listed.parent_id
-        || find_container_role_claim(tx, &listed.id)?.is_some();
+    let is_open =
+        !is_proven || is_elsewhere || find_container_role_claim(tx, &listed.id)?.is_some();
     let claim = listed
         .system_slot
         .as_deref()
@@ -136,6 +136,21 @@ fn signed_head_naming<'a>(
 pub(super) fn is_signed_name_of(projection: &Value, container_id: &str, document_id: &str) -> bool {
     projection.get("documentManifest").is_some()
         && signed_head_naming(projection, container_id, document_id).is_some()
+}
+
+/// Whether a verified answer to a name query holds the folder itself, because its
+/// signed head names another document than the one asked for.
+pub(super) fn names_another_document(
+    projection: &Value,
+    container_id: &str,
+    document_id: &str,
+) -> bool {
+    let leaf = || projection.get("path")?.as_array()?.last()?.get("state");
+    leaf().is_some_and(|state| {
+        let text = |field: &str| state.get(field).and_then(Value::as_str);
+        text("containerId") == Some(container_id)
+            && text("metadataDocumentId").is_some_and(|signed| signed != document_id)
+    })
 }
 
 /// Keeps a projection that was read earlier only if it holds the name of

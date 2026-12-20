@@ -4,7 +4,10 @@ import { readFolderName } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { type Folder, type User, World } from "../harness/world";
-import { aliceWithBob, editListedFolders } from "./listedFolder.testUtils";
+import {
+  editListedFolders,
+  privateAndSharedFolder,
+} from "./listedFolder.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
@@ -95,16 +98,12 @@ const CASES = [
 // document for it: one that Alice wrote, or one that Bob wrote for a folder of
 // his in a folder they share. The signed heads stay as they are, so the lie
 // never names the folder. The name still arrives: at once if only the listing
-// lied, and otherwise once the server answers honestly, with no new listing.
+// lied, and otherwise at the latest once the server answers honestly, with no
+// new listing.
 for (const { by, lie } of CASES) {
   test(`a folder keeps its signed name when ${by} wrote the other document (${lie})`, async () => {
     world = await World.create();
-    const { alice, bob, bobDevice } = await aliceWithBob(world);
-    const root = world.root(alice);
-    const target = await world.createFolder(alice, root, "Private");
-    const shared = await world.createFolder(alice, root, "Shared with Bob");
-    await world.shareWithUser(alice, shared, bob);
-    await bobDevice.holdFolder(shared.id);
+    const { alice, bob, shared, target } = await privateAndSharedFolder(world);
     const source =
       by === "Alice"
         ? shared
@@ -126,13 +125,9 @@ for (const { by, lie } of CASES) {
     await second.holdFolder(source.id);
     const name = await readFolderName(second, target.id);
     expect(edited()).toBeGreaterThan(0);
-    if (served) {
-      expect(name).not.toBe(source.name);
-      expect(served()).toBeGreaterThan(0);
-      expect(name).not.toBe("Private");
-    } else {
-      expect(name).toBe("Private");
-    }
+    expect(name).not.toBe(source.name);
+    if (served) expect(served()).toBeGreaterThan(0);
+    else expect(name).toBe("Private");
 
     isLying = false;
     const isNamed = async () =>

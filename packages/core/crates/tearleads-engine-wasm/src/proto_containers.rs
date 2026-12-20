@@ -92,6 +92,7 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         server_updated_at: c.server_updated_at.clone(),
         primary_document_id: item.primary_document_id,
         sync_state: sync_state.into(),
+        claimed_system_slot: item.claimed_system_slot,
     }
 }
 

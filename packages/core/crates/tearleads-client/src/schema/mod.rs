@@ -235,7 +235,7 @@ pub fn ensure_all_client_tables<S: StoragePort + ?Sized>(
     ensure_tables(storage, &tables, now_ms)
 }
 
-/// Migrates the local database and ensures every canonical table (all 68
+/// Migrates the local database and ensures every canonical table (all 69
 /// client-SDK tables, 6 external-content FTS5 virtual tables, and host
 /// projections) and index exists.
 ///

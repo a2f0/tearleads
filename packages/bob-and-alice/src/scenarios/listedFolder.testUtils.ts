@@ -63,6 +63,17 @@ export async function aliceWithBob(
   return { alice, bob, bobDevice };
 }
 
+/** Alice has a folder "Private", and one that Bob can read and has on his device. */
+export async function privateAndSharedFolder(world: World) {
+  const { alice, bob, bobDevice } = await aliceWithBob(world);
+  const root = world.root(alice);
+  const target = await world.createFolder(alice, root, "Private");
+  const shared = await world.createFolder(alice, root, "Shared with Bob");
+  await world.shareWithUser(alice, shared, bob);
+  await bobDevice.holdFolder(shared.id);
+  return { alice, bob, root, shared, target };
+}
+
 /** Moves `slot` from the folder that has it to `pretender` in the listing. */
 export function listSlotOn(
   device: Device,

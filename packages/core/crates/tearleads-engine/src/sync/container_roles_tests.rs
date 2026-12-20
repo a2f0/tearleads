@@ -34,18 +34,18 @@ use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 const NOW: &str = "2026-12-19T00:00:00.000Z";
-const TRASH: &str = "sys_v1_trash";
+pub(super) const TRASH: &str = "sys_v1_trash";
 const CONTACTS: &str = "sys_v1_contacts";
 
 /// A database that holds only the root folder.
-fn open_db() -> NativeSqliteConnection {
+pub(super) fn open_db() -> NativeSqliteConnection {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
     seed_container(&mut db, "root", "org-1", None, true);
     db
 }
 
-fn listed(slot: Option<&str>, document_id: &str) -> ContainerSummaryWire {
+pub(super) fn listed(slot: Option<&str>, document_id: &str) -> ContainerSummaryWire {
     ContainerSummaryWire {
         id: "folder".to_owned(),
         organization_id: "org-1".to_owned(),
@@ -62,7 +62,7 @@ fn listed(slot: Option<&str>, document_id: &str) -> ContainerSummaryWire {
 }
 
 /// Applies a listing of the folder and returns the names it asks to read.
-fn list(
+pub(super) fn list(
     db: &mut NativeSqliteConnection,
     slot: Option<&str>,
     document_id: &str,
@@ -70,7 +70,7 @@ fn list(
     list_under(db, "root", listed(slot, document_id))
 }
 
-fn list_under(
+pub(super) fn list_under(
     db: &mut NativeSqliteConnection,
     parent_id: &str,
     mut item: ContainerSummaryWire,
@@ -94,23 +94,23 @@ fn list_under(
     outcome.metadata_sync_container_ids
 }
 
-fn signed_state(parent_id: &str, slot: Option<&str>) -> Value {
+pub(super) fn signed_state(parent_id: &str, slot: Option<&str>) -> Value {
     json!({
         "containerId": "folder", "organizationId": "org-1", "parentContainerId": parent_id,
         "metadataDocumentId": "meta-signed", "systemSlot": slot,
     })
 }
 
-fn folder(db: &mut NativeSqliteConnection) -> ContainerRecord {
+pub(super) fn folder(db: &mut NativeSqliteConnection) -> ContainerRecord {
     get_container(db, "folder").unwrap().unwrap()
 }
 
-fn claim(db: &mut NativeSqliteConnection) -> Option<String> {
+pub(super) fn claim(db: &mut NativeSqliteConnection) -> Option<String> {
     find_container_role_claim(db, "folder").unwrap()
 }
 
 /// Stores the folder's name as read from `document_id`.
-fn read_name(db: &mut NativeSqliteConnection, document_id: &str) {
+pub(super) fn read_name(db: &mut NativeSqliteConnection, document_id: &str) {
     seed_document_stub(db, CONTAINER_METADATA_APP_KIND, "folder", document_id);
     let mut name = get_document(db, CONTAINER_METADATA_APP_KIND, "folder")
         .unwrap()
@@ -236,42 +236,6 @@ fn a_later_listing_replaces_what_an_unproven_one_said() {
     );
 }
 
-/// Bob can sign any role for a folder of his own.
-#[test]
-fn a_signed_role_counts_only_where_its_head_puts_the_folder() {
-    let mut other_org = signed_state("root", Some(TRASH));
-    other_org["organizationId"] = json!("org-bob");
-    for state in [signed_state("bobs-root", Some(TRASH)), other_org] {
-        let mut db = open_db();
-        let _ = list(&mut db, Some(TRASH), "meta-signed");
-        confirm_signed_container(&mut db, &state).unwrap();
-        assert_eq!(folder(&mut db).system_slot, None);
-        assert_eq!(claim(&mut db), None);
-    }
-}
-
-/// An earlier listing showed the folder where its signed role does not count.
-#[test]
-fn a_role_listed_in_the_wrong_place_first_is_looked_into_again() {
-    let mut db = open_db();
-    seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
-    let signed = signed_state("root", Some(TRASH));
-    let _ = list_under(&mut db, "elsewhere", listed(Some(TRASH), "meta-signed"));
-    confirm_signed_container(&mut db, &signed).unwrap();
-    read_name(&mut db, "meta-signed");
-    assert_eq!(folder(&mut db).system_slot, None);
-
-    for _ in 0..2 {
-        let asked = list(&mut db, Some(TRASH), "meta-signed");
-        assert_eq!(asked, [("folder".to_owned(), "meta-signed".to_owned())]);
-        assert_eq!(folder(&mut db).system_slot, None, "a claim is no proof");
-        assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
-    }
-    confirm_signed_container(&mut db, &signed).unwrap();
-    assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
-    assert_eq!(list(&mut db, Some(TRASH), "meta-signed"), [] as [_; 0]);
-}
-
 /// The id of a system folder can be predicted, so a listing can use the id of
 /// one that exists only on this device.
 #[test]
@@ -321,15 +285,20 @@ fn a_deleted_folder_leaves_no_claim() {
     assert_eq!(claim(&mut db), None);
 }
 
-const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
-const USER_ID: &str = "44444444-5555-4666-8777-888888888888";
-const DEVICE_ID: &str = "55555555-6666-4777-8888-999999999999";
+pub(super) const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
+pub(super) const USER_ID: &str = "44444444-5555-4666-8777-888888888888";
+pub(super) const DEVICE_ID: &str = "55555555-6666-4777-8888-999999999999";
 
 /// Answers a name query for `ctr-leaf-direct` with "meta-wrong", a document
 /// that the folder's signed head does not name.
-fn wrong_document_answer(rng: &mut TestRng, actor: &TestActor) -> Value {
-    let (mut batch, _, _) =
-        build_stale_ancestor_doc_fixture(rng, actor, ORG_ID, "meta-wrong", false);
+pub(super) fn wrong_document_answer(rng: &mut TestRng, actor: &TestActor) -> Value {
+    let (batch, _, _) = build_stale_ancestor_doc_fixture(rng, actor, ORG_ID, "meta-wrong", false);
+    as_name_answer(batch)
+}
+
+/// The answer to a query for one document, as one for the name of the folder
+/// `ctr-leaf-direct` that holds it.
+pub(super) fn as_name_answer(mut batch: Value) -> Value {
     let mut name = batch["results"][0]["projection"].clone();
     let path = name["authorizingContainerPaths"][0].take();
     let _ = name

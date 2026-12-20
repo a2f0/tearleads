@@ -1,6 +1,8 @@
 //! Writer-projection query construction, batch response decoding, and staged
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 
 use super::SyncError;
@@ -205,14 +207,18 @@ fn signed_metadata_document_id(container_proj: &Value) -> Option<&str> {
 }
 
 impl ProjectionTarget {
-    /// Follows an answer to a name query that holds only the folder, because
-    /// its signed head names another document than the one asked for. Once
-    /// verified, the folder corrects what a listing said about it.
-    pub(super) fn follow_answer(&mut self, projection: &Value) {
-        if let Self::ContainerMetadata { container_id, .. } = self
-            && projection.get("documentManifest").is_none()
-        {
-            *self = Self::Container(std::mem::take(container_id));
+    /// What `projection` holds as an answer to this query. The answer to a name
+    /// query is only the folder if its signed head names another document than
+    /// the one asked for. Once verified, the folder corrects what a listing said
+    /// about it. The query stays as it is, since a retry asks for the name again.
+    pub(super) fn answered_by(&self, projection: &Value) -> Cow<'_, Self> {
+        match self {
+            Self::ContainerMetadata { container_id, .. }
+                if projection.get("documentManifest").is_none() =>
+            {
+                Cow::Owned(Self::Container(container_id.clone()))
+            }
+            _ => Cow::Borrowed(self),
         }
     }
 }
@@ -280,7 +286,7 @@ fn decode_container_metadata_result(
             DecodedContainerProjectionItem::Failure { .. } => {}
             DecodedContainerProjectionItem::Projection {
                 container_id: cid,
-                projection: container_proj,
+                projection: mut container_proj,
                 metadata_document,
                 metadata_document_failure,
             } => {
@@ -298,6 +304,11 @@ fn decode_container_metadata_result(
                     && signed_metadata_document_id(&container_proj)
                         .is_some_and(|signed| signed != expected_did)
                 {
+                    // Only a document has this field, and what reads the answer
+                    // tells the two apart by it.
+                    if let Some(fields) = container_proj.as_object_mut() {
+                        let _ = fields.remove("documentManifest");
+                    }
                     return Ok((container_proj, Vec::new(), batch.used_citations));
                 }
                 if let Some(fail) = metadata_document_failure {

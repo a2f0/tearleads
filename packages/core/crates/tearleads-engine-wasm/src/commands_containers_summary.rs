@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_roles::list_container_role_claims;
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
@@ -41,6 +42,7 @@ impl ContainerSyncStateKind {
 /// Enriched container summary computed once from SQLite + primary-doc Loro cache.
 pub(crate) struct EnrichedContainerSummary<'a> {
     pub(crate) record: &'a ContainerRecord,
+    pub(crate) claimed_system_slot: Option<String>,
     pub(crate) primary_document_id: Option<String>,
     pub(crate) sync_state: ContainerSyncStateKind,
 }
@@ -230,6 +232,10 @@ pub(crate) fn build_container_summaries<'a, S: StoragePort + ?Sized>(
     }
     let ids: Vec<String> = containers.iter().map(|c| c.id.clone()).collect();
     let batch = load_container_batch_meta(storage, &ids)?;
+    let mut claims: StringMap<String> = StringMap::new();
+    for (id, slot) in list_container_role_claims(storage).map_err(crate::cmd_errors::repo_err)? {
+        claims.insert(id, slot);
+    }
 
     let mut out = Vec::with_capacity(containers.len());
     for c in containers {
@@ -279,6 +285,7 @@ pub(crate) fn build_container_summaries<'a, S: StoragePort + ?Sized>(
         };
         out.push(EnrichedContainerSummary {
             record: c,
+            claimed_system_slot: claims.get(&c.id).cloned(),
             primary_document_id,
             sync_state,
         });

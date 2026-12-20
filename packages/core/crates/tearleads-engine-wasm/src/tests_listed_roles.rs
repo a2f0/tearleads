@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_roles::{
@@ -13,7 +15,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_engine::auth::derive_system_container_id;
-use tearleads_engine::sync::coordinator::{AdmittedLane, SyncLaneKind};
+use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind};
 
 use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -22,12 +24,12 @@ use crate::sync_intent_lanes::ReplayWorkItem;
 use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
 use crate::sync_intent_reconcile::tests::{seed_create, seed_create_intent_only};
 use crate::test_host::NativeCallbackHost;
-use crate::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_synced_ctr};
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
 
-const NOW: &str = "2026-12-19T00:00:00.000Z";
+pub(crate) const NOW: &str = "2026-12-19T00:00:00.000Z";
 pub(crate) const FOLDER_ID: &str = "40000000-0000-4000-8000-0000000000f1";
 pub(crate) const SLOT: &str = "sys_v1_contacts";
 pub(crate) const LISTED_NAME: &str = "40000000-0000-4000-8000-0000000000f2";
@@ -62,7 +64,7 @@ pub(crate) fn listed_folders(folders: &[(&str, Option<&str>)]) -> Value {
 }
 
 /// Signs in, and reads a listing that calls one folder Contacts.
-fn read_listing() -> (NativeCallbackHost, WasmEngineState, Value) {
+pub(crate) fn read_listing() -> (NativeCallbackHost, WasmEngineState, Value) {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let status = refresh_listing(&host, &mut state);
@@ -137,7 +139,7 @@ fn seed_queued_create(
 }
 
 /// Holds that create back, because the API said that its slot is taken.
-fn seed_held_create(storage: &mut HostStoragePort<'_, NativeCallbackHost>) {
+pub(crate) fn seed_held_create(storage: &mut HostStoragePort<'_, NativeCallbackHost>) {
     let hold = LocalIntentHold::Held {
         kind: "slot_taken".to_owned(),
         since: NOW.to_owned(),
@@ -157,7 +159,7 @@ fn next_create(host: &NativeCallbackHost, state: &WasmEngineState) -> Option<Str
     }
 }
 
-fn is_create_held(storage: &mut HostStoragePort<'_, NativeCallbackHost>) -> bool {
+pub(crate) fn is_create_held(storage: &mut HostStoragePort<'_, NativeCallbackHost>) -> bool {
     let copy = get_local_intent(storage, LocalIntentLane::ContainerCreate, "copy");
     copy.unwrap().unwrap().hold != LocalIntentHold::None
 }
@@ -289,9 +291,28 @@ fn roles_that_cannot_be_read_leave_the_listing_unconfirmed() {
     let status = deliver_http_json(&host, &mut state, request, 200, &listed_contacts());
 
     assert_eq!(status["rootListingConfirmed"], false);
-    let engine = &state.sync.as_ref().unwrap().engine;
-    let failing: Vec<&str> = engine.lane_errors().map(|(key, _)| key).collect();
-    assert_eq!(failing, [format!("containers:claimed_roles:{ROOT_ID}")]);
+    // The same folder is asked for once more. A request on its way keeps its
+    // failure until it ends.
+    let (request, _, url, _) = find_http_effect(&status).unwrap();
+    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+    let unchanged = empty_parent_pages_for_request(&status);
+    let _ = deliver_http_json(&host, &mut state, request, 200, &unchanged);
+    let engine = &mut state.sync.as_mut().unwrap().engine;
+    let failing = |engine: &SyncEngine| -> Vec<String> {
+        engine
+            .lane_errors()
+            .map(|(key, _)| key.to_owned())
+            .collect()
+    };
+    let expected = [format!("containers:claimed_roles:{ROOT_ID}")];
+    assert_eq!(failing(engine), expected);
+
+    // Another document's lane ends. Only the folder's own deletion ends this.
+    engine.drop_document_lanes("note", Some("doc-note"));
+    assert_eq!(failing(engine), expected);
+    engine.drop_container_lanes(&BTreeSet::from([ROOT_ID.to_owned()]));
+    let left = format!("{:?}", engine.scheduler());
+    assert_eq!(failing(engine), [] as [String; 0], "{left}");
 }
 
 #[test]

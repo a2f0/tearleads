@@ -339,15 +339,19 @@ impl WasmSyncRuntime {
         }
     }
 
+    /// Asks for the names that were never read, and for those of folders whose
+    /// listed role no signed head settled before the last session ended.
     fn enqueue_unhydrated_container_metadata<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
         let Ok(meta_res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT c.id, c.metadata_document_id
+            sql: r#"SELECT c.id, c.metadata_document_id, r.container_id AS claimed_id
                     FROM "containers" c
                     LEFT JOIN "documents" d
                       ON d.app_kind = ?1 AND d.local_id = c.id
+                    LEFT JOIN "container_role_claims" r ON r.container_id = c.id
                     WHERE c.metadata_document_id IS NOT NULL
                       AND c.metadata_document_id <> ''
-                      AND (d.local_id IS NULL OR COALESCE(d.snapshot_end_version, '') = '')
+                      AND (d.local_id IS NULL OR COALESCE(d.snapshot_end_version, '') = ''
+                           OR r.container_id IS NOT NULL)
                       AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
                     ORDER BY c.id ASC
                     LIMIT ?2"#
@@ -366,6 +370,9 @@ impl WasmSyncRuntime {
             ) {
                 self.engine
                     .request_metadata_document_sync(cid.clone(), meta_id.clone());
+                if matches!(row.columns.get("claimed_id"), Some(SqlValue::Text(_))) {
+                    self.claimed_role_ids.insert(cid.clone());
+                }
             }
         }
     }

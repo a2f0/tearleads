@@ -3,6 +3,8 @@
 //! (`SyncLaneConcurrency.tla`: `BoundedWorkers`, `ExclusiveLane`,
 //! `StructuralBarrier`, `BackoffIsLocal`, `TrailingRequestSurvives`).
 
+use std::borrow::Cow;
+
 use tearleads_core::canonical::StringMap;
 
 use tearleads_client::sync::lane::{
@@ -59,6 +61,24 @@ pub enum SyncLaneKind {
         /// Server document ID.
         document_id: String,
     },
+}
+
+/// Names the read of the roles listed under `parent_id` in the sync status while
+/// it fails. One answer can list several parents, and a parent whose roles were
+/// read must not hide the failure of another.
+#[must_use]
+pub fn claimed_roles_failure_key(parent_id: Option<&str>) -> String {
+    format!("{CLAIMED_ROLES_FAILURE}{}", parent_id.unwrap_or("root"))
+}
+
+const CLAIMED_ROLES_FAILURE: &str = "containers:claimed_roles:";
+
+/// The lane whose next run settles the failure `key`.
+pub(super) fn lane_key_of_failure(key: &str) -> Cow<'_, str> {
+    key.strip_prefix(CLAIMED_ROLES_FAILURE)
+        .map_or(Cow::Borrowed(key), |parent| {
+            Cow::Owned(format!("struct:parent:{parent}"))
+        })
 }
 
 impl SyncLaneKind {

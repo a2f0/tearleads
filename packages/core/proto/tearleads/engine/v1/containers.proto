@@ -63,6 +63,9 @@ message ContainerSummary {
   optional string server_updated_at = 13;
   optional string primary_document_id = 14;
   ContainerSyncState sync_state = 15;
+  // A role that the unsigned listing claims and no signed head confirms yet.
+  // It only tells which folder's signed head to read; it is not the role.
+  optional string claimed_system_slot = 16;
 }
 
 message ProjectionContainerNode {

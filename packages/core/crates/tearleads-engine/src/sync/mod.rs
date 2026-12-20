@@ -15,6 +15,12 @@ mod cited_paths_floors;
 mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
+#[cfg(test)]
+mod container_role_answer_tests;
+#[cfg(test)]
+mod container_role_place_tests;
+#[cfg(test)]
+mod container_role_rename_tests;
 mod container_roles;
 #[cfg(test)]
 mod container_roles_tests;

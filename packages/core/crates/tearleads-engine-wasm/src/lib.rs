@@ -203,6 +203,8 @@ mod tests_listed_name_twice;
 #[cfg(test)]
 mod tests_listed_roles;
 #[cfg(test)]
+mod tests_listed_roles_later;
+#[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
 mod tests_live_sync_attach;

@@ -130,8 +130,59 @@ pub fn list_claimed_child_roles<S: StoragePort + ?Sized>(
         .collect()
 }
 
+/// Whether a listing gives `system_slot` to any folder of `organization_id` and
+/// no signed head confirms it yet. The organization's metadata folder is a root,
+/// so a claim can stand outside the parent that a role is looked up under.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn is_container_role_claimed<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    system_slot: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "container_role_claims" r
+           INNER JOIN "containers" c ON c.id = r.container_id
+           WHERE r.system_slot = ?1 AND c.organization_id = ?2 LIMIT 1"#,
+        vec![
+            SqlValue::Text(system_slot.to_owned()),
+            SqlValue::Text(organization_id.to_owned()),
+        ],
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
+/// Lists every unproven role as `(container_id, system_slot)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_container_role_claims<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<(String, String)>, RepoError> {
+    let table = "container_role_claims";
+    let res = exec_sql(
+        storage,
+        r#"SELECT container_id, system_slot FROM "container_role_claims""#,
+        Vec::new(),
+    )?;
+    res.rows
+        .iter()
+        .map(|row| {
+            Ok((
+                req_text(row, table, "container_id")?,
+                req_text(row, table, "system_slot")?,
+            ))
+        })
+        .collect()
+}
+
 /// Takes a folder's role and name document from its verified signed head, and
 /// removes what a listing claimed.
+///
+/// A folder can be renamed before its head was read. The row of its name then
+/// has the listed document, and everything from the signed one would be refused.
 ///
 /// The role counts only where the head puts the folder: someone else can sign
 /// any role for a folder of their own, and a listing could then show that
@@ -158,6 +209,20 @@ pub fn confirm_container_identity<S: StoragePort + ?Sized>(
             opt_text_bind(signed.parent_id),
             SqlValue::Text(signed.metadata_document_id.to_owned()),
             opt_text_bind(signed.system_slot),
+        ],
+    )?;
+    let _ = exec_sql(
+        storage,
+        r#"UPDATE "documents" SET document_id = ?3, last_commit_lsn = NULL,
+             pull_continuation = NULL, committed_version = NULL, sync_failure_code = NULL,
+             sync_failure_message = NULL, sync_failure_attempted_at = NULL
+           WHERE app_kind = ?2 AND local_id = ?1 AND document_id <> ?3
+             AND EXISTS (SELECT 1 FROM "containers" c
+                         WHERE c.id = ?1 AND c.server_created_at IS NOT NULL)"#,
+        vec![
+            SqlValue::Text(signed.container_id.to_owned()),
+            SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()),
+            SqlValue::Text(signed.metadata_document_id.to_owned()),
         ],
     )?;
     save_container_role_claim(storage, signed.container_id, None)

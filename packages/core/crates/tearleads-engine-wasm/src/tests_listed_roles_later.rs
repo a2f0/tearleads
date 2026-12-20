@@ -1,0 +1,137 @@
+//! Roles that a listing gave to folders, seen from the next session, from the
+//! page, and from another place in the tree.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use serde_json::json;
+use tearleads_client::repos::container_roles::{
+    find_container_role_claim, save_container_role_claim,
+};
+use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_engine::sync::coordinator::SyncLaneKind;
+use tearleads_proto::engine::v1::{ListContainersRequest, ListContainersResponse};
+
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::tests_listed_roles::{
+    FOLDER_ID, LISTED_NAME, SLOT, ask_for_listing, is_create_held, read_listing, seed_held_create,
+};
+use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
+use crate::tests_mutations::ROOT_ID;
+use crate::tests_owed_reads::seed_read_name;
+use crate::tests_proto_containers::{TestRes, boot_root, create_child, ctr_rpc};
+use crate::tests_proto_dispatch::ProtoHarness;
+
+/// The session ended after the listing and before the signed head. The folder's
+/// name had been read earlier, so nothing else would ask for that head.
+#[test]
+fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    upsert_synced_ctr(&host, &mut state, FOLDER_ID, Some(ROOT_ID), "Shared", None);
+    let mut storage = HostStoragePort::new(&host);
+    let mut folder = get_container(&mut storage, FOLDER_ID).unwrap().unwrap();
+    folder.metadata_document_id = Some(LISTED_NAME.to_owned());
+    upsert_container(&mut storage, &folder).unwrap();
+    seed_read_name(&host, FOLDER_ID, LISTED_NAME);
+    seed_held_create(&mut storage);
+    let lane = SyncLaneKind::MetadataDocumentSync {
+        container_id: FOLDER_ID.to_owned(),
+        document_id: LISTED_NAME.to_owned(),
+    };
+    let sync = state.sync.as_mut().unwrap();
+    for (claim, is_asked) in [(None, false), (Some(SLOT), true)] {
+        save_container_role_claim(&mut storage, FOLDER_ID, claim).unwrap();
+        sync.enqueue_durable_discovery_syncs(&mut storage);
+        let queued = format!("{:?}", sync.engine.scheduler());
+        assert_eq!(queued.contains(&lane.key()), is_asked, "{queued}");
+    }
+
+    // The signed head says that it is an ordinary folder.
+    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    assert!(!is_create_held(&mut storage));
+}
+
+/// Names are asked for once every listing has arrived. While the server refuses
+/// the listing of one folder's documents, none is, and a refresh would wait for
+/// as long as that lasts.
+#[test]
+fn a_refresh_does_not_wait_for_a_role_while_a_listing_is_refused() {
+    let (host, mut state, listed) = read_listing();
+    assert_eq!(listed["rootRefreshInProgress"], true, "{listed}");
+    let (request, _, url, _) = find_http_effect(&listed).unwrap();
+    assert!(url.ends_with("/containers/documents/query"), "{url}");
+
+    let refused = deliver_http_json(&host, &mut state, request, 503, &json!({}));
+
+    assert_eq!(refused["rootRefreshInProgress"], false, "{refused}");
+    assert_eq!(refused["rootListingConfirmed"], false);
+    let mut storage = HostStoragePort::new(&host);
+    let open = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
+    assert_eq!(open.as_deref(), Some(SLOT), "the role is still unproven");
+
+    // The next refresh lists the same folder before that listing is due again.
+    let asked = ask_for_listing(&host, &mut state);
+    let (request, _, url, _) = find_http_effect(&asked).unwrap();
+    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+    let lanes = json!({ "results": [
+        { "laneId": "root", "page": {
+            "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null
+        } },
+        { "laneId": format!("parent:{ROOT_ID}"), "page": {
+            "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null
+        } },
+    ] });
+    let answered = deliver_http_json(&host, &mut state, request, 200, &lanes);
+    assert_eq!(answered["rootRefreshInProgress"], false, "{answered}");
+    assert_eq!(answered["rootListingConfirmed"], false);
+}
+
+/// The folder that keeps an organization's own data is a root. Looked up under
+/// the account's root, it would be missing, and a second one would be made there.
+#[test]
+fn no_second_system_folder_is_made_while_a_listed_root_claims_the_role() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    upsert_synced_ctr(&host, &mut state, FOLDER_ID, None, "Metadata", None);
+    let mut storage = HostStoragePort::new(&host);
+    save_container_role_claim(&mut storage, FOLDER_ID, Some(SLOT)).unwrap();
+    let ensure = json!({
+        "organizationId": ORG_ID, "parentId": ROOT_ID, "systemSlot": SLOT, "name": "Metadata",
+        "deferRemoteSync": true, "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let refused = call_cmd(&host, &mut state, "ensureSystemContainer", &ensure);
+    assert_eq!(refused["ok"], false, "{refused}");
+
+    // A claim in another organization says nothing about this one.
+    let mut bobs = get_container(&mut storage, FOLDER_ID).unwrap().unwrap();
+    "bobs".clone_into(&mut bobs.id);
+    "org-bob".clone_into(&mut bobs.organization_id);
+    upsert_container(&mut storage, &bobs).unwrap();
+    save_container_role_claim(&mut storage, "bobs", Some(SLOT)).unwrap();
+    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    let made = call_ok(&host, &mut state, "ensureSystemContainer", &ensure);
+    assert_ne!(made["container"]["id"], FOLDER_ID);
+}
+
+#[test]
+fn the_page_learns_a_claimed_role_apart_from_the_role() -> TestRes {
+    let mut h = ProtoHarness::open_migrated()?;
+    let _ = boot_root(&mut h, "root", "org-1")?;
+    let _ = create_child(&mut h, "root", "org-1", "folder", "Shared", true)?;
+    let mut list = |claim: Option<&str>| -> TestRes<(Option<String>, Option<String>)> {
+        save_container_role_claim(&mut HostStoragePort::new(&h.host), "folder", claim)?;
+        let listed: ListContainersResponse = h.call(
+            &ctr_rpc("ListContainers"),
+            &ListContainersRequest::default(),
+        )?;
+        let folder = listed.containers.into_iter().find(|c| c.id == "folder");
+        let folder = folder.ok_or("the folder is missing")?;
+        Ok((folder.system_slot, folder.claimed_system_slot))
+    };
+    assert_eq!(list(Some(SLOT))?, (None, Some(SLOT.to_owned())));
+    assert_eq!(list(None)?, (None, None));
+    Ok(())
+}

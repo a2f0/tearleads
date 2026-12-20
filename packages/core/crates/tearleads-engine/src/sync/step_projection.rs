@@ -274,7 +274,7 @@ impl FetchVerifiedProjectionStep {
                                 if let Err(err) = self.refetch_if_overtaken(err, warmed_users) {
                                     record_projection_incident(
                                         deps.storage,
-                                        &self.target,
+                                        &self.target.answered_by(&projection),
                                         deps.env.api_origin,
                                         &err,
                                         deps.env.now_iso,
@@ -328,7 +328,6 @@ impl FetchVerifiedProjectionStep {
         let resp = decode_step_json_response(raw)?;
         match decode_projection_query_result(&self.target, &resp, deps.held_citations) {
             Ok((projection, extras, used_citations)) => {
-                self.target.follow_answer(&projection);
                 let mut missing = collect_missing_projection_signer_users(
                     &projection,
                     deps.exec.signer_public_keys(),
@@ -445,9 +444,10 @@ impl FetchVerifiedProjectionStep {
         extras: Vec<(String, Value)>,
         mut staged: StagedGroupPolicyWarmup,
     ) -> Result<(), SyncError> {
+        let target = self.target.answered_by(projection);
         let (_, signers, _, groups, caller_keys) = deps.exec.split_trust_mut();
         let verified_extras = verify_and_filter_staged_batch(
-            &self.target,
+            &target,
             projection,
             extras,
             &mut staged,
@@ -458,13 +458,13 @@ impl FetchVerifiedProjectionStep {
         deps.exec.note_trust_commit();
         enforce_and_advance_projection_checkpoints(
             deps.storage,
-            &self.target,
+            &target,
             projection,
             deps.env.now_iso,
         )?;
         let verified_extras =
             accept_extra_projections(deps.storage, verified_extras, deps.env.now_iso)?;
-        match &self.target {
+        match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);
                 for (eid, eproj) in verified_extras {

@@ -98,6 +98,21 @@ export function parseEngineOrgAuthorityDescriptor(
   };
 }
 
+/** The role in the signed head of the folder that a verified projection ends at. */
+function readSignedSystemSlot(
+  projection: EngineOrgMetadataContainer["projection"],
+): unknown {
+  const path = readRecordField(projection, "path");
+  const head: unknown = Array.isArray(path) ? path.at(-1) : undefined;
+  const state = isPlainRecord(head) ? readRecordField(head, "state") : null;
+  return isPlainRecord(state) ? readRecordField(state, "systemSlot") : null;
+}
+
+/**
+ * Loads the folder that keeps an organization's group names. On a new device its
+ * role may still be the listing's claim. The claim only picks the folder to read;
+ * the signed head decides.
+ */
 export async function loadEngineOrgMetadataContainer(
   client: EngineClient,
   organizationId: string,
@@ -109,12 +124,15 @@ export async function loadEngineOrgMetadataContainer(
     method: "listContainers",
     organizationId,
   });
-  const metaContainer =
+  const containers =
     containersRes.kind === "containers"
-      ? containersRes.containers.find(
-          (c) => c.organizationId === organizationId && c.systemSlot === slot,
+      ? containersRes.containers.filter(
+          (c) => c.organizationId === organizationId,
         )
-      : undefined;
+      : [];
+  const metaContainer =
+    containers.find((c) => c.systemSlot === slot) ??
+    containers.find((c) => c.claimedSystemSlot === slot);
   if (!metaContainer) {
     throw new Error("Organization metadata container has not been discovered");
   }
@@ -129,6 +147,12 @@ export async function loadEngineOrgMetadataContainer(
   );
   if (entry?.kind !== "projection") {
     throw new Error("Group metadata container is unavailable");
+  }
+  if (
+    metaContainer.systemSlot !== slot &&
+    readSignedSystemSlot(entry.projection) !== slot
+  ) {
+    throw new Error("Organization metadata container has not been discovered");
   }
   return { projection: entry.projection };
 }
