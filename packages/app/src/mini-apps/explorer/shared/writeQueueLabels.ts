@@ -88,6 +88,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueRecoveryBannerDescription:
     "Unsynced items or sync notices need your review in Recovery.",
   writeQueueRecoveryBannerTitle: "Items in Recovery",
+  writeQueueRefusedMoveHint:
+    "Text and files that were not sent yet stay on this device until you cancel the move or move this document to another folder.",
   writeQueueRefusalAncestorRepairInaccessible:
     "Sync cannot verify an inaccessible parent folder.",
   writeQueueRefusalAttachmentUploadFailed:
@@ -98,6 +100,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
     "This move carries too many items to rekey in one step.",
   writeQueueRefusalDestinationDeleted:
     "The target folder was deleted on the server.",
+  writeQueueRefusalFolderMoveRefused:
+    "This is inside a folder that could not be moved. Cancel that move in Outgoing to sync these changes.",
   writeQueueRefusalForeignContainerCreate:
     "This folder's remote identity belongs to another account.",
   writeQueueRefusalForeignDocumentCreate:
@@ -147,3 +151,19 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueWriteCountOne: "write",
   writeQueueWriteCountOther: "writes",
 } as const;
+
+/**
+ * The question before a move is cancelled. The name of a shared folder is the
+ * warning that what waited can be read there. An empty path is not known.
+ */
+export function getCancelMoveQuestion(returnPath: string) {
+  const place = returnPath
+    ? `It is then in "${returnPath}" again.`
+    : "It then stays in the folder where the server has it.";
+  return {
+    body: `${place} Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.`,
+    // "Cancel" beside "Cancel move" would not say which of the two it is.
+    dismiss: "Keep waiting",
+    title: "Cancel this move?",
+  };
+}

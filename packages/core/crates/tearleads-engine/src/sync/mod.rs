@@ -336,6 +336,8 @@ mod wave8b_policy_tests;
 #[cfg(test)]
 mod wave8b_protocol_tests;
 #[cfg(test)]
+mod wave8b_recite_tests;
+#[cfg(test)]
 mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;

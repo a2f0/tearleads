@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 #[cfg(test)]
 use serde_json::{Value, json};
+#[cfg(test)]
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 #[cfg(test)]
 use tearleads_engine::editing::{
@@ -32,7 +34,7 @@ use crate::commands_document_purge::cmd_purge_document;
 use crate::commands_documents::resolve_record_writer;
 #[cfg(test)]
 use crate::commands_projection::encode_projection_container_node;
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-services"))]
 use crate::commands_seed::{
     cmd_seed_local_continuity, cmd_seed_local_sync_refusals, cmd_seed_verify_local,
 };
@@ -42,6 +44,8 @@ use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
+#[cfg(test)]
+use crate::sync_refused_moves::clear_refused_move_for_state;
 
 /// Dispatches device-first container/document mutation and local seed commands,
 /// returning `None` for methods owned by other dispatchers.
@@ -68,8 +72,11 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
         "purgeDocument" => Some(cmd_purge_document(host, state, params)),
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
         "restoreDocumentContent" => Some(cmd_restore_document_content(host, state, params)),
+        #[cfg(feature = "dev-services")]
         "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
+        #[cfg(feature = "dev-services")]
         "seedLocalSyncRefusals" => Some(cmd_seed_local_sync_refusals(host, state, params)),
+        #[cfg(feature = "dev-services")]
         "seedVerifyLocal" => Some(cmd_seed_verify_local(host, state, params)),
         _ => None,
     }
@@ -328,14 +335,14 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
     let target_parent_id = req_str(params, "targetParentId")?;
     ensure_intent_not_in_flight(
         state,
-        tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
+        LocalIntentLane::ContainerCreate,
         container_id,
         "container_create_in_flight",
         "move",
     )?;
     ensure_intent_not_in_flight(
         state,
-        tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+        LocalIntentLane::ContainerMove,
         container_id,
         "container_move_in_flight",
         "move",
@@ -351,7 +358,9 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
         &now_iso,
     )
     .map_err(|e| map_editing_error(&e))?;
-    if res.intent_enqueued {
+    // Moved back by hand, the folder has no entry any more, but what waited for it has.
+    if res.moved || res.intent_enqueued {
+        clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
         auto_enqueue_local_intents(state);
     }
     Ok(json!({
@@ -366,13 +375,13 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
 #[inline(never)]
 pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let container_id = req_str(params, "containerId")?;
     ensure_intent_not_in_flight(
         state,
-        tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+        LocalIntentLane::ContainerMove,
         container_id,
         "container_move_in_flight",
         "cancel move for",
@@ -381,6 +390,10 @@ pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let res = cancel_container_move(&mut storage, container_id, &now_iso)
         .map_err(|e| map_editing_error(&e))?;
+    if res.cancelled {
+        clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
+        auto_enqueue_local_intents(state);
+    }
     Ok(json!({
         "container": encode_projection_container_node(&res.container),
         "cancelled": res.cancelled,
@@ -482,11 +495,6 @@ fn cmd_empty_trash<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    run_purge_or_empty_trash_json(
-        host,
-        state,
-        req_str(params, "trashContainerId")?,
-        true,
-        params,
-    )
+    let trash_id = req_str(params, "trashContainerId")?;
+    run_purge_or_empty_trash_json(host, state, trash_id, true, params)
 }

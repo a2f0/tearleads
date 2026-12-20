@@ -160,3 +160,37 @@ test("a note goes back to its folder when its move is refused for good", async (
   expect(await shownIn(setup)).toBe(drafts.id);
   expect(await committedLinks(laptop, note)).toEqual([drafts.id]);
 }, 240_000);
+
+// The server is unavailable for the folder change only, so the change is tried again after a
+// pause. Notes are read during the pause, and the moved note must not go back.
+test("a note stays where it was moved while the server cannot take the move", async () => {
+  const setup = await setUpNote();
+  const { alice, laptop, note, world } = setup;
+  const archive = await world.createFolder(alice, world.root(alice), "Archive");
+  await laptop.holdFolder(archive.id);
+  let isFailing = true;
+  let refused = 0;
+  laptop.transport.overrideResponses(
+    ({ path }) => path === `/documents/${note.documentId}/link`,
+    () => {
+      if (!isFailing) return null;
+      refused += 1;
+      return Response.json({ error: "Unavailable" }, { status: 503 });
+    },
+  );
+  await moveNote(setup, archive.id);
+  await until(() => refused > 0, "the move to fail");
+  await editElsewhere(setup);
+  await readEdit(setup);
+  expect(await shownIn(setup)).toBe(archive.id);
+
+  isFailing = false;
+  // Nothing is restarted: the next try comes within a minute.
+  await until(
+    async () => (await committedLinks(laptop, note)).join() === archive.id,
+    "the move to reach the server",
+    90_000,
+  );
+  await laptop.idle();
+  expect(await shownIn(setup)).toBe(archive.id);
+}, 240_000);

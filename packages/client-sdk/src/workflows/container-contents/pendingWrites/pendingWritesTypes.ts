@@ -28,6 +28,8 @@ export interface PendingWriteQueueOperation {
   readonly lastAttemptedAt: string | null;
   readonly lastError: string | null;
   readonly refusalCode: SyncRefusalCode | null;
+  /** Of a move: the folder that has the item once it is cancelled, if known. */
+  readonly returnContainerId?: string | null;
   readonly status: PendingWriteQueueOperationStatus;
   readonly targetContainerId: string | null;
   readonly updatedAt: string | null;

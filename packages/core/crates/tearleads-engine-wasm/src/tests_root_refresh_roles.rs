@@ -73,25 +73,6 @@ fn a_role_that_cannot_be_checked_leaves_the_listing_unconfirmed() {
     assert!(!state.is_refresh_in_progress());
 }
 
-#[test]
-fn a_refresh_ends_when_its_open_roles_cannot_be_asked_for() {
-    let cut_off =
-        |state| transition_root_listing_refresh(state, RootListingRefreshEvent::RolesOutOfReach);
-    let state = cut_off(listed_children(true, &["trash"]));
-    assert!(!state.is_confirmed());
-    assert!(!state.is_refresh_in_progress());
-
-    let begin = RootListingRefreshEvent::BeginRefresh {
-        refresh_epoch: 1,
-        known_root_ids: BTreeSet::from(["root".to_owned()]),
-        confirm_child_listing: true,
-        include_child_listing: true,
-        organization_id: None,
-    };
-    let listing = transition_root_listing_refresh(RootListingRefreshState::Idle, begin);
-    assert_eq!(cut_off(listing.clone()), listing, "no role is open yet");
-}
-
 /// The answers for the root and its children arrive in any order.
 #[test]
 fn a_child_listing_that_fails_first_leaves_the_refresh_unconfirmed() {

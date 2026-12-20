@@ -183,6 +183,36 @@ describe("createCoLocatedRustWorkerCommandRunner", () => {
     expect(sent.map(({ method }) => method)).toEqual(["rawProto"]);
   });
 
+  // Each leaves no entry to send, but what waited for the move can go out now.
+  test.each([
+    [
+      "a cancelled folder move",
+      { containerId: "ctr-1", method: "cancelContainerMove" },
+      [...pbBytes(1, []), ...pbVarintField(2, 1)],
+    ],
+    [
+      "a folder moved back by hand",
+      { containerId: "ctr-1", method: "moveContainer", targetParentId: "root" },
+      [...pbBytes(1, []), ...pbVarintField(3, 1)],
+    ],
+    [
+      "a note moved back by hand",
+      {
+        method: "relinkDocument",
+        params: { localId: "doc-1", targetContainerId: "ctr-1" },
+      },
+      pbVarintField(5, 1),
+    ],
+  ] as const)("steps sync after %s", async (_, command, answer) => {
+    const { runner, sent } = runnerAnswering((request) =>
+      request.method === "syncKick"
+        ? { kind: "syncKicked" }
+        : { bytes: rpcOk([...answer]), kind: "rawProto" },
+    );
+    await runner.run(command);
+    expect(sent.map(({ method }) => method)).toEqual(["rawProto", "syncKick"]);
+  });
+
   test("rejects an answer that is not a frame", async () => {
     const { runner } = runnerAnswering(() => ({ kind: "closed" }));
     await expect(
