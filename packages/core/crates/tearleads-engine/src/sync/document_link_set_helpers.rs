@@ -34,6 +34,7 @@ use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
+use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::wire_types::classify_parkable_intent_http_error;
@@ -96,23 +97,25 @@ pub(super) fn authorizing_path_refs_for_link_set(
 pub(super) fn target_wrap_from_container_projection(
     container_projection: &Value,
 ) -> Result<VerifiedDocWrapTarget, SyncError> {
-    let leaf_bundle = container_projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let levels = |field: &str| {
+        container_projection
+            .get(field)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let (path, keks) = (levels("path"), levels("containerKeks"));
+    let leaf_bundle = path
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf bundle"))?;
-    let leaf_kek = container_projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let leaf_kek = keks
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf containerKek"))?;
     let state = leaf_bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("container leaf bundle missing state"))?;
     let id = req_field(state, "containerId", "container leaf state")?.to_owned();
     let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
-    let key_public_key =
-        req_field(state, "containerKeyPublicKey", "container leaf state")?.to_owned();
+    let public_key = FolderPublicKey::of_path(path, keks)?;
     let key_epoch_id = req_field(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
     let key_epoch_u64 = leaf_kek
         .get("containerKeyEpoch")
@@ -128,7 +131,7 @@ pub(super) fn target_wrap_from_container_projection(
         manifest_hash,
         key_epoch_id,
         key_epoch,
-        key_public_key,
+        public_key,
     })
 }
 
@@ -315,13 +318,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let document_id = &intent.subject_id;
-    match leave_foreign_document_before_move(exec, storage, client, held, document_id, now_iso) {
-        Ok(true) => return Ok(true),
+    match leave_foreign_document_before_move(exec, storage, client, held, intent, now_iso) {
         Ok(false) => {}
-        Err(err) => {
-            return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
-        }
+        Ok(true) => return Ok(true),
+        Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),
     }
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)

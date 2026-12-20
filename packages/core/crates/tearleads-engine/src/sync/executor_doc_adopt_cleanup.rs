@@ -14,7 +14,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::auth::derive_stable_document_id;
@@ -181,7 +181,7 @@ pub(super) fn leave_foreign_document_before_move<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     citations: &mut HeldProjectionCitations,
-    document_id: &str,
+    waiting_move: &LocalIntentRecord,
     now_iso: &str,
 ) -> Result<bool, SyncError>
 where
@@ -189,6 +189,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let document_id = waiting_move.subject_id.as_str();
     let app_kind = exec.default_app_kind.clone();
     let Some(note) = find_document_by_server_id(storage, &app_kind, document_id)? else {
         return Ok(false);

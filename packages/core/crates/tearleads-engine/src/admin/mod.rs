@@ -44,6 +44,8 @@ pub mod pending_blobs;
 /// Personal-organization key rotation after device removal and surviving-device auto-flush.
 pub mod personal_org_rotation;
 mod personal_org_rotation_rekey;
+#[cfg(test)]
+mod personal_org_rotation_rekey_tests;
 mod personal_org_rotation_remat;
 mod personal_org_rotation_trust;
 /// Paged principal & projection policy history verification and Merkle index persistence.

@@ -79,7 +79,7 @@ where
     let mut target_refs = Vec::with_capacity(missing_targets.len());
     let mut pk_map = tearleads_core::canonical::StringMap::new();
     for t in missing_targets {
-        let pk_bytes = decode_canonical_base64(&t.key_public_key)
+        let pk_bytes = decode_canonical_base64(t.public_key.for_wrapping()?)
             .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES)
             .ok_or_else(|| {
                 SyncError::Crypto(format!(

@@ -105,12 +105,11 @@ fn outdated_archive(
     build_container_fixture_impl(rng, ORG_ID, ARCHIVE_ID, parent, None, owner, Some(reader))
 }
 
-/// So far only a pass with text to send renews a key. Once a pass with an attachment does
-/// too, take `leave_foreign_document` out of `step_attach.rs` once: the last case must then
-/// fail over a `/rekey`. Add `(false, true)` as well, where the key is renewed.
+/// A pass with text to send renews the key, and so does one with an attachment. Both look
+/// first at who created the document.
 #[test]
 fn a_strangers_document_renews_no_outdated_folder_key() {
-    for (is_theirs, is_attachment) in [(false, false), (true, false), (true, true)] {
+    for (is_theirs, is_attachment) in [(false, false), (false, true), (true, false), (true, true)] {
         let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
         let doc_id = derive_stable_document_id(LOCAL_ID);
         if is_attachment {

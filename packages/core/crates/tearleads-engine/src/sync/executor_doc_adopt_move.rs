@@ -161,7 +161,8 @@ pub(super) fn build_primed_doc_projection_from_create(
     container_id: &str,
     prepared: &PreparedPromoteAttempt,
 ) -> Option<Value> {
-    let (ctr_proj, target, plan) = (&prepared.ctr_proj, &prepared.target, &prepared.plan);
+    let (folder, plan) = (&prepared.folder, &prepared.plan);
+    let (ctr_proj, target) = (&folder.projection, &folder.target);
     let completed_manifest = complete_served_access_manifest_bundle(&plan.served_bundle).ok()?;
     let ctr_path = ctr_proj.get("path")?.clone();
     let policy_evidence = ctr_proj

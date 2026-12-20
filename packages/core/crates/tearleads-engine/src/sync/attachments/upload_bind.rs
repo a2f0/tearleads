@@ -4,6 +4,8 @@
 
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::base64::decode_canonical_base64;
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
@@ -85,6 +87,20 @@ fn prepare_bind_targets_and_manifest(
     Ok((targets, target_hash, manifest_hash))
 }
 
+/// The folder keys to wrap a blob's key for. Refuses if one is outdated.
+fn wrapping_keys(access: &AttachmentAccessMaterial) -> Result<StringMap<Vec<u8>>, SyncError> {
+    let mut keys = StringMap::new();
+    for (epoch_id, key) in &access.container_public_keys_by_epoch_id {
+        let key = decode_canonical_base64(key.for_wrapping()?).ok_or_else(|| {
+            SyncError::Crypto(format!(
+                "invalid base64 containerKeyPublicKey for {epoch_id}"
+            ))
+        })?;
+        let _ = keys.insert(epoch_id.clone(), key);
+    }
+    Ok(keys)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
     rng: &mut R,
@@ -108,7 +124,7 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
         plan.content_key_epoch,
         content_key,
         &targets,
-        &access.container_public_keys_by_epoch_id,
+        &wrapping_keys(access)?,
     )?;
     let signed_ev = sign_blob_attachment_bind_event(
         rng,
