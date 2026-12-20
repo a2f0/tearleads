@@ -132,6 +132,22 @@ test("a decoy that is listed first does not hide the metadata folder", async () 
   }
 });
 
+test("a false role that an older version stored does not hide the metadata folder", async () => {
+  const stored = { ...confirmed, signedSlot: null };
+  const { asked, client } = engineWith([stored, claimed]);
+  const found = await loadEngineOrgMetadataContainer(client, ORGANIZATION_ID);
+  expect(found.projection).toMatchObject({
+    path: [{ state: { containerId: "listed" } }],
+  });
+  expect(asked).toEqual(["metadata", "listed"]);
+  await expect(
+    loadEngineOrgMetadataContainer(
+      engineWith([stored]).client,
+      ORGANIZATION_ID,
+    ),
+  ).rejects.toThrow("has not been discovered");
+});
+
 test("a confirmed role comes before a claimed one, and other organizations do not count", async () => {
   const both = engineWith([{ ...claimed, signedSlot: null }, confirmed]);
   await loadEngineOrgMetadataContainer(both.client, ORGANIZATION_ID);

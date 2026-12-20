@@ -139,10 +139,12 @@ export async function loadEngineOrgMetadataContainer(
           (c) => c.organizationId === organizationId,
         )
       : [];
-  const confirmed = containers.find((c) => c.systemSlot === slot);
-  const candidates = confirmed
-    ? [confirmed]
-    : containers.filter((c) => c.claimedSystemSlot === slot);
+  // An older version stored roles without checking them, so a stored role is
+  // asked first but proves no more than a claim.
+  const candidates = [
+    ...containers.filter((c) => c.systemSlot === slot),
+    ...containers.filter((c) => c.claimedSystemSlot === slot),
+  ];
   for (const candidate of candidates) {
     const projections = await runEngineSyncQueryContainerProjections(
       client,
@@ -154,10 +156,7 @@ export async function loadEngineOrgMetadataContainer(
       if (candidates.length > 1) continue;
       throw new Error("Group metadata container is unavailable");
     }
-    if (
-      confirmed ||
-      isRootWithSystemSlot(entry.projection, organizationId, slot)
-    ) {
+    if (isRootWithSystemSlot(entry.projection, organizationId, slot)) {
       return { projection: entry.projection };
     }
   }
