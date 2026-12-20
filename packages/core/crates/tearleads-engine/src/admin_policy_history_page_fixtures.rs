@@ -216,14 +216,14 @@ impl Server {
         state["stateHash"].as_str().unwrap().to_owned()
     }
 
-    /// Moves `device`'s checkpoint to the newest head of a group, as sync does,
+    /// Moves `device`'s checkpoint to the newest head of a principal, as sync does,
     /// without its history.
-    pub(crate) fn sync_checkpoint<S: StoragePort>(&self, device: &mut S, group_id: &str) {
-        let state = &self.histories[group_id].last().unwrap()["state"];
+    pub(crate) fn sync_checkpoint<S: StoragePort>(&self, device: &mut S, id: &str) {
+        let state = &self.histories[id].last().unwrap()["state"];
         let _ = advance_principal_policy_checkpoint(
             device,
-            "group",
-            group_id,
+            state["principalType"].as_str().unwrap(),
+            id,
             ORG,
             state["version"].as_i64().unwrap(),
             state["stateHash"].as_str().unwrap(),

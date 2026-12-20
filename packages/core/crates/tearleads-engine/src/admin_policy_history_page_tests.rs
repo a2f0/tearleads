@@ -245,7 +245,12 @@ fn a_group_page_reads_the_admins_that_the_organization_names() {
 /// This device learns of the group and of the organization at different times.
 #[test]
 fn a_group_and_the_organization_may_be_known_to_different_states() {
-    for ahead in ["group", "stored group", "organization"] {
+    for ahead in [
+        "group",
+        "stored group",
+        "organization",
+        "stored organization",
+    ] {
         let mut world = World::with_team();
         let mut server = world.server();
         let listed = world.group_read(&server, TEAM);
@@ -260,14 +265,16 @@ fn a_group_and_the_organization_may_be_known_to_different_states() {
             world.commit(step, &grant(level));
         }
         let mut server = world.server();
-        if ahead == "organization" {
-            world.copy_to(&mut device, "organization", ORG);
-        } else {
+        if ahead.ends_with("group") {
             server.sync_checkpoint(&mut device, ADMINS);
             server.sync_checkpoint(&mut device, TEAM);
-            if ahead == "stored group" {
-                world.copy_to(&mut device, "group", TEAM);
-            }
+        } else {
+            server.sync_checkpoint(&mut device, ORG);
+        }
+        match ahead {
+            "stored group" => world.copy_to(&mut device, "group", TEAM),
+            "stored organization" => world.copy_to(&mut device, "organization", ORG),
+            _ => {}
         }
         for read in [listed, world.group_read(&server, TEAM)] {
             let page = server.read(&mut device, read).unwrap();

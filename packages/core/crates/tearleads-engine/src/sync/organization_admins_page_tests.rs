@@ -274,20 +274,24 @@ fn a_stored_group_with_another_founding_is_refused() {
 /// then, and several before it. Nothing is wrong with that.
 #[test]
 fn a_device_that_is_states_behind_reads_on() {
-    for (group, restarts) in [
-        (ADMIN_GRP, false),
-        (ADMIN_GRP, true),
-        (MEMBER_GRP, false),
-        (MEMBER_GRP, true),
+    for (group, before) in [
+        (ADMIN_GRP, "nothing"),
+        (ADMIN_GRP, "organization"),
+        (ADMIN_GRP, "organization, restart"),
+        (MEMBER_GRP, "nothing"),
+        (MEMBER_GRP, "organization"),
+        (MEMBER_GRP, "organization, restart"),
     ] {
         let mut install = Install::new("group-authority-page-behind", group);
         install.read_folder();
         let newest = install.add(&[CAROL, DAVE, EVE]);
         install.name_in_the_directory(&newest);
-        let (db, server) = (&mut install.db, &mut install.server);
-        let organization = ("organization", ORG_ID);
-        read_on_the_page(db, server, &install.founder, organization);
-        if restarts {
+        if before != "nothing" {
+            let (db, server) = (&mut install.db, &mut install.server);
+            let organization = ("organization", ORG_ID);
+            read_on_the_page(db, server, &install.founder, organization);
+        }
+        if before.ends_with("restart") {
             install.restart();
         }
         assert_eq!(install.checkpoint(group), Some(1));
@@ -296,13 +300,13 @@ fn a_device_that_is_states_behind_reads_on() {
         assert_eq!(loaded.summary.head.state_hash, newest.head.state_hash);
         assert_eq!(install.checkpoint(group), Some(4));
         let incidents = list_security_incidents(&mut install.db, 10).unwrap();
-        assert!(incidents.is_empty(), "{group} {restarts}: {incidents:?}");
+        assert!(incidents.is_empty(), "{group} {before}: {incidents:?}");
         // The sync goes on: the folder's new key is for the newest state at once.
         // This server shows the old folder again after that, so only an incident
         // about a group would be wrong.
         let rekeyed = install.rekey_folder();
-        assert_eq!(rekeyed.cited(), [4], "{group} {restarts}");
-        assert_eq!(install.reported(), [""; 0], "{group} {restarts}");
+        assert_eq!(rekeyed.cited(), [4], "{group} {before}");
+        assert_eq!(install.reported(), [""; 0], "{group} {before}");
     }
 }
 

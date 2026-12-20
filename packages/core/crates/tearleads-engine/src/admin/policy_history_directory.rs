@@ -289,7 +289,8 @@ impl GroupHistoryReadStep {
     }
 
     /// Goes on with Admins, whom only the states of a group that is not held
-    /// whole are checked against.
+    /// whole are checked against. No later state of the group is known than the one
+    /// that `named` has.
     fn vouched<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
@@ -297,14 +298,13 @@ impl GroupHistoryReadStep {
     ) -> Result<Phase, SyncError> {
         let head = &named.head;
         let needs_admins = named.role != GroupRole::Admins
-            && (try_load_cached_principal_history(
+            && try_load_cached_principal_history(
                 storage,
                 "group",
                 &head.principal_id,
                 &head.state_hash,
             )?
-            .is_none()
-                || !is_newest_known(storage, head)?);
+            .is_none();
         if !needs_admins {
             return Ok(self.group(&named, None));
         }
