@@ -37,9 +37,16 @@ fn sync_as_document(held: Option<&str>, is_theirs: bool, is_file: bool) -> (Sent
     (sent, note.unwrap())
 }
 
+/// The pass read the document, sent nothing, and ended without an error.
 fn assert_only_read(sent: &Sent, label: &str) {
+    assert!(sent.result.is_ok(), "{label}: {:?}", sent.result);
+    let steps = sent.steps();
+    assert!(
+        steps.contains(&"/documents/writer-projections/query"),
+        "{label}"
+    );
     let is_read = |step: &&str| step.ends_with("/writer-projections/query");
-    assert!(sent.steps().iter().all(is_read), "{label}");
+    assert!(steps.iter().all(is_read), "{label}");
 }
 
 /// A pass with text to send renews the key, and so does one with a file. Alice may renew
@@ -67,7 +74,7 @@ fn a_strangers_document_renews_no_outdated_folder_key() {
 fn a_pass_asked_for_before_a_note_was_freed_and_moved_sends_nothing() {
     for is_file in [false, true] {
         let (sent, note) = sync_as_document(None, true, is_file);
-        let label = format!("file {is_file}: {:?} {:?}", sent.steps(), sent.result);
+        let label = format!("file {is_file}: {:?}", sent.steps());
         assert_only_read(&sent, &label);
         assert_eq!(note.document_id, None, "{label}");
         assert_eq!(note.sync_failure, DocumentSyncFailure::None, "{label}");
