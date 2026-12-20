@@ -21,6 +21,7 @@ use super::mutations::projection_signers::list_in;
 use super::mutations::projection_verify::signers_of_container_projection;
 use super::named_identity::have_had;
 use super::recipient_checkpoints::Recipient;
+use super::root_founders::{Founders, check_organization};
 use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::{
     accept_extra_projections, collect_container_projection_links, collect_manifest_links,
@@ -54,6 +55,7 @@ impl VouchedUsers {
 /// does. It vouches for the users whose signatures that took.
 pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
+    founders: &Founders,
     projection: &Value,
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
@@ -61,6 +63,7 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
 ) -> Result<VouchedUsers, SyncError> {
     let signers = signers_of_container_projection(projection, signer_public_keys, group_policies)?;
     check_stored_group_owners(storage, projection, group_policies)?;
+    check_organization(storage, founders, projection)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)?;
     Ok(VouchedUsers(signers))
 }

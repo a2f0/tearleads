@@ -253,3 +253,60 @@ fn folder_scoped_container_search_excludes_scoped_folder_itself() {
     assert_eq!(query_ids(false), vec!["f-child"]);
     assert_eq!(query_ids(true), vec!["f-child", "f-grand"]);
 }
+
+/// The page may have the folder open when it is refused.
+#[test]
+fn nothing_is_found_in_a_refused_root_folder() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let folder = json!({
+        "id": "f-root", "organizationId": "org-a", "displayName": "Home",
+        "serverCreatedAt": "2026-04-07T00:00:00.000Z",
+    });
+    let _ = call_ok(&host, &mut state, "upsertContainer", &folder);
+    let note = json!({
+        "localId": "note-1", "documentId": "srv-1", "containerId": "f-root",
+        "organizationId": "org-a", "documentKind": "note", "title": "Home note",
+        "text": "Home note", "runtimePeerSeed": "seed-1",
+    });
+    let _ = call_ok(&host, &mut state, "saveDocument", &note);
+    let child = json!({
+        "id": "f-child", "organizationId": "org-a", "parentId": "f-root",
+        "displayName": "Home child", "serverCreatedAt": "2026-04-07T00:00:00.000Z",
+    });
+    let _ = call_ok(&host, &mut state, "upsertContainer", &child);
+    let scope = json!({ "kind": "folder", "containerId": "f-root", "includeSubfolders": false });
+    let mut found = || {
+        [
+            (
+                "searchDocuments",
+                json!({ "query": "Home", "itemKinds": ["document"], "scope": scope }),
+                "items",
+            ),
+            ("searchDocuments", json!({ "query": "Home" }), "items"),
+            (
+                "searchContainers",
+                json!({ "query": "Home" }),
+                "containerIds",
+            ),
+            (
+                "listChildContainers",
+                json!({ "parentId": "f-root" }),
+                "containers",
+            ),
+        ]
+        .map(|(command, params, list)| {
+            let found = call_ok(&host, &mut state, command, &params);
+            found[list].as_array().unwrap().len()
+        })
+    };
+    assert_eq!(found(), [1, 1, 2, 1]);
+    let mut refused = WasmEngineState::new();
+    let incident = json!({
+        "code": "signer_mismatch", "operation": "organization.founder",
+        "objectKind": "container", "objectId": "f-root", "organizationId": "org-a",
+    });
+    let _ = call_ok(&host, &mut refused, "recordSecurityIncident", &incident);
+    assert_eq!(found(), [0; 4]);
+}

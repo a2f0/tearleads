@@ -143,6 +143,11 @@ impl OrganizationDirectory {
         &self.head
     }
 
+    /// Who founded the organization.
+    pub(super) fn founder(&self) -> &str {
+        &self.founder_user_id
+    }
+
     /// The Admins group's state that the directory records.
     pub(super) const fn admins_head(&self) -> &ExpectedPrincipalHead {
         &self.admins

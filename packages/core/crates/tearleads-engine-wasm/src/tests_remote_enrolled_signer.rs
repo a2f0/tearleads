@@ -4,6 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -285,7 +288,7 @@ fn a_share_is_signed_only_by_the_device_that_it_names() {
     let (projection, ..) = build_root_projection(&phone.host, "org-1", "ctr-root", &alice);
     let mut params = build_share_command_params(&alice, &bob, &projection);
     let row = phone.row();
-    let mut share_as = |device_id: &str| {
+    let mut share_as = |phone: &mut Install, device_id: &str| {
         params["author"] = json!({
             "organizationId": "org-1",
             "signerUserId": TEST_USER_ID,
@@ -295,11 +298,33 @@ fn a_share_is_signed_only_by_the_device_that_it_names() {
         phone.call("remoteContainerMutation", &params)
     };
 
-    let refused = share_as("laptop-1")["lastWorkflowResult"].clone();
+    let refused = share_as(&mut phone, "laptop-1")["lastWorkflowResult"].clone();
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(refused.to_string().contains("another device"), "{refused}");
 
-    let sent = share_as(&row.device_id);
+    // Another device signed the folder. It is new here, and without live sync nothing
+    // can be read that tells who founded its organization.
+    let refused = share_as(&mut phone, &row.device_id);
+    assert_eq!(refused["effects"], json!([]), "{refused}");
+    let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
+    assert!(error.contains("is stale"), "{error}");
+    assert_eq!(phone.incidents(), 0);
+
+    // A folder that this device has accepted before needs no live sync.
+    let accepted = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: "org-1".to_owned(),
+        object_id: "ctr-root".to_owned(),
+        epoch: 1,
+        manifest_hash: projection["path"][0]["manifestHash"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        updated_at: NOW_ISO.to_owned(),
+    };
+    let mut storage = HostStoragePort::new(&phone.host);
+    let _ = advance_access_manifest_checkpoint(&mut storage, &accepted).unwrap();
+    let sent = share_as(&mut phone, &row.device_id);
     let body = sent["effects"][0]["bodyBase64"]
         .as_str()
         .unwrap_or_else(|| panic!("no share was sent: {sent}"));

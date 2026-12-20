@@ -10,6 +10,10 @@
 
 #[path = "step_attach_lost_file_tests.rs"]
 mod lost_file_tests;
+#[path = "step_attach_overtaken_file_tests.rs"]
+mod overtaken_file_tests;
+#[path = "step_attach_removed_file_tests.rs"]
+mod removed_file_tests;
 
 use std::collections::BTreeSet;
 

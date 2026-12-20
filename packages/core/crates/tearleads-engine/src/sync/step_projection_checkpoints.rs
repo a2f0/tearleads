@@ -10,12 +10,14 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
-use super::mutations::GroupPrincipalPolicyRef;
+use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use super::root_founders::{Founders, refused_root};
 use super::served_organization::{
     hold_to_known_organization, incident_subject, settle_false_records,
 };
@@ -267,24 +269,29 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
 
 /// Verifies a container the server sent and refuses it if it names a group of
 /// another organization, or if this device knows any container on its path in
-/// another organization, or has already verified a newer state or another history
-/// of it.
+/// another organization, or its root is new here and not by the founder of its
+/// organization, or if this device has already verified a newer state or another
+/// history of it.
 ///
 /// Signatures alone do not show that: an older state is signed too, and still
 /// lists members who have left. Call this before any of the container's keys is
 /// opened, wrapped or rotated.
 ///
 /// # Errors
-/// Returns [`SyncError`] if verification or the checkpoint comparison fails.
+/// Returns [`SyncError::RecipientBehind`] if nothing tells who founded the
+/// organization of a new root. A sync pass over the folder finds out. Returns
+/// another [`SyncError`] if verification or a comparison fails.
 pub fn accept_container_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
+    author: &ContainerMutationAuthor,
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     super::vouched_users::accept_signed_container(
         storage,
+        &Founders::known_to(author, false),
         projection,
         signer_public_keys,
         group_policies,
@@ -443,8 +450,16 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     let Some(code) = keying_incident_code(err) else {
         return;
     };
-    let (operation, object_kind, object_id, organization_id) =
-        incident_subject(err, (operation, object_kind, object_id, organization_id));
+    // Whatever is below a refused root adds to its one incident.
+    let (operation, object_kind, object_id, organization_id) = match refused_root(err) {
+        Some((organization_id, root_id)) => (
+            ROOT_REFUSED,
+            "container",
+            Some(root_id),
+            Some(organization_id),
+        ),
+        None => incident_subject(err, (operation, object_kind, object_id, organization_id)),
+    };
     let _ = append_security_incident(
         storage,
         &SecurityIncidentWrite {
@@ -459,35 +474,5 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,
         },
-    );
-}
-
-/// Records `err`, refused while verifying `target`, as a security incident.
-pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    target: &ProjectionTarget,
-    api_origin: &str,
-    err: &SyncError,
-    now_iso: &str,
-) {
-    let (operation, object_kind, object_id) = match target {
-        ProjectionTarget::Container(id)
-        | ProjectionTarget::ContainerBatch { primary_id: id, .. }
-        | ProjectionTarget::ContainerMetadata {
-            container_id: id, ..
-        } => ("container.destination.verify", "container", id),
-        ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
-            ("document.sync", "document", id)
-        }
-    };
-    record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        operation,
-        object_kind,
-        Some(object_id),
-        None,
-        err,
-        now_iso,
     );
 }

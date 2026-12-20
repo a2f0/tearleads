@@ -200,8 +200,8 @@ fn a_name_waits_while_the_stored_group_and_organization_differ() {
 }
 
 /// Alice reaches both folders through Admins alone. One is her own, and its first
-/// state is valid only because Admins has her. Bob made the other. Sharing one with a
-/// person or a group must not fail until the first sync.
+/// state is valid only because Admins has her. Bob made the other, below a folder of
+/// hers. Sharing one with a person or a group must not fail until the first sync.
 #[test]
 fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     let mut groups = Groups::live();
@@ -212,16 +212,18 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     BOB_ID.clone_into(&mut bob.target.user_id);
     let alice = live_actor(&groups.fx.alice, ORG_ID);
     let by_admins = Reader::Group(&admins, "admin");
-    let folders = [
-        (&alice.author, vec![by_admins]),
-        (&bob.author, vec![Reader::Admin(&bob.target), by_admins]),
-    ]
-    .map(|(author, readers)| {
-        let rng = &mut HostRng::new(&groups.host);
-        let folder =
-            build_shared_container_fixture(rng, ORG_ID, CONTAINER_ID, None, None, author, &readers);
-        create(&[&folder])["metadataProjection"].clone()
-    });
+    let and_bob = [Reader::Admin(&bob.target), by_admins];
+    let rng = &mut HostRng::new(&groups.host);
+    let mut build = |id, parent, author, readers: &[Reader<'_>]| {
+        build_shared_container_fixture(rng, ORG_ID, id, parent, None, author, readers)
+    };
+    let own = build(CONTAINER_ID, None, &alice.author, &[by_admins]);
+    let above_id = "abababab-abab-4bab-8bab-abababababab";
+    let above = build(above_id, None, &alice.author, &and_bob);
+    let parent = Some((above_id, &above));
+    let bobs = build(CONTAINER_ID, parent, &bob.author, &and_bob);
+    let folders = [vec![&own], vec![&above, &bobs]];
+    let folders = folders.map(|path| create(&path)["metadataProjection"].clone());
     let with_team = json!({
         "recipient": { "kind": "group", "principalId": GROUP_ID, "accessLevel": "read" },
         "groupPolicies": [{

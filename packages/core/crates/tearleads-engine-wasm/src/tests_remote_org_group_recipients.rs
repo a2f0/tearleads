@@ -22,6 +22,8 @@ use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 use crate::tests_remote_org_mutations::API;
 
+#[path = "tests_remote_org_founders.rs"]
+mod founders;
 #[path = "tests_remote_org_group_owners.rs"]
 mod owners;
 
@@ -79,7 +81,8 @@ pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &Test
 /// The container that `projection` describes, as the server answers a request for it.
 pub(super) fn served(projection: &Value) -> Value {
     let mut answer = encode_projection_query_body(projection);
-    answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+    let org_id = projection["organizationId"].as_str().unwrap();
+    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
     let level = &projection["containerKeks"][0];
     let history = level["containerManifestHistory"].as_array().unwrap();
     let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
@@ -187,16 +190,21 @@ impl Groups {
 
     /// Alice's container, shared with `group`.
     fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
             policy: group,
             access_level: "write",
         };
+        self.shared_to(&recipient, actor)
+    }
+
+    /// The container of `actor`, shared with `recipient`.
+    fn shared_to(&self, recipient: &ContainerShareRecipient<'_>, actor: &LiveActor) -> Value {
+        let projection = create(&[&self.container])["metadataProjection"].clone();
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,
             &mut HostRng::new(&self.host),
             &projection,
-            &recipient,
+            recipient,
             &actor.author,
             &CallerUnwrapKeys {
                 user_secret_keys_by_fingerprint: StringMap::from([(
