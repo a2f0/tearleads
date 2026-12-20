@@ -6,7 +6,6 @@
 
 use std::collections::BTreeSet;
 
-use loro::LoroDoc;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::document_runtime::record_attachment_slots;
@@ -19,11 +18,8 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::document_shape::{
     DocumentAttachment, add_document_attachments, initialize_document_kind,
-    remove_document_attachments,
 };
-use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-};
+use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
 use crate::sync::SyncError;
@@ -56,8 +52,6 @@ struct Device {
     restored: Option<(&'static str, RestoredDuring)>,
     /// The organization that the access state named before any refresh.
     organization_id: &'static str,
-    /// The document of the writer who restored a slot.
-    other_writer: Option<LoroDoc>,
     db: NativeSqliteConnection,
     exec: DefaultSyncLaneExecutor,
     rng: TestRng,
@@ -70,9 +64,17 @@ impl Device {
         let mut db = NativeSqliteConnection::open_memory().unwrap();
         ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
         let mut rng = TestRng(0x24);
-        let actor = new_actor();
+        let actor = TestActor::new(55, ORG_ID, USER_ID, DEVICE_ID);
         let (served_access, _, _) =
             build_stale_ancestor_doc_fixture(&mut rng, &actor, ORG_ID, DOCUMENT_ID, false);
+        let signer_key = actor.author.signer_public_key.clone();
+        let mut exec =
+            DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "note", 77);
+        exec.register_trusted_signer_key(
+            WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
+            signer_key,
+        )
+        .unwrap();
         seed_loro_doc(&mut db, LOCAL_ID, DOCUMENT_ID, &[]);
         let slots: Vec<String> = slots.iter().map(|slot| (*slot).to_owned()).collect();
         record_attachment_slots(
@@ -87,26 +89,11 @@ impl Device {
         Self {
             restored: None,
             organization_id: ORG_ID,
-            other_writer: None,
             db,
-            exec: new_executor(actor),
+            exec,
             rng,
             served_access,
         }
-    }
-
-    /// The app starts again: only what is stored remains.
-    fn restart(&mut self) {
-        self.exec = new_executor(new_actor());
-    }
-
-    /// The writer who restored `slot` removes it, and this device pulls that.
-    fn pull_another_removal(&mut self, slot: &str) {
-        let doc = self.other_writer.take().unwrap();
-        let before = encode_version_vector(&doc);
-        remove_document_attachments(&doc, &[slot]).unwrap();
-        let update = export_updates_since(&doc, Some(&before)).unwrap();
-        store_pulled_update(&mut self.db, 3, &update);
     }
 
     /// Runs one pass against a server that still binds `bound`. `judge` answers
@@ -149,7 +136,7 @@ impl Device {
                     (&self.served_access, RestoredDuring::AccessRefresh)
                 };
                 if let Some((slot, _)) = self.restored.take_if(|(_, during)| *during == moment) {
-                    self.other_writer = Some(record_slot_again(deps.storage, slot));
+                    record_slot_again(deps.storage, slot);
                 }
                 sec_json_resp(200, body)
             };
@@ -165,23 +152,8 @@ impl Device {
     }
 }
 
-fn new_actor() -> TestActor {
-    TestActor::new(55, ORG_ID, USER_ID, DEVICE_ID)
-}
-
-fn new_executor(actor: TestActor) -> DefaultSyncLaneExecutor {
-    let signer_key = actor.author.signer_public_key.clone();
-    let mut exec = DefaultSyncLaneExecutor::new(actor.author, actor.caller_keys, "note", 77);
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-        signer_key,
-    )
-    .unwrap();
-    exec
-}
-
 /// Another writer's update that records `slot` in the document again.
-fn record_slot_again(db: &mut NativeSqliteConnection, slot: &str) -> LoroDoc {
+fn record_slot_again(db: &mut NativeSqliteConnection, slot: &str) {
     let doc = create_document_with_peer_id(78).unwrap();
     initialize_document_kind(&doc, "note").unwrap();
     let attachment = DocumentAttachment {
@@ -192,16 +164,11 @@ fn record_slot_again(db: &mut NativeSqliteConnection, slot: &str) -> LoroDoc {
         content_sha256: "d".repeat(64),
     };
     add_document_attachments(&doc, &[attachment]).unwrap();
-    store_pulled_update(db, 2, &export_updates_since(&doc, None).unwrap());
-    doc
-}
-
-fn store_pulled_update(db: &mut NativeSqliteConnection, number: u32, update: &[u8]) {
     let update = DocumentHistoryUpdate {
-        id: format!("settled:{LOCAL_ID}:{number}"),
+        id: format!("settled:{LOCAL_ID}:2"),
         app_kind: "note".to_owned(),
         local_id: LOCAL_ID.to_owned(),
-        update_data: encode_base64(update),
+        update_data: encode_base64(&export_updates_since(&doc, None).unwrap()),
         created_at: SEC_ENV.now_iso.to_owned(),
         state: HistoryUpdateState::SettledTail {
             origin: SettledTailOrigin::Remote,
@@ -306,24 +273,6 @@ fn a_slot_restored_during_the_listing_is_not_detached() {
     result.unwrap();
     assert_eq!(sent, ["b-removed"]);
     assert_eq!(device.state("a-restored"), None);
-}
-
-#[test]
-fn a_slot_restored_during_the_listing_is_detached_when_it_is_removed_later() {
-    let mut device = Device::new(&["slot"]);
-    device.restored = Some(("slot", RestoredDuring::Listing));
-
-    let (sent, result) = device.pass(&[], detached);
-
-    result.unwrap();
-    assert!(sent.is_empty(), "{sent:?}");
-    assert_eq!(device.state("slot"), None);
-
-    device.restart();
-    device.pull_another_removal("slot");
-    let (sent, result) = device.pass(&["slot"], detached);
-    result.unwrap();
-    assert_eq!(sent, ["slot"]);
 }
 
 #[test]

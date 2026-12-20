@@ -1,5 +1,11 @@
 //! An attachment that is restored while the runtime waits for the server's list
-//! of attachments. The server has no binding for it at that moment.
+//! of attachments. The server has no binding for it at that moment, so the
+//! removal counts as settled and the slot is forgotten. The answer to the
+//! restore's own document sync records the slot again.
+//!
+//! That sync comes after the listing, because both share one background slot. If
+//! they ever run side by side, the slot can stay forgotten, and the detach step
+//! has to read the document again before it settles a removal.
 
 use serde_json::json;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;

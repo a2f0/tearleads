@@ -375,6 +375,13 @@ impl DetachRemovedSlotsStep {
             if cur_state == RemovedSlotDetachState::None {
                 continue;
             }
+            let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
+                let (next, write, _) =
+                    transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
+                let _ = state.slot_states.insert(slot_id.clone(), next);
+                state.sighting_writes.push((slot_id, write));
+                continue;
+            };
             match self.still_removed(deps, &mut state, &slot_id) {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -384,13 +391,6 @@ impl DetachRemovedSlotsStep {
                     return Err(err);
                 }
             }
-            let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
-                let (next, write, _) =
-                    transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
-                let _ = state.slot_states.insert(slot_id.clone(), next);
-                state.sighting_writes.push((slot_id, write));
-                continue;
-            };
             if let RemovedSlotDetachState::Refused {
                 ref binding_id,
                 ref version_vector,

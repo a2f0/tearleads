@@ -43,9 +43,8 @@ pub(super) fn read_document<P: StepPorts>(
 }
 
 impl DetachRemovedSlotsStep {
-    /// Reads the document again just before a detach goes out or a removal counts
-    /// as settled. Returns `false`, and drops the removal, when the slot was
-    /// restored in the meantime.
+    /// Reads the document again just before a detach goes out. Returns `false`,
+    /// and drops the removal, when the slot was restored in the meantime.
     pub(super) fn still_removed<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
