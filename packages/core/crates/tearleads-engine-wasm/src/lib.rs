@@ -322,6 +322,8 @@ mod tests_remote_purge_meanwhile;
 #[cfg(test)]
 mod tests_remote_purge_placement;
 #[cfg(test)]
+mod tests_remote_purge_unlinks;
+#[cfg(test)]
 mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 use super::super::SyncError;
@@ -13,7 +14,7 @@ use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::{
-    DocumentPurgeOutcome, ExpectedPurgePlacement, settle_document_reported_gone,
+    DocumentPurgeOutcome, ExpectedPurgePlacement, PlacementLinks, settle_document_reported_gone,
 };
 use super::super::purge_run::{PurgeRun, ShownDocument};
 pub use super::delete_container_local::{
@@ -35,6 +36,54 @@ enum DocPurgeDisposition {
     AlreadyPurged,
     Unlinked,
     Kept,
+    /// The run has too few requests left to go on with it.
+    NotReached,
+}
+
+/// Purges a document that its fetched head `current` has in no folder outside the
+/// selection, or takes over the links that it has there.
+#[allow(clippy::too_many_arguments)]
+fn finish_synced_doc<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    local_id: &str,
+    document_id: &str,
+    current: &Value,
+    shown: &ShownDocument,
+    links: &PlacementLinks,
+    now_iso: &str,
+) -> Result<DocPurgeDisposition, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    if links.outside.is_empty() && !shown.is_elsewhere {
+        return match submit_and_commit_document_purge(
+            exec,
+            storage,
+            client,
+            rng,
+            "documents",
+            local_id,
+            document_id,
+            current,
+            &shown.expected,
+            now_iso,
+        )? {
+            DocumentPurgeOutcome::Purged(_) => Ok(DocPurgeDisposition::Purged),
+            DocumentPurgeOutcome::Kept => Ok(DocPurgeDisposition::Kept),
+        };
+    }
+    sync_document_links(storage, local_id, document_id, current, now_iso)?;
+    Ok(if shown.is_signed_elsewhere_only(links) {
+        DocPurgeDisposition::Unlinked
+    } else {
+        DocPurgeDisposition::Kept
+    })
 }
 
 /// How often a document's head is read before a document whose links keep
@@ -56,6 +105,7 @@ fn purge_or_unlink_synced_doc<S, H, K, C, R>(
     run: &PurgeRun,
     local_id: &str,
     document_id: &str,
+    max_requests: usize,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
 where
@@ -99,15 +149,24 @@ where
         };
         let links = shown.expected.split_links(&current)?;
         if unlinked {
-            show_where_still_linked(storage, run, local_id, &links, now_iso)?;
-            // Another device can have taken it out of the next folder as well.
-            sync_document_links(storage, local_id, document_id, &current, now_iso)?;
+            show_where_still_linked(
+                storage,
+                run,
+                local_id,
+                document_id,
+                &links,
+                &current,
+                now_iso,
+            )?;
             if links.inside.is_empty() && !links.outside.is_empty() {
                 return Ok(DocPurgeDisposition::Unlinked);
             }
         }
         if shown.is_taken_out {
             return Ok(DocPurgeDisposition::Kept);
+        }
+        if (unlinked || reads > 1) && !has_room(client.requests_sent(), max_requests) {
+            return Ok(DocPurgeDisposition::NotReached);
         }
         if let Some(folder) = next_unlink(&shown, &current)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
@@ -143,29 +202,18 @@ where
         if !fetched {
             continue;
         }
-        if links.outside.is_empty() && !shown.is_elsewhere {
-            return match submit_and_commit_document_purge(
-                exec,
-                storage,
-                client,
-                rng,
-                "documents",
-                local_id,
-                document_id,
-                &current,
-                &shown.expected,
-                now_iso,
-            )? {
-                DocumentPurgeOutcome::Purged(_) => Ok(DocPurgeDisposition::Purged),
-                DocumentPurgeOutcome::Kept => Ok(DocPurgeDisposition::Kept),
-            };
-        }
-        sync_document_links(storage, local_id, document_id, &current, now_iso)?;
-        return Ok(if shown.is_signed_elsewhere_only(&links) {
-            DocPurgeDisposition::Unlinked
-        } else {
-            DocPurgeDisposition::Kept
-        });
+        return finish_synced_doc(
+            exec,
+            storage,
+            client,
+            rng,
+            local_id,
+            document_id,
+            &current,
+            &shown,
+            &links,
+            now_iso,
+        );
     }
 }
 
@@ -182,6 +230,7 @@ fn purge_synced_doc<S, H, K, C, R>(
     run: &PurgeRun,
     local_id: &str,
     document_id: &str,
+    max_requests: usize,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
 where
@@ -201,6 +250,7 @@ where
         run,
         local_id,
         document_id,
+        max_requests,
         now_iso,
     ) {
         Err(ref err) if is_already_purged_or_missing_doc_error(err) => {
@@ -275,11 +325,15 @@ where
     Ok(DocPurgeDisposition::Purged)
 }
 
-/// The requests that one document or folder usually stays below. A new one is not
-/// started with fewer left, because a workflow that runs out undoes its local
-/// changes. A document in several selected folders, or one whose unlink the API
-/// keeps refusing, can take more; a new deletion then goes on from what is left.
+/// The requests that one step stays below: a folder, a document, or one of the
+/// folders that a document is taken out of.
 const ITEM_REQUESTS: usize = 8;
+
+/// Whether a run can take one more step. A workflow that runs out of requests
+/// fails and undoes its local changes.
+const fn has_room(requests_sent: usize, max_requests: usize) -> bool {
+    requests_sent + ITEM_REQUESTS <= max_requests
+}
 
 /// Purges the documents and folders of `selection` against the live API
 /// (`unlink` for multi-linked docs, `POST /documents/{id}/purge` for
@@ -326,7 +380,7 @@ where
     // purged through the selection shows that the selected folder is.
     let mut signed_places = BTreeMap::new();
     for local_id in &selection.documents {
-        if client.requests_sent() + ITEM_REQUESTS > max_requests {
+        if !has_room(client.requests_sent(), max_requests) {
             documents_left.push(local_id.clone());
             continue;
         }
@@ -358,6 +412,7 @@ where
                 run,
                 local_id,
                 document_id,
+                max_requests,
                 now_iso,
             )?,
         };
@@ -369,6 +424,7 @@ where
             DocPurgeDisposition::AlreadyPurged => purged_document_count += 1,
             DocPurgeDisposition::Unlinked => unlinked_document_count += 1,
             DocPurgeDisposition::Kept => kept_document_count += 1,
+            DocPurgeDisposition::NotReached => documents_left.push(local_id.clone()),
         }
     }
 
@@ -376,7 +432,7 @@ where
     let mut deleted_container_ids = Vec::new();
     let mut kept_container_ids = Vec::new();
     for folder in &selection.folders {
-        if client.requests_sent() + ITEM_REQUESTS > max_requests {
+        if !has_room(client.requests_sent(), max_requests) {
             folders_left.push(folder.clone());
             continue;
         }

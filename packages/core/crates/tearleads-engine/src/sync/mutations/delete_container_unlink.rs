@@ -15,6 +15,7 @@ use super::super::document_link_set::{
 };
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_doc_adopt_move::has_replayable_placement_intent;
+use super::super::executor_doc_purge::sync_document_links;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::PlacementLinks;
@@ -108,19 +109,27 @@ where
     Ok(outcome)
 }
 
-/// Shows a document that was just taken out of a folder in one that its verified
-/// head still names, so that it does not hold back the folder it has left.
+/// Shows a document that was just taken out of a folder where its verified head
+/// still names it, so that it holds back no folder that it has left. A move that
+/// the user has made and that is not sent yet decides instead.
 pub(super) fn show_where_still_linked<S: StoragePort + ?Sized>(
     storage: &mut S,
     run: &PurgeRun,
     local_id: &str,
+    document_id: &str,
     links: &PlacementLinks,
+    head: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
+    if has_replayable_placement_intent(storage, document_id)? {
+        return Ok(());
+    }
     if let Some(next) = links.shown_first(storage)? {
         let mut left = run.selection().expected.folders().clone();
         left.retain(|folder| links.all().all(|linked| linked != folder));
         repoint_unlinked_doc_primary(storage, local_id, &left, next, now_iso)?;
     }
+    // Another device can have taken it out of the next folder as well.
+    sync_document_links(storage, local_id, document_id, head, now_iso)?;
     Ok(())
 }
