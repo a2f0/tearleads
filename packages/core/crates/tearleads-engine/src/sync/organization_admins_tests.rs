@@ -211,7 +211,7 @@ impl Install {
 
     /// The lane gives the folder a new key. The server refuses the group that the
     /// request cites as out of date, and accepts one that cites the forged state.
-    fn rekey_folder(&mut self) -> Repaired {
+    pub(super) fn rekey_folder(&mut self) -> Repaired {
         let forged = group_ref(&self.server, self.group);
         let server = RefCell::new(&mut self.server);
         let before = self.folder.needs_key["path"].as_array().unwrap();
@@ -271,7 +271,7 @@ impl Install {
 
     /// The folder keys that the server gets out of `writes` with the key of the
     /// state it forged, by epoch.
-    fn folder_keys_the_server_opens(
+    pub(super) fn folder_keys_the_server_opens(
         &self,
         writes: &[RecordedRequest],
     ) -> StringMap<Zeroizing<[u8; 32]>> {
@@ -295,7 +295,10 @@ impl Install {
     }
 }
 
-fn opens(keys: &StringMap<Zeroizing<[u8; 32]>>, document: &SignedDocumentCreatePlan) -> bool {
+pub(super) fn opens(
+    keys: &StringMap<Zeroizing<[u8; 32]>>,
+    document: &SignedDocumentCreatePlan,
+) -> bool {
     let bundle = &document.request["contentKeyBundle"];
     unwrap_document_dek_from_targets(
         &document.document_id,

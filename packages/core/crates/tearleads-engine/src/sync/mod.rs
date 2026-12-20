@@ -126,6 +126,7 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
+mod group_owners;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
@@ -146,6 +147,8 @@ mod organization_admins_directory_tests;
 mod organization_admins_folder_fixtures;
 #[cfg(test)]
 mod organization_admins_folder_tests;
+#[cfg(test)]
+mod organization_admins_other_org_tests;
 #[cfg(test)]
 mod organization_admins_tests;
 mod origin;

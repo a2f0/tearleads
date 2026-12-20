@@ -22,6 +22,7 @@ use super::executor_principals::{
     StagedGroupPolicyWarmup, extract_projection_user_ids, group_epoch_id,
     parse_verified_group_policy_ref, policy_satisfies_target, unwrap_current_group_kem_key,
 };
+use super::group_owners::{GroupClaims, GroupOwner, owner_of};
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
@@ -90,6 +91,7 @@ pub(super) enum PolicyWarmupSubPhase {
 /// projection without mutating SQLite checkpoints until the citing projection verifies.
 pub(super) struct GroupPolicyWarmupStep {
     pub(super) targets: VecDeque<ReferencedGroupTarget>,
+    claims: GroupClaims,
     seen: BTreeSet<String>,
     pub(super) working_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     pub(super) working_caller: CallerUnwrapKeys,
@@ -164,6 +166,7 @@ impl GroupPolicyWarmupStep {
         targets: Vec<ReferencedGroupTarget>,
     ) -> Self {
         Self {
+            claims: GroupClaims::of(&targets),
             targets: targets.into_iter().collect(),
             seen: BTreeSet::new(),
             working_policies: deps.exec.group_policies().clone(),
@@ -390,17 +393,26 @@ impl GroupPolicyWarmupStep {
         target: ReferencedGroupTarget,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let dedup = format!(
-            "{}\0{}\0{}",
-            target.head.principal_id, target.head.version, target.head.state_hash
+            "{}\0{}\0{}\0{}",
+            target.organization_id,
+            target.head.principal_id,
+            target.head.version,
+            target.head.state_hash
         );
-        if !self.seen.insert(dedup)
-            || policy_satisfies_target(
+        if !self.seen.insert(dedup) {
+            return Ok(None);
+        }
+        let usable = match owner_of(deps.storage, &self.staged, &self.claims, &target)? {
+            GroupOwner::Other => return Ok(None),
+            GroupOwner::Unknown => false,
+            GroupOwner::Same => policy_satisfies_target(
                 &self.working_policies,
                 &self.working_caller,
                 &target.head,
                 author_uid,
-            )
-        {
+            ),
+        };
+        if usable {
             return Ok(None);
         }
         let pid = target.head.principal_id.clone();
@@ -430,7 +442,7 @@ impl GroupPolicyWarmupStep {
                         &target.head.state_hash,
                     )))
             {
-                self.record_staged_group(&pid, &org_id, ver_i64, head_state_hash, policy_ref);
+                self.record_staged_group(&pid, &org_id, ver_i64, head_state_hash, policy_ref)?;
                 return Ok(None);
             }
         }

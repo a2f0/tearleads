@@ -17,7 +17,7 @@ use super::principal_sync::{
 };
 use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 
-fn unauthorized(message: String) -> SyncError {
+pub(super) fn unauthorized(message: String) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(
         KeyingVerificationCode::Unauthorized,
         message,

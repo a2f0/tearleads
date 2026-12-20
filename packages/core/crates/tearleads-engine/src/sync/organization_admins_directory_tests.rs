@@ -31,7 +31,7 @@ use super::step_projection::ProjectionTarget;
 use super::step_projection_codec::verify_and_filter_staged_batch;
 use super::step_repair_stale_tests::lane_of;
 
-const OTHER_ORG: &str = "77777777-7777-4777-8777-777777777777";
+pub(super) const OTHER_ORG: &str = "77777777-7777-4777-8777-777777777777";
 
 impl Install {
     /// Takes the database of a device that was just installed or paired.
@@ -396,7 +396,8 @@ fn a_rejected_second_folder_does_not_undo_the_directory() {
         primary_id: FOLDER.to_owned(),
         extra_ids: vec![CHILD.to_owned()],
     };
-    let (_, signers, _, groups, _) = world.install.lane.split_trust_mut();
+    let install = &mut world.install;
+    let (_, signers, _, groups, _) = install.lane.split_trust_mut();
     // Whether the group of the accepted folder needed the organization's policy.
     for (needed, expected) in [(true, vec![ORG_ID, MEMBER_GRP]), (false, vec![MEMBER_GRP])] {
         let mut staged = StagedGroupPolicyWarmup::default();
@@ -413,6 +414,7 @@ fn a_rejected_second_folder_does_not_undo_the_directory() {
         staged.authority_parents = BTreeMap::from([parent]);
         let unsigned = vec![(CHILD.to_owned(), json!({}))];
         let accepted = verify_and_filter_staged_batch(
+            &mut install.db,
             &target,
             &folder,
             unsigned,

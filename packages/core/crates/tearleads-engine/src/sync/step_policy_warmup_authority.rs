@@ -209,7 +209,7 @@ impl GroupPolicyWarmupStep {
             ver_i64,
             head_state_hash,
             policy_ref,
-        );
+        )?;
         let _ = self
             .authorities
             .insert(organization_id, OrganizationAuthority::Verified(admins));

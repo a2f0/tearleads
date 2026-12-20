@@ -449,6 +449,7 @@ impl FetchVerifiedProjectionStep {
     ) -> Result<(), SyncError> {
         let (_, signers, _, groups, caller_keys) = deps.exec.split_trust_mut();
         let verified_extras = verify_and_filter_staged_batch(
+            deps.storage,
             &self.target,
             projection,
             extras,

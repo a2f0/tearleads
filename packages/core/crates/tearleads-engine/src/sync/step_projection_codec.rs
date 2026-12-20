@@ -2,11 +2,13 @@
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
 use serde_json::{Map, Value};
+use tearleads_client::ports::StoragePort;
 
 use super::SyncError;
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
+use super::group_owners::check_group_owners;
 use super::mutations::projection_verify::{
     verify_container_writer_projection, verify_document_writer_projection,
 };
@@ -345,7 +347,8 @@ pub(super) fn decode_projection_query_result(
 }
 
 #[inline(never)]
-pub(super) fn verify_and_filter_staged_batch(
+pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
+    storage: &mut S,
     target: &ProjectionTarget,
     projection: &Value,
     extras: Vec<(String, Value)>,
@@ -359,6 +362,16 @@ pub(super) fn verify_and_filter_staged_batch(
     merged_groups.extend(staged.policies.clone());
     let mut verified_extras = Vec::new();
     let mut any_extra_rejected = false;
+    check_group_owners(storage, staged, projection)?;
+    let mut own_groups = Vec::with_capacity(extras.len());
+    for (id, extra) in extras {
+        match check_group_owners(storage, staged, &extra) {
+            Ok(()) => own_groups.push((id, extra)),
+            Err(SyncError::Keying(_)) => any_extra_rejected = true,
+            Err(err) => return Err(err),
+        }
+    }
+    let extras = own_groups;
     match target {
         ProjectionTarget::Document(_) => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
@@ -416,6 +429,8 @@ pub(super) fn verify_and_filter_staged_batch(
                 .filter(|r| staged.authority_parents.contains_key(&r.head.principal_id))
                 .map(|r| r.organization_id.clone()),
         );
+        // An accepted projection names only groups of its own organization, so the
+        // ID is enough here.
         let mut allowed = tearleads_core::canonical::collect_btree_set(
             refs.into_iter().map(|r| r.head.principal_id),
         );

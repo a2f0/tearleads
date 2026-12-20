@@ -16,7 +16,7 @@ use super::executor_principals::{
     unwrap_matching_member_envelope,
 };
 use super::mutations::author::GroupPrincipalPolicyRef;
-use super::organization_admins::CitedAuthority;
+use super::organization_admins::{CitedAuthority, unauthorized};
 use super::principal_sync::verify_principal_member_envelopes_response;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 use super::step_policy_warmup::{
@@ -256,7 +256,7 @@ impl GroupPolicyWarmupStep {
             ver_i64,
             head_state_hash,
             policy_ref,
-        );
+        )?;
         Ok(None)
     }
 
@@ -318,7 +318,7 @@ impl GroupPolicyWarmupStep {
             ver_i64,
             head_state_hash,
             policy_ref,
-        );
+        )?;
         Ok(())
     }
 
@@ -372,7 +372,7 @@ impl GroupPolicyWarmupStep {
                     ver_i64,
                     head_state_hash,
                     policy_ref,
-                );
+                )?;
                 Ok(None)
             }
         }
@@ -385,7 +385,13 @@ impl GroupPolicyWarmupStep {
         ver_i64: i64,
         head_state_hash: String,
         policy_ref: GroupPrincipalPolicyRef,
-    ) {
+    ) -> Result<(), SyncError> {
+        let owner = self.staged.organization_of(principal_id);
+        if owner.is_some_and(|owner| owner != organization_id) {
+            return Err(unauthorized(format!(
+                "group {principal_id} is claimed for organization {organization_id} and for another"
+            )));
+        }
         self.staged.stage_checkpoint(StagedPolicyCheckpoint {
             principal_type: "group",
             principal_id: principal_id.to_owned(),
@@ -400,6 +406,7 @@ impl GroupPolicyWarmupStep {
             .staged
             .policies
             .insert(policy_ref.principal_id.clone(), policy_ref);
+        Ok(())
     }
 }
 

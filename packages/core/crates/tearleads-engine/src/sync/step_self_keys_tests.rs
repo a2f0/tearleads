@@ -123,10 +123,10 @@ fn make_epoch1_executor(
     exec
 }
 
-type Ports =
+pub(super) type Ports =
     ConcreteStepPorts<tearleads_sqlite::NativeSqliteConnection, PureRustBulkCrypto, TestRng>;
 
-fn deps_of<'a>(
+pub(super) fn deps_of<'a>(
     exec: &'a mut DefaultSyncLaneExecutor,
     storage: &'a mut tearleads_sqlite::NativeSqliteConnection,
     rng: &'a mut TestRng,

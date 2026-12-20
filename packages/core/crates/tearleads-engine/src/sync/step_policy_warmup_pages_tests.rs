@@ -104,7 +104,7 @@ fn a_group_with_more_states_than_one_answer_holds_is_read() {
             &signer,
             &context,
             "ctr-granted",
-            if later.len() % 2 == 0 {
+            if later.len().is_multiple_of(2) {
                 "read"
             } else {
                 "write"

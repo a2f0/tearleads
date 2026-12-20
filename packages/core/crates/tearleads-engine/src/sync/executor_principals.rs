@@ -49,6 +49,14 @@ pub(super) struct StagedGroupPolicyWarmup {
 }
 
 impl StagedGroupPolicyWarmup {
+    /// The organization that this pass verified the group for.
+    pub(super) fn organization_of(&self, group_id: &str) -> Option<&str> {
+        self.checkpoints
+            .iter()
+            .find(|it| it.principal_type == "group" && it.principal_id == group_id)
+            .map(|it| it.organization_id.as_str())
+    }
+
     /// Stages only the newest state of each policy. One pass can read a policy
     /// twice, and the second answer can be the older one.
     pub(super) fn stage_checkpoint(&mut self, checkpoint: StagedPolicyCheckpoint) {
