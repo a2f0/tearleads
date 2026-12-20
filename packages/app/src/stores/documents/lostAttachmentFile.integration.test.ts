@@ -329,6 +329,8 @@ test("a sync that was ready before another sign-in is no reason to ask", async (
   await reached.promise;
   vault.tearleads.session.logout();
   signIn("alice");
+  // The note learns of the sign-in when the page opens it again.
+  await openNote(late, DOCUMENT_ID);
   answer.resolve();
   await check;
   expect(requests()).toBe(0);
