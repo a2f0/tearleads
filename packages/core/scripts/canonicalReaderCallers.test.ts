@@ -8,7 +8,9 @@ import { Glob } from "bun";
  * disagree about a number spelled with some 655,360 zeros (see
  * `tearleads-core/src/canonical/double.rs`). That is harmless as long as
  * canonical JSON only reads text that a JSON writer wrote, never the raw text
- * of a server, a file or a person.
+ * of a server, a file or a person. The page's two writers, `canonical.ts` and
+ * `artifactJson.ts` in `packages/crypto`, use `JSON.stringify`; this check
+ * covers the Rust crates.
  */
 const WHAT_TO_CHECK =
   "Check that `serde_json::to_string` wrote the text just before canonical JSON reads it, or that every number in it is refused; then list the file here.";
@@ -49,15 +51,23 @@ function codeOf(source: string): string {
 }
 
 /**
- * Whether the last thing to name `text` in `before` let `serde_json` write it.
- * A `mut` text does not count, since something else may be assigned later.
+ * Whether `serde_json` wrote `text` in the function that `before` ends in.
+ * Any later mention but `&text` may give the name to another text.
  */
 function isWritten(text: string, before: string): boolean {
-  const named = new RegExp(
-    `(\\blet\\s+${text}(?:\\s*:[^=;]*)?\\s*=\\s*serde_json::to_string\\()|\\blet\\s+(?:mut\\s+)?${text}\\b|\\b${text}\\s*:(?!:)|\\|\\s*${text}\\s*\\|`,
+  const start = [...before.matchAll(/\bfn\s+\w+/g)].at(-1)?.index ?? 0;
+  const body = before.slice(start);
+  const written = new RegExp(
+    `\\blet\\s+${text}(?:\\s*:[^=;]*)?\\s*=\\s*serde_json::to_string\\(`,
     "g",
   );
-  return [...before.matchAll(named)].at(-1)?.[1] !== undefined;
+  const last = [...body.matchAll(written)].at(-1);
+  return (
+    last !== undefined &&
+    !new RegExp(`(?<!&)\\b${text}\\b`).test(
+      body.slice(last.index + last[0].length),
+    )
+  );
 }
 
 /** For each mention of a reader, whether it reads text `serde_json` wrote. */
@@ -89,10 +99,18 @@ describe("the scan", () => {
 
   test("tells written text from raw text", () => {
     expect(readsOf(`${written} canonicalize_json(&raw)`)).toEqual([true]);
+    expect(readsOf(`${written} log(&raw); canonicalize_json(&raw)`)).toEqual([
+      true,
+    ]);
     for (const code of [
       "let raw = response.text(); canonicalize_json(&raw)",
       `${written} } fn f(raw: &str) { canonicalize_json(&raw)`,
+      `${written} } fn f() { canonicalize_json(&raw)`,
       `${written} texts.map(|raw| canonicalize_json(&raw))`,
+      `${written} texts.map(|_, raw| canonicalize_json(&raw))`,
+      `${written} if let Some(raw) = text { canonicalize_json(&raw)`,
+      `${written} for raw in texts { canonicalize_json(&raw)`,
+      `${written} let (raw, _) = texts; canonicalize_json(&raw)`,
       `${written} canonicalize_json(&response.text)`,
       "let mut raw = serde_json::to_string(v)?; raw = text; canonicalize_json(&raw)",
       `${written} let raw; raw = response.text; canonicalize_json(&raw)`,
