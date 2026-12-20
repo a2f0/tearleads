@@ -1,3 +1,4 @@
+import type { EngineListLocalIntentsOptions } from "./engineLocalIntents";
 import type { EngineMutationMethods } from "./engineMutationTypes";
 import type { EngineQueryMethods } from "./engineQueryTypes";
 import type { EngineSessionMethods } from "./engineSessionTypes";
@@ -166,7 +167,7 @@ export interface EngineOrgReadModelResult {
   readonly dataUsage: EngineOrgDataUsageSummary | null;
 }
 
-export type { EngineLocalIntentSummary };
+export type { EngineListLocalIntentsOptions, EngineLocalIntentSummary };
 
 export interface EngineLocalSyncNoticeSummary {
   readonly id: string;
@@ -296,11 +297,9 @@ export interface EngineDomainMethods
     readonly paused: boolean;
     readonly pausedCount: number;
   };
-  listLocalIntents(options?: {
-    readonly lane?: string;
-    readonly status?: string;
-    readonly limit?: number;
-  }): ReadonlyArray<EngineLocalIntentSummary>;
+  listLocalIntents(
+    options?: EngineListLocalIntentsOptions,
+  ): ReadonlyArray<EngineLocalIntentSummary>;
   listLocalSyncNotices(): ReadonlyArray<EngineLocalSyncNoticeSummary>;
   listSecurityIncidents(
     limit?: number,

@@ -148,6 +148,14 @@ pub enum RepoError {
         /// Conflicting caller organization id.
         actual_org: String,
     },
+    /// A stored group policy that is not the one of the group's organization.
+    #[error("the stored policy of group {group_id} is not the one of its organization")]
+    FalseGroupPolicy {
+        /// Organization that owns the group.
+        organization_id: String,
+        /// Group whose stored policy is false.
+        group_id: String,
+    },
     /// Stored SQLite row had an unexpected column type or missing column.
     #[error("corrupt row in {table}.{column}: {detail}")]
     CorruptRow {

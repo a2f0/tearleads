@@ -90,22 +90,28 @@ export function extractEngineExternalAuthorityHistoricalHeads(
   return out;
 }
 
+/** What the organization's signed policy says a group is. */
+export type EngineGroupRole = "admins" | "custom" | "members";
+
+/** Reads the role from a `loadPolicyHistory` result about a group. */
+export function readEngineGroupRole(
+  history: Readonly<Record<string, unknown>>,
+): EngineGroupRole | null {
+  const role = readRecordField(history, "groupRole");
+  return role === "admins" || role === "custom" || role === "members"
+    ? role
+    : null;
+}
+
 export async function loadEnginePrincipalPolicyHistory(input: {
   readonly client: EngineClient;
-  readonly externalAuthority?: Readonly<Record<string, unknown>> | undefined;
   readonly organizationId: string;
   readonly pinnedStateHash?: string | undefined;
   readonly principalId: string;
   readonly principalType: "group" | "organization";
   readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-}): Promise<{
-  readonly bundle: PrincipalPolicyBundleResponse;
-  readonly externalAuthority: Readonly<Record<string, unknown>> | undefined;
-}> {
+}): Promise<{ readonly bundle: PrincipalPolicyBundleResponse }> {
   const history = await runEngineRemoteOrgWorkflow(input.client, {
-    ...(input.externalAuthority
-      ? { externalAuthority: input.externalAuthority }
-      : {}),
     operation: "loadPolicyHistory",
     organizationId: input.organizationId,
     ...(input.pinnedStateHash
@@ -121,30 +127,21 @@ export async function loadEnginePrincipalPolicyHistory(input: {
       `Policy history for ${input.principalType}:${input.principalId} omitted currentBundle`,
     );
   }
-  const rawAuthority = readRecordField(history, "externalAuthority");
   const bundle = PrincipalPolicyBundleResponseSchema.parse({
     ...rawBundle,
     previousStates: [],
   });
-  const historicalHeads =
-    extractEngineExternalAuthorityHistoricalHeads(rawAuthority);
+  const historicalHeads = extractEngineExternalAuthorityHistoricalHeads(
+    readRecordField(history, "externalAuthority"),
+  );
   if (historicalHeads.length > 0) {
     historicalHeadsByBundle.set(bundle, historicalHeads);
   }
-  return {
-    bundle,
-    externalAuthority: isPlainRecord(rawAuthority) ? rawAuthority : undefined,
-  };
+  return { bundle };
 }
 
-export async function loadEnginePrincipalPolicyBundle(input: {
-  readonly client: EngineClient;
-  readonly externalAuthority?: Readonly<Record<string, unknown>> | undefined;
-  readonly organizationId: string;
-  readonly pinnedStateHash?: string | undefined;
-  readonly principalId: string;
-  readonly principalType: "group" | "organization";
-  readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-}): Promise<PrincipalPolicyBundleResponse> {
+export async function loadEnginePrincipalPolicyBundle(
+  input: Parameters<typeof loadEnginePrincipalPolicyHistory>[0],
+): Promise<PrincipalPolicyBundleResponse> {
   return (await loadEnginePrincipalPolicyHistory(input)).bundle;
 }

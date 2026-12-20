@@ -275,11 +275,7 @@ async function dispatchOrgSliceExtra(
     }
     case "listLocalIntents":
       return {
-        intents: await engine.listLocalIntents({
-          ...(command.lane !== undefined ? { lane: command.lane } : {}),
-          ...(command.limit !== undefined ? { limit: command.limit } : {}),
-          ...(command.status !== undefined ? { status: command.status } : {}),
-        }),
+        intents: await engine.listLocalIntents(command),
         kind: "localIntents",
       };
     case "listLocalSyncNotices":

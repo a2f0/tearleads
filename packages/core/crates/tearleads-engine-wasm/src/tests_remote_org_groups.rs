@@ -55,8 +55,8 @@ pub(crate) struct GroupFixture {
     pub(crate) members: SignedPrincipalPolicyOutput,
     pub(crate) alice: TestKeys,
     bob: TestKeys,
-    admins: Value,
-    directory: Value,
+    pub(crate) admins: Value,
+    pub(crate) directory: Value,
 }
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
@@ -334,8 +334,6 @@ impl Groups {
         let done = deliver_json(&self.host, &mut self.state, id, 200, &answer);
         let data = done["lastWorkflowResult"]["data"].clone();
         assert_eq!(data["outcome"], "committed", "{done}");
-        // The page reloads the directory before its next change.
-        cache_policy(&self.host, &body["organizationPolicy"]);
         self.directory_hash = compute_authored_policy_head(&body["organizationPolicy"])
             .unwrap()
             .state_hash;
