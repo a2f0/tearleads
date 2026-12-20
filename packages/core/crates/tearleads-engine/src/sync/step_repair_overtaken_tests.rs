@@ -137,13 +137,15 @@ fn a_group_may_be_overtaken_after_the_folder_below_was() {
     assert_eq!(done.cited(), [3, 4, 4]);
 }
 
-/// The server says that the group is newer, but serves no state as new as the one
-/// read meanwhile. The second such answer counts.
+/// The server refuses the rekey because the group is newer. That state is overtaken
+/// while it is read, and again while it is read for the folder. The server has no
+/// newer one, which counts as soon as nothing overtakes the answer.
 #[test]
 fn a_group_may_be_overtaken_after_a_write_that_carries_a_folder() {
-    let overtaken = [(1, Reads::Below(1)), (3, Reads::Group(5))];
-    let (asked, done) = repair(&[0, 1], &[AFTER, AFTER], &overtaken, true);
+    let newest = Reads::Group(5);
+    let overtaken = [(1, Reads::Below(1)), (3, newest), (4, newest)];
+    let (asked, done) = repair(&[0, 1], &[AFTER, AFTER, AFTER], &overtaken, true);
     assert_eq!((asked, done.writes.len()), (2, 2), "{:?}", done.result);
-    assert_eq!(done.group_reads(), 2, "{:?}", done.result);
+    assert_eq!(done.group_reads(), 3, "{:?}", done.result);
     assert_refused("group", done.result, KeyingVerificationCode::Rollback);
 }

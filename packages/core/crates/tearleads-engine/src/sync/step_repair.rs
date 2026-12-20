@@ -94,7 +94,6 @@ pub(super) struct RepairDocumentAncestorsStep {
     was_stale: bool,
     targets: VecDeque<String>,
     visited_targets: BTreeSet<String>,
-    pub(super) warmed_target_users: BTreeSet<String>,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
@@ -126,7 +125,6 @@ impl RepairDocumentAncestorsStep {
             was_stale,
             targets,
             visited_targets: BTreeSet::new(),
-            warmed_target_users: BTreeSet::new(),
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
@@ -326,13 +324,16 @@ impl RepairDocumentAncestorsStep {
                 };
                 Ok(Some(req))
             }
-            Ok(SyncStepProgress::Done(stale_proj)) => self.plan_and_start_rekey(
-                deps,
-                target,
-                stale_level_id,
-                inaccessible_policy,
-                stale_proj,
-            ),
+            Ok(SyncStepProgress::Done(stale_proj)) => {
+                self.rollback.settle();
+                self.plan_and_start_rekey(
+                    deps,
+                    target,
+                    stale_level_id,
+                    inaccessible_policy,
+                    stale_proj,
+                )
+            }
             Err(err) if is_fetch_inaccessible_error(&err) => match inaccessible_policy {
                 InaccessiblePolicy::ServerDecides => Ok(None),
                 InaccessiblePolicy::Refuse => Err(SyncError::ContainerKekRepairInaccessible {
@@ -406,7 +407,7 @@ impl RepairDocumentAncestorsStep {
                 stale_level_id,
                 inaccessible_policy,
                 stale_proj,
-                refresh: RecipientRefreshStep::new(outdated, &mut self.warmed_target_users),
+                refresh: RecipientRefreshStep::new(outdated),
             };
             return Ok(None);
         }
