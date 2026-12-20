@@ -7,6 +7,7 @@ import type {
   DocumentAttachmentStatus,
   DocumentAttachmentUpload,
 } from "../../client";
+import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import type { DomainScope } from "../../data/shared/domainScope";
@@ -37,6 +38,11 @@ import type { EngineDocumentWriter } from "./engineDocumentWrites";
 
 export interface EngineDocumentOpsContext {
   readonly applyEdit: EngineDocumentWriter["applyEdit"];
+  /** Updates cached snapshot/session after a kind upgrade on an unretained store. */
+  readonly applySavedKind: (
+    kind: StoredDocumentKind,
+    structuredFields: Readonly<Record<string, string>>,
+  ) => void;
   readonly applySessionSnapshot: (
     session: EngineDocumentSessionSnapshot,
   ) => void;
@@ -47,6 +53,7 @@ export interface EngineDocumentOpsContext {
   readonly getContainerId: () => string | null;
   readonly getDocumentId: () => string | null;
   readonly getDomainScope: () => DomainScope;
+  readonly getEngineSession: () => EngineDocumentSessionSnapshot | null;
   readonly getRecordedStorageKey: (slotId: string) => string | undefined;
   readonly getSnapshot: () => DocumentSnapshot;
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
@@ -68,8 +75,6 @@ export interface EngineDocumentOpsContext {
   ) => void;
   readonly setContainerId: (containerId: string | null) => void;
   readonly settleDeferredInitialUpdate: () => Promise<void>;
-  /** Shows what was typed and is not confirmed yet, or no longer waits for it. */
-  readonly showUnconfirmed: () => void;
   /** Shows the values at once if the document can take them. Returns the edit. */
   readonly showTypedFields: (
     kind: string,
@@ -327,9 +332,9 @@ export async function runEngineRestoreDocumentContent(
       () => {
         // A repeated command finds what the first one may have changed.
         if (liveBeforeRestore === null) {
-          const snapshot = ctx.getSnapshot();
-          liveBeforeRestore = snapshot.attachments;
-          beforeRowIds = new Set(snapshot.rows.map((row) => row.id));
+          const source = ctx.getEngineSession() ?? ctx.getSnapshot();
+          liveBeforeRestore = source.attachments;
+          beforeRowIds = new Set(source.rows.map((row) => row.id));
         }
       },
       () => beforeRowIds,

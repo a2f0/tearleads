@@ -29,6 +29,8 @@ type DocumentStoreLifecycle = ReturnType<typeof createDocumentStoreLifecycle>;
 
 export interface EngineDocumentEditOptions {
   readonly commitMode?: "deferRemoteSync" | "immediate" | "stageOnly";
+  /** True when an earlier lost command may already have persisted the edit. */
+  readonly mayAlreadyBeStored?: boolean | undefined;
   readonly onBeforeApplySnapshot?: (() => void) | undefined;
   readonly stillCurrent?: (() => boolean) | undefined;
 }
@@ -251,7 +253,10 @@ export function createEngineDocumentWriter(
           ? { onStored: options.onBeforeApplySnapshot }
           : {}),
         prepare: (session, retried) => {
-          const left = retried ? remainingDocumentEdit(edit, session) : edit;
+          const left =
+            retried || options?.mayAlreadyBeStored
+              ? remainingDocumentEdit(edit, session)
+              : edit;
           return left && editParams(ctx, left, options?.commitMode);
         },
         stillCurrent: options?.stillCurrent,

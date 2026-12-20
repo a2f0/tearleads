@@ -104,13 +104,20 @@ for (const [fate, commands] of [
       expect(engine.steps).toEqual(Array(commands).fill("relinkDocument"));
     });
 
-    test("replaces extra links even when the target is already primary", async () => {
-      const { engine, store } = await openNote();
-      engine.linkedFolders.set(NOTE, ["c-2", "c-1"]);
+    test("replaces extra links on a synced document even when target is primary", async () => {
+      const serverDocId = "server-doc-1";
+      const { engine, store } = await openNote(true, {
+        documentId: serverDocId,
+      });
+      engine.linkedFolders.set(serverDocId, ["c-2", "c-1"]);
       engine.nextSteps.push(fate);
-      const moved = await store.relink(MOVE);
-      expect(moved).toMatchObject({ containerId: "c-2", id: NOTE });
-      expect(engine.linkedFolders.get(NOTE)).toEqual(["c-2"]);
+      const moved = await store.relink({ ...MOVE, documentId: serverDocId });
+      expect(moved).toMatchObject({
+        containerId: "c-2",
+        documentId: serverDocId,
+        id: NOTE,
+      });
+      expect(engine.linkedFolders.get(serverDocId)).toEqual(["c-2"]);
       expect(engine.steps).toEqual(Array(commands).fill("relinkDocument"));
     });
 
@@ -119,6 +126,7 @@ for (const [fate, commands] of [
       engine.nextSteps.push(fate);
       await store.setStructuredFields("contact", { name: "Ada" });
       expect(engine.steps).toEqual(Array(commands).fill("saveDocument"));
+      expect(engine.edits).toEqual([]);
       expect(engine.disk.get(NOTE)).toMatchObject({
         documentKind: "contact",
         structuredFields: { name: "Ada" },
@@ -130,6 +138,28 @@ for (const [fate, commands] of [
       });
       expect(store.getSnapshot().unsaved).toBeUndefined();
       expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+    });
+
+    test("restores against engine state regardless of unsaved typed overlay", async () => {
+      const { engine, store } = await openNote(true, {
+        documentKind: "contact",
+      });
+      // For lost-before, unsaved text matches OLDER; for lost-after, it differs.
+      const overlay = fate === "lost-before" ? OLDER.text : "Unsaved draft";
+      engine.nextEdits.push("refused");
+      await expect(store.setText(overlay)).rejects.toThrow("disk full");
+      engine.nextSteps.push(fate);
+      expect(
+        await store.restoreContent({
+          rows: [],
+          structuredFields: {},
+          text: OLDER.text,
+        }),
+      ).toBe(true);
+      expect(engine.steps).toEqual(
+        Array(commands).fill("restoreDocumentContent"),
+      );
+      expect(engine.text(NOTE)).toBe(OLDER.text);
     });
 
     test("restores an older attachment when a newer slot exists too", async () => {
@@ -348,6 +378,10 @@ test("a refused field is no longer called unsaved once another kind has it", asy
   store.subscribe(() => changes.push(store.getSnapshot().unsaved));
   await store.setStructuredFields("contact", { name: "Ada" });
   expect(changes.at(-1)).toBeUndefined();
+  expect(store.getSnapshot()).toMatchObject({
+    documentKind: "contact",
+    structuredFields: { name: "Ada" },
+  });
   expect(store.getSnapshot().unsaved).toBeUndefined();
   expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
 });

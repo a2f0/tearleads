@@ -18,6 +18,7 @@ type StoredDocument = Pick<
   EngineDocumentSessionSnapshot,
   | "attachments"
   | "canWrite"
+  | "documentId"
   | "documentKind"
   | "icon"
   | "rows"
@@ -45,6 +46,7 @@ type Edit = Extract<EditCommand["params"], { readonly edit: unknown }>["edit"];
 const EMPTY: StoredDocument = {
   attachments: [],
   canWrite: true,
+  documentId: null,
   documentKind: "note",
   icon: null,
   rows: [],
@@ -189,9 +191,7 @@ export class ReplaceableEngine {
         return this.summary(command.localId);
       case "listDocumentContainerLinks":
         return {
-          containerIds: this.linkedFolders.get(command.localId) ?? [
-            this.folders.get(command.localId) ?? "c-1",
-          ],
+          containerIds: this.linkedFolders.get(command.localId) ?? [],
           kind: "documentContainerLinks",
         };
       case "readBlob":
@@ -330,13 +330,20 @@ export class ReplaceableEngine {
     const { localId, targetContainerId } = params;
     if (!localId) throw new Error("relink requires localId");
     const containerId = targetContainerId ?? "c-1";
+    const documentId =
+      this.disk.get(localId)?.documentId ?? params.documentId ?? null;
     this.folders.set(localId, containerId);
-    this.linkedFolders.set(localId, [containerId]);
+    if (documentId !== null) {
+      this.linkedFolders.set(documentId, [containerId]);
+    } else {
+      // Matches Rust write_relink_projections clearing localId links when unsynced.
+      this.linkedFolders.set(localId, []);
+    }
     return {
       kind: "documentRelinked",
       result: {
         changed: true,
-        documentId: null,
+        documentId,
         intentEnqueued: false,
         linkedContainerIds: [containerId],
         localId,
@@ -346,14 +353,15 @@ export class ReplaceableEngine {
   }
 
   private summary(localId: string): EngineClientCommandResult {
+    const held = this.disk.get(localId);
+    const documentId = held?.documentId ?? null;
+    const linkedPrimary =
+      documentId !== null ? this.linkedFolders.get(documentId)?.[0] : undefined;
     return {
       document: {
-        containerId:
-          this.linkedFolders.get(localId)?.[0] ??
-          this.folders.get(localId) ??
-          "c-1",
-        documentId: null,
-        documentKind: this.disk.get(localId)?.documentKind ?? "note",
+        containerId: this.folders.get(localId) ?? linkedPrimary ?? "c-1",
+        documentId,
+        documentKind: held?.documentKind ?? "note",
         localId,
         title: this.text(localId) ?? "",
         updatedAt: "2026-01-01T00:00:00.000Z",
@@ -428,7 +436,6 @@ export class ReplaceableEngine {
         contactChanged: false,
         containerId: "c-1",
         deferInitialUpdate: false,
-        documentId: null,
         effectiveAccessLevel: document.canWrite ? "admin" : "read",
         fieldValidationIssues: [],
         hasPendingLocalWrites: false,

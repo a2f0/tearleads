@@ -1,3 +1,4 @@
+import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import { sha256Hex } from "@tearleads/crypto";
 import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
@@ -7,7 +8,6 @@ import {
   EngineLostError,
   isEngineLostError,
 } from "../../sqlite/engine-worker/engineLostError";
-import type { DocumentSnapshot } from "../../stores/documents/types";
 import { MAX_EDIT_ATTEMPTS } from "./engineDocumentEditRecovery";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {
@@ -118,7 +118,7 @@ function hasSameValues(
  * re-adds deleted rows under fresh ids without restoring row order.
  */
 function hasRestoredRows(
-  held: DocumentSnapshot["rows"],
+  held: EngineDocumentSessionSnapshot["rows"],
   wanted: DocumentRestoreContent["rows"],
   beforeRowIds?: ReadonlySet<string> | undefined,
 ): boolean {
@@ -152,7 +152,7 @@ function hasRestoredRows(
 }
 
 function hasRestoredAttachments(
-  attachments: DocumentSnapshot["attachments"],
+  attachments: EngineDocumentSessionSnapshot["attachments"],
   wantedFiles: DocumentRestoreContent["attachments"],
   unrecoverable: ReadonlySet<string>,
 ): boolean {
@@ -173,14 +173,14 @@ function hasRestoredAttachments(
  */
 async function findUnrecoverableReplacedSlots(
   client: EngineClient,
-  snapshot: DocumentSnapshot,
+  session: EngineDocumentSessionSnapshot,
   content: DocumentRestoreContent,
 ): Promise<ReadonlySet<string>> {
   const unrecoverable = new Set<string>();
   const wantedFiles = content.attachments;
   if (!wantedFiles) return unrecoverable;
   for (const wanted of wantedFiles) {
-    const held = snapshot.attachments.find(
+    const held = session.attachments.find(
       (entry) => entry.slotId === wanted.slotId,
     );
     if (!held || held.contentSha256 === wanted.contentSha256) continue;
@@ -203,30 +203,30 @@ async function findUnrecoverableReplacedSlots(
   return unrecoverable;
 }
 
-async function isRestoredSnapshot(
+async function isRestoredSession(
   client: EngineClient,
-  snapshot: DocumentSnapshot,
+  session: EngineDocumentSessionSnapshot,
   content: DocumentRestoreContent,
   beforeRowIds: ReadonlySet<string> | undefined,
 ): Promise<boolean> {
   // Rust restore_document_content skips structured_fields on default notes.
   const fieldsMatch =
-    snapshot.documentKind === DEFAULT_DOCUMENT_KIND ||
-    hasSameValues(snapshot.structuredFields, content.structuredFields);
+    session.documentKind === DEFAULT_DOCUMENT_KIND ||
+    hasSameValues(session.structuredFields, content.structuredFields);
   if (
-    snapshot.text !== content.text ||
+    session.text !== content.text ||
     !fieldsMatch ||
-    !hasRestoredRows(snapshot.rows, content.rows, beforeRowIds)
+    !hasRestoredRows(session.rows, content.rows, beforeRowIds)
   ) {
     return false;
   }
   const unrecoverable = await findUnrecoverableReplacedSlots(
     client,
-    snapshot,
+    session,
     content,
   );
   return hasRestoredAttachments(
-    snapshot.attachments,
+    session.attachments,
     content.attachments,
     unrecoverable,
   );
@@ -240,7 +240,7 @@ interface RestoredContent {
 interface EngineDocumentRestoreContext {
   readonly client: EngineClient;
   readonly getDocumentId: () => string | null;
-  readonly getSnapshot: () => DocumentSnapshot;
+  readonly getEngineSession: () => EngineDocumentSessionSnapshot | null;
   readonly getUserId: () => string | null;
   readonly localId: string;
   readonly openSession: () => Promise<EngineDocumentOpenOutcome>;
@@ -267,15 +267,17 @@ export function restoreContentAcrossEngineLoss(
       if (outcome === "failed") {
         return { documentId: null, isRestored: false };
       }
-      const snapshot = ctx.getSnapshot();
-      return (await isRestoredSnapshot(
+      // Compare against the raw reopened engine session, never overlaid input.
+      const session = ctx.getEngineSession();
+      if (!session) return null;
+      return (await isRestoredSession(
         ctx.client,
-        snapshot,
+        session,
         content,
         getBeforeRowIds(),
       ))
         ? {
-            documentId: snapshot.documentId ?? ctx.getDocumentId(),
+            documentId: session.documentId ?? ctx.getDocumentId(),
             isRestored: true,
           }
         : null;
@@ -318,17 +320,22 @@ export function relinkDocumentAcrossEngineLoss(input: {
   return runAcrossEngineLoss<RelinkedDocument>({
     client,
     findDone: async () => {
-      const [summary, links] = await Promise.all([
-        loadEngineDocumentSummary(client, localId),
-        client.dispatch({ localId, method: "listDocumentContainerLinks" }),
-      ]);
-      const isOnlyLink =
-        links.kind === "documentContainerLinks" &&
-        links.containerIds.length === 1 &&
-        links.containerIds[0] === containerId;
-      return summary?.containerId === containerId && isOnlyLink
-        ? { containerId, summary }
-        : null;
+      const summary = await loadEngineDocumentSummary(client, localId);
+      if (summary?.containerId !== containerId) return null;
+      const linkKey = summary.documentId ?? localId;
+      const links = await client.dispatch({
+        localId: linkKey,
+        method: "listDocumentContainerLinks",
+      });
+      if (links.kind !== "documentContainerLinks") return null;
+      // Synced documents store links under server documentId (`[containerId]`);
+      // unsynced documents clear localId links to `[]` in write_relink_projections.
+      const linksMatch =
+        summary.documentId !== null
+          ? links.containerIds.length === 1 &&
+            links.containerIds[0] === containerId
+          : links.containerIds.length === 0;
+      return linksMatch ? { containerId, summary } : null;
     },
     run: async () => {
       const response = await client.dispatch({

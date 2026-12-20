@@ -61,16 +61,31 @@ function normalizeStructuredFieldPatch(
   return normalized;
 }
 
+function applyFieldPatch(
+  base: Readonly<Record<string, string>>,
+  patch: EngineDocumentFieldPatch,
+): Readonly<Record<string, string>> {
+  const next: Record<string, string> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete next[key];
+    else next[key] = value;
+  }
+  return next;
+}
+
 async function upgradeEngineDocumentKindAndReopen(input: {
   readonly ctx: EngineDocumentOpsContext;
   readonly edit: number;
+  readonly isSessionOpen: () => boolean;
   readonly kind: Exclude<StoredDocumentKind, "note">;
   readonly patch: EngineDocumentFieldPatch;
   readonly runtime: DocumentsRuntime;
   readonly setInitialDocumentKind: (kind: StoredDocumentKind) => void;
 }): Promise<void> {
-  const { ctx, kind, patch, runtime, setInitialDocumentKind } = input;
+  const { ctx, isSessionOpen, kind, patch, runtime, setInitialDocumentKind } =
+    input;
   const snap = ctx.getSnapshot();
+  const savedFields = applyFieldPatch(snap.structuredFields, patch);
   await ctx.runExclusiveWhileClosed(async () => {
     const containerId = ctx.getContainerId();
     const documentId = ctx.getDocumentId();
@@ -94,7 +109,9 @@ async function upgradeEngineDocumentKindAndReopen(input: {
     ctx.storedTypedFields(input.edit);
   });
   // A document that nobody has open is not opened again, which would show it.
-  ctx.showUnconfirmed();
+  if (!isSessionOpen()) {
+    ctx.applySavedKind(kind, savedFields);
+  }
 }
 
 /**
@@ -105,10 +122,12 @@ async function openAsKind(
   input: Parameters<typeof upgradeEngineDocumentKindAndReopen>[0] & {
     readonly isCurrent: () => boolean;
   },
-): Promise<"open" | "refused" | "saved"> {
+): Promise<"open" | "open-after-loss" | "refused" | "saved"> {
   for (let attempt = 1; ; attempt += 1) {
     if (!(await input.ctx.openForWriting(input.isCurrent))) return "refused";
-    if (input.ctx.getSnapshot().documentKind === input.kind) return "open";
+    if (input.ctx.getSnapshot().documentKind === input.kind) {
+      return attempt > 1 ? "open-after-loss" : "open";
+    }
     try {
       await upgradeEngineDocumentKindAndReopen(input);
       return "saved";
@@ -161,19 +180,21 @@ async function runEngineSetStructuredFields(input: {
       ctx,
       edit,
       isCurrent,
+      isSessionOpen: input.isSessionOpen,
       kind,
       patch,
       runtime: input.getRuntime(),
       setInitialDocumentKind,
     });
     if (opened === "refused") giveUp();
-    if (opened !== "open") return;
+    if (opened !== "open" && opened !== "open-after-loss") return;
     const applied = await ctx.applyEdit(
       { kind: "patchFields", patch },
       {
         commitMode: editOptions?.deferRemoteSync
           ? "deferRemoteSync"
           : "immediate",
+        mayAlreadyBeStored: opened === "open-after-loss",
         onBeforeApplySnapshot: () => ctx.storedTypedFields(edit),
         stillCurrent: editOptions?.stillCurrent,
       },
