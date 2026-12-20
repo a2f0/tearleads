@@ -18,7 +18,7 @@ use crate::blobs::envelope::MAX_BLOB_HEADER_BYTES;
 
 use super::attachments::{
     BlobAttachmentSummaryWire, compute_blob_chunk_count, compute_blob_content_metadata_hash,
-    compute_blob_encrypted_byte_length,
+    compute_blob_encrypted_byte_length, delete_unnamed_local_file,
 };
 use super::crypto_blobs::{BLOB_CHUNK_SIZE_BYTES, BLOB_ENVELOPE_V2_MAGIC};
 use super::step_attach_recover::RecoverDetachedTargetSlot;
@@ -213,7 +213,7 @@ pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
     });
     if let Err(err) = persist_res {
         if !already_exists {
-            let _ = blob_store.delete_blob(&storage_key);
+            delete_unnamed_local_file(deps.storage, blob_store, &storage_key);
         }
         return Err(err.into());
     }
