@@ -10,6 +10,10 @@ use super::super::recipients::{cited, pin_identity};
 use super::*;
 use crate::tests_remote_mutations_fixtures::bundle_after;
 
+/// The group's version in [`SharedFolder::back`]: it was made, it got the folder, and Bob
+/// came and went.
+const WITHOUT_BOB: u64 = 4;
+
 impl SharedFolder {
     /// Bob was in the group and has left it, and the folder kept its key.
     fn back() -> Self {
@@ -94,7 +98,7 @@ fn a_folder_is_not_shared_under_its_old_key_after_a_restart() {
     let asked = shared.groups.ask_container("share", &folder, &with_bob);
     let new_key = shared.next_change(asked);
     let share = shared.take_new_key(&new_key);
-    assert_eq!(cited(&new_key.body), 3);
+    assert_eq!(*cited(&new_key.body), WITHOUT_BOB);
     assert!(share.url.ends_with("/share"), "{}", share.url);
     let used = &share.body["body"]["containerKeyEpochId"];
     assert_eq!(used, &new_key.body["keyEpoch"]["id"]);
@@ -106,7 +110,7 @@ fn another_group_gets_the_folder_after_its_new_key() {
     let mut shared = SharedFolder::back();
     let new_key = shared.ask_for_grant(MEMBER_GRP, "read");
     let commit = shared.take_new_key(&new_key);
-    assert_eq!(cited(&new_key.body), 3);
+    assert_eq!(*cited(&new_key.body), WITHOUT_BOB);
     assert!(!new_key.body.to_string().contains(MEMBER_GRP));
 
     let given = shared.change_in(&commit, "groupPolicy");
@@ -125,7 +129,7 @@ fn a_group_gets_another_access_level_after_the_folders_new_key() {
     let mut shared = SharedFolder::back();
     let new_key = shared.ask_for_grant(GROUP_ID, "read");
     let commit = shared.take_new_key(&new_key);
-    assert_eq!(cited(&new_key.body), 3);
+    assert_eq!(*cited(&new_key.body), WITHOUT_BOB);
     let given = shared.change_in(&commit, "groupPolicy");
     assert_eq!(given["event"]["eventType"], "container.grant");
     assert_eq!(given["body"]["grant"]["accessLevel"], "read");

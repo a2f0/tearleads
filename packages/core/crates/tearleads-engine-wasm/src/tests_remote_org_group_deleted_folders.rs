@@ -160,7 +160,12 @@ impl SharedFolder {
         let acknowledged = rewritten.unwrap().iter().map(|change| {
             let id = &change["event"]["objectId"];
             let state = before.iter().find(|state| state["containerId"] == *id);
-            build_share_ack(change, state.unwrap())
+            let mut change = change.clone();
+            if change["keyring"].is_null() && *id == CONTAINER_ID {
+                // A grant sends no earlier keys. The server confirms those that it has.
+                change["keyring"] = self.folder["containerKeks"][0]["keyring"].clone();
+            }
+            build_share_ack(&change, state.unwrap())
         });
         answer["groupPolicy"]["containerMutations"] = acknowledged.collect();
         let done = deliver_json(&self.groups.host, &mut self.groups.state, *id, 200, &answer);
