@@ -103,6 +103,23 @@ pub fn resolve_record_writer<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     })
 }
 
+/// Draws the salt for the row that the first page of a pull creates. `None` if the
+/// record has a row, which keeps its salt or goes on without one.
+///
+/// # Errors
+/// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
+pub fn draw_new_row_salt<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Option<String>, SyncError> {
+    if get_document(storage, app_kind, local_id)?.is_some() {
+        return Ok(None);
+    }
+    random_uuid_v4(rng).map(Some)
+}
+
 /// Derives the deterministic per-document Loro peer ID.
 ///
 /// When `runtime_peer_seed` is `Some` (non-empty), derives via

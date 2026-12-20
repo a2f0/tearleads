@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 use serde_json::Value;
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -17,7 +18,7 @@ use super::step_doc_pull_dek::{PullPageContext, apply_pulled_page_and_next_front
 use super::step_doc_verify::build_raw_pull_frontier;
 use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
 use super::step_repair_stale_tests::lane_of;
-use super::{RecordWriter, resolve_record_writer};
+use super::{RecordWriter, derive_record_peer_id, resolve_record_writer};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{create_document_with_peer_id, decode_base64, import_update_slice};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
@@ -108,6 +109,11 @@ fn writer(db: &mut NativeSqliteConnection) -> RecordWriter {
     resolve_record_writer(db, &mut TestRng(90), kind, FOLDER, SEED, Some("alice")).unwrap()
 }
 
+/// The number that every database with this seed derives for the name.
+fn number_without_salt() -> u64 {
+    derive_record_peer_id(SEED, Some("alice"), FOLDER, None).unwrap()
+}
+
 #[test]
 fn a_name_that_is_changed_between_two_pages_gets_another_number_in_a_new_database() {
     let name = Name::new();
@@ -127,6 +133,7 @@ fn a_name_that_is_changed_between_two_pages_gets_another_number_in_a_new_databas
     });
 
     assert_ne!(numbers[0], numbers[1]);
+    assert!(!numbers.contains(&number_without_salt()));
 }
 
 #[test]
@@ -138,4 +145,19 @@ fn the_pages_after_the_first_keep_the_number() {
     name.read_page(&mut db, 2, None);
 
     assert_eq!(writer(&mut db), before);
+}
+
+#[test]
+fn a_record_without_a_salt_goes_on_without_one() {
+    let name = Name::new();
+    let mut db = name.half_read(1);
+    let query = SqlQuery {
+        sql: r#"UPDATE "documents" SET peer_salt = NULL"#.to_owned(),
+        bindings: Vec::new(),
+    };
+    let _ = db.exec(&query).unwrap();
+
+    name.read_page(&mut db, 2, None);
+
+    assert_eq!(writer(&mut db).peer_id, number_without_salt());
 }

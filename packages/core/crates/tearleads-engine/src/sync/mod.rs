@@ -330,7 +330,8 @@ pub(crate) use self::executor_authz::{
 };
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
 pub use self::executor_doc_pull::{
-    RecordWriter, derive_record_peer_id, new_record_writer, resolve_record_writer,
+    RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
+    resolve_record_writer,
 };
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
