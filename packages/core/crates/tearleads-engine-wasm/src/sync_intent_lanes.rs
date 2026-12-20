@@ -58,7 +58,7 @@ pub(crate) enum ReplayWorkItem {
     },
 }
 
-const INTENT_REPLAY_SLICES: [&str; 6] = [
+pub(crate) const INTENT_REPLAY_SLICES: [&str; 6] = [
     "explorer",
     "favorites",
     "document-session",
@@ -243,12 +243,17 @@ impl WasmSyncRuntime {
                         effects,
                     );
                 } else {
+                    if let Some(err) = replay_err.as_ref() {
+                        push_refusal_effect(err, effects);
+                        if self.put_refused_move_aside(host, &op, err, effects) {
+                            return LaneStartOutcome::Settled;
+                        }
+                    }
                     let msg = payload
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("local intent replay failed");
                     let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
-                    push_refusal_effect(&err, effects);
                     self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
                 }
                 LaneStartOutcome::Settled
@@ -290,10 +295,8 @@ impl WasmSyncRuntime {
             self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused);
             return;
         }
-        if let ReplayWorkItem::Intent(ref intent) = op.work
-            && intent.lane == tearleads_client::repos::intents::LocalIntentLane::ContainerCreate
-        {
-            self.clear_adoption_retry_for(&intent.subject_id);
+        if let ReplayWorkItem::Intent(ref intent) = op.work {
+            self.forget_refused_try(intent);
         }
         if let (Some(cid), Some(meta_id)) = (
             payload.get("metadataContainerId").and_then(Value::as_str),

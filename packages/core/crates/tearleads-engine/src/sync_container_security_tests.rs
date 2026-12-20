@@ -25,6 +25,7 @@ use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, share_container_with_writer, sign_document_link_manifest,
 };
+use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
@@ -255,12 +256,13 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
 fn forge_container_public_key(proj: &Value) -> Value {
     let (attacker_pk, _) = ml_kem1024_keygen(&[0x77_u8; 64]).unwrap();
     let mut forged = proj.clone();
-    let mut forged_state = forged["path"][0]["state"].clone();
+    let last = forged["path"].as_array().unwrap().len() - 1;
+    let mut forged_state = forged["path"][last]["state"].clone();
     forged_state["containerKeyPublicKey"] = json!(encode_canonical_base64(&attacker_pk));
     let forged_derived = derive_container_manifest_from_state(&forged_state).unwrap();
-    forged["path"][0]["state"] = forged_derived.state;
-    forged["path"][0]["manifest"] = forged_derived.manifest;
-    forged["path"][0]["manifestHash"] = json!(forged_derived.manifest_hash);
+    forged["path"][last]["state"] = forged_derived.state;
+    forged["path"][last]["manifest"] = forged_derived.manifest;
+    forged["path"][last]["manifestHash"] = json!(forged_derived.manifest_hash);
     forged
 }
 
@@ -397,8 +399,15 @@ fn assert_forged_carried_and_missing_grant_history_refused(
         },
     )
     .unwrap();
+    let child = folder_in(
+        &mut SplitMixRng(92),
+        &root.writer_projection,
+        "ctr-child",
+        alice,
+    );
+    let forged_child = forge_container_public_key(&child);
     let mut http_carried =
-        DynamicMockHttp::new(move |_| encode_container_query_response(&[&forged_root]));
+        DynamicMockHttp::new(move |_| encode_container_query_response(&[&forged_child]));
     let mut cc = authed_mock_client(&mut http_carried, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
@@ -408,11 +417,28 @@ fn assert_forged_carried_and_missing_grant_history_refused(
             rng,
             held,
             &primary,
-            &["ctr-root".to_owned()],
+            &["ctr-child".to_owned()],
             ctx,
             known_keks,
         ),
         Err(SyncError::Keying(_) | SyncError::Crypto(_))
+    ));
+    let mut http_self =
+        DynamicMockHttp::new(move |_| encode_container_query_response(&[&forged_root]));
+    let mut cc_self = authed_mock_client(&mut http_self, clock);
+    assert!(matches!(
+        plan_carried_descendant_rekeys(
+            db,
+            &mut cc_self,
+            &crypto,
+            rng,
+            held,
+            &primary,
+            &["ctr-root".to_owned()],
+            ctx,
+            known_keks,
+        ),
+        Err(SyncError::Protocol(ref msg)) if msg.contains("does not sit below")
     ));
 
     let share_plan = build_container_share_plan(

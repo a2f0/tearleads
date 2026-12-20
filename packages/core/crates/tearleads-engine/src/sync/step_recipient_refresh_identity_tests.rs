@@ -17,9 +17,14 @@ use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin_group_commit_fixtures::{ORG, Organization, SIGNED_AT};
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response, share_container_to,
+};
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, rekeyed};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
+};
 use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity,
@@ -27,12 +32,15 @@ use crate::sync_device_chain_tests::{
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
+use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::executor::DefaultSyncLaneExecutor;
 use super::held_people_tests::rekeyed_by;
 use super::mutations::{
     ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
 };
-use super::step_recipient_refresh_fixtures::{Repaired, repair, repair_while, stop};
+use super::projections_wire::HeldProjectionCitations;
+use super::served_organization_tests::{DOCUMENT, document_in};
+use super::step_recipient_refresh_fixtures::{CLOCK, Repaired, repair, repair_while, stop};
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{answer, opened, shared_with, target_of};
 use super::step_repair_stale_tests::lane_of;
@@ -139,6 +147,58 @@ impl Here {
         let stopped = format!("{:?}", work(self).unwrap_err());
         assert!(stopped.contains("no room"), "{stopped}");
         self.run(r#"DROP TRIGGER "full""#.to_owned());
+    }
+
+    /// Links a document created in `first` into `second` so both are in its signed link set,
+    /// then serves `first` with its keys and `second_at` as a public linked folder.
+    pub(super) fn document_with_public(first: &Value, second: &Value, second_at: &Value) -> Value {
+        let mut maker = Self::new();
+        let initial = document_in(&maker.alice, first);
+        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+            if request.url.ends_with("/documents/writer-projections/query") {
+                encode_document_query_response(&initial)
+            } else if request
+                .url
+                .ends_with("/containers/writer-projections/query")
+            {
+                encode_container_query_response(&[second])
+            } else {
+                json_resp(200, &json!([]))
+            }
+        });
+        let mut client = authed_mock_client(&mut http, &CLOCK);
+        let mut rng = SplitMixRng(0x11CC);
+        let mut held = HeldProjectionCitations::default();
+        let second_id = second["containerId"].as_str().unwrap();
+        let _ = mutate_document_link_set(
+            &mut maker.lane,
+            &mut maker.org.storage,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            DOCUMENT,
+            second_id,
+            DocumentLinkSetOp::Link,
+            SIGNED_AT,
+        )
+        .unwrap();
+        let mut doc = maker
+            .lane
+            .cached_document_projection(&mut maker.org.storage, DOCUMENT)
+            .unwrap()
+            .unwrap();
+        doc["authorizingContainerPaths"] = json!([first]);
+        let hist = &second_at["containerKeks"][0]["containerManifestHistory"];
+        doc["documentContainerManifestHistory"]
+            .as_array_mut()
+            .unwrap()
+            .extend(hist.as_array().unwrap().iter().cloned());
+        let key_epoch = &second_at["containerKeks"][0]["containerKeyEpoch"];
+        doc["linkedContainerPublicPaths"] = json!([{
+            "containerId": second_id, "containerKeyEpoch": key_epoch, "path": second_at["path"],
+        }]);
+        doc
     }
 
     /// Code, person and count of each security incident.

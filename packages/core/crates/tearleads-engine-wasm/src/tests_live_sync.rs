@@ -247,7 +247,7 @@ fn assert_expected_doc_sync_slices(step: &Value) {
     }
 }
 
-fn empty_sync_ok_response(committed: &[String]) -> Value {
+pub(crate) fn empty_sync_ok_response(committed: &[String]) -> Value {
     json!({
         "documentId": DOC_ID,
         "commitLsn": "0/0",

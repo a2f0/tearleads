@@ -236,6 +236,8 @@ impl OrgWorkflowSpec {
             Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
                 OrgOperation::CreateOrganization
             }
+            #[cfg(feature = "billing")]
+            Self::CompleteNativeSubscriptionRestore { .. } => OrgOperation::CreateOrganization,
             Self::ProvisionOrganization { .. } => OrgOperation::ProvisionOrganization,
             Self::LeaveOrganization { .. } => OrgOperation::LeaveOrganization,
             Self::ListUserOrganizations => OrgOperation::ListUserOrganizations,

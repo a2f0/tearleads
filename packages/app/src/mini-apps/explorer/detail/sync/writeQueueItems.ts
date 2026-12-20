@@ -1,8 +1,10 @@
 import type {
+  ContainerNode,
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
   SyncRefusalCode,
 } from "@tearleads/client-sdk";
+import { formatContainerPath } from "../../../shared/containers/containerTreeModel";
 import {
   EXPLORER_LABELS,
   getExplorerWriteQueueAttachmentLabel,
@@ -91,6 +93,15 @@ export function getStatusLabel(
 export function getWriteQueueItemName(item: PendingWriteQueueItem): string {
   const displayName = item.name?.trim() ?? "";
   return displayName.length > 0 ? displayName : item.localId;
+}
+
+/** The path of the folder that has an item once its move is cancelled, or "". */
+export function getMoveReturnPath(
+  nodes: ReadonlyArray<ContainerNode>,
+  returnContainerId: string | null | undefined,
+): string {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  return formatContainerPath(nodesById, returnContainerId);
 }
 
 /** Human-readable reason for a typed refusal or hold on a queued operation. */

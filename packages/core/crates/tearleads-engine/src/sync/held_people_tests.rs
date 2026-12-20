@@ -366,7 +366,15 @@ fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
         let mut document = document_in(&here.alice, &folder);
         document["documentContainerManifestHistory"] = earlier.clone();
         document[field].as_array_mut().unwrap().push(sent.clone());
-        here.read_document(&document, &invented).unwrap();
+        let read = here.read_document(&document, &invented);
+        if matches!(case, "public" | "authorizing") {
+            assert!(
+                read.expect_err(case).to_string().contains("not linked to"),
+                "{case}"
+            );
+        } else {
+            read.unwrap();
+        }
         here.assert_knows_nothing_of(ERIN, case);
     }
 }
@@ -398,21 +406,15 @@ fn a_public_folder_that_conflicts_with_the_verified_one_introduces_nobody() {
     let [erin, invented] = two_erins();
     let folder = here.folder_shared_with(&erin);
     let open = make_root_plan(&mut TestRng(7), ORG, "ctr-open", &here.alice).writer_projection;
-    let document_with = |newest: &Value| {
-        let mut document = document_in(&here.alice, &folder);
-        document["authorizingContainerPaths"] = json!([open]);
-        document["documentContainerManifestHistory"] =
-            newest["containerKeks"][0]["containerManifestHistory"].clone();
-        document["linkedContainerPublicPaths"] = json!([public_folder(FOLDER, newest)]);
-        document
-    };
     let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &erin]);
     let fork = rekeyed_by(&invented, &folder, [&here.alice, &invented]);
     let next = rekeyed_by(&erin, &newest, [&here.alice, &erin]);
-    let (conflicting, honest) = (document_with(&fork), document_with(&next));
+    let conflicting = Here::document_with_public(&open, &folder, &fork);
+    let honest = Here::document_with_public(&open, &folder, &next);
     here.has_verified(&newest);
 
-    here.read_document(&conflicting, &invented).unwrap();
+    let refused = here.read_document(&conflicting, &invented);
+    assert_refused("conflicting", refused, KeyingVerificationCode::Equivocation);
     here.assert_knows_nothing_of(ERIN, "conflicting");
     here.read_document(&honest, &erin).unwrap();
     assert!(here.stored_key(ERIN).is_some());

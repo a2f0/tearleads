@@ -355,6 +355,7 @@ impl WasmSyncRuntime {
 
     pub(crate) fn clear_adoption_retry_backoff(&mut self) {
         self.adoption_retry_state.clear();
+        self.refused_move_retry_state.clear();
     }
 
     pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {

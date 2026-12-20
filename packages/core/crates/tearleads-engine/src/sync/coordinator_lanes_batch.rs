@@ -4,24 +4,13 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::sync::lane::{
-    SyncLanePhase, SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
+    SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
     transition_sync_lane_request, transition_sync_lane_run,
 };
 
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
 
 impl SyncLaneScheduler {
-    /// Whether documents wait for a listing or a replay that failed and is due
-    /// again later. How long that takes is up to the server.
-    #[must_use]
-    pub fn is_held_back_by_failed_lane(&self) -> bool {
-        self.lanes.values().any(|lane| {
-            lane.kind.phase() == SyncLanePhase::Structural
-                && matches!(lane.run, SyncLaneRun::BackingOff { .. })
-                && matches!(lane.request, SyncLaneRequest::Queued)
-        })
-    }
-
     /// Whether a read of the name of `container_id` is running or still to come.
     #[must_use]
     pub fn will_read_container_name(&self, container_id: &str) -> bool {

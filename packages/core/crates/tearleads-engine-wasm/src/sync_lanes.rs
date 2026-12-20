@@ -48,6 +48,8 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         loop {
+            // Each time, since a move can settle without a request.
+            self.resume_writes_after_moves(host);
             let Some(admitted) = self.engine.scheduler_mut().admit_next(now_ms) else {
                 return;
             };
@@ -113,7 +115,6 @@ impl WasmSyncRuntime {
     ) {
         self.engine
             .settle_failed_lane(admitted_key, admitted_token, now_ms, err);
-        self.give_up_unreachable_roles();
     }
 
     fn fail_admitted_lane(&mut self, admitted: &AdmittedLane, now_ms: u64, err: &SyncError) {

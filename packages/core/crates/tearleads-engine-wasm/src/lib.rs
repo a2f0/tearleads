@@ -153,6 +153,7 @@ mod sync_durable_recovery;
 mod sync_effects;
 mod sync_held_births;
 mod sync_http_slots;
+mod sync_intent_documents;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
 mod sync_intent_reconcile;
@@ -161,6 +162,7 @@ mod sync_lanes;
 mod sync_memberships;
 mod sync_parent_lane_finish;
 mod sync_realtime;
+mod sync_refused_moves;
 mod sync_requeue;
 mod sync_root_membership;
 mod sync_root_refresh;
@@ -198,6 +200,8 @@ mod tests_delete_cleanup;
 mod tests_document_summaries;
 #[cfg(test)]
 mod tests_download_history;
+#[cfg(test)]
+mod tests_failed_folder_changes;
 #[cfg(test)]
 mod tests_false_deletions;
 #[cfg(test)]
@@ -297,6 +301,8 @@ mod tests_query_ops_extra;
 #[cfg(test)]
 mod tests_read_transaction;
 #[cfg(test)]
+mod tests_refused_moves;
+#[cfg(test)]
 mod tests_refused_roots;
 #[cfg(test)]
 mod tests_remote;
@@ -338,6 +344,8 @@ mod tests_remote_org_proto;
 mod tests_remote_org_proto_groups;
 #[cfg(test)]
 mod tests_remote_org_removed_device;
+#[cfg(all(test, feature = "billing"))]
+mod tests_remote_org_restore;
 #[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]

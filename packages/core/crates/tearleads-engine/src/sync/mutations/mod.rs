@@ -77,8 +77,9 @@ pub use self::author::{
     sign_access_event,
 };
 pub use self::carried_rekeys::{
-    SubmittedContainerRotation, ancestor_projection, outdated_folder_above,
-    plan_carried_descendant_rekeys, rebase_container_writer_projection, rebase_on_deepest_ancestor,
+    SubmittedContainerRotation, ancestor_projection, check_unread_people_of_folders,
+    outdated_folder_above, place_served_descendant, plan_carried_descendant_rekeys,
+    rebase_container_writer_projection, rebase_on_deepest_ancestor,
     submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
@@ -116,7 +117,9 @@ pub use self::purge_limits::purge_request_limit;
 // `step_projection_checkpoints::accept_container_projection` instead.
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
-pub use self::projection_verify::verify_document_writer_projection;
+pub use self::projection_verify::{
+    is_missing_projection_signer, verify_document_writer_projection,
+};
 pub use self::stale_document_folders::{StaleDocumentContainer, first_stale_document_container};
 pub use self::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,

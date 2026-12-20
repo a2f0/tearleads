@@ -51,6 +51,21 @@ multi-linked document independently without a spanning member:
 | `linkedContainerPublicPaths` (alongside public principal-policy evidence) | Authorized writers only (omitted for read-only readers) | Current root-to-leaf signed access manifests (`containerId`, `parentContainerId`, `parentManifestHash`, `containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`, `directGrants`, `referencedPrincipalHeads`, `referencedUserDeviceHeads`) plus public principal-policy evidence | Folder cleartext names/metadata, container KEKs, wrapped KEKs, sealed keyrings, predecessor bridges, other document or blob ciphertext, or decryption/mutation authority |
 | `documentContainerManifestHistory` | Authorized writers (full co-linked chain); read-only readers (historical `signedBundle` citations only) | For writers: signed predecessor history and cited ancestor heads needed to verify chains from genesis, checkpoints, lineage floors, and whole-path KEK currency. For read-only readers: signed structural container manifests cited by historical `signedBundle`s so readers can verify writer-signed content-key bundles | Same secrecy boundary — public structural manifests only |
 
+A device treats `authorizingContainerPaths` and `linkedContainerPublicPaths`
+alike. Before it wraps a key or records anything, each container in them must be
+one that the document's signed manifest links to, and must not be older than the
+state this device has recorded for it or than one that the document's own signed
+history or current content-key bundle cites. An older state is refused as a
+rollback, and the edit stays queued. If another operation of the device moved
+the recorded state while the answer was on its way, the device asks once more
+first.
+
+A device can only compare with what it has recorded. A container that was merely
+displayed is not recorded: its read is not verified until sync or a write reads
+the container. An older state than the displayed one can still be accepted until
+then, unless the document's history or current content-key bundle cites a newer
+one.
+
 Combined with carried rekeys for multi-linked containers and their ancestors,
 writers verify that each child's pinned parent manifest carries the current
 parent's `containerKeyEpochId` before wrapping. If a co-linked or ancestor path

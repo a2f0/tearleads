@@ -361,14 +361,22 @@ pub(super) fn move_to_archive(
 fn a_note_that_its_user_is_moving_syncs_and_keeps_its_waiting_move() {
     let (host, mut state, actor, _) = setup_foreign_collision_engine();
     let doc_id = derive_stable_document_id(LOCAL_ID);
-    // The move waits until the server has the folder. The note does not.
+    // Both the move and the note's text wait until the server has the folder,
+    // while the read still verifies the document and keeps the waiting move.
     move_note_to_archive(&host, &mut state, &doc_id, &Value::Null);
 
     // The server still has the document in the old folder.
     let (folder, document) = private_document(&host, &actor, &doc_id, &actor);
     let mut server = Server::new(&doc_id, vec![folder], document);
     server.serve(&host, &mut state);
-    assert_syncs(&host, &server, LOCAL_ID);
+    assert!(
+        server.urls.iter().any(|url| url.ends_with("/sync")),
+        "{:?}",
+        server.urls
+    );
+    assert_eq!(server.read_sent(), Vec::<String>::new());
+    assert_eq!(incidents(&host), Vec::new());
+    assert_adopted(&host, LOCAL_ID, &doc_id);
     let mut storage = HostStoragePort::new(&host);
     let links = list_document_container_links(&mut storage, &doc_id).unwrap();
     assert_eq!(links, vec![ARCHIVE_ID.to_owned()]);

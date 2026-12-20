@@ -94,6 +94,8 @@ mod verdicts_types;
 /// LRU-bounded verified access manifest bundle and KEK-level citation cache.
 pub mod verified_manifests;
 mod verified_manifests_queries;
+/// Moves that the server has not taken over, seen from what they concern.
+pub mod waiting_moves;
 /// Container sync watermarks and document lane revalidation repositories.
 pub mod watermarks;
 

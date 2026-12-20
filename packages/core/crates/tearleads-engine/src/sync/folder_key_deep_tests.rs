@@ -3,14 +3,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::intent_ops::new_container_move_intent;
+use tearleads_client::repos::intents::upsert_local_intent;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::rebase_container_writer_projection;
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, seed_container};
 
 use super::super::SyncError;
 use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
@@ -210,6 +213,38 @@ fn nothing_below_a_folder_that_its_writer_cannot_renew_gets_a_key() {
         assert_eq!(sent.steps(), [DOCUMENTS, FOLDERS, FOLDERS], "{label}");
         let queued = list_queued_history_updates(&mut case.world.db, "documents", NOTE).unwrap();
         assert_eq!(queued.len(), 1, "{label}: the work was lost");
+    }
+}
+
+/// The edit and the file stay here until the move is settled, so no key is needed yet.
+#[test]
+fn what_waits_for_a_move_of_its_folder_renews_no_key() {
+    for file in [false, true] {
+        let mut case = Removed::new();
+        let nested = Nested::new(&case, &BELOW_SUB, |folder| folder);
+        let (id, from, at) = ("move".to_owned(), "ctr-root".to_owned(), NOW.to_owned());
+        let waiting = new_container_move_intent(id, SUB, HOME, from, false, at, NOW);
+        upsert_local_intent(&mut case.world.db, &waiting).unwrap();
+        seed_container(&mut case.world.db, BELOW_SUB[0], "org-1", Some(SUB), false);
+        seed_container(
+            &mut case.world.db,
+            BELOW_SUB[1],
+            "org-1",
+            Some(BELOW_SUB[0]),
+            false,
+        );
+
+        let sent = write_to(&mut case, &nested.server(&[]), BELOW_SUB[1], file);
+        sent.result.as_ref().unwrap();
+        assert_eq!(rekeys(&sent), Vec::<&str>::new());
+        let mut edits = sent.bodies("/sync");
+        edits.retain(|body| body["outgoingUpdates"][0].is_object());
+        assert!(edits.is_empty(), "{:?}", sent.steps());
+        assert!(!sent.steps().iter().any(|step| step.contains("/blobs")));
+        let db = &mut case.world.db;
+        assert_eq!(list_pending_attachments(db, NOTE).unwrap().len(), 1);
+        let queued = list_queued_history_updates(db, "documents", NOTE).unwrap();
+        assert_eq!(queued.len(), usize::from(!file));
     }
 }
 

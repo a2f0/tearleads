@@ -17,7 +17,9 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::commit_warmed_group_policies;
-use super::executor_trust::fetch_and_verify_container_projection;
+use super::executor_trust::{
+    fetch_and_verify_container_projection, fetch_and_verify_container_projections_batch,
+};
 use super::held_people::HeldPeople;
 use super::http::SyncHttpClient;
 use super::mutations::GroupPrincipalPolicyRef;
@@ -31,16 +33,29 @@ use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
 
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 
+/// How often an operation is planned again to read people and signers whom it lacks. Three
+/// are needed at most: for the people of the folder, the signers below it, and the people
+/// below it. The server could name other folders below each time.
+const MAX_ROUNDS_OF_UNREAD: u8 = 4;
+
 /// How often an operation has read each user and group again. It stops after a
 /// few, as a server may name a newer state each time.
 #[derive(Debug, Default)]
-pub struct RecipientReads(BTreeMap<Recipient, u8>);
+pub struct RecipientReads {
+    each: BTreeMap<Recipient, u8>,
+    rounds_of_unread: u8,
+}
 
 impl RecipientReads {
     fn allow(&mut self, recipient: Recipient) -> bool {
-        let reads = self.0.entry(recipient).or_default();
+        let reads = self.each.entry(recipient).or_default();
         *reads += 1;
         *reads <= MAX_VERIFIED_READ_RESTARTS
+    }
+
+    const fn allow_unread(&mut self) -> bool {
+        self.rounds_of_unread += 1;
+        self.rounds_of_unread <= MAX_ROUNDS_OF_UNREAD
     }
 }
 
@@ -51,11 +66,13 @@ pub(super) struct OutdatedRecipients {
     /// The states of their devices that verified folders name, if any do.
     named_states: BTreeMap<String, Vec<String>>,
     pub(super) groups: Vec<ReferencedGroupTarget>,
+    /// Folders to read and verify with their signers.
+    folders: Vec<String>,
 }
 
 impl OutdatedRecipients {
     pub(super) const fn is_empty(&self) -> bool {
-        self.users.is_empty() && self.groups.is_empty()
+        self.users.is_empty() && self.groups.is_empty() && self.folders.is_empty()
     }
 
     /// Whom to read before the verified folder of `projection` gets a new key.
@@ -159,6 +176,15 @@ impl OutdatedRecipients {
         let mut named = match err {
             SyncError::RecipientBehind(Recipient::User(id)) => Self {
                 users: vec![id.clone()],
+                ..Self::default()
+            },
+            SyncError::PeopleUnread(people) if reads.allow_unread() => Self {
+                users: people.keys().cloned().collect(),
+                named_states: people.clone(),
+                ..Self::default()
+            },
+            SyncError::SignersUnread(folders) if reads.allow_unread() => Self {
+                folders: folders.clone(),
                 ..Self::default()
             },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
@@ -424,6 +450,20 @@ where
     ) -> Result<bool, SyncError> {
         if outdated.is_empty() {
             return Ok(false);
+        }
+        if !outdated.folders.is_empty() {
+            // Reads all folders in one batched query and stores unknown signers only once verified.
+            fetch_and_verify_container_projections_batch(
+                self.exec,
+                self.storage,
+                self.client,
+                self.held,
+                &outdated.folders,
+                now_iso,
+            )?;
+        }
+        if outdated.users.is_empty() && outdated.groups.is_empty() {
+            return Ok(true);
         }
         let mut step = RecipientRefreshStep::new(outdated);
         run_step_machine_blocking(
