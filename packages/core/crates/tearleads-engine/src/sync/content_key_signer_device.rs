@@ -8,7 +8,6 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -18,18 +17,13 @@ use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync_container_query_helpers::encode_document_query_response;
-use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, signer_keys_for, status_resp,
-};
-use crate::test_support::{FixedClock, seed_document_stub};
+use crate::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for, status_resp};
+use crate::test_support::seed_document_stub;
 
 use super::content_key_signer_fixture::{DOC, ORG, SIGNED_AT};
 use super::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
-use super::document_stale_heal::push_queued_document_updates_with_heal;
-use super::document_sync_wire::DocumentPullFrontier;
 use super::executor::DefaultSyncLaneExecutor;
 use super::hex_lower;
-use super::mutations::workflows::ContainerMutationContext;
 use super::projections_citations::HeldProjectionCitations;
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
@@ -102,54 +96,6 @@ impl Device {
             older: Vec::new(),
             exec,
         }
-    }
-
-    /// Pushes the edit as seeding does, outside a sync pass, to a server that
-    /// must not hear of it.
-    pub(super) fn push_directly(
-        &mut self,
-        user: &UserActor,
-        projection: &Value,
-    ) -> Result<(), SyncError> {
-        let clock = FixedClock(NOW_MS);
-        let mut http = DynamicMockHttp::new(|request| -> HttpResponse {
-            panic!("unexpected request: {}", request.url)
-        });
-        let bundle = &projection["contentKeyBundle"];
-        let frontier = DocumentPullFrontier {
-            document_id: DOC.to_owned(),
-            expected_link_set_manifest_hash: bundle["linkSetManifestHash"].to_string(),
-            content_key_epoch: 1,
-            expected_target_hash: bundle["targetHash"].to_string(),
-            local_version_vector: None,
-            max_page_updates: None,
-            min_lsn: None,
-            processed_through_update_id: None,
-            pull_cursor: None,
-        };
-        push_queued_document_updates_with_heal(
-            &mut self.storage,
-            &mut authed_mock_client(&mut http, &clock),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0x5EED),
-            &mut HeldProjectionCitations::default(),
-            self.app_kind,
-            self.local_id,
-            DOC,
-            projection.clone(),
-            &frontier,
-            0,
-            &ContainerMutationContext {
-                author: &user.author,
-                caller_keys: &user.caller_keys(),
-                user_targets: &StringMap::new(),
-                group_policies: &StringMap::new(),
-                signer_public_keys: self.exec.signer_public_keys(),
-                now_iso: SIGNED_AT,
-            },
-            &mut StringMap::new(),
-        )
-        .map(|_| ())
     }
 
     /// Records that the device read the document with the key of `bundle`.

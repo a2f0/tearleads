@@ -165,6 +165,8 @@ impl DrainPullPagesStep {
         state.hydrated_kek_logs = true;
         let need = continue_dek_after_current_kek_logs(
             deps,
+            &self.app_kind,
+            &self.local_id,
             &self.document_id,
             &self.doc_projection,
             *state,

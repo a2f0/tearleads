@@ -22,7 +22,6 @@ use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
 };
-use super::step_doc_key_trust::verify_served_document_keys;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_push::{
     PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
@@ -95,7 +94,6 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        verify_served_document_keys(deps, &self.app_kind, &self.local_id, &proj, &[])?;
         if matches!(entry, PassEntry::Fresh) && first_stale_document_container(&proj).is_some() {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {

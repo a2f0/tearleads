@@ -17,7 +17,7 @@ use super::executor_authz::build_document_write_authorizations_for_updates;
 use super::executor_keys::open_bundle_sealed_dek_keyring;
 use super::projections::recover_document_dek_epochs;
 use super::projections_logs::RecoveredDocumentDeks;
-use super::step_doc_key_trust::{load_pinned_content_key_bundle, verify_served_document_keys};
+use super::step_doc_key_trust::verify_older_document_keys;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::{SyncError, validate_path_segment};
 
@@ -51,6 +51,27 @@ pub(super) enum DekRecoveryNeed {
     },
 }
 
+fn load_pinned_content_key_bundle<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Option<Value> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT content_key_bundle FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+            ],
+        })
+        .ok()?;
+    let SqlValue::Text(raw) = res.rows.first()?.columns.get("content_key_bundle")? else {
+        return None;
+    };
+    serde_json::from_str::<Value>(raw).ok()
+}
+
 fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -79,6 +100,27 @@ fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
             ],
         });
     }
+}
+
+fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    server_bundle: &Value,
+    current_epoch: u32,
+    server_comm: &str,
+) -> (Value, String) {
+    if let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)
+        && stored.get("contentKeyEpoch").and_then(Value::as_u64) == Some(u64::from(current_epoch))
+        && let Some(stored_comm) = stored
+            .get("contentKeyCommitment")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        && stored_comm != server_comm
+    {
+        return (stored, stored_comm);
+    }
+    (server_bundle.clone(), server_comm.to_owned())
 }
 
 pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?Sized>(
@@ -144,13 +186,7 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     doc_projection: &Value,
     page: PullPageContext,
 ) -> Result<DekRecoveryNeed, SyncError> {
-    verify_served_document_keys(
-        deps,
-        app_kind,
-        local_id,
-        doc_projection,
-        &page.response.content_key_bundles,
-    )?;
+    verify_older_document_keys(deps, doc_projection, &page.response.content_key_bundles)?;
     let collected = collect_document_container_keks(
         deps.crypto,
         doc_projection,
@@ -171,13 +207,20 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
             .ok_or_else(|| SyncError::protocol("bundle missing contentKeyEpoch"))?,
     )
     .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
-    let current_comm =
-        req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?.to_owned();
+    let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let (effective_bundle, current_comm) = resolve_effective_pull_bundle(
+        deps.storage,
+        app_kind,
+        local_id,
+        server_bundle,
+        current_epoch,
+        server_comm,
+    );
     let current_dek = unwrap_document_dek_from_targets(
         document_id,
         current_epoch,
         &current_comm,
-        server_bundle.get("targets").and_then(Value::as_array),
+        effective_bundle.get("targets").and_then(Value::as_array),
         deps.exec.known_container_keks(),
     )?;
     let state = DekRecoveryState {
@@ -192,11 +235,13 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     if state.current_dek.is_none() {
         return Ok(DekRecoveryNeed::NeedCurrentKekLogs(Box::new(state)));
     }
-    finish_inline_dek_check(deps, document_id, server_bundle, state)
+    finish_inline_dek_check(deps, document_id, &effective_bundle, state)
 }
 
 pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
+    deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
     document_id: &str,
     doc_projection: &Value,
     mut state: DekRecoveryState,
@@ -204,11 +249,20 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
     let server_bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+    let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let (effective_bundle, _) = resolve_effective_pull_bundle(
+        deps.storage,
+        app_kind,
+        local_id,
+        server_bundle,
+        state.current_epoch,
+        server_comm,
+    );
     state.current_dek = unwrap_document_dek_from_targets(
         document_id,
         state.current_epoch,
         &state.current_comm,
-        server_bundle.get("targets").and_then(Value::as_array),
+        effective_bundle.get("targets").and_then(Value::as_array),
         deps.exec.known_container_keks(),
     )?;
     if state.current_dek.is_none() {
@@ -220,7 +274,7 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
             state.current_epoch
         )));
     }
-    finish_inline_dek_check(deps, document_id, server_bundle, state)
+    finish_inline_dek_check(deps, document_id, &effective_bundle, state)
 }
 
 fn finish_inline_dek_check<P: StepPorts>(

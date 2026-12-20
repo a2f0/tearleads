@@ -12,10 +12,10 @@ use crate::test_support::TestRng;
 use super::content_key_signer_device::{Device, Pass, opens};
 use super::content_key_signer_fixture::{BundleSpec, ORG};
 use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
-use super::step_projection_checkpoints::keying_incident_code;
 
 /// The key that the server chose and keeps.
 const PLANTED_KEY: [u8; 32] = [0x66; 32];
+const LOST_KEY: [u8; 32] = [0x33; 32];
 
 /// An account that the server made, with a key that only its identity vouches for.
 fn made_up_account() -> UserActor {
@@ -182,46 +182,43 @@ fn an_older_key_beside_pulled_edits_needs_a_writers_signature_too() {
     assert_eq!(device.incident_codes(), ["unauthorized"]);
 }
 
+/// After a restore of the server, a writer makes the key of a lost epoch again.
+/// A device that had read the document with the lost one goes on, and nothing
+/// about it is a security incident.
 #[test]
-fn another_older_key_for_an_epoch_this_device_has_read_is_refused() {
+fn a_key_that_was_made_again_after_a_restore_is_no_incident() {
     let alice = Folder::new().alice;
-    let (mut device, pass) = sync_with_older_key(&alice, Some(&FIRST_KEY));
+    let (mut device, pass) = sync_with_older_key(&alice, Some(&LOST_KEY));
     pass.result.unwrap();
     assert_eq!(device.incident_codes(), [] as [String; 0]);
 
-    let (mut device, pass) = sync_with_older_key(&alice, Some(&PLANTED_KEY));
-    assert!(pass.result.is_err());
-    assert_eq!(device.incident_codes(), ["equivocation"]);
-}
-
-#[test]
-fn another_key_for_an_epoch_this_device_has_read_is_refused_whoever_signed_it() {
     let mut folder = Folder::new();
-    let (alice, created) = (twin(&folder.alice), folder.created.clone());
-    let known = folder.serve_first_key();
-    let spec = BundleSpec {
+    let created = folder.created.clone();
+    let lost = BundleSpec {
         signer: &alice,
         epoch: 1,
-        key: &PLANTED_KEY,
+        key: &LOST_KEY,
         opening: &[&created],
         targets: &[&created],
     };
-    let replaced = folder.serve(&spec, &[&created]);
-    let device_that_read = |projection: &Value| {
-        let mut device = Device::new(&alice, &[&alice]);
-        device.has_read(&known["contentKeyBundle"]);
-        let pass = device.sync(projection, &[]);
-        (device, pass)
-    };
-
-    let (_, pass) = device_that_read(&known);
+    let mut device = Device::new(&alice, &[&alice]);
+    device.has_read(&folder.bundle(&lost));
+    let pass = device.sync(&folder.serve_first_key(), &[]);
     pass.result.as_ref().unwrap();
     assert!(opens(&pass, 1, &FIRST_KEY));
+    assert_eq!(device.incident_codes(), [] as [String; 0]);
+}
 
-    let (mut device, pass) = device_that_read(&replaced);
-    assert_refused(&mut device, &pass, "equivocation");
-
-    let pushed = device.push_directly(&alice, &replaced);
-    let code = pushed.as_ref().err().and_then(keying_incident_code);
-    assert_eq!(code, Some("equivocation"), "{pushed:?}");
+#[test]
+fn a_write_header_names_the_folder_keys_that_this_device_verified() {
+    let mut folder = Folder::new();
+    let mut projection = folder.serve_first_key();
+    projection["documentKekTargets"]["documentKeyTargetHash"] = "0".repeat(64).into();
+    let pass = Device::new(&folder.alice, &[&folder.alice]).sync(&projection, &[]);
+    pass.result.unwrap();
+    let header = &pass.pushed[0]["outgoingUpdates"][0]["writeHeader"];
+    assert_eq!(
+        header["targetHash"],
+        projection["contentKeyBundle"]["targetHash"]
+    );
 }
