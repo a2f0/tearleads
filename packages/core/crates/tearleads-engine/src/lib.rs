@@ -39,6 +39,8 @@ mod admin_grants_billing_tests;
 #[cfg(test)]
 mod admin_group_commit_fixtures;
 #[cfg(test)]
+mod admin_group_commit_member_key_tests;
+#[cfg(test)]
 mod admin_group_commit_tests;
 #[cfg(test)]
 mod admin_group_commit_vector_tests;

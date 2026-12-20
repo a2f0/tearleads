@@ -401,6 +401,37 @@ fn a_key_goes_to_the_devices_that_the_executor_has_of_a_user() {
     }
 }
 
+/// Alice is an admin already, so adding Bob wraps no key for her unless hers changed.
+#[test]
+fn a_key_is_replaced_once_a_member_who_holds_it_has_removed_a_device() {
+    let mut groups = Groups::live();
+    let _ = groups.create();
+    groups.follow_devices(USER_ID, &groups.fx.alice, &"a".repeat(64));
+    let (id, method, url, _) = first_http(&groups.ask("addUserToGroup", &add_bob()));
+    let devices = format!("/auth/device-states/{USER_ID}");
+    assert!(method == "GET" && url.contains(&devices), "{method} {url}");
+    let down = json!({ "error": "unavailable" });
+    let done = deliver_json(&groups.host, &mut groups.state, id, 503, &down);
+    assert_eq!(done["lastWorkflowResult"]["ok"], false, "{done}");
+
+    let now = LiveActor::new(0x22, ORG_ID, USER_ID, "dev-2").target;
+    let executor = groups.state.sync.as_mut().unwrap().executor.as_mut();
+    executor
+        .unwrap()
+        .register_user_target(UserEncryptionTarget {
+            user_device_state_hash: "a".repeat(64),
+            ..now.clone()
+        });
+    let (_, method, _, commit) = first_http(&groups.ask("addUserToGroup", &add_bob()));
+    let directory = &commit["organizationPolicy"];
+    assert_eq!(
+        (method.as_str(), &directory["state"]["keyEpoch"]),
+        ("PUT", &json!(2))
+    );
+    let envelopes = directory["memberEnvelopes"].as_array().unwrap();
+    assert_eq!(envelopes[0]["memberKeyFingerprint"], now.key_fingerprint);
+}
+
 #[test]
 fn no_key_goes_to_the_devices_that_the_page_still_has_of_a_user() {
     for (name, ask) in FOR_BOB {
