@@ -7,17 +7,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{get_container, quarantine_containers_discovery};
+use tearleads_client::repos::documents::{get_document, upsert_document};
+use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::crdt::{
+    create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
+};
+use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
 use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, seed_container};
+use crate::test_support::{FixedClock, seed_container, seed_document_stub};
 
 use super::containers_batch_entry::LatePages;
 use super::step_container_restore::{
@@ -135,6 +141,34 @@ impl Device {
             let removed = quarantine_containers_discovery(&mut self.db, &[(*id, NOW)]).unwrap();
             assert_eq!(removed, [*id]);
         }
+    }
+
+    /// Stores the folder's decrypted name document, as a sync of it leaves it.
+    pub(super) fn store_name(&mut self, id: &str, name: &str, icon: &str) {
+        let document = create_document_with_peer_id(710).unwrap();
+        let fields = document.get_map("container");
+        fields.insert("name", name).unwrap();
+        fields.insert("icon", icon).unwrap();
+        document.commit();
+        let snapshot = encode_base64(&export_all_updates(&document).unwrap());
+        self.store_name_document(id, snapshot, encode_version_vector(&document));
+    }
+
+    pub(super) fn store_name_document(&mut self, id: &str, snapshot: String, version: String) {
+        let (db, kind) = (&mut self.db, CONTAINER_METADATA_APP_KIND);
+        seed_document_stub(db, kind, id, &format!("meta-{id}"));
+        let mut row = get_document(db, kind, id).unwrap().unwrap();
+        row.snapshot_end_version.clone_from(&version);
+        assert!(upsert_document(db, &row).unwrap());
+        let checkpoint = DocumentHistoryCheckpoint {
+            app_kind: kind.to_owned(),
+            local_id: id.to_owned(),
+            snapshot,
+            end_version_vector: version,
+            revision: "stored".to_owned(),
+            updated_at: NOW.to_owned(),
+        };
+        assert!(save_history_checkpoint_cas(db, &checkpoint, None).unwrap());
     }
 
     pub(super) fn shows(&mut self, id: &str) -> bool {

@@ -16,6 +16,7 @@ use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use super::containers_batch_entry::LatePages;
 use super::containers_fence::{ContainerFence, is_parent_lane_open, load_container_fence};
+use crate::editing::{EditingError, refresh_container_projection_from_metadata};
 use crate::sync::SyncError;
 use crate::sync::containers_apply::{
     ParentLanePageApplyOptions, ParentLanePageBuffer, apply_listed_containers_in_tx,
@@ -169,10 +170,30 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
             std::slice::from_ref(verified),
             &mut buf,
         )?;
+        show_stored_name(tx, &owed.container_id, now_iso)?;
         Ok(true)
     })?;
     if shown {
         buf.record_in(outcome);
     }
     Ok(shown)
+}
+
+/// Gives a returned folder the name that this device read and decrypted before the
+/// removal. That deleted the folder's row, but not its name document, which is read
+/// again only if it has changed since.
+fn show_stored_name<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    // It only reads the document, which needs no writer number of its own.
+    match refresh_container_projection_from_metadata(storage, container_id, 1, now_iso) {
+        Err(
+            EditingError::Repo(failed @ RepoError::Storage(_))
+            | EditingError::Sync(SyncError::Repo(failed @ RepoError::Storage(_))),
+        ) => Err(failed),
+        // A name that cannot be read does not keep the folder hidden.
+        _ => Ok(()),
+    }
 }

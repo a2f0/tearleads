@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
+use tearleads_client::repos::container_reconcile::find_container_metadata_revalidation;
 use tearleads_client::repos::containers::{
     get_container, get_container_tombstone, quarantine_containers_discovery,
 };
@@ -54,6 +55,55 @@ fn a_folder_comes_back_at_the_level_that_its_signed_state_gives() {
 
     let again = device.run(|_| panic!("nothing is owed"));
     assert!(again.requests.is_empty());
+}
+
+/// The name and icon that Bob sees for a folder that came back, with `stored` on
+/// his device, and the number of name updates that it still has to read.
+fn look_after_return(
+    listed_updates: i64,
+    stored: impl FnOnce(&mut Device),
+) -> (Option<String>, Option<String>, Option<i64>) {
+    let mut shared = Shared::new();
+    let folder = shared.share(&shared.private("ctr-a"), "read");
+    let device = &mut shared.device;
+    stored(device);
+    device.remove(&["ctr-a"]);
+    let mut row = device.row("ctr-a", PARENT);
+    row.metadata_update_count = listed_updates;
+    let _ = device.list(&[row]);
+    let found = answers(&[("ctr-a", Ok(folder))]);
+    let run = device.run(|request| folder_answer(&found, request));
+    assert!(run.shown());
+    let shown = get_container(&mut device.db, "ctr-a").unwrap().unwrap();
+    let owed = find_container_metadata_revalidation(&mut device.db, "meta-ctr-a").unwrap();
+    let name = shown.display_name.filter(|name| !name.is_empty());
+    (
+        name,
+        shown.icon,
+        owed.map(|owed| owed.advertised_update_count),
+    )
+}
+
+/// Nobody sends a name again that has not changed. One that has changed is stored
+/// as still to be read, so that closing the app does not lose it.
+#[test]
+fn a_folder_comes_back_with_the_name_and_icon_that_this_device_has_read() {
+    let plans = |device: &mut Device| device.store_name("ctr-a", "Plans", "star");
+    let (name, icon) = (Some("Plans".to_owned()), Some("star".to_owned()));
+    assert_eq!(
+        look_after_return(0, plans),
+        (name.clone(), icon.clone(), None)
+    );
+    assert_eq!(look_after_return(3, plans), (name, icon, Some(3)));
+    assert_eq!(look_after_return(0, |_| ()), (None, None, None));
+}
+
+#[test]
+fn a_name_that_cannot_be_read_does_not_keep_its_folder_hidden() {
+    let look = look_after_return(0, |device| {
+        device.store_name_document("ctr-a", "no name".to_owned(), "no version".to_owned());
+    });
+    assert_eq!(look, (None, None, None));
 }
 
 #[test]

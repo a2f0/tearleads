@@ -115,6 +115,8 @@ signature keeps none of the others hidden. Each container gets its own answer:
 
 - **Shown:** the fence is lifted, and the lanes below the container are read from
   the beginning, which brings its children back.
+  Its name and icon are read from the name document that the removal left on this
+  device. A newer one that the listing counts is stored as owed and follows.
 - **Refused** (`403`, `404`, or a state without access): the row goes.
 - **Not verified** (`409`, no word about the container, a state that does not
   hold, or no access while the server refuses one of its groups): tried five

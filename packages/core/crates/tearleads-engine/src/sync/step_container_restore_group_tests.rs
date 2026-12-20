@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
@@ -98,6 +98,26 @@ impl Rejoined {
         };
         it.read_group(known);
         it
+    }
+
+    /// Stores the group's keys as the server hands them out. Only in this form does a
+    /// stored copy verify on its own, and only that of Admins, which has no other group
+    /// above it. The app stores the bare list, so it always asks.
+    fn store_group_as_served(&mut self, state: usize) {
+        let served = &self.served[state].get(self.group).unwrap()["currentMemberEnvelopes"];
+        let _ = self
+            .device
+            .db
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "principal_policy_bundles"
+                        SET current_member_envelopes_json = ?1 WHERE principal_id = ?2"#
+                    .to_owned(),
+                bindings: vec![
+                    SqlValue::Text(served.to_string()),
+                    SqlValue::Text(self.group.to_owned()),
+                ],
+            })
+            .unwrap();
     }
 
     fn folder(&self, id: &str, cites: usize) -> Value {
@@ -220,13 +240,13 @@ fn group_reads(run: &Run, group: &str) -> usize {
 }
 
 /// The device holds the state that the folder cites, so without asking again it
-/// would never hear that Bob is back. The stored copy of Admins even verifies on
-/// its own, because that group has no other one above it.
+/// would never hear that Bob is back, even if the stored copy were good on its own.
 #[test]
 fn a_folder_comes_back_through_a_group_that_took_the_user_in_again() {
     for group in [TEAM, ADMINS] {
         for cites in [JOINED, REMOVED] {
             let mut it = Rejoined::in_group(group);
+            it.store_group_as_served(REMOVED);
             let run = it.run_with(cites, REJOINED);
             let case = format!("{group} {cites}: {:?}", run.outcome.retry);
             assert!(run.shown(), "{case}");
