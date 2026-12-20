@@ -6,12 +6,17 @@
 
 use serde_json::Value;
 
-use crate::sync_container_test_helpers::UserActor;
+use crate::sync_container_query_helpers::share_container_at;
+use crate::sync_container_stale_projection_helpers::folder_in;
+use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
 use crate::test_support::TestRng;
 
 use super::content_key_signer_device::{Device, Pass, opens};
-use super::content_key_signer_fixture::{BundleSpec, ORG};
+use super::content_key_signer_fixture::{
+    BundleSpec, ORG, SIGNED_AT, content_key_bundle_citing, document_projection, link_document,
+};
 use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
+use super::mutations::rebase_container_writer_projection;
 
 /// The key that the server chose and keeps.
 const PLANTED_KEY: [u8; 32] = [0x66; 32];
@@ -114,6 +119,39 @@ fn a_key_signed_for_the_folder_before_a_removal_and_wrapped_to_the_one_after_is_
         (shared, current)
     });
     assert_refused(&mut device, &pass, "object_mismatch");
+}
+
+/// The document is in a folder that Bob could write to, and in one inside it.
+/// He lost that access, but the inner folder still names the outer one as it was.
+#[test]
+fn a_key_signed_through_the_parent_folder_before_the_signer_lost_access_is_refused() {
+    for removed in [false, true] {
+        let mut folder = Folder::new();
+        let (alice, bob) = (twin(&folder.alice), twin(&folder.bob));
+        let parent = folder.shared_with_bob("write");
+        let child = folder_in(&mut SplitMixRng(5), &parent, "ctr-child", &alice);
+        let rng = &mut folder.rng;
+        let inside = link_document(rng, &child, &alice, &FIRST_KEY, None);
+        let document = link_document(rng, &parent, &alice, &FIRST_KEY, Some(&inside));
+        let parent = if removed {
+            folder.without_bob(&parent)
+        } else {
+            share_container_at(rng, &parent, &alice, &bob, "read", SIGNED_AT).0
+        };
+        let now = rebase_container_writer_projection(&child, &parent).unwrap();
+        let spec = BundleSpec {
+            signer: &bob,
+            epoch: 2,
+            key: &PLANTED_KEY,
+            opening: &[&child, &parent],
+            targets: &[&child, &parent],
+        };
+        let bundle = content_key_bundle_citing(&mut folder.rng, &document, &spec, &[&child]);
+        let served = document_projection(&document, &[&now, &parent], &[&child], &bundle);
+        let mut device = Device::new(&alice, &[&alice, &bob]);
+        let pass = device.sync(&served, &[]);
+        assert_refused(&mut device, &pass, "rollback");
+    }
 }
 
 #[test]

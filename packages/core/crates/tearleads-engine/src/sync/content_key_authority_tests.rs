@@ -153,20 +153,22 @@ fn a_served_bundle_cites_only_folder_states_that_are_served_too() {
     let mut folder = Folder::new();
     let (alice, created) = (twin(&folder.alice), folder.created.clone());
     let shared = folder.shared_with_bob("read");
-    let spec = BundleSpec {
-        signer: &alice,
-        epoch: 1,
-        key: &KEY,
-        opening: &[&shared],
-        targets: &[&shared],
-    };
-    let mut projection = folder.serve(&spec, &[&created]);
-    projection["documentManifestContainerPaths"] = json!([created["path"]]);
-    assert_refusal(
-        judge(&projection, &[&alice]),
-        "missing_dependency",
-        "document content-key bundle cites unavailable container manifest",
-    );
+    for signed_at in [&shared, &created] {
+        let spec = BundleSpec {
+            signer: &alice,
+            epoch: 1,
+            key: &KEY,
+            opening: &[signed_at],
+            targets: &[&shared],
+        };
+        let mut projection = folder.serve(&spec, &[&created]);
+        projection["documentManifestContainerPaths"] = json!([created["path"]]);
+        assert_refusal(
+            judge(&projection, &[&alice]),
+            "missing_dependency",
+            "document content-key bundle cites unavailable container manifest",
+        );
+    }
 }
 
 #[test]

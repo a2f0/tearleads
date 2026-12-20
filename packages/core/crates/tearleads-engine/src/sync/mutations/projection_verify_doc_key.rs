@@ -143,8 +143,20 @@ pub(super) fn verify_content_key_bundle_authority(
     assert_container_heads_descend_from_floors(&opened, &entries, &floors)?;
     assert_targets_match(key_targets(bundle)?, current, &opened, &links, &entries)?;
 
+    // A folder inside another one still names the outer one's earlier state,
+    // where the signer may have had access that the key is too new for.
+    let signed_at: Vec<String> = floor_hashes
+        .iter()
+        .map(String::as_str)
+        .chain(opening.iter().copied())
+        .map(str::to_owned)
+        .collect();
+    let access_floors = CitedPathFloors {
+        floor_manifest_hashes: &signed_at,
+        ..floors
+    };
     let author = req_str(signed, "signerUserId", "signedBundle")?;
-    for path in &reconstruct_cited_container_paths(&authorizing, &entries, &floors)? {
+    for path in &reconstruct_cited_container_paths(&authorizing, &entries, &access_floors)? {
         let is_opening = path
             .last()
             .and_then(|leaf| leaf.get("manifestHash")?.as_str())
@@ -311,10 +323,12 @@ fn assert_targets_match(
             return Err(mismatch("has another key than its signed manifest"));
         }
         let hash = req_str(target, "containerManifestHash", "contentKeyBundle target")?;
-        let served = entries
-            .get(hash)
-            .copied()
-            .ok_or_else(|| mismatch("cites an unverified manifest"))?;
+        let served = entries.get(hash).copied().ok_or_else(|| {
+            refusal(
+                KeyingVerificationCode::MissingDependency,
+                format!("target for container {folder} cites an unverified manifest"),
+            )
+        })?;
         if state_str(served, "containerId")? != folder
             || state_str(served, "containerKeyEpochId")? != key
         {
