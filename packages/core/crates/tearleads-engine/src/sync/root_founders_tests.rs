@@ -474,6 +474,9 @@ fn a_change_to_a_made_up_root_is_not_sent() {
 #[path = "root_founders_account_tests.rs"]
 mod root_founders_account_tests;
 
+#[path = "root_founders_behind_tests.rs"]
+mod root_founders_behind_tests;
+
 #[path = "root_founders_copies_tests.rs"]
 mod root_founders_copies_tests;
 

@@ -75,6 +75,8 @@ impl GroupPolicyWarmupStep {
                 Some(OrganizationAuthority::Named(directory)) => directory,
                 Some(OrganizationAuthority::Verified(admins)) => admins.directory(),
                 None => {
+                    // What another organization needed must not refuse this one's folders.
+                    self.authority_restarts = 0;
                     let kind = BundleTargetKind::Organization { organization_id };
                     let request = self.fetch_authority(deps, kind)?;
                     return Ok(SyncStepProgress::NeedHttp(request));
