@@ -217,13 +217,14 @@ pub fn recompute_documents_effective_access_for_server_ids<S: StoragePort + ?Siz
     if server_document_ids.is_empty() {
         return Ok(0);
     }
-    let unique: Vec<&str> = server_document_ids
-        .iter()
-        .copied()
-        .filter(|id| !id.is_empty())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let unique: Vec<&str> = tearleads_core::canonical::collect_btree_set(
+        server_document_ids
+            .iter()
+            .copied()
+            .filter(|id| !id.is_empty()),
+    )
+    .into_iter()
+    .collect();
     if unique.is_empty() {
         return Ok(0);
     }

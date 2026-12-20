@@ -432,13 +432,14 @@ fn held_entries<S: StoragePort + ?Sized>(
     }
     // A history read through a grant leaves only its index, which may be partial
     // or damaged: whatever it cannot prove is read again.
-    Ok(heads
-        .iter()
-        .map(|head| {
-            let entry = load_verified_principal_history_entry(storage, head, None, None).ok()?;
-            Some((head.state_hash.clone(), entry))
-        })
-        .collect())
+    let mut found = BTreeMap::new();
+    for head in heads {
+        let Ok(entry) = load_verified_principal_history_entry(storage, head, None, None) else {
+            return Ok(None);
+        };
+        let _ = found.insert(head.state_hash.clone(), entry);
+    }
+    Ok(Some(found))
 }
 
 /// Entries of `heads` in `summary`, or `None` if it lacks one.
@@ -446,16 +447,16 @@ fn entries_of(
     summary: VerifiedPrincipalHistorySummary,
     heads: &[PrincipalHeadRef],
 ) -> Option<EntriesByHash> {
-    let mut entries: EntriesByHash = summary
-        .entries
-        .into_iter()
-        .filter_map(|entry| {
+    let mut entries: EntriesByHash = tearleads_core::canonical::collect_btree_map(
+        summary.entries.into_iter().filter_map(|entry| {
             let hash = entry.pointer("/state/stateHash")?.as_str()?.to_owned();
             Some((hash, entry))
-        })
-        .collect();
-    heads
-        .iter()
-        .map(|head| entries.remove_entry(&head.state_hash))
-        .collect()
+        }),
+    );
+    let mut found = BTreeMap::new();
+    for head in heads {
+        let (hash, entry) = entries.remove_entry(&head.state_hash)?;
+        let _ = found.insert(hash, entry);
+    }
+    Some(found)
 }

@@ -235,6 +235,19 @@ pub fn classify_container_mutation_http_error(err: SyncError) -> SyncError {
     }
 }
 
+/// Whether the server refused a change because something it builds on has changed
+/// since this device read it. Reading it again can settle that.
+pub(super) fn is_outdated_state_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus {
+            status: 409,
+            code: Some(code),
+            ..
+        } if code == CODE_CONTAINER_MUTATION_STATE_STALE
+    )
+}
+
 pub(crate) fn classify_parkable_intent_http_error<'a>(
     err: &SyncError,
     denied_code: &'a str,

@@ -365,10 +365,11 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut existing: BTreeSet<(String, String)> = signers
-        .iter()
-        .map(|s| (s.user_id.clone(), s.signing_key_fingerprint.clone()))
-        .collect();
+    let mut existing: BTreeSet<(String, String)> = tearleads_core::canonical::collect_btree_set(
+        signers
+            .iter()
+            .map(|s| (s.user_id.clone(), s.signing_key_fingerprint.clone())),
+    );
     for entry in entries {
         let Some(state) = entry.get("state") else {
             continue;
