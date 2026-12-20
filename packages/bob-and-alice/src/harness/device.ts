@@ -224,7 +224,7 @@ export class Device {
    * and wait for held syncs to stop. A failed restart destroys storage and is
    * fatal to the scenario.
    */
-  async restart(online = true): Promise<Device> {
+  async restart(online = true, use = () => this.storage): Promise<Device> {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const organizationId = this.organizationId;
     const twoFactorDeviceToken = this.sdk.session.snapshot.twoFactorDeviceToken;
@@ -236,13 +236,15 @@ export class Device {
     this.unsubscribeRuntime();
     this.sdk.dispose();
     await this.engine.close().catch(() => undefined);
+    const storage = use();
+    if (storage !== this.storage) this.storage.destroy();
     let next: Device | undefined;
     try {
       next = await Device.open(
         this.origin,
         this.label,
         this.keys,
-        this.storage,
+        storage,
         online,
       );
       if (savedKeyPackage) {
@@ -260,10 +262,21 @@ export class Device {
     } catch (error) {
       next?.sdk.dispose();
       await next?.engine.close().catch(() => undefined);
-      this.storage.transport.dispose();
-      this.storage.destroy();
+      storage.transport.dispose();
+      storage.destroy();
       throw error;
     }
+  }
+
+  /**
+   * Signs in again on an empty database, as after a reset of the app. It keeps the
+   * seed behind its writer numbers, as a second open tab does.
+   */
+  reset(): Promise<Device> {
+    const { runtimePeerSeed: seed, transport } = this.storage;
+    return this.restart(true, () =>
+      createDeviceStorage(this.origin, this.label, () => transport, seed),
+    );
   }
 
   /**

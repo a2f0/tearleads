@@ -3,7 +3,6 @@
 //! `setContainerIcon`) over local SQLite projections, `container-metadata` CRDT
 //! documents, and `local_intents`.
 
-use loro::PeerID;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::container_roles::is_container_role_claimed;
 use tearleads_client::repos::containers::{
@@ -26,6 +25,7 @@ use crate::crdt::{
 };
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use crate::sync::{RecordWriter, resolve_record_writer};
 
 use super::container_metadata_ops::{
     MetadataEditSpec, build_next_meta_record, persist_container_metadata_edit,
@@ -39,6 +39,7 @@ use super::local_projection_queries::{
 use super::session_types::{
     CONTAINER_METADATA_APP_KIND, can_write_effective_access_level, normalize_icon_id,
 };
+use super::system_container_lookup::find_existing_system_container;
 
 /// Input for [`create_child_container`].
 #[derive(Debug, Clone)]
@@ -59,8 +60,10 @@ pub struct CreateChildContainerInput<'a> {
     pub defer_remote_sync: bool,
     /// When `true`, tags the queued `container.create` intent with `awaiting_parent_listing`.
     pub await_parent_listing: bool,
-    /// Deterministic CRDT peer id for the initial `container-metadata` document.
-    pub peer_id: PeerID,
+    /// Device seed behind the writer number of the `container-metadata` document.
+    pub runtime_seed: &'a str,
+    /// Signed-in user, if any.
+    pub user_id: Option<&'a str>,
     /// ISO-8601 creation timestamp.
     pub now_iso: &'a str,
 }
@@ -93,8 +96,10 @@ pub struct EnsureSystemContainerInput<'a> {
     pub promote_local_only: bool,
     /// When `true`, holds a newly queued create intent with `awaiting_parent_listing`.
     pub await_parent_listing: bool,
-    /// Deterministic CRDT peer id for metadata writes.
-    pub peer_id: PeerID,
+    /// Device seed behind the writer number of metadata writes.
+    pub runtime_seed: &'a str,
+    /// Signed-in user, if any.
+    pub user_id: Option<&'a str>,
     /// ISO-8601 timestamp.
     pub now_iso: &'a str,
 }
@@ -134,10 +139,10 @@ fn build_initial_container_meta_rows<R: RngPort + ?Sized>(
     record: &ContainerRecord,
     trimmed_name: &str,
     normalized_icon: Option<&str>,
-    peer_id: PeerID,
+    writer: RecordWriter,
     now_iso: &str,
 ) -> Result<InitialContainerMetaRows, EditingError> {
-    let doc = create_document_with_peer_id(peer_id)?;
+    let doc = create_document_with_peer_id(writer.peer_id)?;
     let map = doc.get_map(CONTAINER_METADATA_MAP_KEY);
     map.insert("name", trimmed_name)
         .map_err(crate::crdt::EngineCrdtError::from)?;
@@ -151,7 +156,7 @@ fn build_initial_container_meta_rows<R: RngPort + ?Sized>(
     all_updates.zeroize();
     let end_vv = encode_version_vector(&doc);
     let outbox_id = random_uuid_v4(rng)?;
-    let meta_doc_row = build_next_meta_record(None, record, &end_vv, now_iso);
+    let meta_doc_row = build_next_meta_record(None, record, writer.new_row_salt, &end_vv, now_iso);
     let checkpoint = DocumentHistoryCheckpoint {
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
         local_id: record.id.clone(),
@@ -179,40 +184,6 @@ fn build_initial_container_meta_rows<R: RngPort + ?Sized>(
         meta_doc_row,
         checkpoint,
         outbox_row,
-    })
-}
-
-fn find_existing_system_container(
-    all: &[ContainerRecord],
-    organization_id: &str,
-    parent_id: &str,
-    slot: &str,
-    derived_id: &str,
-) -> Option<ContainerRecord> {
-    let mut matches: Vec<&ContainerRecord> = all
-        .iter()
-        .filter(|c| {
-            c.organization_id == organization_id
-                && c.parent_id.as_deref() == Some(parent_id)
-                && c.system_slot.as_deref() == Some(slot)
-        })
-        .collect();
-    tearleads_core::canonical::sort_stable_by(&mut matches, |a, b| {
-        b.server_created_at
-            .is_some()
-            .cmp(&a.server_created_at.is_some())
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    matches.first().copied().cloned().or_else(|| {
-        all.iter()
-            .find(|c| {
-                c.id == derived_id
-                    && c.organization_id == organization_id
-                    && c.parent_id.as_deref() == Some(parent_id)
-                    && c.system_slot.is_none()
-                    && c.server_created_at.is_none()
-            })
-            .cloned()
     })
 }
 
@@ -301,12 +272,15 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         local_created_at: input.now_iso.to_owned(),
         local_updated_at: input.now_iso.to_owned(),
     };
+    let kind = CONTAINER_METADATA_APP_KIND;
+    let (seed, user) = (input.runtime_seed, input.user_id);
+    let writer = resolve_record_writer(storage, rng, kind, &container_id, seed, user)?;
     let meta_rows = build_initial_container_meta_rows(
         rng,
         &record,
         trimmed_name,
         normalized_icon.as_deref(),
-        input.peer_id,
+        writer,
         input.now_iso,
     )?;
     let intent = (!input.defer_remote_sync)
@@ -387,12 +361,15 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized, R: RngPort + ?Siz
         }
         Ok(true)
     };
+    let kind = CONTAINER_METADATA_APP_KIND;
+    let (seed, user) = (input.runtime_seed, input.user_id);
+    let writer = resolve_record_writer(storage, rng, kind, &found.id, seed, user)?;
     let updated = persist_container_metadata_edit(
         storage,
         rng,
         &MetadataEditSpec {
             container: found,
-            peer_id: input.peer_id,
+            writer: &writer,
             now_iso: input.now_iso,
             savepoint_name: "ensure_system_container_meta",
             sync_projection_fields: true,
@@ -448,7 +425,8 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
                 container_id: Some(&derived_id),
                 defer_remote_sync: input.defer_remote_sync,
                 await_parent_listing: input.await_parent_listing,
-                peer_id: input.peer_id,
+                runtime_seed: input.runtime_seed,
+                user_id: input.user_id,
                 now_iso: input.now_iso,
             },
         )?;

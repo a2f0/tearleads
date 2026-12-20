@@ -58,15 +58,18 @@ wasm-opt -Oz \
 # with call-graph order). wasmFunctionOrder.ts names every function by its new
 # position and wasm-opt sorts by that name, which changes only their order.
 # The levels run no pass: they let the writer keep values on the stack that
-# reading the module back spilled into locals.
-bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
-wasm-opt \
-  --optimize-level=2 \
-  --shrink-level=2 \
-  --reorder-functions-by-name \
-  --strip-debug \
-  "${features[@]}" \
-  "$WASM_FILE" -o "$WASM_FILE"
+# reading the module back spilled into locals. A second round gains ~1.3 KB:
+# calls hold function numbers, so the first changes the bytes that it compared.
+for _ in 1 2; do
+  bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
+  wasm-opt \
+    --optimize-level=2 \
+    --shrink-level=2 \
+    --reorder-functions-by-name \
+    --strip-debug \
+    "${features[@]}" \
+    "$WASM_FILE" -o "$WASM_FILE"
+done
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')

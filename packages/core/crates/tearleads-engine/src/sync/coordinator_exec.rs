@@ -452,6 +452,7 @@ impl SyncEngine {
         let mut client = self.http_client(deps.http, deps.clock)?;
         let outcome = crawl_container_document_lane(
             deps.storage,
+            deps.rng,
             &mut client,
             container_id,
             &app_kind,

@@ -187,6 +187,8 @@ mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_create_adoption_recovery;
 #[cfg(test)]
+mod tests_created_note_number;
+#[cfg(test)]
 mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_document_summaries;
@@ -216,6 +218,8 @@ mod tests_live_sync;
 mod tests_live_sync_attach;
 #[cfg(test)]
 mod tests_live_sync_fixtures;
+#[cfg(test)]
+mod tests_moved_note_place;
 #[cfg(test)]
 mod tests_mutations;
 #[cfg(test)]
@@ -354,6 +358,8 @@ mod tests_sessions;
 mod tests_sessions_guards;
 #[cfg(test)]
 mod tests_sessions_sync;
+#[cfg(test)]
+mod tests_sign_in_device_head;
 #[cfg(test)]
 mod tests_slices;
 #[cfg(test)]
