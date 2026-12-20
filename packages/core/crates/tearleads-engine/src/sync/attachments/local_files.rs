@@ -80,6 +80,13 @@ pub(crate) struct HeldSlots {
     pub(crate) lost: StringMap<String>,
 }
 
+impl HeldSlots {
+    /// Whether the device recorded a file for the slot, held or lost.
+    pub(crate) fn has_row(&self, slot_id: &str) -> bool {
+        self.by_slot_id.contains_key(slot_id) || self.lost.contains_key(slot_id)
+    }
+}
+
 /// What the keys of one note's lost files start with.
 fn lost_file_prefix(local_id: &str) -> String {
     format!("lost\0{local_id}\0")

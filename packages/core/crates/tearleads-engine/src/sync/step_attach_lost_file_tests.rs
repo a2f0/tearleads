@@ -8,7 +8,7 @@ use tearleads_client::repos::attachments::list_attachment_blob_projections;
 
 use crate::blobs::BlobStorePort;
 
-use super::{SHARED, SHARED_BLOB, World, local_key, sec_json_resp};
+use super::{NEWER, NEWER_BLOB, SHARED, SHARED_BLOB, World, local_key, sec_json_resp};
 
 #[test]
 fn a_settled_attachment_whose_file_is_gone_is_fetched_again() {
@@ -74,6 +74,40 @@ fn a_lost_file_that_the_server_does_not_have_is_asked_for_once() {
     let (asked, result) = world.try_download_pass("a", &served);
     assert_eq!(asked, ["/documents/doc-a/attachments"]);
     result.unwrap();
+}
+
+#[test]
+fn a_lost_file_is_replaced_only_by_the_version_that_the_note_names() {
+    let mut world = World::new(0x39);
+    world.note("a", NEWER);
+    let key = local_key(NEWER);
+    world.row("a", NEWER, Some(NEWER_BLOB), &key);
+    let other_version = world.served("a", SHARED_BLOB, SHARED);
+    assert_eq!(world.download_pass("a", &other_version).len(), 3);
+    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
+    assert_eq!(rows[0].storage_key, key, "another version took the slot");
+    let refused = format!("blob-{SHARED_BLOB}");
+    assert_eq!(world.blobs.read_blob(&refused).unwrap(), None);
+
+    world.exec.retry_lost_files("loc-a");
+    let named = world.served("a", NEWER_BLOB, NEWER);
+    assert_eq!(world.download_pass("a", &named).len(), 3);
+    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
+    let stored = world.blobs.read_blob(&rows[0].storage_key).unwrap();
+    assert_eq!(stored.as_deref(), Some(NEWER));
+}
+
+#[test]
+fn a_refused_version_is_not_downloaded_again_on_every_pass() {
+    let mut world = World::new(0x3a);
+    world.note("a", NEWER);
+    world.row("a", NEWER, Some(NEWER_BLOB), &local_key(NEWER));
+    let other_version = world.served("a", SHARED_BLOB, SHARED);
+    assert_eq!(world.download_pass("a", &other_version).len(), 3);
+    for _ in 0..3 {
+        let asked = world.download_pass("a", &other_version);
+        assert_eq!(asked, ["/documents/doc-a/attachments"], "{asked:?}");
+    }
 }
 
 #[test]

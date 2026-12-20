@@ -299,7 +299,7 @@ impl HydrateAttachmentsStep {
                         document_id: &self.document_id,
                         organization_id: &state.organization_id,
                         slots: &state.slots,
-                        held_slots: &state.held.by_slot_id,
+                        held: &state.held,
                         doc_auth: &binding_doc_auth,
                     },
                     &slot,
