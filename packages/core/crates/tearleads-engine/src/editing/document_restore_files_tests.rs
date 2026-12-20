@@ -12,6 +12,7 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::MemoryBlobStore;
@@ -21,6 +22,7 @@ use crate::editing::{
     DOCUMENTS_APP_KIND, RestoreDocumentInput, RestoreDocumentPayload, RestoreDocumentResult,
     RestoreDocumentSource, restore_document_content,
 };
+use crate::sync::hex_lower;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{TestRng, seed_document_stub};
 
@@ -85,7 +87,11 @@ fn restore_old_file(
                 structured_fields: BTreeMap::new(),
                 rows: Vec::new(),
                 icon: None,
-                attachments: Some(vec![entry(OLD)]),
+                // An entry from the history can name another length.
+                attachments: Some(vec![DocumentAttachment {
+                    byte_length: 3,
+                    ..entry(OLD)
+                }]),
             }),
             author_user_id: "user-1",
             peer_id: 5,

@@ -232,8 +232,8 @@ async function recoverMissingRestoredAttachments(
   ctx: EngineDocumentOpsContext,
   missing: ReadonlyArray<RestoredAttachment>,
   documentId: string | null,
-): Promise<void> {
-  if (!documentId || missing.length === 0) return;
+): Promise<boolean> {
+  if (!documentId || missing.length === 0) return false;
   try {
     await runEngineRemoteContainerMutation(ctx.client, {
       attachments: missing.map((att) => ({
@@ -247,15 +247,10 @@ async function recoverMissingRestoredAttachments(
       localId: ctx.localId,
       operation: "recoverDetachedAttachments",
     });
-    await ctx.client
-      .dispatch({
-        documentId,
-        localId: ctx.localId,
-        method: "syncRequestAttachmentSync",
-      })
-      .catch(() => undefined);
+    return true;
   } catch {
     // Best-effort grace-period recovery; offline/unauthenticated restores keep local state.
+    return false;
   }
 }
 
@@ -285,14 +280,17 @@ async function recoverReplacedFiles(
 async function recoverReturnedFiles(
   ctx: EngineDocumentOpsContext,
   returned: ReadonlyArray<RestoredAttachment>,
-  documentId: string | null | undefined,
+  restoredDocumentId: string | null | undefined,
 ): Promise<void> {
   if (returned.length === 0) return;
-  await recoverMissingRestoredAttachments(
-    ctx,
-    returned,
-    documentId ?? ctx.getSnapshot().documentId ?? ctx.getDocumentId(),
-  );
+  const documentId =
+    restoredDocumentId ?? ctx.getSnapshot().documentId ?? ctx.getDocumentId();
+  if (
+    documentId &&
+    (await recoverMissingRestoredAttachments(ctx, returned, documentId))
+  ) {
+    await requestEngineAttachmentSync(ctx, documentId);
+  }
   await runEngineCheckHeldAttachments(ctx);
 }
 

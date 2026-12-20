@@ -206,6 +206,8 @@ fn recovers_verified_local_blob_without_network_and_enqueues_fresh_reupload() {
     let plaintext = b"locally held detached file bytes";
     let sha = hex_lower(&sha256_bytes(plaintext));
     h.blobs.write_blob("blob-old-server-id", plaintext).unwrap();
+    let recovered_key = format!("blob-local-{sha}");
+    h.blobs.write_blob(&recovered_key, b"damaged").unwrap();
     upsert_attachment_blob_projection(
         &mut h.db,
         &AttachmentBlobProjectionRecord {

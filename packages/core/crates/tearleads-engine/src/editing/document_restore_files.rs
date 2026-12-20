@@ -4,12 +4,10 @@
 
 use loro::LoroDoc;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
-use tearleads_core::hash::sha256_bytes;
-use zeroize::Zeroizing;
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{DocumentAttachment, list_document_attachments};
-use crate::sync::hex_lower;
+use crate::sync::attachments::intact_file_length;
 
 use super::super::error::EditingError;
 use super::super::session_ops::replace_attachment_no_commit;
@@ -27,21 +25,28 @@ pub(super) fn restore_replaced_entries<B: BlobStorePort + ?Sized>(
         let replaced = live.iter().any(|entry| {
             entry.slot_id == target.slot_id && entry.content_sha256 != target.content_sha256
         });
-        if replaced && holds_file(blobs.as_deref_mut(), &target.content_sha256) {
-            let _ = replace_attachment_no_commit(doc, target)?;
-            restored.push(target.clone());
+        if !replaced {
+            continue;
+        }
+        // The length is the file's, because the fields of an entry merge one by one.
+        if let Some(byte_length) = held_length(blobs.as_deref_mut(), &target.content_sha256) {
+            let entry = DocumentAttachment {
+                byte_length,
+                ..target.clone()
+            };
+            let _ = replace_attachment_no_commit(doc, &entry)?;
+            restored.push(entry);
         }
     }
     Ok(restored)
 }
 
-/// Whether the file is there and undamaged, under the key of the recovery.
-fn holds_file<B: BlobStorePort + ?Sized>(blobs: Option<&mut B>, content_sha256: &str) -> bool {
-    let Some(Ok(Some(bytes))) = blobs.map(|store| store.read_blob(&local_file_key(content_sha256)))
-    else {
-        return false;
-    };
-    hex_lower(&sha256_bytes(&Zeroizing::new(bytes))) == content_sha256
+/// The file's length if it is there and undamaged, under the key of the recovery.
+fn held_length<B: BlobStorePort + ?Sized>(
+    blobs: Option<&mut B>,
+    content_sha256: &str,
+) -> Option<u64> {
+    intact_file_length(blobs?, &local_file_key(content_sha256), content_sha256)
 }
 
 fn local_file_key(content_sha256: &str) -> String {

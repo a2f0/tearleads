@@ -19,7 +19,7 @@ use crate::crdt::document_shape::list_document_attachments;
 
 use super::attachments::{
     BlobAttachmentSummaryWire, compute_blob_chunk_count, compute_blob_content_metadata_hash,
-    compute_blob_encrypted_byte_length, delete_unnamed_local_file,
+    compute_blob_encrypted_byte_length, delete_unnamed_local_file, intact_file_length,
 };
 use super::crypto_blobs::{BLOB_CHUNK_SIZE_BYTES, BLOB_ENVELOPE_V2_MAGIC};
 use super::step_attach_recover::RecoverDetachedTargetSlot;
@@ -175,7 +175,9 @@ pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
         .blob_store
         .as_deref_mut()
         .ok_or_else(|| SyncError::protocol("detached attachment recovery missing blob store"))?;
-    let already_exists = matches!(blob_store.open_byte_source(&storage_key), Ok(Some(_)));
+    // A damaged file under the key is written again.
+    let already_exists =
+        intact_file_length(blob_store, &storage_key, &target.content_sha256).is_some();
     if !already_exists {
         blob_store
             .write_blob(&storage_key, plaintext)
