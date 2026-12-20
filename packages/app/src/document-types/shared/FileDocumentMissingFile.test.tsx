@@ -8,10 +8,7 @@ import {
   DocumentReadOnlyContext,
 } from "../../stores/documents/DocumentsProvider";
 import { FileDocument } from "./FileDocument";
-import {
-  FILE_DOCUMENT_NO_FILE_NOTICE,
-  FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE,
-} from "./fileDocumentAttachmentNotice";
+import { FILE_DOCUMENT_ATTACHMENT_NOTICES } from "./fileDocumentAttachmentNotice";
 
 const restorers: Array<() => void> = [];
 afterEach(() => {
@@ -40,8 +37,8 @@ const IMPORTED: DocumentSnapshot = {
   title: "report.bin",
 };
 const NOTICES = [
-  FILE_DOCUMENT_NO_FILE_NOTICE,
-  FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE,
+  FILE_DOCUMENT_ATTACHMENT_NOTICES.noFile,
+  FILE_DOCUMENT_ATTACHMENT_NOTICES.noFileReadOnly,
 ];
 
 function openDocument(initial: Partial<DocumentSnapshot>, readOnly = false) {
@@ -83,7 +80,7 @@ test("a missing file is reported once nothing is about to add it, until it arriv
   expect(document.shown()).toEqual([]);
 
   document.change({ waitsForFile: undefined });
-  expect(document.shown()).toEqual([FILE_DOCUMENT_NO_FILE_NOTICE]);
+  expect(document.shown()).toEqual([FILE_DOCUMENT_ATTACHMENT_NOTICES.noFile]);
 
   document.change({
     attachments: [
@@ -101,12 +98,12 @@ test("a missing file is reported once nothing is about to add it, until it arriv
 
 test("somebody who cannot write is not asked to import the file", () => {
   expect(openDocument({ canWrite: false }).shown()).toEqual([
-    FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE,
+    FILE_DOCUMENT_ATTACHMENT_NOTICES.noFileReadOnly,
   ]);
   cleanup();
   // A document in the Trash, whatever the user's access is.
   expect(openDocument({}, true).shown()).toEqual([
-    FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE,
+    FILE_DOCUMENT_ATTACHMENT_NOTICES.noFileReadOnly,
   ]);
 });
 
@@ -121,5 +118,5 @@ test("a document that has not loaded its content does not say it has no file", (
   expect(document.shown()).toEqual([]);
 
   document.change({ ready: true });
-  expect(document.shown()).toEqual([FILE_DOCUMENT_NO_FILE_NOTICE]);
+  expect(document.shown()).toEqual([FILE_DOCUMENT_ATTACHMENT_NOTICES.noFile]);
 });

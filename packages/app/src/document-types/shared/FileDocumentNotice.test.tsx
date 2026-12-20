@@ -3,17 +3,14 @@ import { WindowMenuProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { FileDocumentFields } from "./FileDocument";
 import {
-  FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE,
-  FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE,
-  FILE_DOCUMENT_NO_FILE_NOTICE,
-  FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE,
+  FILE_DOCUMENT_ATTACHMENT_NOTICES,
   resolveFileDocumentAttachmentNotice,
 } from "./fileDocumentAttachmentNotice";
 
 afterEach(cleanup);
 
 /** Somebody who may write looks at a document that waits for no import. */
-const VIEWER = { canImport: true, expectsNoFile: true };
+const VIEWER = { canImport: true, shouldReportMissingFile: true };
 
 function renderFields(attachmentNotice: string | null) {
   return render(
@@ -38,12 +35,12 @@ function renderFields(attachmentNotice: string | null) {
 test("surfaces a held file that differs from the document's recorded version", () => {
   const silent = renderFields(null);
   expect(
-    silent.queryByText(FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE),
+    silent.queryByText(FILE_DOCUMENT_ATTACHMENT_NOTICES.differs),
   ).toBeNull();
   silent.unmount();
-  const flagged = renderFields(FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE);
+  const flagged = renderFields(FILE_DOCUMENT_ATTACHMENT_NOTICES.differs);
   expect(
-    flagged.getByText(FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE),
+    flagged.getByText(FILE_DOCUMENT_ATTACHMENT_NOTICES.differs),
   ).toBeTruthy();
 });
 
@@ -56,7 +53,7 @@ test("the differs notice follows the latest slot with local bytes", () => {
       attachmentStatusBySlotId: { current: "intent-mismatch" },
       attachmentStorageKeyBySlotId: { current: "held", old: "held-old" },
     }),
-  ).toBe(FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE);
+  ).toBe(FILE_DOCUMENT_ATTACHMENT_NOTICES.differs);
   // A mismatch on a superseded slot, or no local bytes at all, is not reported.
   expect(
     resolveFileDocumentAttachmentNotice({
@@ -84,12 +81,12 @@ test("an unavailable held file is reported with a retry", () => {
       attachmentStatusBySlotId: { current: "unavailable" },
       attachmentStorageKeyBySlotId: { old: "held-old" },
     }),
-  ).toBe(FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE);
+  ).toBe(FILE_DOCUMENT_ATTACHMENT_NOTICES.unavailable);
   let retries = 0;
   const view = render(
     <WindowMenuProvider>
       <FileDocumentFields
-        attachmentNotice={FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE}
+        attachmentNotice={FILE_DOCUMENT_ATTACHMENT_NOTICES.unavailable}
         canWrite={false}
         downloadDisabled
         downloadError={null}
@@ -117,7 +114,7 @@ test("a document without a file says so, unless an import is about to add it", (
     attachmentStorageKeyBySlotId: {},
   };
   expect(resolveFileDocumentAttachmentNotice({ ...empty, ...VIEWER })).toBe(
-    FILE_DOCUMENT_NO_FILE_NOTICE,
+    FILE_DOCUMENT_ATTACHMENT_NOTICES.noFile,
   );
   expect(
     resolveFileDocumentAttachmentNotice({
@@ -125,12 +122,12 @@ test("a document without a file says so, unless an import is about to add it", (
       ...VIEWER,
       canImport: false,
     }),
-  ).toBe(FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE);
+  ).toBe(FILE_DOCUMENT_ATTACHMENT_NOTICES.noFileReadOnly);
   expect(
     resolveFileDocumentAttachmentNotice({
       ...empty,
       ...VIEWER,
-      expectsNoFile: false,
+      shouldReportMissingFile: false,
     }),
   ).toBeNull();
   // A file that is named but not downloaded yet is not missing.

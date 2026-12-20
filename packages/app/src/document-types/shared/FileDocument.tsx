@@ -24,9 +24,9 @@ import {
 } from "../../stores/documents/DocumentsProvider";
 import { AttachmentActionButton } from "./AttachmentActionButton";
 import {
-  expectsNoFile,
-  FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE,
+  FILE_DOCUMENT_ATTACHMENT_NOTICES,
   resolveFileDocumentAttachmentNotice,
+  shouldReportMissingFile,
 } from "./fileDocumentAttachmentNotice";
 import "./FileDocument.css";
 import {
@@ -261,7 +261,7 @@ function useFileDocumentAttachmentState(input: {
   attachmentStatusBySlotId: Readonly<Record<string, DocumentAttachmentStatus>>;
   attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
   canImport: boolean;
-  expectsNoFile: boolean;
+  shouldReportMissingFile: boolean;
   requestRemoteSync: () => void;
 }) {
   const {
@@ -269,7 +269,7 @@ function useFileDocumentAttachmentState(input: {
     attachmentStatusBySlotId,
     attachmentStorageKeyBySlotId,
     canImport,
-    expectsNoFile: noFileExpected,
+    shouldReportMissingFile: reportMissingFile,
   } = input;
   const downloadable = useMemo(
     () =>
@@ -283,19 +283,19 @@ function useFileDocumentAttachmentState(input: {
         attachmentStatusBySlotId,
         attachmentStorageKeyBySlotId,
         canImport,
-        expectsNoFile: noFileExpected,
+        shouldReportMissingFile: reportMissingFile,
       }),
     [
       attachments,
       attachmentStatusBySlotId,
       attachmentStorageKeyBySlotId,
       canImport,
-      noFileExpected,
+      reportMissingFile,
     ],
   );
   // A retry fetches the recorded file again; it needs no write access.
   const retryDownload =
-    attachmentNotice === FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE
+    attachmentNotice === FILE_DOCUMENT_ATTACHMENT_NOTICES.unavailable
       ? input.requestRemoteSync
       : undefined;
   return { attachmentNotice, downloadable, retryDownload };
@@ -333,6 +333,7 @@ function useFileDocument(params: {
   const { extraFields, initialEditing, title } = params;
   const { infra, util } = useTearleadsRuntime();
   const fileSaver = useFileSaver();
+  const document = useDocument();
   const {
     attachments,
     attachmentStatusBySlotId,
@@ -343,8 +344,7 @@ function useFileDocument(params: {
     requestRemoteSync,
     setStructuredFields,
     structuredFields,
-    waitsForFile,
-  } = useDocument();
+  } = document;
   const [isEditing, , toggleEditing] = useStructuredDocumentEditing(
     ready && canWrite,
     initialEditing,
@@ -363,7 +363,7 @@ function useFileDocument(params: {
       attachmentStatusBySlotId,
       attachmentStorageKeyBySlotId,
       canImport: canWrite,
-      expectsNoFile: expectsNoFile({ ready, structuredFields, waitsForFile }),
+      shouldReportMissingFile: shouldReportMissingFile(document),
       requestRemoteSync,
     });
   const { mediaPreview, pdfPreview } = useFileDocumentPreviews({
