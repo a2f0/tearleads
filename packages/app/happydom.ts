@@ -129,7 +129,9 @@ function assertNativeCoreLibraryBuilt(): void {
 assertBuiltWorkspaceDepsFresh();
 assertNativeCoreLibraryBuilt();
 
-GlobalRegistrator.register();
+// Every test starts at this address, whichever file ran before it.
+const TEST_PAGE_URL = "http://localhost/";
+GlobalRegistrator.register({ url: TEST_PAGE_URL });
 installCompactDomInspect();
 
 // Registration waits for agreement to the legal terms, so every suite runs as
@@ -192,6 +194,16 @@ afterAll(async () => {
 // test's manifests into the next.
 afterEach(() => {
   resetContainerManifestRegistry();
+});
+
+// The test files of a run share one window. An address that names a mini-app
+// makes the next rendered App open it, so no test may leave one behind.
+const testWindow = window as typeof window & {
+  happyDOM: { setURL: (url: string) => void };
+};
+afterEach(() => {
+  testWindow.happyDOM.setURL(TEST_PAGE_URL);
+  testWindow.history.replaceState(null, "", TEST_PAGE_URL);
 });
 
 // A test engine vault refuses an open the native engine cannot give it: a
