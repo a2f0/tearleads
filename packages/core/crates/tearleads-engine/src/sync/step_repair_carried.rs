@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
+use super::document_stale_heal_support::req_field;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
@@ -110,14 +111,15 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
     stale_level_id: String,
     inaccessible_policy: InaccessiblePolicy,
 ) -> Result<Option<(String, ContainerRotationPlan, HttpRequest)>, SyncError> {
-    let stale_org_id = stale_proj
-        .get("organizationId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let stale_leaf = stale_proj
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|path| path.last()?.get("state"))
+        .ok_or_else(|| SyncError::protocol("stale container projection missing signed state"))?;
+    let stale_org_id = req_field(stale_leaf, "organizationId", "stale container state")?;
     let checkpoints = RecipientCheckpoints::load(deps.storage)?;
     let plan_res = {
-        let author = deps.exec.author_for_organization(&stale_org_id);
+        let author = deps.exec.author_for_organization(stale_org_id);
         let (ctx, known_keks) = deps
             .exec
             .split_mutation_context_with_author_mut(&author, deps.env.now_iso);

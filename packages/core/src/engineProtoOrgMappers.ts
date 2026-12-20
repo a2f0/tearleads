@@ -336,6 +336,7 @@ export function mapDeviceEnrollment(
     encapsulationPublicKey: e.encapsulationPublicKey,
     identityTrustDomain: e.identityTrustDomain,
     keyEpochCount: Number(e.keyEpochCount),
+    keyRotationMarked: e.keyRotationMarked,
     signingPublicKey: e.signingPublicKey,
     status: e.status,
     updatedAt: e.updatedAt,
