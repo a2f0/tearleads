@@ -283,6 +283,7 @@ describe("NetworkGate.wait", () => {
     await dropped("/dropped-before-the-gate");
     const gate = transport.hold("before-request", () => false);
     await dropped("/dropped");
+    await fetch(`${other.origin}/refused?ticket=secret-query`);
     await fetch(`${transport.origin}/documents`, {
       method: "POST",
       headers: {
@@ -291,7 +292,6 @@ describe("NetworkGate.wait", () => {
       },
       body: JSON.stringify({ key: "secret-body" }),
     });
-    await fetch(`${other.origin}/refused?ticket=secret-query`);
     const held = other.hold("before-request", () => true);
     const waiting = fetch(`${other.origin}/folders`);
     await held.wait();
@@ -304,8 +304,8 @@ describe("NetworkGate.wait", () => {
       "The awaited operation is still pending.",
       "Requests since the gate was set:",
       "  alice N ms GET /dropped failed",
-      "  alice N ms POST /documents 200",
       "  bob N ms GET /refused 409 stale",
+      "  alice N ms POST /documents 200",
       "  bob N ms GET /folders unanswered",
     ]);
     held.release();

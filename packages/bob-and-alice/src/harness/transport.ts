@@ -90,9 +90,10 @@ export class NetworkGate {
         failure,
         ...(end ? [describeProgress(end)] : []),
         "Requests since the gate was set:",
-        ...[...openTransports].flatMap((transport) =>
-          transport.requestsSince(this.setAt),
-        ),
+        ...[...openTransports]
+          .flatMap((transport) => transport.requestsSince(this.setAt))
+          .sort((one, other) => one.at - other.at)
+          .map(({ line }) => line),
       ].join("\n"),
       end?.status === "failed" ? { cause: end.error } : undefined,
     );
@@ -157,12 +158,12 @@ export class DeviceTransport {
    * A line for each request received since `start`, or still unanswered. It
    * leaves out headers and bodies, which can hold credentials.
    */
-  requestsSince(start: number): string[] {
+  requestsSince(start: number): { at: number; line: string }[] {
     return this.sent
       .filter(({ at, open }) => at >= start || open)
       .map(({ at, exchange: { errorCode, method, path, status }, open }) => {
         const answer = status ? [status] : open ? [] : ["failed"];
-        return [
+        const line = [
           `  ${this.label}`,
           `${Math.round(at - start)} ms`,
           method,
@@ -171,6 +172,7 @@ export class DeviceTransport {
           ...(errorCode ? [errorCode] : []),
           ...(open ? ["unanswered"] : []),
         ].join(" ");
+        return { at, line };
       });
   }
 
