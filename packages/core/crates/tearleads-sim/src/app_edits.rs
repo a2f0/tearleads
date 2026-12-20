@@ -33,6 +33,7 @@ impl AppDevice {
                 edit: Some(pb::DocumentSessionEdit { edit: Some(edit) }),
                 commit_mode: pb::DocumentSessionCommitMode::Immediate.into(),
                 user_id: Some(device.user.user_id.clone()),
+                base_version: None,
             });
             device.call::<_, pb::ApplyDocumentSessionEditResponse>(
                 rpc!(DocumentSession, ApplyDocumentSessionEdit),

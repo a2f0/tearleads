@@ -12,7 +12,7 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
-    DocumentSessionSnapshot, OpenDocumentSessionOptions,
+    DocumentSessionSnapshot, OpenDocumentSessionOptions, SessionEditOutcome,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
 #[cfg(test)]
@@ -66,6 +66,8 @@ pub(crate) struct ApplySessionCoreOutput {
     pub(crate) snapshot: DocumentSessionSnapshot,
     pub(crate) storage_keys: BTreeMap<String, String>,
     pub(crate) persisted: bool,
+    /// The edit was made for an older version of the document.
+    pub(crate) overtaken: bool,
 }
 
 pub(crate) struct CloseSessionCoreOutput {
@@ -284,6 +286,7 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
         snapshot,
         storage_keys,
         persisted,
+        overtaken: false,
     })
 }
 
@@ -293,6 +296,7 @@ pub(crate) struct ApplySessionEditCoreInput<'a> {
     pub(crate) attachment_projections: &'a [AttachmentBlobProjectionRecord],
     pub(crate) commit_mode: DocumentSessionCommitMode,
     pub(crate) encryption: Option<(&'a [u8], &'a str)>,
+    pub(crate) base_version: Option<&'a str>,
     pub(crate) now_iso: &'a str,
 }
 
@@ -310,7 +314,7 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
 
     verify_attachment_blobs_raw(host, state, input.encryption, input.attachment_projections)?;
 
-    let snapshot = state
+    let outcome = state
         .editing_sessions
         .apply_edit_request(
             &mut storage,
@@ -320,15 +324,20 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
                 edit: input.edit,
                 attachment_projections: input.attachment_projections,
                 commit_mode: input.commit_mode,
+                base_version: input.base_version,
                 now_iso: input.now_iso,
             },
         )
         .map_err(|err| map_editing_error(&err))?;
+    let overtaken = matches!(outcome, SessionEditOutcome::Overtaken(_));
+    let snapshot = outcome.into_snapshot();
     let edit_att = !input.attachment_projections.is_empty() || edit_touches_attachments(input.edit);
-    let persisted = input.commit_mode != DocumentSessionCommitMode::StageOnly
+    let persisted = !overtaken
+        && input.commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snapshot)
             || !input.attachment_projections.is_empty());
-    if input.commit_mode == DocumentSessionCommitMode::Immediate
+    if !overtaken
+        && input.commit_mode == DocumentSessionCommitMode::Immediate
         && (persisted || (!snapshot.defer_initial_update && snapshot.document_id.is_none()))
     {
         let live_slot_ids: Vec<String> = snapshot
@@ -354,6 +363,7 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
         snapshot,
         storage_keys,
         persisted,
+        overtaken,
     })
 }
 

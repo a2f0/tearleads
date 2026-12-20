@@ -165,6 +165,8 @@ mod editing_projection_edge_tests;
 #[cfg(test)]
 mod editing_queue_exists_tests;
 #[cfg(test)]
+mod editing_session_base_version_tests;
+#[cfg(test)]
 mod editing_session_guards_tests;
 #[cfg(test)]
 mod editing_session_sync_tests;
