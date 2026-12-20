@@ -328,6 +328,8 @@ mod tests_remote_purge_time;
 #[cfg(test)]
 mod tests_remote_purge_unlinks;
 #[cfg(test)]
+mod tests_remote_purge_unsent;
+#[cfg(test)]
 mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;

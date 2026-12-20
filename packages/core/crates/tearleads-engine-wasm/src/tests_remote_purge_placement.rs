@@ -342,7 +342,7 @@ fn a_document_that_stays_in_a_selected_folder_is_not_reported_as_taken_out() {
 }
 
 /// Starts `command`, makes `edit` while it waits for the server, and finishes it.
-fn purge_with_a_move_meanwhile(
+pub(crate) fn purge_with_a_move_meanwhile(
     (command, input): (&str, &Value),
     signed_trash: (&str, bool),
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
@@ -361,7 +361,7 @@ fn purge_with_a_move_meanwhile(
 
 pub(crate) const HOME: &str = "20000000-0000-4000-8000-0000000000a2";
 
-fn show_only_in(host: &NativeCallbackHost, folder: &str) {
+pub(crate) fn show_only_in(host: &NativeCallbackHost, folder: &str) {
     let mut storage = HostStoragePort::new(host);
     let at = "2026-04-07T00:00:00.000Z";
     replace_document_container_links(&mut storage, ONLY, &[folder], at).unwrap();
@@ -387,20 +387,6 @@ fn a_folder_keeps_its_documents_where_this_and_another_device_moved_it_meanwhile
         });
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["purgedDocumentCount"], 0);
-}
-
-#[test]
-fn a_folder_that_only_this_device_moved_meanwhile_keeps_its_documents() {
-    for (selected, kept) in [(PARENT, json!([CHILD, PARENT])), (CHILD, json!([CHILD]))] {
-        let input = json!({ "containerId": selected });
-        let command = ("purgeContainer", &input);
-        let (data, ops) = purge_with_a_move_meanwhile(command, SIGNED_TRASH, |host, state| {
-            upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
-        });
-        assert_eq!(ops, Vec::<String>::new());
-        assert_eq!(data["purgedDocumentCount"], 0);
-        assert_eq!(data["keptContainerIds"], kept);
-    }
 }
 
 #[test]
