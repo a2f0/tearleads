@@ -233,7 +233,8 @@ fn forget_sent_updates<S: StoragePort + ?Sized>(
 }
 
 /// Queues all that a document holds, as a reset does: its whole text as one update, and the
-/// attachments that its former server copy already had. Doing it again changes nothing.
+/// attachments that its former server copy already had. An attachment that was half sent
+/// starts again. Doing it again changes nothing.
 pub(super) fn queue_whole_document<S, R>(
     tx: &mut S,
     rng: &mut R,
@@ -253,6 +254,15 @@ where
     };
     let plans = build_reset_plans(tx, &[document])?;
     forget_sent_updates(tx, app_kind, local_id)?;
+    tx.exec(&SqlQuery {
+        sql: r#"UPDATE "document_pending_attachments"
+                SET "upload_blob_id" = NULL, "upload_content_key" = NULL, "upload_iv" = NULL,
+                    "upload_content_key_epoch" = NULL, "upload_part_size" = NULL,
+                    "upload_plaintext_sha256" = NULL, "upload_stage_id" = NULL
+                WHERE "local_id" = ?1"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(local_id.to_owned())],
+    })?;
     queue_document_content(tx, rng, &plans, None, None, now_iso)
 }
 

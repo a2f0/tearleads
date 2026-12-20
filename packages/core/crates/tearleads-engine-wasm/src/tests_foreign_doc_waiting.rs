@@ -118,6 +118,16 @@ fn settle_all(host: &NativeCallbackHost) {
     assert_eq!(waiting_files(host), (vec![], vec!["blob-1".to_owned()]));
 }
 
+/// Lets an earlier version have sent the first part of the note's file.
+fn send_half_of_the_file(host: &NativeCallbackHost) {
+    let begun = r#"UPDATE "document_pending_attachments"
+        SET upload_blob_id = 'blob-of-theirs', upload_content_key = 'key', upload_iv = 'iv',
+            upload_content_key_epoch = 1, upload_part_size = 4, upload_plaintext_sha256 = 'sha',
+            upload_stage_id = 'stage-of-theirs'
+        WHERE local_id = ?1"#;
+    exec_sql(host, begun, vec![SqlValue::Text(LOCAL_ID.to_owned())]);
+}
+
 /// The updates of the note that wait to be sent.
 fn waiting_updates(host: &NativeCallbackHost) -> Vec<Vec<u8>> {
     let mut storage = HostStoragePort::new(host);
@@ -147,6 +157,8 @@ fn a_freed_note_waits_with_all_it_holds_once_also_after_a_restart() {
         bind_note(&host, &mut state, LOCAL_ID, &doc_id);
         if was_sent {
             settle_all(&host);
+        } else {
+            send_half_of_the_file(&host);
         }
         let before = (waiting_updates(&host), waiting_files(&host));
         let mut server = server_of_a_stranger(&host, &actor, &doc_id);
@@ -197,6 +209,8 @@ fn assert_waits_once(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     assert_eq!(waiting.len(), 1);
     assert_eq!(text_on_a_device(9, &[&waiting]), TEXT);
     assert_eq!(waiting_files(host).0, ["blob-1"]);
+    let files = list_pending_attachments(&mut HostStoragePort::new(host), LOCAL_ID).unwrap();
+    assert_eq!(files[0].upload, None, "the file starts again");
     let unsent = call_ok(host, state, "listPendingWrites", &json!({}));
     let mut text = unsent["queuedUpdates"].as_array().unwrap().iter();
     let note = text.find(|row| row["localId"] == LOCAL_ID).unwrap();
