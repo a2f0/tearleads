@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
 #[cfg(test)]
 use tearleads_client::repos::intents::delete_local_sync_notice;
@@ -418,8 +418,7 @@ fn name_writes_behind<H: EngineHostCallbacks>(
     for row in intents {
         let holds = match listed.get(&row.id) {
             Some(folders) => folders.iter().any(|folder| {
-                folder.operation == IntentLinkOperation::Link
-                    && refused.hold_new_in(&folder.container_id)
+                folder.operation.is_wanted() && refused.hold_new_in(&folder.container_id)
             }),
             None => refused.hold_new_in(&row.target_container_id),
         };

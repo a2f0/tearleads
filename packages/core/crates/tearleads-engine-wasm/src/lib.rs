@@ -228,6 +228,12 @@ mod tests_intent_replay_extra;
 #[cfg(test)]
 mod tests_intent_replay_holds;
 #[cfg(test)]
+mod tests_intent_undo_after_send;
+#[cfg(test)]
+mod tests_intent_undo_folders;
+#[cfg(test)]
+mod tests_intent_undo_sync;
+#[cfg(test)]
 mod tests_listed_name_twice;
 #[cfg(test)]
 mod tests_listed_roles;

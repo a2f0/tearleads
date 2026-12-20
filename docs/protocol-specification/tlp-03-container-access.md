@@ -320,8 +320,9 @@ rule:
      `container.move` or `document.placement` intent is unsynced, derivation
      **MUST** anchor to the server-accepted `source_container_id` (updated
      atomically if remote discovery observes a server-side reparent) and
-     server-accepted link baseline (`document_intent_link_targets` `link` /
-     `unlink` / `keep`), never to optimistic targets; settling a placement
+     server-accepted link baseline (`document_intent_link_targets` `unlink` /
+     `keep`), never to optimistic targets (`link`) or to ones taken back
+     (`undo`); settling a placement
      intent atomically clears the intent and recomputes document access.
   5. Paused organizations **MUST** defer access updates until organization sync
      resumes, at which point the client **MUST** request a fresh root crawl.

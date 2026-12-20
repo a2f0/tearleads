@@ -161,6 +161,7 @@ fn all_behind_a_refused_folder_move_waits_until_it_is_cancelled() {
         assert_eq!(reason, Value::Null, "{subject}");
     }
     let expected = [
+        (OUTER, ROOT_ID),
         (CTR_ID, OUTER),
         (INNER, CTR_ID),
         (new.as_str(), INNER),
@@ -285,6 +286,7 @@ fn a_file_removed_before_a_move_is_asked_for_again_once_the_move_is_settled() {
 
     let passes = device.passes_over_files();
     device.cancel_move_of(CTR_ID);
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
     let _ = device.sync();
     assert!(device.passes_over_files() > passes);
 }
@@ -316,4 +318,85 @@ fn a_failure_of_the_note_itself_is_shown_before_the_refused_folder() {
         vec![SqlValue::Text(NOTE.to_owned())],
     );
     assert_eq!(device.reason("pendingAttachments", NOTE), Value::Null);
+}
+
+#[test]
+fn a_refused_folder_move_is_the_named_reason_until_the_last_one_is_taken_back() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let _ = device.sync();
+    device.refusal = 403;
+    device.move_folder_to(OUTER, ARCHIVE);
+    device.move_folder();
+    let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");
+    device.save_new_note(&json!(CTR_ID));
+    let _ = device.sync();
+
+    let waiting = [
+        ("queuedUpdates", NOTE),
+        ("queuedUpdates", NEW_NOTE),
+        ("pendingAttachments", NOTE),
+    ];
+    for cancelled in [CTR_ID, OUTER] {
+        for (list, note) in waiting {
+            assert_eq!(
+                device.reason(list, note),
+                "folder_move_refused",
+                "{list}: {note}"
+            );
+        }
+        device.cancel_move_of(cancelled);
+    }
+    // Gone with the move, before anything is sent.
+    for (list, note) in waiting {
+        assert_eq!(device.reason(list, note), Value::Null, "{list}: {note}");
+    }
+}
+
+#[test]
+fn moving_a_refused_folder_back_by_hand_releases_its_notes() {
+    use crate::host_bridge::HostRng;
+    use crate::tests_child_projection_fixtures::{
+        build_container_fixture, build_container_fixture_impl, projection_batch,
+    };
+    use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
+
+    let mut device = Device::new();
+    let mut rng = HostRng::new(&device.host);
+    let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &device.actor);
+    let ctr = build_container_fixture_impl(
+        &mut rng,
+        ORG_ID,
+        CTR_ID,
+        Some((ROOT_ID, &root)),
+        None,
+        &device.actor,
+        None,
+    );
+    let note = build_doc_projection_for_container(
+        &mut rng,
+        ORG_ID,
+        CTR_ID,
+        &ctr,
+        Some(&root),
+        DOC_ID,
+        &device.actor,
+    );
+    device.root = projection_batch(ORG_ID, &[&root]);
+    device.folder = projection_batch(ORG_ID, &[&root, &ctr]);
+    device.note = note.projection;
+    device.incoming = None;
+    let _ = device.sync();
+
+    device.refusal = 403;
+    device.move_folder();
+    device.edit("private");
+    device.save_new_note(&json!(CTR_ID));
+    assert_eq!(device.sync(), ["move", "read"]);
+
+    assert!(device.moved_folder(CTR_ID, ROOT_ID).intent_enqueued);
+    let asked = device.sync();
+    assert!(asked.contains(&"send"), "{asked:?}");
+    assert!(asked.contains(&"create note"), "{asked:?}");
+    assert!(!device.has_unsent_edits());
 }

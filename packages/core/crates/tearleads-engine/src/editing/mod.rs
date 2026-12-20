@@ -9,6 +9,7 @@ mod backfill_queries;
 /// Structured field-level, row-level, and text-span writer attribution/blame.
 pub mod blame;
 mod blame_types;
+pub(crate) mod cancelled_moves;
 mod container_metadata_ops;
 /// Container move, cancel-move, and blocked-create discard mutations.
 pub mod container_move;
@@ -70,6 +71,7 @@ pub use blame::{
     summarize_document_blame, summarize_document_contributors, summarize_field_blame,
     writer_by_peer_id,
 };
+pub use cancelled_moves::is_cancelled;
 pub use container_metadata_ops::{
     refresh_container_projection_from_metadata, rename_container, set_container_icon,
 };

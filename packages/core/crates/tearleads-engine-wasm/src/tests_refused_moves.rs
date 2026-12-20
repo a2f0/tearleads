@@ -280,12 +280,16 @@ fn such_a_folder_move_names_its_reason_until_it_is_cancelled() {
 
     let cancelled = device.call("cancelContainerMove", &json!({ "containerId": STUCK }));
     assert_eq!(cancelled["cancelled"], true);
-    assert_eq!(device.moves(), Vec::<[Value; 3]>::new());
+    assert_eq!(
+        device.moves(),
+        [[json!(STUCK), json!("pending"), Value::Null]]
+    );
     let mut storage = HostStoragePort::new(&device.host);
     let folder = get_container(&mut storage, STUCK).unwrap().unwrap();
     assert_eq!(folder.parent_id.as_deref(), Some(ROOT_ID));
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [""; 0]);
+    assert_eq!(device.moves(), Vec::<[Value; 3]>::new());
 }
 
 #[test]
@@ -302,6 +306,12 @@ fn such_a_note_move_names_its_reason_until_it_is_cancelled() {
     let mut storage = HostStoragePort::new(&device.host);
     let links = list_document_container_links(&mut storage, DOC_ID).unwrap();
     assert_eq!(links, [CTR_ID]);
+    assert!(
+        device
+            .moves()
+            .contains(&[json!(DOC_ID), json!("pending"), Value::Null])
+    );
+    assert_eq!(device.sync(), [""; 0]);
     assert!(device.moves().iter().all(|[subject, ..]| subject != DOC_ID));
 }
 

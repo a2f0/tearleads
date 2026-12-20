@@ -171,7 +171,7 @@ fn build_server_doc_access_query(placeholders: &str) -> String {
                                SELECT 1
                                FROM "document_intent_link_targets" t
                                WHERE t.intent_id = li.id
-                                 AND t.operation = 'link'
+                                 AND t.operation IN ('link', 'undo')
                                  AND t.container_id = dcp.container_id
                            )
                            OR (
@@ -200,8 +200,8 @@ fn build_server_doc_access_query(placeholders: &str) -> String {
 /// across surviving readable server-accepted container links.
 ///
 /// For any document with an unsynced `document.placement` intent, optimistic
-/// `document_intent_link_targets` (`operation = 'link'`) are excluded and
-/// optimistically unlinked server containers (`operation = 'unlink'`, or
+/// or taken-back `document_intent_link_targets` (`operation IN ('link', 'undo')`)
+/// are excluded and server-known containers (`operation IN ('unlink', 'keep')`, or
 /// `source_container_id` for replace/legacy rows) are restored so pending
 /// local moves neither lock out editing nor over-promote access.
 ///
