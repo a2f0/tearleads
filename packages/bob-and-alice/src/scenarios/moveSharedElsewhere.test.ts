@@ -235,7 +235,11 @@ test("a folder does not move with an older key of somebody than it names", async
   expect(await queuedChanges(laptop)).toBe(1);
 
   isHonest = true;
-  await world.moveFolder(alice, plans, shelf);
+  await until(
+    async () => (await queuedChanges(laptop)) === 0,
+    "the queued move finishes once the server is honest",
+  );
+  world.model.moveContainer(plans.id, shelf.id);
   expect(moveAnswers(laptop)).toEqual([200]);
   await expectAccess(world, document);
 }, 300_000);

@@ -451,14 +451,10 @@ where
         }
         for folder in &outdated.folders {
             // Stores whoever signed it, if this device did not know them, once it is verified.
-            let _ = fetch_and_verify_container_projection(
-                self.exec,
-                self.storage,
-                self.client,
-                self.held,
-                folder,
-                now_iso,
-            )?;
+            let _ = self.verify_folder(folder, now_iso)?;
+        }
+        if outdated.users.is_empty() && outdated.groups.is_empty() {
+            return Ok(true);
         }
         let mut step = RecipientRefreshStep::new(outdated);
         run_step_machine_blocking(
