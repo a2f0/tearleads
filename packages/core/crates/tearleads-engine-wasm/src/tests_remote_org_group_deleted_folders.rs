@@ -271,6 +271,19 @@ fn a_folder_that_the_server_only_refuses_to_show_stops_the_change() {
     }
 }
 
+/// A grant is about this very folder, so it does not go on without it.
+#[test]
+fn a_grant_of_the_deleted_folder_itself_stops() {
+    let grant = json!({ "containerId": CONTAINER_ID, "accessLevel": "read" });
+    for operation in ["setGrant", "revokeGrant"] {
+        let mut shared = SharedFolder::new();
+        let gone = failed(CONTAINER_ID, 404, "container_not_found");
+        let refused = shared.ask(operation, &grant, &gone);
+        assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");
+        assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
+    }
+}
+
 /// The answer to a commit can be lost. The next attempt only learns that it stands.
 #[test]
 fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {

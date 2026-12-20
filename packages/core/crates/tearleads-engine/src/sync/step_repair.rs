@@ -301,7 +301,6 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(proj)) => {
-                self.rollback.settle();
                 self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState {
                     container_id,
                     projection: proj,

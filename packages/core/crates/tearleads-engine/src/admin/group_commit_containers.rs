@@ -64,7 +64,8 @@ pub(super) struct GroupSuccessor {
 
 impl GrantedContainers {
     /// Whether the first change that the commit makes to the folder gives it a new key.
-    /// The enrolment is applied first.
+    /// The enrolment is applied first. Taking a folder away from the group always changes
+    /// the group's key.
     #[must_use]
     pub fn rotates(&self, container_id: &str) -> bool {
         let lists = |grants: &[PrincipalGrantEntry]| {
@@ -74,7 +75,6 @@ impl GrantedContainers {
         };
         match &self.member {
             Some(member) if lists(&member.grants) => member.key_rotated,
-            _ if self.revoked_container_id.as_deref() == Some(container_id) => true,
             _ => self.key_rotated && lists(&self.grants),
         }
     }

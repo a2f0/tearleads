@@ -74,7 +74,6 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(projection) => {
-                self.rollback.settle();
                 for path in linked_paths(&projection) {
                     report_older_group_keys(
                         deps.storage,
@@ -125,8 +124,9 @@ impl RepairDocumentAncestorsStep {
                 return Ok(Some(req));
             }
             Ok(SyncStepProgress::Done(())) => {}
-            // The comparison that follows asks for the group once more.
-            Err(err) if self.rollback.excuses(&err) => {}
+            // The comparison that follows asks for the group again if it has to. That is
+            // limited by `policy_reads`, so it does not count as the one repetition.
+            Err(err) if self.rollback.excuses(&err) => self.rollback.settle(),
             Err(err) => return Err(err),
         }
         self.phase = *then;

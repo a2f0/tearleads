@@ -17,6 +17,7 @@ use crate::sync_container_query_helpers::{encode_container_query_response, share
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
 
+use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::step_projection_checkpoints::accept_container_projection;
@@ -141,6 +142,18 @@ fn a_group_may_be_overtaken_after_the_folder_below_was() {
     let (asked, done) = repair(&[0, 1, 1], &[BEFORE, AFTER], &overtaken, false);
     assert_eq!((asked, done.group_reads()), (3, 2), "{:?}", done.result);
     assert_eq!(done.cited(), [3, 4, 4]);
+}
+
+/// Another change comes with each answer. The group is read twice at most, and then the
+/// repair waits for the next pass: the server was not at fault.
+#[test]
+fn a_group_may_be_overtaken_each_time_that_it_is_read() {
+    let overtaken = [(0, GROUP), (1, GROUP), (2, Reads::Group(5))];
+    let (_, done) = repair(&[0], &[BEFORE, AFTER], &overtaken, false);
+    assert_eq!(done.group_reads(), 2, "{:?}", done.result);
+    assert_eq!(done.writes.len(), 0, "{:?}", done.result);
+    let waits = matches!(done.result, Err(SyncError::RecipientBehind(_)));
+    assert!(waits, "{:?}", done.result);
 }
 
 /// The server refuses the rekey because the group is newer. That state is overtaken
