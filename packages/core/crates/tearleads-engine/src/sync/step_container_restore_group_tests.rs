@@ -281,6 +281,23 @@ fn a_group_that_the_server_refuses_takes_nothing_from_another_grant() {
     }
 }
 
+/// The first folder cannot be verified without the group. The refusal that it ran
+/// into is known for the second one, which has Bob's name in it as well.
+#[test]
+fn a_refusal_met_by_an_earlier_folder_takes_nothing_from_another_grant() {
+    for status in [403, 404] {
+        let mut it = Rejoined::new();
+        let mut folders = it.listed(&["ctr-a", "ctr-b"], JOINED);
+        let by_name = it.folder_for_both("ctr-b", REMOVED);
+        let _ = folders.insert("ctr-b".to_owned(), Answer::Ok(by_name));
+        let run = it.run_folders(&folders, |_| json_resp(status, &json!({ "error": "no" })));
+        assert_eq!(group_reads(&run, TEAM), 1, "{status}");
+        assert_eq!(it.device.tries(), [("ctr-a".to_owned(), 1)], "{status}");
+        let shown = get_container(&mut it.device.db, "ctr-b").unwrap();
+        assert_eq!(shown.unwrap().effective_access_level, "read", "{status}");
+    }
+}
+
 /// The group is read once for all the folders that it could open.
 #[test]
 fn a_group_without_the_user_keeps_its_folders_hidden() {

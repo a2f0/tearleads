@@ -180,6 +180,8 @@ impl WasmSyncRuntime {
         let no_parents = BTreeSet::new();
         let _ = self.flush_committed_parent_lane_outcome(host, &done.listed, &no_parents, effects);
         self.engine.record_container_restorations(done, now_ms);
-        self.declare_tree_interest(host, now_ms, false, effects);
+        if !done.listed.hydrated_container_ids.is_empty() {
+            self.declare_tree_interest(host, now_ms, false, effects);
+        }
     }
 }

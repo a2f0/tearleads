@@ -17,7 +17,7 @@ use tearleads_client::repos::container_restorations::{
 };
 use tearleads_core::canonical::StringMap;
 
-use super::container_restore_answer::{answer_about, subject_of};
+use super::container_restore_answer::{Failure, FailureKind, answer_about, subject_of};
 use super::containers_fence::listed_container;
 use super::containers_restore::{
     RestorationVerdict, groups_on_path, judge_listed_container, show_restored_container,
@@ -92,14 +92,6 @@ struct AskedFolder {
 struct VerifiedFolder {
     owed: ContainerRestoration,
     projection: Value,
-}
-
-/// Why a folder stays owed.
-#[derive(Debug, Clone)]
-struct Failure {
-    why: String,
-    /// Not for what may pass by itself.
-    uses_try: bool,
 }
 
 /// Reads the folders that are owed a read and shows those the user can reach.
@@ -338,7 +330,7 @@ impl ContainerRestorationStep {
     }
 
     /// Asks for a folder once more if another operation overtook the answer. If
-    /// that happens twice, the folder waits for the next sync without losing a try.
+    /// that happens twice, the folder waits for the next run without losing a try.
     fn ask_again<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -350,8 +342,13 @@ impl ContainerRestorationStep {
         }
         if !folder.is_repeat {
             self.overtaken.push(folder.owed);
+            return Ok(());
         }
-        Ok(())
+        let failure = Failure {
+            why: "the folder changed twice while it was read".to_owned(),
+            kind: FailureKind::Temporary,
+        };
+        self.leave_owed(deps, &folder.owed, failure)
     }
 
     /// The failure if this run could not read what `request` asks for. Each group
@@ -374,12 +371,10 @@ impl ContainerRestorationStep {
         owed: &ContainerRestoration,
         err: &SyncError,
     ) -> Result<(), SyncError> {
-        let failure = Failure {
-            why: err.to_string(),
-            uses_try: !err.is_transient_failure(),
-        };
+        let failure = Failure::of(err);
         // Any other error is about this folder, and not about the last answer.
-        let is_answer = !failure.uses_try || matches!(err, SyncError::HttpStatus { .. });
+        let is_answer =
+            failure.kind == FailureKind::Temporary || matches!(err, SyncError::HttpStatus { .. });
         if is_answer && let Some(subject) = self.asking.take() {
             let _ = self.unread.insert(subject, failure.clone());
             // A signer whose keys did not arrive is not known, or the next folder
@@ -395,7 +390,7 @@ impl ContainerRestorationStep {
         owed: &ContainerRestoration,
         failure: Failure,
     ) -> Result<(), SyncError> {
-        if failure.uses_try {
+        if failure.kind != FailureKind::Temporary {
             count_container_restoration_try(deps.storage, owed)?;
             self.note(RestorationResult::TurnedDown);
         }
@@ -411,18 +406,19 @@ impl ContainerRestorationStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         let is_current = match reading.read.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(request)) => {
-                if let Some(failure) = self.known_failure(&request) {
+                let Some(failure) = self.known_failure(&request) else {
+                    self.phase = RestorationPhase::ReadGroup(reading);
+                    return Ok(Some(request));
+                };
+                if failure.kind != FailureKind::Refused {
                     self.leave_owed(deps, &reading.folder.owed, failure)?;
                     return Ok(None);
                 }
-                self.phase = RestorationPhase::ReadGroup(reading);
-                return Ok(Some(request));
+                false
             }
             Ok(SyncStepProgress::Done(())) => true,
             // Unsigned, so it takes away only what this group gives.
-            Err(SyncError::HttpStatus {
-                status: 403 | 404, ..
-            }) => false,
+            Err(err) if Failure::of(&err).kind == FailureKind::Refused => false,
             Err(err) => {
                 self.fail(deps, &reading.folder.owed, &err)?;
                 return Ok(None);

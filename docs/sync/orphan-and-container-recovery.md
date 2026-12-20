@@ -121,9 +121,9 @@ signature keeps none of the others hidden. Each container gets its own answer:
   times per session, and once more for each new listing. Containers that were
   tried less often come first. A refused group takes away only what that group
   gives.
-- **Overtaken** (another operation of this device verified a newer state while the
-  answer was on its way): asked for once more in the same run. If that answer is
-  overtaken too, the row stays for the next sync, with no try used up and no
+- **Overtaken** (another operation of this device verified a newer state while
+  the answer was on its way): asked for once more in the same run. If that answer
+  is overtaken too, the row stays for the next run, with no try used up and no
   incident recorded.
 - **Not answered** (offline, `5xx` or `429` for the whole request, a group policy
   that cannot be read now): the row stays for the next run and no incident is

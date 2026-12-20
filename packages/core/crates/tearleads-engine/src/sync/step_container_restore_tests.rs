@@ -204,11 +204,11 @@ fn a_folder_that_is_overtaken_is_asked_for_once_more_in_the_run() {
         let device = &mut shared.device;
         assert_eq!(run.shown(), times == 1, "{times}");
         assert!(!run.turned_down(), "{times}");
-        assert_eq!(run.outcome.retry, None, "{times}");
+        // After the second time it waits for the next run of the lane.
+        assert_eq!(run.outcome.retry.is_some(), times == 2, "{times}");
         let incidents = list_security_incidents(&mut device.db, 10).unwrap();
         assert!(incidents.is_empty(), "{times}: {incidents:?}");
         if times == 2 {
-            // It waits for the next sync.
             assert_eq!(device.tries(), [("ctr-a".to_owned(), 0)]);
             let run = device.run(|request| folder_answer(&newest, request));
             assert!(run.shown() && device.shows("ctr-a"));

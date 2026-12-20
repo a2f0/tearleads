@@ -55,6 +55,37 @@ pub(in crate::sync) fn answer_about(
     })
 }
 
+/// Why a folder stays owed.
+#[derive(Debug, Clone)]
+pub(in crate::sync) struct Failure {
+    pub(in crate::sync) why: String,
+    pub(in crate::sync) kind: FailureKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sync) enum FailureKind {
+    /// It may pass by itself, so it costs the folder no try.
+    Temporary,
+    /// The server refused what was asked for (`403`, `404`).
+    Refused,
+    /// The answer does not hold.
+    Wrong,
+}
+
+impl Failure {
+    pub(in crate::sync) fn of(err: &SyncError) -> Self {
+        let kind = match err {
+            SyncError::HttpStatus {
+                status: 403 | 404, ..
+            } => FailureKind::Refused,
+            _ if err.is_transient_failure() => FailureKind::Temporary,
+            _ => FailureKind::Wrong,
+        };
+        let why = err.to_string();
+        Self { why, kind }
+    }
+}
+
 /// What a request to `url` reads, whichever page or earlier key of it.
 pub(in crate::sync) fn subject_of(url: &str) -> &str {
     let path = url.split_once('?').map_or(url, |(path, _)| path);
