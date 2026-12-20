@@ -166,9 +166,9 @@ impl OutdatedRecipients {
                         .collect(),
                 }
             }
-            SyncError::RecipientBehind(Recipient::CitedGroup(head)) => {
+            SyncError::RecipientBehind(Recipient::CitedGroup(state)) => {
                 let mut cited = Self::default();
-                cited.add_cited(storage, (**head).clone())?;
+                cited.add_cited(storage, (**state).clone())?;
                 cited
             }
             other => Self::cited_by_refusal(storage, other)?,

@@ -230,6 +230,18 @@ impl WasmSyncRuntime {
             executor_scratch,
             held_scratch,
         );
+        self.drop_copies_after_undone_write(&step_result, completed);
+        step_result
+    }
+
+    /// Drops the held folders if the workflow failed after it may have written. The server has
+    /// newer ones then. This device verified them and forgot them again, so an older copy
+    /// would pass for the newest.
+    fn drop_copies_after_undone_write(
+        &mut self,
+        step_result: &RemoteStepOutcome,
+        completed: &[RecordedHttpStep],
+    ) {
         let is_undone = matches!(
             step_result,
             RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
@@ -240,11 +252,8 @@ impl WasmSyncRuntime {
                 .any(RecordedHttpStep::server_may_have_committed)
         };
         if let Some(exec) = self.executor.as_mut().filter(|_| is_undone && wrote()) {
-            // The server has newer folders than before. This device verified them and forgot
-            // them again, so an older copy would pass for the newest.
             exec.clear_prefetched_doc_caches();
         }
-        step_result
     }
 
     fn apply_tape_step_outcome<H: EngineHostCallbacks>(
