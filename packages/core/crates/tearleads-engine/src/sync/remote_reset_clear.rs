@@ -157,10 +157,11 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
     attachment_uploads: &[ResetAttachmentUpload],
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
-    let requeued: BTreeSet<(&str, &str)> = attachment_uploads
-        .iter()
-        .map(|a| (a.local_id.as_str(), a.slot_id.as_str()))
-        .collect();
+    let requeued: BTreeSet<(&str, &str)> = tearleads_core::canonical::collect_btree_set(
+        attachment_uploads
+            .iter()
+            .map(|a| (a.local_id.as_str(), a.slot_id.as_str())),
+    );
     for lid in &snapshot.document_local_ids {
         let rows = tx.exec(&SqlQuery {
             sql: r#"SELECT "slot_id", "storage_key" FROM "document_pending_attachments" WHERE "local_id" = ?1"#

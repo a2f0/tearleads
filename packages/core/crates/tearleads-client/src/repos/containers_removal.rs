@@ -72,7 +72,7 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
         .enumerate()
         .filter_map(|(i, (_, fenced_by))| fenced_by.as_deref().map(|p| (p, i)))
         .collect();
-    children_edges.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    tearleads_core::canonical::sort_stable_by(&mut children_edges, |a, b| a.0.cmp(b.0));
 
     let mut visited = vec![false; rows.len()];
     let mut kept: Vec<(String, Option<String>)> = Vec::with_capacity(rows.len());

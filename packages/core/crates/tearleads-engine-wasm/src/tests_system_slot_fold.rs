@@ -301,6 +301,7 @@ fn assert_foreign_projection_fails_only_creator_check(
     accept_container_projection(
         &mut HostStoragePort::new(host),
         projection,
+        exec.author(),
         exec.signer_public_keys(),
         &tearleads_core::canonical::StringMap::new(),
         NOW,

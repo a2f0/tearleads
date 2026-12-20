@@ -24,7 +24,8 @@ use super::document_link_set::{
 use super::executor::DefaultSyncLaneExecutor;
 use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_rule_tests::forget_removed_folders;
-use super::served_organization_tests::{DOCUMENT, FOLDER, FOREIGN, HOME, NOW, World, document_in};
+use super::served_organization_tests::fixtures::NOW;
+use super::served_organization_tests::{DOCUMENT, FOLDER, FOREIGN, HOME, World, document_in};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync_container_query_helpers::{
@@ -220,6 +221,10 @@ fn a_document_is_not_linked_into_an_unknown_folder_of_another_organization() {
 }
 
 /// Bob made the folder and lets Alice do `access` there.
+///
+/// Not a real situation: Alice has a root folder in the same organization, and only
+/// its founder can have one. These tests are about access, so the two folders need
+/// no path between them.
 fn folder_of_bob(id: &str, access: &str) -> (UserActor, Value) {
     let alice = World::new().alice;
     let bob = UserActor::new(&mut TestRng(54), HOME, "bob", "dev-b");
@@ -228,7 +233,9 @@ fn folder_of_bob(id: &str, access: &str) -> (UserActor, Value) {
     (bob, shared)
 }
 
+/// The device knows Bob and that he founded the organization.
 fn trust(case: &mut Link, bob: &UserActor) {
+    crate::test_support::seed_founder(&mut case.world.db, HOME, "bob");
     for (identity, key) in signer_keys_for(&[bob]) {
         case.exec
             .register_trusted_signer_key(identity, key)
