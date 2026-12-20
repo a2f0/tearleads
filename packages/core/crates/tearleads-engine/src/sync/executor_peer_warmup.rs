@@ -51,7 +51,6 @@ enum PeerWarmupPhase {
 /// device chains on demand into [`DefaultSyncLaneExecutor`].
 pub(super) struct PeerChainWarmupStep {
     remaining: VecDeque<String>,
-    device_chain_users: Option<BTreeSet<String>>,
     named_states: BTreeMap<String, Vec<String>>,
     /// Whom this device did not know, unless they are stored right away.
     held: Option<HeldPeople>,
@@ -95,7 +94,6 @@ impl PeerChainWarmupStep {
         }
         Self {
             remaining,
-            device_chain_users: None,
             named_states: BTreeMap::new(),
             held: None,
             phase: PeerWarmupPhase::NextUser,
@@ -112,12 +110,6 @@ impl PeerChainWarmupStep {
     /// Whom this device did not know. A later read asks for those who are not stored.
     pub(super) fn take_held(&mut self) -> HeldPeople {
         self.held.take().unwrap_or_default()
-    }
-
-    #[must_use]
-    pub(super) fn with_device_chain_filter(mut self, users: BTreeSet<String>) -> Self {
-        self.device_chain_users = Some(users);
-        self
     }
 
     /// The states of people's devices that verified folders name. The devices that the
@@ -190,10 +182,6 @@ impl PeerChainWarmupStep {
                     )?;
                     let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
                     register_root_signer_keys(deps.exec, &user_id, &root_sig)?;
-                    if !self.needs_devices(&user_id) {
-                        let _ = attempted_users.remove(&user_id);
-                        continue;
-                    }
                     self.phase = sync_device_chain(deps.exec, user_id, root_sig, root_rec);
                 }
                 PeerWarmupPhase::SyncDeviceChain(state) => {
@@ -266,11 +254,6 @@ impl PeerChainWarmupStep {
                 .inspect_err(|err| record_refusal(deps, user_id, err))?;
         }
         Ok(None)
-    }
-
-    fn needs_devices(&self, user_id: &str) -> bool {
-        let needed = self.device_chain_users.as_ref();
-        needed.is_none_or(|needed| needed.contains(user_id))
     }
 
     /// Stores `person` if their devices are the ones that folders name, or holds them

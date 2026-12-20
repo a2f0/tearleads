@@ -22,7 +22,7 @@ use super::projections_wire::{
 };
 use super::root_founders::check_organization;
 use super::step_projection::ProjectionTarget;
-use super::step_projection_signers::retain_staged_for_accepted;
+use super::step_projection_signers::retain_staged_for_group_refs;
 
 #[inline(never)]
 pub(super) fn build_projection_query_body(
@@ -467,7 +467,12 @@ pub(super) fn verify_and_filter_staged_batch_with_signatures<S: StoragePort + ?S
         for kept in accepted.iter().copied().chain([projection]) {
             founder_orgs.extend(staged.founders.relied_on(storage, kept)?);
         }
-        retain_staged_for_accepted(projection, &accepted, &founder_orgs, staged);
+        let group_refs: std::collections::BTreeSet<(String, String)> = std::iter::once(&primary)
+            .chain(verified_extras.iter().map(|(_, _, sigs)| sigs))
+            .flat_map(Signatures::group_refs)
+            .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
+            .collect();
+        retain_staged_for_group_refs(&group_refs, &founder_orgs, staged);
     }
     Ok(VerifiedServedBatch {
         primary,

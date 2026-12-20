@@ -1,7 +1,7 @@
 //! Carried descendant rekey planning, ack persistence, and inaccessible-level
 //! error classification helpers for [`super::step_repair::RepairDocumentAncestorsStep`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
@@ -12,6 +12,7 @@ use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::{
     StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
 };
+use super::group_owners::check_group_owners;
 use super::held_people::HeldPeople;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
@@ -19,6 +20,7 @@ use super::mutations::ancestor_repair::is_rekey_inaccessible_error;
 use super::mutations::carried_rekeys::{
     place_served_descendant, plan_served_descendant_rekeys, validate_descendant_ids,
 };
+use super::mutations::projection_signers::Signatures;
 use super::mutations::wire_types::{
     ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck,
     parse_descendant_rekeys_required,
@@ -29,13 +31,16 @@ use super::projections_wire::{
     decode_container_writer_projections_batch,
 };
 use super::remote_reset::run_sync_savepoint;
-use super::root_founders::Founders;
+use super::root_founders::{Founders, check_organization};
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::container_projection_is_current;
+use super::step_projection_checkpoints::{
+    container_projection_is_current, enforce_container_projection_checkpoint,
+};
+use super::step_projection_signers::retain_staged_for_group_refs;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
-use super::vouched_users::{VouchedUsers, accept_signed_container};
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, validate_path_segment};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -227,7 +232,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
     primary_plan: &ContainerRotationPlan,
     served_by_id: &BTreeMap<String, Value>,
     held: HeldPeople,
-    staged: StagedGroupPolicyWarmup,
+    mut staged: StagedGroupPolicyWarmup,
 ) -> Result<OutdatedRecipients, SyncError> {
     let people = named_people(deps, served_by_id)?;
     let has_staged = !staged.checkpoints.is_empty() || !staged.policies.is_empty();
@@ -242,20 +247,25 @@ pub(super) fn people_of_descendants<P: StepPorts>(
     let mut merged_groups = deps.exec.group_policies().clone();
     merged_groups.extend(staged.policies.clone());
     let stored = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-        persist_warmed_group_policies(tx, &staged, now_iso)?;
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
             let _ = place_served_descendant(served, id, organization_id, above)?;
-            signatures.push(accept_signed_container(
-                tx,
-                &founders,
-                served,
-                &signers,
-                &merged_groups,
-                now_iso,
-            )?);
+            let sigs = Signatures::of_container(served, &signers, &merged_groups)?;
+            check_group_owners(tx, &staged, served)?;
+            check_organization(tx, &founders, served)?;
+            enforce_container_projection_checkpoint(tx, served, now_iso)?;
+            signatures.push(sigs);
         }
         let vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;
+        if has_staged {
+            let group_refs: BTreeSet<(String, String)> = signatures
+                .iter()
+                .flat_map(Signatures::group_refs)
+                .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
+                .collect();
+            retain_staged_for_group_refs(&group_refs, &[], &mut staged);
+        }
+        persist_warmed_group_policies(tx, &staged, now_iso)?;
         held.store_in(tx, &vouched)
     })?;
     let (_, _, _, groups, caller_keys) = deps.exec.split_trust_mut();

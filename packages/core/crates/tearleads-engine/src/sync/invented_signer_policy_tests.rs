@@ -37,7 +37,10 @@ use super::step_recipient_refresh_identity_tests::{Here, root_key_of};
 const ORIGIN: &str = "https://api.tearleads.test";
 const MISMATCH: KeyingVerificationCode = KeyingVerificationCode::HashMismatch;
 
-fn self_signed_v1_group(group_id: &str, signer: &Person) -> (GroupPrincipalPolicyRef, Value) {
+pub(super) fn self_signed_v1_group(
+    group_id: &str,
+    signer: &Person,
+) -> (GroupPrincipalPolicyRef, Value) {
     let mut rng = SplitMixRng(0x51);
     let uid = signer.id();
     let fp = user_identity_bundle_fingerprint(
@@ -107,6 +110,52 @@ fn self_signed_v1_group(group_id: &str, signer: &Person) -> (GroupPrincipalPolic
     (policy, bundle)
 }
 
+pub(super) fn share_with_group_as(
+    folder: &Value,
+    signer: &Person,
+    opener: &UserActor,
+    policy: &GroupPrincipalPolicyRef,
+    seed: u64,
+) -> Value {
+    let sharer = UserActor {
+        author: signer.actor.author.clone(),
+        target: opener.target.clone(),
+        kem_sk: opener.kem_sk.clone(),
+    };
+    let recipient = ContainerShareRecipient::Group {
+        policy,
+        access_level: "write",
+    };
+    share_container_to(
+        &mut SplitMixRng(seed),
+        folder,
+        &sharer,
+        &recipient,
+        SIGNED_AT,
+    )
+    .0
+}
+
+pub(super) fn install_policy_without_identities(here: &mut Here, policy: &GroupPrincipalPolicyRef) {
+    let _ = pin_principal_policy_owner(&mut here.org.storage, "group", TEAM, ORG).unwrap();
+    let _ = advance_principal_policy_checkpoint(
+        &mut here.org.storage,
+        "group",
+        TEAM,
+        ORG,
+        i64::try_from(policy.version).unwrap(),
+        &policy.state_hash,
+        SIGNED_AT,
+    )
+    .unwrap();
+    let mut from_page = policy.clone();
+    from_page.member_identities.clear();
+    for head in &mut from_page.historical_heads {
+        head.member_identities.clear();
+    }
+    here.lane.register_group_policy(from_page);
+}
+
 /// Finding 1 (Blocker): An invented signer citing a self-signed v1 group policy
 /// must not bypass `VouchedUsers::compared` or get pinned during policy warmup.
 #[test]
@@ -116,22 +165,7 @@ fn invented_signer_citing_self_signed_group_policy_is_refused() {
     let [dana, invented] = two_danas(ORG);
     let folder = here.folder_shared_with(&dana.actor);
     let (fake_policy, fake_bundle) = self_signed_v1_group(FAKE_GROUP, &invented);
-    let sharer = UserActor {
-        author: invented.actor.author.clone(),
-        target: here.alice.target.clone(),
-        kem_sk: here.alice.kem_sk.clone(),
-    };
-    let recipient = ContainerShareRecipient::Group {
-        policy: &fake_policy,
-        access_level: "write",
-    };
-    let (forged, _) = share_container_to(
-        &mut SplitMixRng(11),
-        &folder,
-        &sharer,
-        &recipient,
-        SIGNED_AT,
-    );
+    let forged = share_with_group_as(&folder, &invented, &here.alice, &fake_policy, 11);
     let honest = rekeyed_by(&dana.actor, &folder, [&here.alice, &dana.actor]);
 
     let served = StringMap::from([(FAKE_GROUP.to_owned(), fake_bundle)]);
@@ -166,23 +200,7 @@ fn preinstalled_group_policy_without_member_identities_hydrates_for_held_signer(
 
         // Simulate SyncInstallCredentials: checkpoint pinned for ORG, policy installed
         // with empty `member_identities` and caller already holding the group key.
-        let _ = pin_principal_policy_owner(&mut here.org.storage, "group", TEAM, ORG).unwrap();
-        let _ = advance_principal_policy_checkpoint(
-            &mut here.org.storage,
-            "group",
-            TEAM,
-            ORG,
-            i64::try_from(group.policy.version).unwrap(),
-            &group.policy.state_hash,
-            SIGNED_AT,
-        )
-        .unwrap();
-        let mut from_page = group.policy.clone();
-        from_page.member_identities.clear();
-        for head in &mut from_page.historical_heads {
-            head.member_identities.clear();
-        }
-        here.lane.register_group_policy(from_page);
+        install_policy_without_identities(&mut here, &group.policy);
 
         let result = here.read(&changed, |req| group.answer(person, req));
         if should_accept {

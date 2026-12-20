@@ -132,6 +132,22 @@ impl Signatures {
         self.folders.contains_key(manifest_hash)
     }
 
+    /// The `(organization_id, group_id)` pairs referenced by verified folder states
+    /// that this projection rests on.
+    pub(in crate::sync) fn group_refs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.folders.iter().flat_map(|(_, folder)| {
+            let org_id = folder.organization_id.as_str();
+            list_in(&folder.state, "referencedPrincipalHeads")
+                .iter()
+                .filter(|head| head.get("principalType").and_then(Value::as_str) == Some("group"))
+                .filter_map(move |head| {
+                    head.get("principalId")
+                        .and_then(Value::as_str)
+                        .map(|pid| (org_id, pid))
+                })
+        })
+    }
+
     /// The IDs of everybody who signed.
     pub(in crate::sync) fn signers(&self) -> BTreeSet<&str> {
         let folders = self.folders.iter();

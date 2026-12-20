@@ -237,15 +237,19 @@ enum RefreshPhase {
     Groups(Box<GroupPolicyWarmupStep>),
 }
 
+/// Signers and group policies warmed by [`RecipientRefreshStep::of_signers`]
+/// awaiting atomic commit alongside the verified folders.
+pub(super) struct DeferredSignerWarmup {
+    pub(super) held: HeldPeople,
+    pub(super) staged: StagedGroupPolicyWarmup,
+}
+
 /// Reads [`OutdatedRecipients`], verifies them against the checkpoints, and hands
 /// them to the executor. An answer older than a checkpoint is refused.
 pub(super) struct RecipientRefreshStep {
     phase: RefreshPhase,
     /// Users asked for by this read. A later one asks again, as they may have changed.
     attempted_users: BTreeSet<String>,
-    held: HeldPeople,
-    defer_commit: bool,
-    staged: StagedGroupPolicyWarmup,
 }
 
 impl RecipientRefreshStep {
@@ -260,16 +264,12 @@ impl RecipientRefreshStep {
                 referenced: Vec::new(),
             },
             attempted_users,
-            held: HeldPeople::default(),
-            defer_commit: false,
-            staged: StagedGroupPolicyWarmup::default(),
         }
     }
 
     /// Reads `signers`, `outdated`, and `referenced` groups to verify folders with.
-    /// Signers whom this device does not know yet and warmed group policies are
-    /// held back until the folders verify, see [`Self::take_held`] and
-    /// [`Self::take_staged`].
+    /// Drive with [`Self::step_deferred`] so held newcomers and staged group policies
+    /// commit only once the folders verify.
     pub(super) fn of_signers(
         signers: Vec<String>,
         outdated: Vec<ReferencedGroupTarget>,
@@ -284,27 +284,36 @@ impl RecipientRefreshStep {
                 referenced,
             },
             attempted_users,
-            held: HeldPeople::default(),
-            defer_commit: true,
-            staged: StagedGroupPolicyWarmup::default(),
         }
-    }
-
-    /// The signers whom this device does not know yet.
-    pub(super) fn take_held(&mut self) -> HeldPeople {
-        std::mem::take(&mut self.held)
-    }
-
-    /// Group policies warmed during [`Self::of_signers`] awaiting atomic commit.
-    pub(super) fn take_staged(&mut self) -> StagedGroupPolicyWarmup {
-        std::mem::take(&mut self.staged)
     }
 
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut incoming: Option<Result<HttpResponse, PortError>>,
+        incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<()>, SyncError> {
+        match self.step_deferred(deps, incoming)? {
+            SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
+            SyncStepProgress::Done(DeferredSignerWarmup { staged, .. }) => {
+                let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
+                commit_warmed_group_policies(
+                    deps.storage,
+                    staged,
+                    policies,
+                    caller_keys,
+                    deps.env.now_iso,
+                )?;
+                deps.exec.note_trust_commit();
+                Ok(SyncStepProgress::Done(()))
+            }
+        }
+    }
+
+    pub(super) fn step_deferred<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<DeferredSignerWarmup>, SyncError> {
         let attempted_users = &mut self.attempted_users;
         if let RefreshPhase::Users {
             users,
@@ -328,27 +337,20 @@ impl RecipientRefreshStep {
             self.phase = RefreshPhase::Groups(Box::new(groups));
         }
         let RefreshPhase::Groups(groups) = &mut self.phase else {
-            return Ok(SyncStepProgress::Done(()));
+            return Ok(SyncStepProgress::Done(DeferredSignerWarmup {
+                held: HeldPeople::default(),
+                staged: StagedGroupPolicyWarmup::default(),
+            }));
         };
         let progress = groups.step(deps, incoming, attempted_users);
         match progress.inspect_err(|err| groups.record_refusal(deps, err))? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
             SyncStepProgress::Done(staged) => {
-                self.held = std::mem::take(&mut groups.held);
-                if self.defer_commit {
-                    self.staged = staged;
-                } else {
-                    let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
-                    commit_warmed_group_policies(
-                        deps.storage,
-                        staged,
-                        policies,
-                        caller_keys,
-                        deps.env.now_iso,
-                    )?;
-                    deps.exec.note_trust_commit();
-                }
-                Ok(SyncStepProgress::Done(()))
+                let held = std::mem::take(&mut groups.held);
+                Ok(SyncStepProgress::Done(DeferredSignerWarmup {
+                    held,
+                    staged,
+                }))
             }
         }
     }

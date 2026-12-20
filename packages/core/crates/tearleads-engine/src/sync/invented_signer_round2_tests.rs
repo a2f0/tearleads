@@ -4,27 +4,32 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
-    advance_principal_policy_checkpoint, get_access_manifest_checkpoint,
-    get_principal_policy_checkpoint, pin_principal_policy_owner,
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
+    get_principal_policy_checkpoint,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT, TEAM};
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::admin_group_commit_fixtures::{BOB, ORG, SIGNED_AT};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response, share_container_to,
+};
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, rekeyed};
-use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan};
+use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan, signer_keys_for};
 use crate::test_support::TestRng;
 
 use super::held_people_fixtures::{FOLDER, rekeyed_by, rekeyed_in, shared_by, two_danas};
+use super::invented_signer_policy_tests::{
+    install_policy_without_identities, self_signed_v1_group, share_with_group_as,
+};
 use super::invented_signer_tests::two_bobs;
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
-use super::served_organization_tests::document_in;
+use super::served_organization_tests::{DOCUMENT, document_in};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh_fixtures::policy_answer;
 use super::step_recipient_refresh_identity_tests::{Here, introduce_signer};
@@ -116,21 +121,7 @@ fn carried_descendant_hydrates_preinstalled_group_without_member_identities() {
         let above =
             rebase_container_writer_projection(&above_start, &rekeyed(&root, &here.alice)).unwrap();
         let below = rebase_container_writer_projection(&below_changed, &above).unwrap();
-
-        let _ = pin_principal_policy_owner(&mut here.org.storage, "group", TEAM, ORG).unwrap();
-        let _ = advance_principal_policy_checkpoint(
-            &mut here.org.storage,
-            "group",
-            TEAM,
-            ORG,
-            i64::try_from(group.policy.version).unwrap(),
-            &group.policy.state_hash,
-            SIGNED_AT,
-        )
-        .unwrap();
-        let mut from_page = group.policy.clone();
-        from_page.member_identities.clear();
-        here.lane.register_group_policy(from_page);
+        install_policy_without_identities(&mut here, &group.policy);
 
         let done = here.repair(
             &above,
@@ -200,4 +191,102 @@ fn unreferenced_sibling_before_referenced_child_still_settles_shared_ancestor() 
             .is_none(),
         "false checkpoint on shared ancestor must be settled"
     );
+}
+
+/// Round-3 Blocker: An unreferenced folder stuffed into a document projection
+/// citing a self-signed v1 group policy must never commit or pin that group.
+#[test]
+fn unreferenced_folder_citing_self_signed_group_does_not_commit_group() {
+    const SMUGGLED: &str = "grp-smuggled";
+    const UNRELATED: &str = "ctr-unrelated-grp";
+    let mut here = Here::new();
+    let [dana, invented] = two_danas(ORG);
+    let folder = here.folder_shared_with(&dana.actor);
+    let (fake_policy, fake_bundle) = self_signed_v1_group(SMUGGLED, &invented);
+    let unrelated = shared_by(&here.alice, UNRELATED, &invented.actor);
+    let with_group = share_with_group_as(&unrelated, &invented, &here.alice, &fake_policy, 45);
+    let mut document = document_in(&here.alice, &folder);
+    document["authorizingContainerPaths"]
+        .as_array_mut()
+        .unwrap()
+        .push(with_group);
+    let served_groups = StringMap::from([(SMUGGLED.to_owned(), fake_bundle)]);
+    let step = FetchVerifiedProjectionStep::document(DOCUMENT);
+    here.read_while(step, None, |req| {
+        policy_answer(&served_groups, req)
+            .or_else(|| invented.introduce(req))
+            .unwrap_or_else(|| encode_document_query_response(&document))
+    })
+    .unwrap();
+    here.assert_knows_nothing_of(dana.id(), "smuggled group");
+    assert!(
+        get_principal_policy_checkpoint(&mut here.org.storage, "group", SMUGGLED)
+            .unwrap()
+            .is_none(),
+        "unreferenced folder must not commit staged group policy"
+    );
+    assert!(here.lane.group_policies().get(SMUGGLED).is_none());
+}
+
+/// Round-3 Major: `ContainerMutationContext::accept_document` must skip
+/// unreferenced `authorizingContainerPaths` checkpoints and check public folders.
+#[test]
+fn accept_document_skips_unreferenced_authorizing_path_and_checks_public_folders() {
+    const UNRELATED: &str = "ctr-unrelated-direct";
+    let mut here = Here::new();
+    let [dana, _] = two_danas(ORG);
+    let folder = here.folder_shared_with(&dana.actor);
+    let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &dana.actor]);
+    let unrelated = shared_by(&here.alice, UNRELATED, &dana.actor);
+
+    let mut doc_with_extra = document_in(&here.alice, &folder);
+    doc_with_extra["authorizingContainerPaths"]
+        .as_array_mut()
+        .unwrap()
+        .push(unrelated);
+    let stale_public = here.document_beside(DOCUMENT, &here.alice, &folder, &folder);
+    let fork_folder = rekeyed_by(&dana.actor, &folder, [&here.alice, &dana.actor]);
+    let fork_public = here.document_beside(DOCUMENT, &here.alice, &folder, &fork_folder);
+
+    for (id, pk) in signer_keys_for(&[&dana.actor]) {
+        here.lane.register_trusted_signer_key(id, pk).unwrap();
+    }
+    let ctx = here.lane.mutation_context(SIGNED_AT);
+    ctx.accept_document(&mut here.org.storage, &doc_with_extra)
+        .unwrap();
+    assert!(
+        get_access_manifest_checkpoint(&mut here.org.storage, "container", ORG, UNRELATED)
+            .unwrap()
+            .is_none(),
+        "accept_document must not advance unreferenced authorizingContainerPaths"
+    );
+    ctx.accept(&mut here.org.storage, &newest).unwrap();
+    assert_refused(
+        "accept_document rollback",
+        ctx.accept_document(&mut here.org.storage, &stale_public),
+        KeyingVerificationCode::Rollback,
+    );
+    assert_refused(
+        "accept_document equivocation",
+        ctx.accept_document(&mut here.org.storage, &fork_public),
+        KeyingVerificationCode::Equivocation,
+    );
+}
+
+/// Round-3 Minor: `GroupPrincipalPolicyRef::merged_with` must preserve
+/// non-empty `member_identities` when merging equal `state_hash` entries.
+#[test]
+fn merged_with_preserves_member_identities_on_same_state_hash() {
+    let mut here = Here::new();
+    let [bob, _] = two_bobs();
+    let group = here.group_with(&bob);
+    let populated = group.policy;
+    assert!(!populated.member_identities.is_empty());
+    let mut empty = populated.clone();
+    empty.member_identities = BTreeMap::new();
+    for hist in &mut empty.historical_heads {
+        hist.member_identities = BTreeMap::new();
+    }
+    let merged = empty.merged_with(populated.clone());
+    assert_eq!(merged.member_identities, populated.member_identities);
 }

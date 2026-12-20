@@ -27,8 +27,8 @@ use super::step_projection::{
     ProjectionTarget, is_checkpoint_conflict, record_projection_incident,
 };
 use super::step_projection_checkpoints::{
-    accept_extra_projection, enforce_and_advance_projection_checkpoints,
-    enforce_container_projection_checkpoint,
+    accept_extra_projection, advance_document_manifest_checkpoint,
+    enforce_and_advance_projection_checkpoints, enforce_container_projection_checkpoint,
 };
 use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
 use super::{SyncError, WriterKeyMap};
@@ -114,16 +114,34 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     Ok(signatures)
 }
 
+/// Accepts a verified document projection and advances checkpoints only for the
+/// document and the folders that it rests on, refusing rolled-back or
+/// equivocating public folders.
+pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    founders: &Founders,
+    projection: &Value,
+    signer_public_keys: &WriterKeyMap,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let signatures = Signatures::of_document(projection, signer_public_keys, group_policies)?;
+    check_stored_group_owners(storage, projection, group_policies)?;
+    check_organization(storage, founders, projection)?;
+    check_public_folders(storage, &signatures)?;
+    advance_document_manifest_checkpoint(storage, projection, Some(&signatures), now_iso)
+}
+
 /// Outcome of accepting a verified primary projection and its batch extras.
 pub(super) struct AcceptedServed {
     pub(super) extras: Vec<(String, Value)>,
+    pub(super) group_refs: BTreeSet<(String, String)>,
     pub(super) vouched: VouchedUsers,
-    pub(super) any_extra_rejected: bool,
 }
 
 /// Accepts the verified `projection` and those of `verified.extras` that hold up.
-/// Returns accepted extras, vouched newcomers from `held`, and whether any extra
-/// was rejected.
+/// Returns accepted extras, the `(organization_id, group_id)` pairs referenced by
+/// accepted signatures, and vouched newcomers from `held`.
 ///
 /// Each one is judged as if it had been read alone, so neither the others nor their order
 /// matter. An extra that does not hold up is left out and read alone later. If it is only
@@ -144,7 +162,6 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<AcceptedServed, SyncError> {
     let VerifiedServedBatch { primary, extras } = verified;
-    let mut any_extra_rejected = false;
     enforce_and_advance_projection_checkpoints(
         storage,
         target,
@@ -154,6 +171,10 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     )?;
     check_public_folders(storage, &primary)?;
     let mut vouched = VouchedUsers::compared_one(&primary, held, groups)?;
+    let mut group_refs: BTreeSet<(String, String)> = primary
+        .group_refs()
+        .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
+        .collect();
     let mut accepted = Vec::new();
     for (id, extra, signatures) in extras {
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
@@ -164,13 +185,15 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         match compared {
             Ok(more) => {
                 vouched.0.extend(more.0);
+                group_refs.extend(
+                    signatures
+                        .group_refs()
+                        .map(|(org, pid)| (org.to_owned(), pid.to_owned())),
+                );
                 accepted.push((id, extra));
             }
-            Err(err) if is_checkpoint_conflict(&err) => {
-                any_extra_rejected = true;
-            }
+            Err(err) if is_checkpoint_conflict(&err) => {}
             Err(err @ SyncError::Keying(_)) => {
-                any_extra_rejected = true;
                 let of_this = if is_served_document(target, true, &extra) {
                     ProjectionTarget::Document(id)
                 } else {
@@ -183,8 +206,8 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     }
     Ok(AcceptedServed {
         extras: accepted,
+        group_refs,
         vouched,
-        any_extra_rejected,
     })
 }
 
