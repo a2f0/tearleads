@@ -31,6 +31,19 @@ use crate::host_bridge::HostRng;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 
+/// Adds the key that `author` signs with to the trusted ones.
+pub(crate) fn trust_author(signers: &mut WriterKeyMap, author: &ContainerMutationAuthor) {
+    let fingerprint = author.signer_key_fingerprint();
+    signers.insert(
+        WriterKeyIdentity::new(
+            &author.signer_user_id,
+            &author.signer_device_id,
+            &fingerprint,
+        ),
+        author.signer_public_key.clone(),
+    );
+}
+
 pub(crate) struct LiveActor {
     pub(crate) author: ContainerMutationAuthor,
     pub(crate) target: UserEncryptionTarget,
@@ -63,14 +76,6 @@ impl LiveActor {
             kem_sk: Zeroizing::new(decap_key),
             signer_fp,
         }
-    }
-
-    pub(crate) fn add_signing_key(&self, signers: &mut WriterKeyMap) {
-        let (user, device) = (&self.author.signer_user_id, &self.author.signer_device_id);
-        signers.insert(
-            WriterKeyIdentity::new(user, device, &self.signer_fp),
-            self.author.signer_public_key.clone(),
-        );
     }
 
     pub(crate) fn credentials_json(&self, runtime_peer_seed: &str) -> Value {
@@ -149,7 +154,7 @@ fn verify_doc_projection_fixture(
         panic!("unexpected fixture batch item: {:?}", batch.results[0]);
     };
     let mut signers = ctr.signers.clone();
-    actor.add_signing_key(&mut signers);
+    trust_author(&mut signers, &actor.author);
     verify_document_writer_projection(
         decoded_proj,
         &signers,

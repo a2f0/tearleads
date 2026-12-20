@@ -7,6 +7,7 @@ import {
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
+import { openPrivateAndSharedFolder } from "./privateAndSharedFolder.testUtils";
 import { listDocumentIn } from "./trashPurgePlacement.testUtils";
 
 let world: World | null = null;
@@ -37,16 +38,17 @@ function updatesSentTo(device: Device, documentId: string): number {
 // the other person. The real API plays the honest part, and the transport lies.
 test("a note is never sent as the document that somebody else created under its id", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
-  const mallory = await world.register("mallory");
-  await world.addToOrganization(alice, mallory);
-  const root = world.root(alice);
-  const diary = await world.createFolder(alice, root, "Diary");
-  const team = await world.createFolder(alice, root, "Team");
-  await world.shareWithUser(alice, team, mallory);
-  const [laptop] = alice.devices;
-  const [malloryDevice] = mallory.devices;
-  if (!laptop || !malloryDevice) throw new Error("Expected both devices");
+  const {
+    alice,
+    aliceDevice: laptop,
+    peerDevice: malloryDevice,
+    privateFolder: diary,
+    sharedFolder: team,
+  } = await openPrivateAndSharedFolder(world, {
+    peerName: "mallory",
+    privateName: "Diary",
+    sharedName: "Team",
+  });
 
   let withheld = true;
   laptop.transport.overrideResponses(

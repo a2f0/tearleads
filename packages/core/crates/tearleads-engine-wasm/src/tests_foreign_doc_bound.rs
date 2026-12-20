@@ -352,6 +352,23 @@ fn listing_every_folder_from_the_start_binds_no_note_that_waits_for_its_create()
 }
 
 #[test]
+fn a_new_device_adopts_a_note_in_a_folder_that_only_the_page_has_loaded() {
+    // No pass has read the folder before the refusal. The user or a colleague owns it.
+    let doc_id = derive_stable_document_id(LOCAL_ID);
+    for is_shared in [false, true] {
+        let (host, mut state, actor, colleague) = setup_foreign_collision_engine();
+        seed_local_doc(&host, &mut state, LOCAL_ID, TEXT);
+        let owner = if is_shared { &colleague } else { &actor };
+        let (folder, document) = private_document(&host, owner, &doc_id, &actor);
+        let mut server = Server::new(&doc_id, vec![folder], document);
+        server.create_status = already_exists();
+        server.serve(&host, &mut state);
+        assert_eq!(server.creates, 1, "{:?}", server.urls);
+        assert_syncs(&host, &server, LOCAL_ID);
+    }
+}
+
+#[test]
 fn an_adopted_note_is_read_once_also_without_text_to_send() {
     let (host, mut state, actor, _) = setup_foreign_collision_engine();
     let doc_id = derive_stable_document_id(LOCAL_ID);

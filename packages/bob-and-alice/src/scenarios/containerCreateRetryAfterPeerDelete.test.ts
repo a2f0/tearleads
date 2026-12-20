@@ -3,26 +3,20 @@ import {
   expectNoSecurityIncidents,
   pendingWriteSummariesFor,
 } from "../harness/expectations";
-import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { type Folder, type User, World } from "../harness/world";
+import {
+  FOLDER_CREATE_PATH,
+  isPost,
+  type LostFolderCreate,
+  loseCommittedFolderCreate,
+} from "./folderCreateResponseLoss.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-function isPost(path: string) {
-  return (request: ObservedRequest): boolean =>
-    request.method === "POST" && request.path === path;
-}
-
-interface LostFolderCreate {
-  readonly device: NonNullable<User["devices"][number]>;
-  readonly folderId: string;
-  readonly reconnect: () => void;
-}
 
 function requireFolder(
   folders: ReadonlyMap<string, Folder>,
@@ -55,25 +49,13 @@ async function setupLostCreateWithPeer(opts: ScenarioOptions) {
   const drafts = requireFolder(folders, "Drafts");
   const [device] = alice.devices;
   if (!device) throw new Error("alice has no device");
-  const tree = await device.tree();
-  const lostHold = device.transport.hold(
-    "after-response",
-    isPost("/containers/with-metadata-document"),
+  const lost = await loseCommittedFolderCreate(
+    device,
+    drafts.id,
+    opts.lostName,
   );
-  let down = false;
-  device.transport.overrideResponses(
-    () => down,
-    () => new Response("Network is down", { status: 503 }),
-  );
-  const created = await tree.createChild(drafts.id, opts.lostName);
-  if (!created) throw device.failure("could not queue child folder");
-  expect((await lostHold.wait()).status).toBe(200);
-  down = true;
-  device.setOnline(false);
-  lostHold.drop();
-  await device.idle();
   if (opts.offlineMutate) {
-    await opts.offlineMutate(tree, created.id, folders);
+    await opts.offlineMutate(await device.tree(), lost.folderId, folders);
   }
 
   const peer = await world.newDevice(alice);
@@ -82,26 +64,20 @@ async function setupLostCreateWithPeer(opts: ScenarioOptions) {
   }
   const peerTree = await peer.tree();
   await until(
-    () => peerTree.getSnapshot().nodes.some((node) => node.id === created.id),
+    () =>
+      peerTree.getSnapshot().nodes.some((node) => node.id === lost.folderId),
     `peer to discover ${opts.lostName}`,
   );
   if (opts.peerAction.moveTo) {
     const dest = requireFolder(folders, opts.peerAction.moveTo);
-    expect(await peerTree.moveContainer(created.id, dest.id)).not.toBeNull();
+    expect(await peerTree.moveContainer(lost.folderId, dest.id)).not.toBeNull();
     await peer.idle();
   }
   if (opts.peerAction.purge) {
-    expect(await peerTree.purgeContainer(created.id)).toBe(true);
+    expect(await peerTree.purgeContainer(lost.folderId)).toBe(true);
     await peer.idle();
   }
 
-  const lost: LostFolderCreate = {
-    device,
-    folderId: created.id,
-    reconnect: () => {
-      down = false;
-    },
-  };
   return { activeWorld: world, alice, folders, lost, peer, peerTree, root };
 }
 
@@ -158,7 +134,7 @@ async function runRetryBeforeDiscovery(
   );
   const retryConflict = restarted.transport.hold(
     "after-response",
-    isPost("/containers/with-metadata-document"),
+    isPost(FOLDER_CREATE_PATH),
   );
   restarted.setOnline(true);
   expect((await retryConflict.wait()).status).toBe(409);

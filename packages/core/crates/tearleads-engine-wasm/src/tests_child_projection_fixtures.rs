@@ -22,7 +22,7 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use crate::host_bridge::HostRng;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container,
+    ContainerFixture, LiveActor, build_doc_projection_for_container, trust_author,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -236,7 +236,7 @@ pub(crate) fn build_shared_container_fixture(
         "path": path_hashes, "containerKeks": keks,
     });
     let mut signers = parent.map_or_else(WriterKeyMap::default, |(_, p)| p.signers.clone());
-    actor.add_signing_key(&mut signers);
+    trust_author(&mut signers, author);
     ContainerFixture {
         manifest_hash: ctr_derived.manifest_hash,
         key_epoch_id,
