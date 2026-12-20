@@ -135,11 +135,6 @@ impl SharedFolder {
         let asked = self.groups.ask_container("move", &moved, &into);
         self.next_change(asked)
     }
-
-    /// What `commit` does to the folder.
-    fn change_in<'a>(&self, commit: &'a Change, policy: &str) -> &'a Value {
-        change_of(CONTAINER_ID, commit, policy)
-    }
 }
 
 /// What `commit` does to the folder `id`.
@@ -213,7 +208,7 @@ fn another_group_gets_the_folder_after_its_new_key() {
     assert_eq!(*cited(&new_key.body), WITHOUT_BOB);
     assert!(!new_key.body.to_string().contains(MEMBER_GRP));
 
-    let given = shared.change_in(&commit, "groupPolicy");
+    let given = change_of(CONTAINER_ID, &commit, "groupPolicy");
     assert_eq!(given["event"]["eventType"], "container.grant");
     assert_eq!(given["body"]["grant"]["subjectId"], MEMBER_GRP);
     assert_eq!(given["keyEpoch"]["id"], new_key.body["keyEpoch"]["id"]);
@@ -230,7 +225,7 @@ fn a_group_gets_another_access_level_after_the_folders_new_key() {
     let new_key = shared.ask_for_grant(GROUP_ID, "read");
     let commit = shared.take_new_key(&new_key);
     assert_eq!(*cited(&new_key.body), WITHOUT_BOB);
-    let given = shared.change_in(&commit, "groupPolicy");
+    let given = change_of(CONTAINER_ID, &commit, "groupPolicy");
     assert_eq!(given["event"]["eventType"], "container.grant");
     assert_eq!(given["body"]["grant"]["accessLevel"], "read");
 }
@@ -249,7 +244,7 @@ fn the_folder_gets_a_new_key_before_any_other_change_of_the_group() {
         if left_out {
             commit = shared.take_new_key(&commit);
         }
-        let change = shared.change_in(&commit, "groupPolicy");
+        let change = change_of(CONTAINER_ID, &commit, "groupPolicy");
         assert_eq!(change["event"]["eventType"], "container.grant");
         let before = shared.states();
         let _ = shared.accept(&commit, &before.each_ref());
@@ -267,7 +262,7 @@ fn a_removal_needs_no_request_of_its_own_for_the_folder() {
     let asked = shared.groups.ask("removeUserFromGroup", &remove_bob());
     let commit = shared.next_change(asked);
     assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
-    let change = shared.change_in(&commit, "groupPolicy");
+    let change = change_of(CONTAINER_ID, &commit, "groupPolicy");
     assert_eq!(change["event"]["eventType"], "container.rekey");
     let [folder, _] = shared.states();
     let _ = shared.accept(&commit, &[&folder]);
@@ -294,7 +289,7 @@ fn a_revoked_folder_needs_no_request_of_its_own() {
     let asked = shared.groups.ask("revokeGrant", &revoked);
     let commit = shared.next_change(asked);
     assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
-    let change = shared.change_in(&commit, "groupPolicy");
+    let change = change_of(CONTAINER_ID, &commit, "groupPolicy");
     assert_eq!(change["event"]["eventType"], "container.revoke");
     let old_key = &shared.folder["containerKeks"][0]["containerKeyEpochId"];
     assert_ne!(change["keyEpoch"]["id"], *old_key);
@@ -319,7 +314,7 @@ fn a_refused_grant_is_reported_and_the_next_attempt_needs_no_other_key() {
 
     let again = shared.ask_for_grant(MEMBER_GRP, "read");
     assert!(again.url.ends_with("/policy-commit"), "{}", again.url);
-    let given = shared.change_in(&again, "groupPolicy");
+    let given = change_of(CONTAINER_ID, &again, "groupPolicy");
     assert_eq!(given["keyEpoch"]["id"], new_key.body["keyEpoch"]["id"]);
 }
 

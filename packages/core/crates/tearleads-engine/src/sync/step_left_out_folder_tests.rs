@@ -40,7 +40,7 @@ fn a_copy_from_before_the_groups_new_key_is_read_again() {
     let renewed = left_out.team.renewed(&left_out.old);
     *left_out.folders.borrow_mut() = vec![renewed];
     let _ = left_out.repair().unwrap();
-    assert!(left_out.writes().is_empty());
+    left_out.assert_nothing_written();
     left_out.assert_incidents(0);
 }
 
@@ -60,10 +60,11 @@ fn a_folder_that_is_back_gets_a_new_key_and_can_be_used_again() {
     assert_ne!(used, key_epoch_id(&left_out.old));
     left_out.assert_incidents(1);
     let storage = &mut left_out.team.here.storage;
-    assert!(list_local_sync_notices(storage).unwrap().is_empty());
+    let notices = list_local_sync_notices(storage).unwrap();
+    assert!(notices.is_empty(), "{notices:?}");
 
     let _ = left_out.repair().unwrap();
-    assert!(left_out.writes().is_empty());
+    left_out.assert_nothing_written();
 }
 
 /// The page has read that Bob left, and the lane has not.
@@ -117,7 +118,7 @@ fn nothing_is_written_below_a_folder_that_cannot_get_a_new_key() {
             "{refused:?}"
         );
     }
-    assert!(left_out.writes().is_empty());
+    left_out.assert_nothing_written();
 }
 
 #[test]

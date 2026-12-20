@@ -163,7 +163,7 @@ fn an_uploaded_file_is_not_bound_under_the_folders_old_key() {
     let mut warmed = BTreeSet::new();
     let refused = left_out.run_machine(|deps, incoming| step.step(deps, incoming, &mut warmed));
     assert_outdated(&refused.map(drop));
-    assert!(left_out.writes().is_empty());
+    left_out.assert_nothing_written();
     assert_eq!(files_to_send(&mut left_out), 1);
 
     let _ = sync_the_file(&mut left_out);

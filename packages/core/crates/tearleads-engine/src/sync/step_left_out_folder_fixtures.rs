@@ -240,6 +240,12 @@ impl LeftOut {
         written.filter(|(name, _)| *name != "query").collect()
     }
 
+    #[track_caller]
+    pub(super) fn assert_nothing_written(&self) {
+        let writes = self.writes();
+        assert!(writes.is_empty(), "{writes:?}");
+    }
+
     /// The folders that got a new key, in order.
     pub(super) fn renewed(&self) -> Vec<&str> {
         let mut writes = self.writes();

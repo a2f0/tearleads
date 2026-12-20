@@ -127,7 +127,7 @@ fn a_read_that_fails_is_no_incident_and_is_tried_again() {
     let failed = share(&mut left_out);
     assert!(!matches!(failed, SyncError::Keying(_)), "{failed:?}");
     assert_eq!(left_out.policy_reads().0, 1, "{failed:?}");
-    assert!(left_out.writes().is_empty());
+    left_out.assert_nothing_written();
     left_out.assert_incidents(0);
 
     left_out.cuts_groups_off = false;
