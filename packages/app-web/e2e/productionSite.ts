@@ -189,7 +189,6 @@ export async function createNextRelease(distDir: string) {
   await rm(join(nextDir, script));
   await rm(join(nextDir, core));
   return {
-    cacheName,
     distDir: nextDir,
     enginePath: `/engine/${nextEngine}/engine-worker.js`,
     remove: () => rm(nextDir, { force: true, recursive: true }),

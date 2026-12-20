@@ -260,12 +260,15 @@ test("the worker reports once it listens, before it loads anything", async () =>
     addEventListener: (type) => steps.push(type),
     postMessage: (message) => steps.push(message),
   });
-  expect(steps).toEqual(["message", { event: "workerStarted" }]);
-  await Bun.sleep(5);
-  expect(fetched).not.toHaveBeenCalled();
-  expect(compiled).not.toHaveBeenCalled();
-  expect(host.state.status).not.toBe("open");
-  fetched.mockRestore();
-  compiled.mockRestore();
-  host.dispose();
+  try {
+    expect(steps).toEqual(["message", { event: "workerStarted" }]);
+    await Bun.sleep(5);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(compiled).not.toHaveBeenCalled();
+    expect(host.state.status).not.toBe("open");
+  } finally {
+    fetched.mockRestore();
+    compiled.mockRestore();
+    host.dispose();
+  }
 });

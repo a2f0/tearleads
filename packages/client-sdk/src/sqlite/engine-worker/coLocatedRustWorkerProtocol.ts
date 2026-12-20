@@ -113,7 +113,7 @@ export interface CoLocatedRustDedicatedWorker {
 }
 
 /** What to report of an error that was thrown, or that a worker reported. */
-export function describeWorkerError(error: unknown): string {
+export function describeBrokenWorker(error: unknown): string {
   if (error instanceof Event) {
     const message: unknown = Reflect.get(error, "message");
     return typeof message === "string" && message.length > 0

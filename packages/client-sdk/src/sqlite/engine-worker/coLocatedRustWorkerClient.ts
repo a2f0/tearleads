@@ -17,7 +17,7 @@ import {
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustWorkerRequest,
   type CoLocatedRustWorkerResultPayload,
-  describeWorkerError,
+  describeBrokenWorker,
   isCoLocatedRustWorkerResponse,
   zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
@@ -196,7 +196,7 @@ export class CoLocatedRustWorkerClient {
       ) {
         return;
       }
-      this.onFailure(describeWorkerError(event));
+      this.onFailure(describeBrokenWorker(event));
     };
 
     const commands = createCoLocatedRustWorkerCommandRunner({
@@ -264,8 +264,8 @@ export class CoLocatedRustWorkerClient {
         this.state.status === "deleting" &&
         this.state.generation === binding.generation
       ) {
-        this.teardownBinding(binding, describeWorkerError(error));
-        this.onFailure(describeWorkerError(error));
+        this.teardownBinding(binding, describeBrokenWorker(error));
+        this.onFailure(describeBrokenWorker(error));
       }
       throw error;
     }
@@ -377,7 +377,7 @@ export class CoLocatedRustWorkerClient {
       if (!this.isOpeningGeneration(generation)) {
         return;
       }
-      this.onFailure(describeWorkerError(error));
+      this.onFailure(describeBrokenWorker(error));
     }
   }
 
@@ -409,7 +409,7 @@ export class CoLocatedRustWorkerClient {
       } catch (error: unknown) {
         clearTimeout(timeoutId);
         this.pending.delete(request.id);
-        reject(new Error(describeWorkerError(error)));
+        reject(new Error(describeBrokenWorker(error)));
       } finally {
         // A transferred frame is already gone from this thread; one that was
         // copied, or never posted, is zeroed here.

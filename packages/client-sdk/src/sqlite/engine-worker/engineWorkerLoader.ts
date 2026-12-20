@@ -1,7 +1,7 @@
 import { CoLocatedRustWorkerRequestTimeout } from "./coLocatedRustWorkerCommandRunner";
 import {
   type CoLocatedRustDedicatedWorker,
-  describeWorkerError,
+  describeBrokenWorker,
   isCoLocatedRustWorkerStarted,
 } from "./coLocatedRustWorkerProtocol";
 import { EngineLostError } from "./engineLostError";
@@ -67,7 +67,7 @@ export class EngineWorkerLoader {
     try {
       this.add(this.createWorker());
     } catch (error: unknown) {
-      this.failUnlessAnotherLoads(describeWorkerError(error));
+      this.failUnlessAnotherLoads(describeBrokenWorker(error));
     }
   }
 
@@ -94,7 +94,7 @@ export class EngineWorkerLoader {
         (other) => other !== candidate,
       );
       this.state = { ...this.state, candidates };
-      this.failUnlessAnotherLoads(describeWorkerError(event));
+      this.failUnlessAnotherLoads(describeBrokenWorker(event));
     };
     const candidate = {
       release: () => {
