@@ -1,9 +1,11 @@
+import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import type { DocumentAttachmentStatus } from "../../client";
 import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type {
   DocumentSnapshot,
   DocumentStoreOpenOptions,
+  DocumentStructuredFieldPatch,
 } from "../../stores/documents/types";
 import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
 import {
@@ -11,7 +13,16 @@ import {
   INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
 } from "./engineDocumentSessionMachine";
 import { createInitialEngineDocumentSnapshot } from "./engineDocumentStoreHelpers";
-import type { EngineDocumentSessionConfig } from "./engineDocumentStoreMutations";
+import {
+  type EngineDocumentTypedFields,
+  NO_TYPED_FIELDS,
+  unsavedFieldsReason,
+} from "./engineDocumentTypedFields";
+import {
+  type EngineDocumentTypedText,
+  NO_TYPED_TEXT,
+  type UnsavedReason,
+} from "./engineDocumentTypedText";
 
 export interface EngineDocumentStoreOptions extends DocumentStoreOpenOptions {
   readonly containerId?: string | null | undefined;
@@ -20,29 +31,57 @@ export interface EngineDocumentStoreOptions extends DocumentStoreOpenOptions {
   readonly initialText?: string | undefined;
 }
 
+export interface EngineDocumentSessionConfig {
+  containerId: string | null;
+  createIfMissing: boolean;
+  deferInitialUpdate: boolean;
+  documentId: string | null;
+  initialDocumentKind: StoredDocumentKind;
+  initialRows: ReadonlyArray<Readonly<Record<string, string>>> | undefined;
+  initialStructuredFields: DocumentStructuredFieldPatch | undefined;
+  initialText: string;
+}
+
+/** How an attempt to open the document ended. Only a lost engine is waited for. */
+export type EngineDocumentOpenOutcome = "engine-lost" | "failed" | "open";
+
 export interface EngineDocumentStoreState {
   readonly closeWaiters: Array<() => void>;
   readonly config: EngineDocumentSessionConfig;
+  /** What the engine holds, as of its last answer. */
+  engineSession: EngineDocumentSessionSnapshot | null;
   readonly listeners: Set<() => void>;
   nextRequestId: number;
-  readonly openWaiters: Array<(ok: boolean) => void>;
-  optimisticStructuredFields: Record<string, string> | null;
-  optimisticText: string | null;
+  readonly openWaiters: Array<(outcome: EngineDocumentOpenOutcome) => void>;
   fieldWriteSeq: number;
   queuedWriteCount: number;
   retainCount: number;
   runtime: DocumentsRuntime;
   sessionState: EngineDocumentSessionState;
   sliceRefreshSeq: number;
+  /** Writes that have been under way for a while (see `SLOW_WRITE_MS`). */
+  slowWriteCount: number;
   snapshot: DocumentSnapshot;
   statusBySlot: Readonly<Record<string, DocumentAttachmentStatus>>;
   storageKeysBySlot: Readonly<Record<string, string>>;
   syncing: boolean;
   textWriteSeq: number;
+  typedFields: EngineDocumentTypedFields;
+  typedText: EngineDocumentTypedText;
   unsavedLocalEdits: boolean;
+  unsubscribeEngineRestart: (() => void) | null;
   unsubscribeSlice: (() => void) | null;
   unsubscribeSyncStatus: (() => void) | null;
   writeChain: Promise<void>;
+}
+
+/** Why something typed here could not be stored, if so. */
+export function unsavedReasonOf(
+  state: EngineDocumentStoreState,
+): UnsavedReason | null {
+  return state.typedText.status === "unsaved"
+    ? state.typedText.reason
+    : unsavedFieldsReason(state.typedFields);
 }
 
 export function createInitialStoreState(
@@ -65,17 +104,17 @@ export function createInitialStoreState(
       initialStructuredFields: options.initialStructuredFields,
       initialText: options.initialText ?? "",
     },
+    engineSession: null,
     listeners: new Set(),
     nextRequestId: 0,
     openWaiters: [],
-    optimisticStructuredFields: null,
-    optimisticText: null,
     fieldWriteSeq: 0,
     queuedWriteCount: 0,
     retainCount: 0,
     runtime: initialRuntime,
     sessionState: INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
     sliceRefreshSeq: 0,
+    slowWriteCount: 0,
     snapshot: createInitialEngineDocumentSnapshot({
       documentId,
       documentKind: initialDocumentKind,
@@ -85,7 +124,10 @@ export function createInitialStoreState(
     storageKeysBySlot: {},
     syncing: false,
     textWriteSeq: 0,
+    typedFields: NO_TYPED_FIELDS,
+    typedText: NO_TYPED_TEXT,
     unsavedLocalEdits: false,
+    unsubscribeEngineRestart: null,
     unsubscribeSlice: null,
     unsubscribeSyncStatus: null,
     writeChain: Promise.resolve(),

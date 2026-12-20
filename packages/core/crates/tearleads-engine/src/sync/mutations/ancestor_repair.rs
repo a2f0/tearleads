@@ -14,6 +14,7 @@ use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::plan_helpers::read_projection_leaf;
+use super::stale_document_folders::collect_stale_levels_for_document;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::workflows::{ContainerMutationContext, rekey_container};
 
@@ -25,7 +26,7 @@ pub fn first_stale_kek_level_id(projection: &Value) -> Option<String> {
     collect_stale_kek_level_ids(projection).into_iter().next()
 }
 
-fn collect_stale_kek_level_ids(projection: &Value) -> Vec<String> {
+pub(super) fn collect_stale_kek_level_ids(projection: &Value) -> Vec<String> {
     let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -293,47 +294,6 @@ where
     )))
 }
 
-/// One stale container level detected inside a document writer projection's
-/// `authorizingContainerPaths`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaleDocumentContainer {
-    /// Stale container ID (shallowest first).
-    pub container_id: String,
-    /// Target linked container ID at the leaf of the authorizing path.
-    pub target_container_id: String,
-}
-
-/// Finds the shallowest stale KEK level across all `authorizingContainerPaths`
-/// in a `DocumentWriterProjection` (`firstStaleKekLevelId` across auth paths).
-#[must_use]
-pub fn first_stale_document_container(doc_projection: &Value) -> Option<StaleDocumentContainer> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")?
-        .as_array()?;
-    for auth_path in paths {
-        if let Some(stale_id) = first_stale_kek_level_id(auth_path) {
-            let target_id = auth_path
-                .get("containerId")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    auth_path
-                        .get("containerKeks")
-                        .and_then(Value::as_array)
-                        .and_then(|a| a.last())
-                        .and_then(|l| l.get("containerId"))
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or(&stale_id)
-                .to_owned();
-            return Some(StaleDocumentContainer {
-                container_id: stale_id,
-                target_container_id: target_id,
-            });
-        }
-    }
-    None
-}
-
 /// Repairs stale container KEK levels named by a document projection's
 /// `authorizingContainerPaths` parent-first via standalone [`rekey_container`]
 /// calls (handling carried descendant rekeys automatically on `409`).
@@ -402,34 +362,6 @@ where
     Ok(repaired)
 }
 
-pub(crate) fn collect_stale_levels_for_document(
-    doc_projection: &Value,
-    explicit_container_ids: Option<&[String]>,
-) -> Vec<String> {
-    let mut ordered = Vec::new();
-    let mut seen = BTreeSet::new();
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for auth_path in paths {
-            for cid in collect_stale_kek_level_ids(auth_path) {
-                if seen.insert(cid.clone()) {
-                    ordered.push(cid);
-                }
-            }
-        }
-    }
-    if let Some(ids) = explicit_container_ids {
-        for id in ids {
-            if !id.is_empty() && seen.insert(id.clone()) {
-                ordered.push(id.clone());
-            }
-        }
-    }
-    ordered
-}
-
 /// Fetches one container and accepts it, like
 /// [`accept_container_projection`](super::super::step_projection_checkpoints::accept_container_projection).
 pub(crate) fn fetch_single_container_projection<S, H, K>(
@@ -444,6 +376,21 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let projection = query_single_container_projection(client, held, container_id)?;
+    ctx.accept(storage, &projection)?;
+    Ok(projection)
+}
+
+/// Fetches one container. Nothing has verified the answer.
+pub(crate) fn query_single_container_projection<H, K>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+) -> Result<Value, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let ids = vec![container_id.to_owned()];
     let batch = query_container_writer_projections(client, &ids, false, held)?;
     for item in batch.results {
@@ -452,10 +399,7 @@ where
                 container_id: cid,
                 projection,
                 ..
-            } if cid == container_id => {
-                ctx.accept(storage, &projection)?;
-                return Ok(projection);
-            }
+            } if cid == container_id => return Ok(projection),
             DecodedContainerProjectionItem::Failure {
                 container_id: cid,
                 failure,

@@ -242,12 +242,9 @@ fn wasm_parent_lane_access_change_evicts_citations_enqueues_roster_crawl_and_inv
             .bundles
             .is_empty()
     );
-    assert!(completed["effects"].as_array().unwrap().iter().any(|e| {
-        e["type"] == "invalidateSlices"
-            && e["sliceKeys"]
-                .as_array()
-                .is_some_and(|ks| ks.iter().any(|k| k == "documents"))
-    }));
+    assert!(has_slice(&completed, "documents"));
+    // Contacts show the access of their documents.
+    assert!(has_slice(&completed, "contacts"));
     {
         let mut storage = HostStoragePort::new(&host);
         assert_eq!(

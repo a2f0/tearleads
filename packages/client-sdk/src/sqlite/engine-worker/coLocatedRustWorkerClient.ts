@@ -19,6 +19,7 @@ import {
   isCoLocatedRustWorkerResponse,
   zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
+import { EngineLostError } from "./engineLostError";
 import {
   type CoLocatedEngineOpenOptions,
   stripBlobKeyFromOpenOptions,
@@ -212,7 +213,7 @@ export class CoLocatedRustWorkerClient {
           this.state.generation !== generation
         ) {
           return Promise.reject(
-            new Error("Co-located Rust engine worker is not ready."),
+            new EngineLostError("Co-located Rust engine worker is not ready."),
           );
         }
         const id = this.nextRequestId;
@@ -239,7 +240,7 @@ export class CoLocatedRustWorkerClient {
   ): Promise<CoLocatedRustEngineResultPayload> {
     if (this.state.status !== "ready") {
       return Promise.reject(
-        new Error("Co-located Rust engine worker is not ready."),
+        new EngineLostError("Co-located Rust engine worker is not ready."),
       );
     }
     return this.state.commands.run(command);
@@ -441,7 +442,7 @@ export class CoLocatedRustWorkerClient {
     binding.worker.terminate();
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeoutId);
-      pending.reject(new Error(reason));
+      pending.reject(new EngineLostError(reason));
     }
     this.pending.clear();
   }

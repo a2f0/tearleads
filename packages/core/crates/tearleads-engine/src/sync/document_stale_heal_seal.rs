@@ -25,10 +25,9 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentPullFrontier;
 use super::http::SyncHttpClient;
-use super::mutations::ancestor_repair::{
-    first_stale_document_container, repair_document_ancestors_standalone,
-};
+use super::mutations::ancestor_repair::repair_document_ancestors_standalone;
 use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::mutations::workflows::ContainerMutationContext;
 use super::projections::{
     query_document_writer_projections, verify_signed_document_content_key_bundle,

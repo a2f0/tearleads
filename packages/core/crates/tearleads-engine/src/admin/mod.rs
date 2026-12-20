@@ -10,6 +10,7 @@ pub mod group_metadata;
 /// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
 /// Bearer auth, API version tracking, and `202` principal-history preparation retry.
 pub mod http;
+pub mod metadata_container;
 /// Organization billing workflows (status, history, management URL, trial, native
 /// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
 #[cfg(feature = "billing")]

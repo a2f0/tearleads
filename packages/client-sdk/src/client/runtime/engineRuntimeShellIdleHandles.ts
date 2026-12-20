@@ -61,7 +61,6 @@ const EMPTY_LINKED_CONTAINERS_BY_DOCUMENT: ReadonlyMap<
 const EMPTY_LOCAL_PROJECTION_SNAPSHOT: LocalProjectionSnapshot = {
   containers: [],
   documentSummariesByContainerId: EMPTY_DOCUMENT_SUMMARIES_BY_CONTAINER,
-  linkedContainerIdsByDocumentId: EMPTY_LINKED_CONTAINERS_BY_DOCUMENT,
   ready: false,
 };
 

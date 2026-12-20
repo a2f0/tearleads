@@ -182,14 +182,21 @@ fn a_folder_that_changed_before_its_rekey_was_sent_is_read_again() {
 
 fn rekey_of_a_folder_that_changes(below_asked: bool) {
     let mut team = Team::new();
-    let older = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
+    let folder = team.folder_shared_with(BEFORE, "ctr-team");
+    let older = folder.needs_key;
     let group = ContainerShareRecipient::Group {
         policy: &team.states[AFTER],
         access_level: "read",
     };
     let rng = &mut SplitMixRng(8);
     let (newer, _) = share_container_to(rng, &older, &team.alice, &group, SIGNED_AT);
-    let below = folder_in(&mut SplitMixRng(9), &older, "ctr-below", &team.alice);
+    let below = folder_in(
+        &mut SplitMixRng(9),
+        &folder.current,
+        "ctr-below",
+        &team.alice,
+    );
+    let below = rebase_container_writer_projection(&below, &older).unwrap();
     if !below_asked {
         team.read_history_on_the_page();
     }
@@ -308,8 +315,14 @@ fn a_rekey_is_planned_again_once_the_folders_below_are_read() {
 
 fn rekey_while_a_member_is_removed(group_below: bool) -> (Team, Vec<RecordedRequest>) {
     let mut team = Team::new();
-    let above = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
-    let mut below = folder_in(&mut SplitMixRng(9), &above, "ctr-below", &team.alice);
+    let folder = team.folder_shared_with(BEFORE, "ctr-team");
+    let above = folder.needs_key;
+    let mut below = folder_in(
+        &mut SplitMixRng(9),
+        &folder.current,
+        "ctr-below",
+        &team.alice,
+    );
     if group_below {
         let group = ContainerShareRecipient::Group {
             policy: &team.states[BEFORE],
@@ -318,6 +331,7 @@ fn rekey_while_a_member_is_removed(group_below: bool) -> (Team, Vec<RecordedRequ
         let rng = &mut SplitMixRng(8);
         (below, _) = share_container_to(rng, &below, &team.alice, &group, SIGNED_AT);
     }
+    let below = rebase_container_writer_projection(&below, &above).unwrap();
 
     let groups = &team.served[AFTER];
     let asked = Cell::new(false);

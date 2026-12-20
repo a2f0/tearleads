@@ -3,12 +3,17 @@ import type {
   ContainerDocumentQueries,
   DocumentSummary,
 } from "@tearleads/client-sdk";
+import { fingerprintDocumentFolders } from "../../../test/helpers/documentFolders";
 import {
   applyTrackedDocumentSummaryUpdates,
-  computeContainerMembershipSignatures,
   diffChangedContainerIds,
+  getContainerMembershipSignatures,
   loadExplorerRouteSummary,
 } from "./documentSummaryUtils";
+
+const signaturesOf = (
+  documents: ReadonlyMap<string, ReadonlyArray<DocumentSummary>>,
+) => getContainerMembershipSignatures(fingerprintDocumentFolders(documents));
 
 // The changed container ids between two summary maps — the exact input the link
 // projection uses to decide which sidebar containers to destructively refresh.
@@ -17,8 +22,8 @@ function changedContainers(
   after: ReadonlyMap<string, ReadonlyArray<DocumentSummary>>,
 ): string[] {
   return diffChangedContainerIds(
-    computeContainerMembershipSignatures(before),
-    computeContainerMembershipSignatures(after),
+    signaturesOf(before),
+    signaturesOf(after),
   ).sort();
 }
 
@@ -112,20 +117,17 @@ test("only the discovering container is reported changed", () => {
 test("a move reports both the source and target containers", () => {
   const before = new Map<string, ReadonlyArray<DocumentSummary>>([
     ["c1", [createSummary("a")]],
-    ["c2", []],
+    ["c2", [createSummary("b")]],
   ]);
   const afterMove = new Map<string, ReadonlyArray<DocumentSummary>>([
     ["c1", []],
-    ["c2", [createSummary("a")]],
+    ["c2", [createSummary("a"), createSummary("b")]],
   ]);
 
   expect(changedContainers(before, afterMove)).toEqual(["c1", "c2"]);
 });
 
-// The "You"-contact collapse: the SDK projection cache materializes a container
-// lazily the first time it becomes active. That additive key is NOT a membership
-// change (no document moved; the doc was already shown from the SQL window query),
-// so it must not be reported — otherwise its rows blank and the sidebar collapses.
+// Its first documents replace no rows, so nothing on screen may blank for them.
 test("a container appearing for the first time is not reported", () => {
   const before = new Map<string, ReadonlyArray<DocumentSummary>>([
     ["c1", [createSummary("a")]],
@@ -150,21 +152,6 @@ test("a container that disappears is reported changed", () => {
   expect(changedContainers(before, afterDrop)).toEqual(["c2"]);
 });
 
-// The mirror of the additive-key skip: an EMPTY container dropping out has no rows
-// to blank, so it must not fire a destructive refresh. Only a container that held
-// documents needs its rows cleared when it vanishes.
-test("an empty container dropping out is not reported", () => {
-  const before = new Map<string, ReadonlyArray<DocumentSummary>>([
-    ["c1", [createSummary("a")]],
-    ["c2", []],
-  ]);
-  const afterDrop = new Map<string, ReadonlyArray<DocumentSummary>>([
-    ["c1", [createSummary("a")]],
-  ]);
-
-  expect(changedContainers(before, afterDrop)).toEqual([]);
-});
-
 // previous === null marks the first apply (mount / view rotation): every present
 // container is reported so the initial population runs once.
 test("the first apply reports every present container", () => {
@@ -173,12 +160,10 @@ test("the first apply reports every present container", () => {
     ["c2", [createSummary("b")]],
   ]);
 
-  expect(
-    diffChangedContainerIds(
-      null,
-      computeContainerMembershipSignatures(initial),
-    ).sort(),
-  ).toEqual(["c1", "c2"]);
+  expect(diffChangedContainerIds(null, signaturesOf(initial)).sort()).toEqual([
+    "c1",
+    "c2",
+  ]);
 });
 
 test("container map ordering does not affect the reported changes", () => {

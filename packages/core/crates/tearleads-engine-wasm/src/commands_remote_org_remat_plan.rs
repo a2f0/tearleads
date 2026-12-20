@@ -121,6 +121,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
         storage,
         client.as_sync_client_mut(),
         &proj_refs,
+        None,
         signers,
         warmed_chains,
         now_iso,

@@ -26,9 +26,9 @@ use super::document_stale_heal_support::{
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::http::SyncHttpClient;
-use super::mutations::ancestor_repair::first_stale_document_container;
 use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::projections_wire::HeldProjectionCitations;

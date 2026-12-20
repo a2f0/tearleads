@@ -87,6 +87,16 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
                 .collect()
         })
         .unwrap_or_default();
+    let older_folders = doc_proj["documentContainerManifestHistory"].as_array();
+    let wire_folder_hist: Vec<Value> = older_folders
+        .into_iter()
+        .flatten()
+        .map(|b| {
+            let h = b["manifestHash"].as_str().unwrap().to_owned();
+            bundles.insert(h.clone(), to_served_access_manifest_bundle(b).unwrap());
+            Value::String(h)
+        })
+        .collect();
     let wire_auth: Vec<Value> = doc_proj["authorizingContainerPaths"]
         .as_array()
         .unwrap()
@@ -106,7 +116,7 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
                     "organizationId": oid,
                     "documentManifest": dm_hash,
                     "documentManifestHistory": wire_doc_hist,
-                    "documentContainerManifestHistory": [],
+                    "documentContainerManifestHistory": wire_folder_hist,
                     "documentManifestContainerPaths": [],
                     "authorizingContainerPaths": wire_auth,
                     "linkedContainerPublicPaths": wire_public_paths,

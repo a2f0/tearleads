@@ -18,7 +18,7 @@ use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
 use super::folder_key_currency::assert_linked_folder_keys_current;
-use super::mutations::ancestor_repair::first_stale_document_container;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,

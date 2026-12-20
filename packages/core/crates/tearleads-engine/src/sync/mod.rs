@@ -127,6 +127,8 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
+/// Whether a folder has the current key of every group it is shared with.
+pub mod folder_group_keys;
 /// Whether anything new may be encrypted for a folder's key.
 pub mod folder_key_currency;
 #[cfg(test)]

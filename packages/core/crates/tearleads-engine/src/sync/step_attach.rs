@@ -13,7 +13,7 @@ use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 
 use super::SyncError;
 use super::executor_keys::build_attachment_access_material;
-use super::mutations::ancestor_repair::first_stale_document_container;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;

@@ -10,9 +10,9 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::mutations::ancestor_repair::{
-    collect_stale_levels_for_document, first_stale_document_container, first_stale_kek_level_id,
-    is_fetch_inaccessible_error,
+use super::mutations::ancestor_repair::{first_stale_kek_level_id, is_fetch_inaccessible_error};
+use super::mutations::stale_document_folders::{
+    collect_stale_levels_for_document, first_stale_document_container,
 };
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};

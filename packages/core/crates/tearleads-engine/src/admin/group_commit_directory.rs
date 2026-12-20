@@ -41,6 +41,12 @@ fn load_descriptor<S: StoragePort + ?Sized>(
 /// The groups in an organization's directory, to verify containers against.
 #[derive(Debug)]
 pub struct DirectoryGroups {
+    /// The organization.
+    pub organization_id: String,
+    /// The group of those who administer it.
+    pub admin_group_id: String,
+    /// The group of everyone in it.
+    pub member_group_id: String,
     /// Each group's policy, by its ID.
     pub policies: StringMap<GroupPrincipalPolicyRef>,
     /// Everyone who is in the Admins group or once was.
@@ -74,6 +80,9 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
     let admins = load_directory_group(storage, &descriptor, &descriptor.admin_group_id)?;
     let listed = admins.snapshot.grants.into_iter();
     Ok(DirectoryGroups {
+        organization_id: descriptor.organization_id,
+        admin_group_id: descriptor.admin_group_id,
+        member_group_id: descriptor.member_group_id,
         policies,
         administrators,
         admins_containers: listed.map(|grant| grant.container_id).collect(),

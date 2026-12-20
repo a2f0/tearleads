@@ -1,175 +1,62 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import {
   LocalBroadcastHub,
   realSqliteWasmBackend,
   TestLockManager,
   waitUntil,
 } from "./coLocatedEngine.testUtils";
-import { postedCopy } from "./coLocatedRustEngine.testUtils";
+import { createCoLocatedRustEngineCoordinator } from "./coLocatedRustEngineCoordinator";
+import { createInMemoryEngineBlobStore } from "./coLocatedRustEngineWorker";
+import { isEngineLostError } from "./engineLostError";
+import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
 import {
-  type CoLocatedRustDedicatedWorker,
-  createCoLocatedRustEngineCoordinator,
-} from "./coLocatedRustEngineCoordinator";
-import {
-  createCoLocatedRustEngineWorkerHost,
-  createInMemoryEngineBlobStore,
-} from "./coLocatedRustEngineWorker";
-import type {
-  CoLocatedRustWorkerMessage,
-  CoLocatedRustWorkerRequest,
-} from "./coLocatedRustWorkerProtocol";
-import type {
-  CoLocatedDatabaseBackend,
-  CoLocatedEngineOpenOptions,
-  CoLocatedSqliteDatabase,
-} from "./protocol";
+  compileEngineWasm,
+  createSharedDatabaseBackend,
+  InProcessRustEngineWorker,
+} from "./inProcessRustEngineWorker.testUtils";
+import type { CoLocatedEngineOpenOptions } from "./protocol";
 
-const ENGINE_WASM_PATH = resolve(
-  import.meta.dir,
-  "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
-);
+/** What the tabs of one browser share, and the engine they start. */
+async function browserParts() {
+  return {
+    blobs: createInMemoryEngineBlobStore(),
+    hub: new LocalBroadcastHub(),
+    locks: new TestLockManager(),
+    wasmModule: await compileEngineWasm(),
+  };
+}
 
-class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
-  terminated = false;
-  private readonly host;
-  private readonly detach: () => void;
-  private readonly workerListeners = new Set<
-    (event: MessageEvent<unknown>) => void
-  >();
-  private readonly hostMessageListeners = new Set<
-    (event: MessageEvent<unknown>) => void
-  >();
-
-  constructor(
-    wasmModule: WebAssembly.Module,
-    backend: CoLocatedDatabaseBackend,
-    blobs: ReturnType<typeof createInMemoryEngineBlobStore>,
-  ) {
-    this.host = createCoLocatedRustEngineWorkerHost({
-      backend,
-      blobs,
-      runtimePeerSeed: "coordinator-test-peer-seed",
-      wasmModule,
-    });
-    this.detach = this.host.attach({
-      addEventListener: (_type, listener) => {
-        this.workerListeners.add(listener);
+/** Makes tabs of one browser that open the same database. */
+async function tabsOfOneDatabase(dbName: string) {
+  const { blobs, hub, locks, wasmModule } = await browserParts();
+  const backend = createSharedDatabaseBackend();
+  return (
+    tabId: string,
+    scopeKey: string,
+    onStateChange?: (state: EngineWorkerLeaderState) => void,
+  ) =>
+    createCoLocatedRustEngineCoordinator({
+      createBroadcastChannel: (name) => hub.create(name),
+      createWorker: () =>
+        new InProcessRustEngineWorker(wasmModule, backend, blobs),
+      locks,
+      ...(onStateChange ? { onStateChange } : {}),
+      openOptions: {
+        cipher: "chacha20",
+        dbName,
+        key: "d".repeat(64),
+        persistence: "memory",
+        runtimePeerSeed: "coord-peer-seed",
+        scopeKey,
       },
-      postMessage: (
-        posted: CoLocatedRustWorkerMessage,
-        transfer?: Transferable[],
-      ) => {
-        if (this.terminated) {
-          return;
-        }
-        const message = postedCopy(posted, transfer);
-        queueMicrotask(() => {
-          if (!this.terminated) {
-            const event = new MessageEvent("message", { data: message });
-            for (const fn of this.hostMessageListeners) {
-              fn(event);
-            }
-          }
-        });
-      },
-      removeEventListener: (_type, listener) => {
-        this.workerListeners.delete(listener);
-      },
+      tabId,
     });
-  }
-
-  addEventListener(
-    type: "message" | "error",
-    listener:
-      | ((event: MessageEvent<unknown>) => void)
-      | ((event: Event) => void),
-  ): void {
-    if (type === "message") {
-      this.hostMessageListeners.add(
-        listener as (event: MessageEvent<unknown>) => void,
-      );
-    }
-  }
-
-  removeEventListener(
-    type: "message" | "error",
-    listener:
-      | ((event: MessageEvent<unknown>) => void)
-      | ((event: Event) => void),
-  ): void {
-    if (type === "message") {
-      this.hostMessageListeners.delete(
-        listener as (event: MessageEvent<unknown>) => void,
-      );
-    }
-  }
-
-  postMessage(
-    posted: CoLocatedRustWorkerRequest,
-    transfer?: Transferable[],
-  ): void {
-    if (this.terminated) {
-      return;
-    }
-    const request = postedCopy(posted, transfer);
-    queueMicrotask(() => {
-      if (!this.terminated) {
-        const event = new MessageEvent("message", { data: request });
-        for (const fn of this.workerListeners) {
-          fn(event);
-        }
-      }
-    });
-  }
-
-  emitPushEvent(event: CoLocatedRustWorkerMessage): void {
-    if (this.terminated) {
-      return;
-    }
-    const msg = new MessageEvent("message", { data: event });
-    for (const fn of this.hostMessageListeners) {
-      fn(msg);
-    }
-  }
-
-  terminate(): void {
-    this.terminated = true;
-    this.detach();
-    this.hostMessageListeners.clear();
-    this.host.dispose();
-  }
 }
 
 describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", () => {
   test("elects one leader, forwards follower commands, fans out invalidations, and fails over cleanly", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    const wasmModule = await WebAssembly.compile(wasmBytes);
-    const locks = new TestLockManager();
-    const hub = new LocalBroadcastHub();
-    const sharedBlobs = createInMemoryEngineBlobStore();
-
-    // Reuse one ChaCha20 SQLite handle across leader handover to simulate persistent OPFS storage.
-    let sharedDb: CoLocatedSqliteDatabase | null = null;
-    const sharedPersistentBackend: CoLocatedDatabaseBackend = {
-      async open(options) {
-        if (!sharedDb) {
-          sharedDb = await realSqliteWasmBackend.open({
-            ...options,
-            persistence: "memory",
-          });
-        }
-        return sharedDb;
-      },
-      async close() {},
-      async delete() {
-        if (sharedDb) {
-          await realSqliteWasmBackend.delete(sharedDb);
-          sharedDb = null;
-        }
-      },
-    };
+    const { blobs: sharedBlobs, hub, locks, wasmModule } = await browserParts();
+    const sharedPersistentBackend = createSharedDatabaseBackend();
 
     const openOptions: CoLocatedEngineOpenOptions = {
       cipher: "chacha20",
@@ -291,13 +178,85 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
     }
   });
 
+  test("a tab whose database another account has open does not wait for an engine", async () => {
+    const makeTab = await tabsOfOneDatabase("rust-coord-two-scopes");
+    const tabA = makeTab("tab-A", "scope-a");
+    const tabB = makeTab("tab-B", "scope-b");
+    try {
+      tabA.start();
+      await waitUntil(() => tabA.getState().status === "leader");
+      const search = (): Promise<unknown> =>
+        tabB
+          .execute({ method: "searchDocuments", query: "milk" })
+          .catch((error: unknown) => error);
+      tabB.start();
+      const askedBefore = search();
+      expect(tabB.getState().status).not.toBe("failed");
+      await waitUntil(() => tabB.getState().status === "failed");
+      for (const failure of [await askedBefore, await search()]) {
+        expect(String(failure)).toContain("different scopeKey");
+        expect(isEngineLostError(failure)).toBe(false);
+      }
+    } finally {
+      await tabB.close();
+      await tabA.close();
+    }
+  });
+
+  // They were made for what the engine before held. The next one can have the
+  // note open already, for another tab, and would take the old text for the new.
+  // A note it opened for a view that has closed since would stay open.
+  test("what waits for an open note while the engine is replaced is not sent to the next one", async () => {
+    const makeTab = await tabsOfOneDatabase("rust-coord-waiting-edit");
+    const localId = "doc-waiting-edit";
+    const open = {
+      method: "openDocumentSession",
+      params: { localId },
+    } as const;
+    const olderEdit = {
+      method: "applyDocumentSessionEdit",
+      params: { edit: { kind: "setText", text: "Older text" }, localId },
+    } as const;
+    const close = { localId, method: "closeDocumentSession" } as const;
+    let isFollowing = false;
+    let waiting: Promise<unknown[]> | undefined;
+    const tabA = makeTab("tab-A", "scope-a");
+    const tabB = makeTab("tab-B", "scope-a", (state) => {
+      const hasLeader = state.status === "follower" && state.leaderId !== null;
+      if (hasLeader) isFollowing = true;
+      if (hasLeader || !isFollowing || waiting) return;
+      waiting = Promise.all(
+        [open, olderEdit, close].map((command) =>
+          tabB.execute(command).catch((error: unknown) => error),
+        ),
+      );
+    });
+    try {
+      tabA.start();
+      await waitUntil(() => tabA.getState().status === "leader");
+      tabB.start();
+      await waitUntil(() => isFollowing);
+      await tabB.execute({
+        method: "saveDocument",
+        params: { documentKind: "note", localId, text: "Newer text" },
+      });
+
+      await tabA.close();
+      await waitUntil(() => waiting !== undefined);
+      const answers = (await waiting) ?? [];
+      expect(answers.map(isEngineLostError)).toEqual([true, true, true]);
+      await expect(tabB.execute(olderEdit)).rejects.toThrow("session_not_open");
+      expect(await tabB.execute(open)).toMatchObject({
+        snapshot: { text: "Newer text" },
+      });
+    } finally {
+      await tabA.close();
+      await tabB.close();
+    }
+  });
+
   test("rejects forged cross-tab lifecycle and worker-only commands, fans out push events, and handles deleteDatabase", async () => {
-    const wasmModule = await WebAssembly.compile(
-      new Uint8Array(await readFile(ENGINE_WASM_PATH)),
-    );
-    const locks = new TestLockManager();
-    const hub = new LocalBroadcastHub();
-    const blobs = createInMemoryEngineBlobStore();
+    const { blobs, hub, locks, wasmModule } = await browserParts();
     const openOptions: CoLocatedEngineOpenOptions = {
       cipher: "chacha20",
       dbName: "rust-coord-sec",
