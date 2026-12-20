@@ -201,6 +201,10 @@ mod tests_intent_replay_extra;
 #[cfg(test)]
 mod tests_intent_replay_holds;
 #[cfg(test)]
+mod tests_intent_undo_after_send;
+#[cfg(test)]
+mod tests_intent_undo_sync;
+#[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
 mod tests_live_sync_attach;

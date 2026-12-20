@@ -9,6 +9,7 @@ pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
 /// Cited container-path reconstruction from signed `dependencyManifestHashes`.
+mod cancelled_moves;
 pub mod cited_paths;
 mod cited_paths_floors;
 #[cfg(test)]

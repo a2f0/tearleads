@@ -73,11 +73,8 @@ fn finalize_sync_preserves_pending_or_blocked_placement_and_reconciles_parked() 
         },
     )
     .unwrap();
-    assert!(!back.intent_enqueued);
-    assert_eq!(
-        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-fin-p").unwrap(),
-        None
-    );
+    // The server may have made the move before, so the way back is queued too.
+    assert!(back.intent_enqueued);
 
     // 2. Blocked move onto unsynced local target: finalize_sync must likewise keep local target.
     let mut conn2 = setup_adopted_move("local-fin-b", "doc-fin-b", "intent-fin-b");

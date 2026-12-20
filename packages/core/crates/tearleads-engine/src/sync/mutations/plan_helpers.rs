@@ -22,7 +22,7 @@ use super::author::{ContainerDirectGrantInput, GroupPrincipalPolicyRef};
 pub(crate) struct ProjectionLeaf<'a> {
     pub(crate) container_id: &'a str,
     pub(crate) organization_id: &'a str,
-    pub(super) parent_id: Option<&'a str>,
+    pub(crate) parent_id: Option<&'a str>,
     pub(super) metadata_document_id: &'a str,
     pub(super) system_slot: Option<&'a str>,
     pub(super) epoch: u64,

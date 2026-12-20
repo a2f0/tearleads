@@ -22,12 +22,14 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
+use crate::editing::cancelled_moves::is_cancelled;
 use crate::editing::document_relink_intent::{
     mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
 };
 
 use super::SyncError;
 use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
+use super::cancelled_moves::settle_cancelled_placement;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
@@ -313,24 +315,32 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    if is_cancelled(intent) {
+        return settle_cancelled_placement(exec, storage, client, held, intent, now_iso);
+    }
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
+    // What was asked for before can have been accepted without an answer, so what
+    // this device has read until now does not show that a way back is not needed.
+    if targets.iter().any(|t| {
+        matches!(
+            t.operation,
+            IntentLinkOperation::Keep | IntentLinkOperation::Undo
+        )
+    }) {
+        exec.remove_verified_doc_projection(&intent.subject_id);
+    }
     let mut links = tearleads_core::canonical::collect_btree_set(
         targets
             .iter()
-            .filter(|t| {
-                matches!(
-                    t.operation,
-                    IntentLinkOperation::Link | IntentLinkOperation::Keep
-                )
-            })
+            .filter(|t| t.operation.is_wanted())
             .map(|t| t.container_id.clone()),
     );
     let mut unlinks = tearleads_core::canonical::collect_btree_set(
         targets
             .iter()
-            .filter(|t| t.operation == IntentLinkOperation::Unlink)
+            .filter(|t| !t.operation.is_wanted())
             .map(|t| t.container_id.clone()),
     );
     if links.is_empty() && unlinks.is_empty() {

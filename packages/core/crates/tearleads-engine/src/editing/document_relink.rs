@@ -20,11 +20,11 @@ use tearleads_client::repos::run_in_savepoint;
 use crate::sync::document_write::random_uuid_v4;
 use tearleads_core::canonical::{StringMap, collect_btree_set};
 
+use super::cancelled_moves::try_cancel_document_placement_intent;
 use super::document_relink_intent::{
     DocumentPlacementIntentWrite, ParkedPlacementState, classify_parked_placement_state,
     clear_parked_document_placement_intent, load_relink_doc_and_links, resolve_relink_primary,
-    try_cancel_document_placement_intent, write_document_placement_intent,
-    write_relink_projections,
+    write_document_placement_intent, write_relink_projections,
 };
 
 use super::error::EditingError;
@@ -119,24 +119,11 @@ fn coalesce_placement_targets(
     next_links: &BTreeSet<String>,
     effective_replace: bool,
 ) -> Vec<(IntentLinkOperation, String)> {
-    let mut merged = StringMap::from_pairs(
-        existing_targets
-            .iter()
-            .filter(|(_, op)| **op != IntentLinkOperation::Keep)
-            .map(|(cid, op)| (cid.clone(), *op)),
-    );
-    for cid in to_link {
-        if merged.get(cid) == Some(&IntentLinkOperation::Unlink) {
-            merged.remove(cid);
-        } else {
-            merged.insert(cid.clone(), IntentLinkOperation::Link);
-        }
-    }
-    for cid in to_unlink {
-        if merged.get(cid) == Some(&IntentLinkOperation::Link) {
-            merged.remove(cid);
-        } else {
-            merged.insert(cid.clone(), IntentLinkOperation::Unlink);
+    let mut merged = existing_targets.clone();
+    for (folders, is_wanted) in [(to_link, true), (to_unlink, false)] {
+        for cid in folders {
+            let next = IntentLinkOperation::after(merged.get(cid).copied(), is_wanted);
+            merged.insert(cid.clone(), next);
         }
     }
     if effective_replace {
@@ -258,11 +245,9 @@ fn persist_relink_intent<S: StoragePort + ?Sized>(
         return Ok(false);
     }
 
-    let has_unlink = coalesced
-        .iter()
-        .any(|(op, _)| *op == IntentLinkOperation::Unlink);
+    let has_unlink = coalesced.iter().any(|(op, _)| !op.is_wanted());
     let blocked_by_local_target = coalesced.iter().any(|(op, cid)| {
-        matches!(*op, IntentLinkOperation::Link | IntentLinkOperation::Keep)
+        op.is_wanted()
             && spec
                 .target_records
                 .get(cid)

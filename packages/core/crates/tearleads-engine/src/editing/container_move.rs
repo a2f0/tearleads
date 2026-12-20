@@ -2,15 +2,16 @@
 //! (`moveContainer`, `cancelContainerMove`, `discardBlockedContainerCreate`)
 //! plus shared hierarchy validation and intent-builder helpers.
 
-use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::container_hierarchy::{
-    ancestor_chain_len as repo_ancestor_chain_len, is_ancestor_or_self, subtree_max_height,
+    ancestor_chain_len as repo_ancestor_chain_len, is_ancestor_or_self, set_container_parent,
+    subtree_max_height, validate_container_reparent,
 };
 use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas,
-    delete_local_intent_by_lane_subject, discard_blocked_local_container_create, get_local_intent,
-    new_container_move_intent, retarget_unsynced_container_create_in_tx,
+    discard_blocked_local_container_create, get_local_intent, new_container_move_intent,
+    retarget_unsynced_container_create_in_tx,
 };
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
@@ -20,6 +21,7 @@ use tearleads_client::repos::run_in_savepoint;
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
+use super::cancelled_moves::{is_cancelled, queue_as_cancelled};
 use super::error::EditingError;
 use super::local_projection_queries::{ProjectionContainerNode, container_node_from_record};
 use super::session_types::{can_write_effective_access_level, normalize_effective_access_level};
@@ -108,15 +110,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
     spec: PersistMoveSpec<'_>,
 ) -> Result<bool, EditingError> {
     Ok(run_in_savepoint(storage, "move_container", |tx| {
-        let _ = tx.exec(&SqlQuery {
-            sql: r#"UPDATE "containers" SET parent_id = ?2, local_updated_at = ?3 WHERE id = ?1"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(spec.container_id.to_owned()),
-                SqlValue::Text(spec.target_parent_id.to_owned()),
-                SqlValue::Text(spec.now_iso.to_owned()),
-            ],
-        })?;
+        set_container_parent(tx, spec.container_id, spec.target_parent_id, spec.now_iso)?;
         if spec.is_local_only {
             if let Some(mut create_intent) =
                 get_local_intent(tx, LocalIntentLane::ContainerCreate, spec.container_id)?
@@ -151,14 +145,8 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             spec.target_parent_id,
             spec.now_iso,
         )?;
-        if original_source == spec.target_parent_id {
-            let _ = delete_local_intent_by_lane_subject(
-                tx,
-                LocalIntentLane::ContainerMove,
-                spec.container_id,
-            )?;
-            return Ok(false);
-        }
+        // The way back to `original_source` is queued too: that is only where the
+        // server had the folder, and it may have made the move since.
         let move_intent = new_container_move_intent(
             spec.next_intent_id,
             spec.container_id,
@@ -267,8 +255,41 @@ pub fn move_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     })
 }
 
+/// Queues the move of a folder that the server has as cancelled, with the folder
+/// back where it was, until a read shows where it is.
+fn cancel_synced_container_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: ContainerRecord,
+    intent: LocalIntentRecord,
+    now_iso: &str,
+) -> Result<CancelContainerMoveResult, EditingError> {
+    let is_asked_already = is_cancelled(&intent);
+    let is_waiting = intent.sync_status == LocalIntentSyncStatus::Pending;
+    let mut restored_parent_id = None;
+    if !(is_asked_already && is_waiting) {
+        run_in_savepoint(storage, "cancel_container_move", |tx| {
+            let mut cancelled = intent;
+            if !is_asked_already && let Some(ref source) = cancelled.source_container_id {
+                validate_container_reparent(tx, &container.id, source)?;
+                set_container_parent(tx, &container.id, source, now_iso)?;
+                retarget_unsynced_container_create_in_tx(tx, &container.id, source, now_iso)?;
+                restored_parent_id = Some(source.clone());
+                cancelled.target_container_id.clone_from(source);
+            }
+            queue_as_cancelled(tx, cancelled, now_iso)
+        })?;
+    }
+    let shown = get_container(storage, &container.id)?.unwrap_or(container);
+    Ok(CancelContainerMoveResult {
+        container: container_node_from_record(storage, &shown)?,
+        cancelled: !(is_asked_already && is_waiting),
+        restored_parent_id,
+    })
+}
+
 /// Cancels an active `container.move` local intent and restores `containers.parent_id`
-/// to the move intent's recorded `source_container_id` atomically.
+/// to the move intent's recorded `source_container_id` atomically. For a folder
+/// that the server has, the intent stays until a read shows where the folder is.
 ///
 /// # Errors
 /// Returns [`EditingError`] if the container is missing or the move intent lacks a source parent.
@@ -287,6 +308,9 @@ pub fn cancel_container_move<S: StoragePort + ?Sized>(
             restored_parent_id: None,
         });
     };
+    if container.server_created_at.is_some() {
+        return cancel_synced_container_move(storage, container, intent, now_iso);
+    }
     let Some(ref prev_parent) = intent.source_container_id else {
         return Err(EditingError::InvalidInput(format!(
             "container.move intent for '{container_id}' has no recorded previous parent"

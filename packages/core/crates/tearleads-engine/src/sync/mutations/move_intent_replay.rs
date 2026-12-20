@@ -15,6 +15,7 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
+use super::super::cancelled_moves::settle_cancelled_container_move;
 use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
@@ -27,6 +28,7 @@ use super::wire_types::{
     park_or_propagate_intent_http_error,
 };
 use super::workflows_move_recite::{MovedContainerOutcome, move_container};
+use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::step_recipient_refresh::MutationPorts;
 
 /// Outcome of replaying one `container.move` local intent.
@@ -189,6 +191,13 @@ where
                     .remove_verified_container_projection(&intent.target_container_id);
                 attempt = 1;
             }
+            // The server can have moved it since, without an answer reaching here.
+            Ok(MovedContainerOutcome::AlreadyApplied(_)) if used_primed && attempt == 0 => {
+                ports
+                    .exec
+                    .remove_verified_container_projection(&intent.subject_id);
+                attempt = 1;
+            }
             other => return other,
         }
     }
@@ -259,6 +268,12 @@ where
         rng,
         held,
     };
+    if is_cancelled(intent) {
+        return match settle_cancelled_container_move(&mut ports, intent, now_iso) {
+            Ok(()) => Ok(ContainerMoveReplayOutcome::Settled),
+            Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+        };
+    }
     match execute_move_with_primed_retry(&mut ports, &organization_id, intent, now_iso) {
         Ok(outcome) => settle_move_outcome(ports.exec, ports.storage, ports.held, intent, outcome),
         Err(err) => handle_move_replay_error(
@@ -336,7 +351,10 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         )
     };
     let mut park_message = reason.to_owned();
-    if let Some(ref prev_parent) = intent.source_container_id {
+    // A refused way back has no parent to go back to: the server has it elsewhere.
+    if let Some(ref prev_parent) = intent.source_container_id
+        && *prev_parent != intent.target_container_id
+    {
         let notice = LocalSyncNoticeRecord {
             id: random_uuid_v4(rng)?,
             kind: "container_move_reverted".to_owned(),

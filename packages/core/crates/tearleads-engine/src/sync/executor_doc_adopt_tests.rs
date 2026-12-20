@@ -302,7 +302,7 @@ fn denied_placement_intent_does_not_freeze_subsequent_peer_listings() {
 }
 
 #[test]
-fn canceling_adoption_queued_move_deletes_non_replace_intent() {
+fn moving_back_an_adoption_queued_move_undoes_what_the_server_may_have() {
     let mut conn = setup_adopted_move("local-cancel", "doc-cancel", "intent-cancel");
     assert!(
         get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-cancel")
@@ -312,11 +312,17 @@ fn canceling_adoption_queued_move_deletes_non_replace_intent() {
 
     let reverted = relink_doc_move(&mut conn, "local-cancel", "doc-cancel", "archive", "drafts");
     assert!(reverted.changed);
-    assert!(!reverted.intent_enqueued);
+    assert!(reverted.intent_enqueued);
     assert_eq!(reverted.primary_container_id, "drafts");
+    let back = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-cancel")
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-cancel").unwrap(),
-        None
+        sorted_intent_targets(&mut conn, &back.id),
+        vec![
+            (IntentLinkOperation::Undo, "archive".to_owned()),
+            (IntentLinkOperation::Keep, "drafts".to_owned()),
+        ]
     );
 }
 

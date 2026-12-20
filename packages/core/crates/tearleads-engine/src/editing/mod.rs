@@ -9,8 +9,9 @@ mod backfill_queries;
 /// Structured field-level, row-level, and text-span writer attribution/blame.
 pub mod blame;
 mod blame_types;
-mod container_metadata_ops;
 /// Container move, cancel-move, and blocked-create discard mutations.
+pub(crate) mod cancelled_moves;
+mod container_metadata_ops;
 pub mod container_move;
 /// Device-first container create, system-container ensure, rename, and icon mutations.
 pub mod container_mutations;

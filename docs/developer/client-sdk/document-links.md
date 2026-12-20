@@ -24,10 +24,31 @@ Trash), the Rust engine (`relink_document` in
 local access derivation stays anchored to server-accepted links until
 settlement
 ([`TLP-03-R15`](../../protocol-specification/tlp-03-container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15)).
-Unlink records a removal under a new revision and cancels any queued addition
-for that target. A partially
-successful replay cannot resurrect the removed link. Replay reads the parent and
-its targets in one serialized transaction.
+Unlink records a removal under a new revision. A partially successful replay
+cannot resurrect the removed link. Replay reads the parent and its targets in
+one serialized transaction.
+
+A queued addition or removal that the user takes back is never just dropped,
+because a request whose answer was lost may have been accepted. Each target says
+what is known of the server and what the user wants:
+
+| | Wanted | Not wanted |
+| --- | --- | --- |
+| **Not known to be on the server** | `link` | `undo` |
+| **Known to be on the server** | `keep` | `unlink` |
+
+Taking an addition back turns `link` into `undo`, and taking a removal back turns
+`unlink` into `keep`. Replay settles both from a fresh read of the document's
+head. It sends a request only if the head differs from what the user wants, so a
+document moved into a shared folder and back while offline is never shared. Only
+`keep` and `unlink` count for local access.
+
+"Cancel" sends nothing at all. The document is shown where it was, the intent
+stays queued with the hold `cancelled`, and one fresh read then shows the
+document in the folders that its head names. If that read is refused, the intent
+stays visible, and "Cancel" asks once more. Folder moves follow the same two
+rules: a move back is queued like any other, with its source still the last
+parent that the server is known to have accepted.
 
 Replay uses current, verified [writer
 projections](../../glossary/sync.md#writer-projection) to submit signed link

@@ -235,7 +235,7 @@ fn pending_document_placement_derives_access_from_server_links() {
         &[],
         "2026-04-01T00:03:01.000Z",
     );
-    assert!(back.changed && !back.intent_enqueued);
+    assert!(back.changed && back.intent_enqueued);
 
     let linked_admin = do_relink(
         &mut db,

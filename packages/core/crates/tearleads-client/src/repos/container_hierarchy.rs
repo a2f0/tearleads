@@ -269,7 +269,11 @@ pub fn repoint_unlinked_doc_primary<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn set_container_parent<S: StoragePort + ?Sized>(
+/// Puts a folder under `parent_id` on this device.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] on SQLite failure.
+pub fn set_container_parent<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_id: &str,
     parent_id: &str,

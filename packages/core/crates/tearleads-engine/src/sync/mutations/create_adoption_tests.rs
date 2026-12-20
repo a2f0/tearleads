@@ -391,14 +391,13 @@ fn post_hydration_move_cancel_retargets_unsynced_container_create() {
         .expect("mv");
     assert_eq!(mv.source_container_id.as_deref(), Some("drafts"));
 
-    // Move Home -> Drafts cancels container.move AND retargets container.create to Drafts.
+    // Move Home -> Drafts queues the way back AND retargets container.create to Drafts.
     let back = move_container(&mut db, &mut rng, "folder-f", "drafts", T2).expect("move back");
-    assert!(!back.intent_enqueued);
-    assert!(
-        get_local_intent(&mut db, LocalIntentLane::ContainerMove, "folder-f")
-            .expect("m")
-            .is_none()
-    );
+    assert!(back.intent_enqueued);
+    let mv = get_local_intent(&mut db, LocalIntentLane::ContainerMove, "folder-f")
+        .expect("m")
+        .expect("m");
+    assert_eq!(mv.target_container_id, "drafts");
     let create = get_local_intent(&mut db, LocalIntentLane::ContainerCreate, "folder-f")
         .expect("c")
         .expect("c");
