@@ -12,6 +12,7 @@ use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
+use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::complete_served_access_manifest_bundle;
 use super::super::projections_wire::HeldProjectionCitations;
@@ -183,6 +184,7 @@ where
         ctx.signer_public_keys,
         ctx.group_policies,
     )?;
+    check_stored_group_owners(storage, projection, ctx.group_policies)?;
     let plan =
         build_container_recite_plan(rng, projection, ctx.author, ctx.group_policies, ctx.now_iso)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
@@ -233,6 +235,7 @@ where
     for proj in descendant_projections {
         // Malformed or forged candidates ALWAYS fail hard before ranking/capping.
         verify_container_writer_projection(proj, &[], ctx.signer_public_keys, ctx.group_policies)?;
+        check_stored_group_owners(storage, proj, ctx.group_policies)?;
         let depth = proj
             .get("path")
             .and_then(Value::as_array)

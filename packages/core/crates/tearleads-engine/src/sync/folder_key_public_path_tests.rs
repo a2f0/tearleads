@@ -13,14 +13,12 @@ use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::TestRng;
 
-use super::SyncError;
-use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
-use super::folder_key_currency::FolderPublicKey;
-use super::folder_key_currency_fixture::{
-    DOCUMENT, HOME, NOTE, ROOT, Removed, SUB, device_from_before, last_kek,
-};
-use super::folder_key_repair_tests::sync_the_note;
-use super::folder_key_server_fixture::{Sent, Server, sync_the_file};
+use super::super::SyncError;
+use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
+use super::FolderPublicKey;
+use super::fixture::{DOCUMENT, HOME, NOTE, ROOT, Removed, SUB, device_from_before, last_kek};
+use super::repair_tests::sync_the_note;
+use super::server_fixture::{Sent, Server, sync_the_file};
 
 /// `DOCUMENT` in `home`, after Alice linked it into `SUB` before the removal.
 fn linked_into_sub(case: &mut Removed, home: &Value) -> Value {

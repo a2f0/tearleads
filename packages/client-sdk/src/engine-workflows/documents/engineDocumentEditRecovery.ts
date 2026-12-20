@@ -3,13 +3,10 @@ import type {
   EngineDocumentSessionSnapshot,
 } from "@tearleads/core/engine-wasm";
 import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
+import { hasEngineCode } from "../engineErrorCode";
 
 /** How often one edit may lose its engine before it counts as refused. */
 export const MAX_EDIT_ATTEMPTS = 3;
-
-function hasEngineCode(error: unknown, code: string): boolean {
-  return error instanceof Error && error.message.includes(`[${code}]`);
-}
 
 /** The engine is there and has no open session for the document. */
 function isSessionNotOpenError(error: unknown): boolean {

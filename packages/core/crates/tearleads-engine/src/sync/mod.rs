@@ -142,25 +142,10 @@ mod executor_types;
 mod executor_workflows;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
-/// Whether anything new may be encrypted for a folder's key.
 pub mod folder_key_currency;
+mod group_owners;
 #[cfg(test)]
-mod folder_key_currency_fixture;
-#[cfg(test)]
-mod folder_key_currency_tests;
-#[cfg(test)]
-mod folder_key_move_tests;
-#[cfg(test)]
-mod folder_key_new_device_tests;
-#[cfg(test)]
-mod folder_key_public_path_tests;
-mod folder_key_repair;
-#[cfg(test)]
-mod folder_key_repair_tests;
-#[cfg(test)]
-mod folder_key_server_fixture;
-#[cfg(test)]
-mod folder_key_signer_tests;
+mod group_owners_tests;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
@@ -177,6 +162,17 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod organization_admins;
+#[cfg(test)]
+mod organization_admins_directory_tests;
+#[cfg(test)]
+mod organization_admins_folder_fixtures;
+#[cfg(test)]
+mod organization_admins_folder_tests;
+#[cfg(test)]
+mod organization_admins_other_org_tests;
+#[cfg(test)]
+mod organization_admins_tests;
 mod origin;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
@@ -258,6 +254,10 @@ mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;
+mod step_policy_warmup_authority;
+mod step_policy_warmup_pages;
+#[cfg(test)]
+mod step_policy_warmup_pages_tests;
 mod step_policy_warmup_verify;
 mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.

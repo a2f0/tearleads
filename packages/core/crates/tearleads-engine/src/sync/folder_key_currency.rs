@@ -10,6 +10,33 @@ use serde_json::Value;
 use super::SyncError;
 use super::document_stale_heal_support::{collect_verified_container_heads, req_field};
 
+#[cfg(test)]
+#[path = "folder_key_currency_tests.rs"]
+mod currency_tests;
+#[cfg(test)]
+#[path = "folder_key_currency_fixture.rs"]
+mod fixture;
+#[cfg(test)]
+#[path = "folder_key_move_tests.rs"]
+mod move_tests;
+#[cfg(test)]
+#[path = "folder_key_new_device_tests.rs"]
+mod new_device_tests;
+#[cfg(test)]
+#[path = "folder_key_public_path_tests.rs"]
+mod public_path_tests;
+#[path = "folder_key_repair.rs"]
+mod repair;
+#[cfg(test)]
+#[path = "folder_key_repair_tests.rs"]
+mod repair_tests;
+#[cfg(test)]
+#[path = "folder_key_server_fixture.rs"]
+mod server_fixture;
+#[cfg(test)]
+#[path = "folder_key_signer_tests.rs"]
+mod signer_tests;
+
 /// A folder's public key, given out only while it is current.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderPublicKey {

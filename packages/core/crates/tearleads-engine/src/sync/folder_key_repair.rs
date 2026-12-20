@@ -4,10 +4,10 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
-use super::SyncError;
-use super::document_stale_heal_support::req_field;
-use super::mutations::{first_stale_kek_level_id, projection_for_wrapping};
-use super::step_recipient_refresh::MutationPorts;
+use super::super::SyncError;
+use super::super::document_stale_heal_support::req_field;
+use super::super::mutations::{first_stale_kek_level_id, projection_for_wrapping};
+use super::super::step_recipient_refresh::MutationPorts;
 
 impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
 where
@@ -23,7 +23,7 @@ where
     /// # Errors
     /// Returns [`SyncError::ContainerKekRepairInaccessible`] if this user may not
     /// renew one of them, or the error of the repair.
-    pub(super) fn folder_for_wrapping(
+    pub(in crate::sync) fn folder_for_wrapping(
         &mut self,
         projection: Value,
         now_iso: &str,

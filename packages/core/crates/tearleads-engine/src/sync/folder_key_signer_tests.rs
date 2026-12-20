@@ -8,14 +8,14 @@ use crate::sync_container_stale_projection_helpers::NOW;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
 use crate::test_support::TestRng;
 
-use super::SyncError;
-use super::content_key_signer_device::{Device, opens};
-use super::content_key_signer_fixture::{
+use super::super::SyncError;
+use super::super::content_key_signer_device::{Device, opens};
+use super::super::content_key_signer_fixture::{
     BundleSpec, ORG, content_key_bundle, document_projection, link_document,
 };
-use super::content_key_signer_folder::FIRST_KEY;
-use super::folder_key_currency_fixture::{Removed, SUB};
-use super::folder_key_public_path_tests::served_to_carol;
+use super::super::content_key_signer_folder::FIRST_KEY;
+use super::fixture::{Removed, SUB};
+use super::public_path_tests::served_to_carol;
 
 /// Carol edits a document that is in a folder of hers and in `SUB`, which she cannot
 /// open. Mallory never had access to either.

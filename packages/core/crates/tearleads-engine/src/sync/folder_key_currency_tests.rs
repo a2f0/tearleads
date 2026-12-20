@@ -18,15 +18,15 @@ use crate::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with
 use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng};
 use crate::test_support::TestRng;
 
-use super::attachments::unwrap_blob_content_key_from_targets;
-use super::crypto_kek::derive_container_kek_wrapping_key_pair;
-use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
-use super::executor_workflows::DocumentSyncPrefetchOptions;
-use super::folder_key_currency_fixture::{
+use super::super::attachments::unwrap_blob_content_key_from_targets;
+use super::super::crypto_kek::derive_container_kek_wrapping_key_pair;
+use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
+use super::super::executor_workflows::DocumentSyncPrefetchOptions;
+use super::super::hex_lower;
+use super::fixture::{
     DOCUMENT, EVERY_ANSWER, NOTE, Removed, SUB, Served, epoch_id, key_epoch_of, last_kek, served_in,
 };
-use super::folder_key_server_fixture::{Lane, Server, sync_the_file};
-use super::hex_lower;
+use super::server_fixture::{Lane, Server, sync_the_file};
 
 const QUERY: &str = "/containers/writer-projections/query";
 const REKEY_SUB: &str = "/containers/ctr-sub/rekey";
@@ -83,7 +83,7 @@ fn bob_cannot_read_a_new_note() {
     }
 }
 
-fn sync_the_note(l: &mut Lane<'_, '_>) -> Result<(), super::SyncError> {
+fn sync_the_note(l: &mut Lane<'_, '_>) -> Result<(), super::super::SyncError> {
     let options = DocumentSyncPrefetchOptions::default();
     l.exec
         .sync_document_with_prefetch(
@@ -303,7 +303,7 @@ fn change_key(
     deep: &Value,
     child: &Value,
     above: &Value,
-) -> Result<(), super::SyncError> {
+) -> Result<(), super::super::SyncError> {
     let aes = &PureRustBulkCrypto;
     let author = l.exec.author_for_organization("org-1");
     let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);

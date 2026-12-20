@@ -13,10 +13,10 @@ use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync_container_test_helpers::signer_keys_for;
 use crate::test_support::TestRng;
 
-use super::folder_key_currency_fixture::{Removed, SUB};
-use super::folder_key_repair_tests::moved_to;
-use super::folder_key_server_fixture::{Sent, Server};
-use super::step_projection_checkpoints::accept_container_projection;
+use super::super::step_projection_checkpoints::accept_container_projection;
+use super::fixture::{Removed, SUB};
+use super::repair_tests::moved_to;
+use super::server_fixture::{Sent, Server};
 
 const QUERY: &str = "/containers/writer-projections/query";
 const REKEY_SUB: &str = "/containers/ctr-sub/rekey";

@@ -1,4 +1,4 @@
-//! A server for the folders of [`super::folder_key_currency_fixture`].
+//! A server for the folders of [`super::fixture`].
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
@@ -21,13 +21,13 @@ use crate::sync_container_test_helpers::{
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, staged_pending_attachment};
 
-use super::SyncError;
-use super::executor::DefaultSyncLaneExecutor;
-use super::executor_attach::execute_attachment_sync;
-use super::folder_key_currency_fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
-use super::http::SyncHttpClient;
-use super::mutations::rebase_container_writer_projection;
-use super::projections_wire::HeldProjectionCitations;
+use super::super::SyncError;
+use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_attach::execute_attachment_sync;
+use super::super::http::SyncHttpClient;
+use super::super::mutations::rebase_container_writer_projection;
+use super::super::projections_wire::HeldProjectionCitations;
+use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 
 /// A server that keeps the folder keys it is sent, and answers queries with them.
 pub(super) struct Server {
