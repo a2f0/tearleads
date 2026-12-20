@@ -151,7 +151,7 @@ impl GroupPolicyWarmupStep {
         )?;
         match OrganizationDirectory::verify(bundle, &organization_id, &signers, existing_cp) {
             Ok(directory) => {
-                self.keep_if_long(bundle, deps.env.now_iso);
+                self.keep_if_needed_again(bundle, deps.env.now_iso);
                 let head = directory.head();
                 let _ = self.staged.stage_checkpoint(StagedPolicyCheckpoint {
                     principal_type: "organization",
@@ -202,7 +202,7 @@ impl GroupPolicyWarmupStep {
             Err(err) => return Err(err),
         };
         let admins = OrganizationAdmins::of_verified(directory, bundle)?;
-        self.keep_if_long(bundle, deps.env.now_iso);
+        self.keep_if_needed_again(bundle, deps.env.now_iso);
         self.record_staged_group(
             &admins_id,
             &organization_id,

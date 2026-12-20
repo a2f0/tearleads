@@ -410,7 +410,7 @@ pub fn vfs_readdir<S: StoragePort + ?Sized>(
             )));
         }
     }
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    tearleads_core::canonical::sort_stable_by(&mut entries, |a, b| a.name.cmp(&b.name));
     Ok(entries)
 }
 

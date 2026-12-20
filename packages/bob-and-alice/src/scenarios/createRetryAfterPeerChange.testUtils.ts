@@ -57,7 +57,7 @@ export interface LostCreate {
 }
 
 /**
- * `actor`'s first device creates a document in `folder`. The API commits the
+ * `device` of `actor` creates a document in `folder`. The API commits the
  * create and the device never sees the response: its connection is down from
  * then on, so it holds a create it still believes is unsent, and it queues
  * an edit behind it. With `seedOnly` the document is born with its text, so
@@ -69,8 +69,8 @@ export async function loseCommittedCreate(
   actor: User,
   folder: Folder,
   seedOnly = false,
+  device = actor.devices[0],
 ): Promise<LostCreate> {
-  const [device] = actor.devices;
   if (!device) throw new Error(`${actor.name} has no device`);
   const lost = device.transport.hold("after-response", isDocumentCreate);
   // The connection that drops the response stays down, so no retry reaches

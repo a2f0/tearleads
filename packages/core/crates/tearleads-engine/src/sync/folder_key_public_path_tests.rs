@@ -20,20 +20,24 @@ use super::fixture::{DOCUMENT, HOME, NOTE, ROOT, Removed, SUB, device_from_befor
 use super::repair_tests::sync_the_note;
 use super::server_fixture::{Sent, Server, sync_the_file};
 
-/// `DOCUMENT` in `home`, after Alice linked it into `SUB` before the removal.
-fn linked_into_sub(case: &mut Removed, home: &Value) -> Value {
-    let document = case.document_in(home);
-    let server = Server::of(&[home, &case.made_in], Some(&document));
+/// `document` after Alice linked it into `target`, or took it out of there,
+/// before the removal. `folders` are those that it is in, and `target`.
+pub(super) fn relinked(
+    case: &mut Removed,
+    document: Value,
+    folders: &[&Value],
+    (op, target): (DocumentLinkSetOp, &str),
+) -> Value {
+    let server = Server::of(folders, Some(&document));
     let mut lane = case.lane();
     lane.prime_verified_doc_projection(DOCUMENT.to_owned(), document);
     let mut before = device_from_before();
     std::mem::swap(&mut case.world.db, &mut before);
     let mut linked = None;
     let sent = case.run(lane, &server, |l| {
-        let op = DocumentLinkSetOp::Link;
         let aes = &PureRustBulkCrypto;
         mutate_document_link_set(
-            l.exec, l.db, l.client, aes, l.rng, l.held, DOCUMENT, SUB, op, NOW,
+            l.exec, l.db, l.client, aes, l.rng, l.held, DOCUMENT, target, op, NOW,
         )?;
         linked = l
             .exec
@@ -46,8 +50,15 @@ fn linked_into_sub(case: &mut Removed, home: &Value) -> Value {
     linked.unwrap()
 }
 
+/// `DOCUMENT` in `home`, after Alice linked it into `SUB` before the removal.
+fn linked_into_sub(case: &mut Removed, home: &Value) -> Value {
+    let (document, sub) = (case.document_in(home), case.made_in.clone());
+    let change = (DocumentLinkSetOp::Link, SUB);
+    relinked(case, document, &[home, &sub], change)
+}
+
 /// Every signed state in `folders`, the older ones too.
-fn states_of(folders: &[&Value]) -> Value {
+pub(super) fn states_of(folders: &[&Value]) -> Value {
     let list = |value: &Value| value.as_array().unwrap().clone();
     let mut states: Vec<Value> = Vec::new();
     for folder in folders {

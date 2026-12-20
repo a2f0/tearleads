@@ -21,6 +21,8 @@ use crate::commands_remote_org_remat_plan::speculative_share_projection;
 pub(super) use crate::tests_remote_mutations_fixtures::served;
 use crate::tests_remote_org_mutations::API;
 
+#[path = "tests_remote_org_founders.rs"]
+mod founders;
 #[path = "tests_remote_org_group_owners.rs"]
 mod owners;
 
@@ -169,24 +171,28 @@ impl Groups {
     /// The organization, with the live executor that a signed-in app has.
     fn live() -> Self {
         let mut groups = Self::new();
-        let mut credentials = live_actor(&groups.fx.alice, ORG_ID).credentials_json("seed");
+        groups.go_live();
+        groups
+    }
+
+    fn go_live(&mut self) {
+        let mut credentials = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
         credentials["author"]["signerDeviceId"] = json!("dev-1");
         let _ = call_ok(
-            &groups.host,
-            &mut groups.state,
+            &self.host,
+            &mut self.state,
             "syncInstallCredentials",
             &credentials,
         );
-        groups
     }
 
     /// Alice's container, shared with `group`.
     fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
             policy: group,
             access_level: "write",
         };
+        let projection = create(&[&self.container])["metadataProjection"].clone();
         self.share(&projection, &recipient, &StringMap::new(), actor)
     }
 

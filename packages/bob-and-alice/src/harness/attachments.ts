@@ -14,6 +14,17 @@ function decodeUtf8(bytes: Uint8Array | null): string | null {
   return bytes ? new TextDecoder().decode(bytes) : null;
 }
 
+/** Reads the document on `device` and leaves its store open. */
+export async function openNote(
+  world: World,
+  device: Device,
+  document: SharedDocument,
+): Promise<DocumentStore> {
+  const store = await readDocument(device, world.documentRef(document));
+  if (!store) throw device.failure("cannot open the document");
+  return store;
+}
+
 /** The attachment slots the API holds bindings for, read past any cache. */
 export async function listServerAttachmentSlotIds(
   device: Device,

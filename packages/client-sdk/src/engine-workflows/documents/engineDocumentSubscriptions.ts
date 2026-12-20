@@ -58,10 +58,13 @@ export function attachEngineDocumentSubscriptions(
       active = false;
       unsubscribe();
     };
+    const scope = state.runtime.state.domainScope;
     void client
       .dispatch({ method: "syncStatus" })
       .then((res) => {
-        if (res.kind === "syncStatus") {
+        // An answer from before another sign-in says nothing about its sync.
+        const isCurrent = state.runtime.state.domainScope === scope;
+        if (res.kind === "syncStatus" && isCurrent) {
           applySyncStatus(res.status);
         }
       })

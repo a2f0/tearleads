@@ -389,9 +389,11 @@ pub(super) fn load_remote_sync_state_snapshot<S: StoragePort + ?Sized>(
     organization_id: &str,
 ) -> Result<RemoteSyncStateSnapshot, SyncError> {
     let (container_ids, container_rows) = load_container_scope(tx, organization_id)?;
-    let container_id_set: BTreeSet<String> = container_ids.iter().cloned().collect();
+    let container_id_set: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(container_ids.iter().cloned());
     let doc_scope = load_document_scope(tx, organization_id, &container_id_set)?;
-    let doc_local_set: BTreeSet<String> = doc_scope.document_local_ids.iter().cloned().collect();
+    let doc_local_set: BTreeSet<String> =
+        tearleads_core::canonical::collect_btree_set(doc_scope.document_local_ids.iter().cloned());
     let (cleared_principal_policy_count, principal_keys) =
         load_principal_scope(tx, organization_id)?;
 

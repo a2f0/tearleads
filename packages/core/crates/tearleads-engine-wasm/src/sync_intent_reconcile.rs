@@ -24,11 +24,10 @@ pub(crate) fn listed_group_names_roots<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<BTreeSet<String>, RepoError> {
     let claims = list_claimed_child_roles(storage, None)?;
-    Ok(claims
-        .into_iter()
-        .filter(is_group_names_folder)
-        .map(|claim| claim.container_id)
-        .collect())
+    let folders = claims.into_iter().filter(is_group_names_folder);
+    Ok(tearleads_core::canonical::collect_btree_set(
+        folders.map(|claim| claim.container_id),
+    ))
 }
 
 /// Whether a listed folder under `parent_id` claims the role of `folder`, which
