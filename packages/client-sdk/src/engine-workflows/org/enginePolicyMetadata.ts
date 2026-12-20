@@ -143,7 +143,9 @@ export async function loadEngineOrgMetadataContainer(
   // asked first but proves no more than a claim.
   const candidates = [
     ...containers.filter((c) => c.systemSlot === slot),
-    ...containers.filter((c) => c.claimedSystemSlot === slot),
+    ...containers.filter(
+      (c) => c.systemSlot !== slot && c.claimedSystemSlot === slot,
+    ),
   ];
   let isUnavailable = false;
   for (const candidate of candidates) {

@@ -274,6 +274,20 @@ impl WasmSyncRuntime {
         out
     }
 
+    /// Whether the folder's record names `document_id`. A folder whose name document
+    /// changed can wait for two of them, and one request may name it only once.
+    fn is_name_held<H: EngineHostCallbacks>(
+        storage: &mut HostStoragePort<'_, H>,
+        container_id: &str,
+        document_id: &str,
+    ) -> bool {
+        get_container(storage, container_id)
+            .ok()
+            .flatten()
+            .and_then(|folder| folder.metadata_document_id)
+            .is_some_and(|held| held == document_id)
+    }
+
     pub(crate) fn select_meta_prefetch_targets<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -308,6 +322,7 @@ impl WasmSyncRuntime {
                         .as_ref()
                         .is_some_and(|exec| exec.has_prefetched_doc_projection(did))
                     && Self::has_warm_ancestor(&mut storage, &warm_cids, Some(lid.as_str()))
+                    && Self::is_name_held(&mut storage, lid, did)
             })
             .map(|(_, lid, did)| (lid.clone(), did.clone()))
             .collect()

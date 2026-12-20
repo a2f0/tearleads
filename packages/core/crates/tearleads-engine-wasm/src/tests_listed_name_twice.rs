@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use serde_json::{Value, json};
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
 use crate::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
@@ -57,6 +58,29 @@ fn a_refresh_ends_once_both_roles_are_checked() {
     }
     let refresh = &state.sync.as_ref().unwrap().root_listing_refresh;
     assert!(refresh.is_confirmed(), "{refresh:?}");
+}
+
+/// The server refuses a request that names a folder twice.
+#[test]
+fn a_folder_that_waits_for_two_names_is_asked_for_once() {
+    let (host, mut state, _status) = read_listing(&[(FOLDER_ID, Some(SLOT))]);
+    let sync = state.sync.as_mut().unwrap();
+    let warm = json!({ "containerId": ROOT_ID });
+    let _ = sync
+        .engine
+        .held_citations_mut()
+        .insert_kek_level(warm)
+        .unwrap();
+    let ready = ["name-of-an-earlier-listing", LISTED_NAME]
+        .map(|name| (true, FOLDER_ID.to_owned(), name.to_owned()));
+    let asked = sync.select_meta_prefetch_targets(
+        &host,
+        CONTAINER_METADATA_APP_KIND,
+        ROOT_ID,
+        "name-of-the-root",
+        &ready,
+    );
+    assert_eq!(asked, [(FOLDER_ID.to_owned(), LISTED_NAME.to_owned())]);
 }
 
 /// The folder that really has the name is read too.

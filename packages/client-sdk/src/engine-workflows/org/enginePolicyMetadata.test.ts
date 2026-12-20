@@ -154,6 +154,13 @@ test("a confirmed role comes before a claimed one, and other organizations do no
   const both = engineWith([{ ...claimed, signedSlot: null }, confirmed]);
   await loadEngineOrgMetadataContainer(both.client, ORGANIZATION_ID);
   expect(both.asked).toEqual(["metadata"]);
+  const twice = engineWith([
+    { ...claimed, signedSlot: null, systemSlot: SLOT },
+  ]);
+  await expect(
+    loadEngineOrgMetadataContainer(twice.client, ORGANIZATION_ID),
+  ).rejects.toThrow("has not been discovered");
+  expect(twice.asked).toEqual(["listed"]);
   const other = engineWith([{ ...claimed, organizationId: "org-bob" }]);
   await expect(
     loadEngineOrgMetadataContainer(other.client, ORGANIZATION_ID),

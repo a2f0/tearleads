@@ -119,7 +119,7 @@ pub fn list_claimed_child_roles<S: StoragePort + ?Sized>(
         r#"SELECT r.container_id, r.system_slot, c.metadata_document_id, c.organization_id
            FROM "container_role_claims" r
            INNER JOIN "containers" c ON c.id = r.container_id
-           WHERE c.parent_id IS ?1 AND c.metadata_document_id IS NOT NULL
+           WHERE c.parent_id IS ?1 AND c.metadata_document_id <> ''
            ORDER BY r.container_id ASC"#,
         vec![opt_text_bind(parent_id)],
     )?;
