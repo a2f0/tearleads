@@ -49,7 +49,10 @@ the document's verified head, which must not be older than its own checkpoints
 If any of this fails, or the user may no longer read the document, nothing is
 signed. The client sets the document's local
 folders to the signed ones, unless a move made on this device is still to be
-sent, counts the document as kept, and goes on with the rest. An unlink is checked
+sent, counts the document as kept, and goes on with the rest. A note made on this
+device whose document somebody else created is kept too: it is freed from that
+document first, as [TLP-04](../protocol-specification/tlp-04-document-sync.md)
+describes. An unlink is checked
 the same way against the exact head that it is signed for. The API refuses a purge
 or unlink signed for an older head, so a move that commits in between also keeps
 the document. Its local folders are then corrected by the next sync.

@@ -46,6 +46,31 @@ test("a false organization that was accepted is not called refused", () => {
   ).toBe(accepted);
 });
 
+test("a note tied to somebody else's document asks to be saved as a copy", () => {
+  const wrongly = {
+    code: "signer_mismatch",
+    operation: "document.adoption.verify",
+  } as const;
+  const { explanation, recovery } = getSecurityIncidentGuidance(wrongly);
+  expect(recovery).toBe("copy");
+  expect(explanation).toContain("somebody else created");
+  expect(explanation).toContain("your text is still here");
+  expect(
+    getSecurityIncidentGuidance({ ...wrongly, operation: "document.sync" })
+      .recovery,
+  ).toBe("report");
+  expect(
+    getSecurityIncidentGuidance({ ...wrongly, code: "hash_mismatch" }).recovery,
+  ).toBe("report");
+  expect(
+    listSecurityIncidentRecoveries([
+      { code: "rollback", operation },
+      wrongly,
+      { code: "object_mismatch", operation: "organization.accepted" },
+    ]),
+  ).toEqual(["disclosed", "copy", "restore"]);
+});
+
 test("recoveries are listed once each, most urgent first", () => {
   expect(
     listSecurityIncidentRecoveries([

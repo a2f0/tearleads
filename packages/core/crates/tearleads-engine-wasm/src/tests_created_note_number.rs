@@ -105,14 +105,33 @@ impl Device {
         mark_container_synced(&self.host, FOLDER, "meta-folder-1");
     }
 
-    /// Rows as an earlier version left them.
-    fn forget_salts(&self) {
+    fn exec(&self, sql: &str) {
         let mut storage = HostStoragePort::new(&self.host);
         let query = SqlQuery {
-            sql: r#"UPDATE "documents" SET peer_salt = NULL"#.to_owned(),
+            sql: sql.to_owned(),
             bindings: vec![],
         };
         let _ = storage.exec(&query).unwrap();
+    }
+
+    /// Rows as an earlier version left them.
+    fn forget_salts(&self) {
+        self.exec(r#"UPDATE "documents" SET peer_salt = NULL"#);
+    }
+
+    /// One of the app's own folders, which has the same id in every database.
+    fn set_up_contacts(&mut self, icon: &Value) {
+        let _ = self.call(
+            "ensureSystemContainer",
+            json!({
+                "parentId": ROOT_ID,
+                "organizationId": ORG_ID,
+                "systemSlot": "contacts",
+                "name": "Contacts",
+                "icon": icon,
+                "deferRemoteSync": true,
+            }),
+        );
     }
 
     fn rename(&mut self, folder: &str, name: &str) {
@@ -168,28 +187,42 @@ fn a_folder_renamed_before_its_name_was_read_gets_one_new_number() {
     });
 }
 
-/// The folder has the same id in every database. It gets its icon in a second step,
-/// as an older one does, and the row may have got a new salt by then.
+/// The folder gets its icon in a second step, as an older one does.
 #[test]
 fn a_system_folder_that_is_set_up_again_gets_another_number() {
     let folder = derive_system_container_id(ROOT_ID, "contacts");
     assert_new_number_each_time(CONTAINER_METADATA_APP_KIND, &folder, |device| {
-        for icon in [Value::Null, "lucide:users".into()] {
-            let _ = device.call(
-                "ensureSystemContainer",
-                json!({
-                    "parentId": ROOT_ID,
-                    "organizationId": ORG_ID,
-                    "systemSlot": "contacts",
-                    "name": "Contacts",
-                    "icon": icon,
-                    "deferRemoteSync": true,
-                }),
-            );
-        }
+        device.set_up_contacts(&Value::Null);
+        device.set_up_contacts(&"lucide:users".into());
         let folder = derive_system_container_id(ROOT_ID, "contacts");
         device.rename(&folder, "Renamed");
     });
+}
+
+/// Removing a folder leaves the row of its name document behind.
+#[test]
+fn a_folder_that_is_created_again_after_its_removal_gets_another_number() {
+    let mut device = device(11);
+    let folder = derive_system_container_id(ROOT_ID, "contacts");
+    let [first, second] = [(); 2].map(|()| {
+        device.set_up_contacts(&Value::Null);
+        let (writers, salt) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
+        assert_eq!(writers, [number(&folder, salt.as_deref())]);
+        // An earlier version raised this when the server had refused the number.
+        device.exec(r#"UPDATE "documents" SET recovery_generation = 1"#);
+        for table in ["containers", "document_history_checkpoints"] {
+            let column = if table == "containers" {
+                "id"
+            } else {
+                "local_id"
+            };
+            device.exec(&format!(
+                r#"DELETE FROM "{table}" WHERE {column} = '{folder}'"#
+            ));
+        }
+        writers
+    });
+    assert_ne!(first, second);
 }
 
 #[test]
@@ -205,7 +238,7 @@ fn a_note_from_an_earlier_version_keeps_its_number() {
     let (after, salt) = device.writers("documents", CARD);
     assert_eq!(salt, None);
     assert!(after.contains(&number(CARD, None)));
-    assert!(after.len() <= before.len() + 1);
+    assert_eq!(after.len(), before.len() + 1);
 }
 
 #[test]

@@ -1,7 +1,10 @@
-//! Duplicate local-document cleanup and foreign-create failure helpers shared
-//! by document promotion and discovery adoption.
+//! Duplicate local-document cleanup and foreign-create failure helpers of
+//! document promotion and sync.
 
-use tearleads_client::ports::StoragePort;
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
     clear_document_create_targets, delete_document_local_records, find_document_by_server_id,
@@ -9,22 +12,41 @@ use tearleads_client::repos::documents::{
     set_document_sync_failure,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
+use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
+use crate::auth::derive_stable_document_id;
 use crate::crdt::document_shape::{
     RawFieldValue, list_document_attachments, list_document_rows, read_document_text,
     read_raw_structured_fields,
 };
+use crate::editing::DOCUMENTS_APP_KIND;
 use crate::materializer::delete_document_projections;
 
 use super::SyncError;
+use super::adopt_decisions::document_creator;
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_promote::LocalDocumentPromoteOutcome;
+use super::executor_trust::fetch_and_verify_document_projection;
+use super::http::SyncHttpClient;
+use super::projections_citations::HeldProjectionCitations;
+use super::remote_reset::{RESET_DOC_COMMON_COLS, run_sync_savepoint};
+use super::remote_reset_clear::queue_whole_document;
+use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::tail_settlement::reconstruct_document_from_storage;
 
 const FOREIGN_DOCUMENT_CREATE_MSG: &str =
     "Document create conflict belongs to another container or organization";
 
 const SELF_CONTACT_LOCAL_ID_PREFIX: &str = "self_contact_v1_";
+
+/// Names a profile of an organization, which any of its admins may create.
+const ORGANIZATION_PROFILE_LOCAL_ID_PREFIX: &str = "org-profile:";
+
+/// Operation of the incident that [`leave_foreign_document`] records.
+const DOCUMENT_ADOPTION_OPERATION: &str = "document.adoption.verify";
 
 pub(super) fn is_foreign_document_create_failure(failure: &DocumentSyncFailure) -> bool {
     matches!(
@@ -63,17 +85,7 @@ pub(super) fn park_foreign_document_create<S: StoragePort + ?Sized>(
         if live_cid.as_deref() != Some(expected_container_id) {
             return Ok(());
         }
-        let _ = set_document_sync_failure(
-            tx,
-            app_kind,
-            local_id,
-            &DocumentSyncFailure::Failed {
-                code: Some(FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE.to_owned()),
-                message: FOREIGN_DOCUMENT_CREATE_MSG.to_owned(),
-                attempted_at: now_iso.to_owned(),
-            },
-            now_iso,
-        )?;
+        record_foreign_document_create(tx, app_kind, local_id, now_iso)?;
         clear_document_create_targets(tx, app_kind, local_id)?;
         parked = true;
         Ok(())
@@ -89,6 +101,271 @@ pub(super) fn park_foreign_document_create<S: StoragePort + ?Sized>(
             document_id: assigned_doc_id,
         })
     }
+}
+
+/// A note, and the document of the server that this device holds it for.
+#[derive(Clone, Copy)]
+pub(super) struct HeldNote<'a> {
+    pub(super) app_kind: &'a str,
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+}
+
+impl<'a> HeldNote<'a> {
+    pub(super) const fn new(app_kind: &'a str, local_id: &'a str, document_id: &'a str) -> Self {
+        Self {
+            app_kind,
+            local_id,
+            document_id,
+        }
+    }
+}
+
+/// Whether `document_id` is an id that this device or its user gave the note.
+fn was_made_here(note: &DocumentRecord, document_id: &str) -> bool {
+    note.local_id != document_id
+        && (note.recovery_document_id.as_deref() == Some(document_id)
+            || derive_stable_document_id(&note.local_id) == document_id)
+}
+
+/// Reports whether a note must not sync as the document that `doc_projection`
+/// proves, and frees it from that document.
+///
+/// The server id of a note made on this device follows from the note itself, or
+/// from a secret of this user after a purge, so only this user can have created
+/// the document of that id. An earlier version took the id from an unsigned
+/// listing and could so tie a note to a document that somebody else had created,
+/// whose key then protected the note's text. The text of such a note stays, as a
+/// copy that cannot sync, and a security incident names the note. All of it waits
+/// to be sent again, as the stranger's document may already have got a part. Who
+/// moved the document later, and where it is now, do not matter.
+///
+/// A document that came from the server has the server's id for its local id. It
+/// may be anybody's, also after a reset that keeps the id for its recovery.
+fn leave_foreign_document<S, R>(
+    storage: &mut S,
+    rng: &mut R,
+    exec: &DefaultSyncLaneExecutor,
+    held: HeldNote<'_>,
+    doc_projection: &Value,
+    api_origin: &str,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let HeldNote {
+        app_kind,
+        local_id,
+        document_id,
+    } = held;
+    if app_kind != DOCUMENTS_APP_KIND || local_id.starts_with(ORGANIZATION_PROFILE_LOCAL_ID_PREFIX)
+    {
+        return Ok(false);
+    }
+    let Some(note) = get_document(storage, app_kind, local_id)? else {
+        return Ok(false);
+    };
+    if note.document_id.is_none() && is_foreign_document_create_failure(&note.sync_failure) {
+        return Ok(true);
+    }
+    if !was_made_here(&note, document_id)
+        || document_creator(doc_projection) == Some(exec.author().signer_user_id.as_str())
+    {
+        return Ok(false);
+    }
+    if note.document_id.as_deref() != Some(document_id) {
+        // Freed before and moved since: a pass that was asked for earlier ends here.
+        return Ok(true);
+    }
+    run_sync_savepoint(storage, "leave_foreign_document", |tx| {
+        free_note_from_document(tx, app_kind, local_id, document_id, now_iso)?;
+        queue_whole_document(tx, rng, app_kind, local_id, now_iso)?;
+        let incident = SecurityIncidentWrite {
+            trust_domain: Some(api_origin.to_owned()),
+            code: "signer_mismatch".to_owned(),
+            operation: DOCUMENT_ADOPTION_OPERATION.to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some(local_id.to_owned()),
+            organization_id: None,
+            evidence_hashes: BTreeMap::new(),
+            detected_at: now_iso.to_owned(),
+            last_detected_at: now_iso.to_owned(),
+            occurrence_count: 1,
+        };
+        let _ = append_security_incident(tx, &incident)?;
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+/// Does that for a pass, with the document that it has just read.
+pub(super) fn leave_foreign_document_in_pass<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    held: HeldNote<'_>,
+    doc_projection: &Value,
+) -> Result<bool, SyncError> {
+    leave_foreign_document(
+        deps.storage,
+        deps.rng,
+        deps.exec,
+        held,
+        doc_projection,
+        deps.env.api_origin,
+        deps.env.now_iso,
+    )
+}
+
+/// Does the same for a note that the user deletes for good. They chose a note of their
+/// own, not the document of somebody else, which the deletion would take instead.
+pub(super) fn is_freed_before_purge<S, H, K, R>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    rng: &mut R,
+    client: &SyncHttpClient<'_, H, K>,
+    held: HeldNote<'_>,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let api_origin = client.api_origin();
+    leave_foreign_document(
+        storage,
+        rng,
+        exec,
+        held,
+        doc_projection,
+        api_origin,
+        now_iso,
+    )
+}
+
+/// Does the same for a note that waits to be moved, before its move is sent: the
+/// move would change the folders of somebody else's document, and would hold the
+/// note's own check back for as long as it is refused.
+pub(super) fn leave_foreign_document_before_move<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    rng: &mut R,
+    client: &mut SyncHttpClient<'_, H, K>,
+    citations: &mut HeldProjectionCitations,
+    waiting_move: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let document_id = waiting_move.subject_id.as_str();
+    let app_kind = exec.default_app_kind.clone();
+    let note = find_document_by_server_id(storage, &app_kind, document_id)?;
+    // The move of any other document goes on without this read.
+    let Some(note) = note.filter(|note| was_made_here(note, document_id)) else {
+        return Ok(false);
+    };
+    let cached = exec.cached_document_projection(storage, document_id)?;
+    let doc_projection = if let Some(cached) = cached {
+        cached
+    } else {
+        // The move finds it in the cache, so this is no request of its own.
+        let read = fetch_and_verify_document_projection(
+            exec,
+            storage,
+            client,
+            citations,
+            document_id,
+            now_iso,
+        )?;
+        exec.insert_verified_doc_projection(document_id.to_owned(), read.clone());
+        read
+    };
+    let held = HeldNote {
+        app_kind: &app_kind,
+        local_id: &note.local_id,
+        document_id,
+    };
+    let api_origin = client.api_origin();
+    leave_foreign_document(
+        storage,
+        rng,
+        exec,
+        held,
+        &doc_projection,
+        api_origin,
+        now_iso,
+    )
+}
+
+pub(super) fn free_note_from_document<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let text = |value: &str| SqlValue::Text(value.to_owned());
+    let _ = tx.exec(&SqlQuery {
+        sql: format!(
+            r#"UPDATE "documents"
+               SET {RESET_DOC_COMMON_COLS}, effective_access_level = 'admin'
+               WHERE app_kind = ?1 AND local_id = ?2"#
+        ),
+        bindings: vec![text(app_kind), text(local_id)],
+    })?;
+    for (sql, id) in [
+        (
+            r#"UPDATE "document_projection" SET document_id = NULL WHERE local_id = ?1"#,
+            local_id,
+        ),
+        (
+            r#"UPDATE "contact_projection" SET document_id = NULL WHERE local_id = ?1"#,
+            local_id,
+        ),
+        (
+            r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
+            document_id,
+        ),
+        (
+            r#"DELETE FROM "document_listing_revalidations" WHERE document_id = ?1"#,
+            document_id,
+        ),
+    ] {
+        let _ = tx.exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: vec![text(id)],
+        })?;
+    }
+    let placement = LocalIntentLane::DocumentPlacement;
+    let _ = delete_local_intent_by_lane_subject(tx, placement, document_id)?;
+    record_foreign_document_create(tx, app_kind, local_id, now_iso)
+}
+
+fn record_foreign_document_create<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let _ = set_document_sync_failure(
+        tx,
+        app_kind,
+        local_id,
+        &DocumentSyncFailure::Failed {
+            code: Some(FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE.to_owned()),
+            message: FOREIGN_DOCUMENT_CREATE_MSG.to_owned(),
+            attempted_at: now_iso.to_owned(),
+        },
+        now_iso,
+    )?;
+    Ok(())
 }
 
 pub(super) fn is_unedited_auto_self_contact_duplicate<S: StoragePort + ?Sized>(

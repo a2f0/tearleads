@@ -8,6 +8,11 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# Reads decimal numbers with `serde_json`, for a build that links it anyway.
+# The standard library's reader and its tables are then left out.
+serde-json = ["dep:serde_json"]
+
 [dependencies]
 aes-gcm.workspace = true
 fips203.workspace = true
@@ -15,6 +20,7 @@ fips204.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
 ryu-js.workspace = true
+serde_json = { workspace = true, optional = true }
 sha2.workspace = true
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
 thiserror.workspace = true

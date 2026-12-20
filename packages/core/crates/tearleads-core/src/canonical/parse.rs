@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use super::double::read_double;
 use super::value::{CanonicalJson, CanonicalNumber, CanonicalObject};
 use crate::verification::KeyingVerificationError;
 
@@ -201,14 +202,8 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
-        // `str::parse` rounds to the nearest double, ties to even, as
-        // ECMAScript reads a numeric literal; a magnitude too large reads as
-        // infinity and is refused as not finite.
-        let parsed = integer.or_else(|| {
-            self.text
-                .get(start..self.position)
-                .and_then(|token| token.parse::<f64>().ok())
-        });
+        // A magnitude too large reads as infinity and is refused as not finite.
+        let parsed = integer.or_else(|| self.text.get(start..self.position).map(read_double));
         match parsed {
             Some(value) => CanonicalNumber::new(value).map(CanonicalJson::Number),
             None => self.malformed(),

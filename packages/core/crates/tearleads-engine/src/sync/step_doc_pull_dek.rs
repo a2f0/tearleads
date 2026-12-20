@@ -15,6 +15,7 @@ use super::document_stale_heal_support::{collect_document_container_keks, req_fi
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_authz::build_document_write_authorizations_for_updates;
 use super::executor_doc_adopt_move::folder_shown_after_read;
+use super::executor_doc_pull::draw_new_row_salt;
 use super::executor_keys::open_bundle_sealed_dek_keyring;
 use super::projections::recover_document_dek_epochs;
 use super::projections_logs::RecoveredDocumentDeks;
@@ -399,6 +400,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     let doc_peer_id = deps
         .exec
         .peer_id_for_document(deps.storage, app_kind, local_id)?;
+    let new_row_salt = draw_new_row_salt(deps.storage, deps.rng, app_kind, local_id)?;
     let auths = build_document_write_authorizations_for_updates(
         doc_projection,
         &page.response.content_key_bundles,
@@ -432,6 +434,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
                 None
             },
             rebuild_budget_bytes: None,
+            new_row_salt: new_row_salt.as_deref(),
             projection_metadata: (app_kind != crate::editing::CONTAINER_METADATA_APP_KIND)
                 .then_some(&proj_meta),
             now_iso: deps.env.now_iso,

@@ -14,7 +14,7 @@ use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::ContainerMutationContext;
 use crate::sync::projections_logs::recover_document_dek_epochs;
-use crate::sync::{SyncError, build_document_write_authorizations_for_updates};
+use crate::sync::{SyncError, build_document_write_authorizations_for_updates, draw_new_row_salt};
 
 use super::SeedError;
 use super::container_metadata::{CONTAINER_METADATA_APP_KIND, read_container_map_display};
@@ -82,6 +82,7 @@ where
     let (link_set_hash, target_hash) = extract_frontier_hashes(doc_projection)?;
     let normalized_proj = normalize_doc_projection_ids(doc_projection, document_id);
     let own_peer_id = random_peer_id(rng)?;
+    let new_row_salt = draw_new_row_salt(storage, rng, app_kind, local_id)?;
     let mut pull_cursor: Option<String> = None;
     let mut fetched_dek_log = false;
     let mut historical_bundles: Vec<Value> = Vec::new();
@@ -136,6 +137,7 @@ where
                 is_first_page: page_idx == 0,
                 sent_processed_cursor: None,
                 rebuild_budget_bytes: None,
+                new_row_salt: new_row_salt.as_deref(),
                 projection_metadata: None,
                 now_iso: mutation_ctx.now_iso,
             },

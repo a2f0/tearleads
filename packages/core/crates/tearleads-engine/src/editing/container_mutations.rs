@@ -25,7 +25,7 @@ use crate::crdt::{
 };
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use crate::sync::{RecordWriter, resolve_record_writer};
+use crate::sync::{RecordWriter, new_record_writer, resolve_record_writer};
 
 use super::container_metadata_ops::{
     MetadataEditSpec, build_next_meta_record, persist_container_metadata_edit,
@@ -272,10 +272,9 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         local_created_at: input.now_iso.to_owned(),
         local_updated_at: input.now_iso.to_owned(),
     };
-    let kind = CONTAINER_METADATA_APP_KIND;
-    let (seed, user) = (input.runtime_seed, input.user_id);
-    let writer = resolve_record_writer(storage, rng, kind, &container_id, seed, user)?;
-    let meta_rows = build_initial_container_meta_rows(
+    // A row can be left of an earlier folder with this id, but not its history.
+    let writer = new_record_writer(rng, &container_id, input.runtime_seed, input.user_id)?;
+    let mut meta_rows = build_initial_container_meta_rows(
         rng,
         &record,
         trimmed_name,
@@ -297,6 +296,9 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
 
     run_in_savepoint(storage, "create_child_container", |tx| {
         upsert_container(tx, &record)?;
+        if let Some(left) = get_document(tx, CONTAINER_METADATA_APP_KIND, &container_id)? {
+            meta_rows.meta_doc_row.recovery_generation = left.recovery_generation;
+        }
         let _ = upsert_document(tx, &meta_rows.meta_doc_row)?;
         if !save_history_checkpoint_cas(tx, &meta_rows.checkpoint, None)? {
             return Err(RepoError::Conflict(format!(

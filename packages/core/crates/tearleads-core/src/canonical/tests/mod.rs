@@ -1,4 +1,5 @@
 mod domain;
+mod double;
 mod json;
 mod json_refusals;
 mod names;
