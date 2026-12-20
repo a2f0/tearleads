@@ -17,7 +17,8 @@ use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
-use super::mutations::ancestor_repair::first_stale_document_container;
+use super::folder_key_currency::assert_linked_folder_keys_current;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
@@ -105,6 +106,8 @@ impl DocumentSyncStepMachine {
             };
             return Ok(None);
         }
+        // Before anything is asked for, as an edit could not be sent afterwards.
+        assert_linked_folder_keys_current(&proj)?;
         let doc_peer_id =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
@@ -216,12 +219,6 @@ impl DocumentSyncStepMachine {
         queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
         after_409_repair: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        if let Some(stale) = first_stale_document_container(&proj) {
-            return Err(SyncError::Protocol(format!(
-                "cannot heal document content-key bundle while container {} has a stale KEK path",
-                stale.container_id
-            )));
-        }
         let state = init_stale_heal_state(
             deps,
             &self.document_id,

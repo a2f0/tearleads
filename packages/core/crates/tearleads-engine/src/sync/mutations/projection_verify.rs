@@ -98,6 +98,7 @@ pub(super) fn verify_container_writer_projection_with_memo(
     )?;
     for (verified, level) in verified_path.iter().zip(keks.iter()) {
         verify_kek_level_against_bundle(verified, level)?;
+        verify_kek_level_parent_as_signed(verified, level, memo)?;
     }
     let leaf = verified_path
         .last()
@@ -195,6 +196,38 @@ pub(super) fn verify_container_manifest_path(
         verified_nodes.push(verified);
     }
     Ok(verified_nodes)
+}
+
+/// Compares the parent key that `level` was made under with the signed one.
+///
+/// Nobody signs a key level, and whoever was removed above can wrap the old key
+/// for the new parent key. The signed state pins the parent state that the key
+/// was made under: only an event that makes a new key changes the pin.
+fn verify_kek_level_parent_as_signed(
+    verified: &VerifiedContainerNode,
+    level: &Value,
+    memo: &VerificationMemo,
+) -> Result<(), SyncError> {
+    let cid = verified.container_id.as_str();
+    let signed = match verified.parent_manifest_hash.as_deref() {
+        None => None,
+        Some(pin) => {
+            let parent = memo.get(pin).ok_or_else(|| {
+                SyncError::Crypto(format!("missing pinned parent manifest for {cid}"))
+            })?;
+            let epoch_id = req_str(&parent.state, "containerKeyEpochId", "pinned parent state")?;
+            Some(epoch_id)
+        }
+    };
+    let served = level
+        .get("parentContainerKeyEpochId")
+        .and_then(Value::as_str);
+    if served != signed {
+        return Err(SyncError::Crypto(format!(
+            "containerKek parentContainerKeyEpochId for {cid} disagrees with its signed parent"
+        )));
+    }
+    Ok(())
 }
 
 fn verify_kek_level_against_bundle(

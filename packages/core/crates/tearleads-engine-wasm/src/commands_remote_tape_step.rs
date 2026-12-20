@@ -278,6 +278,9 @@ impl WasmSyncRuntime {
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::ApproveDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::Login {
+                                    use_enrolled_device_key: true, ..
+                                }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                         )
                 ) || matches!(

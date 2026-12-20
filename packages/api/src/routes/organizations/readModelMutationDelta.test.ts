@@ -5,8 +5,6 @@ import {
   isCommitOrganizationGroupPolicyResponse,
   isContainerShareResponse,
   isCreateOrganizationGroupResponse,
-  isOrganizationReadModelResponse,
-  type OrganizationReadModelDeltaResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
@@ -19,7 +17,10 @@ import {
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
 import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+import {
+  loadOrganizationReadModelSnapshot,
+  loadOrganizationReadModelDelta as readFeed,
+} from "../../../test/helpers/organizationReadModel";
 import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
@@ -27,24 +28,6 @@ import { routeApp } from "../../routeApp";
 
 function withHeldCursor(path: string, cursor: string): string {
   return `${path}?${new URLSearchParams({ readModelCursor: cursor }).toString()}`;
-}
-
-async function readFeed(
-  actor: TestUser,
-  organizationId: string,
-  cursor: string,
-): Promise<OrganizationReadModelDeltaResponse> {
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/read-model?${new URLSearchParams({ cursor }).toString()}`,
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  expect(response.status).toBe(200);
-  const body: unknown = await response.json();
-  invariant(
-    isOrganizationReadModelResponse(body) && body.mode === "delta",
-    "expected a feed delta",
-  );
-  return body;
 }
 
 async function createGroup(

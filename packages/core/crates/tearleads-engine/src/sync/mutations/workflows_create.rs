@@ -22,7 +22,7 @@ use super::ack_persist::{
     persist_acknowledged_container_create_atomically, served_bundle_from_plan_head,
 };
 use super::ack_verify::parse_and_verify_container_create_ack;
-use super::ancestor_repair::projection_with_current_ancestors;
+use super::ancestor_repair::projection_for_wrapping;
 use super::author::GroupPrincipalPolicyRef;
 use super::plan_create::{
     ChildContainerCreateInput, ContainerCreatePlan, build_child_container_create_plan,
@@ -94,7 +94,7 @@ where
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::protocol("parent projection missing containerId"))?
         .to_owned();
-    let current_parent = projection_with_current_ancestors(
+    let current_parent = projection_for_wrapping(
         storage,
         client,
         crypto,
