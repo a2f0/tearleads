@@ -362,14 +362,17 @@ pub(super) fn is_forbidden_error(err: &SyncError) -> bool {
     )
 }
 
-/// Whether a folder that a document stays in needs a new key first, and this user
-/// cannot see to that: some folder on its path is closed to them or gone, or more
-/// folders than one change may renew depend on it.
-pub(super) const fn is_unrenewable_folder_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::ContainerKekRepairInaccessible { .. } | SyncError::ContainerCarriedRekeyLimit
-    )
+/// Whether a document cannot be taken out of a folder: the folder is gone, or one
+/// that the document stays in needs a new key first, and this user cannot see to
+/// that. Some folder on its path is then closed to them or gone, or more folders
+/// than one change may renew depend on it.
+pub(super) fn is_impossible_unlink_error(err: &SyncError) -> bool {
+    is_already_deleted_container_error(err)
+        || matches!(
+            err,
+            SyncError::ContainerKekRepairInaccessible { .. }
+                | SyncError::ContainerCarriedRekeyLimit
+        )
 }
 
 /// Whether `err` is about this document or folder alone: it has changed since it
