@@ -238,7 +238,7 @@ fn a_note_from_an_earlier_version_keeps_its_number() {
     let (after, salt) = device.writers("documents", CARD);
     assert_eq!(salt, None);
     assert!(after.contains(&number(CARD, None)));
-    assert!(after.len() <= before.len() + 1);
+    assert_eq!(after.len(), before.len() + 1);
 }
 
 #[test]
@@ -257,5 +257,5 @@ fn a_folder_from_an_earlier_version_keeps_its_number() {
     let (after, salt) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
     assert_eq!(salt, None);
     assert!(after.contains(&number(&folder, None)));
-    assert!(after.len() <= before.len() + 1);
+    assert_eq!(after.len(), before.len() + 1);
 }
