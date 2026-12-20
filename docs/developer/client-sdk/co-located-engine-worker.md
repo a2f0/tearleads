@@ -78,7 +78,8 @@ some of them
   that has no rule, so a call added to one of them later is refused until it
   is given one;
 - the local seed calls, unless the worker was started with
-  `allowLocalSeeding`;
+  `allowLocalSeeding`. The engine file in the SDK's package has none of them and
+  answers "unimplemented" even then;
 - a frame that is not exactly one method followed by at most one payload.
   Protobuf keeps the last of two `method` fields, so any other form could
   name one method to the worker and run another in the engine.

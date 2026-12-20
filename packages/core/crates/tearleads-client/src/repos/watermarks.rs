@@ -12,11 +12,6 @@ pub enum ContainerSyncLane {
     Parent(Option<String>),
     /// Document listing lane for one container.
     Documents(String),
-    /// Access-restoration crawl lane for one container.
-    Restoration(String),
-    /// Generation-bound ancestor quarantine marker (`lane_id = <descendant>`,
-    /// `watermark_id = <parent>`, `watermark_updated_at = "<child_gen>:<parent_gen>"`).
-    QuarantineParent(String),
 }
 
 impl ContainerSyncLane {
@@ -27,10 +22,6 @@ impl ContainerSyncLane {
             Self::Parent(None) => ("container_parent", "root".to_owned()),
             Self::Parent(Some(parent_id)) => ("container_parent", format!("parent:{parent_id}")),
             Self::Documents(container_id) => ("container_documents", container_id.clone()),
-            Self::Restoration(container_id) => ("container_restoration", container_id.clone()),
-            Self::QuarantineParent(container_id) => {
-                ("container_quarantine_parent", container_id.clone())
-            }
         }
     }
 }
@@ -119,9 +110,7 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
                  updated_at = excluded.updated_at,
                  checked_at = COALESCE(excluded.checked_at, container_sync_watermarks.checked_at)"#
         }
-        ContainerSyncLane::Parent(_)
-        | ContainerSyncLane::Restoration(_)
-        | ContainerSyncLane::QuarantineParent(_) => {
+        ContainerSyncLane::Parent(_) => {
             r#"INSERT INTO "container_sync_watermarks"
                  (lane_kind, lane_id, watermark_updated_at, watermark_id, cursor_format, updated_at, checked_at)
                VALUES (?1, ?2, ?3, ?4, 2, ?5, ?6)
@@ -171,9 +160,7 @@ pub fn touch_container_sync_watermark_checked_at<S: StoragePort + ?Sized>(
                ON CONFLICT (lane_kind, lane_id) DO UPDATE SET
                  checked_at = excluded.checked_at"#
         }
-        ContainerSyncLane::Parent(_)
-        | ContainerSyncLane::Restoration(_)
-        | ContainerSyncLane::QuarantineParent(_) => {
+        ContainerSyncLane::Parent(_) => {
             r#"INSERT INTO "container_sync_watermarks"
                  (lane_kind, lane_id, cursor_format, checked_at)
                VALUES (?1, ?2, 2, ?3)

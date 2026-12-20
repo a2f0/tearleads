@@ -1,13 +1,16 @@
 //! Carried descendant rekey planning, ack persistence, and inaccessible-level
 //! error classification helpers for [`super::step_repair::RepairDocumentAncestorsStep`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use super::document_stale_heal_support::req_field;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
+use super::executor_principal_signers::collect_projection_group_refs;
+use super::executor_principals::{StagedGroupPolicyWarmup, persist_warmed_group_policies};
+use super::group_owners::check_group_owners;
 use super::held_people::HeldPeople;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
@@ -15,6 +18,7 @@ use super::mutations::ancestor_repair::is_rekey_inaccessible_error;
 use super::mutations::carried_rekeys::{
     place_served_descendant, plan_served_descendant_rekeys, validate_descendant_ids,
 };
+use super::mutations::projection_signers::Signatures;
 use super::mutations::wire_types::{
     ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck,
     parse_descendant_rekeys_required,
@@ -25,13 +29,16 @@ use super::projections_wire::{
     decode_container_writer_projections_batch,
 };
 use super::remote_reset::run_sync_savepoint;
-use super::root_founders::Founders;
+use super::root_founders::{Founders, check_organization};
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::container_projection_is_current;
-use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
+use super::step_projection_checkpoints::{
+    container_projection_is_current, enforce_container_projection_checkpoint,
+};
+use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
+use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
-use super::vouched_users::{VouchedUsers, accept_signed_container};
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, validate_path_segment};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -110,7 +117,8 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
         .and_then(|path| path.last()?.get("state"))
         .ok_or_else(|| SyncError::protocol("stale container projection missing signed state"))?;
     let stale_org_id = req_field(stale_leaf, "organizationId", "stale container state")?;
-    let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+    let checkpoints = RecipientCheckpoints::load(deps.storage)?
+        .with_user_histories(deps.exec.trusted_chain_histories());
     let plan = {
         let author = deps.exec.author_for_organization(stale_org_id);
         let (ctx, known_keks) = deps
@@ -183,6 +191,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     let checkpoints = RecipientCheckpoints::load(deps.storage)?;
     let mut signers = Vec::new();
     let mut outdated = OutdatedRecipients::default();
+    let mut referenced_groups = Vec::new();
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
@@ -195,6 +204,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                     deps.exec.signer_public_keys(),
                 ));
                 outdated.add_groups(&projection, deps.exec, &checkpoints);
+                collect_projection_group_refs(&projection, &mut referenced_groups);
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
@@ -208,42 +218,59 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
             }
         }
     }
-    let reads = RecipientRefreshStep::of_signers(signers, outdated.groups);
+    let reads = DeferredSignerRefreshStep::of_signers(signers, outdated.groups, referenced_groups);
     Ok((served_by_id, CarriedReads::Signers(reads)))
 }
 
 /// Whom else to read before the served folders get a new key with `primary_plan`. `held` are
-/// the signers whom this device did not know. They are stored if these are folders below
-/// that one, and this device has not verified other states of them.
+/// the signers whom this device did not know. They and `staged` group policies are stored
+/// atomically if these are folders below that one, and this device has not verified other
+/// states of them.
 pub(super) fn people_of_descendants<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     primary_plan: &ContainerRotationPlan,
     served_by_id: &BTreeMap<String, Value>,
     held: HeldPeople,
+    mut staged: StagedGroupPolicyWarmup,
 ) -> Result<OutdatedRecipients, SyncError> {
     let people = named_people(deps, served_by_id)?;
-    if held.is_empty() && people.is_empty() {
+    let has_staged = !staged.is_empty();
+    if held.is_empty() && people.is_empty() && !has_staged {
         return Ok(people);
     }
     let now_iso = deps.env.now_iso;
     let organization_id = &primary_plan.head.organization_id;
     let above = std::slice::from_ref(&primary_plan.writer_projection);
     let founders = Founders::known_to(deps.exec.author(), false);
-    let (_, known, _, groups, _) = deps.exec.split_trust_mut();
-    let signers = held.signers(known);
-    let stored = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
+    let signers = held.signers(deps.exec.signer_public_keys());
+    let mut merged_groups = deps.exec.group_policies().clone();
+    merged_groups.extend(staged.policies.clone());
+    let (stored_policy, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
             let _ = place_served_descendant(served, id, organization_id, above)?;
-            signatures.push(accept_signed_container(
-                tx, &founders, served, &signers, groups, now_iso,
-            )?);
+            let sigs = Signatures::of_container(served, &signers, &merged_groups)?;
+            check_group_owners(tx, &staged, served)?;
+            check_organization(tx, &founders, served)?;
+            enforce_container_projection_checkpoint(tx, served, now_iso)?;
+            signatures.push(sigs);
         }
-        let vouched = VouchedUsers::compared(&signatures, &held, groups)?;
-        held.store_in(tx, &vouched)
+        let mut vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;
+        if has_staged {
+            let group_refs: BTreeSet<(String, String)> = signatures
+                .iter()
+                .flat_map(Signatures::group_refs)
+                .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
+                .collect();
+            retain_staged_for_group_refs(&group_refs, &[], &mut staged);
+        }
+        let policy_vouched = VouchedUsers::signers_of_retained_policies(&staged, &BTreeSet::new())?;
+        vouched.extend(&policy_vouched);
+        let stored_policy =
+            persist_warmed_group_policies(tx, &mut staged, &policy_vouched, now_iso)?;
+        Ok((stored_policy, held.store_in(tx, &vouched)?))
     })?;
-    deps.exec.note_trust_commit();
-    stored.register(deps.exec)?;
+    apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;
     named_people(deps, served_by_id)
 }
 

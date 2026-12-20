@@ -1,10 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent } from "@testing-library/react";
 import {
+  type OutgoingViewProps,
+  outgoingView,
   renderOutgoingView,
   rowFor,
 } from "../../../../../test/helpers/explorer/outgoingViewFixtures";
 import {
+  ARCHIVE_NODE,
   item,
   operation,
   upload,
@@ -183,6 +186,107 @@ test("discard runs only after an explicit confirmation", () => {
     view.queryByText(EXPLORER_LABELS.writeQueueDiscardConfirmTitle),
   ).toBeNull();
 });
+
+const ignored = async () => true;
+const RECOVERY_ACTIONS = {
+  cancelContainerMove: ignored,
+  cancelDocumentMove: ignored,
+  copyDocument: async () => null,
+  discardBlockedContainerCreate: ignored,
+  discardDocumentEdits: ignored,
+  discardLocalDocument: ignored,
+  openBillingSettings: () => undefined,
+  openRecovery: () => undefined,
+  openTwoFactorSettings: () => undefined,
+  retryDocumentSync: async () => undefined,
+};
+
+test("the question before cancelling a move closes when the move has ended", () => {
+  const cancelled: string[] = [];
+  const shown = (writes: OutgoingViewProps["writes"]) => ({
+    recoveryActions: {
+      ...RECOVERY_ACTIONS,
+      cancelDocumentMove: async (id: string) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    writes,
+  });
+  const refusedMove = (returnContainerId: string | null) =>
+    item({
+      operations: [
+        operation({
+          category: "access-lost",
+          kind: "move",
+          refusalCode: "move_access_denied",
+          returnContainerId,
+          status: "blocked",
+          targetContainerId: "refused-folder",
+        }),
+      ],
+      primaryRefusalCode: "move_access_denied",
+      status: "error",
+    });
+  const view = renderOutgoingView(shown([refusedMove(null)]));
+  fireEvent.click(
+    view.getByRole("button", {
+      name: `${EXPLORER_LABELS.writeQueueRowActionsLabel}: Offline note`,
+    }),
+  );
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+    }),
+  );
+  const inArchive = `It is then in "${ARCHIVE_NODE.name}" again.`;
+  expect(view.getByRole("dialog").textContent).not.toContain(inArchive);
+
+  // Reading the list again leaves the question open, with the folder known now.
+  view.rerender(outgoingView(shown([refusedMove(ARCHIVE_NODE.id)])));
+  expect(view.getByRole("dialog").textContent).toContain(inArchive);
+
+  // The note has edits left, but no move to cancel.
+  view.rerender(outgoingView(shown([item()])));
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(cancelled).toEqual([]);
+});
+
+for (const objectKind of ["container", "document"] as const) {
+  test(`a ${objectKind} that needs a key from others says so and can be cancelled`, () => {
+    const refusalCode = "ancestor_repair_inaccessible";
+    const move = operation({
+      category: "sync-problem",
+      kind: "move",
+      refusalCode,
+      status: "blocked",
+      targetContainerId: "refused-folder",
+    });
+    const view = renderOutgoingView({
+      recoveryActions: RECOVERY_ACTIONS,
+      writes: [
+        item({
+          objectKind,
+          operations: [move],
+          primaryRefusalCode: refusalCode,
+          status: "blocked",
+        }),
+      ],
+    });
+    const reason = EXPLORER_LABELS.writeQueueRefusalAncestorRepairInaccessible;
+    expect(view.container.textContent).toContain(reason);
+    fireEvent.click(
+      view.getByRole("button", {
+        name: `${EXPLORER_LABELS.writeQueueRowActionsLabel}: Offline note`,
+      }),
+    );
+    expect(
+      view.getByRole("button", {
+        name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+      }),
+    ).toBeTruthy();
+  });
+}
 
 test("an entry's detail replaces the table", () => {
   const view = renderOutgoingView({

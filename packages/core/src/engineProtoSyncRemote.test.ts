@@ -9,6 +9,8 @@ import { buildSyncInstallCredentialsRequest } from "./engineProtoSyncMappers";
 import type { EngineSliceMethods } from "./engineSliceTypes";
 import { createAsyncEngineHost } from "./engineWasm";
 import {
+  captureCoreErrorCode,
+  DEV_ENGINE_WASM_PATH,
   loadEngineWasmModule,
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
@@ -52,7 +54,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
 
   const rt = engine.getSliceSnapshot("runtime");
   expect(rt.slice).toBe("runtime");
-  expect(rt.state.tableCount).toBe(78);
+  expect(rt.state.tableCount).toBe(79);
 
   const ex = engine.getSliceSnapshot("explorer", {
     containerId: root,
@@ -95,7 +97,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
   expect(fav.state.containers).toHaveLength(1);
   expect(fav.state.documents).toHaveLength(1);
   expect(engine.getSliceSnapshot("contacts").state.contacts).toEqual([]);
-  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(78);
+  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(79);
 }
 
 function drainPendingHttp(engine: FullSyncHost): void {
@@ -217,7 +219,16 @@ function runSyncAndRemoteWorkflows(
     }),
   ).toThrow(TearleadsCoreError);
 
-  // Local seeding is opt-in via allowLocalSeeding: true.
+  expect(engine.syncLogout({ revokeSession: false }).lifecycle).toBe(
+    "logged_out",
+  );
+}
+
+/** Local seeding is opt-in via allowLocalSeeding: true. */
+function seedRefusals(
+  engine: FullSyncHost,
+  keys: { readonly secretKeyBase64: string },
+): void {
   const seeded = engine.seedLocalSyncRefusals({
     includeLocalSyncNotice: true,
     organizationId: "org-sr",
@@ -226,19 +237,13 @@ function runSyncAndRemoteWorkflows(
   });
   expect(seeded.fixtureCount).toBeGreaterThan(0);
   expect(seeded.noticeId).not.toBeNull();
-
-  expect(engine.syncLogout({ revokeSession: false }).lifecycle).toBe(
-    "logged_out",
-  );
 }
 
 describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemoteWorkflowService", () => {
   const keys = generateMlDsaKeypair();
 
   test("WASM host executes all slice, sync, and remote RPCs over Protobuf", async () => {
-    const { close, host } = await openMemoryEngineWasmHost({
-      allowLocalSeeding: true,
-    });
+    const { close, host } = await openMemoryEngineWasmHost();
     try {
       runAllTenSliceSnapshots(host);
       runSyncAndRemoteWorkflows(host, keys);
@@ -247,11 +252,59 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
     }
   });
 
+  test("the engine file that the app downloads seeds nothing, even when asked to", async () => {
+    const { close, host } = await openMemoryEngineWasmHost({
+      allowLocalSeeding: true,
+    });
+    try {
+      runAllTenSliceSnapshots(host);
+      const identity = {
+        rootId: "root-sr",
+        signingPrivateKeyBase64: keys.secretKeyBase64,
+      };
+      const assets = { "manifest.json": encodeBase64(new Uint8Array([123])) };
+      const person = { ...identity, assets, writerUserId: "alice" };
+      const org = { organizationId: "org-sr" };
+      for (const call of [
+        () => host.seedLocalContinuity({ ...person, ...org }),
+        () => host.seedLocalSyncRefusals({ ...identity, ...org }),
+        () => host.seedVerifyLocal(person),
+      ])
+        expect(captureCoreErrorCode(call)).toBe(ErrorCode.UNIMPLEMENTED);
+      expect(host.listLocalSyncNotices()).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
+  test("the engine file of the demo seeds once its host allows it", async () => {
+    const closed = await openMemoryEngineWasmHost({}, DEV_ENGINE_WASM_PATH);
+    try {
+      runAllTenSliceSnapshots(closed.host);
+      expect(() => seedRefusals(closed.host, keys)).toThrow(
+        /local seeding commands are disabled/i,
+      );
+    } finally {
+      closed.close();
+    }
+    const open = await openMemoryEngineWasmHost(
+      { allowLocalSeeding: true },
+      DEV_ENGINE_WASM_PATH,
+    );
+    try {
+      runAllTenSliceSnapshots(open.host);
+      seedRefusals(open.host, keys);
+    } finally {
+      open.close();
+    }
+  });
+
   test("Native host executes all slice, sync, and remote RPCs over Protobuf", () => {
     const engine = openNativeMemoryEngine({ allowLocalSeeding: true });
     try {
       runAllTenSliceSnapshots(engine);
       runSyncAndRemoteWorkflows(engine, keys);
+      seedRefusals(engine, keys);
     } finally {
       engine.close();
     }

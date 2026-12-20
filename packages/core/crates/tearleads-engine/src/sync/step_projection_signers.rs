@@ -1,21 +1,21 @@
 //! Reads whoever signed the folders and documents that the server sent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::executor_peer_collect::{
-    collect_missing_projection_device_chain_users, collect_missing_projection_signer_users,
-};
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
-use super::held_people::HeldPeople;
+use super::executor_principals::{
+    StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
+};
+use super::held_people::{HeldPeople, StoredPeople};
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
-use super::step_projection_checkpoints::{
-    accept_extra_projections, enforce_and_advance_projection_checkpoints,
-};
-use super::vouched_users::accept_served;
+use super::step_projection_codec::VerifiedServedBatch;
+use super::vouched_users::{VouchedUsers, accept_served};
 use super::{SyncError, WriterKeyMap};
 
 /// Reads the signers of `projection` and `extras` whose keys the executor lacks. Those
@@ -36,37 +36,138 @@ pub(super) fn read_missing_signers<P: StepPorts>(
         warm_pinned_root_signers_from_storage(deps, &missing)?;
         missing = missing_among(deps.exec.signer_public_keys());
     }
-    let signers = deps.exec.signer_public_keys();
-    let device_users = served()
-        .flat_map(|one| collect_missing_projection_device_chain_users(one, signers))
-        .collect();
-    Ok(PeerChainWarmupStep::of_all(missing, warmed_users)
-        .holding()
-        .with_device_chain_filter(device_users))
+    Ok(PeerChainWarmupStep::of_all(missing, warmed_users).holding())
 }
 
-/// Accepts the verified `projection` and those of `extras` that this device has not seen in a
-/// newer state. Stores the people of `held` whose signatures these have, in the same
-/// transaction: nobody stays behind for a refused projection, and none is accepted from
-/// somebody else than the person whom this device has stored meanwhile.
-pub(super) fn accept_and_store_signers<P: StepPorts>(
+/// Accepts the verified `projection` and those of `verified.extras` that hold up,
+/// then atomically commits only the staged policies relied on by accepted
+/// signatures and vouched newcomers in one savepoint so a refused or unreferenced
+/// projection leaves behind no checkpoints, ownership pins, or identity pins.
+pub(super) fn accept_and_commit_projection<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     target: &ProjectionTarget,
     projection: &Value,
-    extras: Vec<(String, Value)>,
+    verified: VerifiedServedBatch,
+    mut staged: StagedGroupPolicyWarmup,
     held: HeldPeople,
 ) -> Result<Vec<(String, Value)>, SyncError> {
-    let now_iso = deps.env.now_iso;
-    if held.is_empty() {
-        enforce_and_advance_projection_checkpoints(deps.storage, target, projection, now_iso)?;
-        return accept_extra_projections(deps.storage, extras, now_iso);
+    let mut merged_groups = deps.exec.group_policies().clone();
+    merged_groups.extend(staged.policies.clone());
+    let primary_founder_orgs = staged.founders.relied_on(deps.storage, projection)?;
+    let mut extra_founder_orgs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, extra, _) in &verified.extras {
+        extra_founder_orgs
+            .entry(id.clone())
+            .or_default()
+            .extend(staged.founders.relied_on(deps.storage, extra)?);
     }
-    let (exec, env) = (&*deps.exec, &deps.env);
-    let (accepted, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-        let (accepted, vouched) = accept_served(tx, exec, env, target, projection, extras, &held)?;
-        Ok((accepted, held.store_in(tx, &vouched)?))
-    })?;
-    deps.exec.note_trust_commit();
-    stored.register(deps.exec)?;
+    let env = &deps.env;
+    let (accepted, stored_policy, stored) =
+        run_sync_savepoint(deps.storage, "accept_signed", |tx| {
+            let mut outcome =
+                accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
+            if !staged.is_empty() {
+                let mut founder_orgs = primary_founder_orgs;
+                for (id, _) in &outcome.extras {
+                    if let Some(orgs) = extra_founder_orgs.get(id) {
+                        founder_orgs.extend(orgs.iter().cloned());
+                    }
+                }
+                retain_staged_for_group_refs(&outcome.group_refs, &founder_orgs, &mut staged);
+            }
+            let policy_vouched =
+                VouchedUsers::signers_of_retained_policies(&staged, &outcome.disproved)?;
+            outcome.vouched.extend(&policy_vouched);
+            let stored_policy =
+                persist_warmed_group_policies(tx, &mut staged, &policy_vouched, env.now_iso)?;
+            Ok((
+                outcome.extras,
+                stored_policy,
+                held.store_in(tx, &outcome.vouched)?,
+            ))
+        })?;
+    apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;
     Ok(accepted)
+}
+
+/// Applies accepted group policies and registers newly stored signers after
+/// the `"accept_signed"` savepoint commits.
+pub(super) fn apply_accepted_trust(
+    exec: &mut DefaultSyncLaneExecutor,
+    staged: StagedGroupPolicyWarmup,
+    stored_policy: &StoredPeople,
+    stored: &StoredPeople,
+) -> Result<(), SyncError> {
+    let (_, _, _, groups, caller_keys) = exec.split_trust_mut();
+    apply_warmed_group_policies(staged, groups, caller_keys);
+    stored_policy.register(exec)?;
+    stored.register(exec)?;
+    exec.note_trust_commit();
+    Ok(())
+}
+
+/// Retains only staged policies and checkpoints actually referenced by accepted
+/// verified signatures (or needed for an accepted new root's founder proof).
+pub(super) fn retain_staged_for_group_refs(
+    group_refs: &BTreeSet<(String, String)>,
+    founder_orgs: &[String],
+    staged: &mut StagedGroupPolicyWarmup,
+) {
+    // An organization's policy counts only if a group or the root of an accepted
+    // projection needed it. Otherwise the server could serve a made-up one for the rest.
+    let mut organizations =
+        tearleads_core::canonical::collect_btree_set(founder_orgs.iter().cloned());
+    let mut allowed = BTreeSet::new();
+    for (org_id, pid) in group_refs {
+        if staged.authority_parents.contains_key(pid) {
+            let _ = organizations.insert(org_id.clone());
+        }
+        let _ = allowed.insert(pid.clone());
+    }
+    let parents: Vec<String> = allowed
+        .iter()
+        .filter_map(|pid| staged.authority_parents.get(pid).cloned())
+        .collect();
+    allowed.extend(parents);
+    staged.checkpoints.retain(|cp| {
+        let kept = if cp.principal_type == "organization" {
+            &organizations
+        } else {
+            &allowed
+        };
+        kept.contains(&cp.principal_id)
+    });
+    let mut kept_policies = tearleads_core::canonical::StringMap::new();
+    for (pid, pol) in std::mem::take(&mut staged.policies) {
+        if allowed.contains(&pid) {
+            let _ = kept_policies.insert(pid, pol);
+        }
+    }
+    staged.policies = kept_policies;
+    let mut kept_keys = tearleads_core::canonical::StringMap::new();
+    for (epoch_id, secret) in std::mem::take(&mut staged.group_secret_keys_by_epoch_id) {
+        let kept = epoch_id
+            .strip_prefix("group:")
+            .and_then(|rest| rest.rsplit_once(':'))
+            .and_then(|(rest, _)| rest.rsplit_once(':'))
+            .is_some_and(|(pid, _)| allowed.contains(pid));
+        if kept {
+            let _ = kept_keys.insert(epoch_id, secret);
+        }
+    }
+    staged.group_secret_keys_by_epoch_id = kept_keys;
+    staged.policy_signer_refs.retain(|(ptype, pid), _| {
+        let kept = if *ptype == "organization" {
+            &organizations
+        } else {
+            &allowed
+        };
+        kept.contains(pid)
+    });
+    let kept_signers: BTreeSet<String> = staged
+        .policy_signer_refs
+        .values()
+        .flat_map(|ids| ids.iter().cloned())
+        .collect();
+    staged.policy_signers.retain_users(&kept_signers);
 }

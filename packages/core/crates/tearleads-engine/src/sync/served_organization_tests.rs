@@ -230,6 +230,7 @@ fn a_folder_change_and_a_heal_refuse_what_is_served_in_another_organization() {
         author: &world.alice.author,
         caller_keys: &keys,
         user_targets: &StringMap::new(),
+        user_chain_histories: None,
         group_policies: &StringMap::new(),
         signer_public_keys: &signers,
         now_iso: NOW,

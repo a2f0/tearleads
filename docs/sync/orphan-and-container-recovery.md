@@ -91,11 +91,56 @@ delete wins.
 On the client, every container removed by a discovery cascade is recorded in
 `container_hydration_tombstones` as a durable
 [observation-generation fence](../../formal/tla/container-keying/ContainerTombstoneRecovery.md)
-(`generation = generation + 1, cleared = false`). Recovery fetches and verifies
-a [writer projection](../glossary/sync.md#writer-projection) after observing
-that fence; the unsigned tombstone reason and clock can never permanently bar a
-valid live container. A hydration fetched before the latest observation cannot
-cross the fence, and a moved descendant can return after a fresh verified fetch.
+(`generation = generation + 1, cleared = false`). The unsigned tombstone reason
+and clock can never permanently bar a valid live container, and no listing lifts
+the fence. A listing that names a fenced container stores a row in
+`container_restorations` with the removal it came after
+([`owe_listed_container`](../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)).
+The listing's position moves on, because the row remembers the container.
+
+The lane `struct:restorations`
+([`ContainerRestorationStep`](../../packages/core/crates/tearleads-engine/src/sync/step_container_restore.rs))
+then reads the signed state of up to 32 such containers in one request. A
+container comes back only if that state gives this user access, directly or
+through a group, is not older than the one this device verified before, and
+names the same organization and parent as the listing. Each group that the
+container is shared with is read again first, even if a copy is stored, since
+nobody signs a container again when somebody joins or leaves a group. Only a
+group state read in the same run gives access. If the container was removed
+again in the meantime, its `generation` no longer matches and it stays hidden.
+
+The answer is taken apart, and each container is verified from its own part of
+it, so one that the server refuses, leaves out, or serves with a broken
+signature keeps none of the others hidden. Each container gets its own answer:
+
+- **Shown:** the fence is lifted, and the lanes below the container are read from
+  the beginning, which brings its children back.
+  Its name and icon are read from the name document that the removal left on this
+  device. A newer one that the listing counts is stored as owed and follows.
+- **Refused** (`403`, `404`, or a state without access): the row goes.
+- **Not verified** (`409`, no word about the container, a state that does not
+  hold, or no access while the server refuses one of its groups): tried five
+  times per session, and once more for each new listing. Containers that were
+  tried less often come first. A refused group takes away only what that group
+  gives.
+- **Overtaken** (another operation of this device verified a newer state while
+  the answer was on its way): asked for once more in the same run. If that answer
+  is overtaken too, the row stays for the next run, with no try used up and no
+  incident recorded.
+- **Not answered** (offline, `5xx` or `429` for the whole request, a group policy
+  that cannot be read now): the row stays for the next run and no incident is
+  recorded. A run asks for such a group or signer once, and every container that
+  needs it waits.
+
+A run that the server answered without showing any container doubles the pause
+before the next one, from 2 seconds up to 60, however many listings arrive.
+
+A listing can be on its way while one of its containers is removed. The web host
+notes how many removals it knew when it asked, and asks for such a page again, at
+most three times per crawl. After that the crawl goes on without the removed
+container: the others are shown, nothing is noted about that one, and the
+listing's stored position stays in front of the page, so that the next crawl
+reads it again.
 
 ## Dormant retained container metadata
 

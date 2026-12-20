@@ -115,7 +115,6 @@ impl WasmSyncRuntime {
                     unproven_role_ids,
                     confirmed_at: now_iso.clone(),
                 });
-                self.give_up_unreachable_roles();
             }
             Err(err) => {
                 self.engine
@@ -172,19 +171,17 @@ impl WasmSyncRuntime {
     ) -> BTreeSet<String> {
         let org_filter = self.root_listing_refresh.organization_filter();
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        tearleads_client::repos::containers::list_all_containers(&mut storage)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|ctr| {
-                ctr.parent_id.is_none()
-                    && ctr.server_created_at.is_some()
-                    && !self
-                        .engine
-                        .is_organization_sync_blocked(&ctr.organization_id)
-                    && org_filter.is_none_or(|org| ctr.organization_id == org)
-            })
-            .map(|ctr| ctr.id)
-            .collect()
+        let containers = tearleads_client::repos::containers::list_all_containers(&mut storage)
+            .unwrap_or_default();
+        let roots = containers.into_iter().filter(|ctr| {
+            ctr.parent_id.is_none()
+                && ctr.server_created_at.is_some()
+                && !self
+                    .engine
+                    .is_organization_sync_blocked(&ctr.organization_id)
+                && org_filter.is_none_or(|org| ctr.organization_id == org)
+        });
+        tearleads_core::canonical::collect_btree_set(roots.map(|ctr| ctr.id))
     }
 
     /// Asks for the name of each folder under `parent_id`, or among `root_ids`,
@@ -224,14 +221,6 @@ impl WasmSyncRuntime {
             ids.insert(claim.container_id);
         }
         Ok(ids)
-    }
-
-    /// Ends a refresh that waits for roles while a failed listing holds the name
-    /// requests back. Waiting on would last as long as that listing fails.
-    pub(crate) fn give_up_unreachable_roles(&mut self) {
-        if self.engine.scheduler().is_held_back_by_failed_lane() {
-            self.transition_root_refresh(RootListingRefreshEvent::RolesOutOfReach);
-        }
     }
 
     /// Stops waiting for roles that nothing will look into any more, such as the

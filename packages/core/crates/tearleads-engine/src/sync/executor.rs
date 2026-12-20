@@ -361,7 +361,9 @@ impl DefaultSyncLaneExecutor {
         self.trusted_user_chains.get(user_id)
     }
 
-    pub(super) const fn trusted_chain_histories(&self) -> &StringMap<TrustedUserChainHistory> {
+    /// Verified device-chain state histories indexed by `userId`.
+    #[must_use]
+    pub const fn trusted_chain_histories(&self) -> &StringMap<TrustedUserChainHistory> {
         &self.trusted_chain_histories
     }
 
@@ -396,6 +398,7 @@ impl DefaultSyncLaneExecutor {
             author: &self.author,
             caller_keys: &self.caller_keys,
             user_targets: &self.user_targets,
+            user_chain_histories: Some(&self.trusted_chain_histories),
             group_policies: &self.group_policies,
             signer_public_keys: &self.signer_public_keys,
             now_iso,
@@ -423,6 +426,7 @@ impl DefaultSyncLaneExecutor {
                 author,
                 caller_keys: &self.caller_keys,
                 user_targets: &self.user_targets,
+                user_chain_histories: Some(&self.trusted_chain_histories),
                 group_policies: &self.group_policies,
                 signer_public_keys: &self.signer_public_keys,
                 now_iso,

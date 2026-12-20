@@ -47,6 +47,12 @@ function applyCreateOrgFields(
 ): void {
   req.operation = RemoteOrgWorkflowOperation.CREATE_ORGANIZATION;
   req.userId = input.userId;
+  if (input.finalizeReplacement === true && input.nativeSubscriptionRestore) {
+    req.finalizeReplacement = true;
+    req.nativeSubscriptionRestore = true;
+    req.organizationId = input.organizationId;
+    return;
+  }
   if (input.replacementSignerPublicKeyBase64 != null) {
     req.replacementSignerPublicKey = decodeCanonicalBase64Bytes(
       input.replacementSignerPublicKeyBase64,
@@ -130,14 +136,6 @@ function applyPolicyHistoryFields(
   if (input.knownCurrentState != null) {
     req.knownCurrentStateJson = JSON.stringify(input.knownCurrentState);
   }
-  if (input.externalAuthority != null) {
-    req.externalAuthorityJson = JSON.stringify(input.externalAuthority);
-  }
-  if (input.expectedReferences != null) {
-    req.expectedReferences = input.expectedReferences.map(
-      encodePrincipalHeadRef,
-    );
-  }
 }
 
 function applyPolicyHistoryPageFields(
@@ -150,10 +148,6 @@ function applyPolicyHistoryPageFields(
   req.principalType = input.principalType;
   req.pinnedStateHash = input.pinnedStateHash;
   req.policySigners = encodePolicySigners(input.signers);
-  if (input.authority != null) {
-    req.authorityGroupId = input.authority.groupId;
-    req.authorityStateHash = input.authority.stateHash;
-  }
   if (input.beforeVersion != null) {
     req.beforeVersion = toRequiredBigInt(
       input.beforeVersion,
@@ -254,6 +248,8 @@ function applyOrgLifecycleAndSync(
     case "provisionOrganization":
       req.operation = RemoteOrgWorkflowOperation.PROVISION_ORGANIZATION;
       req.userId = payload.userId;
+      req.nativeSubscriptionRestore =
+        payload.nativeSubscriptionRestore ?? false;
       req.systemContainers = encodeRemoteSystemContainers(
         payload.systemContainers,
       );

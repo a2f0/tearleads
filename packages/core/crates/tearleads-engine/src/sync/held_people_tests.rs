@@ -241,7 +241,15 @@ fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
         let mut document = document_in(&here.alice, &folder);
         document["documentContainerManifestHistory"] = earlier.clone();
         document[field].as_array_mut().unwrap().push(sent.clone());
-        here.read_document(&document, &invented).unwrap();
+        let read = here.read_document(&document, &invented);
+        if matches!(case, "public" | "authorizing") {
+            assert!(
+                read.expect_err(case).to_string().contains("not linked to"),
+                "{case}"
+            );
+        } else {
+            read.unwrap();
+        }
         here.assert_knows_nothing_of(dana.id(), case);
     }
 }
@@ -281,11 +289,15 @@ fn a_public_folder_that_conflicts_with_the_verified_one_is_refused() {
     // Dana can have signed the fork herself.
     let [old, next] = [&folder, &newest].map(|it| rekeyed_by(&dana.actor, it, readers));
     let (old, honest) = (document_with(&old), document_with(&next));
+    let older = document_with(&folder);
     here.has_verified(&newest);
 
+    let refused = here.read_document(&older, &dana);
+    assert_refused("older", refused, KeyingVerificationCode::Rollback);
+    here.assert_knows_nothing_of(dana.id(), "older");
     for (conflicting, person) in [(&fork, &invented), (&old, &dana)] {
         let refused = here.read_document(conflicting, person);
-        assert_refused("conflicting", refused, KeyingVerificationCode::Rollback);
+        assert_refused("conflicting", refused, KeyingVerificationCode::Equivocation);
         here.assert_knows_nothing_of(dana.id(), "conflicting");
     }
     here.read_document(&honest, &dana).unwrap();

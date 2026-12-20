@@ -79,7 +79,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
-  flex: 0 0 auto;
+  /* Shrinks to the banner's width, so that the actions wrap on a phone. */
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .mini-app-notice-banner-dismiss {

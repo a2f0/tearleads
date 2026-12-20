@@ -15,7 +15,10 @@ import {
   createContainerDocumentObjectSyncState,
   syncedContainerDocumentObjectSyncState,
 } from "../../workflows/container-contents/syncState";
-import { parseSyncRefusalCode } from "./engineDocumentQueryMappers";
+import {
+  leadingRefusalCode,
+  parseSyncRefusalCode,
+} from "./engineDocumentQueryMappers";
 
 type ContainerItemWindow = Awaited<
   ReturnType<ContainerDocumentQueries["listContainerItemWindow"]>
@@ -79,9 +82,11 @@ function buildDocumentSyncStateFromPending(
       entry.localId === doc.localId ||
       (doc.documentId !== null && entry.subjectId === doc.documentId),
   );
-  const refusalCode =
-    parseSyncRefusalCode(update?.syncFailureCode) ??
-    parseSyncRefusalCode(intent?.failureCode);
+  const refusalCode = leadingRefusalCode(
+    parseSyncRefusalCode(update?.syncFailureCode),
+    parseSyncRefusalCode(attachments[0]?.syncFailureCode),
+    parseSyncRefusalCode(intent?.failureCode),
+  );
   const blocked =
     refusalCode !== null ||
     intent?.syncStatus === "blocked" ||
@@ -125,9 +130,10 @@ function buildContainerSyncStateFromSummary(
   const intent = pending?.localIntents.find(
     (entry) => entry.subjectId === summary.id,
   );
-  const refusalCode =
-    parseSyncRefusalCode(update?.syncFailureCode) ??
-    parseSyncRefusalCode(intent?.failureCode);
+  const refusalCode = leadingRefusalCode(
+    parseSyncRefusalCode(update?.syncFailureCode),
+    parseSyncRefusalCode(intent?.failureCode),
+  );
   const blocked =
     summary.syncState === "blocked" ||
     refusalCode !== null ||

@@ -26,27 +26,37 @@ export const ENGINE_WASM_PATH = resolve(
   "../pkg/engine/tearleads_engine_wasm.wasm",
 );
 
-let cachedEngineWasmModule: Promise<WebAssembly.Module> | undefined;
+/** The engine with `dev-services`, see `scripts/buildEngineWasm.sh`. */
+export const DEV_ENGINE_WASM_PATH = resolve(
+  import.meta.dir,
+  "../pkg/engine-dev/tearleads_engine_wasm.wasm",
+);
 
-export function loadEngineWasmModule(): Promise<WebAssembly.Module> {
-  if (!cachedEngineWasmModule) {
-    cachedEngineWasmModule = readFile(ENGINE_WASM_PATH).then(
+const cachedEngineWasmModules = new Map<string, Promise<WebAssembly.Module>>();
+
+export function loadEngineWasmModule(
+  path = ENGINE_WASM_PATH,
+): Promise<WebAssembly.Module> {
+  const cached =
+    cachedEngineWasmModules.get(path) ??
+    readFile(path).then(
       (bytes) => new WebAssembly.Module(new Uint8Array(bytes)),
     );
-  }
-  return cachedEngineWasmModule;
+  cachedEngineWasmModules.set(path, cached);
+  return cached;
 }
 
 export async function openMemoryEngineWasmHost(
   overrides: Partial<
     Omit<CreateEngineWasmHostOptions, "blobs" | "database" | "wasmModule">
   > = {},
+  path = ENGINE_WASM_PATH,
 ): Promise<{
   readonly close: () => void;
   readonly db: Database;
   readonly host: EngineWasmHost;
 }> {
-  const wasmModule = await loadEngineWasmModule();
+  const wasmModule = await loadEngineWasmModule(path);
   const db = new Database(":memory:");
   const host = createEngineWasmHost({
     blobs: createMemoryBlobStore(),

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
@@ -16,10 +16,13 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 
 use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
+use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, refused_root};
 use super::served_organization::{
-    hold_to_known_organization, incident_operation, settle_false_records,
+    hold_to_known_organization, hold_to_known_organization_for, incident_subject,
+    settle_false_records,
 };
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
@@ -128,48 +131,36 @@ fn advance_checked_checkpoint<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn run_checkpoint_savepoint<S: StoragePort + ?Sized, F>(
-    storage: &mut S,
-    name: &str,
-    work: F,
-) -> Result<(), SyncError>
-where
-    F: FnOnce(&mut S) -> Result<(), SyncError>,
-{
-    let _ = storage.exec(&SqlQuery {
-        sql: format!("SAVEPOINT {name}"),
-        bindings: Vec::new(),
-    })?;
-    match work(storage) {
-        Ok(()) => {
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            })?;
-            Ok(())
-        }
-        Err(err) => {
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("ROLLBACK TO SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            });
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            });
-            Err(err)
-        }
-    }
+/// The paths of every folder that a document's keys are wrapped to: those that
+/// this user can open, and those that only their public states are served of.
+pub(super) fn linked_folder_paths(document: &Value) -> impl Iterator<Item = &Value> {
+    ["authorizingContainerPaths", "linkedContainerPublicPaths"]
+        .into_iter()
+        .filter_map(|list| document.get(list)?.as_array())
+        .flatten()
 }
 
+/// The verified leaf `containerId` of a linked-folder path entry.
+pub(super) fn linked_folder_leaf_id(folder: &Value) -> Option<&str> {
+    folder
+        .get("path")
+        .and_then(Value::as_array)?
+        .last()?
+        .pointer("/state/containerId")?
+        .as_str()
+}
 fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
     links: &StringMap<(Option<String>, i64)>,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     for bundle in path {
         let mh = req_field(bundle, "manifestHash", "container path bundle")?;
+        if only_folders.is_some_and(|sigs| !sigs.contains_folder(mh)) {
+            continue;
+        }
         let state = bundle
             .get("state")
             .ok_or_else(|| SyncError::protocol("container path bundle missing state"))?;
@@ -198,6 +189,7 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
 pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_projection: &Value,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let manifest = doc_projection
@@ -228,16 +220,11 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
     {
         collect_manifest_links(hist, &mut ctr_links);
     }
-    if let Some(auth_paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for entry in auth_paths {
-            collect_container_projection_links(entry, &mut ctr_links);
-        }
+    for folder in linked_folder_paths(doc_projection) {
+        collect_container_projection_links(folder, &mut ctr_links);
     }
-    run_checkpoint_savepoint(storage, "proj_doc_cp", |tx| {
-        let false_records = hold_to_known_organization(tx, doc_projection)?;
+    run_sync_savepoint(storage, "proj_doc_cp", |tx| {
+        let false_records = hold_to_known_organization_for(tx, doc_projection, only_folders)?;
         advance_checked_checkpoint(
             tx,
             &AccessManifestCheckpoint {
@@ -250,14 +237,9 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
             },
             &doc_links,
         )?;
-        if let Some(auth_paths) = doc_projection
-            .get("authorizingContainerPaths")
-            .and_then(Value::as_array)
-        {
-            for entry in auth_paths {
-                if let Some(path) = entry.get("path").and_then(Value::as_array) {
-                    advance_container_path_checkpoints(tx, path, &ctr_links, now_iso)?;
-                }
+        for folder in linked_folder_paths(doc_projection) {
+            if let Some(path) = folder.get("path").and_then(Value::as_array) {
+                advance_container_path_checkpoints(tx, path, &ctr_links, only_folders, now_iso)?;
             }
         }
         settle_false_records(tx, false_records, now_iso)
@@ -324,9 +306,8 @@ pub(super) fn document_projection_is_current<S: StoragePort + ?Sized>(
     {
         return Ok(false);
     }
-    let paths = projection.get("authorizingContainerPaths");
-    for container in paths.and_then(Value::as_array).into_iter().flatten() {
-        if !container_projection_is_current(storage, container)? {
+    for folder in linked_folder_paths(projection) {
+        if !container_projection_is_current(storage, folder)? {
             return Ok(false);
         }
     }
@@ -354,6 +335,7 @@ fn manifest_is_current<S: StoragePort + ?Sized>(
 /// Compares the projections that the server sent along with the one it was asked
 /// for, and leaves out those it refuses. Asking for one of them by itself then
 /// refuses it again and records why.
+#[cfg(test)]
 pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
     storage: &mut S,
     extras: Vec<(String, Value)>,
@@ -361,7 +343,7 @@ pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut accepted = Vec::with_capacity(extras.len());
     for (id, projection) in extras {
-        match accept_extra_projection(storage, &projection, now_iso) {
+        match accept_extra_projection(storage, &projection, None, now_iso) {
             Ok(()) => accepted.push((id, projection)),
             Err(SyncError::Keying(_)) => {}
             Err(err) => return Err(err),
@@ -377,10 +359,11 @@ pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
 pub(super) fn accept_extra_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if projection.get("documentManifest").is_some() {
-        advance_document_manifest_checkpoint(storage, projection, now_iso)
+        advance_document_manifest_checkpoint(storage, projection, only_folders, now_iso)
     } else {
         enforce_container_projection_checkpoint(storage, projection, now_iso)
     }
@@ -396,9 +379,9 @@ pub(super) fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
     if let Some(path) = projection.get("path").and_then(Value::as_array) {
         let mut links = StringMap::new();
         collect_container_projection_links(projection, &mut links);
-        run_checkpoint_savepoint(storage, "proj_ctr_cp", |tx| {
+        run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
-            advance_container_path_checkpoints(tx, path, &links, now_iso)?;
+            advance_container_path_checkpoints(tx, path, &links, None, now_iso)?;
             settle_false_records(tx, false_records, now_iso)
         })?;
     }
@@ -411,6 +394,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
     storage: &mut S,
     target: &ProjectionTarget,
     projection: &Value,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     match target {
@@ -420,7 +404,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }
         | ProjectionTarget::ContainerMetadata { .. } => {
-            advance_document_manifest_checkpoint(storage, projection, now_iso)?;
+            advance_document_manifest_checkpoint(storage, projection, only_folders, now_iso)?;
         }
     }
     Ok(())
@@ -435,6 +419,9 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
             KeyingRefusalKind::Verification(code) => Some(code.as_str()),
             _ => Some("invalid_shape"),
         },
+        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => {
+            Some(KeyingVerificationCode::Unauthorized.as_str())
+        }
         _ => None,
     }
 }
@@ -456,11 +443,15 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         return;
     };
     // Whatever is below a refused root adds to its one incident.
-    let refused = refused_root(err);
-    let operation = refused.map_or_else(|| incident_operation(err, operation), |_| ROOT_REFUSED);
-    let object_kind = refused.map_or(object_kind, |_| "container");
-    let object_id = refused.map_or(object_id, |(_, root_id)| Some(root_id));
-    let organization_id = refused.map_or(organization_id, |(id, _)| Some(id));
+    let (operation, object_kind, object_id, organization_id) = match refused_root(err) {
+        Some((organization_id, root_id)) => (
+            ROOT_REFUSED,
+            "container",
+            Some(root_id),
+            Some(organization_id),
+        ),
+        None => incident_subject(err, (operation, object_kind, object_id, organization_id)),
+    };
     let _ = append_security_incident(
         storage,
         &SecurityIncidentWrite {
@@ -477,3 +468,6 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         },
     );
 }
+#[cfg(test)]
+#[path = "linked_folder_state_tests.rs"]
+mod linked_folder_state_tests;

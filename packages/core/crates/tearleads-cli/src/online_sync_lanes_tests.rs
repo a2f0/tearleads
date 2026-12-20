@@ -122,7 +122,7 @@ pub(crate) fn make_authed_client<'a>(
     client
 }
 
-fn container_batch_response(
+pub(crate) fn container_batch_response(
     ctr: &crate::online_sync_mock_crypto::BuiltContainer,
     meta_doc_override: Option<String>,
 ) -> Value {
@@ -167,16 +167,13 @@ fn container_batch_response(
     })
 }
 
-#[test]
-fn sync_containers_and_metadata_handles_missing_metadata_and_refuses_document_id_mismatch() {
-    let fx = CryptoFixture::from_entropy(0x61).unwrap();
-    let root = build_container(&fx, CTR_ROOT, ORG_PERSONAL, None, 0x62, "Vault").unwrap();
-    let ctr_rec = ContainerRecord {
-        id: CTR_ROOT.to_owned(),
+pub(crate) fn test_container_record(id: &str, meta_doc_id: &str) -> ContainerRecord {
+    ContainerRecord {
+        id: id.to_owned(),
         organization_id: ORG_PERSONAL.to_owned(),
         parent_id: None,
         system_slot: None,
-        metadata_document_id: Some(root.meta_doc_id.clone()),
+        metadata_document_id: Some(meta_doc_id.to_owned()),
         display_name: None,
         icon: None,
         effective_access_level: "admin".to_owned(),
@@ -185,7 +182,14 @@ fn sync_containers_and_metadata_handles_missing_metadata_and_refuses_document_id
         server_updated_at: Some(NOW.to_owned()),
         local_created_at: NOW.to_owned(),
         local_updated_at: NOW.to_owned(),
-    };
+    }
+}
+
+#[test]
+fn sync_containers_and_metadata_handles_missing_metadata_and_refuses_document_id_mismatch() {
+    let fx = CryptoFixture::from_entropy(0x61).unwrap();
+    let root = build_container(&fx, CTR_ROOT, ORG_PERSONAL, None, 0x62, "Vault").unwrap();
+    let ctr_rec = test_container_record(CTR_ROOT, &root.meta_doc_id);
 
     // Case A: genuinely missing metadataDocument -> falls back to verify_container_fallback, ready=false.
     let mut store_a = NativeAccountStore::open_ephemeral(

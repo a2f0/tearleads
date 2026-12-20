@@ -6,6 +6,7 @@ use std::cell::Cell;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_core::identity::user_identity_bundle_fingerprint;
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{
@@ -28,6 +29,7 @@ use super::step_recipient_refresh_identity_tests::{Here, introduce_signer, root_
 use super::step_repair_stale_tests::lane_of;
 
 const OTHER: &str = "ctr-other";
+const ORIGIN: &str = "https://api.tearleads.test";
 
 /// What the server gets wrong about the other folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +237,16 @@ fn a_signer_of_a_folder_is_asked_for_again_with_the_folder() {
 #[test]
 fn a_signer_of_a_group_is_asked_for_again_with_the_folder() {
     let mut org = Organization::new();
+    let bob = org.bob.actor();
+    let bob_addition = GroupCommitChange::AddUser {
+        user_id: BOB.to_owned(),
+        identity_bundle_fingerprint: user_identity_bundle_fingerprint(
+            ORIGIN,
+            BOB,
+            &bob.author.signer_public_key,
+            &bob.target.public_key,
+        ),
+    };
     let create = GroupCommitChange::Create {
         payload_ciphertext: "sealed-name".to_owned(),
     };
@@ -242,7 +254,7 @@ fn a_signer_of_a_group_is_asked_for_again_with_the_folder() {
         ("create", TEAM, create),
         ("add-alice", TEAM, org.alice.addition()),
         ("add-carol", TEAM, org.carol.addition()),
-        ("add-bob", ADMINS, org.bob.addition()),
+        ("add-bob", ADMINS, bob_addition),
     ] {
         let commit = org.author(step, group, &change).unwrap();
         org.apply(&commit);
@@ -255,7 +267,7 @@ fn a_signer_of_a_group_is_asked_for_again_with_the_folder() {
     });
     org.apply(&commit.unwrap());
     let (policy, served) = (team_of(&mut org), policies_served(&mut org));
-    let (alice, bob) = (org.alice.actor(), org.bob.actor());
+    let alice = org.alice.actor();
     let recipient = ContainerShareRecipient::Group {
         policy: &policy,
         access_level: "write",

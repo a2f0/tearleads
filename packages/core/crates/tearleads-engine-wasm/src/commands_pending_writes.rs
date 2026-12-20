@@ -1,13 +1,19 @@
 //! Pending local writes inspection (`listPendingWrites`), orphaned document
 //! counting, and sync notice dismissal (`dismissLocalSyncNotice`).
 
+use std::collections::BTreeSet;
+
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
-use tearleads_client::repos::intents::LocalIntentRecord;
 #[cfg(test)]
-use tearleads_client::repos::intents::{LocalIntentHold, delete_local_sync_notice};
+use tearleads_client::repos::intents::delete_local_sync_notice;
+use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
+use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 #[cfg(test)]
@@ -40,6 +46,8 @@ pub(crate) struct PendingAttachmentRow {
     pub(crate) document_id: Option<String>,
     pub(crate) container_id: Option<String>,
     pub(crate) title: Option<String>,
+    pub(crate) sync_failure_code: Option<String>,
+    pub(crate) document_has_sync_failure: bool,
 }
 
 pub(crate) struct PendingWritesCoreResult {
@@ -111,7 +119,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     let lim_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut storage = HostStoragePort::new(host);
 
-    let queued_updates = query_queued_updates(&mut storage, lim_i64)?;
+    let mut queued_updates = query_queued_updates(&mut storage, lim_i64)?;
     let queued_updates_total = count_sql_rows(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM (
@@ -120,7 +128,15 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
              GROUP BY app_kind, local_id
            )"#,
     )?;
-    let pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
+    let mut pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
+    let mut local_intents =
+        list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
+    name_refused_folder_moves(
+        &mut storage,
+        &mut queued_updates,
+        &mut pending_attachments,
+        &mut local_intents,
+    )?;
     let pending_attachments_total = count_sql_rows(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM "document_pending_attachments""#,
@@ -129,8 +145,6 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM "local_intents" WHERE sync_status <> 'synced'"#,
     )?;
-    let local_intents =
-        list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
     let orphaned_document_ids = query_orphaned_document_ids(&mut storage, lim_i64)?;
     let orphaned_document_count = count_orphaned_documents(host)?;
     let retained_recovery_folder_ids = query_recovery_folder_ids(&mut storage, lim_i64)?;
@@ -200,6 +214,7 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
                 "documentId": a.document_id,
                 "containerId": a.container_id,
                 "title": a.title,
+                "syncFailureCode": a.sync_failure_code,
             })
         })
         .collect();
@@ -296,8 +311,11 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
         .exec(&SqlQuery {
             sql: r#"SELECT
                       a.local_id, a.slot_id, a.name, a.mime_type, a.byte_length,
-                      a.created_at, a.requeued, p.document_id, p.container_id, p.title
+                      a.created_at, a.requeued, p.document_id, p.container_id, p.title,
+                      d.sync_failure_code, d.sync_failure_message
                     FROM "document_pending_attachments" a
+                    LEFT JOIN "documents" d
+                      ON d.app_kind = 'documents' AND d.local_id = a.local_id
                     LEFT JOIN "document_projection" p ON p.local_id = a.local_id
                     ORDER BY a.created_at ASC, a.local_id ASC, a.slot_id ASC
                     LIMIT ?1"#
@@ -319,8 +337,101 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
             document_id: sql_str(row, "document_id"),
             container_id: sql_str(row, "container_id"),
             title: sql_str(row, "title"),
+            sync_failure_code: None,
+            document_has_sync_failure: sql_str(row, "sync_failure_code").is_some()
+                || sql_str(row, "sync_failure_message").is_some(),
         })
         .collect())
+}
+
+/// Gives writes that wait behind a refused folder move that reason, unless they
+/// or their note have a failure of their own.
+#[inline(never)]
+fn name_refused_folder_moves<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    updates: &mut [QueuedUpdateRow],
+    attachments: &mut [PendingAttachmentRow],
+    intents: &mut [LocalIntentRecord],
+) -> Result<(), (&'static str, String)> {
+    // A refused move is among the entries itself.
+    if intents.is_empty() {
+        return Ok(());
+    }
+    let refused = RefusedFolderMoves::load(storage).map_err(crate::cmd_errors::repo_err)?;
+    let code = SyncRefusalCode::FolderMoveRefused;
+    name_writes_behind(storage, &refused, code, updates, attachments, intents)?;
+    #[cfg(feature = "billing")]
+    {
+        let paused = RefusedFolderMoves::load_paused_for_billing(storage)
+            .map_err(crate::cmd_errors::repo_err)?;
+        name_writes_behind(
+            storage,
+            &paused,
+            SyncRefusalCode::BillingPaused,
+            updates,
+            attachments,
+            intents,
+        )?;
+    }
+    Ok(())
+}
+
+fn name_writes_behind<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    refused: &RefusedFolderMoves,
+    code: SyncRefusalCode,
+    updates: &mut [QueuedUpdateRow],
+    attachments: &mut [PendingAttachmentRow],
+    intents: &mut [LocalIntentRecord],
+) -> Result<(), (&'static str, String)> {
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let reason = || Some(code.as_str().to_owned());
+    let mut failed = BTreeSet::new();
+    for row in updates {
+        let holds = if row.app_kind == CONTAINER_METADATA_APP_KIND {
+            refused.hold_folder_name(&row.local_id)
+        } else {
+            let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
+            refused.hold_document(&row.local_id, document, folder)
+        };
+        if row.sync_failure_code.is_some() || row.sync_failure_message.is_some() {
+            let _ = failed.insert(row.local_id.clone());
+        } else if holds {
+            row.sync_failure_code = reason();
+        }
+    }
+    for row in attachments {
+        let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
+        let holds = refused.hold_document(&row.local_id, document, folder);
+        if holds
+            && row.sync_failure_code.is_none()
+            && !row.document_has_sync_failure
+            && !failed.contains(&row.local_id)
+        {
+            row.sync_failure_code = reason();
+        }
+    }
+    let ids: Vec<String> = intents.iter().map(|row| row.id.clone()).collect();
+    let listed = list_intent_link_targets(storage, &ids).map_err(crate::cmd_errors::repo_err)?;
+    for row in intents {
+        let holds = match listed.get(&row.id) {
+            Some(folders) => folders.iter().any(|folder| {
+                folder.operation == IntentLinkOperation::Link
+                    && refused.hold_new_in(&folder.container_id)
+            }),
+            None => refused.hold_new_in(&row.target_container_id),
+        };
+        let is_tried = matches!(
+            row.sync_status,
+            LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Blocked
+        );
+        if holds && is_tried && row.failure_code.is_none() && row.hold == LocalIntentHold::None {
+            row.failure_code = reason();
+        }
+    }
+    Ok(())
 }
 
 #[inline(never)]

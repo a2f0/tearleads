@@ -105,12 +105,14 @@ transparency log.
 
 - **Observed vs. anchored pins:** Access-event and document-writer signer
   lookups, and members of verified policies, pin on first sight (`observed`),
-  which cannot authenticate a stranger's keys. Policy signers are resolved
-  before signatures are checked, so a refused policy pins none of them. The
-  sync also pins the signers of a folder or document projection only once it has
-  accepted the projection, and only those whose signatures that took. An
-  exception remains: if the projection cites a group whose policy the sync has to
-  read first, it pins that policy's signers before it verifies the policy.
+  which cannot authenticate a stranger's keys. Policy signers are held in
+  memory until their policy is verified and retained alongside an accepted
+  projection or recipient refresh, so a refused or unreferenced policy pins
+  none of them. Unpinned policy signers are compared against the
+  `identityBundleFingerprint` committed in the authorizing prior policy state
+  or cited `Admins` projection before the policy is accepted. The sync also
+  pins the signers of a folder or document projection only once it has accepted
+  the projection, and only those whose signatures that took.
 - **No invented signer under a known name:** Before the sync pins a signer of a
   folder or document projection, it compares the identity with everything that
   others have signed about that user in the folder states that the projection

@@ -16,11 +16,11 @@ mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
 mod container_path_access;
+pub mod container_restorations;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
 mod containers_docs;
-mod containers_fence;
 mod containers_membership;
 mod containers_root_crawl;
 mod containers_types;
@@ -164,6 +164,12 @@ mod http_session;
 #[cfg(test)]
 mod invented_signer_batch_tests;
 #[cfg(test)]
+mod invented_signer_policy_tests;
+#[cfg(test)]
+mod invented_signer_policy_v2_tests;
+#[cfg(test)]
+mod invented_signer_round2_tests;
+#[cfg(test)]
 mod invented_signer_tests;
 #[cfg(test)]
 mod listed_epoch_tests;
@@ -185,10 +191,14 @@ mod organization_admins_folder_fixtures;
 #[cfg(test)]
 mod organization_admins_folder_tests;
 #[cfg(test)]
+mod organization_admins_held_tests;
+#[cfg(test)]
 mod organization_admins_other_org_tests;
 #[cfg(test)]
 mod organization_admins_tests;
 mod origin;
+#[cfg(test)]
+mod outdated_folder_replay_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
@@ -305,6 +315,7 @@ pub(crate) mod step_recipient_refresh;
 mod step_recipient_refresh_fixtures;
 #[cfg(test)]
 mod step_recipient_refresh_identity_tests;
+mod step_recipient_refresh_ports;
 #[cfg(test)]
 mod step_recipient_refresh_replay_tests;
 #[cfg(test)]
@@ -326,6 +337,8 @@ pub mod step_self_keys;
 mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
+#[cfg(test)]
+pub(crate) mod unread_people_tests;
 /// Resumable verified fetch and pin of a user's root identity.
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.
@@ -337,6 +350,8 @@ mod wave8b_more_tests;
 mod wave8b_policy_tests;
 #[cfg(test)]
 mod wave8b_protocol_tests;
+#[cfg(test)]
+mod wave8b_recite_tests;
 #[cfg(test)]
 mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
@@ -366,6 +381,7 @@ pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
+pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 

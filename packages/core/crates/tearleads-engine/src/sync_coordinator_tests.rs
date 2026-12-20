@@ -18,10 +18,8 @@ use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, export_all_updates};
 use crate::sync::SyncError;
-use crate::sync::coordinator::{
-    ContainerRestorationVerification, SyncEngine, SyncEngineConfig, SyncEngineDeps,
-    SyncLaneExecutor,
-};
+use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor};
+use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
 use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_realtime_tests::MockWs;
@@ -147,6 +145,35 @@ fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
             .unwrap();
     }
     assert_eq!(exec.synced_docs, ["meta-listed", "meta-signed"]);
+}
+
+#[test]
+fn a_structural_lane_that_keeps_failing_waits_alone_and_goes_first_when_due() {
+    let mut lanes = SyncLaneScheduler::new();
+    let documents = ["a", "b", "c"].map(|id| SyncLaneKind::DocumentSync {
+        local_id: format!("loc-{id}"),
+        document_id: id.to_owned(),
+    });
+    lanes.request_immediate(SyncLaneKind::LocalIntents, None);
+    let mut tries = Vec::new();
+    for now_ms in (0..=130_000).step_by(500) {
+        for document in &documents {
+            lanes.request_immediate(document.clone(), None);
+        }
+        let mut started = Vec::new();
+        while let Some(lane) = lanes.admit_next(now_ms) {
+            if lane.kind == SyncLaneKind::LocalIntents {
+                assert_eq!(started.len(), 0, "{now_ms} ms: it goes first");
+                lanes.settle_failure(&lane.key, lane.token, now_ms, true);
+                tries.push(now_ms);
+            } else {
+                lanes.settle_success(&lane.key, lane.token);
+                started.push(lane.key);
+            }
+        }
+        assert_eq!(started, ["doc:a", "doc:b", "doc:c"], "{now_ms} ms");
+    }
+    assert_eq!(tries, [0, 2_000, 6_000, 14_000, 30_000, 62_000, 122_000]);
 }
 
 #[test]
@@ -372,23 +399,4 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         )
         .unwrap();
     assert!(engine.held_citations().bundles.is_empty());
-
-    // verify_container_restoration_destination refuses unavailable/403 destination projections.
-    let rest_err = engine
-        .verify_container_restoration_destination(
-            &mut deps,
-            "ctr-revoked",
-            &ContainerRestorationVerification {
-                signer_public_key: &[0_u8; 32],
-                previous_manifest: None,
-                previous_container_path: None,
-                parent_container_path: None,
-                destination_parent_container_path: None,
-                principal_policies: None,
-                persist_checkpoint: false,
-                now_iso: "2026-04-01T00:00:07.000Z",
-            },
-        )
-        .unwrap_err();
-    assert!(matches!(rest_err, SyncError::Crypto(_)));
 }

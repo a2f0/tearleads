@@ -259,15 +259,12 @@ export {
   buildUserShareTargetsAndSigners,
   hasMatchingDirectUserGrant,
   loadContainerProjection,
-  loadGroupSharePolicyHistory,
   type ParsedGroupPolicyHead,
   parseGroupPolicyHead,
   parsePolicyHistoryCurrentBundle,
-  resolveGroupShareTargetInfo,
   resolveShareAuthorContext,
   resolveUserShareRecipientFingerprint,
   type ShareAuthorContext,
-  verifyCustomGroupShareName,
   verifyEngineRosterRecipient,
 } from "./org/engineContainerShareHelpers";
 export {
@@ -333,7 +330,11 @@ export {
   verifyExpectedGroupName,
 } from "./org/engineOrgPolicyLoading";
 export { createEnginePolicyJournalActions } from "./org/engineOrgPolicyWorkflows";
-export { createOrganizationViaEngine } from "./org/engineOrgProvision";
+export {
+  completeStoreRestoreOrganization,
+  createOrganizationViaEngine,
+  prepareStoreRestoreOrganization,
+} from "./org/engineOrgProvision";
 export {
   type EngineOrgSessionOptions,
   getCachedEngineUserOrganizations,

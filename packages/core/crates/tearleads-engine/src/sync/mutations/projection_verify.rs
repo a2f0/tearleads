@@ -27,7 +27,7 @@ use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
 /// Matches server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) plus maximum path
 /// depth (`MAX_CONTAINER_PATH_LENGTH = 100`) so containers with >512 grants still verify.
-pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENGTH;
+pub(in crate::sync) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENGTH;
 
 /// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
 /// `ContainerWriterProjection` against `signer_public_keys` and `group_policies`
@@ -428,6 +428,14 @@ pub(super) fn verify_signed_access_bundle_event<'a>(
     ))
 }
 
+const MISSING_TRUSTED_SIGNER_PREFIX: &str = "missing trusted ML-DSA-87 public key for signer ";
+
+/// Whether `err` indicates that a projection event signer's trusted public key is missing.
+#[must_use]
+pub fn is_missing_projection_signer(err: &SyncError) -> bool {
+    matches!(err, SyncError::Crypto(msg) if msg.starts_with(MISSING_TRUSTED_SIGNER_PREFIX))
+}
+
 pub(super) fn resolve_signer_pk<'a>(
     signed_obj: &Value,
     signer_public_keys: &'a super::super::WriterKeyMap,
@@ -446,9 +454,7 @@ pub(super) fn resolve_signer_pk<'a>(
             }
         })
         .ok_or_else(|| {
-            SyncError::Crypto(format!(
-                "missing trusted ML-DSA-87 public key for signer {uid}/{did}/{fp}"
-            ))
+            SyncError::Crypto(format!("{MISSING_TRUSTED_SIGNER_PREFIX}{uid}/{did}/{fp}"))
         })?;
     if hex_lower(&sha256_bytes(pk)) != fp {
         return Err(SyncError::Crypto(format!(

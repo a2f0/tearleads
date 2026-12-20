@@ -72,13 +72,9 @@ pub(crate) fn opt_claim_token_str(params: &Value) -> Result<Option<&str>, (&'sta
 /// `deviceToken`, `clientSecret`).
 pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
     match spec {
-        RemoteTapeSpec::ContainerMutation(s) => matches!(
-            s.op,
-            ContainerMutationOp::Create { .. }
-                | ContainerMutationOp::Move { .. }
-                | ContainerMutationOp::Rekey { .. }
-                | ContainerMutationOp::Revoke { .. }
-        ),
+        RemoteTapeSpec::ContainerMutation(s) => {
+            matches!(s.op, ContainerMutationOp::Revoke { .. })
+        }
         RemoteTapeSpec::AuthWorkflow(s) => matches!(
             **s,
             AuthWorkflowSpec::Login { .. }

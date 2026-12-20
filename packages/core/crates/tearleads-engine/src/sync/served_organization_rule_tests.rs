@@ -276,12 +276,12 @@ fn a_document_linked_to_a_folder_served_in_another_organization_is_refused() {
     assert!(refused(&mut db, &linked(FOREIGN)));
     assert!(!refused(&mut db, &linked(HOME)));
 
-    // The link does not tell how old its folder is, so it sets nothing right.
+    // It is recorded as well, so it sets right what it shows to be false.
     let (mut db, _dir) = device_with_a_false_listing();
     assert!(refused(&mut db, &linked(FOREIGN)));
-    assert_eq!(accept(&mut db, &linked(HOME)), Vec::new());
+    assert_eq!(accept(&mut db, &linked(HOME)), [(FOREIGN.to_owned(), 1)]);
     let row = get_container(&mut db, FOLDER).unwrap().unwrap();
-    assert_eq!(row.organization_id, FOREIGN);
+    assert_eq!(row.organization_id, HOME);
 }
 
 fn folder_row(db: &mut NativeSqliteConnection) -> ContainerRecord {
@@ -466,7 +466,7 @@ fn an_answer_that_is_refused_sets_nothing_right() {
             let target = ProjectionTarget::Container(FOLDER.to_owned());
             (target, json!({ "path": [bundle] }))
         };
-        enforce_and_advance_projection_checkpoints(db, &target, &projection, AFTER)
+        enforce_and_advance_projection_checkpoints(db, &target, &projection, None, AFTER)
     };
     for document in [false, true] {
         let before = (

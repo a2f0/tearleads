@@ -91,7 +91,9 @@ fn head(conn: &mut NativeSqliteConnection, kind: &str, id: &str) -> (i64, String
 /// When the repair was made and why it failed, or nothing if it was never tried.
 fn noted(conn: &mut NativeSqliteConnection) -> Option<(SqlValue, SqlValue)> {
     let query = SqlQuery {
-        sql: r#"SELECT repaired_at, last_error FROM "local_repairs""#.to_owned(),
+        sql: r#"SELECT repaired_at, last_error FROM "local_repairs"
+                WHERE name = 'manifest_epochs_1'"#
+            .to_owned(),
         bindings: Vec::new(),
     };
     let rows = conn.exec(&query).unwrap().rows;

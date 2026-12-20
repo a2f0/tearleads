@@ -14,7 +14,7 @@ capabilities, and root operator lookups.
 | `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, OPFS cleanup helpers (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), `isDatabaseTransactionBusyError`, `classifyDatabaseFailure`, and `retryWhileDatabaseBusy` |
 | `@tearleads/client-sdk/sqlite/engine-worker.js` | The co-located browser Rust engine Dedicated Worker module to serve |
 | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly to serve beside `engine-worker.js` |
-| `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | The Rust engine WebAssembly to serve beside `engine-worker.js` |
+| `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | The Rust engine WebAssembly to serve beside `engine-worker.js`. It cannot seed a local database, also not with `allowLocalSeeding` |
 | `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | The licenses that ship with the SQLite files |
 
 ## Quick start

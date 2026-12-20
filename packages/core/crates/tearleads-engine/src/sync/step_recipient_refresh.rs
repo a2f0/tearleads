@@ -4,9 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
-};
+use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::StringMap;
@@ -16,8 +14,7 @@ use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
-use super::executor_principals::commit_warmed_group_policies;
-use super::executor_trust::fetch_and_verify_container_projection;
+use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
 use super::held_people::HeldPeople;
 use super::http::SyncHttpClient;
 use super::mutations::GroupPrincipalPolicyRef;
@@ -25,22 +22,35 @@ use super::named_identity::{have_had, named_devices};
 use super::principal_sync::ExpectedPrincipalHead;
 use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
 
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 
+/// How often an operation is planned again to read people and signers whom it lacks. Three
+/// are needed at most: for the people of the folder, the signers below it, and the people
+/// below it. The server could name other folders below each time.
+const MAX_ROUNDS_OF_UNREAD: u8 = 4;
+
 /// How often an operation has read each user and group again. It stops after a
 /// few, as a server may name a newer state each time.
 #[derive(Debug, Default)]
-pub struct RecipientReads(BTreeMap<Recipient, u8>);
+pub struct RecipientReads {
+    each: BTreeMap<Recipient, u8>,
+    rounds_of_unread: u8,
+}
 
 impl RecipientReads {
-    fn allow(&mut self, recipient: Recipient) -> bool {
-        let reads = self.0.entry(recipient).or_default();
+    pub(super) fn allow(&mut self, recipient: Recipient) -> bool {
+        let reads = self.each.entry(recipient).or_default();
         *reads += 1;
         *reads <= MAX_VERIFIED_READ_RESTARTS
+    }
+
+    const fn allow_unread(&mut self) -> bool {
+        self.rounds_of_unread += 1;
+        self.rounds_of_unread <= MAX_ROUNDS_OF_UNREAD
     }
 }
 
@@ -51,11 +61,13 @@ pub(super) struct OutdatedRecipients {
     /// The states of their devices that verified folders name, if any do.
     named_states: BTreeMap<String, Vec<String>>,
     pub(super) groups: Vec<ReferencedGroupTarget>,
+    /// Folders to read and verify with their signers.
+    pub(super) folders: Vec<String>,
 }
 
 impl OutdatedRecipients {
     pub(super) const fn is_empty(&self) -> bool {
-        self.users.is_empty() && self.groups.is_empty()
+        self.users.is_empty() && self.groups.is_empty() && self.folders.is_empty()
     }
 
     /// Whom to read before the verified folder of `projection` gets a new key.
@@ -161,6 +173,15 @@ impl OutdatedRecipients {
                 users: vec![id.clone()],
                 ..Self::default()
             },
+            SyncError::PeopleUnread(people) if reads.allow_unread() => Self {
+                users: people.keys().cloned().collect(),
+                named_states: people.clone(),
+                ..Self::default()
+            },
+            SyncError::SignersUnread(folders) if reads.allow_unread() => Self {
+                folders: folders.clone(),
+                ..Self::default()
+            },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
                 let known = get_principal_policy_checkpoint(storage, "group", id)?;
                 let group = held.get(id).zip(known);
@@ -229,8 +250,19 @@ fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
 }
 
 enum RefreshPhase {
-    Users(PeerChainWarmupStep, Vec<ReferencedGroupTarget>),
+    Users {
+        users: PeerChainWarmupStep,
+        outdated: Vec<ReferencedGroupTarget>,
+        referenced: Vec<ReferencedGroupTarget>,
+    },
     Groups(Box<GroupPolicyWarmupStep>),
+}
+
+/// Signers and group policies warmed by [`DeferredSignerRefreshStep::of_signers`]
+/// awaiting atomic commit alongside the verified folders.
+pub(super) struct DeferredSignerWarmup {
+    pub(super) held: HeldPeople,
+    pub(super) staged: StagedGroupPolicyWarmup,
 }
 
 /// Reads [`OutdatedRecipients`], verifies them against the checkpoints, and hands
@@ -239,7 +271,38 @@ pub(super) struct RecipientRefreshStep {
     phase: RefreshPhase,
     /// Users asked for by this read. A later one asks again, as they may have changed.
     attempted_users: BTreeSet<String>,
-    held: HeldPeople,
+}
+
+/// Reads unpinned signers and group policies for descendant folders, holding
+/// newcomers and staging policies until the folders verify atomically.
+pub(super) struct DeferredSignerRefreshStep(RecipientRefreshStep);
+
+impl DeferredSignerRefreshStep {
+    /// Reads `signers`, `outdated`, and `referenced` groups to verify folders with.
+    pub(super) fn of_signers(
+        signers: Vec<String>,
+        outdated: Vec<ReferencedGroupTarget>,
+        referenced: Vec<ReferencedGroupTarget>,
+    ) -> Self {
+        let attempted_users = BTreeSet::new();
+        let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
+        Self(RecipientRefreshStep {
+            phase: RefreshPhase::Users {
+                users,
+                outdated,
+                referenced,
+            },
+            attempted_users,
+        })
+    }
+
+    pub(super) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<DeferredSignerWarmup>, SyncError> {
+        self.0.step_inner(deps, incoming)
+    }
 }
 
 impl RecipientRefreshStep {
@@ -248,36 +311,46 @@ impl RecipientRefreshStep {
         let users = PeerChainWarmupStep::of_all(outdated.users, &attempted_users)
             .with_named_states(outdated.named_states);
         Self {
-            phase: RefreshPhase::Users(users, outdated.groups),
+            phase: RefreshPhase::Users {
+                users,
+                outdated: outdated.groups,
+                referenced: Vec::new(),
+            },
             attempted_users,
-            held: HeldPeople::default(),
         }
-    }
-
-    /// Reads `signers` and `groups` to verify folders with. Signers whom this device does
-    /// not know yet are held back, see [`Self::take_held`].
-    pub(super) fn of_signers(signers: Vec<String>, groups: Vec<ReferencedGroupTarget>) -> Self {
-        let attempted_users = BTreeSet::new();
-        let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
-        Self {
-            phase: RefreshPhase::Users(users, groups),
-            attempted_users,
-            held: HeldPeople::default(),
-        }
-    }
-
-    /// The signers whom this device does not know yet.
-    pub(super) fn take_held(&mut self) -> HeldPeople {
-        std::mem::take(&mut self.held)
     }
 
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut incoming: Option<Result<HttpResponse, PortError>>,
+        incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<()>, SyncError> {
+        match self.step_inner(deps, incoming)? {
+            SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
+            SyncStepProgress::Done(DeferredSignerWarmup { staged, .. }) => {
+                let has_writes =
+                    !staged.checkpoints.is_empty() || !staged.policy_signers.is_empty();
+                commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
+                if has_writes {
+                    deps.exec.note_trust_commit();
+                }
+                Ok(SyncStepProgress::Done(()))
+            }
+        }
+    }
+
+    fn step_inner<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<DeferredSignerWarmup>, SyncError> {
         let attempted_users = &mut self.attempted_users;
-        if let RefreshPhase::Users(users, groups) = &mut self.phase {
+        if let RefreshPhase::Users {
+            users,
+            outdated,
+            referenced,
+        } = &mut self.phase
+        {
             if let SyncStepProgress::NeedHttp(request) = users
                 .step(deps, incoming.take(), attempted_users)
                 .map_err(withheld)?
@@ -285,28 +358,29 @@ impl RecipientRefreshStep {
                 return Ok(SyncStepProgress::NeedHttp(request));
             }
             let held = users.take_held();
-            let mut groups = GroupPolicyWarmupStep::for_outdated(deps, std::mem::take(groups));
+            let mut groups = GroupPolicyWarmupStep::for_outdated(
+                deps,
+                std::mem::take(outdated),
+                std::mem::take(referenced),
+            );
             groups.held = held;
             self.phase = RefreshPhase::Groups(Box::new(groups));
         }
         let RefreshPhase::Groups(groups) = &mut self.phase else {
-            return Ok(SyncStepProgress::Done(()));
+            return Ok(SyncStepProgress::Done(DeferredSignerWarmup {
+                held: HeldPeople::default(),
+                staged: StagedGroupPolicyWarmup::default(),
+            }));
         };
         let progress = groups.step(deps, incoming, attempted_users);
         match progress.inspect_err(|err| groups.record_refusal(deps, err))? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
             SyncStepProgress::Done(staged) => {
-                self.held = std::mem::take(&mut groups.held);
-                let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
-                commit_warmed_group_policies(
-                    deps.storage,
+                let held = std::mem::take(&mut groups.held);
+                Ok(SyncStepProgress::Done(DeferredSignerWarmup {
+                    held,
                     staged,
-                    policies,
-                    caller_keys,
-                    deps.env.now_iso,
-                )?;
-                deps.exec.note_trust_commit();
-                Ok(SyncStepProgress::Done(()))
+                }))
             }
         }
     }
@@ -346,96 +420,4 @@ pub struct MutationPorts<
     pub rng: &'p mut R,
     /// Bundles held for citation.
     pub held: &'p mut HeldProjectionCitations,
-}
-
-impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    /// Runs `attempt`. If it fails because a recipient is out of date, or a folder is
-    /// not verified yet, reads that one and runs it again.
-    ///
-    /// # Errors
-    /// Returns the error of the last attempt, or of the read. A server that still
-    /// serves the older state is refused there, as for every other read.
-    pub fn retry_with_current<T>(
-        &mut self,
-        now_iso: &str,
-        mut attempt: impl FnMut(&mut Self) -> Result<T, SyncError>,
-    ) -> Result<T, SyncError> {
-        let mut reads = RecipientReads::default();
-        loop {
-            let err = match attempt(self) {
-                Ok(done) => return Ok(done),
-                Err(err) => err,
-            };
-            if !self.refresh_named_by(&err, &mut reads, now_iso)? {
-                return Err(err);
-            }
-        }
-    }
-
-    /// Reads whoever `err` says is out of date or not verified yet, as far as `reads`
-    /// allows. Returns whether there were any.
-    ///
-    /// # Errors
-    /// Returns the error of the read.
-    #[inline(never)]
-    pub fn refresh_named_by(
-        &mut self,
-        err: &SyncError,
-        reads: &mut RecipientReads,
-        now_iso: &str,
-    ) -> Result<bool, SyncError> {
-        if let SyncError::RecipientBehind(folder @ Recipient::Folder(id)) = err {
-            return Ok(reads.allow(folder.clone()) && self.verify_folder(id, now_iso)?);
-        }
-        let held = self.exec.group_policies();
-        let outdated = OutdatedRecipients::named_by(self.storage, err, held, reads)?;
-        self.read_again(outdated, now_iso)
-    }
-
-    /// Reads a folder with everything that a sync pass reads for one, so that this
-    /// device has a checkpoint of it.
-    fn verify_folder(&mut self, id: &str, now_iso: &str) -> Result<bool, SyncError> {
-        fetch_and_verify_container_projection(
-            self.exec,
-            self.storage,
-            self.client,
-            self.held,
-            id,
-            now_iso,
-        )
-        .map(|_| true)
-    }
-
-    /// Reads `outdated` again. Returns whether there were any.
-    ///
-    /// # Errors
-    /// Returns the error of the read.
-    pub(super) fn read_again(
-        &mut self,
-        outdated: OutdatedRecipients,
-        now_iso: &str,
-    ) -> Result<bool, SyncError> {
-        if outdated.is_empty() {
-            return Ok(false);
-        }
-        let mut step = RecipientRefreshStep::new(outdated);
-        run_step_machine_blocking(
-            self.exec,
-            self.storage,
-            self.client,
-            self.crypto,
-            self.rng,
-            self.held,
-            now_iso,
-            |deps, incoming| step.step(deps, incoming),
-        )?;
-        Ok(true)
-    }
 }

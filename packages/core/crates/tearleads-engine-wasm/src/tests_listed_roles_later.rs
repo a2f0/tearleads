@@ -75,32 +75,67 @@ fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
     assert!(!is_create_held(&mut storage));
 }
 
-/// Names are asked for once every listing has arrived. While the server refuses
-/// the listing of one folder's documents, none is, and a refresh would wait for
-/// as long as that lasts.
+/// A failed document listing backs off without holding back metadata name reads,
+/// so a refresh keeps checking its listed roles and settles once the name read
+/// finishes (or fails itself).
 #[test]
-fn a_refresh_does_not_wait_for_a_role_while_a_listing_is_refused() {
-    let (host, mut state, listed) = read_listing();
+fn a_refresh_still_checks_a_listed_role_while_another_listing_is_refused() {
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let asked = ask_for_listing(&host, &mut state);
+    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let listed = deliver_http_json(
+        &host,
+        &mut state,
+        request,
+        200,
+        &listed_folders(&[(FOLDER_ID, Some(SLOT))]),
+    );
     assert_eq!(listed["rootRefreshInProgress"], true, "{listed}");
     let (request, _, url, _) = find_http_effect(&listed).unwrap();
     assert!(url.ends_with("/containers/documents/query"), "{url}");
 
+    // Refusing the unrelated document listing must not abandon the refresh:
+    // the folder's metadata projection request runs immediately past its backoff.
     let refused = deliver_http_json(&host, &mut state, request, 503, &json!({}));
+    assert_eq!(refused["rootRefreshInProgress"], true, "{refused}");
+    let (meta_req, _, meta_url, _) = find_http_effect(&refused).expect("metadata read past 503");
+    assert!(
+        meta_url.ends_with("/containers/writer-projections/query"),
+        "{meta_url}"
+    );
 
-    assert_eq!(refused["rootRefreshInProgress"], false, "{refused}");
-    assert_eq!(refused["rootListingConfirmed"], false);
+    // If the name read itself fails, the refresh ends unconfirmed and keeps the claim open.
+    let meta_failed = deliver_http_json(&host, &mut state, meta_req, 503, &json!({}));
+    assert_eq!(meta_failed["rootRefreshInProgress"], false, "{meta_failed}");
+    assert_eq!(meta_failed["rootListingConfirmed"], false, "{meta_failed}");
     let mut storage = HostStoragePort::new(&host);
     let open = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
     assert_eq!(open.as_deref(), Some(SLOT), "the role is still unproven");
 
-    // The next refresh lists the same folder before that listing is due again.
+    // A second refresh while that document listing still backs off also stays in
+    // progress until the role is checked (confirming once settled).
     let asked = ask_for_listing(&host, &mut state);
     let (request, _, url, _) = find_http_effect(&asked).unwrap();
     assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
     let unchanged = empty_parent_pages_for_request(&asked);
     let answered = deliver_http_json(&host, &mut state, request, 200, &unchanged);
-    assert_eq!(answered["rootRefreshInProgress"], false, "{answered}");
-    assert_eq!(answered["rootListingConfirmed"], false);
+    assert_eq!(answered["rootRefreshInProgress"], true, "{answered}");
+    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    state.sync.as_mut().unwrap().on_container_name_synced(
+        &host,
+        FOLDER_ID,
+        LISTED_NAME,
+        host.now_ms(),
+    );
+    assert!(
+        state
+            .sync
+            .as_ref()
+            .unwrap()
+            .root_listing_refresh
+            .is_confirmed()
+    );
 }
 
 /// A folder that was shared by itself is listed among the roots. Once its signed

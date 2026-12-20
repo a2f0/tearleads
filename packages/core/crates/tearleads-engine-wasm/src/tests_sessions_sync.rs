@@ -9,6 +9,7 @@ use tearleads_engine::crdt::{
     create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
     export_updates_since, get_import_blob_metadata, import_updates,
 };
+use tearleads_engine::editing::DocumentSession;
 
 use crate::WasmEngineState;
 use crate::commands::dispatch_engine_command_with_state;
@@ -168,13 +169,11 @@ fn wasm_open_session_preserves_move_and_noop_flush_does_not_mark_persisted()
     let host = NativeCallbackHost::open_memory()?;
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}))?;
-    for (id, name) in [("ctr-a", "Folder A"), ("ctr-b", "Folder B")] {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "upsertContainer",
-            &json!({ "id": id, "organizationId": "org-1", "displayName": name }),
-        )?;
+    for input in [
+        json!({ "id": "ctr-a", "organizationId": "org-1", "displayName": "Folder A" }),
+        json!({ "id": "ctr-b", "organizationId": "org-1", "displayName": "Folder B", "parentId": "ctr-a" }),
+    ] {
+        let _ = call_ok(&host, &mut state, "upsertContainer", &input)?;
     }
 
     let _ = call_ok(
@@ -221,8 +220,8 @@ fn wasm_open_session_preserves_move_and_noop_flush_does_not_mark_persisted()
     let _ = call_ok(
         &host,
         &mut state,
-        "setDocumentContainerLinks",
-        &json!({ "localId": "doc-move", "containerIds": ["ctr-b"] }),
+        "relinkDocument",
+        &json!({ "localId": "doc-move", "sourceContainerId": "ctr-a", "targetContainerId": "ctr-b" }),
     )?;
     let edited = call_ok(
         &host,
@@ -239,8 +238,8 @@ fn wasm_open_session_preserves_move_and_noop_flush_does_not_mark_persisted()
     let proj = get_document_projection(&mut storage, "doc-move")?.ok_or("missing projection")?;
     assert_eq!(proj.container_id.as_deref(), Some("ctr-b"));
 
-    // Stage an edit, mark relinked elsewhere (unflushable), then delete ctr-b:
-    // deleteContainers must keep the session open and report retainedSessionIds!
+    // An edit that cannot be saved any more, because the note was moved elsewhere,
+    // keeps the note open, and its folder is not deleted around it.
     let _ = call_ok(
         &host,
         &mut state,
@@ -257,13 +256,14 @@ fn wasm_open_session_preserves_move_and_noop_flush_does_not_mark_persisted()
         "applyDocumentSessionEdit",
         &json!({ "localId": "doc-move", "action": "markRelinkedElsewhere" }),
     )?;
-    let del_res = call_ok(
+    let refused = call_ok(
         &host,
         &mut state,
-        "deleteContainers",
-        &json!({ "ids": ["ctr-b"] }),
-    )?;
-    assert_eq!(del_res["retainedSessionIds"], json!(["doc-move"]));
-    assert!(state.editing_sessions.is_open("doc-move"));
+        "deleteContainer",
+        &json!({ "containerId": "ctr-b" }),
+    );
+    assert!(refused.is_err_and(|message| message.contains("is not empty")));
+    let session = state.editing_sessions.get("doc-move");
+    assert!(session.is_some_and(DocumentSession::unsaved_local_edits));
     Ok(())
 }

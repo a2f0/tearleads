@@ -118,7 +118,11 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 .to_owned(),
             bindings: vec![SqlValue::Text(cid.clone())],
         })?;
-        for table in ["container_hydration_tombstones", "container_role_claims"] {
+        for table in [
+            "container_hydration_tombstones",
+            "container_restorations",
+            "container_role_claims",
+        ] {
             tx.exec(&SqlQuery {
                 sql: format!(r#"DELETE FROM "{table}" WHERE "container_id" = ?1"#),
                 bindings: vec![SqlValue::Text(cid.clone())],
@@ -157,10 +161,11 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
     attachment_uploads: &[ResetAttachmentUpload],
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
-    let requeued: BTreeSet<(&str, &str)> = attachment_uploads
-        .iter()
-        .map(|a| (a.local_id.as_str(), a.slot_id.as_str()))
-        .collect();
+    let requeued: BTreeSet<(&str, &str)> = tearleads_core::canonical::collect_btree_set(
+        attachment_uploads
+            .iter()
+            .map(|a| (a.local_id.as_str(), a.slot_id.as_str())),
+    );
     for lid in &snapshot.document_local_ids {
         let rows = tx.exec(&SqlQuery {
             sql: r#"SELECT "slot_id", "storage_key" FROM "document_pending_attachments" WHERE "local_id" = ?1"#

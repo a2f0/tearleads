@@ -147,10 +147,22 @@ impl GroupPrincipalPolicyRef {
             member_user_ids: older.member_user_ids,
             member_identities: older.member_identities,
         };
-        let mut seen = tearleads_core::canonical::collect_btree_set([newest.state_hash.clone()]);
         let known = std::mem::take(&mut newest.historical_heads).into_iter();
         for state in known.chain([head]).chain(older.historical_heads) {
-            if seen.insert(state.state_hash.clone()) {
+            let target = if state.state_hash == newest.state_hash {
+                Some(&mut newest.member_identities)
+            } else {
+                newest
+                    .historical_heads
+                    .iter_mut()
+                    .find(|h| h.state_hash == state.state_hash)
+                    .map(|h| &mut h.member_identities)
+            };
+            if let Some(identities) = target {
+                for (uid, fp) in state.member_identities {
+                    let _ = identities.entry(uid).or_insert(fp);
+                }
+            } else {
                 newest.historical_heads.push(state);
             }
         }
