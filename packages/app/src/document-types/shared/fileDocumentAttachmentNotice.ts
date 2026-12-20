@@ -15,19 +15,22 @@ export const FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE =
 export const FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE =
   "This file is missing or damaged on this device.";
 /**
- * The document names no file. Its import may have been cut short, or the file
- * may still be on its way from another device, and nothing here tells which.
+ * The document names no file. Its import may have been cut short or still run,
+ * the file may be on its way from another device, or this is a saved copy of a
+ * version, which never has one. Nothing here tells which.
  */
 export const FILE_DOCUMENT_NO_FILE_NOTICE =
-  "No file yet. If the import was interrupted, import the file again.";
+  "This document has no file. If an import was interrupted, import the file again.";
 /** The same, for somebody who cannot import a file here. */
-export const FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE = "No file yet.";
+export const FILE_DOCUMENT_NO_FILE_READ_ONLY_NOTICE =
+  "This document has no file.";
 
 /**
  * Whether a document without an attachment is really missing its file: its
- * content is here, and no import is about to add the file. Every import records
- * the file's name and size, so a document with only blank fields has not
- * reached this device yet and cannot say.
+ * content is here, and it is not held back for an import. An import that takes
+ * longer than that wait can still add the file. Every import records the file's
+ * name and size, so a document with only blank fields has not reached this
+ * device yet and cannot say.
  */
 export function expectsNoFile(
   document: Pick<
