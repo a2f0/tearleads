@@ -393,8 +393,9 @@ fn finish_purge_or_empty_trash<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     root_id: &str,
     keep_root: bool,
+    continuation: Option<&str>,
 ) -> Result<PurgeOrEmptyResult, EngineProtoError> {
-    let outcome = purge_or_empty_trash_core(ctx.host, ctx.state, root_id, keep_root)
+    let outcome = purge_or_empty_trash_core(ctx.host, ctx.state, root_id, keep_root, continuation)
         .map_err(EngineProtoError::from_cmd_err)?;
     let _ = reconcile_editing_sessions_refresh(ctx);
     match outcome {
@@ -430,7 +431,12 @@ pub(crate) fn handle_purge_container<H: EngineHostCallbacks>(
     request: &PurgeContainerRequest,
 ) -> Result<PurgeContainerResponse, EngineProtoError> {
     let container_id = require_non_empty(&request.container_id, "containerId")?;
-    let outcome = match finish_purge_or_empty_trash(ctx, container_id, false)? {
+    let outcome = match finish_purge_or_empty_trash(
+        ctx,
+        container_id,
+        false,
+        validate_opt_non_empty(request.continuation.as_deref(), "continuation")?,
+    )? {
         PurgeOrEmptyResult::Local(local) => purge_container_response::Outcome::Local(local),
         PurgeOrEmptyResult::Remote(remote) => {
             purge_container_response::Outcome::RemoteSyncStatus(*remote)
@@ -446,7 +452,12 @@ pub(crate) fn handle_empty_trash<H: EngineHostCallbacks>(
     request: &EmptyTrashRequest,
 ) -> Result<EmptyTrashResponse, EngineProtoError> {
     let trash_container_id = require_non_empty(&request.trash_container_id, "trashContainerId")?;
-    let outcome = match finish_purge_or_empty_trash(ctx, trash_container_id, true)? {
+    let outcome = match finish_purge_or_empty_trash(
+        ctx,
+        trash_container_id,
+        true,
+        validate_opt_non_empty(request.continuation.as_deref(), "continuation")?,
+    )? {
         PurgeOrEmptyResult::Local(local) => empty_trash_response::Outcome::Local(local),
         PurgeOrEmptyResult::Remote(remote) => {
             empty_trash_response::Outcome::RemoteSyncStatus(*remote)
