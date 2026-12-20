@@ -241,6 +241,8 @@ fn org_decoder_preserves_create_finalize_provision_and_leave_modes() {
         roster_profile_nickname,
         system_containers,
         replaces_organization_id,
+        #[cfg(feature = "billing")]
+        native_subscription_restore,
     } = decode_spec(&prov_req)
     else {
         panic!("expected ProvisionOrganization");
@@ -249,6 +251,8 @@ fn org_decoder_preserves_create_finalize_provision_and_leave_modes() {
     assert_eq!(organization_profile_name.as_deref(), Some("Work"));
     assert_eq!(roster_profile_nickname.as_deref(), Some("Alice"));
     assert_eq!(replaces_organization_id.as_deref(), Some("org-old"));
+    #[cfg(feature = "billing")]
+    assert!(!native_subscription_restore);
     assert_eq!(system_containers.len(), 1);
     assert_eq!(system_containers[0].icon.as_deref(), Some("users"));
 }

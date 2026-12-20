@@ -34,11 +34,14 @@ export function useRestoreOrganizationWiring(
   const claimNativeSubscription = useCallback(
     async (orgId: string, store: NativeSubscriptionStore) => {
       const res = engineClient
-        ? await claimEngineNativeSubscription(engineClient, orgId, store)
+        ? await claimEngineNativeSubscription(engineClient, orgId, store, {
+            apiBaseUrl,
+            tearleads,
+          })
         : await tearleads.organizations.claimNativeSubscription(orgId, store);
       return res?.organizationId === orgId;
     },
-    [engineClient, tearleads],
+    [apiBaseUrl, engineClient, tearleads],
   );
   const checkNativePurchaseEligibility = useCallback(
     (store: NativeSubscriptionStore) =>
@@ -47,12 +50,13 @@ export function useRestoreOrganizationWiring(
             engineClient,
             organizationId,
             store,
+            { apiBaseUrl, tearleads },
           )
         : tearleads.organizations.checkNativePurchaseEligibility(
             organizationId,
             store,
           ),
-    [engineClient, organizationId, tearleads],
+    [apiBaseUrl, engineClient, organizationId, tearleads],
   );
   const completeRestoreOrganization = useCallback(
     async (targetOrgId: string) => {
@@ -60,10 +64,15 @@ export function useRestoreOrganizationWiring(
         return recovery.replacement.organizationId === targetOrgId;
       }
       return engineClient
-        ? completeStoreRestoreOrganization(engineClient, tearleads, targetOrgId)
+        ? completeStoreRestoreOrganization(
+            engineClient,
+            tearleads,
+            apiBaseUrl,
+            targetOrgId,
+          )
         : false;
     },
-    [engineClient, recovery.replacement, tearleads],
+    [apiBaseUrl, engineClient, recovery.replacement, tearleads],
   );
   const activateRestoredOrganization = useCallback(
     async (organization: { containerId: string; organizationId: string }) => {

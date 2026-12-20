@@ -54,10 +54,21 @@ export function prepareStoreRestoreOrganization(
 export async function completeStoreRestoreOrganization(
   client: EngineClient,
   tearleads: Tearleads,
+  apiBaseUrl: string | undefined,
   organizationId: string,
 ): Promise<boolean> {
+  const identitySnapshot = tearleads.identity.snapshot;
   const userId = tearleads.session.userId;
   if (!userId) return false;
+  const sameSignIn = tearleads.session.captureSignIn();
+  await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+  if (
+    !sameSignIn() ||
+    tearleads.session.userId !== userId ||
+    tearleads.identity.snapshot !== identitySnapshot
+  ) {
+    return false;
+  }
   const data = await runEngineRemoteOrgWorkflow(client, {
     finalizeReplacement: true,
     nativeSubscriptionRestore: true,
@@ -65,7 +76,17 @@ export async function completeStoreRestoreOrganization(
     organizationId,
     userId,
   });
-  return readRecordField(data, "organizationId") === organizationId;
+  if (
+    !sameSignIn() ||
+    tearleads.session.userId !== userId ||
+    tearleads.identity.snapshot !== identitySnapshot
+  ) {
+    return false;
+  }
+  return (
+    readRecordField(data, "removed") === true &&
+    readRecordField(data, "organizationId") === organizationId
+  );
 }
 
 async function provisionOrganization(

@@ -219,9 +219,6 @@ export interface Session {
   createOrganization(
     options?: CreateOrganizationOptions,
   ): Promise<SessionCreateOrganizationResult | null>;
-  completeNativeSubscriptionRestoreOrganization(
-    organizationId: string,
-  ): Promise<boolean>;
   destroySession(sessionId: string): Promise<boolean>;
   listSessions(): Promise<UserSession[]>;
   /**
@@ -238,9 +235,6 @@ export interface Session {
   logoutRemote(
     onLocalLogout?: (current: () => boolean) => void | Promise<void>,
   ): Promise<boolean>;
-  prepareNativeSubscriptionRestoreOrganization(
-    options?: CreateOrganizationOptions,
-  ): Promise<SessionCreateOrganizationResult | null>;
   registerIdentity(
     options: RegisterIdentityOptions,
   ): Promise<SessionRegistrationResult | SessionRegistrationRefusal | null>;

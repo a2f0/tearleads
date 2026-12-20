@@ -6,6 +6,8 @@
 
 use serde_json::{Value, json};
 use tearleads_engine::admin::http::AdminHttpClient;
+#[cfg(feature = "billing")]
+use tearleads_engine::admin::org_create::remove_native_restore_provisioning_attempt;
 use tearleads_engine::admin::org_create::{
     CreateOrganizationOutcome, CreateOrganizationResponse, CreateOrganizationSubmitRequest,
     finalize_organization_replacement, submit_organization_creation,
@@ -93,6 +95,8 @@ fn exec_provision_org<H: EngineHostCallbacks>(
         roster_profile_nickname,
         system_containers,
         replaces_organization_id,
+        #[cfg(feature = "billing")]
+        native_subscription_restore,
     } = spec
     else {
         return Err(SyncError::Protocol(
@@ -111,6 +115,8 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             roster_profile_nickname: roster_profile_nickname.as_deref(),
             system_containers,
             replaces_organization_id: replaces_organization_id.as_deref(),
+            #[cfg(feature = "billing")]
+            native_subscription_restore: *native_subscription_restore,
             now_iso,
         },
     ) {
@@ -266,6 +272,11 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::FinalizeOrganizationReplacement { .. } => {
             exec_org_creation(storage, client, held, executor, spec, now_iso)
         }
+        #[cfg(feature = "billing")]
+        OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
+            user_id,
+            organization_id,
+        } => exec_complete_native_restore(storage, user_id, organization_id),
         OrgWorkflowSpec::ProvisionOrganization { .. } => {
             exec_provision_org(storage, client, rng, executor, spec, now_iso)
         }
@@ -391,6 +402,24 @@ fn exec_org_creation<H: EngineHostCallbacks>(
         }
         _ => Err(SyncError::Protocol("expected org creation spec".to_owned())),
     }
+}
+
+#[cfg(feature = "billing")]
+#[inline(never)]
+fn exec_complete_native_restore<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    user_id: &str,
+    organization_id: &str,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let removed = remove_native_restore_provisioning_attempt(storage, user_id, organization_id)?;
+    Ok((
+        json!({
+            "outcome": "finalized",
+            "organizationId": organization_id,
+            "removed": removed,
+        }),
+        Vec::new(),
+    ))
 }
 
 #[inline(never)]

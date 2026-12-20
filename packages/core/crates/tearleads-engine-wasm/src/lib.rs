@@ -328,6 +328,8 @@ mod tests_remote_org_proto;
 mod tests_remote_org_proto_groups;
 #[cfg(test)]
 mod tests_remote_org_removed_device;
+#[cfg(all(test, feature = "billing"))]
+mod tests_remote_org_restore;
 #[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]

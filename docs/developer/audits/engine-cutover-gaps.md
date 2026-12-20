@@ -423,19 +423,18 @@ as the old client did, so that both ways a directory arrives are covered. B18.
 ### 20. A store subscription cannot be restored
 
 A user who bought a subscription in the App Store or Play Store and starts over
-with a new identity can move it to a new organization. Both steps now throw
-([`engineShellSession.ts:136`](../../../packages/client-sdk/src/client/session/engineShellSession.ts)
-and `:210`), while Billing still offers the button
-([`useRestoreOrganizationWiring.ts:22`](../../../packages/app/src/mini-apps/org-manager/billing/useRestoreOrganizationWiring.ts)).
-The store does not sell the product twice, so the user has paid and gets
-nothing. Moving a subscription to the replacement of a purged organization is a
-different path and is not affected. Pull request #3975 put the two stubs in.
-[Local keyring](../client-sdk/local-keyring.md) and
-[RevenueCat billing](../billing/revenuecat-billing.md) still promise the
-restore.
+with a new identity can move it to a new organization. Both steps threw in
+[`engineShellSession.ts`](../../../packages/client-sdk/src/client/session/engineShellSession.ts),
+while Billing still offered the button
+([`useRestoreOrganizationWiring.ts`](../../../packages/app/src/mini-apps/org-manager/billing/useRestoreOrganizationWiring.ts)).
+The store does not sell the product twice, so the user paid and got nothing.
+Moving a subscription to a purged organization's replacement was not affected.
+PR #3975 put the two stubs in.
 
-**Fix:** create the organization through the engine, which can already do it for
-a normal new organization. B19. The
+**Fixed** since: [`prepareStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
+provisions the destination with `nativeSubscriptionRestore: true` and keeps the
+attempt until claim and activation succeed; [`completeStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
+then forgets it, and the throwing stubs were removed. The
 [list](engine-uncalled-functions.md#session-methods-that-throw) has every other
 method that throws.
 
