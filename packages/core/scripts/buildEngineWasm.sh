@@ -15,6 +15,8 @@ APP_DIR="$PKG_ROOT/pkg/engine"
 DEV_DIR="$PKG_ROOT/pkg/engine-dev"
 WASM_NAME="tearleads_engine_wasm.wasm"
 
+# Desktop release lanes stage only `pkg/engine/` under prebuilt mode; CI's
+# `core-wasm` artifact carries all of `pkg/`, including `pkg/engine-dev/`.
 if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
   if [ -f "$APP_DIR/$WASM_NAME" ]; then
     echo "Using prebuilt tearleads-engine-wasm in $APP_DIR"
@@ -96,5 +98,7 @@ build_engine() {
 # 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts. The
 # later savings stay as headroom for the workflows #4060 moves into the engine.
 build_engine "$APP_DIR" "${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2408000}"
-# Not what people download to work with, so its limit is its own.
-build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2408000}" --features dev-services
+# Not what people download to work with, so its limit is its own: the app
+# budget plus ~67 KB for `dev-services` (`EngineVfsService` and local seeding),
+# so fixes can use the headroom freed in the app engine without failing here.
+build_engine "$DEV_DIR" "${TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES:-2475000}" --features dev-services
