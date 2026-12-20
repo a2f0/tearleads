@@ -79,7 +79,8 @@ pub fn owe_container_restoration<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Lists the folders that may be read now, in order of their ID.
+/// Lists the folders that may be read now. One that was read less often comes
+/// first, so folders that never verify do not hold up the others.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -89,7 +90,7 @@ pub fn list_owed_container_restorations<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT container_id, generation, listed_row, listed_at, root_lane
-             FROM "container_restorations" WHERE tries < ?1 ORDER BY container_id"#,
+             FROM "container_restorations" WHERE tries < ?1 ORDER BY tries, container_id"#,
         vec![SqlValue::Integer(MAX_RESTORATION_TRIES)],
     )?;
     res.rows.iter().map(parse_restoration).collect()

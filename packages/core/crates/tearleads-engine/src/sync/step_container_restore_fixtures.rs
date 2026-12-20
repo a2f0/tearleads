@@ -38,32 +38,32 @@ pub(super) const FOLDER_QUERY: &str = "/containers/writer-projections/query";
 /// What the server says about a folder, or the status of its refusal.
 pub(super) type Answer = Result<Value, u16>;
 
-/// Answers the folder query for each folder of `answers`.
+/// Answers the folder query for each folder of `answers`, in the order of the
+/// query. It leaves out a folder that `answers` does not name.
 pub(super) fn folder_answer(
     answers: &BTreeMap<String, Answer>,
     request: &HttpRequest,
 ) -> HttpResponse {
     let body: Value = serde_json::from_slice(&request.body).unwrap();
-    let ids: Vec<&str> = body["containerIds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|id| id.as_str().unwrap())
-        .collect();
+    let ids: Vec<String> = serde_json::from_value(body["containerIds"].clone()).unwrap();
     let found: Vec<&Value> = ids
         .iter()
-        .filter_map(|id| answers[*id].as_ref().ok())
+        .filter_map(|id| answers.get(id)?.as_ref().ok())
         .collect();
     let mut response: Value =
         serde_json::from_slice(&encode_container_query_response(&found).body).unwrap();
-    for id in ids {
-        if let Err(status) = answers[id] {
-            response["results"].as_array_mut().unwrap().push(json!({
+    let mut served = response["results"].as_array().unwrap().clone().into_iter();
+    let results: Vec<Value> = ids
+        .iter()
+        .filter_map(|id| match answers.get(id)? {
+            Ok(_) => served.next(),
+            Err(status) => Some(json!({
                 "containerId": id,
                 "failure": { "status": status, "code": "refused", "error": "refused" },
-            }));
-        }
-    }
+            })),
+        })
+        .collect();
+    response["results"] = Value::Array(results);
     json_resp(200, &response)
 }
 
@@ -100,6 +100,8 @@ pub(super) struct Device {
     pub(super) db: NativeSqliteConnection,
     pub(super) lane: DefaultSyncLaneExecutor,
     pub(super) organization_id: String,
+    /// What it has verified, which it keeps from run to run as a host does.
+    held: HeldProjectionCitations,
 }
 
 impl Device {
@@ -120,6 +122,7 @@ impl Device {
             db,
             lane,
             organization_id: author.organization_id.clone(),
+            held: HeldProjectionCitations::default(),
         }
     }
 
@@ -235,7 +238,7 @@ impl Device {
             &mut authed_mock_client(&mut http, &FixedClock(2_000)),
             &PureRustBulkCrypto,
             &mut SplitMixRng(0xB0B),
-            &mut HeldProjectionCitations::default(),
+            &mut self.held,
             NOW,
             |deps, incoming| {
                 meanwhile(deps.storage);

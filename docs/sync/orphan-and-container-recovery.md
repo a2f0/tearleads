@@ -108,14 +108,19 @@ even if a copy is stored, since nobody signs a container again when somebody
 joins a group. If the container was removed again in the meantime, its
 `generation` no longer matches and it stays hidden.
 
-Each container gets its own answer:
+That request is the only one for containers in a run. The answer is taken apart,
+and each container is verified from its own part of it, so one that the server
+refuses, leaves out, or serves with a broken signature keeps none of the others
+hidden. Each container gets its own answer:
 
 - **Shown:** the fence is lifted, and the lanes below the container are read from
   the beginning, which brings its children back.
-- **Refused:** the row goes. A container whose state cannot be verified is tried
-  five times per session, and once more for each new listing.
-- **Not answered** (offline, `5xx`, `429`, a group policy that cannot be read
-  now): the row stays for the next run and no incident is recorded.
+- **Refused** (`403`, `404`, or a state without access): the row goes.
+- **Not verified** (`409`, no word about the container, or a state that does not
+  hold): tried five times per session, and once more for each new listing.
+  Containers that were tried less often come first.
+- **Not answered** (offline, `5xx` or `429` for the whole request, a group policy
+  that cannot be read now): the row stays for the next run and no incident is recorded.
 
 A run that the server answered without showing any container doubles the pause
 before the next one, from 2 seconds up to 60, however many listings arrive.

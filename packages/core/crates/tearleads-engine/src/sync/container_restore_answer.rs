@@ -1,0 +1,94 @@
+//! Takes the answer to a query for many folders apart.
+//!
+//! What the server says about one folder must not decide about another, so each
+//! one is verified from its own part, as if it had been asked for alone.
+
+use std::collections::BTreeSet;
+
+use serde_json::{Map, Value};
+use tearleads_client::ports::HttpResponse;
+
+use crate::sync::SyncError;
+use crate::sync::projections_citations::{ProjectionBatchFailure, parse_batch_failure};
+
+/// The part of `answer` about `container_id`, as the answer to a query for that
+/// folder alone.
+///
+/// # Errors
+/// Returns the server's refusal of the folder as [`SyncError::HttpStatus`], and
+/// [`SyncError::Protocol`] if the answer does not say one thing about it.
+pub(in crate::sync) fn answer_about(
+    answer: &Value,
+    container_id: &str,
+) -> Result<HttpResponse, SyncError> {
+    let mut items = answer
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("containerId").and_then(Value::as_str) == Some(container_id));
+    let (Some(item), None) = (items.next(), items.next()) else {
+        return Err(SyncError::protocol(
+            "the answer does not name the folder exactly once",
+        ));
+    };
+    if let Some(failure) = item.get("failure") {
+        let ProjectionBatchFailure {
+            status,
+            code,
+            error,
+        } = parse_batch_failure(failure, "container projection")?;
+        return Err(SyncError::HttpStatus {
+            status,
+            code,
+            message: error,
+            retry_after_ms: None,
+            body: None,
+        });
+    }
+    let body = serde_json::to_vec(&Value::Object(part_of(answer, item)))
+        .map_err(|err| SyncError::Protocol(format!("part of a folder answer: {err}")))?;
+    Ok(HttpResponse {
+        status: 200,
+        headers: Vec::new(),
+        body,
+    })
+}
+
+/// `answer` with `item` as its only result and only the bundles that it names.
+fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
+    let mut named = BTreeSet::new();
+    collect_strings(item, &mut named);
+    answer
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(field, value)| {
+            let own = match (field.as_str(), value) {
+                ("results", _) => Value::Array(vec![item.clone()]),
+                ("bundles", Value::Object(bundles)) => Value::Object(
+                    bundles
+                        .iter()
+                        .filter(|(hash, _)| named.contains(hash.as_str()))
+                        .map(|(hash, bundle)| (hash.clone(), bundle.clone()))
+                        .collect(),
+                ),
+                _ => value.clone(),
+            };
+            (field.clone(), own)
+        })
+        .collect()
+}
+
+fn collect_strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
+    match value {
+        Value::String(text) => {
+            let _ = found.insert(text);
+        }
+        Value::Array(items) => items.iter().for_each(|item| collect_strings(item, found)),
+        Value::Object(fields) => fields
+            .values()
+            .for_each(|field| collect_strings(field, found)),
+        _ => {}
+    }
+}

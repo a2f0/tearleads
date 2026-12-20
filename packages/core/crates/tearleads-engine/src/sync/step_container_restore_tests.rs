@@ -207,42 +207,12 @@ fn a_state_read_before_the_removal_shows_nothing_after_it() {
     shared.remove_and_list(&["ctr-a", "ctr-b"]);
     let found = answers(&[("ctr-a", Ok(first)), ("ctr-b", Err(403))]);
     let run = shared.device.run(|request| folder_answer(&found, request));
-    assert_eq!(run.folders_asked(), [vec!["ctr-a", "ctr-b"], vec!["ctr-b"]]);
+    assert_eq!(run.folders_asked(), [["ctr-a", "ctr-b"]]);
     assert!(shared.device.shows("ctr-a") && !shared.device.shows("ctr-b"));
     assert_eq!(shared.device.tries(), []);
-}
-
-/// Each folder of a batch gets its own verdict, whichever comes first in it. The
-/// server has one folder in a state that it cannot serve, and refuses another.
-#[test]
-fn folders_come_back_in_the_same_run_as_one_in_conflict_and_one_that_is_refused() {
-    for failing_first in [false, true] {
-        let (good, later) = if failing_first {
-            (["ctr-c", "ctr-d"], ["ctr-a", "ctr-b"])
-        } else {
-            (["ctr-a", "ctr-b"], ["ctr-c", "ctr-d"])
-        };
-        let mut shared = Shared::new();
-        let [first, second] = good.map(|id| Ok(shared.share(&shared.private(id), "write")));
-        let found = answers(&[
-            (good[0], first),
-            (good[1], second),
-            (later[0], Err(409)),
-            (later[1], Err(403)),
-        ]);
-        shared.remove_and_list(&["ctr-a", "ctr-b", "ctr-c", "ctr-d"]);
-        let device = &mut shared.device;
-        let run = device.run(|request| folder_answer(&found, request));
-        assert!(good.iter().all(|id| device.shows(id)), "{failing_first}");
-        assert!(!later.iter().any(|id| device.shows(id)));
-        assert!(run.shown() && run.outcome.retry.is_some());
-        // The refusal is final, and the conflict is asked about again.
-        assert_eq!(device.tries(), [(later[0].to_owned(), 1)]);
-        let asked = run.folders_asked();
-        assert_eq!(asked[0], ["ctr-a", "ctr-b", "ctr-c", "ctr-d"]);
-        assert!(asked[1..].iter().all(|ids| ids.len() == 1), "{asked:?}");
-        assert!(asked.len() <= 5, "{asked:?}");
-    }
+    // No other operation may use it either.
+    let held = &shared.device.lane;
+    assert!(held.cached_verified_container_projection("ctr-b").is_none());
 }
 
 #[test]

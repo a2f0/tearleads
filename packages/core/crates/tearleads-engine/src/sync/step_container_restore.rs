@@ -9,20 +9,24 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
-use serde_json::Value;
-use tearleads_client::ports::{HttpResponse, PortError};
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, count_container_restoration_try, list_owed_container_restorations,
     settle_container_restoration,
 };
 
+use super::container_restore_answer::answer_about;
 use super::containers_fence::listed_container;
 use super::containers_restore::{
     RestorationVerdict, groups_on_path, judge_listed_container, show_restored_container,
 };
 use crate::sync::SyncError;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
-use crate::sync::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_http::{
+    StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
+    require_incoming_response,
+};
 use crate::sync::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 
@@ -57,28 +61,24 @@ pub struct ContainerRestorationOutcome {
     pub retry: Option<String>,
 }
 
-/// Whose answer an error is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LastAnswer {
-    /// The folder query was answered, so the error is about one folder.
-    Folder,
-    /// The folder query itself failed, for every folder in it.
-    FolderQueryFailed,
-    /// A device chain or a group policy that a folder needs.
-    Other,
-}
-
 enum RestorationPhase {
     Start,
+    /// The query for these folders is on its way.
+    AwaitFolders(Vec<AskedFolder>),
+    /// The answer is there, and each folder is verified on its own.
     Next,
-    ReadFolders {
-        batch: Vec<ContainerRestoration>,
-        read: Box<FetchVerifiedProjectionStep>,
-    },
+    Verify(Box<AskedFolder>),
     ReadGroups {
         folder: Box<VerifiedFolder>,
         read: Box<RecipientRefreshStep>,
     },
+}
+
+struct AskedFolder {
+    owed: ContainerRestoration,
+    /// It starts before the query is sent, so it notices what other operations
+    /// commit while the answer is on its way.
+    read: FetchVerifiedProjectionStep,
 }
 
 struct VerifiedFolder {
@@ -91,17 +91,16 @@ pub struct ContainerRestorationStep {
     paused_org_ids: BTreeSet<String>,
     revalidation_revision: String,
     phase: RestorationPhase,
-    batches: VecDeque<Vec<ContainerRestoration>>,
-    verified: VecDeque<VerifiedFolder>,
+    /// Folders to verify, each with its own part of the answer.
+    answered: VecDeque<(AskedFolder, HttpResponse)>,
     warmed_users: BTreeSet<String>,
-    asked_for_folders: bool,
     outcome: ContainerRestorationOutcome,
 }
 
 impl fmt::Debug for ContainerRestorationStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ContainerRestorationStep")
-            .field("batches", &self.batches.len())
+            .field("answered", &self.answered.len())
             .field("outcome", &self.outcome)
             .finish_non_exhaustive()
     }
@@ -115,10 +114,8 @@ impl ContainerRestorationStep {
             paused_org_ids,
             revalidation_revision,
             phase: RestorationPhase::Start,
-            batches: VecDeque::new(),
-            verified: VecDeque::new(),
+            answered: VecDeque::new(),
             warmed_users: BTreeSet::new(),
-            asked_for_folders: false,
             outcome: ContainerRestorationOutcome::default(),
         }
     }
@@ -138,65 +135,71 @@ impl ContainerRestorationStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<ContainerRestorationOutcome>, SyncError> {
-        let last_answer = self.classify_answer(incoming.as_ref());
         loop {
             match std::mem::replace(&mut self.phase, RestorationPhase::Next) {
-                RestorationPhase::Start => self.load_owed(deps)?,
-                RestorationPhase::Next => {
-                    if let Some(folder) = self.verified.pop_front() {
-                        self.judge(deps, folder, false)?;
-                    } else if let Some(batch) = self.batches.pop_front() {
-                        self.read_folders(deps, batch);
-                    } else {
-                        return Ok(SyncStepProgress::Done(self.take_outcome()));
+                RestorationPhase::Start => {
+                    let batch = self.load_owed(deps)?;
+                    if let Some(request) = self.ask_for_folders(deps, batch)? {
+                        return Ok(SyncStepProgress::NeedHttp(request));
                     }
                 }
-                RestorationPhase::ReadFolders { batch, mut read } => {
-                    match read.step(deps, incoming.take(), &mut self.warmed_users) {
+                RestorationPhase::AwaitFolders(asked) => {
+                    let raw = require_incoming_response(incoming.take(), "container_restorations")?;
+                    self.take_answer(deps, asked, raw)?;
+                }
+                RestorationPhase::Next => {
+                    let Some((folder, answer)) = self.answered.pop_front() else {
+                        return Ok(SyncStepProgress::Done(self.take_outcome()));
+                    };
+                    incoming = Some(Ok(answer));
+                    self.phase = RestorationPhase::Verify(Box::new(folder));
+                }
+                RestorationPhase::Verify(mut folder) => {
+                    match folder
+                        .read
+                        .step(deps, incoming.take(), &mut self.warmed_users)
+                    {
+                        // Another operation overtook the answer. One run asks for
+                        // folders once, whatever the server answers.
+                        Ok(SyncStepProgress::NeedHttp(request))
+                            if request.url.ends_with(FOLDER_QUERY) =>
+                        {
+                            let err = SyncError::protocol("the folder has to be read again");
+                            self.fail(deps, &folder.owed, &err)?;
+                        }
                         Ok(SyncStepProgress::NeedHttp(request)) => {
-                            self.asked_for_folders = request.url.ends_with(FOLDER_QUERY);
-                            self.phase = RestorationPhase::ReadFolders { batch, read };
+                            self.phase = RestorationPhase::Verify(folder);
                             return Ok(SyncStepProgress::NeedHttp(request));
                         }
                         Ok(SyncStepProgress::Done(projection)) => {
-                            self.accept_folders(deps, batch, projection);
+                            let owed = folder.owed;
+                            deps.exec.prime_verified_container_projection(
+                                owed.container_id.clone(),
+                                projection.clone(),
+                            );
+                            self.judge(deps, VerifiedFolder { owed, projection }, false)?;
                         }
-                        Err(err) => self.refuse_folders(deps, batch, last_answer, &err)?,
+                        Err(err) => self.fail(deps, &folder.owed, &err)?,
                     }
                 }
                 RestorationPhase::ReadGroups { folder, mut read } => {
                     match read.step(deps, incoming.take()) {
                         Ok(SyncStepProgress::NeedHttp(request)) => {
-                            self.asked_for_folders = false;
                             self.phase = RestorationPhase::ReadGroups { folder, read };
                             return Ok(SyncStepProgress::NeedHttp(request));
                         }
                         Ok(SyncStepProgress::Done(())) => self.judge(deps, *folder, true)?,
-                        Err(err) => {
-                            self.refuse_folders(deps, vec![folder.owed], LastAnswer::Other, &err)?;
-                        }
+                        Err(err) => self.fail(deps, &folder.owed, &err)?,
                     }
                 }
             }
-        }
-    }
-
-    fn classify_answer(&self, incoming: Option<&Result<HttpResponse, PortError>>) -> LastAnswer {
-        if !self.asked_for_folders {
-            return LastAnswer::Other;
-        }
-        match incoming {
-            Some(Ok(answer)) if (200..300).contains(&answer.status) && answer.status != 202 => {
-                LastAnswer::Folder
-            }
-            _ => LastAnswer::FolderQueryFailed,
         }
     }
 
     fn load_owed<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-    ) -> Result<(), SyncError> {
+    ) -> Result<Vec<ContainerRestoration>, SyncError> {
         let mut batch = Vec::new();
         for owed in list_owed_container_restorations(deps.storage)? {
             let Ok(listed) = listed_container(&owed) else {
@@ -211,94 +214,89 @@ impl ContainerRestorationStep {
                 self.outcome.more_owed = true;
             }
         }
-        if !batch.is_empty() {
-            self.batches.push_back(batch);
+        Ok(batch)
+    }
+
+    /// The one query of a run. It names no held bundles, so each part of the
+    /// answer is complete.
+    fn ask_for_folders<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        batch: Vec<ContainerRestoration>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        if batch.is_empty() {
+            return Ok(None);
+        }
+        let ids: Vec<&str> = batch
+            .iter()
+            .map(|owed| owed.container_id.as_str())
+            .collect();
+        let body = json!({ "containerIds": ids });
+        let request =
+            deps.env
+                .build_json_request(HttpMethod::Post, FOLDER_QUERY, Some(&body), true)?;
+        let mut asked = Vec::with_capacity(batch.len());
+        for owed in batch {
+            // What was read before the removal says nothing about the time after it.
+            deps.exec
+                .remove_verified_container_projection(&owed.container_id);
+            let mut read = FetchVerifiedProjectionStep::container(owed.container_id.clone());
+            // The query above stands for the one that this starts with.
+            let _ = read.step(deps, None, &mut self.warmed_users)?;
+            asked.push(AskedFolder { owed, read });
+        }
+        self.phase = RestorationPhase::AwaitFolders(asked);
+        Ok(Some(request))
+    }
+
+    fn take_answer<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        asked: Vec<AskedFolder>,
+        raw: Result<HttpResponse, PortError>,
+    ) -> Result<(), SyncError> {
+        let answer = match decode_step_json_response(raw) {
+            Ok(answer) => answer,
+            Err(err) => {
+                // This is about the query. It refuses none of the folders.
+                for folder in &asked {
+                    self.fail(deps, &folder.owed, &err)?;
+                }
+                return Ok(());
+            }
+        };
+        for folder in asked {
+            match answer_about(&answer, &folder.owed.container_id) {
+                Ok(part) => self.answered.push_back((folder, part)),
+                Err(SyncError::HttpStatus {
+                    status: 403 | 404, ..
+                }) => {
+                    self.note(RestorationResult::TurnedDown);
+                    let _ = settle_container_restoration(deps.storage, &folder.owed)?;
+                }
+                Err(err) => self.fail(deps, &folder.owed, &err)?,
+            }
         }
         Ok(())
     }
 
-    fn read_folders<P: StepPorts>(
+    /// Notes that a folder could not be read or verified. It stays owed, and what
+    /// may pass by itself uses up no try.
+    fn fail<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        batch: Vec<ContainerRestoration>,
-    ) {
-        let mut ids: Vec<String> = batch.iter().map(|owed| owed.container_id.clone()).collect();
-        for id in &ids {
-            // What was read before the removal says nothing about the time after it.
-            deps.exec.remove_verified_container_projection(id);
-        }
-        if ids.is_empty() {
-            return;
-        }
-        let first = ids.remove(0);
-        self.phase = RestorationPhase::ReadFolders {
-            batch,
-            read: Box::new(FetchVerifiedProjectionStep::container_batch(first, ids)),
-        };
-    }
-
-    /// Takes what a query verified. A folder that it left out is read alone, so
-    /// its own refusal is known.
-    fn accept_folders<P: StepPorts>(
-        &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
-        batch: Vec<ContainerRestoration>,
-        first: Value,
-    ) {
-        let mut first = Some(first);
-        for owed in batch {
-            let projection = first.take().or_else(|| {
-                deps.exec
-                    .cached_verified_container_projection(&owed.container_id)
-                    .cloned()
-            });
-            match projection {
-                Some(projection) => self.verified.push_back(VerifiedFolder { owed, projection }),
-                None => self.batches.push_back(vec![owed]),
-            }
-        }
-    }
-
-    /// Decides what the failed read of `batch` means for its folders.
-    fn refuse_folders<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        batch: Vec<ContainerRestoration>,
-        answer: LastAnswer,
+        owed: &ContainerRestoration,
         err: &SyncError,
     ) -> Result<(), SyncError> {
-        let is_temporary = err.is_transient_failure();
-        let concerns_all = answer == LastAnswer::FolderQueryFailed;
-        // What one folder needs may fail without the others, which go on alone.
-        if !concerns_all && batch.len() > 1 {
-            self.batches
-                .extend(batch.into_iter().map(|owed| vec![owed]));
-            return Ok(());
-        }
-        let is_refused = answer == LastAnswer::Folder
-            && matches!(
-                err,
-                SyncError::HttpStatus {
-                    status: 403 | 404,
-                    ..
-                }
-            );
-        for owed in &batch {
-            if is_refused {
-                let _ = settle_container_restoration(deps.storage, owed)?;
-            } else if !is_temporary {
-                count_container_restoration_try(deps.storage, owed)?;
-            }
-        }
-        if is_refused || !is_temporary {
+        if err.is_transient_failure() {
+            // A signer whose keys did not arrive is asked for again, or the next
+            // folder would look as if nobody had signed it.
+            self.warmed_users.clear();
+        } else {
+            count_container_restoration_try(deps.storage, owed)?;
             self.note(RestorationResult::TurnedDown);
         }
-        if !is_refused {
-            self.outcome.retry = Some(err.to_string());
-        }
-        if concerns_all {
-            self.batches.clear();
-        }
+        self.outcome.retry = Some(err.to_string());
         Ok(())
     }
 
