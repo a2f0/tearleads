@@ -429,11 +429,13 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         return Err(err);
     };
     let msg = err.to_string();
+    let cancelled = is_cancelled(intent);
     // Reconcile local placement from the verified server head held by this
     // replay turn inside the same CAS savepoint as parking, so a stale refusal
     // whose intent was superseded mid-flight never overwrites a newer local move.
-    let server_linked = exec
-        .get_verified_doc_projection_for_reconcile(&intent.subject_id)
+    let server_linked = (!cancelled)
+        .then(|| exec.get_verified_doc_projection_for_reconcile(&intent.subject_id))
+        .flatten()
         .and_then(|proj| {
             let (links, _, _) = extract_adopted_manifest_meta(proj, "");
             let non_empty: Vec<String> = links.into_iter().filter(|c| !c.is_empty()).collect();
@@ -455,7 +457,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                 now_iso,
             },
         )?;
-        if parked {
+        if parked && !cancelled {
             if let Some(links) = server_linked {
                 let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
                 replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;

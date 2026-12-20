@@ -118,6 +118,7 @@ pub(crate) fn mark_parked_placement_reconciled_for_doc<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     if let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
         && !is_replayable_placement_intent(&prev)
+        && !super::cancelled_moves::is_cancelled(&prev)
     {
         mark_parked_placement_reconciled(tx, &prev.id, now_iso)?;
     }

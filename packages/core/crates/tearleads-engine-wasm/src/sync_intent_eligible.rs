@@ -281,11 +281,12 @@ fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
         return Ok(true);
     }
     for t in &targets {
-        // A folder that the note stays in gets nothing new, so its move is no reason.
+        // `Keep` can be a taken-back `Unlink` that may still re-link into the folder.
         let folder = &t.container_id;
         let waits = match t.operation {
-            IntentLinkOperation::Link => container_takes_nothing_yet(storage, folder)?,
-            IntentLinkOperation::Keep => has_unsynced_container_create_intent(storage, folder)?,
+            IntentLinkOperation::Link | IntentLinkOperation::Keep => {
+                container_takes_nothing_yet(storage, folder)?
+            }
             IntentLinkOperation::Unlink | IntentLinkOperation::Undo => continue,
         };
         if waits || get_container(storage, folder)?.is_some_and(|c| c.server_created_at.is_none()) {

@@ -354,7 +354,7 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
     );
     let res = move_container(&mut storage, &mut rng, container_id, target_parent_id, &now)
         .map_err(|e| map_editing_error(&e))?;
-    // Moved back by hand, the folder has no entry any more, but what waited for it has.
+    // Moving or re-targeting the folder clears any prior refusal backoff and wakes replay.
     if res.moved || res.intent_enqueued {
         clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
         auto_enqueue_local_intents(state);

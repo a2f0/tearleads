@@ -14,7 +14,10 @@ use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentSyncStatus, list_all_local_intents, list_local_sync_notices,
 };
 
-use crate::host_bridge::HostStoragePort;
+use crate::host_bridge::{HostRng, HostStoragePort};
+use crate::tests_child_projection_fixtures::{
+    build_container_fixture, build_container_fixture_impl, projection_batch,
+};
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
@@ -264,12 +267,33 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
         "got {url1}"
     );
 
-    // Serve 409 container_cycle directly (simulating server structural refusal during move).
-    let _ = actor;
+    let mut rng = HostRng::new(&host);
+    let root_fix = build_container_fixture(&mut rng, ORG_ID, src_id, &actor);
+    let parent = Some((src_id, &root_fix));
+    let [child_fix, dst_fix] = [child_id, dst_id]
+        .map(|id| build_container_fixture_impl(&mut rng, ORG_ID, id, parent, None, &actor, None));
+    let mut both = projection_batch(ORG_ID, &[&root_fix, &child_fix]);
+    let dst_batch = projection_batch(ORG_ID, &[&root_fix, &dst_fix]);
+    for (hash, bundle) in dst_batch["bundles"].as_object().unwrap() {
+        both["bundles"][hash] = bundle.clone();
+    }
+    both["results"]
+        .as_array_mut()
+        .unwrap()
+        .push(dst_batch["results"][0].clone());
+    let step_move = deliver_http_json(&host, &mut state, req1, 200, &both);
+    let (req2, method2, url2, _) = find_http_effect(&step_move).expect("move submit");
+    assert_eq!(method2, "POST");
+    assert!(
+        url2.ends_with(&format!("/containers/{child_id}/move")),
+        "got {url2}"
+    );
+
+    // Serve 409 container_cycle on POST /move after verifying source is still under src_id.
     let step2 = deliver_http_json(
         &host,
         &mut state,
-        req1,
+        req2,
         409,
         &json!({ "code": "container_cycle", "error": "cycle detected" }),
     );

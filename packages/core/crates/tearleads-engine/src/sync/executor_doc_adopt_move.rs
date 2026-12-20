@@ -267,6 +267,19 @@ pub(super) fn has_replayable_placement_intent<S: StoragePort + ?Sized>(
     )
 }
 
+/// Returns `true` when `document_id` has a cancelled `document.placement`
+/// intent waiting for a fresh signed head read before settling.
+pub(super) fn has_cancelled_placement_intent<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    Ok(
+        get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?
+            .as_ref()
+            .is_some_and(crate::editing::cancelled_moves::is_cancelled),
+    )
+}
+
 /// The folder that shows a document once `signed`, the folders of its verified head, are
 /// read. It stays in the folder that shows it while it is in there, or while a move made
 /// on this device is still to be sent.

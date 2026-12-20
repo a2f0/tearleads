@@ -122,6 +122,7 @@ where
         &intent.subject_id,
         now_iso,
     )?;
+    ports.exec.clear_prefetched_doc_caches();
     if let Some(parent_id) = read_projection_leaf(&projection)?.parent_id {
         let shown = AbandonContainerMoveInput {
             container_id: &intent.subject_id,

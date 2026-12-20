@@ -256,7 +256,7 @@ pub(crate) fn handle_move_container<H: EngineHostCallbacks>(
         &now_iso,
     )
     .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    // Moved back by hand, the folder has no entry any more, but what waited for it has.
+    // Moving or re-targeting the folder clears any prior refusal backoff and wakes replay.
     if res.moved || res.intent_enqueued {
         crate::sync_refused_moves::clear_refused_move_for_state(
             ctx.state,
