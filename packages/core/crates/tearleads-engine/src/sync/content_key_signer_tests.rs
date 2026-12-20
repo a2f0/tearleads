@@ -154,6 +154,41 @@ fn a_key_signed_through_the_parent_folder_before_the_signer_lost_access_is_refus
     }
 }
 
+/// Bob may write only to the inner folder. It still names the outer one as it
+/// was before the state that his key is made for, which is no fault of his.
+#[test]
+fn a_key_signed_through_an_inner_folder_is_good_while_that_names_an_earlier_parent() {
+    let mut folder = Folder::new();
+    let (alice, bob) = (twin(&folder.alice), twin(&folder.bob));
+    let parent = folder.created.clone();
+    let child = folder_in(&mut SplitMixRng(5), &parent, "ctr-child", &alice);
+    let rng = &mut folder.rng;
+    let child = share_container_at(rng, &child, &alice, &bob, "write", SIGNED_AT).0;
+    let inside = link_document(rng, &child, &alice, &FIRST_KEY, None);
+    let document = link_document(rng, &parent, &alice, &FIRST_KEY, Some(&inside));
+    let parent = share_container_at(rng, &parent, &alice, &bob, "read", SIGNED_AT).0;
+    let now = rebase_container_writer_projection(&child, &parent).unwrap();
+    let outer = &now["path"][0]["manifestHash"];
+    assert_eq!(outer, &parent["path"][0]["manifestHash"]);
+    assert_ne!(outer, &now["path"][1]["state"]["parentManifestHash"]);
+
+    let spec = BundleSpec {
+        signer: &bob,
+        epoch: 1,
+        key: &FIRST_KEY,
+        opening: &[&now, &parent],
+        targets: &[&now, &parent],
+    };
+    let bundle = content_key_bundle_citing(rng, &document, &spec, &[&now]);
+    let served = document_projection(&document, &[&now, &parent], &[], &bundle);
+    let mut device = Device::new(&alice, &[&alice, &bob]);
+    let pass = device.sync(&served, &[]);
+    pass.result.as_ref().unwrap();
+    assert!(opens(&pass, 1, &FIRST_KEY));
+    assert_eq!(device.incident_codes(), [] as [String; 0]);
+    assert_eq!(device.queued(), 0);
+}
+
 #[test]
 fn a_new_folder_name_is_not_sent_under_a_key_the_server_made() {
     let mallory = made_up_account();
