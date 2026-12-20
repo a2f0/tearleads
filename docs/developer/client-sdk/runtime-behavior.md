@@ -102,6 +102,9 @@ changes, and reads a chain again after 10 minutes.
   after the organization changed, a newer key became known, or the user verified
   the member through a link. Without such a sign, it is tried again after 10
   minutes, and each further refusal doubles the wait, up to a day.
+- **The user is told.** `getGroupKeyRefusals` lists the groups that keep their
+  keys and the members it is about, also after a restart. The app names both in
+  a banner above the taskbar and in the Security tab.
 - **Two administrators at once** are no problem. The server accepts the first
   commit. The other install reads the new state and finds nothing left to do.
 
