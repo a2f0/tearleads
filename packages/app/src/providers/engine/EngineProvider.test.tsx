@@ -182,7 +182,13 @@ test("EngineProvider wires deleteDatabase, purgeIdentityDatabase (active and uno
     resolveOpen(created.client);
     await openPromise;
   });
+  // The client can be there before the engine serves this tab, which the
+  // engine reports itself.
   expect(captured.host?.state.status).toBe("ready");
+  expect(captured.host?.engineWait).toBe("busy");
+  act(() => {
+    emitWaiting?.(null);
+  });
   expect(captured.host?.engineWait).toBeNull();
 
   // Purging a different identity delegates to hostConfig.deleteEngineDatabase without closing active engine.

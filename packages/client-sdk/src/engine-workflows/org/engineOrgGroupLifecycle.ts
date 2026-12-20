@@ -11,7 +11,7 @@ import {
   readNonEmptyString,
   readRecordField,
 } from "../engineRemoteWorkflow";
-import { isOutdatedOrganizationError } from "../engineRemoteWorkflowMatch";
+import { isOutdatedOrganizationError } from "../engineRemoteWorkflowError";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { commitEngineGroupChange } from "./engineOrgGroupCommit";
 import {

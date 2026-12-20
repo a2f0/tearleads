@@ -1,5 +1,8 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
-import { loadEngineBilling } from "@tearleads/client-sdk/engine-workflows";
+import {
+  type EngineUnsavedDocuments,
+  loadEngineBilling,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useMemo } from "react";
 import { useOrganizationBilling } from "../../providers/billing/BillingProvider";
 import { useDatabase } from "../../providers/db/DatabaseProvider";
@@ -13,6 +16,7 @@ import {
 import { useAccessibleOrganizationIds } from "../../providers/sdk/useAccessibleOrganizationIds";
 import { useDomainDocumentQueries } from "../../providers/sdk/useDomainDocumentQueries";
 import { usePausedOrganizationIds } from "../../providers/sdk/usePausedOrganizationIds";
+import { useUnsavedDocuments } from "../../providers/sdk/useUnsavedDocuments";
 import { useRecoverySummary } from "../../stores/sync-queues/useRecoverySummary";
 import type { SyncLaneSummary } from "./syncActivityModel";
 import {
@@ -112,6 +116,7 @@ function deriveSyncStatusSummary(params: {
   reconnecting: boolean;
   syncActive: boolean;
   unavailableReason: SyncUnavailableReason | null;
+  unsavedDocuments: EngineUnsavedDocuments;
   writesPaused: boolean;
 }) {
   const {
@@ -126,10 +131,12 @@ function deriveSyncStatusSummary(params: {
     reconnecting,
     syncActive,
     unavailableReason,
+    unsavedDocuments,
     writesPaused,
   } = params;
   const status = resolveSyncStatus({
     unavailableReason,
+    unsavedDocuments,
     billingNeedsAttention,
     otherOrganizationBillingBlocked,
     ready: dbReady && queue.loaded,
@@ -144,6 +151,7 @@ function deriveSyncStatusSummary(params: {
   const title = describeSyncStatus({
     status,
     unavailableReason,
+    unsavedDocuments,
     pendingWriteCount: queue.count,
     failedWriteCount: queue.failedCount,
     firstWriteError: queue.firstError,
@@ -192,9 +200,8 @@ function useSyncStatusRecoveryCounts(params: {
 export function useSyncStatus(): SyncStatusResult {
   const appData = useTearleadsRuntime();
   const billing = useOrganizationBilling();
-  const domainScope = appData.state.domainScope;
+  const { domainScope, online } = appData.state;
   const dbReady = appData.infra.dbStatus === "ready";
-  const online = appData.state.online;
   const unavailableReason = useSyncUnavailableReason(appData.infra.dbStatus);
   const documentQueries = useDomainDocumentQueries(appData);
   const { recoveryItemCount, recoveryNoticeCount } =
@@ -228,6 +235,7 @@ export function useSyncStatus(): SyncStatusResult {
     reconnecting,
     syncActive,
     unavailableReason,
+    unsavedDocuments: useUnsavedDocuments(),
     writesPaused,
   });
   const queueReadFailed = queue.readError !== null;

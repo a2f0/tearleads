@@ -331,6 +331,15 @@ export function applyLiveSyncInputs(
   });
 }
 
+/** Starts sync again, with the sign-in data, in an engine that has neither. */
+export function restartLiveSync(refs: LiveSyncRunnerRefs): void {
+  const client = refs.activeClientRef.current;
+  if (!client) return;
+  refs.syncStartedClientRef.current = null;
+  dispatchLiveSyncEvent(client, refs, { type: "engine-restarted" });
+  applyLiveSyncInputs(refs);
+}
+
 /**
  * Handles a native connection boundary as it arrives instead of on the next
  * render: the OS can freeze the app moments after it reports `suspended`.

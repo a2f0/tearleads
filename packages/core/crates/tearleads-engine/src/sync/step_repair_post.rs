@@ -99,7 +99,7 @@ impl RepairDocumentAncestorsStep {
         mut refresh: RecipientRefreshStep,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match refresh.step(deps, incoming, &mut self.warmed_target_users) {
+        match refresh.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshRecipients {
                     target,
@@ -136,7 +136,7 @@ impl RepairDocumentAncestorsStep {
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let (served_by_id, outdated) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
-        let refresh = RecipientRefreshStep::new(outdated, &self.warmed_target_users);
+        let refresh = RecipientRefreshStep::new(outdated);
         self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, refresh, None)
     }
 
@@ -149,7 +149,7 @@ impl RepairDocumentAncestorsStep {
         mut refresh: RecipientRefreshStep,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match refresh.step(deps, incoming, &mut self.warmed_target_users) {
+        match refresh.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshCarriedRecipients {
                     ctx,
@@ -190,7 +190,7 @@ impl RepairDocumentAncestorsStep {
         self.rollback.query_sent();
         self.phase = RepairPhase::RefreshCitedPolicies {
             ctx,
-            refresh: RecipientRefreshStep::new(cited, &self.warmed_target_users),
+            refresh: RecipientRefreshStep::new(cited),
         };
         Ok(())
     }
@@ -202,13 +202,13 @@ impl RepairDocumentAncestorsStep {
         mut refresh: RecipientRefreshStep,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match refresh.step(deps, incoming, &mut self.warmed_target_users) {
+        match refresh.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshCitedPolicies { ctx, refresh };
                 return Ok(Some(req));
             }
             Ok(SyncStepProgress::Done(())) => {}
-            // The rekey is planned from a fresh copy next, which settles it.
+            // The rekey is planned from a fresh copy next, which reads the group again.
             Err(err) if self.rollback.excuses(&err) => {}
             Err(err) => return Err(err),
         }
