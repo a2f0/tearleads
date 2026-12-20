@@ -143,6 +143,20 @@ fn a_kept_name_goes_with_a_key_change_once_no_group_has_the_folder() {
     assert_eq!(notice(&mut conn), None);
 }
 
+/// The server lists folders under an organization that nobody signed.
+#[test]
+fn the_notice_belongs_to_the_organization_that_changed_the_key() {
+    let mut conn = open_migrated_db();
+    let mut listed = sample_container("Taxes", None, "admin", false);
+    listed.organization_id = "org-2".to_owned();
+    upsert_container(&mut conn, &listed).unwrap();
+    keep_names_of_deleted_folders(&mut conn, &["Taxes"], NOW).unwrap();
+    record(&mut conn, &["Taxes"]);
+    let shown = notice(&mut conn).unwrap();
+    assert_eq!(shown.organization_id.as_deref(), Some("org-1"));
+    assert!(shown.message.contains("Taxes"), "{shown:?}");
+}
+
 #[test]
 fn logging_out_ends_the_kept_names_and_no_notice() {
     let mut conn = open_migrated_db();

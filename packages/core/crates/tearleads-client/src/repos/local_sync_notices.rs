@@ -169,9 +169,11 @@ pub fn forget_kept_folder_names<S: StoragePort + ?Sized>(storage: &mut S) -> Res
 /// that they were deleted. Call it once such a key change is committed.
 ///
 /// Each is reported once, with the name this device last knew it by, and not at all if
-/// it was deleted on this device. A name that was kept for this goes, unless a group
-/// still has a grant to the folder: a rotation changes one group after the other, and a
-/// later one may leave it out.
+/// it was deleted on this device. The notice belongs to `organization_id`, which signed
+/// the change. The one kept with a name is only what the server had listed.
+///
+/// A name that was kept for this goes, unless a group still has a grant to the folder: a
+/// rotation changes one group after the other, and a later one may leave it out.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -193,6 +195,7 @@ pub fn record_folders_left_out<S: StoragePort + ?Sized>(
                  WHERE container_id = ?1 AND reason = 'deleted' AND cleared = 0
                )
                ON CONFLICT (container_id) DO UPDATE SET
+                 organization_id = excluded.organization_id,
                  state = 'left_out',
                  recorded_at = excluded.recorded_at,
                  name = coalesce(excluded.name, folders_left_out.name)
