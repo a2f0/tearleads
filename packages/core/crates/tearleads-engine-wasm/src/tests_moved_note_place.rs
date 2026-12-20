@@ -46,6 +46,8 @@ struct Device {
     state: WasmEngineState,
     in_drafts: Value,
     in_archive: Value,
+    /// The note as this device signed it in its own move. The server returns that.
+    signed_here: Option<Value>,
     /// Whether the server has carried out the move.
     is_moved: bool,
     /// How the server answers a request that moves the note.
@@ -65,6 +67,7 @@ impl Device {
         let mut device = Self {
             in_drafts: signed_in(DRAFTS),
             in_archive: signed_in(ARCHIVE),
+            signed_here: None,
             host,
             state,
             is_moved: false,
@@ -148,7 +151,7 @@ impl Device {
             &self.in_drafts
         };
         if path == "/documents/writer-projections/query" {
-            return (200, signed.clone());
+            return (200, self.signed_here.as_ref().unwrap_or(signed).clone());
         }
         if path == "/containers/writer-projections/query" {
             let asked = body["containerIds"][0].as_str().unwrap();
@@ -197,6 +200,11 @@ impl Device {
             };
             let (status, answer) = self.answer(&url, &body);
             step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
+            if self.moves > 0 && self.is_moved {
+                let executor = self.state.sync.as_ref().unwrap().executor.as_ref();
+                let signed = executor.and_then(|own| own.cached_verified_doc_projection(DOC_ID));
+                self.signed_here = signed.cloned().or(self.signed_here.take());
+            }
         }
         panic!("the device does not come to rest");
     }
@@ -235,11 +243,13 @@ fn a_read_leaves_a_note_in_a_folder_that_the_server_does_not_have_yet() {
     let mut device = Device::with_moved_note(None);
     device.read();
     assert!(device.move_status().is_some(), "the move waits");
+    assert_eq!(device.sent_updates, 0, "the text waits with it");
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
     assert_eq!(device.linked_to(), [ARCHIVE]);
 
     device.archive_arrives();
     assert!(device.is_moved);
+    assert!(device.sent_updates > 0, "the text follows by itself");
     assert_no_placement_intent(&device.host, DOC_ID);
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
     device.read();
