@@ -37,7 +37,10 @@ use super::{SyncError, hex_lower};
 const ORIGIN: &str = "https://api.tearleads.test";
 
 /// What the server says of `person`, whom this device asks for the first time.
-fn introduce(person: &DeviceChainFixture, request: &HttpRequest) -> Option<HttpResponse> {
+pub(super) fn introduce(
+    person: &DeviceChainFixture,
+    request: &HttpRequest,
+) -> Option<HttpResponse> {
     if asks_who(request) {
         let [signing, recovery] = [&person.root_sign_pk, &person.root_rec_pk];
         let identity = json!({
@@ -57,14 +60,14 @@ fn asks_who(request: &HttpRequest) -> bool {
 }
 
 /// Alice's device, which knows nobody else.
-struct Here {
-    org: Organization,
-    alice: UserActor,
+pub(super) struct Here {
+    pub(super) org: Organization,
+    pub(super) alice: UserActor,
     lane: DefaultSyncLaneExecutor,
 }
 
 impl Here {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let org = Organization::new();
         let alice = org.alice.actor();
         let mut lane = lane_of(&alice);
@@ -72,7 +75,7 @@ impl Here {
         Self { org, alice, lane }
     }
 
-    fn repair(
+    pub(super) fn repair(
         &mut self,
         folder: &Value,
         reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
@@ -82,13 +85,13 @@ impl Here {
     }
 
     /// The fingerprint of the key that is stored as the identity of `user_id`.
-    fn stored_key(&mut self, user_id: &str) -> Option<String> {
+    pub(super) fn stored_key(&mut self, user_id: &str) -> Option<String> {
         get_trusted_user_identity_pin(&mut self.org.storage, ORIGIN, user_id)
             .unwrap()
             .map(|pin| pin.signing_key_fingerprint)
     }
 
-    fn assert_knows_nothing_of(&mut self, user_id: &str, case: &str) {
+    pub(super) fn assert_knows_nothing_of(&mut self, user_id: &str, case: &str) {
         assert_eq!(self.stored_key(user_id), None, "{case}");
         let heads = list_user_device_chain_heads(&mut self.org.storage).unwrap();
         assert!(heads.iter().all(|(id, _)| id != user_id), "{case}");
@@ -105,7 +108,7 @@ impl Here {
     }
 }
 
-fn root_key_of(person: &DeviceChainFixture) -> Option<String> {
+pub(super) fn root_key_of(person: &DeviceChainFixture) -> Option<String> {
     Some(hex_lower(&sha256_bytes(&person.root_sign_pk)))
 }
 
@@ -214,18 +217,13 @@ fn an_identity_that_is_stored_meanwhile_stays() {
     }
 }
 
-/// The server asks for a key of the folder below, which is the one that Dana may open.
-#[test]
-fn a_folder_below_is_verified_before_anyone_is_read_for_it() {
-    let dana = build_device_chain_fixture();
-    let invented = build_device_chain_fixture_of(0x50);
-    let mut here = Here::new();
-    let alice = &here.alice;
+/// A folder that needs a new key, and one below it that Dana may open.
+pub(super) fn above_and_below(dana: &DeviceChainFixture, alice: &UserActor) -> (Value, Value) {
     let rng = &mut SplitMixRng(6);
     let root = make_root_plan(&mut TestRng(5), ORG, "ctr-root", alice).writer_projection;
     let above = folder_in(rng, &root, "ctr-above", alice);
     let below = folder_in(rng, &above, "ctr-below", alice);
-    let target = target_of(&dana);
+    let target = target_of(dana);
     let recipient = ContainerShareRecipient::User {
         target: &target,
         access_level: "write",
@@ -233,6 +231,16 @@ fn a_folder_below_is_verified_before_anyone_is_read_for_it() {
     let (below, _) = share_container_to(rng, &below, alice, &recipient, SIGNED_AT);
     let above = rebase_container_writer_projection(&above, &rekeyed(&root, alice)).unwrap();
     let below = rebase_container_writer_projection(&below, &above).unwrap();
+    (above, below)
+}
+
+/// The server asks for a key of the folder below, which is the one that Dana may open.
+#[test]
+fn a_folder_below_is_verified_before_anyone_is_read_for_it() {
+    let dana = build_device_chain_fixture();
+    let invented = build_device_chain_fixture_of(0x50);
+    let mut here = Here::new();
+    let (above, below) = above_and_below(&dana, &here.alice);
     // Nobody signed this one. It names the devices that the server made up.
     let mut forged = below.clone();
     let path = forged["path"].as_array_mut().unwrap();

@@ -274,6 +274,8 @@ mod step_recipient_refresh_identity_tests;
 #[cfg(test)]
 mod step_recipient_refresh_replay_tests;
 #[cfg(test)]
+mod step_recipient_refresh_signer_tests;
+#[cfg(test)]
 mod step_recipient_refresh_tests;
 #[cfg(test)]
 mod step_recipient_refresh_user_tests;
