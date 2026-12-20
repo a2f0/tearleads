@@ -5,11 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
     record_document_purge_checkpoint,
 };
+use tearleads_client::repos::false_deletions::settle_contradicted_deletions;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
@@ -18,16 +19,21 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
+use super::SyncError;
+use super::false_deletions::DoubtfulCheckTarget;
 use super::hex_digest::hex_lower;
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
+use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::coordinator::{
+    SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor, SyncLaneKind,
+};
 use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::http::{LoginWsTicket, SessionContext};
+use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
+use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_realtime_tests::MockWs;
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 const PAUSED_ORG: &str = "00000000-1111-4222-8333-444444444444";
 const ACTIVE_ORG: &str = "11111111-2222-4333-8444-555555555555";
@@ -98,7 +104,11 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
         user_id: "user-test".to_owned(),
         device_id: "dev-test".to_owned(),
     });
-    let mut http = ScriptedHttp::new(vec![json_resp(404, &json!({ "error": "no policy" }))]);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(404, &json!({ "error": "no policy" })),
+        json_resp(404, &json!({ "error": "no policy" })),
+        json_resp(404, &json!({ "error": "no policy" })),
+    ]);
     let mut ws = MockWs::new();
     let mut blobs = MemoryBlobStore::default();
     let clock = FixedClock(1_000);
@@ -139,12 +149,143 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
         rng: &mut rng,
     };
     let report = engine.step(&mut deps, &mut exec, NOW).unwrap();
-    assert_eq!(report.lane_succeeded, Some(true));
-    assert_eq!(http.seen.len(), 1, "{:?}", http.seen);
-    assert!(http.seen[0].url.contains(ACTIVE_ORG), "{:?}", http.seen);
+    // Paused org remains pending, so the lane is parked for replay on unpause.
+    assert_eq!(report.lane_succeeded, None);
+    assert_eq!(deps.http.seen.len(), 1, "{:?}", deps.http.seen);
     assert!(
-        !http.seen.iter().any(|req| req.url.contains(PAUSED_ORG)),
+        deps.http.seen[0].url.contains(ACTIVE_ORG),
+        "{:?}",
+        deps.http.seen
+    );
+    assert!(
+        !deps
+            .http
+            .seen
+            .iter()
+            .any(|req| req.url.contains(PAUSED_ORG)),
         "paused org must not be queried over HTTP: {:?}",
-        http.seen
+        deps.http.seen
+    );
+
+    // Unpausing PAUSED_ORG replays the parked lane and checks PAUSED_ORG.
+    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    let report2 = engine.step(&mut deps, &mut exec, NOW).unwrap();
+    assert_eq!(report2.lane_succeeded, Some(true));
+    assert!(
+        deps.http
+            .seen
+            .iter()
+            .any(|req| req.url.contains(PAUSED_ORG)),
+        "unpausing must replay the parked lane for PAUSED_ORG: {:?}",
+        deps.http.seen
+    );
+}
+
+struct ReversingExecutor;
+
+impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for ReversingExecutor
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    fn sync_document(
+        &mut self,
+        _storage: &mut S,
+        _client: &mut SyncHttpClient<'_, H, K>,
+        _crypto: &C,
+        _rng: &mut R,
+        _held_citations: &mut HeldProjectionCitations,
+        _app_kind: &str,
+        _local_id: &str,
+        _document_id: &str,
+        _now_iso: &str,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    fn check_doubtful_deletions(
+        &mut self,
+        storage: &mut S,
+        _client: &mut SyncHttpClient<'_, H, K>,
+        _crypto: &C,
+        _rng: &mut R,
+        _held_citations: &mut HeldProjectionCitations,
+        target: DoubtfulCheckTarget<'_>,
+    ) -> Result<(), SyncError> {
+        let _ = settle_contradicted_deletions(storage, ACTIVE_ORG, true, target.now_iso)?;
+        Ok(())
+    }
+
+    fn sync_attachments(
+        &mut self,
+        _storage: &mut S,
+        _client: &mut SyncHttpClient<'_, H, K>,
+        _blob_store: &mut B,
+        _crypto: &C,
+        _rng: &mut R,
+        _held_citations: &mut HeldProjectionCitations,
+        _local_id: &str,
+        _document_id: &str,
+        _now_iso: &str,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn blocking_coordinator_enqueues_owed_document_lanes_after_reversal() {
+    let dir = TempTestDir::new("coord-doubtful-reverse");
+    let mut storage = open_chacha_db(&dir, "coord-doubtful-reverse.db", 8);
+    let (pk, _) = ml_dsa87_keygen(&[10; 32]).unwrap();
+    seed_contradicted_doc(&mut storage, &pk);
+    let ctr_id = "22222222-3333-4444-8555-666666666666";
+    seed_container(&mut storage, ctr_id, ACTIVE_ORG, None, true);
+
+    let mut engine = SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "user-test".to_owned(),
+        device_id: "dev-test".to_owned(),
+    });
+    engine
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-1".to_owned(),
+            issued_at_ms: 1_000,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "ws-1".to_owned(),
+                issued_at_ms: 1_000,
+            }),
+        })
+        .unwrap();
+    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
+
+    let mut http = ScriptedHttp::new(Vec::new());
+    let mut ws = MockWs::new();
+    let mut blobs = MemoryBlobStore::default();
+    let clock = FixedClock(1_000);
+    let mut rng = TestRng(7);
+    let mut deps = SyncEngineDeps {
+        storage: &mut storage,
+        http: &mut http,
+        ws: &mut ws,
+        blob_store: &mut blobs,
+        crypto: &PureRustBulkCrypto,
+        clock: &clock,
+        rng: &mut rng,
+    };
+    let report = engine.step(&mut deps, &mut ReversingExecutor, NOW).unwrap();
+    assert_eq!(report.lane_succeeded, Some(true));
+    let next = engine.scheduler_mut().admit_next(1_000);
+    assert_eq!(
+        next.map(|lane| lane.kind),
+        Some(SyncLaneKind::ContainerDocuments {
+            container_id: ctr_id.to_owned(),
+        })
     );
 }

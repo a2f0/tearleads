@@ -120,7 +120,7 @@ pub struct DocumentSyncStepMachine {
     pub(super) extra_pull_targets: Vec<(String, String, String)>,
     pub(super) outgoing: OutgoingWrites,
     pub(super) doubtful_deletions: DoubtfulDeletionState,
-    pass_outcome: DocumentSyncPassOutcome,
+    pub(super) pass_outcome: DocumentSyncPassOutcome,
     pub(super) pass_count: u32,
     pub(super) pulled_multiple_pages: bool,
     pub(super) budget: PushLoopBudget,
@@ -304,19 +304,8 @@ impl DocumentSyncStepMachine {
                         return Ok(progress);
                     }
                 }
-                DocSyncPhase::RecoverPurge(mut sub) => {
-                    match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
-                        SyncStepProgress::NeedHttp(req) => {
-                            self.phase = DocSyncPhase::RecoverPurge(sub);
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        SyncStepProgress::Done(outcome) => {
-                            self.doubtful_deletions.unsettled_orgs =
-                                sub.take_unsettled_deletion_orgs();
-                            self.pass_outcome = outcome;
-                            return Ok(SyncStepProgress::Done(()));
-                        }
-                    }
+                DocSyncPhase::RecoverPurge(sub) => {
+                    return self.step_recover_purge(deps, sub, incoming.take());
                 }
                 DocSyncPhase::Done => return Ok(SyncStepProgress::Done(())),
             }

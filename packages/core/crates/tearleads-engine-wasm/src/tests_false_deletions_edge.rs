@@ -238,3 +238,55 @@ fn a_metadata_document_sync_respects_paused_and_unsettled_orgs() {
         None
     );
 }
+
+/// An account/session-fatal failure (401 or suspended account) stops checking
+/// immediately instead of issuing further policy requests for other organizations.
+#[test]
+fn a_session_or_account_error_stops_checking_other_organizations_immediately() {
+    for fatal in [
+        (401, json!({ "error": "unauthorized" })),
+        (
+            403,
+            json!({ "code": "account_suspended", "error": "suspended" }),
+        ),
+    ] {
+        let mut device = Device::with_synced_note();
+        device.record_deletion(FOREIGN_ORG, false);
+        plant_earlier_org_head(&device);
+        let _ = device.extra_policies.insert(EARLIER_ORG.to_owned(), fatal);
+
+        device.start_and_serve();
+        assert_eq!(device.checks(), 1, "{:?}", device.paths());
+        assert!(
+            !device.paths().iter().any(|p| p.contains(ORG_ID)),
+            "later org must not be queried after session/account error: {:?}",
+            device.paths()
+        );
+        assert_eq!(device.deleted_in(), Some(foreign()));
+    }
+}
+
+/// When an earlier candidate org ends unsettled (404) and a later org fails with
+/// a retryable 503, the backoff retry remembers the unsettled earlier org and only
+/// retries the later org.
+#[test]
+fn an_unsettled_earlier_org_is_not_requeried_when_a_later_org_retries() {
+    let mut device = Device::with_synced_note();
+    device.record_deletion(FOREIGN_ORG, false);
+    plant_earlier_org_head(&device);
+    let _ = device.extra_policies.insert(
+        EARLIER_ORG.to_owned(),
+        (404, json!({ "error": "no policy" })),
+    );
+    let good_policy = std::mem::replace(&mut device.policy, (503, json!({ "error": "busy" })));
+
+    device.start_and_serve();
+    assert_eq!(device.checks(), 2, "{:?}", device.paths());
+    assert_eq!(device.deleted_in(), Some(foreign()));
+
+    device.policy = good_policy;
+    device.wait_and_serve();
+    assert_eq!(device.checks(), 3, "{:?}", device.paths());
+    assert_eq!(device.deleted_in(), None, "{:?}", device.paths());
+    assert_eq!(device.shown_in().as_deref(), Some(CTR_ID));
+}

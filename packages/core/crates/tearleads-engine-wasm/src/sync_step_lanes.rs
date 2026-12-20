@@ -303,6 +303,10 @@ impl WasmSyncRuntime {
                 LaneStartOutcome::Settled
             }
             Err(err) => {
+                if let LiveSyncOp::Document(ref mut doc_op) = op {
+                    self.unsettled_deletion_orgs
+                        .extend(doc_op.machine.take_unsettled_deletion_orgs());
+                }
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 }

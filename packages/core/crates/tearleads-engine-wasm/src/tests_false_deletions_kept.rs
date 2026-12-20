@@ -37,7 +37,7 @@ impl Device {
     }
 
     /// The next timer of the sync, once its pause is over.
-    fn wait_and_serve(&mut self) {
+    pub(super) fn wait_and_serve(&mut self) {
         self.host.advance_ms(120_000);
         self.serve();
     }

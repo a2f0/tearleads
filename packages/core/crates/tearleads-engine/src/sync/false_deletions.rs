@@ -19,6 +19,7 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -32,7 +33,8 @@ use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::root_founders::{Founder, NEEDS_TWO_FACTORS};
 use super::served_organization::{FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED};
-use super::step_doc::DocumentSyncStepMachine;
+use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine};
+use super::step_doc_purge::RecoverDocumentPurgeStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 
@@ -151,12 +153,14 @@ impl SyncEngine {
             let orgs = doubtful_deletion_organizations(deps.storage, document_id)?;
             if !orgs.is_empty() {
                 let unblocked: Vec<String> = orgs
-                    .into_iter()
+                    .iter()
                     .filter(|org_id| !self.is_organization_sync_blocked(org_id))
+                    .cloned()
                     .collect();
                 if unblocked.is_empty() {
                     return Ok(false);
                 }
+                let had_paused = unblocked.len() < orgs.len();
                 let mut client = self.http_client(deps.http, deps.clock)?;
                 executor.check_doubtful_deletions(
                     deps.storage,
@@ -172,7 +176,13 @@ impl SyncEngine {
                         now_iso,
                     },
                 )?;
-                return Ok(true);
+                if get_document_purge_checkpoint(deps.storage, document_id)?.is_none() {
+                    for cid in list_owed_document_lane_containers(deps.storage)? {
+                        self.request_document_lane_crawl(cid);
+                    }
+                    return Ok(true);
+                }
+                return Ok(!had_paused);
             }
         }
         if check_doc_keys_pause
@@ -209,21 +219,60 @@ impl DocumentSyncStepMachine {
     pub fn take_unsettled_deletion_orgs(&mut self) -> Vec<String> {
         std::mem::take(&mut self.doubtful_deletions.unsettled_orgs)
     }
+
+    pub(super) fn step_recover_purge<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut sub: Box<RecoverDocumentPurgeStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        let progress = sub.step(deps, incoming, &mut self.warmed_users);
+        self.doubtful_deletions
+            .unsettled_orgs
+            .extend(sub.take_unsettled_deletion_orgs());
+        match progress? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = DocSyncPhase::RecoverPurge(sub);
+                Ok(SyncStepProgress::NeedHttp(req))
+            }
+            SyncStepProgress::Done(outcome) => {
+                self.pass_outcome = outcome;
+                Ok(SyncStepProgress::Done(()))
+            }
+        }
+    }
 }
 
-/// Whether the answer did not arrive, or will once the user has signed in as the
-/// server wants. The sync asks again and shows why it waits.
-fn is_worth_another_try(err: &SyncError) -> bool {
-    err.is_transient_failure()
-        || match err {
-            SyncError::HttpStatus { code, .. } => code.as_deref() == Some(NEEDS_TWO_FACTORS),
-            SyncError::Port(_)
+/// Whether the error concerns the account, session, or local storage rather than
+/// one organization, so checking must stop and surface it right away.
+const fn is_fatal_check_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus { status: 401, .. }
+            | SyncError::Port(
+                PortError::Unavailable(_)
+                    | PortError::Busy(_)
+                    | PortError::Io(_)
+                    | PortError::InvalidInput(_)
+                    | PortError::CryptoFailed(_)
+            )
             | SyncError::Repo(RepoError::Storage(_) | RepoError::Schema(_))
             | SyncError::AccountSuspended(_)
             | SyncError::TwoFactorRequired { .. }
-            | SyncError::SessionActorChanged { .. } => true,
-            _ => false,
-        }
+            | SyncError::SessionActorChanged { .. }
+    )
+}
+
+/// Whether one organization's answer did not arrive yet (or waits for an
+/// organization-level second factor): defer so later candidate organizations can
+/// still be checked, and surface if none reverses the deletion.
+fn is_per_org_retryable(err: &SyncError) -> bool {
+    err.is_transient_failure()
+        || matches!(err, SyncError::Port(PortError::Network(_)))
+        || matches!(
+            err,
+            SyncError::HttpStatus { code, .. } if code.as_deref() == Some(NEEDS_TWO_FACTORS)
+        )
 }
 
 /// Result of checking a contradicted deletion record.
@@ -315,7 +364,8 @@ impl CheckDeletionsStep {
                         self.unsettled_orgs.push(organization_id);
                     }
                 }
-                Err(err) if is_worth_another_try(&err) => {
+                Err(err) if is_fatal_check_error(&err) => return Err(err),
+                Err(err) if is_per_org_retryable(&err) => {
                     if self.deferred_err.is_none() {
                         self.deferred_err = Some(err);
                     }

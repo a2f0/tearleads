@@ -132,17 +132,17 @@ impl RecoverDocumentPurgeStep {
         loop {
             match std::mem::replace(&mut self.phase, PurgeRecoveryPhase::Done) {
                 PurgeRecoveryPhase::CheckRecord(mut check) => {
-                    return match check.step(deps, incoming.take(), warmed_users)? {
+                    let progress = check.step(deps, incoming.take(), warmed_users);
+                    self.unsettled_deletion_orgs
+                        .extend(check.take_unsettled_orgs());
+                    return match progress? {
                         SyncStepProgress::NeedHttp(req) => {
                             self.phase = PurgeRecoveryPhase::CheckRecord(check);
                             Ok(SyncStepProgress::NeedHttp(req))
                         }
-                        SyncStepProgress::Done(outcome) => {
-                            self.unsettled_deletion_orgs = check.take_unsettled_orgs();
-                            Ok(SyncStepProgress::Done(
-                                DocumentSyncPassOutcome::DeletionChecked(outcome),
-                            ))
-                        }
+                        SyncStepProgress::Done(outcome) => Ok(SyncStepProgress::Done(
+                            DocumentSyncPassOutcome::DeletionChecked(outcome),
+                        )),
                     };
                 }
                 PurgeRecoveryPhase::StartFetchProof => {
