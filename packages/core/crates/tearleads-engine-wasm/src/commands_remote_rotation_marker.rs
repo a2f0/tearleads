@@ -113,15 +113,16 @@ pub(crate) fn exec_settled_personal_org_rotation<H: EngineHostCallbacks>(
             i64::try_from(now_ms).unwrap_or(i64::MAX),
             now_iso,
         )?;
-        let status = match settled {
+        let ended = match settled {
             UnansweredRotation::Settled => None,
-            UnansweredRotation::Open => Some("unanswered"),
-            UnansweredRotation::Removed => Some("none"),
+            UnansweredRotation::Open => Some(("unanswered", Vec::new())),
+            // The keys of this install are gone, and what shows them has to know.
+            UnansweredRotation::Removed => Some(("none", vec!["runtime", "system-monitor"])),
         };
-        if let Some(status) = status {
+        if let Some((status, invalidate_slices)) = ended {
             return Ok((
                 json!({ "status": status, "rotatedAdmins": false, "rotatedMembers": false }),
-                Vec::new(),
+                invalidate_slices,
             ));
         }
     }

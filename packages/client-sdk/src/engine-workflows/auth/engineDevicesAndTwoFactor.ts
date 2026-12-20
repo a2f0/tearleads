@@ -312,8 +312,8 @@ export async function removeEngineDevice(
     return { ...outcome, personalOrgRotated };
   }
   if (outcome.status !== "unavailable") return outcome;
-  // The server may have removed the device without this install hearing of it.
-  reportUnfinishedRemoval(client);
   const { reason, serverMayHaveCommitted: mayBeRemoved, status } = outcome;
+  // The server may have removed the device without this install hearing of it.
+  if (mayBeRemoved) reportUnfinishedRemoval(client);
   return { mayBeRemoved, reason, status };
 }

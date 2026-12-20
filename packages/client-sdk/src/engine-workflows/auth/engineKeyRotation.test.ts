@@ -48,7 +48,7 @@ function createEngine() {
     keyEpochCount: 1,
     keyRotationMarked: false,
     read: Promise.resolve(),
-    removalAnswered: true,
+    removal: "answered" as "answered" | "lost" | "refused",
     rotationStatus: "rotated",
   };
   let reads = 0;
@@ -75,8 +75,8 @@ function createEngine() {
         const refused =
           input.operation === "flushPersonalOrgRotation" && refusals > 0;
         if (refused) refusals -= 1;
-        const lost =
-          input.operation === "removeDevice" && !local.removalAnswered;
+        const unremoved =
+          input.operation === "removeDevice" && local.removal !== "answered";
         const requestId = nextId++;
         const result = {
           kind: command.method,
@@ -84,11 +84,11 @@ function createEngine() {
           requestId,
           ...(refused
             ? { error: "conflict", ok: false, status: 409 }
-            : lost
+            : unremoved
               ? {
                   error: "unavailable",
                   ok: false,
-                  serverMayHaveCommitted: true,
+                  serverMayHaveCommitted: local.removal === "lost",
                   status: 503,
                 }
               : { data: { status: local.rotationStatus }, ok: true }),
@@ -361,7 +361,7 @@ describe("bindEngineKeyRotation", () => {
     await settle();
     expect(engine.sent).toEqual([]);
     engine.local.keyRotationMarked = true;
-    engine.local.removalAnswered = false;
+    engine.local.removal = "lost";
     const outcome = await removeEngineDevice(
       engine.client,
       tearleads,
@@ -373,6 +373,26 @@ describe("bindEngineKeyRotation", () => {
       status: "unavailable",
     });
     await until(() => engine.rotations().length === 1);
+  });
+
+  test("a removal that did not reach the server is not followed up", async () => {
+    const { engine, tearleads } = follow();
+    engine.emit(CONNECTED);
+    await settle();
+    engine.local.keyRotationMarked = true;
+    engine.local.removal = "refused";
+    const outcome = await removeEngineDevice(
+      engine.client,
+      tearleads,
+      "phone",
+      API_BASE_URL,
+    );
+    expect(outcome).toMatchObject({
+      mayBeRemoved: false,
+      status: "unavailable",
+    });
+    await settle();
+    expect(engine.rotations()).toEqual([]);
   });
 
   test("a rotation that may still arrive is asked about until it is settled", async () => {

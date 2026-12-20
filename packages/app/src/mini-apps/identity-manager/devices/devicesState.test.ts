@@ -287,12 +287,18 @@ test("a reload keeps the error that asked for it, and a finish needs its own req
     mutation: { status: "idle" },
     status: "ready",
   });
-  // A failed reload says why it failed instead.
+  // A failed reload keeps it, since it says what the user has to do.
+  const failed = {
+    message: "Could not load account devices.",
+    request: reload,
+    type: "load-failed",
+  } as const;
+  expect(transitionDevicesState(state, failed)).toMatchObject({
+    error: gone,
+    status: "ready",
+  });
+  // Without one, the failure itself is the news.
   expect(
-    transitionDevicesState(state, {
-      message: "Could not load account devices.",
-      request: reload,
-      type: "load-failed",
-    }),
-  ).toMatchObject({ error: "Could not load account devices." });
+    transitionDevicesState({ ...state, error: null }, failed),
+  ).toMatchObject({ error: failed.message, status: "ready" });
 });
