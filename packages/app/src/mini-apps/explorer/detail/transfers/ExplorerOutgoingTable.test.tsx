@@ -372,8 +372,9 @@ test("orphaned documents and dormant containers route to Recovery and offer esca
         category: "access-lost",
         kind: "move",
         refusalCode: "move_access_denied",
+        returnContainerId: ARCHIVE_NODE.id,
         status: "blocked",
-        targetContainerId: ARCHIVE_NODE.id,
+        targetContainerId: "refused-folder",
       }),
     ],
     primaryRefusalCode: "move_access_denied",
@@ -462,7 +463,7 @@ test("orphaned documents and dormant containers route to Recovery and offer esca
   );
   const confirmCancel = view.getByRole("dialog");
   expect(confirmCancel.textContent).toContain(
-    EXPLORER_LABELS.writeQueueCancelMoveConfirmBody,
+    `${EXPLORER_LABELS.writeQueueCancelMoveReturnPrefix} ${ARCHIVE_NODE.name}.`,
   );
   expect(cancelledMoves).toEqual([]);
   const submit = confirmCancel.querySelector('button[type="submit"]');

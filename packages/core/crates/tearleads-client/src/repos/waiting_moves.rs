@@ -172,8 +172,7 @@ const FOLDERS_OF_DOCUMENT: &str = r#"SELECT container_id FROM "document_containe
 ///
 /// A refused move counts until the user ends it, also while the document is shown in
 /// its old place again. What was written for the new place must not reach the members
-/// of the old one before the user knows about the refusal. A document that was only to
-/// get a further folder never left its own, so its refused entry holds nothing.
+/// of the old one before the user knows about the refusal.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -214,6 +213,9 @@ pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
     waits_for_move(storage, "SELECT ?2", own, container_id, container_id)
 }
 
+/// A refused `document.link` holds nothing. The document was only to get a further folder
+/// and never left its own, so nothing was written for other readers than it has. The app
+/// offers no way to end such an entry, so its text would wait for ever.
 fn own_placement() -> String {
     format!(
         "i.lane = 'document.placement' AND i.subject_id = ?1

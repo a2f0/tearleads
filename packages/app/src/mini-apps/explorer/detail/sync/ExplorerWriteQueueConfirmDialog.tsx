@@ -18,27 +18,29 @@ export type WriteQueueDiscardMode =
 
 export type WriteQueueConfirmMode = WriteQueueDiscardMode | "cancel-move";
 
-function getConfirmDialogCopy(mode: WriteQueueConfirmMode) {
+function getConfirmDialogCopy(mode: WriteQueueConfirmMode): {
+  readonly action: string;
+  readonly body: string;
+  readonly dismiss?: string;
+  readonly title: string;
+} {
   switch (mode) {
     case "local-copy":
       return {
         action: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
         body: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmBody,
-        dismiss: "Cancel",
         title: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmTitle,
       };
     case "blocked-folder":
       return {
         action: EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction,
         body: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmBody,
-        dismiss: "Cancel",
         title: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmTitle,
       };
     case "local-edits":
       return {
         action: EXPLORER_LABELS.writeQueueDiscardAction,
         body: EXPLORER_LABELS.writeQueueDiscardConfirmBody,
-        dismiss: "Cancel",
         title: EXPLORER_LABELS.writeQueueDiscardConfirmTitle,
       };
     case "cancel-move":
@@ -52,6 +54,17 @@ function getConfirmDialogCopy(mode: WriteQueueConfirmMode) {
   }
 }
 
+// The name of a shared folder is the warning that what waited can be read there.
+function CancelMoveReturn({ path }: { path: string | undefined }) {
+  if (!path) return <>{EXPLORER_LABELS.writeQueueCancelMoveReturnUnknown} </>;
+  return (
+    <>
+      {EXPLORER_LABELS.writeQueueCancelMoveReturnPrefix}{" "}
+      <MiniAppModalHighlight>{path}</MiniAppModalHighlight>.{" "}
+    </>
+  );
+}
+
 // The dialog names the object and states the consequence. Discarding deletes
 // local work irreversibly, and cancelling a move sends what waited for it to
 // the readers of the old folder. Both actions sit next to Retry in the row
@@ -61,6 +74,8 @@ export function WriteQueueConfirmDialog(params: {
   name: string;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Of a move: the path of the folder that has the item afterwards, if known. */
+  returnPath?: string | undefined;
 }) {
   const titleId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
@@ -83,11 +98,14 @@ export function WriteQueueConfirmDialog(params: {
           <MiniAppStatus>
             <MiniAppModalHighlight>{params.name}</MiniAppModalHighlight>
             {" — "}
+            {params.mode === "cancel-move" ? (
+              <CancelMoveReturn path={params.returnPath} />
+            ) : null}
             {copy.body}
           </MiniAppStatus>
           <MiniAppActions>
             <MiniAppButton ref={cancelButtonRef} onClick={params.onCancel}>
-              {copy.dismiss}
+              {copy.dismiss ?? "Cancel"}
             </MiniAppButton>
             <MiniAppButton type="submit" variant="danger">
               {copy.action}

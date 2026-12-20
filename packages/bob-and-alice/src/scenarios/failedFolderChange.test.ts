@@ -254,7 +254,10 @@ for (const end of ["cancels the move", "moves it elsewhere"] as const) {
       const contents = laptop.sdk.containerContents;
       expect(
         await contents.documentQueries().loadDocumentSyncState(localId),
-      ).toMatchObject({ hasRefusedMove: true, status: "blocked" });
+      ).toMatchObject({
+        refusedMove: { returnContainerId: child.id },
+        status: "blocked",
+      });
 
       if (end === "cancels the move") {
         const links = contents.documentLinks();

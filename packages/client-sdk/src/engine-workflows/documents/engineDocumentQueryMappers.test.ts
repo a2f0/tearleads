@@ -133,7 +133,10 @@ async function stateOfNote(
 ) {
   const result = { ...pendingWrites(waiting), localIntents: [intent] };
   const client = {
-    dispatch: async () => ({ kind: "pendingWrites", result }),
+    dispatch: async ({ method }: { method: string }) =>
+      method === "loadDocumentSummary"
+        ? { document: { containerId: "shown" }, kind: "documentSummary" }
+        : { kind: "pendingWrites", result },
   } as unknown as EngineClient;
   const fallback = {} as Parameters<typeof createEngineDocumentQueries>[1];
   return createEngineDocumentQueries(client, fallback).loadDocumentSyncState(
@@ -143,7 +146,10 @@ async function stateOfNote(
 
 test("a note says that its own move was refused, also before anything is written", async () => {
   const nothing = { pendingAttachments: [], queuedUpdates: [] };
-  const refused = { hasRefusedMove: true, status: "blocked" };
+  const refused = {
+    refusedMove: { returnContainerId: "shown" },
+    status: "blocked",
+  };
   // Not "write_access_denied", which would make the note read-only.
   expect(await stateOfNote(nothing, movedNote)).toMatchObject({
     ...refused,
@@ -185,8 +191,32 @@ test("a move that only waits, and a refused second folder, are not refused moves
   ]) {
     const state = await stateOfNote(nothing, intent);
     expect(state).toMatchObject({ refusalCode: null, status: "synced" });
-    expect(state?.hasRefusedMove).toBeUndefined();
+    expect(state?.refusedMove).toBeUndefined();
   }
+});
+
+test("a cancelled move names the folder only if it is certain", async () => {
+  const nothing = { pendingAttachments: [], queuedUpdates: [] };
+  // Not shown in its folder again yet. It may have been moved twice.
+  const open = { ...movedNote, holdKind: null };
+  expect((await stateOfNote(nothing, open))?.refusedMove).toEqual({
+    returnContainerId: null,
+  });
+
+  const returns = (
+    waiting: Parameters<typeof pendingWrites>[0],
+    intent: typeof movedNote,
+  ) => {
+    const result = { ...pendingWrites(waiting), localIntents: [intent] };
+    const operations = mapEnginePendingWrites(result)[0]?.operations ?? [];
+    return operations.find(({ kind }) => kind === "move")?.returnContainerId;
+  };
+  const queued = { pendingAttachments: [], queuedUpdates: [text] };
+  expect(returns(queued, movedNote)).toBe("folder");
+  expect(returns(queued, open)).toBeNull();
+  // Without waiting text, the entry knows only the refused folder.
+  expect(returns(nothing, movedNote)).toBeNull();
+  expect(returns(nothing, movedFolder)).toBe("drafts");
 });
 
 test("an item's own refusal is shown before the one that it waits for", async () => {

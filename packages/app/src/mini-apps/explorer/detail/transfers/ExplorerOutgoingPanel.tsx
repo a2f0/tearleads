@@ -44,6 +44,7 @@ import {
 } from "../sync/useWriteQueueActions";
 import {
   countWriteQueueWrites,
+  getMoveReturnPath,
   getWriteQueueItemName,
 } from "../sync/writeQueueItems";
 import { ExplorerOutgoingTable } from "./ExplorerOutgoingTable";
@@ -339,6 +340,11 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
         <WriteQueueConfirmDialog
           mode={confirmRequest.mode}
           name={getWriteQueueItemName(confirmRequest.item)}
+          returnPath={getMoveReturnPath(
+            params.nodes,
+            confirmRequest.item.operations.find(({ kind }) => kind === "move")
+              ?.returnContainerId,
+          )}
           onCancel={() => setConfirmRequest(null)}
           onConfirm={() => {
             const current = confirmRequest;

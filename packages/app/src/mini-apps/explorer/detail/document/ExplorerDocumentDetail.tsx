@@ -11,8 +11,6 @@ import {
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  MiniAppButton,
-  MiniAppNoticeBanner,
   MiniAppPanel,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
@@ -28,13 +26,12 @@ import { isIgnorableDatabaseWorkerError } from "../../../../stores/explorer/docu
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
 import {
   type DocumentAttentionBanner,
-  type DocumentBannerActionId,
-  getDocumentAttentionActionLabel,
   resolveDocumentAttentionBanner,
 } from "../../shared/syncAttentionPresentation";
-import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
-import { WriteQueueConfirmDialog } from "../sync/ExplorerWriteQueueConfirmDialog";
-import { getDocumentWriteQueueEntryKey } from "../sync/writeQueueItems";
+import {
+  DocumentAttentionBannerView,
+  type ExplorerDocumentBannerControls,
+} from "../recovery/ExplorerDocumentAttentionBanner";
 import {
   ExplorerDocumentHeader,
   type ExplorerDocumentMenuOpener,
@@ -124,116 +121,6 @@ function useSelectedDocumentSyncState(params: {
   };
 }
 
-export interface ExplorerDocumentBannerControls {
-  readonly canMove: boolean;
-  readonly canSaveCopy: boolean;
-  readonly openCopyDocumentModal: (localId: string) => void;
-  readonly openDiscardLocalDocumentModal: (
-    localId: string,
-    discardKind?: "local-edits" | "local-copy",
-  ) => void;
-  readonly openMoveDocumentModal: (localId: string) => void;
-  readonly openRestoreDocumentModal: (localId: string) => void;
-  readonly openWriteQueueEntryRoute: (entryKey: string) => void;
-  readonly recoveryActions: ExplorerRecoveryActions;
-}
-
-function runDocumentBannerAction(
-  actionId: DocumentBannerActionId,
-  controls: ExplorerDocumentBannerControls,
-  documentId: string,
-): void {
-  switch (actionId) {
-    case "restore":
-      controls.openRestoreDocumentModal(documentId);
-      return;
-    case "move-to-folder":
-      controls.openMoveDocumentModal(documentId);
-      return;
-    case "save-copy":
-      controls.openCopyDocumentModal(documentId);
-      return;
-    case "retry-sync":
-      void controls.recoveryActions.retryDocumentSync(documentId);
-      return;
-    case "cancel-move":
-      void controls.recoveryActions.cancelDocumentMove(documentId);
-      return;
-    case "enable-2fa":
-      controls.recoveryActions.openTwoFactorSettings();
-      return;
-    case "open-billing":
-      controls.recoveryActions.openBillingSettings();
-      return;
-    case "inspect-outgoing":
-      controls.openWriteQueueEntryRoute(
-        getDocumentWriteQueueEntryKey(documentId),
-      );
-      return;
-    case "discard-local-edits":
-      controls.openDiscardLocalDocumentModal(documentId, "local-edits");
-      return;
-    case "discard-local-copy":
-      controls.openDiscardLocalDocumentModal(documentId, "local-copy");
-      return;
-  }
-}
-
-function DocumentAttentionBannerView(params: {
-  banner: DocumentAttentionBanner | null;
-  controls?: ExplorerDocumentBannerControls | undefined;
-  documentId: string;
-  documentName: string;
-}) {
-  const { banner, controls, documentId } = params;
-  const [isCancellingMove, setIsCancellingMove] = useState(false);
-  if (!banner) return null;
-
-  const renderedActions =
-    controls && banner.actions.length > 0
-      ? banner.actions.map((actionId) => (
-          <MiniAppButton
-            key={actionId}
-            onClick={() =>
-              actionId === "cancel-move"
-                ? setIsCancellingMove(true)
-                : runDocumentBannerAction(actionId, controls, documentId)
-            }
-            variant={
-              actionId === "discard-local-copy" ||
-              actionId === "discard-local-edits"
-                ? "danger"
-                : undefined
-            }
-          >
-            {getDocumentAttentionActionLabel(actionId)}
-          </MiniAppButton>
-        ))
-      : undefined;
-
-  return (
-    <>
-      <MiniAppNoticeBanner
-        actions={renderedActions}
-        description={banner.description}
-        title={banner.title}
-        tone={banner.tone}
-      />
-      {controls && isCancellingMove ? (
-        <WriteQueueConfirmDialog
-          mode="cancel-move"
-          name={params.documentName}
-          onCancel={() => setIsCancellingMove(false)}
-          onConfirm={() => {
-            setIsCancellingMove(false);
-            runDocumentBannerAction("cancel-move", controls, documentId);
-          }}
-        />
-      ) : null}
-    </>
-  );
-}
-
 function useIsDetachedOrphanedDocument(params: {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
   currentOrganizationId?: string | null | undefined;
@@ -308,7 +195,7 @@ function buildDocumentAttentionBanner(params: {
 }): DocumentAttentionBanner | null {
   const { bannerControls, selectedDocument, syncState } = params;
   const hasPendingMove =
-    syncState.hasRefusedMove === true ||
+    syncState.refusedMove !== undefined ||
     syncState.refusalCode === "move_access_denied" ||
     syncState.refusalCode === "move_partially_applied" ||
     syncState.refusalCode === "destination_deleted";
@@ -479,6 +366,8 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
         controls={params.bannerControls}
         documentId={params.selectedDocument.id}
         documentName={selectedDocumentTitle}
+        nodes={params.nodes}
+        refusedMove={selectedDocumentSyncState.refusedMove}
       />
       <ExplorerDocumentBody
         document={params.selectedDocument}

@@ -48,6 +48,23 @@ fn text_for_a_refused_place_waits_until_the_user_ends_the_move() {
 }
 
 #[test]
+fn text_goes_out_after_a_second_folder_was_refused() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    device.refusal = 403;
+    let second = json!({ "localId": NOTE, "addContainerIds": [ARCHIVE] });
+    assert_eq!(device.call("relinkDocument", &second)["changed"], true);
+    device.edit("for the readers of both");
+    let asked = device.sync();
+    assert_eq!(asked.first(), Some(&"move"), "{asked:?}");
+    let pending = device.call("listPendingWrites", &json!({}));
+    let entry = &pending["localIntents"][0];
+    assert_eq!(entry["intentType"], "document.link", "{pending}");
+    assert_eq!(entry["holdKind"], "placement_reconciled", "{pending}");
+    assert!(!device.has_unsent_edits(), "{asked:?}");
+}
+
+#[test]
 fn a_file_for_a_refused_place_waits_until_the_user_ends_the_move() {
     let mut device = Device::with_refused_note_move(|_| {});
     let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");

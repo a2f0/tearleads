@@ -17,7 +17,10 @@ export interface ContainerDocumentObjectSyncState {
    * The server refused the document's own move. Its edits and attachments stay on
    * this device until the user cancels that move or moves the document again.
    */
-  hasRefusedMove?: true;
+  refusedMove?: {
+    /** The folder that has the document once the move is cancelled, if known. */
+    readonly returnContainerId: string | null;
+  };
   lastError: string | null;
   pendingAttachmentBytes: number;
   pendingAttachmentCount: number;

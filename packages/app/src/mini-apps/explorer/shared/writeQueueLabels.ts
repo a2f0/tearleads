@@ -6,7 +6,10 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueBlockedStatus: "Blocked",
   writeQueueCancelMoveAction: "Cancel move",
   writeQueueCancelMoveConfirmBody:
-    "It then stays in the folder where the server has it. Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.",
+    "Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.",
+  writeQueueCancelMoveReturnPrefix: "It is then in this folder again:",
+  writeQueueCancelMoveReturnUnknown:
+    "It then stays in the folder where the server has it.",
   writeQueueCancelMoveConfirmTitle: "Cancel this move?",
   writeQueueCancelMoveDismissAction: "Keep waiting",
   writeQueueCancelMoveFailedStatus:

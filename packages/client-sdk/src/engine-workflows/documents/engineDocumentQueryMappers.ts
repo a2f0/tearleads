@@ -163,26 +163,46 @@ export function leadingRefusalCode(
   );
 }
 
-/** Why the server refused the document's own move, until the user ends that move. */
-export function refusedDocumentMoveCode(
+/**
+ * The folder that has the item once its move is cancelled, or null if that is not
+ * certain. The engine shows a refused document in its folder again (`shownIn`), and
+ * keeps the first parent of a moved folder. Of a document that was moved twice, the
+ * entry names only the folder in between.
+ */
+export function returnContainerIdOfMove(
+  intent: EngineLocalIntentSummary,
+  shownIn: string | null,
+): string | null {
+  if (intent.holdKind === "placement_reconciled") return shownIn;
+  return intent.lane === "document.placement" ? null : intent.sourceContainerId;
+}
+
+export interface RefusedDocumentMove {
+  readonly code: SyncRefusalCode;
+  readonly intent: EngineLocalIntentSummary;
+}
+
+/** The document's own move that the server refused, until the user ends it. */
+export function findRefusedDocumentMove(
   intents: EnginePendingWritesResult["localIntents"],
   localId: string,
-): SyncRefusalCode | null {
-  const move = intents.find(
+): RefusedDocumentMove | null {
+  const intent = intents.find(
     (intent) =>
       intent.lane === "document.placement" &&
       intent.localId === localId &&
       intent.syncStatus !== "synced" &&
       intentOperationKind(intent) === "move",
   );
-  const code = parseSyncRefusalCode(move?.failureCode);
-  if (code === null) return null;
-  // Of the document itself this code says that it can only be read.
-  if (code === "write_access_denied") return "move_access_denied";
+  const code = parseSyncRefusalCode(intent?.failureCode);
+  if (!intent || code === null) return null;
   const endsByItself =
     code !== "two_factor_required" &&
     classifySyncRefusalCode(code) === "waiting";
-  return endsByItself ? null : code;
+  if (endsByItself) return null;
+  // Of the document itself that code says that it can only be read.
+  const isDenied = code === "write_access_denied";
+  return { code: isDenied ? "move_access_denied" : code, intent };
 }
 
 interface MutablePendingWriteEntry {
@@ -349,20 +369,20 @@ function addLocalIntentToPendingWrites(
       ? "container"
       : "document";
   const localId = intent.localId ?? intent.subjectId;
-  const entry = ensurePendingWriteEntry(
-    itemsByKey,
-    `${objectKind}:${localId}`,
-    {
-      containerId: intent.targetContainerId,
-      createdAt: intent.createdAt,
-      localId,
-      name: null,
-      namespace: null,
-      objectKind,
-      remoteId: intent.subjectId,
-      updatedAt: intent.updatedAt,
-    },
-  );
+  const key = `${objectKind}:${localId}`;
+  // Only text or a file that waits names the folder that a note is shown in.
+  const shownIn = itemsByKey.get(key)?.containerId ?? null;
+  const kind = intentOperationKind(intent);
+  const entry = ensurePendingWriteEntry(itemsByKey, key, {
+    containerId: intent.targetContainerId,
+    createdAt: intent.createdAt,
+    localId,
+    name: null,
+    namespace: null,
+    objectKind,
+    remoteId: intent.subjectId,
+    updatedAt: intent.updatedAt,
+  });
   const refusalCode = parseSyncRefusalCode(intent.failureCode);
   // That code names another entry's refusal, and this one only waits for it.
   const isBlocked =
@@ -375,10 +395,13 @@ function addLocalIntentToPendingWrites(
     category: null,
     count: 1,
     createdAt: intent.createdAt,
-    kind: intentOperationKind(intent),
+    kind,
     lastAttemptedAt: null,
     lastError: intent.lastError,
     refusalCode,
+    ...(kind === "move"
+      ? { returnContainerId: returnContainerIdOfMove(intent, shownIn) }
+      : {}),
     status: isBlocked ? "blocked" : "pending",
     targetContainerId: intent.targetContainerId,
     updatedAt: intent.updatedAt,

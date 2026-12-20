@@ -11,12 +11,16 @@ import type {
   RecoveryOrganizationQueryInput,
   RecoverySummary,
 } from "../../workflows/container-contents/documentQueries/types";
-import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
+import {
+  type ContainerDocumentObjectSyncState,
+  syncedContainerDocumentObjectSyncState,
+} from "../../workflows/container-contents/syncState";
 import {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
 } from "./engineContainerItemWindow";
 import {
+  findRefusedDocumentMove,
   isEngineFolderMoveIntent,
   leadingRefusalCode,
   mapEngineDocumentSummary,
@@ -25,7 +29,8 @@ import {
   mapEnginePendingWrites,
   mapEngineRecoveryFolder,
   parseSyncRefusalCode,
-  refusedDocumentMoveCode,
+  type RefusedDocumentMove,
+  returnContainerIdOfMove,
 } from "./engineDocumentQueryMappers";
 
 const EMPTY_STRING_LIST: ReadonlyArray<string> = [];
@@ -195,6 +200,20 @@ export async function loadEngineRecoverySummary(
   };
 }
 
+async function loadRefusedMoveState(
+  client: EngineClient,
+  localId: string,
+  refused: RefusedDocumentMove | null,
+): Promise<Pick<ContainerDocumentObjectSyncState, "refusedMove">> {
+  if (!refused) return {};
+  const shown = await loadEngineDocumentSummary(client, localId);
+  const returnContainerId = returnContainerIdOfMove(
+    refused.intent,
+    shown?.containerId ?? null,
+  );
+  return { refusedMove: { returnContainerId } };
+}
+
 async function loadEngineDocumentSyncState(
   client: EngineClient,
   localId: string,
@@ -209,11 +228,8 @@ async function loadEngineDocumentSyncState(
   const attachments = pending.result.pendingAttachments.filter(
     (entry) => entry.localId === localId,
   );
-  const moveCode = refusedDocumentMoveCode(
-    pending.result.localIntents,
-    localId,
-  );
-  if (!update && attachments.length === 0 && moveCode === null) {
+  const refused = findRefusedDocumentMove(pending.result.localIntents, localId);
+  if (!update && attachments.length === 0 && refused === null) {
     if (pending.result.orphanedDocumentIds.includes(localId)) {
       const readError = await client
         .dispatch({ localId, method: "readDocument" })
@@ -240,13 +256,12 @@ async function loadEngineDocumentSyncState(
     parseSyncRefusalCode(
       update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
     ),
-    moveCode,
+    refused?.code ?? null,
   );
   return {
     category:
       refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,
-    ...(moveCode !== null ? { hasRefusedMove: true as const } : {}),
-    lastError: update?.syncFailureMessage ?? null,
+    lastError: update?.syncFailureMessage ?? refused?.intent.lastError ?? null,
     pendingAttachmentBytes: attachments.reduce(
       (sum, att) => sum + att.byteLength,
       0,
@@ -254,6 +269,7 @@ async function loadEngineDocumentSyncState(
     pendingAttachmentCount: attachments.length,
     pendingUpdateCount: update?.updateCount ?? 0,
     refusalCode,
+    ...(await loadRefusedMoveState(client, localId, refused)),
     status: refusalCode !== null ? ("blocked" as const) : ("pending" as const),
   };
 }
