@@ -312,6 +312,38 @@ where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
+    queue_document_content(
+        tx,
+        rng,
+        plans,
+        replacement_ids,
+        effective_doc_targets,
+        now_iso,
+    )?;
+    queue_container_create_intents(
+        tx,
+        rng,
+        input,
+        snapshot,
+        replacement_ids,
+        existing_container_ids,
+        now_iso,
+    )
+}
+
+/// Queues the planned text and attachments of each document.
+pub(super) fn queue_document_content<S, R>(
+    tx: &mut S,
+    rng: &mut R,
+    plans: &ResetPlans,
+    replacement_ids: Option<&PurgeReplacementIdMaps>,
+    effective_doc_targets: Option<&BTreeMap<String, String>>,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+{
     for upd in &plans.document_updates {
         let target_local_id = if upd.app_kind == CONTAINER_METADATA_APP_KIND {
             replacement_ids
@@ -344,16 +376,6 @@ where
             ],
         })?;
     }
-
-    let queued_creates = queue_container_create_intents(
-        tx,
-        rng,
-        input,
-        snapshot,
-        replacement_ids,
-        existing_container_ids,
-        now_iso,
-    )?;
 
     for att in &plans.attachment_uploads {
         let target_local_id = effective_doc_targets
@@ -388,7 +410,7 @@ where
             ],
         })?;
     }
-    Ok(queued_creates)
+    Ok(())
 }
 
 fn queue_container_create_intents<S, R>(

@@ -7,7 +7,7 @@ use std::time::Instant;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
@@ -112,68 +112,81 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let Some(meta_doc_id) = ctr
-            .metadata_document_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
+        let Some(mut meta_doc_id) = ctr.metadata_document_id.clone().filter(|s| !s.is_empty())
         else {
             let proj = self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
             return Ok((proj, false));
         };
-        let extra_pairs: Vec<(String, String)> =
-            if self.executor.has_prefetched_doc_projection(meta_doc_id) {
-                Vec::new()
-            } else {
-                chunk
-                    .get(idx + 1..)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(|other| {
-                        let mid = other
-                            .metadata_document_id
-                            .as_deref()
-                            .filter(|s| !s.is_empty())?;
-                        (!self.executor.has_prefetched_doc_projection(mid))
-                            .then(|| (other.id.clone(), mid.to_owned()))
-                    })
-                    .collect()
-            };
-        match self.executor.sync_document_with_prefetch(
-            storage,
-            client,
-            crypto,
-            rng,
-            &mut self.held_citations,
-            CONTAINER_METADATA_APP_KIND,
-            &ctr.id,
-            meta_doc_id,
-            DocumentSyncPrefetchOptions {
-                extra_prefetch_doc_ids: Vec::new(),
-                extra_prefetch_meta_containers: extra_pairs,
-                pull_only: true,
-            },
-            now_iso,
-        ) {
-            Ok(_) => {
-                let proj = match self
-                    .executor
-                    .cached_container_projection(storage, &ctr.id)?
-                    .cloned()
-                {
-                    Some(cached) => cached,
-                    None => {
-                        self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?
-                    }
-                };
-                Ok((proj, true))
+        let mut is_name_read = false;
+        // Twice at most: the signed head can name another document than the listing did.
+        for _ in 0..2 {
+            let extra_pairs = self.names_to_prefetch(chunk, idx, &meta_doc_id);
+            match self.executor.sync_document_with_prefetch(
+                storage,
+                client,
+                crypto,
+                rng,
+                &mut self.held_citations,
+                CONTAINER_METADATA_APP_KIND,
+                &ctr.id,
+                &meta_doc_id,
+                DocumentSyncPrefetchOptions {
+                    extra_prefetch_doc_ids: Vec::new(),
+                    extra_prefetch_meta_containers: extra_pairs,
+                    pull_only: true,
+                },
+                now_iso,
+            ) {
+                Ok(_) => {}
+                Err(SyncError::MetadataDocumentMissing { .. }) => {
+                    let proj =
+                        self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
+                    return Ok((proj, false));
+                }
+                Err(err) => return Err(map_container_projection_err(&ctr.id, err)),
             }
-            Err(SyncError::MetadataDocumentMissing { .. }) => {
-                let proj =
-                    self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
-                Ok((proj, false))
+            let held = get_container(storage, &ctr.id).map_err(SyncError::from)?;
+            let signed_id = held
+                .and_then(|c| c.metadata_document_id)
+                .unwrap_or_default();
+            is_name_read = signed_id == meta_doc_id;
+            if is_name_read || signed_id.is_empty() {
+                break;
             }
-            Err(err) => Err(map_container_projection_err(&ctr.id, err)),
+            meta_doc_id = signed_id;
         }
+        let cached = self
+            .executor
+            .cached_container_projection(storage, &ctr.id)?;
+        let proj = match cached.cloned() {
+            Some(cached) => cached,
+            None => self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?,
+        };
+        Ok((proj, is_name_read))
+    }
+
+    /// The name documents of the folders after `idx`, to be asked for together with
+    /// `meta_doc_id`, unless that one is here already.
+    fn names_to_prefetch(
+        &self,
+        chunk: &[ContainerRecord],
+        idx: usize,
+        meta_doc_id: &str,
+    ) -> Vec<(String, String)> {
+        if self.executor.has_prefetched_doc_projection(meta_doc_id) {
+            return Vec::new();
+        }
+        let later = chunk.get(idx + 1..).unwrap_or(&[]).iter();
+        later
+            .filter_map(|other| {
+                let mid = other
+                    .metadata_document_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())?;
+                (!self.executor.has_prefetched_doc_projection(mid))
+                    .then(|| (other.id.clone(), mid.to_owned()))
+            })
+            .collect()
     }
 
     fn verify_container_fallback<S, H, K, C>(

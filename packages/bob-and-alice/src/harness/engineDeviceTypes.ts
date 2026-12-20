@@ -51,8 +51,9 @@ export class DeviceStorageClosedError extends Error {
 
 /**
  * Raw SQL over one install's own database, past the engine's surface. Only
- * the harness's reads of what a device stored, and its forged or relayed
- * rows in the device's own outgoing queue, go through it.
+ * the harness's reads of what a device stored, its forged or relayed rows in
+ * the device's own outgoing queue, and a folder role that an older version
+ * stored, go through it.
  */
 export interface DeviceSql {
   all(

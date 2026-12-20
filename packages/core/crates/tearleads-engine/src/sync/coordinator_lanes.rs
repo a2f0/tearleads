@@ -3,6 +3,8 @@
 //! (`SyncLaneConcurrency.tla`: `BoundedWorkers`, `ExclusiveLane`,
 //! `StructuralBarrier`, `BackoffIsLocal`, `TrailingRequestSurvives`).
 
+use std::borrow::Cow;
+
 use tearleads_core::canonical::StringMap;
 
 use tearleads_client::sync::lane::{
@@ -61,6 +63,24 @@ pub enum SyncLaneKind {
     },
 }
 
+/// Names the read of the roles listed under `parent_id` in the sync status while
+/// it fails. One answer can list several parents, and a parent whose roles were
+/// read must not hide the failure of another.
+#[must_use]
+pub fn claimed_roles_failure_key(parent_id: Option<&str>) -> String {
+    format!("{CLAIMED_ROLES_FAILURE}{}", parent_id.unwrap_or("root"))
+}
+
+const CLAIMED_ROLES_FAILURE: &str = "containers:claimed_roles:";
+
+/// The lane whose next run settles the failure `key`.
+pub(super) fn lane_key_of_failure(key: &str) -> Cow<'_, str> {
+    key.strip_prefix(CLAIMED_ROLES_FAILURE)
+        .map_or(Cow::Borrowed(key), |parent| {
+            Cow::Owned(format!("struct:parent:{parent}"))
+        })
+}
+
 impl SyncLaneKind {
     /// Canonical stable lane key.
     #[must_use]
@@ -73,7 +93,12 @@ impl SyncLaneKind {
             Self::ContainerDocuments { container_id } => format!("struct:docs:{container_id}"),
             Self::LocalIntents => "struct:intents".to_owned(),
             Self::DocumentSync { document_id, .. } => format!("doc:{document_id}"),
-            Self::MetadataDocumentSync { document_id, .. } => format!("meta:{document_id}"),
+            // A listing can give two folders one name document, and each needs
+            // its own signed head.
+            Self::MetadataDocumentSync {
+                container_id,
+                document_id,
+            } => format!("meta:{container_id}:{document_id}"),
             Self::AttachmentSync { document_id, .. } => format!("blob:{document_id}"),
         }
     }

@@ -22,6 +22,7 @@ import {
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
+import { useIncidentItemName } from "./useIncidentItemName";
 
 const columns = [
   { header: "Incident", id: "incident" },
@@ -68,6 +69,7 @@ function RecoveryBanner({
 
 function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
   const guidance = getSecurityIncidentGuidance(incident);
+  const itemName = useIncidentItemName(incident);
   return (
     <MiniAppTableRow>
       <MiniAppTableCell>
@@ -79,6 +81,7 @@ function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
       <MiniAppTableCell>
         <span className="system-monitor-security-incident">
           <span>{getSecurityIncidentObjectKindLabel(incident.objectKind)}</span>
+          {itemName ? <strong>{itemName}</strong> : null}
           {incident.objectId ? <code>{incident.objectId}</code> : null}
         </span>
       </MiniAppTableCell>

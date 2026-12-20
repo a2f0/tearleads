@@ -75,6 +75,28 @@ fn other_in<'a>(mock: &PurgeMock<'a>, text: &str) -> Option<(&'a str, &'a Value)
     others.find_map(|(id, answer)| text.contains(id).then_some((id.as_str(), answer)))
 }
 
+/// The API's proof that it has purged `document_id`, whose signed state `proj` answers
+/// for, as `request` asked.
+pub(crate) fn purge_proof(proj: &Value, document_id: &str, request: &Value) -> Value {
+    let batch = decode_document_writer_projections_batch(
+        proj,
+        &[document_id.to_owned()],
+        &HeldProjectionCitations::default(),
+    )
+    .unwrap();
+    let DecodedDocumentProjectionItem::Projection {
+        projection: dec, ..
+    } = &batch.results[0]
+    else {
+        panic!("missing decoded projection");
+    };
+    json!({
+        "documentId": document_id, "purgedAt": "2026-04-07T00:05:00.000Z",
+        "purgeEvent": { "event": request["event"], "body": request["body"] },
+        "documentManifest": dec["documentManifest"],
+    })
+}
+
 pub(crate) fn drive_purge_tape(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -125,23 +147,7 @@ pub(crate) fn drive_purge_tape(
             let req_body = decode_send_http_body(&cur);
             let (document_id, proj) =
                 other_in(mock, &url).unwrap_or((mock.doc_only, mock.only_proj));
-            let batch = decode_document_writer_projections_batch(
-                proj,
-                &[document_id.to_owned()],
-                &HeldProjectionCitations::default(),
-            )
-            .unwrap();
-            let DecodedDocumentProjectionItem::Projection {
-                projection: dec, ..
-            } = &batch.results[0]
-            else {
-                panic!("missing decoded projection");
-            };
-            let proof = json!({
-                "documentId": document_id, "purgedAt": "2026-04-07T00:05:00.000Z",
-                "purgeEvent": { "event": req_body["event"], "body": req_body["body"] },
-                "documentManifest": dec["documentManifest"],
-            });
+            let proof = purge_proof(proj, document_id, &req_body);
             cur = deliver_http_json(host, state, req_id, 200, &proof);
             if document_id == mock.doc_only {
                 let _ = mock.proof.replace(Some(proof));

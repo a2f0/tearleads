@@ -8,6 +8,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
+use super::containers::container_roles::signed_metadata_document_id;
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
@@ -224,6 +225,11 @@ fn attach_authorizing_container_path(
             "container {container_id} metadataDocument documentId disagrees with expected {expected_did}"
         )));
     }
+    if signed_metadata_document_id(container_proj) != Some(expected_did) {
+        return Err(SyncError::Crypto(format!(
+            "container {container_id} signed head names another metadata document than {expected_did}"
+        )));
+    }
     let mut auth_path = container_proj.clone();
     let policy_evidence = auth_path
         .as_object_mut()
@@ -263,11 +269,16 @@ fn decode_container_metadata_result(
             DecodedContainerProjectionItem::Failure { .. } => {}
             DecodedContainerProjectionItem::Projection {
                 container_id: cid,
-                projection: container_proj,
+                projection: mut container_proj,
                 metadata_document,
                 metadata_document_failure,
             } => {
                 let is_primary = cid == container_id;
+                // Only a document has this field, and what reads the answer tells
+                // the two apart by it.
+                if let Some(fields) = container_proj.as_object_mut() {
+                    let _ = fields.remove("documentManifest");
+                }
                 let expected_did = if is_primary {
                     document_id
                 } else if let Some((_, edid)) =
@@ -277,6 +288,12 @@ fn decode_container_metadata_result(
                 } else {
                     continue;
                 };
+                if is_primary
+                    && signed_metadata_document_id(&container_proj)
+                        .is_some_and(|signed| signed != expected_did)
+                {
+                    return Ok((container_proj, Vec::new(), batch.used_citations));
+                }
                 if let Some(fail) = metadata_document_failure {
                     if is_primary {
                         return Err(batch_failure_to_sync_error(fail));

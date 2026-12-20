@@ -309,6 +309,7 @@ fn two_device_push_pull_materialize_and_compaction_preserve_queued_rows() {
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,
+            new_row_salt: None,
             projection_metadata: Some(&proj_meta),
             now_iso: "2026-04-01T00:00:02Z",
         },

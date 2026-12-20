@@ -25,6 +25,8 @@ pub mod container_hierarchy;
 pub mod container_organization;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
+/// Roles that listings claim for folders, and their proof by signed heads.
+pub mod container_roles;
 /// Containers, hydration tombstones, verified session roots, superseded
 /// bindings, and container delete/quarantine cascades.
 pub mod containers;
