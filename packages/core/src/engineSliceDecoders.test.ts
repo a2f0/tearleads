@@ -290,8 +290,14 @@ describe("@tearleads/core live ViewModel slices", () => {
         },
       );
       // A note goes with its folder, so this covers the note's slices as well.
+      engine.upsertContainer({
+        displayName: "Parity Child",
+        id: "ctr-parity-child",
+        organizationId: "org-parity",
+        parentId: "ctr-parity",
+      });
       engine.saveDocument({
-        containerId: "ctr-parity",
+        containerId: "ctr-parity-child",
         documentKind: "note",
         localId: "doc-parity-linked",
         text: "in the purged folder",
@@ -300,7 +306,7 @@ describe("@tearleads/core live ViewModel slices", () => {
         "purgeContainer",
         dirtyEngineSlicesForMethod("purgeContainer"),
         () => {
-          engine.purgeContainer("ctr-parity");
+          engine.purgeContainer("ctr-parity-child");
         },
       );
       expect(

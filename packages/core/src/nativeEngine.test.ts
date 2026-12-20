@@ -35,9 +35,11 @@ describe("@tearleads/core/native unified Rust engine", () => {
 
       const saved = engine.saveDocument({
         containerId: "root-1",
+        documentId: "srv-contact-grace",
         documentKind: "contact",
         fields: { firstName: "Grace", lastName: "Hopper" },
         localId: "contact-grace",
+        organizationId: "org-1",
       });
       expect(saved.contactProjected).toBe(true);
       expect(engine.listContacts().map((c) => c.firstName)).toEqual(["Grace"]);
@@ -53,7 +55,7 @@ describe("@tearleads/core/native unified Rust engine", () => {
         addContainerIds: ["ctr-2"],
         localId: "contact-grace",
       });
-      expect(engine.listDocumentContainerLinks("contact-grace")).toEqual([
+      expect(engine.listDocumentContainerLinks("srv-contact-grace")).toEqual([
         "ctr-2",
         "root-1",
       ]);
