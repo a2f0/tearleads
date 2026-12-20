@@ -332,10 +332,15 @@ impl Removed {
 
     /// `DOCUMENT` as Alice made it in `folder`.
     pub(super) fn document_in(&self, folder: &Value) -> Value {
+        self.document_by(&self.world.alice, folder)
+    }
+
+    /// `DOCUMENT` as `user` made it in `folder`.
+    pub(super) fn document_by(&self, user: &UserActor, folder: &Value) -> Value {
         let id = folder["containerId"].as_str().unwrap();
         let folder = FolderForNewDocument::of(folder.clone(), "write").unwrap();
         let rng = &mut SplitMixRng(0xD0C5);
-        let (author, made) = (&self.world.alice.author, Some(DOCUMENT.to_owned()));
+        let (author, made) = (&user.author, Some(DOCUMENT.to_owned()));
         let plan =
             build_document_create_plan_with_id(rng, author, id, &folder.target, made, NOW).unwrap();
         let attempt = PreparedPromoteAttempt {
