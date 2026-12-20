@@ -31,9 +31,10 @@ const WEIGHT_SCALE = 1024;
 
 /**
  * Added to a body's size before its score is divided by it. Without it a tiny
- * function, which saves almost nothing, wins over a long near-copy.
+ * function, which saves almost nothing, wins over a long near-copy. Of the
+ * values from 0 to 128 that were tried, 32 gave the smallest engine.
  */
-const SIZE_OFFSET_BYTES = 128;
+const SIZE_OFFSET_BYTES = 32;
 
 /** Every shingle of every body, and the functions each shingle occurs in. */
 interface ShingleIndex {
