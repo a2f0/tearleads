@@ -18,7 +18,7 @@ use crate::sync::containers::{
     crawl_container_parent_lane, query_container_parent_lanes,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 fn make_container_summary(
     id: &str,
@@ -238,6 +238,7 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
             .unwrap();
     let doc_out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-live",
         "notes",
@@ -314,6 +315,7 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
 
     let out_bare = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-target",
         "notes",
@@ -341,6 +343,7 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
 
     let out_auth = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-target",
         "notes",
@@ -471,8 +474,16 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
     ));
 
     for ts in ["2026-04-01T00:00:03Z", "2026-04-01T00:00:04Z"] {
-        let _ = crawl_container_document_lane(&mut db, &mut client, "ctr-1", "notes", None, ts)
-            .unwrap();
+        let _ = crawl_container_document_lane(
+            &mut db,
+            &mut TestRng(7),
+            &mut client,
+            "ctr-1",
+            "notes",
+            None,
+            ts,
+        )
+        .unwrap();
     }
     let doc = find_document_by_server_id(&mut db, "notes", "doc-ep")
         .unwrap()

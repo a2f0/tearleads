@@ -254,28 +254,22 @@ fn save_document_derives_sdk_compatible_peer_ids_without_mutating_peer_salt()
     let host = NativeCallbackHost::open_memory()?;
     let _ = call_cmd(&host, "migrateSchema", &json!({}))?;
 
-    // Two edits from the same device+user keep 1 Loro peer and leave documents.peer_salt NULL.
-    let _ = call_cmd(
-        &host,
-        "saveDocument",
-        &json!({ "localId": "doc-peer-1", "runtimePeerSeed": "dev-A", "userId": "u-1", "text": "v1" }),
-    )?;
-    let _ = call_cmd(
-        &host,
-        "saveDocument",
-        &json!({ "localId": "doc-peer-1", "runtimePeerSeed": "dev-A", "userId": "u-1", "text": "v2" }),
-    )?;
-    let salt_row = host.db.borrow_mut().exec(&SqlQuery {
-        sql: "SELECT peer_salt FROM documents WHERE local_id = 'doc-peer-1'".to_owned(),
-        bindings: Vec::new(),
-    })?;
-    assert_eq!(
-        salt_row
-            .rows
-            .first()
-            .and_then(|r| r.columns.get("peer_salt")),
-        Some(&SqlValue::Null)
-    );
+    // Two edits from the same device+user keep 1 Loro peer and the salt of the new row.
+    let mut salts = Vec::new();
+    for text in ["v1", "v2"] {
+        let _ = call_cmd(
+            &host,
+            "saveDocument",
+            &json!({ "localId": "doc-peer-1", "runtimePeerSeed": "dev-A", "userId": "u-1", "text": text }),
+        )?;
+        let row = host.db.borrow_mut().exec(&SqlQuery {
+            sql: "SELECT peer_salt FROM documents WHERE local_id = 'doc-peer-1'".to_owned(),
+            bindings: Vec::new(),
+        })?;
+        salts.push(row.rows[0].columns.get("peer_salt").cloned());
+    }
+    assert!(matches!(&salts[0], Some(SqlValue::Text(salt)) if !salt.is_empty()));
+    assert_eq!(salts[0], salts[1]);
     let vv_1 = call_cmd(&host, "readDocument", &json!({ "localId": "doc-peer-1" }))?;
     let peers_1 = decode_version_vector(vv_1["versionVector"].as_str())?;
     assert_eq!(peers_1.len(), 1);

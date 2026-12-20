@@ -1,10 +1,6 @@
-//! Chunk framing, gzip compression, and JSON serialization helpers for
+//! Chunk framing and JSON serialization helpers for
 //! [`super::codec`].
 
-use std::io::Write;
-
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use serde_json::{Map, Value, json};
 use tearleads_client::backup::header::{
     BACKUP_HEADER_SIZE, BACKUP_IV_BYTES, build_backup_chunk_aad, derive_backup_chunk_iv,
@@ -16,6 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::blobs::{BlobByteSource, BlobError};
 
+use super::gzip::gzip_compress;
 use super::{
     BACKUP_BLOB_CHUNK_SIZE_BYTES, BACKUP_CHUNK_BLOB_PART, BACKUP_CHUNK_MANIFEST,
     BACKUP_CHUNK_SCHEMA, BACKUP_CHUNK_TABLE_ROWS, BACKUP_TARGET_TABLE_ROWS_CHUNK_BYTES,
@@ -23,16 +20,6 @@ use super::{
 };
 
 const BACKUP_GCM_TAG_BYTES: usize = 16;
-
-fn gzip_compress(plaintext: &[u8]) -> Result<Vec<u8>, EngineBackupError> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(plaintext)
-        .map_err(|e| EngineBackupError::InvalidArchive(format!("gzip compress failed: {e}")))?;
-    encoder
-        .finish()
-        .map_err(|e| EngineBackupError::InvalidArchive(format!("gzip finish failed: {e}")))
-}
 
 fn backup_value_to_json(value: &BackupSqlValue) -> Result<Value, EngineBackupError> {
     match value {

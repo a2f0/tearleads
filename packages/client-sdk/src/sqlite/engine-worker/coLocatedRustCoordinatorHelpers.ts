@@ -1,7 +1,6 @@
 import {
   type CoLocatedRustLeaderRef,
   type CreateCoLocatedRustEngineCoordinatorOptions,
-  computeRustRetryDelayMs,
   hasRustLeaderChanged,
 } from "./coLocatedRustCoordinatorTypes";
 import type { OtherEngineLeader } from "./coLocatedRustCrossTabMessages";
@@ -380,43 +379,6 @@ export class CoLocatedRustLeaderDeleteController {
   }
 }
 
-/**
- * How long an engine has to run, in base retry delays, before its next crash
- * counts as the first one again: 10 seconds by default.
- */
-const SETTLED_AFTER_BASE_DELAYS = 40;
-
-/** Manages exponential backoff retry scheduling for coordinator recovery. */
-export class CoLocatedRustRetryScheduler {
-  private timerId: ReturnType<typeof setTimeout> | null = null;
-
-  constructor(private readonly baseDelayMs: number) {}
-
-  schedule(attempt: number, onFire: () => void): void {
-    this.start(computeRustRetryDelayMs(this.baseDelayMs, attempt), onFire);
-  }
-
-  /** Runs `onSettled` unless the engine that has just opened fails before. */
-  scheduleSettled(onSettled: () => void): void {
-    this.start(this.baseDelayMs * SETTLED_AFTER_BASE_DELAYS, onSettled);
-  }
-
-  private start(delayMs: number, onFire: () => void): void {
-    this.cancel();
-    this.timerId = setTimeout(() => {
-      this.timerId = null;
-      onFire();
-    }, delayMs);
-  }
-
-  cancel(): void {
-    if (this.timerId !== null) {
-      clearTimeout(this.timerId);
-      this.timerId = null;
-    }
-  }
-}
-
 /** Updates leader tracking and invokes `onLeaderChange` without throwing. */
 export function recordAndEmitLeaderChange(
   previous: CoLocatedRustLeaderRef | null,
@@ -445,7 +407,9 @@ export interface CoordinatorEffectDriver {
   readonly requestLeaderLock: (epoch: number) => void;
   readonly scheduleRetry: (attempt: number, epoch: number) => void;
   readonly startWorker: (epoch: number) => void;
+  readonly requestWorkerAgain: () => void;
   readonly stopWorker: () => void;
+  readonly watchWorkerLoad: (epoch: number) => void;
 }
 
 /** Dispatches a single pure state-machine effect on the coordinator host. */
@@ -462,6 +426,12 @@ export function executeCoordinatorEffect(
       return;
     case "START_WORKER":
       driver.startWorker(effect.epoch);
+      return;
+    case "WATCH_WORKER_LOAD":
+      driver.watchWorkerLoad(effect.epoch);
+      return;
+    case "REQUEST_WORKER_AGAIN":
+      driver.requestWorkerAgain();
       return;
     case "STOP_WORKER":
       driver.stopWorker();

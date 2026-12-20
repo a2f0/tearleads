@@ -115,6 +115,12 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
           mode: "local",
           rootContainerId: trash.container.id,
         });
+        // The engine reads it, so it must reach the engine.
+        for (const purge of [engine.emptyTrash, engine.purgeContainer]) {
+          expect(() => purge(trash.container.id, "{}")).toThrow(
+            "continuation does not belong to this deletion",
+          );
+        }
       }
 
       // Lone UTF-16 surrogate rejected client-side before wire dispatch.

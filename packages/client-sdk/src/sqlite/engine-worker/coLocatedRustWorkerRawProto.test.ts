@@ -13,7 +13,10 @@ import {
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
 import { dispatchEngineRequest } from "./coLocatedRustEngine.testUtils";
 import { createCoLocatedRustEngineWorkerHost } from "./coLocatedRustEngineWorker";
-import type { CoLocatedRustWorkerMessage } from "./coLocatedRustWorkerProtocol";
+import {
+  type CoLocatedRustWorkerMessage,
+  isCoLocatedRustWorkerStarted,
+} from "./coLocatedRustWorkerProtocol";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 const ENGINE_WASM_URL = new URL(
@@ -98,7 +101,7 @@ async function repliesToMessage(
       });
     },
     postMessage(message) {
-      replies.push(message);
+      if (!isCoLocatedRustWorkerStarted(message)) replies.push(message);
     },
   });
   try {
@@ -278,6 +281,7 @@ describe("engine worker forwarded frames", () => {
       // Unlike a real scope this one keeps the buffer attached, so the bytes
       // the worker still holds after posting stay visible to the test.
       postMessage(message, transfer) {
+        if (isCoLocatedRustWorkerStarted(message)) return;
         if (failNextPost) {
           failNextPost = false;
           throw new Error("DataCloneError");

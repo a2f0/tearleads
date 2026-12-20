@@ -74,6 +74,7 @@ fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
     let mut client_unlink = authed_client(&mut http_unlink, &clock);
     let _ = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client_unlink,
         "c-write",
         "documents",

@@ -234,6 +234,15 @@ impl WasmSyncRuntime {
         effects.extend(ws_effects);
     }
 
+    /// The page asks for the attachments of a note, so its lost files are tried
+    /// once more. The page asks by itself only once for each lost file.
+    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
+        if let Some(executor) = self.executor.as_mut() {
+            executor.retry_lost_files(&local_id);
+        }
+        self.request_attachment_sync(local_id, document_id);
+    }
+
     pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
         self.engine.request_attachment_sync(local_id, document_id);
     }

@@ -250,6 +250,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         .collect();
     let _ = step_container_document_lanes_batch(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "documents",
         SEC_ENV.now_iso,

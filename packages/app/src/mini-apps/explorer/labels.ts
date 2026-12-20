@@ -386,6 +386,14 @@ export function getExplorerPurgeProgressStatus(input: {
   return `Deleting ${done} of ${input.totalCount}…`;
 }
 
+// "At least", because a run that failed may have deleted more than was reported.
+export function getExplorerPurgeStoppedStatus(input: {
+  completedCount: number;
+  totalCount: number;
+}): string {
+  return `Stopped. At least ${input.completedCount} of ${input.totalCount} items were deleted.`;
+}
+
 // The title of the "Delete Forever" progress modal for a single folder.
 export function getExplorerPurgeContainerTitle(name: string): string {
   return `Deleting “${name}”`;

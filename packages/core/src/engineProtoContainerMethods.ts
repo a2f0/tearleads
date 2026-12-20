@@ -208,9 +208,12 @@ function createContainerMutationProtoMethods(
       });
       return { containerId: res.containerId, discarded: res.discarded };
     },
-    emptyTrash(trashContainerId) {
+    emptyTrash(trashContainerId, continuation) {
       return mapPurgeContainerResponse(
-        clients.containers.emptyTrash({ trashContainerId }),
+        clients.containers.emptyTrash({
+          trashContainerId,
+          ...(continuation !== undefined ? { continuation } : {}),
+        }),
         "emptyTrash",
       );
     },
@@ -226,9 +229,12 @@ function createContainerMutationProtoMethods(
         clients.containers.moveContainer({ containerId, targetParentId }),
       );
     },
-    purgeContainer(containerId) {
+    purgeContainer(containerId, continuation) {
       return mapPurgeContainerResponse(
-        clients.containers.purgeContainer({ containerId }),
+        clients.containers.purgeContainer({
+          containerId,
+          ...(continuation !== undefined ? { continuation } : {}),
+        }),
         "purgeContainer",
       );
     },
@@ -406,9 +412,12 @@ function createAsyncContainerMutationProtoMethods(
       });
       return { containerId: res.containerId, discarded: res.discarded };
     },
-    async emptyTrash(trashContainerId) {
+    async emptyTrash(trashContainerId, continuation) {
       return mapPurgeContainerResponse(
-        await clients.containers.emptyTrash({ trashContainerId }),
+        await clients.containers.emptyTrash({
+          trashContainerId,
+          ...(continuation !== undefined ? { continuation } : {}),
+        }),
         "emptyTrash",
       );
     },
@@ -424,9 +433,12 @@ function createAsyncContainerMutationProtoMethods(
         await clients.containers.moveContainer({ containerId, targetParentId }),
       );
     },
-    async purgeContainer(containerId) {
+    async purgeContainer(containerId, continuation) {
       return mapPurgeContainerResponse(
-        await clients.containers.purgeContainer({ containerId }),
+        await clients.containers.purgeContainer({
+          containerId,
+          ...(continuation !== undefined ? { continuation } : {}),
+        }),
         "purgeContainer",
       );
     },

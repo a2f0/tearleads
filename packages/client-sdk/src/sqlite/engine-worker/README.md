@@ -80,7 +80,10 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   Dedicated Worker bundle entrypoint (`/engine-worker.js`) uniting
   `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
   synchronous OPFS blob storage, and push event forwarding.
-- [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts),
+- [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts) with its
+  states in [`engineWorkerLeaderState.ts`](engineWorkerLeaderState.ts),
+  [`coLocatedRustRetryScheduler.ts`](coLocatedRustRetryScheduler.ts),
+  [`engineWorkerLoader.ts`](engineWorkerLoader.ts),
   [`coLocatedRustWorkerClient.ts`](coLocatedRustWorkerClient.ts),
   [`coLocatedRustCrossTab.ts`](coLocatedRustCrossTab.ts),
   [`coLocatedRustCoordinatorTypes.ts`](coLocatedRustCoordinatorTypes.ts), &
