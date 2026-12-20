@@ -140,8 +140,8 @@ fn a_new_device_changes_a_folder_of_an_organization_that_somebody_else_founded()
             signer(&bob, &groups.fx.bob),
         ];
 
-        let mut next =
-            groups.ask_container("rekey", &folder, &json!({ "signerPublicKeys": signers }));
+        let change = json!({ "signerPublicKeys": signers, "claimToken": "0123456789abcdef" });
+        let mut next = groups.ask_container("rekey", &folder, &change);
         let mut asked = Vec::new();
         while next["effects"] != json!([]) {
             let (id, _, url, _) = first_http(&next);

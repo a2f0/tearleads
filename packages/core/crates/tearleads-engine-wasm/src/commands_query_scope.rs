@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
-use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
@@ -278,6 +278,20 @@ pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
         return Ok(ScopeFilter {
             allowed_container_ids: None,
             allowed_search_container_ids: None,
+            all_containers,
+        });
+    }
+
+    // The page may have a folder open that was refused since. Nothing in it is found.
+    if let Some(id) = parsed.folder_cid
+        && all_containers.get(id).is_none()
+        && get_container(storage, id)
+            .map_err(crate::cmd_errors::repo_err)?
+            .is_some()
+    {
+        return Ok(ScopeFilter {
+            allowed_container_ids: Some(BTreeSet::new()),
+            allowed_search_container_ids: Some(BTreeSet::new()),
             all_containers,
         });
     }

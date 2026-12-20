@@ -303,6 +303,11 @@ impl WasmSyncRuntime {
             Err(err) => {
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
+                    // A refused root folder was shown until now, and System Monitor
+                    // lists the incident.
+                    effects.push(HostEffect::InvalidateSlices {
+                        slice_keys: vec!["containers".to_owned()],
+                    });
                 }
                 self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled

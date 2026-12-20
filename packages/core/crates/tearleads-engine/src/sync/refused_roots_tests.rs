@@ -81,6 +81,21 @@ fn a_refused_root_is_not_shown_until_it_is_verified() {
     assert_eq!(shown(&mut db), [BELOW, HOME, MADE_UP]);
 }
 
+/// The server may give access to a folder without listing the root that it is in.
+/// Another organization may have a folder with the ID of the made-up root.
+#[test]
+fn a_folder_below_a_refused_root_that_was_never_listed_is_not_shown() {
+    let dir = TempTestDir::new("refused-roots-unlisted");
+    let mut db = open_chacha_db(&dir, "client.db", 6);
+    seed_container(&mut db, HOME, ORG, None, true);
+    seed_container(&mut db, BELOW, ORG, Some(MADE_UP), true);
+    seed_container(&mut db, "ctr-deeper", ORG, Some(BELOW), false);
+    seed_container(&mut db, "ctr-theirs", "org-other", Some(MADE_UP), true);
+    assert_eq!(shown(&mut db).len(), 4);
+    refuse(&mut db, "container", BELOW);
+    assert_eq!(shown(&mut db), [HOME, "ctr-theirs"]);
+}
+
 /// However much is in it, the user reads of one folder.
 #[test]
 fn everything_in_a_refused_root_adds_to_one_incident() {

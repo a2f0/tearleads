@@ -2,7 +2,8 @@
 //! [`super::step_policy_warmup::GroupPolicyWarmupStep`].
 //!
 //! One folder of a batch may be from an organization whose policy cannot be read.
-//! That is noted for the organization and stops no other folder.
+//! That is noted for the organization and stops no other folder. Only what concerns
+//! the account or this device ends the batch.
 
 use std::collections::BTreeSet;
 
@@ -14,7 +15,7 @@ use tearleads_client::repos::identity_pins::{
 
 use super::SyncError;
 use super::executor_principals::StagedGroupPolicyWarmup;
-use super::root_founders::{Founder, Founders};
+use super::root_founders::{Founder, Founders, NEEDS_TWO_FACTORS};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep};
 use super::step_policy_warmup_authority::OrganizationAuthority;
@@ -22,9 +23,24 @@ use super::step_policy_warmup_authority::OrganizationAuthority;
 /// Whose founder the new root folders need.
 #[derive(Debug, Default)]
 pub(super) struct FounderReads {
-    pub(super) organizations: BTreeSet<String>,
-    /// Whether the first of these is being asked for, so that a failure is its own.
-    is_asking: bool,
+    waiting: BTreeSet<String>,
+    /// The one that is being asked for, so that a failure is its own.
+    asking: Option<String>,
+}
+
+impl FounderReads {
+    /// The one that is being asked for, or else the next.
+    fn current(&mut self) -> Option<String> {
+        if self.asking.is_none() {
+            self.asking = self.waiting.pop_first();
+        }
+        self.asking.clone()
+    }
+
+    /// Whether the founder of `organization_id` is still to be noted.
+    pub(super) fn need(&self, organization_id: &str) -> bool {
+        self.asking.as_deref() == Some(organization_id) || self.waiting.contains(organization_id)
+    }
 }
 
 impl GroupPolicyWarmupStep {
@@ -43,7 +59,7 @@ impl GroupPolicyWarmupStep {
         )?;
         let own = pin.is_some_and(|pin| pin.provenance == IdentityPinProvenance::SelfPin);
         let founders = Founders::known_to(author, own);
-        self.founder_reads.organizations = founders.to_ask(deps.storage, projections)?;
+        self.founder_reads.waiting = founders.to_ask(deps.storage, projections)?;
         self.staged.founders = founders;
         Ok(())
     }
@@ -53,12 +69,11 @@ impl GroupPolicyWarmupStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        while let Some(organization_id) = self.founder_reads.organizations.first().cloned() {
+        while let Some(organization_id) = self.founder_reads.current() {
             let directory = match self.authorities.get(&organization_id) {
                 Some(OrganizationAuthority::Named(directory)) => directory,
                 Some(OrganizationAuthority::Verified(admins)) => admins.directory(),
                 None => {
-                    self.founder_reads.is_asking = true;
                     let kind = BundleTargetKind::Organization { organization_id };
                     return self.fetch_authority(deps, kind).map(Some);
                 }
@@ -70,8 +85,7 @@ impl GroupPolicyWarmupStep {
     }
 
     fn note_founder(&mut self, founder: Founder) {
-        self.founder_reads.is_asking = false;
-        if let Some(organization_id) = self.founder_reads.organizations.pop_first() {
+        if let Some(organization_id) = self.founder_reads.asking.take() {
             let _ = self.staged.founders.asked.insert(organization_id, founder);
         }
     }
@@ -84,13 +98,21 @@ impl GroupPolicyWarmupStep {
     ) -> Result<SyncStepProgress<StagedGroupPolicyWarmup>, SyncError> {
         loop {
             let err = match self.advance(deps, incoming.take(), warmed_users) {
-                Err(err) if self.founder_reads.is_asking => err,
+                Err(err) if self.founder_reads.asking.is_some() => err,
                 progress => return progress,
             };
             self.note_founder(match err {
                 SyncError::Keying(refusal) => Founder::Refused(refusal),
                 err @ (SyncError::Repo(_)
-                | SyncError::Port(PortError::Busy(_) | PortError::Io(_))) => return Err(err),
+                | SyncError::Port(PortError::Busy(_) | PortError::Io(_))
+                | SyncError::AccountSuspended(_)
+                | SyncError::TwoFactorRequired { .. }
+                | SyncError::SessionActorChanged { .. }) => return Err(err),
+                SyncError::HttpStatus {
+                    code: Some(code),
+                    message,
+                    ..
+                } if code == NEEDS_TWO_FACTORS => Founder::NeedsTwoFactors(message),
                 _ => Founder::Unread,
             });
         }

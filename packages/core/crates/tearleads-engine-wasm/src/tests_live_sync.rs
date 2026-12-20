@@ -143,7 +143,7 @@ fn build_remote_signed_update(
     })
 }
 
-fn seed_synced_note(
+pub(crate) fn seed_synced_note(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     local_id: &str,

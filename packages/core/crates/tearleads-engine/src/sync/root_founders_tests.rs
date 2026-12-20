@@ -44,6 +44,8 @@ enum Policies {
     Served,
     Offline,
     Status(u16),
+    /// With this code.
+    Forbidden(&'static str),
 }
 
 const FAILURES: [Policies; 4] = [
@@ -96,6 +98,10 @@ impl HttpPort for Server<'_> {
                 Policies::Offline => return Err(PortError::Network("offline".to_owned())),
                 Policies::Status(status) => {
                     return Ok(json_resp(status, &json!({ "error": "not now" })));
+                }
+                Policies::Forbidden(code) => {
+                    let body = json!({ "error": "not like this", "code": code });
+                    return Ok(json_resp(403, &body));
                 }
             }
         }
@@ -259,6 +265,11 @@ fn a_root_that_a_stranger_made_in_the_organization_is_refused_alone() {
         .unwrap();
     assert!(device.knows(ORG_ID, WORK) && device.knows(OTHER_ORG, CLUB));
     assert!(!device.knows(ORG_ID, PLANS));
+    // The policies that the true folders needed are kept.
+    for (organization_id, id) in [(ORG_ID, NOTES), (OTHER_ORG, WORK)] {
+        let later = device.root_by(&device.carol, organization_id, id);
+        device.read(&[&later], Policies::Offline).unwrap();
+    }
 
     let read = device.read(&[&made_up, &work], Policies::Served);
     assert_refused("made up", read, KeyingVerificationCode::SignerMismatch);
@@ -446,3 +457,6 @@ fn a_change_to_a_made_up_root_is_not_sent() {
     assert_refused("made up", sent.result, code);
     assert!(!device.knows(ORG_ID, PLANS));
 }
+
+#[path = "root_founders_account_tests.rs"]
+mod root_founders_account_tests;

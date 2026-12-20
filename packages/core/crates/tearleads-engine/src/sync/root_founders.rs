@@ -34,6 +34,9 @@ use super::served_organization::hold_to_known_organization;
 
 const REFUSAL: &str = "a root folder is not by the founder of its organization: ";
 
+/// The server's code for an organization that wants two factors of this user.
+pub(super) const NEEDS_TWO_FACTORS: &str = "organization_two_factor_required";
+
 /// What came of asking for an organization's policy.
 #[derive(Debug, Clone)]
 pub(super) enum Founder {
@@ -43,6 +46,8 @@ pub(super) enum Founder {
     Refused(KeyingRefusal),
     /// The request failed. The folder has to wait.
     Unread,
+    /// The user has to sign in with two factors first, with the server's message.
+    NeedsTwoFactors(String),
 }
 
 /// Who is known to have founded which organization.
@@ -180,8 +185,9 @@ impl Founders {
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] for either, [`SyncError::RecipientBehind`] if
-/// nothing tells who founded the organization, which is no fault of the folder, or
-/// another [`SyncError`] if the projection is malformed or storage fails.
+/// nothing tells who founded the organization, which is no fault of the folder, the
+/// server's refusal if the organization wants two factors of this user, or another
+/// [`SyncError`] if the projection is malformed or storage fails.
 pub(super) fn check_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
@@ -203,6 +209,15 @@ fn check_new_roots<S: StoragePort + ?Sized>(
             Some(Founder::Unread) => {
                 let organization = Recipient::Organization(root.organization_id.to_owned());
                 return Err(SyncError::RecipientBehind(organization));
+            }
+            Some(Founder::NeedsTwoFactors(message)) => {
+                return Err(SyncError::HttpStatus {
+                    status: 403,
+                    code: Some(NEEDS_TWO_FACTORS.to_owned()),
+                    message: message.clone(),
+                    retry_after_ms: None,
+                    body: None,
+                });
             }
             None => stored_founder(storage, root.organization_id)?.ok_or_else(|| {
                 SyncError::RecipientBehind(Recipient::Folder(root.folder_id.to_owned()))
@@ -263,6 +278,10 @@ mod first_sight_tests;
 #[cfg(test)]
 #[path = "refused_roots_tests.rs"]
 mod refused_roots_tests;
+
+#[cfg(test)]
+#[path = "root_founders_rule_tests.rs"]
+mod root_founders_rule_tests;
 
 #[cfg(test)]
 #[path = "root_founders_tests.rs"]

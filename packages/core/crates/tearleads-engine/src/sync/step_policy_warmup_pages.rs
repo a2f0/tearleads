@@ -235,7 +235,8 @@ impl GroupPolicyWarmupStep {
     pub(super) fn keep_if_needed_again(&mut self, policy: &Value, now_iso: &str) {
         if let Some(row) = row_of(policy, now_iso).filter(|row| {
             let id = &row.principal_id;
-            self.long_reads.remove(id) || self.founder_reads.organizations.contains(id)
+            let names_founder = row.principal_type == "organization";
+            self.long_reads.remove(id) || (names_founder && self.founder_reads.need(id))
         }) {
             self.staged.histories.push(row);
         }
