@@ -12,8 +12,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
-    ContainerRecord, get_verified_organization_root, get_verified_root_signer, list_all_containers,
-    upsert_verified_session_root,
+    ContainerRecord, VerifiedSessionRoot, get_verified_organization_root, get_verified_root_signer,
+    list_all_containers, upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
@@ -29,7 +29,8 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::local_root_reconcile::{
-    root_creator_in_history, verify_root_projection, verify_root_reconciliation_target,
+    organization_root, root_creator_in_history, verify_root_projection,
+    verify_root_reconciliation_target,
 };
 use super::projections_wire::{
     HeldProjectionCitations, complete_served_access_manifest_bundle,
@@ -87,8 +88,15 @@ fn is_root_row(container: &ContainerRecord) -> bool {
     container.parent_id.is_none() && container.system_slot.as_deref().is_none_or(str::is_empty)
 }
 
+/// Where this install knows a verified root from.
+enum KnownRoot {
+    Recorded(String),
+    /// Only from the manifests it verified in earlier work. Old ones are dropped.
+    InHistory(VerifiedSessionRoot),
+}
+
 /// The verified root of `organization_id`, or `None` while this install has not
-/// verified one. It needs no network.
+/// verified one. It needs no network and writes nothing.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read.
@@ -98,6 +106,42 @@ pub fn known_organization_root<S: StoragePort + ?Sized>(
     organization_id: &str,
     authority: RootAuthority<'_>,
 ) -> Result<Option<String>, SyncError> {
+    let known = find_known_root(storage, trust_domain, organization_id, authority)?;
+    Ok(known.map(|known| match known {
+        KnownRoot::Recorded(root_id) => root_id,
+        KnownRoot::InHistory(root) => root.container_id,
+    }))
+}
+
+/// Like [`known_organization_root`]. It also records a root that is only known
+/// from the stored history, so that the history may go.
+///
+/// # Errors
+/// Returns [`SyncError`] when the local records cannot be read or written.
+pub fn keep_known_organization_root<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    organization_id: &str,
+    authority: RootAuthority<'_>,
+) -> Result<Option<String>, SyncError> {
+    Ok(
+        match find_known_root(storage, trust_domain, organization_id, authority)? {
+            Some(KnownRoot::Recorded(root_id)) => Some(root_id),
+            Some(KnownRoot::InHistory(root)) => {
+                upsert_verified_session_root(storage, &root)?;
+                Some(root.container_id)
+            }
+            None => None,
+        },
+    )
+}
+
+fn find_known_root<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    organization_id: &str,
+    authority: RootAuthority<'_>,
+) -> Result<Option<KnownRoot>, SyncError> {
     let owner = match authority {
         RootAuthority::Owner(user_id) => {
             if !own_identity_is_pinned(storage, trust_domain, user_id)? {
@@ -108,15 +152,16 @@ pub fn known_organization_root<S: StoragePort + ?Sized>(
         RootAuthority::FirstVerified => None,
     };
     if let Some(root) = get_verified_organization_root(storage, organization_id, owner)? {
-        return Ok(Some(root));
+        return Ok(Some(KnownRoot::Recorded(root)));
     }
     for container in list_all_containers(storage)? {
         if container.organization_id == organization_id
             && is_root_row(&container)
-            && root_creator_on_record(storage, organization_id, &container.id)?
-                .is_some_and(|creator| owner.is_none_or(|user_id| user_id == creator))
+            && let Some(creator) = root_creator_on_record(storage, organization_id, &container.id)?
+            && owner.is_none_or(|user_id| user_id == creator)
         {
-            return Ok(Some(container.id));
+            let root = organization_root(organization_id, &container.id, &creator);
+            return Ok(Some(KnownRoot::InHistory(root)));
         }
     }
     Ok(None)
@@ -206,7 +251,7 @@ pub fn accept_served_root<S: StoragePort + ?Sized>(
     served_root_id: &str,
     now_iso: &str,
 ) -> Result<Option<String>, SyncError> {
-    let known = known_organization_root(
+    let known = keep_known_organization_root(
         storage,
         trust_domain,
         organization_id,

@@ -1,14 +1,8 @@
 import { expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
-import * as DatabaseProvider from "../db/DatabaseProvider";
-import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
-import * as IdentityProvider from "../identity/IdentityProvider";
-import type { LocalIdentitySummary } from "../identity/localIdentityRegistry";
-import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
-import * as LogProvider from "../logging/LogProvider";
-import * as TearleadsProvider from "../sdk/TearleadsProvider";
+import type * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
-
+import { mockProviderSurroundings } from "./cryptoSessionProvider.testUtils";
 import * as SessionPersistence from "./localCryptoSessionPersistence";
 
 test("a persisted session cannot bind to an identity switched before React cleanup", async () => {
@@ -62,32 +56,13 @@ test("a persisted session cannot bind to an identity switched before React clean
       },
     },
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>;
+  const undo = mockProviderSurroundings({
+    client: null,
+    database: "idle",
+    identity: { signingFingerprint: "old-fingerprint", signingKeyPair: {} },
+    tearleads,
+  });
   const spies = [
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
-    spyOn(LogProvider, "useLog").mockReturnValue({
-      log: () => undefined,
-      logError: () => undefined,
-    }),
-    spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue(
-      {} as ReturnType<typeof AppHostConfigProvider.useAppHostConfig>,
-    ),
-    spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
-      client: null,
-      ensureIdentityReady: () => Promise.resolve(),
-      status: "idle",
-    } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      localIdentities: [] as readonly LocalIdentitySummary[],
-      signingFingerprint: "old-fingerprint",
-      signingKeyPair: {},
-    } as ReturnType<typeof IdentityProvider.useIdentity>),
-    spyOn(LocalKeyringLockProvider, "useLocalKeyringLock").mockReturnValue({
-      createLocalKeyring: undefined,
-      isLocked: true,
-    } as ReturnType<typeof LocalKeyringLockProvider.useLocalKeyringLock>),
-  ];
-
-  const extraSpies = [
     spyOn(
       SessionPersistence,
       "useLocalCryptoSessionPersistence",
@@ -127,6 +102,7 @@ test("a persisted session cannot bind to an identity switched before React clean
     expect(setContext).not.toHaveBeenCalled();
   } finally {
     cleanup();
-    for (const spy of [...spies, ...extraSpies]) spy.mockRestore();
+    for (const spy of spies) spy.mockRestore();
+    for (const undoOne of undo) undoOne();
   }
 });

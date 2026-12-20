@@ -60,7 +60,8 @@ export interface SessionSnapshot {
   }>;
   /**
    * The root made on this device before it belonged to an organization. Null
-   * until the engine answered; its `containerId` is null when there is none.
+   * until the engine answered for this user and organization; its
+   * `containerId` is null when there is none.
    */
   localRoot: {
     readonly containerId: string | null;

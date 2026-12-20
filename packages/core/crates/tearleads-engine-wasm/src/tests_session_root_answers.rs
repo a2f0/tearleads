@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::containers::{upsert_container, upsert_verified_session_root};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
@@ -22,11 +23,12 @@ use crate::tests_live_sync::{
     DEV_ID, ORG_ID as LIVE_ORG, USER_ID, setup_authed_engine, start_authed_engine,
 };
 use crate::tests_live_sync_fixtures::{LiveActor, deliver_http_json, find_http_effect};
+use crate::tests_mutations::ROOT_ID as LIVE_ROOT;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_reset::enroll_test_device;
 use crate::tests_session_root::{
     answer_projection, ask_root as ask_root_for, name_root, pin_identity, remote_root_row,
-    replay_answer, replay_step, root_batch, selected_root, verified_root,
+    replay_answer, replay_step, root_batch, selected_root, sync_with_root_history, verified_root,
 };
 
 const ORIGIN: &str = "https://api.example";
@@ -370,6 +372,44 @@ fn a_lost_check_does_not_hold_up_the_rest_of_its_lane() {
     let _ = answer_projection(&host, &mut state, &next, 200, &batch);
     let known = ask_root_for(&host, "org-that-comes-later", None).root_container_id;
     assert_eq!(known.as_deref(), Some(other));
+}
+
+fn known_as_own(host: &NativeCallbackHost) -> Option<String> {
+    ask_root_for(host, LIVE_ORG, Some(USER_ID)).root_container_id
+}
+
+/// Only so many verified manifests are kept, so the first one goes some day.
+#[test]
+fn a_root_known_from_its_history_stays_known_without_it() {
+    for signs_in in [true, false] {
+        let (host, mut state) = sync_with_root_history(USER_ID);
+        if signs_in {
+            name_root(&mut state, LIVE_ROOT);
+        }
+        assert_eq!(selected_root(&host, &state), None, "no request is needed");
+        HostStoragePort::new(&host)
+            .exec(&SqlQuery {
+                sql: r#"DELETE FROM "verified_access_manifest_bundles""#.to_owned(),
+                bindings: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            known_as_own(&host).as_deref(),
+            Some(LIVE_ROOT),
+            "{signs_in}"
+        );
+    }
+
+    // A folder that the list names is recorded only after it was verified.
+    let (host, mut state, actor) = setup_authed_engine(true);
+    pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
+    name_root(&mut state, LIVE_ROOT);
+    let row = remote_root_row(LIVE_ROOT, LIVE_ORG);
+    upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
+    let to_verify = Some((LIVE_ROOT.to_owned(), true));
+    assert_eq!(selected_root(&host, &state), to_verify);
+    assert_eq!(selected_root(&host, &state), to_verify, "nothing was kept");
+    assert_eq!(ask_root_for(&host, LIVE_ORG, None).root_container_id, None);
 }
 
 #[test]

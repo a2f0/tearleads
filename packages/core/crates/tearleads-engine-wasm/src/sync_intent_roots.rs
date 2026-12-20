@@ -9,7 +9,7 @@ use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intents::LocalIntentRecord;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::session_root::{
-    RootAuthority, known_organization_root, own_identity_is_pinned, record_refused_root,
+    RootAuthority, keep_known_organization_root, own_identity_is_pinned, record_refused_root,
 };
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -90,11 +90,7 @@ fn select_own_root<S: StoragePort + ?Sized>(
     storage: &mut S,
     user_id: &str,
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
-    let Some((_, organization_id, root_id)) = runtime
-        .session_root_binding
-        .as_ref()
-        .filter(|(uid, _, _)| uid == user_id)
-    else {
+    let Some((organization_id, root_id)) = runtime.bound_root(user_id) else {
         return Ok(None);
     };
     select_unverified_root(runtime, storage, root_id, organization_id, Some(user_id))
@@ -116,9 +112,8 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
     };
     let declared = exec.author().organization_id.as_str();
     let own = runtime
-        .session_root_binding
-        .as_ref()
-        .map(|(_, organization_id, _)| organization_id.as_str());
+        .bound_root(&exec.author().signer_user_id)
+        .map(|(organization_id, _)| organization_id);
     let all = list_all_containers(storage)?;
     let organizations: BTreeSet<(bool, &str)> = all
         .iter()
@@ -163,7 +158,7 @@ fn select_unverified_root<S: StoragePort + ?Sized>(
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
     if runtime.is_refused_target(organization_id, root_id)
         || runtime.engine.is_organization_sync_blocked(organization_id)
-        || known_organization_root(
+        || keep_known_organization_root(
             storage,
             &runtime.engine.config().api_origin,
             organization_id,
@@ -193,14 +188,10 @@ fn select_fold(
     if !has_local_root && !has_local_system {
         return None;
     }
-    let bound = runtime
-        .session_root_binding
-        .as_ref()
-        .filter(|(uid, _, _)| uid == user_id);
-    let remote_root = match bound {
-        Some((_, org_id, root_id)) => all
+    let remote_root = match runtime.bound_root(user_id) {
+        Some((org_id, root_id)) => all
             .iter()
-            .find(|c| c.id == *root_id && c.organization_id == *org_id && is_remote_root(c)),
+            .find(|c| c.id == root_id && c.organization_id == org_id && is_remote_root(c)),
         None => only_remote_root(all, declared_organization_id),
     }
     .filter(|c| {
@@ -263,6 +254,26 @@ fn select_system_fold(
 }
 
 impl WasmSyncRuntime {
+    /// The organization and the root that the last sign-in of `user_id` named.
+    fn bound_root(&self, user_id: &str) -> Option<(&str, &str)> {
+        self.session_root_binding
+            .as_ref()
+            .filter(|(uid, _, _)| uid == user_id)
+            .map(|(_, organization_id, root_id)| (organization_id.as_str(), root_id.as_str()))
+    }
+
+    /// Lets a root that was out of reach in the background be asked for again when
+    /// the page switches to its organization.
+    pub(crate) fn forget_refusals_on_switch(&mut self, organization_id: &str) {
+        let Some(previous) = self.executor.as_ref() else {
+            return;
+        };
+        if previous.author().organization_id != organization_id {
+            self.rejected_reconcile_targets
+                .retain(|(refused_in, _)| refused_in != organization_id);
+        }
+    }
+
     fn is_refused_target(&self, organization_id: &str, container_id: &str) -> bool {
         self.rejected_reconcile_targets
             .iter()

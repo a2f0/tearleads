@@ -1,19 +1,17 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createEngineRuntimeShell,
+  createMemoryBlobStore,
   type EngineClientCommandResult,
 } from "@tearleads/client-sdk";
 import { generateSigningKeyPair } from "@tearleads/crypto";
 import { act, cleanup, render } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
-import * as DatabaseProvider from "../db/DatabaseProvider";
-import * as EngineProvider from "../engine/EngineProvider";
-import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
-import * as IdentityProvider from "../identity/IdentityProvider";
-import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
-import * as LogProvider from "../logging/LogProvider";
-import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
+import {
+  mockProviderSurroundings,
+  TEST_API_BASE_URL,
+} from "./cryptoSessionProvider.testUtils";
 import * as SessionPersistence from "./localCryptoSessionPersistence";
 
 type StoredSession = Awaited<
@@ -31,15 +29,20 @@ afterEach(() => {
 /**
  * Mounts the provider over an engine that holds the roots of two organizations
  * of this user, so it cannot name one before it knows which is selected. The
- * test decides when the stored session has been read.
+ * test decides when the stored session has been read and when the engine answers.
  */
 async function mountWhileRestoring() {
-  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(7));
+  const identity = {
+    signingFingerprint: FINGERPRINT,
+    signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(7)),
+  };
   let localRoots = 0;
+  let engineIsFree = Promise.resolve();
   const { client } = createFakeEngineClient({
     async dispatch(command) {
       if (command.method === "getOrganizationRoot") {
         const { organizationId } = command.input;
+        await engineIsFree;
         return {
           kind: "organizationRoot",
           root: {
@@ -61,40 +64,16 @@ async function mountWhileRestoring() {
     },
   });
   const tearleads = createEngineRuntimeShell({
-    apiBaseUrl: "https://api.example.test",
-    identity: { signingFingerprint: FINGERPRINT, signingKeyPair },
+    apiBaseUrl: TEST_API_BASE_URL,
+    blobStore: createMemoryBlobStore(),
+    identity,
   });
   restores.push(() => tearleads.dispose());
   let finishRestore: (session: StoredSession) => void = () => undefined;
   const stored = new Promise<StoredSession>((resolve) => {
     finishRestore = resolve;
   });
-  const quiet = { log: () => undefined, logError: () => undefined };
   const spies = [
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
-    spyOn(LogProvider, "useLog").mockReturnValue(quiet),
-    spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue({
-      apiBaseUrl: "https://api.example.test",
-    } as ReturnType<typeof AppHostConfigProvider.useAppHostConfig>),
-    spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
-      client: {},
-      ensureIdentityReady: () => Promise.resolve(),
-      status: "ready",
-    } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(EngineProvider, "useOptionalEngineHost").mockReturnValue({
-      getHostSnapshot: () => null,
-      lifecycleSnapshot: { hasLifecycleOwner: false },
-      state: { client, status: "ready" },
-    } as unknown as EngineProvider.EngineHostContextValue),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      localIdentities: [{ addedAt: "", signingFingerprint: FINGERPRINT }],
-      signingFingerprint: FINGERPRINT,
-      signingKeyPair,
-    } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
-    spyOn(LocalKeyringLockProvider, "useLocalKeyringLock").mockReturnValue({
-      createLocalKeyring: undefined,
-      isLocked: true,
-    } as ReturnType<typeof LocalKeyringLockProvider.useLocalKeyringLock>),
     spyOn(
       SessionPersistence,
       "useLocalCryptoSessionPersistence",
@@ -107,11 +86,28 @@ async function mountWhileRestoring() {
       "queueCryptoSessionPersistence",
     ).mockResolvedValue(true),
   ];
-  for (const spy of spies) restores.push(() => spy.mockRestore());
+  restores.push(
+    ...spies.map((spy) => () => spy.mockRestore()),
+    ...mockProviderSurroundings({
+      client,
+      database: "ready",
+      identity,
+      tearleads,
+    }),
+  );
   const settle = () => act(async () => void (await Bun.sleep(0)));
   render(<CryptoSessionProvider>{null}</CryptoSessionProvider>);
   await settle();
   return {
+    /** Keeps the engine busy until the returned function is called. */
+    keepEngineBusy() {
+      const work = Promise.withResolvers<void>();
+      engineIsFree = work.promise;
+      return async () => {
+        work.resolve();
+        await settle();
+      };
+    },
     localRoots: () => localRoots,
     async restore(session: StoredSession) {
       finishRestore(session);
@@ -126,6 +122,7 @@ test("a start makes no local root before the stored session is read", async () =
   const app = await mountWhileRestoring();
   expect(app.localRoots()).toBe(0);
 
+  const finishWork = app.keepEngineBusy();
   await app.restore({
     authToken: "token",
     defaultOrganizationId: "org-1",
@@ -133,6 +130,11 @@ test("a start makes no local root before the stored session is read", async () =
     organizationId: "org-1",
     userId: "alice",
   } as StoredSession);
+  // What the engine said without a session does not count for this one.
+  expect(app.tearleads.session.userId).toBe("alice");
+  expect(app.localRoots()).toBe(0);
+
+  await finishWork();
   expect(app.tearleads.session.documentContainerId).toBe("root-of-org-1");
   expect(app.localRoots()).toBe(0);
 });

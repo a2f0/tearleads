@@ -148,6 +148,23 @@ fn validate_root_bundle_state(
     Ok(())
 }
 
+/// The record of an organization's root folder that `creator` made.
+pub(crate) fn organization_root(
+    organization_id: &str,
+    root_id: &str,
+    creator: &str,
+) -> VerifiedSessionRoot {
+    VerifiedSessionRoot {
+        organization_id: organization_id.to_owned(),
+        container_id: root_id.to_owned(),
+        create_signer_user_id: creator.to_owned(),
+        root_container_id: root_id.to_owned(),
+        root_create_signer_user_id: creator.to_owned(),
+        parent_id: None,
+        system_slot: None,
+    }
+}
+
 /// Validates that an already-verified `ContainerWriterProjection` describes the
 /// root container of `expected_org_id` (`parentContainerId == null`,
 /// `systemSlot == null`) and reports who signed its epoch-1 `container.create`.
@@ -178,15 +195,11 @@ pub fn verify_root_projection(
     let bundles_by_hash = collect_projection_bundles_by_hash(projection);
     let create_signer =
         trace_create_manifest_signer(root_bundle, &bundles_by_hash, expected_root_id)?;
-    Ok(VerifiedSessionRoot {
-        organization_id: expected_org_id.to_owned(),
-        container_id: expected_root_id.to_owned(),
-        create_signer_user_id: create_signer.clone(),
-        root_container_id: expected_root_id.to_owned(),
-        root_create_signer_user_id: create_signer,
-        parent_id: None,
-        system_slot: None,
-    })
+    Ok(organization_root(
+        expected_org_id,
+        expected_root_id,
+        &create_signer,
+    ))
 }
 
 /// Like [`verify_root_projection`], for the session user's own root: the user

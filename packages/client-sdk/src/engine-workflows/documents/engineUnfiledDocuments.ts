@@ -89,9 +89,14 @@ function fileWaitingDocuments(client: EngineClient, logError: LogError): void {
         fileWaitingDocuments(client, logError);
       },
       (error: unknown) => {
-        // The next change of the session or of the folders tries again.
-        waiting.set(localId, { hasFailed: true, organizationId });
-        if (!hasFailed && unfiled.folder !== null)
+        // The next change of the session or of the folders tries again. An
+        // error while the engine goes away says nothing about the document.
+        const isFailure = unfiled.folder !== null;
+        waiting.set(localId, {
+          hasFailed: hasFailed || isFailure,
+          organizationId,
+        });
+        if (isFailure && !hasFailed)
           logError(
             "Failed to file a document that waited for its folder",
             error,

@@ -9,7 +9,7 @@ use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
 use tearleads_client::repos::containers::{
-    ContainerRecord, VerifiedSessionRoot, upsert_container, upsert_verified_session_root,
+    ContainerRecord, upsert_container, upsert_verified_session_root,
 };
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, save_user_device_enrollment,
@@ -37,6 +37,7 @@ use crate::crdt::create_document;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
+use crate::sync::local_root_reconcile::organization_root;
 
 pub(super) struct SeededContainerPersistence<'a> {
     pub(super) plan: &'a BuiltContainerPlan,
@@ -308,15 +309,11 @@ fn persist_containers<S: StoragePort + ?Sized>(
         // This install has just signed the root itself, so nothing is left to verify.
         upsert_verified_session_root(
             tx,
-            &VerifiedSessionRoot {
-                organization_id: input.organization_id.to_owned(),
-                container_id: root.plan.container_id.clone(),
-                create_signer_user_id: input.founder_user_id.to_owned(),
-                root_container_id: root.plan.container_id.clone(),
-                root_create_signer_user_id: input.founder_user_id.to_owned(),
-                parent_id: None,
-                system_slot: None,
-            },
+            &organization_root(
+                input.organization_id,
+                &root.plan.container_id,
+                input.founder_user_id,
+            ),
         )?;
     }
     if input.adopt_local_tree

@@ -344,6 +344,10 @@ fn a_row_by_another_signer_neither_counts_nor_blocks_the_users_root() {
 /// An install of an earlier version: it opened the key of the root that
 /// `signer_id` made, as every sync does, but wrote no root row.
 fn engine_with_root_history(signer_id: &str) -> NativeCallbackHost {
+    sync_with_root_history(signer_id).0
+}
+
+pub(crate) fn sync_with_root_history(signer_id: &str) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state, actor) = setup_authed_engine(false);
     let mut signer = LiveActor::new(92, ORG_ID, signer_id, "device-removed-since");
     if signer_id == USER_ID {
@@ -387,7 +391,7 @@ fn engine_with_root_history(signer_id: &str) -> NativeCallbackHost {
         )
         .unwrap();
     upsert_container(&mut storage, &remote_root_row(ROOT_ID, ORG_ID)).unwrap();
-    host
+    (host, state)
 }
 
 #[test]

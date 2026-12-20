@@ -53,13 +53,24 @@ function mergedSignInRefusal(
   return previous.signInRefusal;
 }
 
+/**
+ * The engine answers for one user and one organization. Once the session has
+ * another, its answer no longer counts, and above all not an answer of "none".
+ */
 function mergedLocalRoot(
   previous: SessionSnapshot,
   context: SessionContext,
+  next: Pick<
+    SessionSnapshot,
+    "defaultOrganizationId" | "organizationId" | "userId"
+  >,
 ): SessionSnapshot["localRoot"] {
-  return "localRoot" in context
-    ? (context.localRoot ?? null)
-    : previous.localRoot;
+  if ("localRoot" in context) return context.localRoot ?? null;
+  return next.userId === previous.userId &&
+    next.organizationId === previous.organizationId &&
+    next.defaultOrganizationId === previous.defaultOrganizationId
+    ? previous.localRoot
+    : null;
 }
 
 function localRootsEqual(
@@ -78,6 +89,14 @@ export function mergeSessionContext(
   signingFingerprint: string | null,
 ): SessionSnapshot {
   const userId = mergedUserId(previous, context);
+  const defaultOrganizationId =
+    "defaultOrganizationId" in context
+      ? (context.defaultOrganizationId ?? null)
+      : previous.defaultOrganizationId;
+  const organizationId =
+    "organizationId" in context
+      ? (context.organizationId ?? null)
+      : previous.organizationId;
   const rootAcknowledgments = restoreSessionRoots(
     previous.rootAcknowledgments,
     context.rootAcknowledgments,
@@ -96,17 +115,15 @@ export function mergeSessionContext(
       "containerId" in context
         ? (context.containerId ?? null)
         : previous.containerId,
-    defaultOrganizationId:
-      "defaultOrganizationId" in context
-        ? (context.defaultOrganizationId ?? null)
-        : previous.defaultOrganizationId,
+    defaultOrganizationId,
     isAuthenticated,
-    localRoot: mergedLocalRoot(previous, context),
+    localRoot: mergedLocalRoot(previous, context, {
+      defaultOrganizationId,
+      organizationId,
+      userId,
+    }),
     isRoot: "isRoot" in context ? (context.isRoot ?? false) : previous.isRoot,
-    organizationId:
-      "organizationId" in context
-        ? (context.organizationId ?? null)
-        : previous.organizationId,
+    organizationId,
     pendingInitialSignIn: mergedPendingInitialSignIn(
       previous,
       context,

@@ -26,8 +26,9 @@ function createEngine(folders: Map<string, string | null>) {
               : { containerId, documentId, localId },
           kind: "documentSummary",
         };
-        afterLook?.();
+        const change = afterLook;
         afterLook = null;
+        change?.();
         return answer;
       }
       if (command.method !== "relinkDocument")
@@ -184,6 +185,21 @@ test("a document that cannot be filed is reported once", async () => {
   expect(engine.errors).toHaveLength(1);
   await engine.know("bobs-org", "bobs-root");
   expect(folders.get("note")).toBe("bobs-root");
+});
+
+test("an error while the session ends does not hide a later one", async () => {
+  const folders = new Map<string, string | null>();
+  const engine = createEngine(folders);
+  await engine.make("note", "bobs-org");
+  engine.afterNextLook(() => {
+    void engine.stop();
+    throw new Error("the engine is gone");
+  });
+  await engine.know("bobs-org", "bobs-root");
+  expect(engine.errors).toEqual([]);
+  engine.failNextRelink();
+  await engine.know("bobs-org", "bobs-root");
+  expect(engine.errors).toHaveLength(1);
 });
 
 test("a root that is replaced during the look takes no document", async () => {

@@ -59,15 +59,7 @@ impl WasmSyncRuntime {
             primed.apply_to_held_citations(self.engine.held_citations_mut());
         }
         let org_id = executor.author().organization_id.clone();
-        if self
-            .executor
-            .as_ref()
-            .is_some_and(|prev| prev.author().organization_id != org_id)
-        {
-            // A root that was out of reach in the background is asked for again.
-            self.rejected_reconcile_targets
-                .retain(|(organization_id, _)| *organization_id != org_id);
-        }
+        self.forget_refusals_on_switch(&org_id);
         self.executor = Some(executor);
         let mut storage = HostStoragePort::new(host);
         let mut rng = HostRng::new(host);

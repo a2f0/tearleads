@@ -1,111 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { generateSigningKeyPair } from "@tearleads/crypto";
-import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
-import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
-import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { fileDocumentWhenFolderIsKnown } from "../documents/engineUnfiledDocuments";
 import { applyAuthenticatedEngineSession } from "./engineAuthSessionHelpers";
 import { buildRenewedSessionContext } from "./engineSessionRenewal";
-import { bindEngineSessionRoot } from "./engineSessionRoot";
-
-const API_BASE_URL = "https://api.example.test";
-const OWN_ROOT = "own-root";
-const SHARED_FOLDER = "folder-shared-with-others";
-
-type Command = Parameters<EngineClient["dispatch"]>[0];
-type RootInput = Extract<Command, { method: "getOrganizationRoot" }>["input"];
-
-/** An engine whose verified roots the test sets. */
-function createRootEngine() {
-  const verified = new Map<string, string>();
-  const asked: RootInput[] = [];
-  const incidents: Array<
-    Extract<Command, { method: "recordSecurityIncident" }>["input"]
-  > = [];
-  const listeners = new Set<() => void>();
-  let localRoot: string | null = null;
-  let whileAnswering: (() => void) | null = null;
-  const client = {
-    async dispatch(command: Command) {
-      if (command.method === "recordSecurityIncident") {
-        incidents.push(command.input);
-        return { incident: {}, kind: "securityIncident" };
-      }
-      if (command.method !== "getOrganizationRoot")
-        throw new Error(`unexpected command: ${command.method}`);
-      const { input } = command;
-      asked.push(input);
-      const root = {
-        localRootContainerId: localRoot,
-        rootContainerId: verified.get(input.organizationId ?? "") ?? null,
-      };
-      const interrupt = whileAnswering;
-      whileAnswering = null;
-      interrupt?.();
-      return { kind: "organizationRoot", root };
-    },
-    subscribe(_slice: string, listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  } as unknown as EngineClient;
-  return {
-    asked,
-    client,
-    incidents,
-    listeners,
-    foldersChanged() {
-      for (const listener of listeners) listener();
-    },
-    setLocalRoot(id: string | null) {
-      localRoot = id;
-    },
-    verified,
-    whileAnswering(listener: () => void) {
-      whileAnswering = listener;
-    },
-  };
-}
-
-function createTab(): Tearleads {
-  return createEngineRuntimeShell({
-    apiBaseUrl: API_BASE_URL,
-    blobStore: createMemoryBlobStore(),
-    identity: {
-      signingFingerprint: "alice-fingerprint",
-      signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(7)),
-    },
-    logger: quietLogger,
-  });
-}
-
-function signInAnswer(rootContainerId: string, organizationId = "org-1") {
-  return { organizationId, rootContainerId, token: "token-2", userId: "alice" };
-}
-
-function signedInTab(): Tearleads {
-  const tab = createTab();
-  tab.session.setContext({
-    authToken: "token-1",
-    defaultOrganizationId: "org-1",
-    isAuthenticated: true,
-    organizationId: "org-1",
-    userId: "alice",
-  });
-  return tab;
-}
-
-function follow(engine: ReturnType<typeof createRootEngine>, tab: Tearleads) {
-  return bindEngineSessionRoot(engine.client, tab, {
-    apiBaseUrl: API_BASE_URL,
-  });
-}
-
-async function settle(): Promise<void> {
-  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
-}
+import {
+  API_BASE_URL,
+  type Command,
+  createRootEngine,
+  createTab,
+  follow,
+  OWN_ROOT,
+  SHARED_FOLDER,
+  SIGNED_IN,
+  settle,
+  signedInTab,
+  signInAnswer,
+} from "./engineSessionRoot.testUtils";
 
 describe("bindEngineSessionRoot", () => {
   test("a served folder is never where new documents go", async () => {
@@ -153,6 +64,28 @@ describe("bindEngineSessionRoot", () => {
     await settle();
     expect(tab.session.documentContainerId).toBe(OWN_ROOT);
     expect(tab.session.containerId).toBe(OWN_ROOT);
+  });
+
+  test("an answer from before the sign-in does not count after it", async () => {
+    for (const before of [null, "root-on-record"]) {
+      const engine = createRootEngine();
+      engine.setLocalRoot(before);
+      const tab = createTab();
+      follow(engine, tab);
+      await settle();
+      expect(tab.session.needsLocalRoot).toBe(before === null);
+      expect(tab.session.documentContainerId).toBe(before);
+
+      engine.setLocalRoot(null);
+      engine.verified.set("org-1", OWN_ROOT);
+      const needed: boolean[] = [];
+      tab.session.subscribe(() => needed.push(tab.session.needsLocalRoot));
+      tab.session.setContext(SIGNED_IN);
+      expect(tab.session.documentContainerId).toBeNull();
+      await settle();
+      expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+      expect(needed).toEqual([false, false]);
+    }
   });
 
   test("the selected folder alone does not become the root", async () => {
