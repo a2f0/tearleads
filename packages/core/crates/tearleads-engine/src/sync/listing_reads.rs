@@ -1,5 +1,6 @@
 //! Reads that a listing owes the notes and folder names it shows as changed
-//! (`document_listing_revalidations`, `container_metadata_revalidations`).
+//! (`document_listing_revalidations`, `container_metadata_revalidations`), and
+//! that a create owes the note it adopts.
 //!
 //! A listing's watermark moves on at once, so nothing names the document again
 //! if the app closes before its read lands. The debt is therefore stored in the
@@ -91,6 +92,28 @@ pub(super) fn owe_listed_document_read<S: StoragePort + ?Sized>(
             }],
         )
     })
+}
+
+/// Stores that a note has to be read once. Its create was committed while the
+/// answer was lost, so others may have edited it before this device knew.
+pub(super) fn owe_first_document_read<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    local_id: &str,
+    document_id: &str,
+    access_epoch: i64,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    request_document_listing_revalidations(
+        tx,
+        &[DocumentListingRevalidation {
+            local_id: local_id.to_owned(),
+            document_id: document_id.to_owned(),
+            advertised_update_count: 0,
+            advertised_access_epoch: access_epoch,
+            revision: format!("{access_epoch}:0"),
+            requested_at: now_iso.to_owned(),
+        }],
+    )
 }
 
 /// Reports whether a listed folder's metadata has to sync, and stores what it

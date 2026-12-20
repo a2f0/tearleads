@@ -94,7 +94,7 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
             tx,
             spec.local_id,
             spec.document_id,
-            Some(spec.org_id),
+            spec.org_id,
             &local_links,
             spec.now_iso,
         )?;
@@ -151,7 +151,7 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         tx,
         spec.local_id,
         spec.document_id,
-        Some(spec.org_id),
+        spec.org_id,
         &link_refs,
         spec.now_iso,
     )

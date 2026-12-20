@@ -11,6 +11,7 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 
 use super::SyncError;
+use super::executor_doc_adopt_cleanup::leave_foreign_document;
 use super::executor_keys::build_attachment_access_material;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
@@ -20,6 +21,7 @@ use super::step_attach_upload::UploadPendingAttachmentsStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
+use crate::editing::DOCUMENTS_APP_KIND;
 
 enum AttachPhase {
     Init,
@@ -208,7 +210,15 @@ impl AttachmentSyncStepMachine {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    self.advance_after_kek_hydration(doc_projection)?;
+                    if !leave_foreign_document(
+                        deps,
+                        DOCUMENTS_APP_KIND,
+                        &self.local_id,
+                        &self.document_id,
+                        &doc_projection,
+                    )? {
+                        self.advance_after_kek_hydration(doc_projection)?;
+                    }
                     Ok(None)
                 }
             },

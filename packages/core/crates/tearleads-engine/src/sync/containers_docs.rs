@@ -308,6 +308,8 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                         (*rec, upd)
                     }
                     super::executor_doc_adopt::ResolvedDiscoveredDoc::DeferredCreateRetry => {
+                        // The folder is listed again once the create has settled.
+                        skipped_for_placement = true;
                         wake_local_intents = true;
                         continue;
                     }
