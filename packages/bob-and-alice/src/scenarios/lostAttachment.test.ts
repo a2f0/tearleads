@@ -6,6 +6,7 @@ import { readDocument } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { type SharedDocument, World } from "../harness/world";
+import { originalDevice } from "../harness/worldTypes";
 
 let world: World | null = null;
 afterEach(() => {
@@ -61,8 +62,7 @@ test("a lost attachment file comes back when its note is opened", async () => {
   const alice = await world.register("alice");
   const folder = await world.createFolder(alice, world.root(alice), "Files");
   const document = await world.createDocument(alice, folder, "v1");
-  const [device] = alice.devices;
-  if (!device) throw new Error("Expected the original device");
+  const device = originalDevice(alice);
   const store = await openNote(world, device, document);
   await attachAndBind(device, store, document.documentId, NAME, CONTENT);
 
