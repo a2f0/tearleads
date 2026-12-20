@@ -23,13 +23,44 @@ test("a stored edit ends only what was typed until then", () => {
   expect(showTypedFields(state, ENGINE)).toEqual({ city: "Chur", name: "Ada" });
 });
 
+test("an unsaved value is there again when a newer one is withdrawn", () => {
+  const typedOver = after(
+    typed(1, { city: "Basel" }),
+    { edit: 1, reason: "refused", type: "failed" },
+    typed(2, { city: "Chur" }),
+  );
+  expect(showTypedFields(typedOver, ENGINE).city).toBe("Chur");
+  // An edit that was sent in between takes the unsaved value along.
+  expect(unsavedFieldPatch(typedOver)).toEqual({ city: "Basel" });
+
+  const withdrawn = transitionEngineDocumentTypedFields(typedOver, {
+    edit: 2,
+    type: "withdrawn",
+  });
+  expect(showTypedFields(withdrawn, ENGINE).city).toBe("Basel");
+  expect(unsavedFieldPatch(withdrawn)).toEqual({ city: "Basel" });
+  expect(unsavedFieldsReason(withdrawn)).toBe("refused");
+
+  const failed = transitionEngineDocumentTypedFields(typedOver, {
+    edit: 2,
+    reason: "refused",
+    type: "failed",
+  });
+  expect(unsavedFieldPatch(failed)).toEqual({ city: "Chur" });
+  expect(failed.get("city")).toHaveLength(1);
+});
+
 test("a failed edit leaves newer values alone, and the next stored one ends it", () => {
   const failed = after(
     typed(1, { city: null, name: "Eve" }),
     typed(2, { city: "Chur" }),
     { edit: 1, reason: "refused", type: "failed" },
   );
-  expect(unsavedFieldPatch(failed)).toEqual({ name: "Eve" });
+  expect(showTypedFields(failed, ENGINE)).toEqual({
+    city: "Chur",
+    name: "Eve",
+  });
+  expect(unsavedFieldPatch(failed)).toEqual({ city: null, name: "Eve" });
   expect(unsavedFieldsReason(failed)).toBe("refused");
   const stored = transitionEngineDocumentTypedFields(failed, {
     edit: 2,

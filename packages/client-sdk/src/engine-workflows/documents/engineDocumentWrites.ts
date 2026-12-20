@@ -232,10 +232,11 @@ async function writeTypedText(
   seq: number | null,
 ): Promise<void> {
   const { lifecycle, state } = ctx;
-  // A later write takes everything typed until then along, or already did.
+  // Nothing was typed if the document was read-only. A later write takes
+  // everything typed until then along, or already did.
   const isCovered =
     state.textWriteSeq !== seq || state.typedText.status === "none";
-  if (seq !== null && isCovered) return;
+  if (seq === null || isCovered) return;
   const fail = () => {
     changeTypedText(state, { reason: unsavedReason(state), type: "failed" });
     lifecycle.showUnconfirmed();

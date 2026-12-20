@@ -52,6 +52,29 @@ test("field values that could not be stored go along with the next ones", async 
   expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
 });
 
+test("a newer value that nobody wants any more leaves the unsaved one", async () => {
+  const { engine, store } = await refuseCity();
+  let isWanted = true;
+  const typed = store.setStructuredFields(
+    "contact",
+    { city: "Chur" },
+    { stillCurrent: () => isWanted },
+  );
+  expect(store.getSnapshot().structuredFields.city).toBe("Chur");
+  isWanted = false;
+  await typed;
+  expect(store.getSnapshot()).toMatchObject({
+    structuredFields: { city: "Basel", name: "Ada" },
+    unsaved: "refused",
+  });
+
+  await store.setStructuredFields("contact", { name: "Eve" });
+  expect(engine.disk.get(CARD)?.structuredFields).toEqual({
+    city: "Basel",
+    name: "Eve",
+  });
+});
+
 test("field values that could not be stored are saved with another kind", async () => {
   const { engine, store } = await refuseCity();
   await store.setStructuredFields("photo", { name: "Eve" });
@@ -65,6 +88,18 @@ test("field values that could not be stored are saved with another kind", async 
     structuredFields: stored,
   });
   expect(store.getSnapshot().unsaved).toBeUndefined();
+});
+
+test("a deleted document is not made again by a save that failed", async () => {
+  const { engine, store } = await openCard();
+  engine.disk.delete(CARD);
+  engine.nextEdits.push("refused");
+  await expect(
+    store.setStructuredFields("photo", { name: "Eve" }),
+  ).rejects.toThrow("disk full");
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(engine.openings).toEqual([true, false]);
+  expect(engine.disk.has(CARD)).toBe(false);
 });
 
 test("field values wait for an engine when the document could not be opened again", async () => {

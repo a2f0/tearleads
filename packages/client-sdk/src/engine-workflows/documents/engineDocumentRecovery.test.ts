@@ -328,6 +328,26 @@ test("text for a note that opens as read-only is not shown as typed", async () =
   expect(store.getSnapshot().unsaved).toBeUndefined();
 });
 
+test("text for a read-only note does not wait for an engine", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(NOTE, { canWrite: false, text: "Shopping: milk." });
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    NOTE,
+    makeDocumentsRuntime(),
+  );
+  const release = store.retainSession();
+  expect(await store.ensureInitialized()).toBe(true);
+  // The note is closed, so an edit would have to open it again.
+  release();
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  engine.isRunning = false;
+  await store.setText("Something else.");
+  expect(store.getSnapshot().text).toBe("Shopping: milk.");
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+  expect(engine.edits).toEqual([]);
+});
+
 test("a note found deleted at the last attempt is shown as deleted", async () => {
   const { engine, store } = await openNote();
   engine.nextEdits.push("lost-before", "lost-before");

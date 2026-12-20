@@ -232,6 +232,8 @@ function transitionClosingState(
       return {
         effect: NO_EFFECT,
         state: {
+          // Only an open session is ever closed.
+          ...WAS_OPEN,
           resumeWhenReleased: state.reopenWhenDone,
           status: "suspended",
         },
