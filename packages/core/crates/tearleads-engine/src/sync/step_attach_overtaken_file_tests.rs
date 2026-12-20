@@ -33,7 +33,8 @@ use crate::test_support::{seed_document_stub, staged_pending_attachment};
 
 use super::{SEC_ENV, World, local_key, sec_deps, sec_json_resp, sha};
 
-const ORIGINAL: &[u8] = b"the file that both devices replaced";
+// Three lengths: a device writes only the fields of an entry that it changes.
+const ORIGINAL: &[u8] = b"the file before both devices replaced it";
 const MINE: &[u8] = b"the file of this device";
 const THEIRS: &[u8] = b"the longer file of the other device";
 const MY_BLOB: &str = "44444444-4444-4444-8444-4444444444c1";
