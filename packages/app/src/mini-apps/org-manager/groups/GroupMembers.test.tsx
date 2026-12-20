@@ -102,20 +102,25 @@ test("the founder can be removed from Members, and the last admin not from Admin
     });
     return !item.hasAttribute("disabled");
   };
+  const builtIn = { ...menuProps, protectSelf: true, userId: "peer" };
   // Members: everybody but the founder is a plain member.
-  const view = render(<GroupMembers {...menuProps} userId="peer" />);
+  const view = render(<GroupMembers {...builtIn} />);
   expect(canRemoveOwner()).toBe(true);
   // Admins: everybody is an admin.
   const admins = menuProps.members.map((member) => ({
     ...member,
     role: "admin" as const,
   }));
-  view.rerender(<GroupMembers {...menuProps} members={admins} userId="peer" />);
+  view.rerender(<GroupMembers {...builtIn} members={admins} />);
   expect(canRemoveOwner()).toBe(true);
-  view.rerender(
-    <GroupMembers {...menuProps} members={admins.slice(0, 1)} userId="peer" />,
-  );
+  const lastAdmin = admins.slice(0, 1);
+  view.rerender(<GroupMembers {...builtIn} members={lastAdmin} />);
   expect(canRemoveOwner()).toBe(false);
+  // A custom group may become empty.
+  view.rerender(
+    <GroupMembers {...builtIn} members={lastAdmin} protectSelf={false} />,
+  );
+  expect(canRemoveOwner()).toBe(true);
 });
 
 test("a right-click anywhere on a member row opens its menu", () => {
