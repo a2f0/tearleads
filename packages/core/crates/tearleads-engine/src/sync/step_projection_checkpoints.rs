@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
@@ -18,9 +18,10 @@ use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, refused_root};
 use super::served_organization::{
-    hold_to_known_organization, hold_to_known_organization_for, incident_operation,
+    hold_to_known_organization, hold_to_known_organization_for, incident_subject,
     settle_false_records,
 };
 use super::step_projection::ProjectionTarget;
@@ -130,40 +131,6 @@ fn advance_checked_checkpoint<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn run_checkpoint_savepoint<S: StoragePort + ?Sized, F>(
-    storage: &mut S,
-    name: &str,
-    work: F,
-) -> Result<(), SyncError>
-where
-    F: FnOnce(&mut S) -> Result<(), SyncError>,
-{
-    let _ = storage.exec(&SqlQuery {
-        sql: format!("SAVEPOINT {name}"),
-        bindings: Vec::new(),
-    })?;
-    match work(storage) {
-        Ok(()) => {
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            })?;
-            Ok(())
-        }
-        Err(err) => {
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("ROLLBACK TO SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            });
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            });
-            Err(err)
-        }
-    }
-}
-
 fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
@@ -243,7 +210,7 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
             collect_container_projection_links(entry, &mut ctr_links);
         }
     }
-    run_checkpoint_savepoint(storage, "proj_doc_cp", |tx| {
+    run_sync_savepoint(storage, "proj_doc_cp", |tx| {
         let false_records = hold_to_known_organization_for(tx, doc_projection, only_folders)?;
         advance_checked_checkpoint(
             tx,
@@ -411,7 +378,7 @@ pub(super) fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
     if let Some(path) = projection.get("path").and_then(Value::as_array) {
         let mut links = StringMap::new();
         collect_container_projection_links(projection, &mut links);
-        run_checkpoint_savepoint(storage, "proj_ctr_cp", |tx| {
+        run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
             advance_container_path_checkpoints(tx, path, &links, None, now_iso)?;
             settle_false_records(tx, false_records, now_iso)
@@ -451,6 +418,9 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
             KeyingRefusalKind::Verification(code) => Some(code.as_str()),
             _ => Some("invalid_shape"),
         },
+        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => {
+            Some(KeyingVerificationCode::Unauthorized.as_str())
+        }
         _ => None,
     }
 }
@@ -472,11 +442,15 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         return;
     };
     // Whatever is below a refused root adds to its one incident.
-    let refused = refused_root(err);
-    let operation = refused.map_or_else(|| incident_operation(err, operation), |_| ROOT_REFUSED);
-    let object_kind = refused.map_or(object_kind, |_| "container");
-    let object_id = refused.map_or(object_id, |(_, root_id)| Some(root_id));
-    let organization_id = refused.map_or(organization_id, |(id, _)| Some(id));
+    let (operation, object_kind, object_id, organization_id) = match refused_root(err) {
+        Some((organization_id, root_id)) => (
+            ROOT_REFUSED,
+            "container",
+            Some(root_id),
+            Some(organization_id),
+        ),
+        None => incident_subject(err, (operation, object_kind, object_id, organization_id)),
+    };
     let _ = append_security_incident(
         storage,
         &SecurityIncidentWrite {

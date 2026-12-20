@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
+import { mapLocalIntent } from "./engineProtoOrgMappers";
 import {
   mapGetSliceSnapshotResponse,
   mapSliceRevisionsResponse,
@@ -10,6 +11,7 @@ import {
   expandEngineSliceInvalidationKeys,
   indexEngineSliceRevisions,
 } from "./engineSliceHelpers";
+import { LocalIntentSummarySchema } from "./generated/tearleads/engine/v1/org_pb";
 import {
   GetSliceSnapshotResponseSchema,
   ListSliceRevisionsResponseSchema,
@@ -130,6 +132,21 @@ describe("@tearleads/core live ViewModel slices", () => {
         }),
       ),
     ).toThrow(/Slice snapshot mismatch/);
+  });
+
+  test("rejects unknown lanes and statuses of waiting changes", () => {
+    const intent = (lane: string, syncStatus: string) =>
+      mapLocalIntent(create(LocalIntentSummarySchema, { lane, syncStatus }));
+    expect(intent("container.move", "blocked")).toMatchObject({
+      lane: "container.move",
+      syncStatus: "blocked",
+    });
+    expect(() => intent("container-move", "blocked")).toThrow(
+      /Invalid local intent lane/,
+    );
+    expect(() => intent("container.move", "waiting")).toThrow(
+      /Invalid local intent status/,
+    );
   });
 
   test("TS dirtyEngineSlicesForMethod matches Rust dirty_slices_for_command across mutations", () => {

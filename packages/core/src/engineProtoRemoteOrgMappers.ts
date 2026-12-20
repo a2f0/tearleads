@@ -130,14 +130,6 @@ function applyPolicyHistoryFields(
   if (input.knownCurrentState != null) {
     req.knownCurrentStateJson = JSON.stringify(input.knownCurrentState);
   }
-  if (input.externalAuthority != null) {
-    req.externalAuthorityJson = JSON.stringify(input.externalAuthority);
-  }
-  if (input.expectedReferences != null) {
-    req.expectedReferences = input.expectedReferences.map(
-      encodePrincipalHeadRef,
-    );
-  }
 }
 
 function applyPolicyHistoryPageFields(
@@ -150,10 +142,6 @@ function applyPolicyHistoryPageFields(
   req.principalType = input.principalType;
   req.pinnedStateHash = input.pinnedStateHash;
   req.policySigners = encodePolicySigners(input.signers);
-  if (input.authority != null) {
-    req.authorityGroupId = input.authority.groupId;
-    req.authorityStateHash = input.authority.stateHash;
-  }
   if (input.beforeVersion != null) {
     req.beforeVersion = toRequiredBigInt(
       input.beforeVersion,

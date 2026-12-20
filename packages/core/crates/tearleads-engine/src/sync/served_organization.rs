@@ -21,7 +21,7 @@ use tearleads_client::repos::container_organization::{
 };
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
@@ -36,6 +36,10 @@ pub(super) const FALSE_ORGANIZATION_ACCEPTED: &str = "organization.accepted";
 /// The operation of an incident about a folder that this device has in two
 /// organizations. Only clearing the local data makes the folder usable again.
 pub(super) const ORGANIZATION_UNDECIDED: &str = "organization.undecided";
+
+/// The operation of an incident about a group whose stored policy is false. The app
+/// tells the user that this device had accepted it.
+const FALSE_GROUP_ACCEPTED: &str = "group.accepted";
 
 const UNDECIDED: &str =
     "this device has this folder in two organizations and cannot tell which is true";
@@ -177,12 +181,31 @@ pub(super) fn settle_false_records<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// The operation to record the refusal `err` of `operation` under. The user has to
-/// do something else about [`ORGANIZATION_UNDECIDED`] than about other refusals.
-pub(super) fn incident_operation<'o>(err: &SyncError, operation: &'o str) -> &'o str {
+/// The operation, the kind and ID of the object, and the organization of an incident.
+type IncidentSubject<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>);
+
+/// What to record the refusal `err` under, if it happened to `subject`. The user has
+/// to do something else about [`ORGANIZATION_UNDECIDED`] than about other refusals.
+/// A false group has one incident, whatever was being done with it.
+pub(super) fn incident_subject<'a>(
+    err: &'a SyncError,
+    subject: IncidentSubject<'a>,
+) -> IncidentSubject<'a> {
+    let (_, kind, id, organization) = subject;
     match err {
-        SyncError::Keying(refusal) if refusal.message == UNDECIDED => ORGANIZATION_UNDECIDED,
-        _ => operation,
+        SyncError::Keying(refusal) if refusal.message == UNDECIDED => {
+            (ORGANIZATION_UNDECIDED, kind, id, organization)
+        }
+        SyncError::Repo(RepoError::FalseGroupPolicy {
+            organization_id,
+            group_id,
+        }) => (
+            FALSE_GROUP_ACCEPTED,
+            "principal",
+            Some(group_id),
+            Some(organization_id),
+        ),
+        _ => subject,
     }
 }
 
