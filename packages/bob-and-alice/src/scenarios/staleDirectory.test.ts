@@ -1,10 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import type { ObservedRequest } from "../harness/transport";
+import { until } from "../harness/until";
 import { type User, World } from "../harness/world";
+
+const FOLDER_READS = "/containers/writer-projections/query";
 
 let world: World | null = null;
 afterEach(() => {
@@ -30,6 +35,94 @@ function holdDirectory(device: Device): { restore: () => void } {
       held = false;
     },
   };
+}
+
+/**
+ * Keeps `device`'s folders as they are until `release` runs: whatever reads one
+ * waits that long for the API, background sync included.
+ */
+function holdFolderReads(device: Device): { release: () => void } {
+  const held = Promise.withResolvers<void>();
+  device.transport.rewriteRequests(
+    (request) => request.path.endsWith(FOLDER_READS),
+    async (body) => {
+      await held.promise;
+      return body;
+    },
+  );
+  return { release: () => held.resolve() };
+}
+
+/** Who reads `folderId`: sync, which asks for its name too, or an operation. */
+function folderReader(
+  { body, path }: ObservedRequest,
+  folderId: string,
+): "sync" | "operation" | null {
+  const read = body as {
+    containerIds?: string[];
+    includeMetadataDocument?: boolean;
+  } | null;
+  if (!path.endsWith(FOLDER_READS) || !read?.containerIds?.includes(folderId))
+    return null;
+  return read.includeMetadataDocument ? "sync" : "operation";
+}
+
+/** The folder whose key seals the group names, once `device` has read it. */
+async function readGroupNameFolder(device: Device): Promise<string> {
+  const { organizationId } = device;
+  const slot = await deriveOrganizationMetadataContainerSystemSlot({
+    organizationId,
+  });
+  let folderId: string | undefined;
+  await until(async () => {
+    const listed = await device.engine.dispatch({ method: "listContainers" });
+    if (listed.kind !== "containers") return false;
+    folderId = listed.containers.find((it) => it.systemSlot === slot)?.id;
+    return device.transport.history.some(
+      (request) =>
+        folderId !== undefined &&
+        request.status === 200 &&
+        folderReader(request, folderId) === "sync",
+    );
+  }, `${device.label} to read the folder of the group names`);
+  if (!folderId) throw device.failure("has no folder for the group names");
+  await device.idle();
+  return folderId;
+}
+
+/** The key that `folderId` has now, as the API serves it. */
+async function currentFolderKey(device: Device, folderId: string) {
+  const response = await fetch(`${device.apiOrigin}${FOLDER_READS}`, {
+    body: JSON.stringify({ containerIds: [folderId] }),
+    headers: {
+      authorization: `Bearer ${device.sdk.session.authToken}`,
+      "content-type": "application/json",
+    },
+    method: "POST",
+  });
+  expect(response.status).toBe(200);
+  const answer = (await response.json()) as {
+    results: {
+      projection?: { containerKeks: { containerKeyEpochId: string }[] };
+    }[];
+  };
+  const key = answer.results[0]?.projection?.containerKeks.at(-1);
+  if (!key?.containerKeyEpochId) throw new Error(`No key for ${folderId}`);
+  return key.containerKeyEpochId;
+}
+
+/** The folder key that `device` sealed the name of its last new group with. */
+function keyOfNewGroupName(device: Device): string {
+  const created = device.transport.history.findLast(
+    ({ method, path, status }) =>
+      method === "POST" && path.endsWith("/groups") && status === 200,
+  );
+  const sent = created?.body as {
+    initialGroupPolicy: { encryptedPayload: { ciphertext: string } };
+  } | null;
+  if (!sent) throw device.failure("has not created a group");
+  return JSON.parse(atob(sent.initialGroupPolicy.encryptedPayload.ciphertext))
+    .containerKeyEpochId;
 }
 
 /** Alice's organization with a new user per name, each in her Editors group. */
@@ -111,20 +204,28 @@ test("a new group is created while people leave the organization", async () => {
   const id = known?.memberGroupId;
   if (!id) throw new Error("Alice has no Members group");
   world.model.addGroup(id, [alice.userId, bob.userId, carol.userId]);
-  await behind.idle();
+  const folderId = await readGroupNameFolder(behind);
 
-  // The device still has the folder from before Bob left. It finds that out from the
-  // directory and reads the folder again, which Carol has left by then as well.
+  // The device still has the folder from before Bob left, whatever its sync does
+  // meanwhile. It finds that out from the directory and reads the folder again,
+  // which Carol has left by then as well.
+  const folders = holdFolderReads(behind);
   await world.removeFromGroup(alice, { id, name: "Members" }, bob);
-  await behind.idle();
-  const read = behind.transport.hold("before-request", (request) =>
-    request.path.endsWith("/containers/writer-projections/query"),
+  const read = behind.transport.hold(
+    "before-request",
+    (request) => folderReader(request, folderId) === "operation",
   );
   const created = behind.sdk.organizations.createGroup("Family Care");
   await read.wait({ during: created });
   await world.removeFromGroup(alice, { id, name: "Members" }, carol);
   read.release();
+  folders.release();
 
   expect((await created).name).toBe("Family Care");
+  const [first] = alice.devices;
+  if (!first) throw new Error("Alice has no device");
+  expect(keyOfNewGroupName(behind)).toBe(
+    await currentFolderKey(first, folderId),
+  );
   expectNoSecurityIncidents(world);
 }, 180_000);
