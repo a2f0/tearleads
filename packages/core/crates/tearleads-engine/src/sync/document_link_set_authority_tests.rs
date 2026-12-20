@@ -34,9 +34,10 @@ fn groups_served(org: &mut Organization) -> StringMap<Value> {
 }
 
 /// Links Bob's document into the folder of the team. His device has read the team
-/// without him in it, and the server adds him before the link if he `joins`.
+/// without him in it, and the server adds him before the link if he `joins`. Its copy
+/// of the folder is from before the team was let in, unless it `knows_grant`.
 /// Returns how often the team was read for the link and how many links were sent.
-fn link_of_bob(joins: bool) -> (usize, usize, Result<bool, SyncError>) {
+fn link_of_bob(joins: bool, knows_grant: bool) -> (usize, usize, Result<bool, SyncError>) {
     let mut org = Organization::new();
     let create = GroupCommitChange::Create {
         payload_ciphertext: "sealed-name".to_owned(),
@@ -58,6 +59,7 @@ fn link_of_bob(joins: bool) -> (usize, usize, Result<bool, SyncError>) {
     let home = make_root_plan(&mut TestRng(61), ORG, FOLDER, &bob);
     let document = document_in(&bob, &home.writer_projection);
     let target = make_root_plan(&mut TestRng(62), ORG, TARGET, &alice);
+    let before_grant = target.writer_projection.clone();
     let team = ContainerShareRecipient::Group {
         policy: &team,
         access_level: "write",
@@ -92,6 +94,9 @@ fn link_of_bob(joins: bool) -> (usize, usize, Result<bool, SyncError>) {
     let read =
         fetch_and_verify_container_projection(&mut exec, db, client, held, TARGET, SIGNED_AT);
     let _ = read.unwrap();
+    if !knows_grant {
+        exec.prime_verified_container_projection(TARGET.to_owned(), before_grant);
+    }
 
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| answer(&now, req));
     let client = &mut authed_mock_client(&mut http, &CLOCK);
@@ -119,20 +124,21 @@ fn link_of_bob(joins: bool) -> (usize, usize, Result<bool, SyncError>) {
 
 #[test]
 fn a_link_goes_through_once_the_author_is_in_a_group_that_may_write() {
-    let (reads, sent, result) = link_of_bob(true);
-    assert_eq!((reads, sent), (1, 1), "{result:?}");
-    assert!(result.unwrap());
+    for knows_grant in [true, false] {
+        let (reads, sent, result) = link_of_bob(true, knows_grant);
+        assert_eq!((reads, sent), (1, 1), "{knows_grant}: {result:?}");
+        assert!(result.unwrap());
+    }
 }
 
 /// The group is read again once, and not for as long as the server says the same.
 #[test]
 fn a_link_of_someone_who_is_in_no_group_that_may_write_is_refused() {
-    let (reads, sent, result) = link_of_bob(false);
-    assert_eq!((reads, sent), (1, 0));
-    assert!(
-        matches!(result, Err(SyncError::ContainerAuthorAccess(_))),
-        "{result:?}"
-    );
+    for knows_grant in [true, false] {
+        let (reads, sent, result) = link_of_bob(false, knows_grant);
+        assert_eq!((reads, sent), (1, 0), "{knows_grant}: {result:?}");
+        assert!(matches!(result, Err(SyncError::ContainerAuthorAccess(_))));
+    }
 }
 
 /// Taking a document out of a folder leaves it to whoever may write to the others.

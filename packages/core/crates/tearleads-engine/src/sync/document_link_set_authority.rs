@@ -54,7 +54,7 @@ pub(super) fn assert_link_set_author_access(
         }
     }
     Err(SyncError::ContainerAuthorAccess(
-        "the document is in no other folder that the author may write to".to_owned(),
+        "the author may write to no folder that keeps the document".to_owned(),
     ))
 }
 

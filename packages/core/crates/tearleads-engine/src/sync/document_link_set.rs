@@ -31,6 +31,18 @@ use super::validate_path_segment;
 
 const MAX_LINK_SET_ATTEMPTS: usize = 3;
 
+/// What a change was last checked against. A refusal asks for the next one, because
+/// access may have been given since, and the last one decides.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Evidence {
+    /// Copies of the document and the folder that this device may still have.
+    Cached,
+    /// Both as the server has them now.
+    Served,
+    /// The same, after the groups that may write were read again.
+    GroupsReadAgain,
+}
+
 /// Operation kind for [`mutate_document_link_set`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentLinkSetOp {
@@ -371,11 +383,11 @@ where
     let change = change.into();
     let op = change.op;
     let path = format!("/documents/{document_id}/{}", op.route());
-    let mut attempt = 0_usize;
-    let mut asked_again = false;
+    let mut conflicts = 0_usize;
+    let mut evidence = Evidence::Cached;
     loop {
-        attempt += 1;
-        let from_cache = attempt == 1
+        let may_use_cache = evidence == Evidence::Cached;
+        let from_cache = may_use_cache
             && (exec.verified_doc_projections.contains_key(document_id)
                 || exec
                     .verified_container_projections
@@ -388,7 +400,7 @@ where
             rng,
             held,
             document_id,
-            attempt == 1,
+            may_use_cache,
             now_iso,
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
@@ -411,13 +423,19 @@ where
             client,
             held,
             target_container_id,
-            attempt == 1,
+            may_use_cache,
             now_iso,
         )?;
         match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
-            // Access may have been given since the copies or the groups were read.
-            Err(denied @ SyncError::ContainerAuthorAccess(_)) if !asked_again => {
-                asked_again = true;
+            Err(SyncError::ContainerAuthorAccess(_)) if from_cache => {
+                evidence = Evidence::Served;
+                exec.remove_verified_doc_projection(document_id);
+                exec.remove_verified_container_projection(target_container_id);
+                continue;
+            }
+            Err(denied @ SyncError::ContainerAuthorAccess(_))
+                if evidence != Evidence::GroupsReadAgain =>
+            {
                 let groups = groups_without_author(exec, &doc_proj, &target_proj, &parsed.org_id);
                 let mut ports = MutationPorts {
                     exec: &mut *exec,
@@ -427,9 +445,10 @@ where
                     rng: &mut *rng,
                     held: &mut *held,
                 };
-                if !ports.read_again(groups, now_iso)? && !from_cache {
+                if !ports.read_again(groups, now_iso)? {
                     return Err(denied);
                 }
+                evidence = Evidence::GroupsReadAgain;
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
                 continue;
@@ -448,14 +467,18 @@ where
             &doc_proj,
             &target_proj,
             &parsed,
-            attempt > 1,
+            !may_use_cache,
             now_iso,
         )?;
         match client.post_json(&path, Some(&sub.req_body), true) {
             Ok(_) => {
                 return commit_link_set_success(exec, storage, document_id, sub, now_iso);
             }
-            Err(SyncError::HttpStatus { status: 409, .. }) if attempt < MAX_LINK_SET_ATTEMPTS => {
+            Err(SyncError::HttpStatus { status: 409, .. })
+                if conflicts + 1 < MAX_LINK_SET_ATTEMPTS =>
+            {
+                conflicts += 1;
+                evidence = evidence.max(Evidence::Served);
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
             }
