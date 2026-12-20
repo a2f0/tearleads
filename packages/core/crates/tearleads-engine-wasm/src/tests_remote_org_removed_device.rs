@@ -72,6 +72,10 @@ pub(crate) fn go_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     );
 }
 
+pub(crate) fn is_live(state: &WasmEngineState) -> bool {
+    state.sync.as_ref().unwrap().executor.is_some()
+}
+
 fn live_executor(state: &mut WasmEngineState) -> &mut DefaultSyncLaneExecutor {
     state.sync.as_mut().unwrap().executor.as_mut().unwrap()
 }

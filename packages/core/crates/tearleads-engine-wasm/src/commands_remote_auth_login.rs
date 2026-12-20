@@ -30,7 +30,6 @@ use crate::commands_remote_auth_parse::parse_descriptor;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedTwoFactorInput};
 pub(crate) use crate::commands_remote_auth_scratch::{AuthRuntimeScratch, AuthSessionTransition};
 use crate::host_bridge::EngineHostCallbacks;
-use crate::remote_tape::run_in_commit_savepoint;
 #[cfg(test)]
 use crate::remote_tape::{opt_bool_tri, req_b64_bytes, req_b64_secret};
 
@@ -212,8 +211,9 @@ fn resolve_enrolled_login_keys<H: EngineHostCallbacks>(
 /// Follows the device head that the sign-in's answer names, so that an install
 /// hears of a user key that another one made.
 ///
-/// The sign-in stands either way. If the read fails, the stored state stays as it
-/// was, and the next sign-in looks again.
+/// The sign-in stands either way. If only the keys cannot be read, the list that
+/// was verified stays, so an older one is refused from then on. The install's own
+/// state stays as it was, and the next sign-in looks again.
 fn follow_device_head<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
     authed: &AuthenticatedSession,
@@ -229,10 +229,14 @@ fn follow_device_head<H: EngineHostCallbacks>(
         state_hash,
     };
     let user_id = &authed.session.user_id;
-    let followed = run_in_commit_savepoint(ctx.storage, |tx| {
-        let crypto = &PureRustBulkCrypto;
-        follow_named_device_head(tx, ctx.client, crypto, user_id, named, ctx.now_iso)
-    });
+    let followed = follow_named_device_head(
+        ctx.storage,
+        ctx.client,
+        &PureRustBulkCrypto,
+        user_id,
+        named,
+        ctx.now_iso,
+    );
     if let Err(err) = followed {
         let api_origin = ctx.client.api_origin().to_owned();
         record_keying_security_incident(

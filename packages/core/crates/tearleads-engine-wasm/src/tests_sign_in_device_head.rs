@@ -3,15 +3,21 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
+use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::sync::hex_lower;
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
-use crate::tests_remote_org_removed_device::{go_live, live_key_epoch};
+use crate::tests_remote_org_removed_device::{go_live, is_live, live_key_epoch};
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
 };
 use crate::tests_remote_unanswered_rotation::{Install, pending};
+
+const ORIGIN: &str = "https://api.tearleads.test";
 
 fn start_sign_in(install: &mut Install) -> Value {
     call_ok(
@@ -40,7 +46,7 @@ fn finish(
             return (paths, status["lastWorkflowResult"].clone());
         }
         let request = pending(&status).expect("a request");
-        let path = request.url.replace("https://api.tearleads.test", "");
+        let path = request.url.replace(ORIGIN, "");
         paths.push(path.split('?').next().unwrap().to_owned());
         status = if down.is_some_and(|down| request.url.contains(down)) {
             let body = json!({ "error": "down" });
@@ -65,6 +71,19 @@ fn sign_in(
 ) -> (Vec<String>, Value) {
     let started = start_sign_in(install);
     finish(install, server, started, down)
+}
+
+/// The newest version of the device list that `install` has verified.
+fn verified_version(install: &Install, keys: &RootKeys) -> i64 {
+    let fingerprint = |key: &str| hex_lower(&sha256_bytes(&decode_canonical_base64(key).unwrap()));
+    let known = get_user_device_chain_checkpoint(
+        &mut HostStoragePort::new(&install.host),
+        ORIGIN,
+        TEST_USER_ID,
+        &fingerprint(&keys.verify),
+        &fingerprint(&keys.encap),
+    );
+    known.unwrap().unwrap().version
 }
 
 fn device_reads(paths: &[String]) -> Vec<&str> {
@@ -114,12 +133,15 @@ fn a_sign_in_brings_the_key_that_another_device_made() {
 
 #[test]
 fn a_failed_read_does_not_undo_the_sign_in_and_the_next_one_looks_again() {
-    for down in ["/auth/device-states/", "/auth/device-state/keys"] {
-        let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
+    for (down, verified) in [("/auth/device-states/", 0), ("/auth/device-state/keys", 1)] {
+        let (mut server, keys, _laptop, mut tablet) = removed_elsewhere();
         let before = tablet.row();
         let (_, result) = sign_in(&mut tablet, &mut server, Some(down));
         assert_eq!(result["ok"], true, "{down}: {result}");
         assert_eq!(tablet.row(), before, "{down}");
+        // A list that could be verified is kept even without its keys.
+        let newest = before.chain_version + verified;
+        assert_eq!(verified_version(&tablet, &keys), newest, "{down}");
 
         let (paths, _) = sign_in(&mut tablet, &mut server, None);
         assert_eq!(device_reads(&paths).len(), 2, "{down}: {paths:?}");
@@ -170,12 +192,21 @@ fn an_older_state_is_not_read() {
 
 #[test]
 fn another_state_at_the_stored_version_is_refused_and_recorded() {
-    let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
-    let before = laptop.row();
-    server.head = Some(json!({
-        "userId": TEST_USER_ID, "version": before.chain_version, "stateHash": "a".repeat(64),
-    }));
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let mut laptop = Install::enroll(&mut server, &keys);
+    let mut forked = server.clone();
+    let _phone = Install::enroll(&mut server, &keys);
     let (_, result) = sign_in(&mut laptop, &mut server, None);
+    assert_eq!(result["ok"], true, "{result}");
+    let before = laptop.row();
+
+    // Another second device, at the version where this install has seen the phone.
+    forked.installs = server.installs;
+    let _tablet = Install::enroll(&mut forked, &keys);
+    assert_eq!(forked.links.len(), server.links.len());
+    assert_ne!(forked.head, server.head);
+    let (_, result) = sign_in(&mut laptop, &mut forked, None);
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(laptop.row(), before);
     let mut storage = HostStoragePort::new(&laptop.host);
@@ -192,16 +223,20 @@ fn an_install_that_the_list_shows_as_removed_drops_its_keys() {
     assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
 
     // An honest server refuses this sign-in. One that does not still lists the truth.
+    go_live(&tablet.host, &mut tablet.state);
+    assert!(is_live(&tablet.state));
     let (_, result) = sign_in(&mut tablet, &mut server, None);
     assert_eq!(result["ok"], true, "{result}");
     let row = tablet.row();
     assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
     assert_eq!(row.key_epoch_secrets, "[]");
+    assert!(!is_live(&tablet.state), "live sync holds the keys");
 }
 
 #[test]
 fn a_session_that_the_engine_renews_by_itself_brings_the_key_too() {
     let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
+    go_live(&tablet.host, &mut tablet.state);
     let mut status = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
     let first = pending(&status).expect("a request");
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
@@ -210,6 +245,7 @@ fn a_session_that_the_engine_renews_by_itself_brings_the_key_too() {
     for _ in 0..8 {
         if status["sessionStanding"] == "usable" {
             assert_eq!(tablet.held_key_epochs(), 2);
+            assert_eq!(live_key_epoch(&mut tablet.state), 2);
             return;
         }
         let request = pending(&status).expect("a request of the renewal");
