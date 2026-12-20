@@ -37,6 +37,7 @@ const WORK: &str = "ctr-work";
 const PLANS: &str = "ctr-plans";
 const NOTES: &str = "ctr-notes";
 const CLUB: &str = "ctr-club";
+const DUES: &str = "ctr-dues";
 
 /// How the server answers a request for an organization's policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,7 +273,7 @@ fn a_root_that_a_stranger_made_in_the_organization_is_refused_alone() {
     assert!(device.knows(ORG_ID, WORK) && device.knows(OTHER_ORG, CLUB));
     assert!(!device.knows(ORG_ID, PLANS));
     // The policies that the true folders needed are kept.
-    for (organization_id, id) in [(ORG_ID, NOTES), (OTHER_ORG, WORK)] {
+    for (organization_id, id) in [(ORG_ID, NOTES), (OTHER_ORG, DUES)] {
         let later = device.root_by(&device.carol, organization_id, id);
         device.read(&[&later], Policies::Offline).unwrap();
     }
