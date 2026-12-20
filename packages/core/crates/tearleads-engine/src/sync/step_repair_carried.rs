@@ -110,7 +110,8 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
         .and_then(|path| path.last()?.get("state"))
         .ok_or_else(|| SyncError::protocol("stale container projection missing signed state"))?;
     let stale_org_id = req_field(stale_leaf, "organizationId", "stale container state")?;
-    let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+    let checkpoints = RecipientCheckpoints::load(deps.storage)?
+        .with_user_histories(deps.exec.trusted_chain_histories());
     let plan = {
         let author = deps.exec.author_for_organization(stale_org_id);
         let (ctx, known_keks) = deps

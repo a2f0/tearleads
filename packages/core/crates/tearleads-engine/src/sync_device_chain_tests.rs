@@ -58,7 +58,7 @@ pub(crate) fn make_session(user_id: &str) -> SessionContext {
     }
 }
 
-fn sign_device_state(unsigned: &Value, signer_sk: &[u8]) -> (Value, String) {
+pub(crate) fn sign_device_state(unsigned: &Value, signer_sk: &[u8]) -> (Value, String) {
     let art = artifact_from_json(unsigned).unwrap();
     let (signing_bytes, hash_hex) = read_artifact(Some(&art), "state", |val| {
         let st = UserDeviceState::normalize(val)?;
@@ -312,7 +312,10 @@ pub(crate) fn build_device_chain_fixture() -> DeviceChainFixture {
 
 /// The same user with the root and device keys that are made from `seed`.
 pub(crate) fn build_device_chain_fixture_of(seed: u8) -> DeviceChainFixture {
-    let user_id = "11111111-1111-4111-8111-111111111111";
+    device_chain_fixture_for("11111111-1111-4111-8111-111111111111", seed)
+}
+
+pub(crate) fn device_chain_fixture_for(user_id: &'static str, seed: u8) -> DeviceChainFixture {
     let dev_id = "22222222-2222-4222-8222-222222222222";
     let k = generate_fixture_keys(seed);
     let ep1_secret = [0x41_u8; 32];

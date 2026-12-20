@@ -62,6 +62,19 @@ pub(super) enum FalseRecord {
     },
 }
 
+/// Refuses a projection whose document or path container is already known in another
+/// organization, without mutating storage.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] (`ObjectMismatch`) for another organization, or
+/// [`SyncError`] if the projection has no identity or storage fails.
+pub fn check_known_organization<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<(), SyncError> {
+    hold_to_known_organization(storage, projection).map(drop)
+}
+
 /// Refuses a verified projection whose document, or a folder on one of its paths,
 /// this device knows in another organization. Nothing known is a first sight and
 /// passes.
@@ -71,7 +84,7 @@ pub(super) enum FalseRecord {
 /// # Errors
 /// Returns [`SyncError::Keying`] (`ObjectMismatch`) for another organization, or
 /// [`SyncError`] if the projection has no identity or storage fails.
-pub(super) fn hold_to_known_organization<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<BTreeSet<FalseRecord>, SyncError> {
