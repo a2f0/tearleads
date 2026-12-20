@@ -27,6 +27,7 @@ use super::held_people_fixtures::{FOLDER, rekeyed_by, rekeyed_in, shared_by, two
 use super::invented_signer_policy_tests::{
     install_policy_without_identities, self_signed_v1_group, share_with_group_as,
 };
+use super::invented_signer_policy_v2_tests::{assert_no_policy_checkpoint, v1_org_bundle};
 use super::invented_signer_tests::two_bobs;
 use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
@@ -46,10 +47,10 @@ const MISMATCH: KeyingVerificationCode = KeyingVerificationCode::HashMismatch;
 #[test]
 fn rejected_extra_keeps_org_policy_relied_on_by_accepted_new_root() {
     const BAD_EXTRA: &str = "ctr-bad-extra";
-    let mut here = Here::new();
+    let here = Here::new();
     let [bob, _] = two_bobs();
     let [dana, invented] = two_danas(ORG);
-    let org_policies = StringMap::from([(ORG.to_owned(), here.org.served("organization", ORG))]);
+    let org_policies = StringMap::from([(ORG.to_owned(), v1_org_bundle(ORG, &here.alice))]);
     let root = make_root_plan(&mut TestRng(90), ORG, FOLDER, &here.alice).writer_projection;
     let bad_shared = shared_by(&here.alice, BAD_EXTRA, &dana.actor);
     let bad_extra = rekeyed_by(&invented.actor, &bad_shared, [&here.alice, &invented.actor]);
@@ -245,11 +246,11 @@ fn unreferenced_folder_citing_self_signed_group_does_not_commit_group() {
         })
         .unwrap();
         here.assert_knows_nothing_of(dana.id(), smuggled);
-        assert!(
-            get_principal_policy_checkpoint(&mut here.org.storage, "group", smuggled)
-                .unwrap()
-                .is_none(),
-            "{smuggled}: unreferenced folder must not commit staged group policy"
+        assert_no_policy_checkpoint(
+            &mut here,
+            "group",
+            smuggled,
+            "unreferenced folder must not commit staged group policy",
         );
         assert!(here.lane.group_policies().get(smuggled).is_none());
         // A subsequent forged folder signed by invented Dana must still be refused.

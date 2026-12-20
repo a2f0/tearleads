@@ -143,7 +143,7 @@ impl RepairDocumentAncestorsStep {
                 CarriedReads::People(people) => break people.step(deps, incoming.take()),
                 CarriedReads::Signers(signers) => signers,
             };
-            let warmed = match signers.step_deferred(deps, incoming.take()) {
+            let warmed = match signers.step(deps, incoming.take()) {
                 Ok(SyncStepProgress::Done(warmed)) => warmed,
                 Ok(SyncStepProgress::NeedHttp(req)) => break Ok(SyncStepProgress::NeedHttp(req)),
                 Err(err) => break Err(err),

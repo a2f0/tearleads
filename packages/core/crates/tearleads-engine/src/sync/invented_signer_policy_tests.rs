@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::{
-    advance_principal_policy_checkpoint, get_access_manifest_checkpoint,
-    get_principal_policy_checkpoint, pin_principal_policy_owner,
+    advance_principal_policy_checkpoint, get_access_manifest_checkpoint, pin_principal_policy_owner,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
@@ -26,7 +25,8 @@ use crate::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
 
 use super::held_people_fixtures::{FOLDER, Person, rekeyed_by, rekeyed_in, shared_by, two_danas};
-use super::invented_signer_tests::two_bobs;
+use super::invented_signer_policy_v2_tests::{assert_no_policy_checkpoint, policy_bundle};
+use super::invented_signer_tests::{Group, two_bobs};
 use super::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
 use super::recipient_checkpoints::RecipientCheckpoints;
 use super::served_organization_tests::{DOCUMENT, document_in};
@@ -78,24 +78,11 @@ pub(super) fn self_signed_v1_group(
         },
     )
     .unwrap();
-    let state = crate::admin_policy_history_tests::wire_state(&built);
-    let enc_pk_b64 = state["encapsulationPublicKey"].as_str().unwrap().to_owned();
-    let bundle = json!({
-        "principalType": "group",
-        "principalId": group_id,
-        "currentState": state,
-        "currentProjection": built.request_json["projection"],
-        "currentGrants": built.request_json["grants"],
-        "currentPayload": built.request_json["encryptedPayload"],
-        "currentMemberEnvelopes": {
-            "principalType": "group",
-            "principalId": group_id,
-            "epoch": built.head.key_epoch,
-            "stateHash": built.head.state_hash,
-            "envelopes": built.request_json["memberEnvelopes"],
-        },
-        "previousStates": [],
-    });
+    let enc_pk_b64 = built.request_json["state"]["encapsulationPublicKey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bundle = policy_bundle("group", group_id, &built, &json!([]));
     let policy = GroupPrincipalPolicyRef {
         principal_id: group_id.to_owned(),
         version: built.head.version,
@@ -174,11 +161,11 @@ fn invented_signer_citing_self_signed_group_policy_is_refused() {
     });
     assert_refused("self-signed group bypass", refused, MISMATCH);
     here.assert_knows_nothing_of(dana.id(), "self-signed group bypass");
-    assert!(
-        get_principal_policy_checkpoint(&mut here.org.storage, "group", FAKE_GROUP)
-            .unwrap()
-            .is_none(),
-        "forged group policy must not be committed"
+    assert_no_policy_checkpoint(
+        &mut here,
+        "group",
+        FAKE_GROUP,
+        "forged group policy must not be committed",
     );
     assert!(here.lane.group_policies().get(FAKE_GROUP).is_none());
 
@@ -268,6 +255,32 @@ fn public_folder_check_runs_when_all_signers_are_known_and_distinguishes_equivoc
     assert_eq!(queries.get(), 1);
 }
 
+fn forged_with_group(
+    seed: u64,
+    alice: &UserActor,
+    group: &Group,
+    shared: &Value,
+    invented: &Person,
+) -> Value {
+    let with_group = share_container_to(
+        &mut SplitMixRng(seed),
+        shared,
+        alice,
+        &ContainerShareRecipient::Group {
+            policy: &group.policy,
+            access_level: "write",
+        },
+        SIGNED_AT,
+    )
+    .0;
+    rekeyed_in(
+        &group.policies(),
+        &invented.actor,
+        &with_group,
+        &[alice, &invented.actor],
+    )
+}
+
 /// Finding 4 (Major): Staged group policies must not be committed when the
 /// citing primary projection or batch extra is rejected by signer comparison.
 #[test]
@@ -280,32 +293,16 @@ fn rejected_projection_or_extra_does_not_commit_staged_group_policy() {
     let mut here_primary = Here::new();
     let group = here_primary.group_with(&bob);
     let shared_dana = here_primary.folder_shared_with(&dana.actor);
-    let with_group = share_container_to(
-        &mut SplitMixRng(12),
-        &shared_dana,
-        &here_primary.alice,
-        &ContainerShareRecipient::Group {
-            policy: &group.policy,
-            access_level: "write",
-        },
-        SIGNED_AT,
-    )
-    .0;
-    let forged = rekeyed_in(
-        &group.policies(),
-        &invented.actor,
-        &with_group,
-        &[&here_primary.alice, &invented.actor],
-    );
+    let forged = forged_with_group(12, &here_primary.alice, &group, &shared_dana, &invented);
     let refused = here_primary.read(&forged, |req| {
         policy_answer(&group.served, req).or_else(|| invented.introduce(req))
     });
     assert_refused("rejected primary", refused, MISMATCH);
-    assert!(
-        get_principal_policy_checkpoint(&mut here_primary.org.storage, "group", TEAM)
-            .unwrap()
-            .is_none(),
-        "rejected primary must not commit staged group checkpoint"
+    assert_no_policy_checkpoint(
+        &mut here_primary,
+        "group",
+        TEAM,
+        "rejected primary must not commit staged group checkpoint",
     );
     assert!(here_primary.lane.group_policies().get(TEAM).is_none());
 
@@ -314,23 +311,7 @@ fn rejected_projection_or_extra_does_not_commit_staged_group_policy() {
     let group = here_batch.group_with(&bob);
     let good_primary = shared_by(&here_batch.alice, FOLDER, &dana.actor);
     let bad_shared = shared_by(&here_batch.alice, BAD_EXTRA, &dana.actor);
-    let bad_with_group = share_container_to(
-        &mut SplitMixRng(13),
-        &bad_shared,
-        &here_batch.alice,
-        &ContainerShareRecipient::Group {
-            policy: &group.policy,
-            access_level: "write",
-        },
-        SIGNED_AT,
-    )
-    .0;
-    let bad_extra = rekeyed_in(
-        &group.policies(),
-        &invented.actor,
-        &bad_with_group,
-        &[&here_batch.alice, &invented.actor],
-    );
+    let bad_extra = forged_with_group(13, &here_batch.alice, &group, &bad_shared, &invented);
     let step = FetchVerifiedProjectionStep::container_batch(FOLDER, vec![BAD_EXTRA.to_owned()]);
     here_batch
         .read_while(step, None, |req| {
@@ -339,11 +320,11 @@ fn rejected_projection_or_extra_does_not_commit_staged_group_policy() {
                 .unwrap_or_else(|| encode_container_query_response(&[&good_primary, &bad_extra]))
         })
         .unwrap();
-    assert!(
-        get_principal_policy_checkpoint(&mut here_batch.org.storage, "group", TEAM)
-            .unwrap()
-            .is_none(),
-        "rejected extra must not commit staged group checkpoint"
+    assert_no_policy_checkpoint(
+        &mut here_batch,
+        "group",
+        TEAM,
+        "rejected extra must not commit staged group checkpoint",
     );
     assert!(here_batch.lane.group_policies().get(TEAM).is_none());
     here_batch.assert_knows_nothing_of(dana.id(), "rejected extra");

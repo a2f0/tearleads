@@ -149,10 +149,20 @@ impl Signatures {
         user_id: &str,
         groups: &'s StringMap<GroupPrincipalPolicyRef>,
     ) -> Vec<Named<'s>> {
+        self.named_by_signers(user_id, groups, |signer| signer != user_id)
+    }
+
+    /// What the folder states signed by signers matching `allow_signer` say of `user_id`.
+    pub(in crate::sync) fn named_by_signers<'s>(
+        &'s self,
+        user_id: &str,
+        groups: &'s StringMap<GroupPrincipalPolicyRef>,
+        allow_signer: impl Fn(&str) -> bool,
+    ) -> Vec<Named<'s>> {
         let text = |value: &'s Value, field: &str| value.get(field).and_then(Value::as_str);
         let folders = self.folders.iter().map(|(_, folder)| folder);
         let mut named = Vec::new();
-        for folder in folders.filter(|folder| folder.signer_user_id != user_id) {
+        for folder in folders.filter(|folder| allow_signer(&folder.signer_user_id)) {
             for head in list_in(&folder.state, "referencedUserDeviceHeads") {
                 if text(head, "userId") == Some(user_id) {
                     let state = text(head, "userDeviceStateHash").unwrap_or_default();

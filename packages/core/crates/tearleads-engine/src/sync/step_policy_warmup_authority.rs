@@ -173,7 +173,7 @@ impl GroupPolicyWarmupStep {
         if let Some(cur_state) = bundle.get("currentState") {
             entries.push((cur_state, bundle.get("currentProjection")));
         }
-        for (idx, (state, _)) in entries.iter().enumerate() {
+        for (idx, (state, proj)) in entries.iter().enumerate() {
             let Some(uid) = state.get("signerUserId").and_then(Value::as_str) else {
                 continue;
             };
@@ -203,7 +203,7 @@ impl GroupPolicyWarmupStep {
             } else if idx > 0 {
                 entries.get(idx - 1).and_then(|(_, prev)| *prev)
             } else {
-                continue;
+                *proj
             };
             let expected_fp = auth_proj
                 .and_then(Value::as_array)

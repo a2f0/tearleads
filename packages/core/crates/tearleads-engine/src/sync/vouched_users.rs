@@ -35,11 +35,15 @@ use super::{SyncError, WriterKeyMap};
 
 /// The IDs of users whom something that this device has accepted vouches for.
 #[must_use]
-pub(super) struct VouchedUsers(BTreeSet<String>);
+pub(super) struct VouchedUsers {
+    users: BTreeSet<String>,
+    /// Subset vouched by a third-party `named_by_others` entry (not solely `made_a_root`).
+    corroborated: BTreeSet<String>,
+}
 
 impl VouchedUsers {
     pub(super) fn contains(&self, user_id: &str) -> bool {
-        self.0.contains(user_id)
+        self.users.contains(user_id)
     }
 
     /// Those of `held` whose signatures are among `signatures`.
@@ -62,11 +66,15 @@ impl VouchedUsers {
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut vouched = BTreeSet::new();
+        let mut out = Self {
+            users: BTreeSet::new(),
+            corroborated: BTreeSet::new(),
+        };
         for signed in signatures {
-            vouched.extend(Self::compared_one(signed, held, groups)?.0);
+            let one = Self::compared_one(signed, held, groups)?;
+            out.extend(&one);
         }
-        Ok(Self(vouched))
+        Ok(out)
     }
 
     pub(super) fn compared_one(
@@ -74,14 +82,21 @@ impl VouchedUsers {
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut vouched = BTreeSet::new();
+        let mut users = BTreeSet::new();
+        let mut corroborated = BTreeSet::new();
         if held.is_empty() {
-            return Ok(Self(vouched));
+            return Ok(Self {
+                users,
+                corroborated,
+            });
         }
         let signers = signed.signers();
         for person in held.iter().filter(|it| signers.contains(it.user_id())) {
             let user_id = person.user_id();
-            if !is_person_vouched_by(signed, person, groups) {
+            let named = signed.named_by_others(user_id, groups);
+            let has_corroboration = !named.is_empty();
+            let is_expected = has_corroboration || signed.made_a_root(user_id);
+            if !is_expected || !named.into_iter().all(|it| person.matches(it)) {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,
                     format!(
@@ -89,18 +104,25 @@ impl VouchedUsers {
                     ),
                 )));
             }
-            let _ = vouched.insert(user_id.to_owned());
+            let _ = users.insert(user_id.to_owned());
+            if has_corroboration {
+                let _ = corroborated.insert(user_id.to_owned());
+            }
         }
-        Ok(Self(vouched))
+        Ok(Self {
+            users,
+            corroborated,
+        })
     }
 
     pub(super) fn extend(&mut self, other: &Self) {
-        self.0.extend(other.0.iter().cloned());
+        self.users.extend(other.users.iter().cloned());
+        self.corroborated.extend(other.corroborated.iter().cloned());
     }
 
     /// Signers of policies that were verified and retained alongside an
     /// accepted folder, document, or refreshed recipient set. Refuses if any
-    /// retained policy relied on a newcomer disproved by a rejected extra.
+    /// retained policy relied on a newcomer disproved by a trusted signer.
     pub(super) fn signers_of_retained_policies(
         staged: &StagedGroupPolicyWarmup,
         disproved: &BTreeSet<String>,
@@ -119,19 +141,25 @@ impl VouchedUsers {
                 let _ = users.insert(uid.clone());
             }
         }
-        Ok(Self(users))
+        Ok(Self {
+            users,
+            corroborated: BTreeSet::new(),
+        })
     }
-}
 
-fn is_person_vouched_by(
-    signed: &Signatures,
-    person: &super::named_identity::UnstoredIdentity,
-    groups: &StringMap<GroupPrincipalPolicyRef>,
-) -> bool {
-    let user_id = person.user_id();
-    let named = signed.named_by_others(user_id, groups);
-    let is_expected = !named.is_empty() || signed.made_a_root(user_id);
-    is_expected && named.into_iter().all(|it| person.matches(it))
+    /// Refuses any uncorroborated (first-sight root) vouch that was disproved by
+    /// a trusted signer on a contradicting folder in the same batch.
+    pub(super) fn reject_disproved(&self, disproved: &BTreeSet<String>) -> Result<(), SyncError> {
+        for uid in disproved {
+            if self.users.contains(uid) && !self.corroborated.contains(uid) {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::HashMismatch,
+                    format!("the identity served for user {uid} was disproved by a served folder"),
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn check_projection_authority<S: StoragePort + ?Sized>(
@@ -227,7 +255,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         });
         match compared {
             Ok(more) => {
-                vouched.0.extend(more.0);
+                vouched.extend(&more);
                 group_refs.extend(
                     signatures
                         .group_refs()
@@ -243,8 +271,13 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
                 {
                     let signers = signatures.signers();
                     for person in held.iter().filter(|it| signers.contains(it.user_id())) {
-                        if !is_person_vouched_by(&signatures, person, groups) {
-                            let _ = disproved.insert(person.user_id().to_owned());
+                        let uid = person.user_id();
+                        let by_trusted = signatures
+                            .named_by_signers(uid, groups, |s| s != uid && !held.contains(s));
+                        if !by_trusted.is_empty()
+                            && !by_trusted.into_iter().all(|it| person.matches(it))
+                        {
+                            let _ = disproved.insert(uid.to_owned());
                         }
                     }
                 }
@@ -258,7 +291,8 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
             Err(err) => return Err(err),
         }
     }
-    disproved.retain(|uid| !vouched.contains(uid));
+    disproved.retain(|uid| !vouched.corroborated.contains(uid));
+    vouched.reject_disproved(&disproved)?;
     Ok(AcceptedServed {
         extras: accepted,
         group_refs,
@@ -279,7 +313,11 @@ pub(super) fn check_named_devices(
     named_states: &[String],
 ) -> Result<VouchedUsers, SyncError> {
     if have_had(histories, user_id, named_states) {
-        return Ok(VouchedUsers(BTreeSet::from([user_id.to_owned()])));
+        let users = BTreeSet::from([user_id.to_owned()]);
+        return Ok(VouchedUsers {
+            corroborated: users.clone(),
+            users,
+        });
     }
     if !histories.contains_key(user_id) {
         return Err(SyncError::RecipientBehind(Recipient::User(

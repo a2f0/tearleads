@@ -258,7 +258,7 @@ enum RefreshPhase {
     Groups(Box<GroupPolicyWarmupStep>),
 }
 
-/// Signers and group policies warmed by [`RecipientRefreshStep::of_signers`]
+/// Signers and group policies warmed by [`DeferredSignerRefreshStep::of_signers`]
 /// awaiting atomic commit alongside the verified folders.
 pub(super) struct DeferredSignerWarmup {
     pub(super) held: HeldPeople,
@@ -271,6 +271,38 @@ pub(super) struct RecipientRefreshStep {
     phase: RefreshPhase,
     /// Users asked for by this read. A later one asks again, as they may have changed.
     attempted_users: BTreeSet<String>,
+}
+
+/// Reads unpinned signers and group policies for descendant folders, holding
+/// newcomers and staging policies until the folders verify atomically.
+pub(super) struct DeferredSignerRefreshStep(RecipientRefreshStep);
+
+impl DeferredSignerRefreshStep {
+    /// Reads `signers`, `outdated`, and `referenced` groups to verify folders with.
+    pub(super) fn of_signers(
+        signers: Vec<String>,
+        outdated: Vec<ReferencedGroupTarget>,
+        referenced: Vec<ReferencedGroupTarget>,
+    ) -> Self {
+        let attempted_users = BTreeSet::new();
+        let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
+        Self(RecipientRefreshStep {
+            phase: RefreshPhase::Users {
+                users,
+                outdated,
+                referenced,
+            },
+            attempted_users,
+        })
+    }
+
+    pub(super) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<DeferredSignerWarmup>, SyncError> {
+        self.0.step_inner(deps, incoming)
+    }
 }
 
 impl RecipientRefreshStep {
@@ -288,39 +320,14 @@ impl RecipientRefreshStep {
         }
     }
 
-    /// Reads `signers`, `outdated`, and `referenced` groups to verify folders with.
-    /// Drive with [`Self::step_deferred`] so held newcomers and staged group policies
-    /// commit only once the folders verify.
-    pub(super) fn of_signers(
-        signers: Vec<String>,
-        outdated: Vec<ReferencedGroupTarget>,
-        referenced: Vec<ReferencedGroupTarget>,
-    ) -> Self {
-        let attempted_users = BTreeSet::new();
-        let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
-        Self {
-            phase: RefreshPhase::Users {
-                users,
-                outdated,
-                referenced,
-            },
-            attempted_users,
-        }
-    }
-
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<()>, SyncError> {
-        match self.step_deferred(deps, incoming)? {
+        match self.step_inner(deps, incoming)? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
-            SyncStepProgress::Done(DeferredSignerWarmup { held, staged }) => {
-                if !held.is_empty() {
-                    return Err(SyncError::protocol(
-                        "RecipientRefreshStep::step cannot commit held signers; use step_deferred",
-                    ));
-                }
+            SyncStepProgress::Done(DeferredSignerWarmup { staged, .. }) => {
                 let has_writes =
                     !staged.checkpoints.is_empty() || !staged.policy_signers.is_empty();
                 commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
@@ -332,7 +339,7 @@ impl RecipientRefreshStep {
         }
     }
 
-    pub(super) fn step_deferred<P: StepPorts>(
+    fn step_inner<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,

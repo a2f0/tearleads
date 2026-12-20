@@ -36,7 +36,7 @@ use super::step_projection_checkpoints::{
     container_projection_is_current, enforce_container_projection_checkpoint,
 };
 use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
-use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
+use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
 use super::vouched_users::VouchedUsers;
 use super::{SyncError, validate_path_segment};
@@ -218,7 +218,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
             }
         }
     }
-    let reads = RecipientRefreshStep::of_signers(signers, outdated.groups, referenced_groups);
+    let reads = DeferredSignerRefreshStep::of_signers(signers, outdated.groups, referenced_groups);
     Ok((served_by_id, CarriedReads::Signers(reads)))
 }
 
