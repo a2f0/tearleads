@@ -34,6 +34,18 @@ async function goOnline(device: Device) {
   handle.view.updateRuntime(device.sdk.containerContents.workflowRuntime());
 }
 
+/** Bob has a note of his own, and Alice shares a folder with a note with him. */
+async function shareTeamFolder(current: World) {
+  const alice = await current.register("alice");
+  const bob = await current.register("bob");
+  const own = await current.createDocument(bob, current.root(bob), "bob's own");
+  await current.addToOrganization(alice, bob);
+  const team = await current.createFolder(alice, current.root(alice), "Team");
+  const inTeam = await current.createDocument(alice, team, "v1 team");
+  await current.shareWithUser(alice, team, bob);
+  return { alice, bob, inTeam, own, team };
+}
+
 /** What the device shows of a note without asking the server for it. */
 async function shownText(device: Device, document: SharedDocument) {
   const held = await heldSummary(device, document).catch(() => null);
@@ -82,18 +94,11 @@ async function appearsAfterFailedPolicyReads(
 // members, so nobody reads one from outside.
 test("a fresh install takes every folder of its own and of a joined organization", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
+  const { alice, bob, inTeam, own, team } = await shareTeamFolder(world);
   const carol = await world.register("carol");
-  const own = await world.createDocument(bob, world.root(bob), "bob's own");
-  await world.addToOrganization(alice, bob);
   await world.addToOrganization(alice, carol);
-
-  const team = await world.createFolder(alice, world.root(alice), "Team");
   const plans = await world.createFolder(alice, team, "Plans");
-  const inTeam = await world.createDocument(alice, team, "v1 team");
   const inPlans = await world.createDocument(alice, plans, "v1 plans");
-  await world.shareWithUser(alice, team, bob);
   // Carol sees only the folder below.
   await world.shareWithUser(alice, plans, carol);
 
@@ -140,12 +145,7 @@ test("a fresh install takes every folder of its own and of a joined organization
 // that says who founded the organization only to a session with two factors.
 test("a folder of an organization that wants two factors appears once they are on", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const team = await world.createFolder(alice, world.root(alice), "Team");
-  const inTeam = await world.createDocument(alice, team, "v1 team");
-  await world.shareWithUser(alice, team, bob);
+  const { alice, bob, inTeam, own } = await shareTeamFolder(world);
   await alice.devices[0]?.sdk.organizations.setRosterTwoFactorRequired(
     bob.userId,
     true,
@@ -161,6 +161,11 @@ test("a folder of an organization that wants two factors appears once they are o
           errorCode === "organization_two_factor_required",
       ),
     "a policy read that wants two factors",
+  );
+  // His own folder needs no policy.
+  await until(
+    async () => (await shownText(fresh, own)) === "bob's own",
+    "his own note",
   );
   expect(await shownText(fresh, inTeam)).toBeNull();
   expect(fresh.incidents).toEqual([]);

@@ -314,7 +314,10 @@ impl WasmSyncRuntime {
 /// The slices that showed a folder until a change of it found that it is refused.
 fn refused_folder_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
     match (spec, err) {
-        (RemoteTapeSpec::ContainerMutation(_), SyncError::Keying(_)) => vec!["containers"],
+        (
+            RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_),
+            SyncError::Keying(_),
+        ) => vec!["containers"],
         _ => Vec::new(),
     }
 }

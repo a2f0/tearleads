@@ -22,7 +22,7 @@ use crate::commands_calendar_queries::cmd_query_calendar;
 use crate::commands_contacts::cmd_list_contacts;
 #[cfg(test)]
 use crate::commands_containers::{
-    cmd_list_containers, cmd_search_containers, encode_container_summaries,
+    cmd_list_containers, cmd_search_containers, encode_container_summaries, shown_container_ids,
 };
 #[cfg(test)]
 use crate::commands_doc_lifecycle::{cmd_list_document_container_links, cmd_list_document_history};
@@ -311,6 +311,8 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
             found_containers.push(c);
         }
     }
+    let shown = shown_container_ids(&mut storage)?;
+    found_containers.retain(|it| shown.contains(&it.id));
     let containers = encode_container_summaries(
         &mut storage,
         &found_containers,
