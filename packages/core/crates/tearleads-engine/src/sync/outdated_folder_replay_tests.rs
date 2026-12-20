@@ -46,6 +46,14 @@ impl Replayed {
     fn reads(&self) -> usize {
         self.requests.iter().filter(|r| is_read(&r.url)).count()
     }
+
+    /// The change no longer holds up what was queued after it.
+    fn assert_given_up(&self, label: &str) {
+        assert!(self.result.is_ok(), "{label}");
+        assert_eq!(self.left.sync_status, LocalIntentSyncStatus::Blocked);
+        let refusal = self.left.failure_code.as_deref();
+        assert_eq!(refusal, Some("server_rejected"), "{label}");
+    }
 }
 
 fn is_read(url: &str) -> bool {
@@ -91,6 +99,7 @@ fn replay(lane: LocalIntentLane, has_copy: bool, code: Option<&str>) -> Replayed
     let parent = &world.other.writer_projection;
     let next = folder_in(&mut TestRng(77), parent, "ctr-next", &world.alice);
     let mut exec = lane_of(&world.alice);
+    exec.register_user_target(world.carol.target.clone());
     if has_copy {
         for (id, folder) in [("ctr-child", &before), ("ctr-next", &next)] {
             exec.prime_verified_container_projection(id.to_owned(), folder.clone());
@@ -151,10 +160,7 @@ fn an_outdated_folder_is_read_again_once() {
                 let cited = leaf["manifestHash"].as_str().unwrap();
                 assert!(change.contains(cited), "{label}");
             }
-            // It has changed twice by now. That is no refusal of what the person did.
-            assert!(it.result.is_err(), "{label}");
-            assert_eq!(it.left.sync_status, LocalIntentSyncStatus::Pending);
-            assert_eq!(it.left.failure_code, None, "{label}");
+            it.assert_given_up(&label);
         }
     }
 }
@@ -166,9 +172,7 @@ fn another_conflict_after_a_fresh_read_is_a_refusal() {
             let it = replay(lane, false, code);
             let label = format!("{lane:?}, {code:?}, {:?}", it.result);
             assert_eq!((it.reads(), it.changes().len()), (1, 1), "{label}");
-            assert_eq!(it.left.sync_status, LocalIntentSyncStatus::Blocked);
-            let refusal = it.left.failure_code.as_deref();
-            assert_eq!(refusal, Some("server_rejected"), "{label}");
+            it.assert_given_up(&label);
         }
     }
 }

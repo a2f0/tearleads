@@ -248,15 +248,10 @@ pub(super) fn is_outdated_state_error(err: &SyncError) -> bool {
     )
 }
 
-/// The state and code that a queued change is parked with after `err`, or `None`
-/// if it stays queued for the next pass.
 pub(crate) fn classify_parkable_intent_http_error<'a>(
     err: &SyncError,
     denied_code: &'a str,
 ) -> Option<(LocalIntentSyncStatus, &'a str)> {
-    if is_outdated_state_error(err) {
-        return None;
-    }
     match err {
         SyncError::TwoFactorRequired { .. } => {
             Some((LocalIntentSyncStatus::Denied, "two_factor_required"))
