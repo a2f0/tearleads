@@ -9,6 +9,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
+use tearleads_client::repos::principal_policy::PrincipalPolicyBundle;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -22,6 +23,7 @@ use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
+use crate::admin::policy_history_persist::store_verified_policy;
 
 #[derive(Debug)]
 pub(super) struct StagedPolicyCheckpoint {
@@ -41,21 +43,27 @@ pub(super) struct StagedGroupPolicyWarmup {
     pub(super) group_secret_keys_by_epoch_id:
         tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
+    /// Verified policies to store if their checkpoint is.
+    pub(super) histories: Vec<PrincipalPolicyBundle>,
     pub(super) authority_parents: BTreeMap<String, String>,
 }
 
 impl StagedGroupPolicyWarmup {
-    /// Stages the newest state of each policy. One pass can read a policy again and
-    /// get an older answer than before.
+    /// Stages only the newest state of each policy. One pass can read a policy
+    /// twice, and the second answer can be the older one.
     pub(super) fn stage_checkpoint(&mut self, checkpoint: StagedPolicyCheckpoint) {
-        let is_older = self.checkpoints.iter().any(|staged| {
+        let same = |staged: &StagedPolicyCheckpoint| {
             staged.principal_type == checkpoint.principal_type
                 && staged.principal_id == checkpoint.principal_id
-                && staged.version > checkpoint.version
-        });
-        if !is_older {
-            self.checkpoints.push(checkpoint);
+        };
+        let mut staged = self.checkpoints.iter().filter(|it| same(it));
+        if staged.any(|it| it.version > checkpoint.version) {
+            return;
         }
+        // Two states of one version both stay, so that the commit refuses them.
+        self.checkpoints
+            .retain(|it| !same(it) || it.version == checkpoint.version);
+        self.checkpoints.push(checkpoint);
     }
 }
 
@@ -98,6 +106,14 @@ pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
                     &cp.state_hash,
                     now_iso,
                 )?;
+                let history = staged.histories.iter().find(|it| {
+                    it.principal_type == cp.principal_type
+                        && it.principal_id == cp.principal_id
+                        && it.state_hash == cp.state_hash
+                });
+                if let Some(history) = history {
+                    store_verified_policy(tx, history, cp.version)?;
+                }
             }
             Ok(())
         })?;

@@ -2,7 +2,7 @@
 //! picks or makes up the organization's policy as well.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use serde_json::json;
@@ -35,19 +35,19 @@ const OTHER_ORG: &str = "77777777-7777-4777-8777-777777777777";
 
 impl Install {
     /// Takes the database of a device that was just installed or paired.
-    fn on_a_new_device(&mut self) {
+    pub(super) fn on_a_new_device(&mut self) {
         self.db = open_chacha_db(&self.dir, "new.db", 0x22);
         self.restart();
         self.server.requests.clear();
     }
 
-    fn serve_directory(&mut self, states: &[&SignedPrincipalPolicyOutput]) {
+    pub(super) fn serve_directory(&mut self, states: &[&SignedPrincipalPolicyOutput]) {
         self.server.register_policy("organization", ORG_ID, states);
     }
 
     /// The policy that follows `current`, whose admins `before` are. It names
     /// `admins` as the Admins group and has Alice and Eve as its own admins.
-    fn next_directory(
+    pub(super) fn next_directory(
         &self,
         signer: &RosterUser,
         current: &SignedPrincipalPolicyOutput,
@@ -188,15 +188,15 @@ fn a_new_device_refuses_a_group_in_place_of_the_directory() {
 }
 
 /// Eve is an admin of the organization, and has added Dave to Members as one.
-struct SignedByAnAdmin {
-    install: Install,
-    admins: Rc<SignedPrincipalPolicyOutput>,
-    directory: Rc<SignedPrincipalPolicyOutput>,
+pub(super) struct SignedByAnAdmin {
+    pub(super) install: Install,
+    pub(super) admins: Rc<SignedPrincipalPolicyOutput>,
+    pub(super) directory: Rc<SignedPrincipalPolicyOutput>,
 }
 
 impl SignedByAnAdmin {
     /// A new device, and a server that has the newest state of everything.
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let mut install = Install::new(name, MEMBER_GRP);
         install.on_a_new_device();
         let (alice, eve) = (&install.founder, &install.eve);
@@ -392,35 +392,67 @@ fn a_rejected_second_folder_does_not_undo_the_directory() {
     let mut world = SignedByAnAdmin::new("group-authority-batch");
     world.install.read_folder();
     let folder = world.install.folder.current.clone();
-    let mut staged = StagedGroupPolicyWarmup::default();
-    for (principal_type, id) in [
-        ("organization", ORG_ID),
-        ("organization", OTHER_ORG),
-        ("group", MEMBER_GRP),
-        ("group", FOREIGN),
-    ] {
-        staged.stage_checkpoint(StagedPolicyCheckpoint {
-            principal_type,
-            principal_id: id.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            version: 1,
-            state_hash: "a".repeat(64),
-        });
-    }
     let target = ProjectionTarget::ContainerBatch {
         primary_id: FOLDER.to_owned(),
         extra_ids: vec![CHILD.to_owned()],
     };
-    let unsigned = vec![(CHILD.to_owned(), json!({}))];
     let (_, signers, _, groups, _) = world.install.lane.split_trust_mut();
-    let accepted =
-        verify_and_filter_staged_batch(&target, &folder, unsigned, &mut staged, signers, groups);
-    let accepted = accepted.unwrap().into_iter().map(|(id, _)| id);
-    assert_eq!(Vec::from_iter(accepted), [""; 0]);
-    let kept: Vec<_> = staged
+    // Whether the group of the accepted folder needed the organization's policy.
+    for (needed, expected) in [(true, vec![ORG_ID, MEMBER_GRP]), (false, vec![MEMBER_GRP])] {
+        let mut staged = StagedGroupPolicyWarmup::default();
+        for (principal_type, id) in [
+            ("organization", ORG_ID),
+            ("organization", OTHER_ORG),
+            ("group", MEMBER_GRP),
+            ("group", FOREIGN),
+        ] {
+            staged.stage_checkpoint(checkpoint_of(principal_type, id, 1, 'a'));
+        }
+        let of = if needed { MEMBER_GRP } else { FOREIGN };
+        let parent = (of.to_owned(), ADMIN_GRP.to_owned());
+        staged.authority_parents = BTreeMap::from([parent]);
+        let unsigned = vec![(CHILD.to_owned(), json!({}))];
+        let accepted = verify_and_filter_staged_batch(
+            &target,
+            &folder,
+            unsigned,
+            &mut staged,
+            signers,
+            groups,
+        );
+        let accepted = accepted.unwrap().into_iter().map(|(id, _)| id);
+        assert_eq!(Vec::from_iter(accepted), [""; 0]);
+        let kept = staged.checkpoints.iter().map(|it| &*it.principal_id);
+        assert_eq!(Vec::from_iter(kept), expected, "needed: {needed}");
+    }
+}
+
+fn checkpoint_of(
+    principal_type: &'static str,
+    id: &str,
+    version: i64,
+    hash: char,
+) -> StagedPolicyCheckpoint {
+    StagedPolicyCheckpoint {
+        principal_type,
+        principal_id: id.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        version,
+        state_hash: hash.to_string().repeat(64),
+    }
+}
+
+/// Another operation may store the newest state first. An older one must not be
+/// left then, but two states of one version must reach the commit, which refuses.
+#[test]
+fn only_the_newest_state_of_a_policy_is_staged() {
+    let mut staged = StagedGroupPolicyWarmup::default();
+    for (version, hash) in [(1, 'a'), (3, 'b'), (2, 'c'), (3, 'd')] {
+        staged.stage_checkpoint(checkpoint_of("group", MEMBER_GRP, version, hash));
+    }
+    let kept = staged
         .checkpoints
         .iter()
-        .map(|it| &*it.principal_id)
-        .collect();
-    assert_eq!(kept, [ORG_ID, MEMBER_GRP]);
+        .map(|it| (it.version, &it.state_hash[..1]));
+    assert_eq!(Vec::from_iter(kept), [(3, "b"), (3, "d")]);
 }

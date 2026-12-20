@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
@@ -28,6 +28,7 @@ use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
 use super::principal_sync::{ExpectedPrincipalHead, verify_principal_policy_bundle_json};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_policy_warmup_authority::OrganizationAuthority;
+use super::step_policy_warmup_pages::PolicyRead;
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
 
@@ -51,10 +52,7 @@ pub(super) enum BundleTargetKind {
 
 pub(super) enum PolicyWarmupSubPhase {
     NextTarget,
-    AwaitPolicyBundle {
-        kind: BundleTargetKind,
-        existing_cp: PrincipalPolicyCheckpoint,
-    },
+    AwaitPolicyBundle(Box<PolicyRead>),
     WarmBundlePeers {
         kind: BundleTargetKind,
         existing_cp: PrincipalPolicyCheckpoint,
@@ -101,6 +99,8 @@ pub(super) struct GroupPolicyWarmupStep {
     /// The organization and the ID of the policy that is being verified.
     pub(super) checking: Option<(String, String)>,
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
+    /// The policies that took many answers to read and are not verified yet.
+    pub(super) long_reads: BTreeSet<String>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
     pub(super) sub: PolicyWarmupSubPhase,
@@ -172,6 +172,7 @@ impl GroupPolicyWarmupStep {
             authority_restarts: 0,
             checking: None,
             pending_child: None,
+            long_reads: BTreeSet::new(),
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
             sub: PolicyWarmupSubPhase::NextTarget,
@@ -196,13 +197,12 @@ impl GroupPolicyWarmupStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
-                PolicyWarmupSubPhase::AwaitPolicyBundle { kind, existing_cp } => {
+                PolicyWarmupSubPhase::AwaitPolicyBundle(read) => {
                     let raw = require_incoming_response(incoming.take(), "group_policy_bundle")?;
                     if let Some(req) = self.handle_policy_bundle_response(
                         deps,
                         &author_uid,
-                        kind,
-                        existing_cp,
+                        read,
                         raw,
                         warmed_users,
                     )? {
@@ -359,7 +359,7 @@ impl GroupPolicyWarmupStep {
         std::mem::take(&mut self.staged)
     }
 
-    fn load_checkpoint<P: StepPorts>(
+    pub(super) fn load_checkpoint<P: StepPorts>(
         deps: &mut StepRuntimeDeps<'_, P>,
         principal_type: &str,
         pid: &str,
@@ -381,25 +381,6 @@ impl GroupPolicyWarmupStep {
                 pin: PrincipalPolicyPin::OwnerOnly,
             }),
         }
-    }
-
-    pub(super) fn begin_policy_fetch<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        principal_type: &str,
-        pid: &str,
-        org_id: &str,
-        kind: BundleTargetKind,
-    ) -> Result<HttpRequest, SyncError> {
-        let existing_cp = Self::load_checkpoint(deps, principal_type, pid, org_id)?;
-        let req = deps.env.build_json_request(
-            HttpMethod::Get,
-            &format!("/principals/{principal_type}/{pid}/policy"),
-            None,
-            true,
-        )?;
-        self.sub = PolicyWarmupSubPhase::AwaitPolicyBundle { kind, existing_cp };
-        Ok(req)
     }
 
     fn start_next_target<P: StepPorts>(

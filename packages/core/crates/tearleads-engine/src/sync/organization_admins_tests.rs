@@ -314,7 +314,7 @@ pub(super) fn group_ref(server: &MockRosterHttp, group: &str) -> GroupPrincipalP
 }
 
 /// Reads a policy as the page does, which stores it and records its state.
-fn read_on_the_page(
+pub(super) fn read_on_the_page(
     db: &mut NativeSqliteConnection,
     server: &mut MockRosterHttp,
     alice: &RosterUser,

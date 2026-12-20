@@ -229,6 +229,9 @@ mod step_machine_repair_tests;
 mod step_machine_tests;
 mod step_policy_warmup;
 mod step_policy_warmup_authority;
+mod step_policy_warmup_pages;
+#[cfg(test)]
+mod step_policy_warmup_pages_tests;
 mod step_policy_warmup_verify;
 mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.

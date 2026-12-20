@@ -24,6 +24,7 @@ use super::step_policy_warmup::{
     verify_group_bundle_core,
 };
 use super::step_policy_warmup_authority::OrganizationAuthority;
+use super::step_policy_warmup_pages::{PolicyPage, PolicyRead};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, is_sha256_hex};
 
@@ -45,18 +46,27 @@ impl GroupPolicyWarmupStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         author_uid: &str,
-        kind: BundleTargetKind,
-        existing_cp: PrincipalPolicyCheckpoint,
+        read: Box<PolicyRead>,
         raw: Result<HttpResponse, PortError>,
         warmed_users: &BTreeSet<String>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         self.checking = None;
-        let bundle = decode_step_json_response(raw)?;
-        if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
+        let page = decode_step_json_response(raw)?;
+        if page.get("unchanged").and_then(Value::as_bool) == Some(true) {
             return Err(SyncError::protocol(
                 "server returned unchanged: true for an unconditional group policy request",
             ));
         }
+        let (read, bundle) = match read.add(deps.storage, page)? {
+            PolicyPage::More(read, path) => {
+                return self.ask_for_policy(deps, read, &path).map(Some);
+            }
+            PolicyPage::Whole(read, bundle) => (read, bundle),
+        };
+        self.note_length(&read);
+        let PolicyRead {
+            kind, existing_cp, ..
+        } = *read;
         let mut missing = collect_missing_policy_bundle_signer_users(
             &bundle,
             deps.exec.signer_public_keys(),
@@ -164,11 +174,13 @@ impl GroupPolicyWarmupStep {
             author_uid,
             &mut self.working_caller,
         )?;
+        let admins = admins.map(|it| it.directory().admins_head().principal_id.clone());
+        self.keep_if_long(&bundle, deps.env.now_iso);
         if let Some(admins) = admins {
-            let _ = self.staged.authority_parents.insert(
-                group_id.clone(),
-                admins.directory().admins_head().principal_id.clone(),
-            );
+            let _ = self
+                .staged
+                .authority_parents
+                .insert(group_id.clone(), admins);
         }
         self.finish_or_request_historical_envelopes(
             deps,

@@ -409,8 +409,12 @@ pub(super) fn verify_and_filter_staged_batch(
         for (_, eproj) in &verified_extras {
             collect_projection_group_refs(eproj, &mut refs);
         }
+        // An organization's policy counts only if a group of an accepted projection
+        // needed it. Otherwise the server could serve a made-up one for the rest.
         let organizations = tearleads_core::canonical::collect_btree_set(
-            refs.iter().map(|r| r.organization_id.clone()),
+            refs.iter()
+                .filter(|r| staged.authority_parents.contains_key(&r.head.principal_id))
+                .map(|r| r.organization_id.clone()),
         );
         let mut allowed = tearleads_core::canonical::collect_btree_set(
             refs.into_iter().map(|r| r.head.principal_id),
