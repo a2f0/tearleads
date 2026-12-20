@@ -1,6 +1,7 @@
 //! Access event ML-DSA-87 signing and canonical container/document manifest
 //! derivation backed by `tearleads-core`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -98,6 +99,9 @@ pub struct HistoricalGroupPrincipalHead {
     pub key_fingerprint: String,
     /// Verified member user IDs at this historical policy version.
     pub member_user_ids: Vec<String>,
+    /// What this version names as its members' identities, see
+    /// [`GroupPrincipalPolicyRef::member_identities`].
+    pub member_identities: BTreeMap<String, String>,
 }
 
 /// Verified current group principal policy summary (plus any verified historical
@@ -118,6 +122,9 @@ pub struct GroupPrincipalPolicyRef {
     pub encapsulation_public_key_b64: String,
     /// Active member user IDs in this current group head.
     pub member_user_ids: Vec<String>,
+    /// The `identityBundleFingerprint` of each member by user ID, as the policy names it.
+    /// Somebody who is missing here is not named: that never counts as a match.
+    pub member_identities: BTreeMap<String, String>,
     /// Verified historical heads and membership snapshots for referenced-version replay.
     pub historical_heads: Vec<HistoricalGroupPrincipalHead>,
 }
@@ -138,11 +145,24 @@ impl GroupPrincipalPolicyRef {
             state_hash: older.state_hash,
             key_fingerprint: older.key_fingerprint,
             member_user_ids: older.member_user_ids,
+            member_identities: older.member_identities,
         };
-        let mut seen = tearleads_core::canonical::collect_btree_set([newest.state_hash.clone()]);
         let known = std::mem::take(&mut newest.historical_heads).into_iter();
         for state in known.chain([head]).chain(older.historical_heads) {
-            if seen.insert(state.state_hash.clone()) {
+            let target = if state.state_hash == newest.state_hash {
+                Some(&mut newest.member_identities)
+            } else {
+                newest
+                    .historical_heads
+                    .iter_mut()
+                    .find(|h| h.state_hash == state.state_hash)
+                    .map(|h| &mut h.member_identities)
+            };
+            if let Some(identities) = target {
+                for (uid, fp) in state.member_identities {
+                    let _ = identities.entry(uid).or_insert(fp);
+                }
+            } else {
                 newest.historical_heads.push(state);
             }
         }
@@ -203,10 +223,25 @@ impl GroupPrincipalPolicyRef {
     /// head) on `(principalType, principalId, version, keyEpoch, stateHash, keyFingerprint)`
     /// AND `user_id` was a member at that exact referenced version.
     pub(super) fn is_user_member_at_referenced_head(&self, head: &Value, user_id: &str) -> bool {
+        let state = self.state_at_referenced_head(head);
+        state.is_some_and(|(members, _)| members.iter().any(|id| id == user_id))
+    }
+
+    /// The fingerprint that the state in `head` names as the identity of `user_id`.
+    pub(super) fn identity_at_referenced_head(&self, head: &Value, user_id: &str) -> Option<&str> {
+        let (_, identities) = self.state_at_referenced_head(head)?;
+        identities.get(user_id).map(String::as_str)
+    }
+
+    /// The members and their identities in the state that `head` refers to.
+    fn state_at_referenced_head(
+        &self,
+        head: &Value,
+    ) -> Option<(&[String], &BTreeMap<String, String>)> {
         if head.get("principalType").and_then(Value::as_str) != Some("group")
             || head.get("principalId").and_then(Value::as_str) != Some(self.principal_id.as_str())
         {
-            return false;
+            return None;
         }
         let ver = head.get("version").and_then(Value::as_u64);
         let ke = head.get("keyEpoch").and_then(Value::as_u64);
@@ -217,15 +252,15 @@ impl GroupPrincipalPolicyRef {
             && sh == Some(self.state_hash.as_str())
             && fp == Some(self.key_fingerprint.as_str())
         {
-            return self.member_user_ids.iter().any(|u| u == user_id);
+            return Some((&self.member_user_ids, &self.member_identities));
         }
-        self.historical_heads.iter().any(|h| {
+        let earlier = self.historical_heads.iter().find(|h| {
             ver == Some(h.version)
                 && ke == Some(h.key_epoch)
                 && sh == Some(h.state_hash.as_str())
                 && fp == Some(h.key_fingerprint.as_str())
-                && h.member_user_ids.iter().any(|u| u == user_id)
-        })
+        })?;
+        Some((&earlier.member_user_ids, &earlier.member_identities))
     }
 }
 

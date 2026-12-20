@@ -9,7 +9,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::principal_policy::PrincipalPolicyBundle;
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
@@ -19,12 +19,20 @@ use zeroize::Zeroizing;
 
 use super::SyncError;
 use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
+use super::executor::DefaultSyncLaneExecutor;
+use super::held_people::{HeldPeople, StoredPeople};
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
+use super::recipient_checkpoints::extract_member_identities;
+use super::remote_reset::run_sync_savepoint;
+use super::root_founders::Founders;
+use super::vouched_users::VouchedUsers;
+use crate::admin::policy_history_persist::store_verified_policy;
 
 #[derive(Debug)]
 pub(super) struct StagedPolicyCheckpoint {
+    pub(super) principal_type: &'static str,
     pub(super) principal_id: String,
     pub(super) organization_id: String,
     pub(super) version: i64,
@@ -40,7 +48,52 @@ pub(super) struct StagedGroupPolicyWarmup {
     pub(super) group_secret_keys_by_epoch_id:
         tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
+    /// Verified policies to store if their checkpoint is.
+    pub(super) histories: Vec<PrincipalPolicyBundle>,
     pub(super) authority_parents: BTreeMap<String, String>,
+    /// For the root folders that this device has not seen before.
+    pub(super) founders: Founders,
+    /// Unpinned policy signers held until their policy is retained and committed.
+    pub(super) policy_signers: HeldPeople,
+    /// Verified `(principal_type, principal_id)` -> held signer user IDs.
+    pub(super) policy_signer_refs: BTreeMap<(&'static str, String), BTreeSet<String>>,
+}
+
+impl StagedGroupPolicyWarmup {
+    /// The organization that this pass verified the group for.
+    pub(super) fn organization_of(&self, group_id: &str) -> Option<&str> {
+        self.checkpoints
+            .iter()
+            .find(|it| it.principal_type == "group" && it.principal_id == group_id)
+            .map(|it| it.organization_id.as_str())
+    }
+
+    /// Stages only the newest state of each policy, and returns whether this is it.
+    /// One pass can read a policy twice, and the second answer can be the older one.
+    pub(super) fn stage_checkpoint(&mut self, checkpoint: StagedPolicyCheckpoint) -> bool {
+        let same = |staged: &StagedPolicyCheckpoint| {
+            staged.principal_type == checkpoint.principal_type
+                && staged.principal_id == checkpoint.principal_id
+        };
+        let mut staged = self.checkpoints.iter().filter(|it| same(it));
+        if staged.any(|it| it.version > checkpoint.version) {
+            return false;
+        }
+        // Two states of one version both stay, so that the commit refuses them.
+        self.checkpoints.retain(|it| {
+            !same(it)
+                || (it.version == checkpoint.version && it.state_hash != checkpoint.state_hash)
+        });
+        self.checkpoints.push(checkpoint);
+        true
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.checkpoints.is_empty()
+            && self.policies.is_empty()
+            && self.group_secret_keys_by_epoch_id.is_empty()
+            && self.policy_signers.is_empty()
+            && self.policy_signer_refs.is_empty()
+    }
 }
 
 impl std::fmt::Debug for StagedGroupPolicyWarmup {
@@ -54,43 +107,92 @@ impl std::fmt::Debug for StagedGroupPolicyWarmup {
     }
 }
 
-/// Atomically commits staged group policy checkpoints (pinning organization
-/// ownership ONLY after the citing projection has been cryptographically
-/// verified) and merges verified group policies & KEM keys into the executor.
-pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
-    storage: &mut S,
+/// Persists staged policy checkpoints, organization ownership pins, verified
+/// policy bundles, and held signers of retained policies inside a transaction
+/// of the caller.
+pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    staged: &mut StagedGroupPolicyWarmup,
+    policy_vouched: &VouchedUsers,
+    now_iso: &str,
+) -> Result<StoredPeople, SyncError> {
+    for cp in &staged.checkpoints {
+        let _ = pin_principal_policy_owner(
+            tx,
+            cp.principal_type,
+            &cp.principal_id,
+            &cp.organization_id,
+        )?;
+        let _ = advance_principal_policy_checkpoint(
+            tx,
+            cp.principal_type,
+            &cp.principal_id,
+            &cp.organization_id,
+            cp.version,
+            &cp.state_hash,
+            now_iso,
+        )?;
+        let history = staged.histories.iter().find(|it| {
+            it.principal_type == cp.principal_type
+                && it.principal_id == cp.principal_id
+                && it.state_hash == cp.state_hash
+        });
+        if let Some(history) = history {
+            store_verified_policy(tx, history, cp.version)?;
+        }
+    }
+    std::mem::take(&mut staged.policy_signers).store_in(tx, policy_vouched)
+}
+
+/// Merges verified group policies and unwrapped KEM keys into executor memory
+/// once their checkpoints have committed.
+pub(super) fn apply_warmed_group_policies(
     staged: StagedGroupPolicyWarmup,
     group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     caller_keys: &mut CallerUnwrapKeys,
-    now_iso: &str,
-) -> Result<(), SyncError> {
-    if !staged.checkpoints.is_empty() {
-        run_in_savepoint(storage, "commit_group_policies", |tx| {
-            for cp in &staged.checkpoints {
-                let _ =
-                    pin_principal_policy_owner(tx, "group", &cp.principal_id, &cp.organization_id)?;
-                let _ = advance_principal_policy_checkpoint(
-                    tx,
-                    "group",
-                    &cp.principal_id,
-                    &cp.organization_id,
-                    cp.version,
-                    &cp.state_hash,
-                    now_iso,
-                )?;
-            }
-            Ok(())
-        })?;
-    }
+) {
     group_policies.extend(staged.policies);
     for (k, v) in staged.group_secret_keys_by_epoch_id.into_sorted_vec() {
         let _ = caller_keys.group_secret_keys_by_epoch_id.insert(k, v);
     }
-    Ok(())
+}
+
+/// Atomically commits staged group policy checkpoints (pinning organization
+/// ownership ONLY after the citing projection has been cryptographically
+/// verified), persists any held signers of those verified policies, and merges
+/// verified group policies & KEM keys into the executor.
+pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    mut staged: StagedGroupPolicyWarmup,
+    exec: &mut DefaultSyncLaneExecutor,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let stored_policy = if !staged.checkpoints.is_empty() || !staged.policy_signers.is_empty() {
+        let policy_vouched = VouchedUsers::signers_of_retained_policies(&staged, &BTreeSet::new())?;
+        run_sync_savepoint(storage, "commit_group_policies", |tx| {
+            persist_warmed_group_policies(tx, &mut staged, &policy_vouched, now_iso)
+        })?
+    } else {
+        StoredPeople::default()
+    };
+    let (_, _, _, group_policies, caller_keys) = exec.split_trust_mut();
+    apply_warmed_group_policies(staged, group_policies, caller_keys);
+    stored_policy.register(exec)
 }
 
 pub(super) fn group_epoch_id(pid: &str, key_epoch: u64, state_hash: &str) -> String {
     derive_principal_recipient_key_epoch_id("group", pid, key_epoch, state_hash)
+}
+
+fn missing_held_identities(
+    member_user_ids: &[String],
+    member_identities: &BTreeMap<String, String>,
+    held: &HeldPeople,
+) -> bool {
+    held.iter().any(|person| {
+        let uid = person.user_id();
+        member_user_ids.iter().any(|member| member == uid) && !member_identities.contains_key(uid)
+    })
 }
 
 pub(super) fn policy_satisfies_target(
@@ -98,11 +200,12 @@ pub(super) fn policy_satisfies_target(
     caller_keys: &CallerUnwrapKeys,
     target: &ExpectedPrincipalHead,
     author_user_id: &str,
+    held: &HeldPeople,
 ) -> bool {
     let Some(existing) = group_policies.get(&target.principal_id) else {
         return false;
     };
-    let (matched, caller_is_member) = if existing.version == target.version
+    let (matched, caller_is_member, needs_identities) = if existing.version == target.version
         && existing.key_epoch == target.key_epoch
         && existing.state_hash == target.state_hash
         && existing.key_fingerprint == target.key_fingerprint
@@ -110,6 +213,7 @@ pub(super) fn policy_satisfies_target(
         (
             true,
             existing.member_user_ids.iter().any(|u| u == author_user_id),
+            missing_held_identities(&existing.member_user_ids, &existing.member_identities, held),
         )
     } else if let Some(hist) = existing.historical_heads.iter().find(|h| {
         h.version == target.version
@@ -120,11 +224,12 @@ pub(super) fn policy_satisfies_target(
         (
             true,
             hist.member_user_ids.iter().any(|u| u == author_user_id),
+            missing_held_identities(&hist.member_user_ids, &hist.member_identities, held),
         )
     } else {
-        (false, false)
+        (false, false, false)
     };
-    if !matched {
+    if !matched || needs_identities {
         return false;
     }
     if !caller_is_member {
@@ -171,6 +276,7 @@ pub(super) fn parse_verified_group_policy_ref(
                     state_hash: sh.to_owned(),
                     key_fingerprint: fp.to_owned(),
                     member_user_ids: extract_projection_user_ids(entry.get("projection")),
+                    member_identities: extract_member_identities(entry.get("projection")),
                 });
             }
         }
@@ -183,6 +289,7 @@ pub(super) fn parse_verified_group_policy_ref(
         key_fingerprint: req_str("keyFingerprint")?,
         encapsulation_public_key_b64: req_str("encapsulationPublicKey")?,
         member_user_ids: extract_projection_user_ids(bundle.get("currentProjection")),
+        member_identities: extract_member_identities(bundle.get("currentProjection")),
         historical_heads,
     })
 }
@@ -290,54 +397,6 @@ pub(super) fn unwrap_matching_member_envelope(
         return Ok(Some(sk));
     }
     Ok(None)
-}
-
-/// Extracts the single group `principalId` referenced as `externalAuthority`
-/// across a principal policy bundle's `currentState` and `previousStates`, if any.
-pub(super) fn extract_bundle_external_authority_id(
-    bundle: &Value,
-) -> Result<Option<String>, SyncError> {
-    let mut found: Option<String> = None;
-    let mut inspect_state = |state: &Value| -> Result<(), SyncError> {
-        let Some(ext) = state.get("externalAuthority").filter(|v| !v.is_null()) else {
-            return Ok(());
-        };
-        let ptype = ext.get("principalType").and_then(Value::as_str);
-        let pid = ext
-            .get("principalId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
-        if ptype != Some("group") {
-            return Err(SyncError::protocol(
-                "principal policy externalAuthority must reference a group",
-            ));
-        }
-        let Some(pid) = pid else {
-            return Err(SyncError::protocol(
-                "principal policy externalAuthority missing principalId",
-            ));
-        };
-        if let Some(ref existing) = found
-            && existing != pid
-        {
-            return Err(SyncError::protocol(
-                "principal policy bundle cites multiple externalAuthority principals",
-            ));
-        }
-        found = Some(pid.to_owned());
-        Ok(())
-    };
-    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
-        for entry in prev {
-            if let Some(st) = entry.get("state") {
-                inspect_state(st)?;
-            }
-        }
-    }
-    if let Some(cur) = bundle.get("currentState") {
-        inspect_state(cur)?;
-    }
-    Ok(found)
 }
 
 type PolicyHeadKey = (u64, u64, String, String);

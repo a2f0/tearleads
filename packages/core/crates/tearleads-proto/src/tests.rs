@@ -194,7 +194,6 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::InspectDocumentHistoryRequest>();
     assert_zeroize_on_drop::<engine_v1::AuthoredPrincipalMutation>();
     assert_zeroize_on_drop::<engine_v1::SearchDocumentsRequest>();
-    assert_zeroize_on_drop::<engine_v1::SearchContainersRequest>();
     assert_zeroize_on_drop::<engine_v1::ExplorerSliceParams>();
     assert_zeroize_on_drop::<engine_v1::ContainerSearchItem>();
     assert_zeroize_on_drop::<engine_v1::CalendarItem>();
@@ -217,7 +216,6 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::SyncOnWsFrameRequest>();
     assert_zeroize_on_drop::<engine_v1::OpenGroupNameRequest>();
     assert_zeroize_on_drop::<engine_v1::OpenGroupNameResponse>();
-    assert_zeroize_on_drop::<engine_v1::RemoteKekKeyringEntry>();
     assert_zeroize_on_drop::<engine_v1::RemoteContainerMutationRequest>();
     assert_zeroize_on_drop::<engine_v1::RemoteRootKeys>();
     assert_zeroize_on_drop::<engine_v1::RemoteDeviceActor>();

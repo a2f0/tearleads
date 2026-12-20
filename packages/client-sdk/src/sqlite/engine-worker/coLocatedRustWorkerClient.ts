@@ -14,11 +14,15 @@ import {
   wipeRawProtoResponse,
 } from "./coLocatedRustWorkerCommandRunner";
 import {
+  type CoLocatedRustDedicatedWorker,
   type CoLocatedRustWorkerRequest,
   type CoLocatedRustWorkerResultPayload,
+  describeBrokenWorker,
   isCoLocatedRustWorkerResponse,
   zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
+import { EngineLostError } from "./engineLostError";
+import { EngineWorkerLoader } from "./engineWorkerLoader";
 import {
   type CoLocatedEngineOpenOptions,
   stripBlobKeyFromOpenOptions,
@@ -28,28 +32,11 @@ export type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustCommandTypes";
-
-/** Minimal Dedicated Worker surface for the co-located Rust engine worker. */
-export interface CoLocatedRustDedicatedWorker {
-  postMessage(
-    message: CoLocatedRustWorkerRequest,
-    transfer?: Transferable[],
-  ): void;
-  addEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  addEventListener(type: "error", listener: (event: Event) => void): void;
-  removeEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  removeEventListener(type: "error", listener: (event: Event) => void): void;
-  terminate(): void;
-}
+export type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
 
 export type CoLocatedRustWorkerClientStatus =
   | "idle"
+  | "loading"
   | "opening"
   | "ready"
   | "deleting"
@@ -66,6 +53,7 @@ interface ActiveWorkerBinding {
 
 type WorkerClientState =
   | { readonly status: "idle" }
+  | { readonly status: "loading"; readonly loader: EngineWorkerLoader }
   | ({ readonly status: "opening" } & ActiveWorkerBinding)
   | ({ readonly status: "ready" } & ActiveWorkerBinding)
   | ({ readonly status: "deleting" } & ActiveWorkerBinding)
@@ -88,13 +76,6 @@ function transferableBuffer(bytes: Uint8Array | undefined): Transferable[] {
     bytes.byteLength === bytes.buffer.byteLength
     ? [bytes.buffer]
     : [];
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  return String(error);
 }
 
 /**
@@ -146,20 +127,38 @@ export class CoLocatedRustWorkerClient {
     return this.state.status !== "idle";
   }
 
-  start(onReady: () => void): void {
-    if (this.state.status !== "idle") {
-      this.teardownBinding(
-        this.state,
-        "Co-located Rust engine worker restarted.",
-      );
-    }
-    const worker = this.createWorker();
+  /**
+   * Starts a worker, in place of the one there may be. `onLoaded` runs once its
+   * script does, `onReady` once its database is open.
+   */
+  start(onReady: () => void, onLoaded?: () => void): void {
+    this.teardown("Co-located Rust engine worker restarted.");
+    const loader = new EngineWorkerLoader(
+      this.createWorker,
+      this.openTimeoutMs,
+      (worker) => {
+        this.open(worker, onReady);
+        onLoaded?.();
+      },
+      this.onFailure,
+    );
+    this.state = { loader, status: "loading" };
+    loader.request();
+  }
+
+  /** Asks for the worker once more if its script does not run yet. */
+  requestAgain(): void {
+    if (this.state.status === "loading") this.state.loader.request();
+  }
+
+  private open(worker: CoLocatedRustDedicatedWorker, onReady: () => void) {
     const generation = this.nextGeneration;
     this.nextGeneration += 1;
 
     const messageListener = (event: MessageEvent<unknown>) => {
       if (
         this.state.status === "idle" ||
+        this.state.status === "loading" ||
         this.state.generation !== generation
       ) {
         // An answer from a worker this client has let go of.
@@ -197,11 +196,7 @@ export class CoLocatedRustWorkerClient {
       ) {
         return;
       }
-      const message =
-        typeof Reflect.get(event, "message") === "string"
-          ? String(Reflect.get(event, "message"))
-          : "Co-located Rust engine worker crashed.";
-      this.onFailure(message);
+      this.onFailure(describeBrokenWorker(event));
     };
 
     const commands = createCoLocatedRustWorkerCommandRunner({
@@ -212,7 +207,7 @@ export class CoLocatedRustWorkerClient {
           this.state.generation !== generation
         ) {
           return Promise.reject(
-            new Error("Co-located Rust engine worker is not ready."),
+            new EngineLostError("Co-located Rust engine worker is not ready."),
           );
         }
         const id = this.nextRequestId;
@@ -239,13 +234,14 @@ export class CoLocatedRustWorkerClient {
   ): Promise<CoLocatedRustEngineResultPayload> {
     if (this.state.status !== "ready") {
       return Promise.reject(
-        new Error("Co-located Rust engine worker is not ready."),
+        new EngineLostError("Co-located Rust engine worker is not ready."),
       );
     }
     return this.state.commands.run(command);
   }
 
   async deleteDatabase(): Promise<void> {
+    if (this.state.status === "loading") await this.state.loader.whenLoaded();
     if (this.state.status !== "opening" && this.state.status !== "ready") {
       throw new Error("Co-located Rust engine worker is not active.");
     }
@@ -268,27 +264,24 @@ export class CoLocatedRustWorkerClient {
         this.state.status === "deleting" &&
         this.state.generation === binding.generation
       ) {
-        this.teardownBinding(binding, describeError(error));
-        this.onFailure(describeError(error));
+        this.teardownBinding(binding, describeBrokenWorker(error));
+        this.onFailure(describeBrokenWorker(error));
       }
       throw error;
     }
   }
 
   stop(immediate: boolean): Promise<void> {
-    if (this.state.status === "idle") {
+    // A worker that does not run yet has nothing to close.
+    if (
+      immediate ||
+      this.state.status === "idle" ||
+      this.state.status === "loading"
+    ) {
+      this.teardown("Co-located Rust engine worker stopped.");
       return Promise.resolve();
     }
-    if (this.state.status === "stopping") {
-      if (immediate) {
-        this.teardownBinding(
-          this.state,
-          "Co-located Rust engine worker stopped.",
-        );
-        return Promise.resolve();
-      }
-      return this.state.stopPromise;
-    }
+    if (this.state.status === "stopping") return this.state.stopPromise;
     const binding: ActiveWorkerBinding = {
       commands: this.state.commands,
       errorListener: this.state.errorListener,
@@ -296,10 +289,6 @@ export class CoLocatedRustWorkerClient {
       messageListener: this.state.messageListener,
       worker: this.state.worker,
     };
-    if (immediate) {
-      this.teardownBinding(binding, "Co-located Rust engine worker stopped.");
-      return Promise.resolve();
-    }
     const stopPromise = this.performGracefulStop(binding);
     this.state = { ...binding, status: "stopping", stopPromise };
     return stopPromise;
@@ -388,7 +377,7 @@ export class CoLocatedRustWorkerClient {
       if (!this.isOpeningGeneration(generation)) {
         return;
       }
-      this.onFailure(describeError(error));
+      this.onFailure(describeBrokenWorker(error));
     }
   }
 
@@ -420,7 +409,7 @@ export class CoLocatedRustWorkerClient {
       } catch (error: unknown) {
         clearTimeout(timeoutId);
         this.pending.delete(request.id);
-        reject(new Error(describeError(error)));
+        reject(new Error(describeBrokenWorker(error)));
       } finally {
         // A transferred frame is already gone from this thread; one that was
         // copied, or never posted, is zeroed here.
@@ -429,9 +418,20 @@ export class CoLocatedRustWorkerClient {
     });
   }
 
+  private teardown(reason: string): void {
+    if (this.state.status === "loading") {
+      const { loader } = this.state;
+      this.state = { status: "idle" };
+      loader.cancel(reason);
+    } else if (this.state.status !== "idle") {
+      this.teardownBinding(this.state, reason);
+    }
+  }
+
   private teardownBinding(binding: ActiveWorkerBinding, reason: string): void {
     if (
       this.state.status !== "idle" &&
+      this.state.status !== "loading" &&
       this.state.generation === binding.generation
     ) {
       this.state = { status: "idle" };
@@ -441,7 +441,7 @@ export class CoLocatedRustWorkerClient {
     binding.worker.terminate();
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeoutId);
-      pending.reject(new Error(reason));
+      pending.reject(new EngineLostError(reason));
     }
     this.pending.clear();
   }

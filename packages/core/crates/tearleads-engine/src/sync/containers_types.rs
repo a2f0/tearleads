@@ -116,8 +116,6 @@ pub struct ContainerSummaryWire {
     pub metadata_document_id: String,
     /// Optional system slot (`sys_v1_...`).
     pub system_slot: Option<String>,
-    /// Optional 64-hex `restorationId` proving restored access past a tombstone.
-    pub restoration_id: Option<String>,
     /// Server hint indicating whether this container has accessible child containers.
     pub has_child_containers: bool,
     /// Server-advertised metadata document update count (`0` when absent or empty).
@@ -280,6 +278,8 @@ pub struct ParentLaneCrawlOutcome {
     pub metadata_sync_container_ids: Vec<(String, String)>,
     /// Containers skipped due to an active tombstone fence.
     pub fenced_container_ids: Vec<String>,
+    /// Whether one of them now owes a read of its signed state.
+    pub owes_restoration: bool,
     /// Containers tombstoned and cascaded locally.
     pub tombstoned_container_ids: Vec<String>,
     /// Whether any non-terminal parked `container.create` intent (`Unavailable`,
@@ -312,14 +312,13 @@ pub struct DocumentLaneCrawlOutcome {
     /// Total pages consumed.
     pub pages_fetched: usize,
     /// True once any page in this crawl skipped a listing or tombstone due to a
-    /// replayable `document.placement` intent; later pages keep holding the
-    /// durable lane watermark back so the skipped item is not lost.
+    /// replayable `document.placement` intent, or a listing of a document that
+    /// this device has yet to create; later pages keep holding the durable lane
+    /// watermark back so the skipped item is not lost.
     pub skipped_for_placement: bool,
-    /// True when discovery deferred an ambiguous multi-target pending local
-    /// create to the verified 409 retry path, or adopted a local-only document
-    /// and queued a replayable `document.placement` intent (including for
-    /// seedless `update_count == 0` documents), so the runtime should wake the
-    /// local-intent replay lane.
+    /// True when discovery left a pending local create to the verified 409 retry
+    /// path, or met a replayable `document.placement` intent of a document made
+    /// here, so the runtime should wake the local-intent replay lane.
     pub wake_local_intents: bool,
 }
 
@@ -327,6 +326,7 @@ pub(super) fn build_discovered_document_record(
     app_kind: &str,
     local_id: String,
     item: &ContainerDocumentSummaryWire,
+    peer_salt: &str,
     now_iso: &str,
 ) -> tearleads_client::repos::documents::DocumentRecord {
     tearleads_client::repos::documents::DocumentRecord {
@@ -339,7 +339,7 @@ pub(super) fn build_discovered_document_record(
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: Some(peer_salt.to_owned()),
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,

@@ -40,28 +40,38 @@ pub(super) fn call_ok(
 
 pub(super) fn setup_sync(authenticated: bool) -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().unwrap();
+    let state = start_app(&host, "u-1", authenticated);
+    (host, state)
+}
+
+/// Starts the app of `user_id` on what `host` has stored.
+pub(super) fn start_app(
+    host: &NativeCallbackHost,
+    user_id: &str,
+    authenticated: bool,
+) -> WasmEngineState {
     let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(host, &mut state, "migrateSchema", &json!({}));
     let _ = call_ok(
-        &host,
+        host,
         &mut state,
         "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),
+        &json!({ "apiOrigin": "https://api.example", "userId": user_id, "deviceId": "dev-1" }),
     );
     if authenticated {
         let _ = call_ok(
-            &host,
+            host,
             &mut state,
             "syncSetSession",
             &json!({
-                "userId": "u-1",
+                "userId": user_id,
                 "token": "tok-initial",
                 "issuedAtMs": 1_775_044_800_000_u64,
                 "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 },
             }),
         );
     }
-    (host, state)
+    state
 }
 
 pub(super) fn first_http(result: &Value) -> (u64, String, String, Value) {

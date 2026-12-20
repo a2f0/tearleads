@@ -128,7 +128,8 @@ function transitionLoadingState(
   if (event.type === "load-failed" && state.request === event.request) {
     return {
       devices: state.devices,
-      error: event.message,
+      // Why the list was read again matters more than that it could not be.
+      error: state.error ?? event.message,
       mutation: { status: "idle" },
       status: "ready",
     };

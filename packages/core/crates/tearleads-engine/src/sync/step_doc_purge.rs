@@ -18,6 +18,7 @@ use super::document_stale_heal_support::req_field;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::executor_principals::commit_warmed_group_policies;
 use super::mutations::author::derive_container_manifest_from_state;
 use super::mutations::wire_types::is_already_deleted_container_error;
 use super::purge::{DocumentPurgeLocalMode, verify_and_commit_document_purge_proof_with_mode};
@@ -25,6 +26,7 @@ use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
+use super::step_policy_warmup::GroupPolicyWarmupStep;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::{SyncError, WriterKeyMap, is_sha256_hex, validate_path_segment};
 
@@ -56,6 +58,12 @@ enum PurgeRecoveryPhase {
     FetchContainerProjection {
         targets: Box<ParsedPurgeTargets>,
         sub: Box<FetchVerifiedProjectionStep>,
+    },
+    /// No read of the folder brought the groups that its pinned path names.
+    WarmPathPolicies {
+        targets: Box<ParsedPurgeTargets>,
+        path: Value,
+        sub: Box<GroupPolicyWarmupStep>,
     },
     WarmPurgeSigner {
         targets: Box<ParsedPurgeTargets>,
@@ -135,7 +143,14 @@ impl RecoverDocumentPurgeStep {
                         // kept serves instead if this device has verified it.
                         Err(err) if is_already_deleted_container_error(&err) => {
                             let path = pinned_purge_path(deps.storage, &targets.proof)?;
-                            SyncStepProgress::Done(path.ok_or(err)?)
+                            let path = path.ok_or(err)?;
+                            let sub = GroupPolicyWarmupStep::for_projections(deps, &[&path]);
+                            self.phase = PurgeRecoveryPhase::WarmPathPolicies {
+                                targets,
+                                path,
+                                sub: Box::new(sub),
+                            };
+                            continue;
                         }
                         progress => progress?,
                     };
@@ -154,6 +169,14 @@ impl RecoverDocumentPurgeStep {
                                 return Ok(SyncStepProgress::Done(()));
                             }
                         }
+                    }
+                }
+                PurgeRecoveryPhase::WarmPathPolicies { targets, path, sub } => {
+                    let incoming = incoming.take();
+                    if let Some(req) =
+                        self.warm_path_policies(deps, incoming, warmed_users, targets, path, sub)?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
                 PurgeRecoveryPhase::WarmPurgeSigner {
@@ -177,6 +200,30 @@ impl RecoverDocumentPurgeStep {
                     }
                 },
                 PurgeRecoveryPhase::Done => return Ok(SyncStepProgress::Done(())),
+            }
+        }
+    }
+
+    /// Loads the groups of a pinned path, and then goes on as after a read of it.
+    fn warm_path_policies<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+        targets: Box<ParsedPurgeTargets>,
+        path: Value,
+        mut sub: Box<GroupPolicyWarmupStep>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, warmed_users)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = PurgeRecoveryPhase::WarmPathPolicies { targets, path, sub };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(staged) => {
+                commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
+                deps.exec.note_trust_commit();
+                let _ = self.try_commit_or_enter_signer_warmup(deps, targets, path)?;
+                Ok(None)
             }
         }
     }

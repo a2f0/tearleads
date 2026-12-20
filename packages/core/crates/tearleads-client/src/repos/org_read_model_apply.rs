@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::org_ops::delete_ordinary_org_provisioning_attempt_by_organization_id;
 use super::org_read_model::{load_org_groups, load_org_read_model_state};
 use super::org_read_model_lanes::{apply_directory_lane, apply_grants_lane, apply_groups_lane};
 use super::org_read_model_types::{
@@ -379,6 +380,11 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
                     &input.state.cursor,
                     &input.state.updated_at,
                 )?;
+                let _ = delete_ordinary_org_provisioning_attempt_by_organization_id(
+                    tx,
+                    &input.requester_user_id,
+                    &input.organization_id,
+                )?;
                 return Ok(ApplyOrgReadModelOutcome::AlreadyApplied);
             }
             return Ok(ApplyOrgReadModelOutcome::Stale);
@@ -440,6 +446,11 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
         if let Some(grants) = &input.grants {
             apply_grants_lane(tx, &input.organization_id, grants)?;
         }
+        let _ = delete_ordinary_org_provisioning_attempt_by_organization_id(
+            tx,
+            &input.requester_user_id,
+            &input.organization_id,
+        )?;
         Ok(ApplyOrgReadModelOutcome::Applied)
     })
 }

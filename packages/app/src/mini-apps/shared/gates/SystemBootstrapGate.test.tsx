@@ -73,6 +73,7 @@ test("only a wait that a reload ends replaces an app that is open", () => {
   expect(databaseBlock("ready", null)).toBeNull();
   expect(databaseBlock("ready", "other-version")).toBe("other-version");
   expect(databaseBlock("ready", "stopped")).toBe("stopped");
+  expect(databaseBlock("ready", "busy")).toBeNull();
   expect(databaseBlock("idle", "busy")).toBe("busy");
   // "Retry" opens nothing while another version holds the database.
   expect(databaseBlock("error", "other-version")).toBe("other-version");

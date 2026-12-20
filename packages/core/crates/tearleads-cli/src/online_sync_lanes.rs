@@ -7,19 +7,19 @@ use std::time::Instant;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
-use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
 use crate::online_sync::check_deadline;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
-use crate::trace::Tracer;
+use crate::online_sync_refusals::{
+    ContainerBatchSyncOutcome, RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal,
+};
 
 const CONTAINER_PROJECTION_BATCH_SIZE: usize = 24;
-const DOCUMENT_PROJECTION_BATCH_SIZE: usize = 32;
 
 /// Options controlling a [`CliSyncSession::sync_documents_batch`] run.
 #[derive(Debug, Clone, Copy, Default)]
@@ -43,7 +43,7 @@ fn map_container_projection_err(container_id: &str, err: SyncError) -> CliError 
     }
 }
 
-fn map_document_projection_err(document_id: &str, err: SyncError) -> CliError {
+pub(crate) fn map_document_projection_err(document_id: &str, err: SyncError) -> CliError {
     match err {
         SyncError::HttpStatus {
             status, message, ..
@@ -76,21 +76,68 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let mut projections = BTreeMap::new();
-        let mut metadata_ready = BTreeSet::new();
+        let out = self.sync_containers_and_metadata_with_refusals(
+            storage, client, crypto, rng, containers, now_iso, deadline, false,
+        )?;
+        Ok((out.projections, out.metadata_ready))
+    }
+
+    /// Variant of [`Self::sync_containers_and_metadata`] that can skip folders
+    /// failing cryptographic/integrity verification when `continue_on_refusal`
+    /// is set, recording each refusal while continuing to verify the rest.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_containers_and_metadata_with_refusals<S, H, K, C, R>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        containers: &[ContainerRecord],
+        now_iso: &str,
+        deadline: Option<Instant>,
+        continue_on_refusal: bool,
+    ) -> Result<ContainerBatchSyncOutcome, CliError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut out = ContainerBatchSyncOutcome::default();
         for chunk in containers.chunks(CONTAINER_PROJECTION_BATCH_SIZE) {
             for (idx, ctr) in chunk.iter().enumerate() {
                 check_deadline(deadline, "syncing container metadata")?;
-                let (proj, ready) = self.sync_one_container_in_chunk(
-                    storage, client, crypto, rng, chunk, idx, ctr, now_iso,
-                )?;
-                let _ = projections.insert(ctr.id.clone(), proj);
-                if ready {
-                    let _ = metadata_ready.insert(ctr.id.clone());
+                match self.sync_one_container_in_chunk(
+                    storage,
+                    client,
+                    crypto,
+                    rng,
+                    chunk,
+                    idx,
+                    ctr,
+                    now_iso,
+                    continue_on_refusal,
+                ) {
+                    Ok((proj, ready)) => {
+                        let _ = out.projections.insert(ctr.id.clone(), proj);
+                        if ready {
+                            let _ = out.metadata_ready.insert(ctr.id.clone());
+                        }
+                    }
+                    Err(err) if continue_on_refusal && cli_err_is_item_refusal(&err) => {
+                        out.refused_containers.push(ctr.clone());
+                        out.refused_items.push(RefusedSyncItem {
+                            kind: RefusedItemKind::Folder,
+                            id: ctr.id.clone(),
+                            reason: err.to_string(),
+                        });
+                    }
+                    Err(err) => return Err(err),
                 }
             }
         }
-        Ok((projections, metadata_ready))
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -104,6 +151,7 @@ impl CliSyncSession {
         idx: usize,
         ctr: &ContainerRecord,
         now_iso: &str,
+        continue_on_refusal: bool,
     ) -> Result<(Value, bool), CliError>
     where
         S: StoragePort + ?Sized,
@@ -112,68 +160,81 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let Some(meta_doc_id) = ctr
-            .metadata_document_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
+        let Some(mut meta_doc_id) = ctr.metadata_document_id.clone().filter(|s| !s.is_empty())
         else {
             let proj = self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
             return Ok((proj, false));
         };
-        let extra_pairs: Vec<(String, String)> =
-            if self.executor.has_prefetched_doc_projection(meta_doc_id) {
-                Vec::new()
-            } else {
-                chunk
-                    .get(idx + 1..)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(|other| {
-                        let mid = other
-                            .metadata_document_id
-                            .as_deref()
-                            .filter(|s| !s.is_empty())?;
-                        (!self.executor.has_prefetched_doc_projection(mid))
-                            .then(|| (other.id.clone(), mid.to_owned()))
-                    })
-                    .collect()
-            };
-        match self.executor.sync_document_with_prefetch(
-            storage,
-            client,
-            crypto,
-            rng,
-            &mut self.held_citations,
-            CONTAINER_METADATA_APP_KIND,
-            &ctr.id,
-            meta_doc_id,
-            DocumentSyncPrefetchOptions {
-                extra_prefetch_doc_ids: Vec::new(),
-                extra_prefetch_meta_containers: extra_pairs,
-                pull_only: true,
-            },
-            now_iso,
-        ) {
-            Ok(_) => {
-                let proj = match self
-                    .executor
-                    .cached_container_projection(storage, &ctr.id)?
-                    .cloned()
-                {
-                    Some(cached) => cached,
-                    None => {
-                        self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?
-                    }
-                };
-                Ok((proj, true))
+        let mut is_name_read = false;
+        // Twice at most: the signed head can name another document than the listing did.
+        for _ in 0..2 {
+            let extra_pairs = self.names_to_prefetch(chunk, idx, &meta_doc_id);
+            match self.sync_doc_with_optional_isolation(
+                storage,
+                client,
+                crypto,
+                rng,
+                CONTAINER_METADATA_APP_KIND,
+                &ctr.id,
+                &meta_doc_id,
+                DocumentSyncPrefetchOptions {
+                    extra_prefetch_doc_ids: Vec::new(),
+                    extra_prefetch_meta_containers: extra_pairs,
+                    pull_only: true,
+                },
+                now_iso,
+                continue_on_refusal,
+            ) {
+                Ok(_) => {}
+                Err(SyncError::MetadataDocumentMissing { .. }) => {
+                    let proj =
+                        self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
+                    return Ok((proj, false));
+                }
+                Err(err) => return Err(map_container_projection_err(&ctr.id, err)),
             }
-            Err(SyncError::MetadataDocumentMissing { .. }) => {
-                let proj =
-                    self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
-                Ok((proj, false))
+            let held = get_container(storage, &ctr.id).map_err(SyncError::from)?;
+            let signed_id = held
+                .and_then(|c| c.metadata_document_id)
+                .unwrap_or_default();
+            is_name_read = signed_id == meta_doc_id;
+            if is_name_read || signed_id.is_empty() {
+                break;
             }
-            Err(err) => Err(map_container_projection_err(&ctr.id, err)),
+            meta_doc_id = signed_id;
         }
+        let cached = self
+            .executor
+            .cached_container_projection(storage, &ctr.id)?;
+        let proj = match cached.cloned() {
+            Some(cached) => cached,
+            None => self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?,
+        };
+        Ok((proj, is_name_read))
+    }
+
+    /// The name documents of the folders after `idx`, to be asked for together with
+    /// `meta_doc_id`, unless that one is here already.
+    fn names_to_prefetch(
+        &self,
+        chunk: &[ContainerRecord],
+        idx: usize,
+        meta_doc_id: &str,
+    ) -> Vec<(String, String)> {
+        if self.executor.has_prefetched_doc_projection(meta_doc_id) {
+            return Vec::new();
+        }
+        let later = chunk.get(idx + 1..).unwrap_or(&[]).iter();
+        later
+            .filter_map(|other| {
+                let mid = other
+                    .metadata_document_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())?;
+                (!self.executor.has_prefetched_doc_projection(mid))
+                    .then(|| (other.id.clone(), mid.to_owned()))
+            })
+            .collect()
     }
 
     fn verify_container_fallback<S, H, K, C>(
@@ -325,102 +386,5 @@ impl CliSyncSession {
                 now_iso,
             )
             .map_err(|err| map_document_projection_err(document_id, err))
-    }
-
-    /// Syncs a batch of `(local_id, document_id)` documents (with batched
-    /// projection prefetching) and optionally hydrates attachment blobs in
-    /// hydrate-only mode via [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sync_documents_batch<H, K, C, R>(
-        &mut self,
-        store: &mut NativeAccountStore,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        targets: &[(String, String)],
-        options: DocumentBatchSyncOptions,
-        now_iso: &str,
-        deadline: Option<Instant>,
-        tracer: &Tracer,
-    ) -> Result<(usize, usize), CliError>
-    where
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
-        let mut synced_docs = 0_usize;
-        let mut hydrated_blobs = 0_usize;
-        for chunk in targets.chunks(DOCUMENT_PROJECTION_BATCH_SIZE) {
-            for (idx, (local_id, doc_id)) in chunk.iter().enumerate() {
-                check_deadline(deadline, "syncing documents")?;
-                if get_document_purge_checkpoint(store.db_mut(), doc_id)?.is_some() {
-                    continue;
-                }
-                let extra_ids: Vec<String> = if self.executor.has_prefetched_doc_projection(doc_id)
-                {
-                    Vec::new()
-                } else {
-                    chunk
-                        .get(idx + 1..)
-                        .unwrap_or(&[])
-                        .iter()
-                        .filter(|(_, other_id)| {
-                            !self.executor.has_prefetched_doc_projection(other_id)
-                        })
-                        .map(|(_, other_id)| other_id.clone())
-                        .collect()
-                };
-                match self.executor.sync_document_with_prefetch(
-                    store.db_mut(),
-                    client,
-                    crypto,
-                    rng,
-                    &mut self.held_citations,
-                    DOCUMENTS_APP_KIND,
-                    local_id,
-                    doc_id,
-                    DocumentSyncPrefetchOptions {
-                        extra_prefetch_doc_ids: extra_ids,
-                        extra_prefetch_meta_containers: Vec::new(),
-                        pull_only: options.pull_only,
-                    },
-                    now_iso,
-                ) {
-                    Ok(DocumentSyncPassOutcome::Synced) => {}
-                    Ok(DocumentSyncPassOutcome::TerminallyPurged) => continue,
-                    Err(SyncError::MissingPurgeProof) if options.ignore_missing => continue,
-                    Err(SyncError::HttpStatus { status, .. })
-                        if options.ignore_missing && (status == 404 || status == 410) =>
-                    {
-                        continue;
-                    }
-                    Err(err) => return Err(map_document_projection_err(doc_id, err)),
-                }
-                synced_docs += 1;
-                if options.include_blobs {
-                    let (db, blobs) = store.split_mut();
-                    let downloads = self.executor.hydrate_attachments_with_downloads(
-                        db,
-                        client,
-                        blobs,
-                        crypto,
-                        rng,
-                        &mut self.held_citations,
-                        local_id,
-                        doc_id,
-                        now_iso,
-                    )?;
-                    if !downloads.is_empty() {
-                        tracer.event(&format!(
-                            "hydrated {} attachment(s) for document {synced_docs}",
-                            downloads.len()
-                        ));
-                    }
-                    hydrated_blobs += downloads.len();
-                }
-            }
-        }
-        Ok((synced_docs, hydrated_blobs))
     }
 }

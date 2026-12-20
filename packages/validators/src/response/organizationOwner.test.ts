@@ -46,3 +46,14 @@ test("directory ownership rejects malformed flags", () => {
     ).toBe(false);
   }
 });
+
+test("a directory row may name the user's newest key epoch", () => {
+  const row = { ...user, isPersonalOrganizationOwner: false };
+  const accepts = (value: object) =>
+    OrganizationDirectoryUserResponseSchema.safeParse(value).success;
+  expect(accepts(row)).toBe(true);
+  expect(accepts({ ...row, userKeyEpoch: 2 })).toBe(true);
+  for (const userKeyEpoch of [0, -1, 1.5, "2", null]) {
+    expect(accepts({ ...row, userKeyEpoch })).toBe(false);
+  }
+});

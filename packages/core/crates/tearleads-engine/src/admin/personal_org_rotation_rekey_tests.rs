@@ -1,0 +1,209 @@
+//! The folders that a rotation of a personal organization's group rekeys.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+
+use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
+
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::hex_lower;
+use crate::sync::mutations::unwrap_container_kek_path_for_mutation;
+use crate::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
+use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng, make_ctx, signer_keys_for};
+use crate::test_support::TestRng;
+
+use super::personal_org_rotation_rekey::{RekeyPlanState, plan_rekeys_for_ids};
+
+/// The group may open the root and the folder at the bottom. The one between them
+/// has no grant, so the server does not name it.
+#[test]
+fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
+    let mut world = World::new();
+    let alice = &world.alice;
+    let root = &world.other.writer_projection;
+    let between = folder_in(&mut TestRng(61), root, "ctr-between", alice);
+    let bottom = folder_in(&mut TestRng(62), &between, "ctr-bottom", alice);
+    let keys = alice.caller_keys();
+    let old = unwrap_container_kek_path_for_mutation(
+        &PureRustBulkCrypto,
+        &between,
+        &keys,
+        &StringMap::new(),
+    )
+    .unwrap();
+    let targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let groups = StringMap::new();
+    let signers = signer_keys_for(&[alice]);
+    let ctx = make_ctx(alice, &keys, &targets, &groups, &signers);
+    let mut state = RekeyPlanState {
+        projections_by_id: BTreeMap::from([
+            ("ctr-other".to_owned(), root.clone()),
+            ("ctr-bottom".to_owned(), bottom),
+        ]),
+        authored_paths: Vec::new(),
+        temp_keks: StringMap::new(),
+        heads: Vec::new(),
+        requests: Vec::new(),
+    };
+    let ids = ["ctr-bottom".to_owned(), "ctr-other".to_owned()];
+    let rng = &mut SplitMixRng(0x4E);
+    let db = &mut world.db;
+    plan_rekeys_for_ids(db, &PureRustBulkCrypto, rng, &ctx, &ids, &mut state).unwrap();
+
+    let order: Vec<&str> = state
+        .heads
+        .iter()
+        .map(|h| h.container_id.as_str())
+        .collect();
+    assert_eq!(order, ["ctr-other", "ctr-between", "ctr-bottom"]);
+    let sent: Vec<RecordedRequest> = state
+        .requests
+        .into_iter()
+        .map(|body| RecordedRequest {
+            url: String::new(),
+            body: Some(body),
+        })
+        .collect();
+    let level = between["containerKeks"].as_array().unwrap().last().unwrap();
+    let old = old
+        .get(level["containerKeyEpochId"].as_str().unwrap())
+        .unwrap();
+    let pair = derive_container_kek_wrapping_key_pair("ctr-between", old).unwrap();
+    let fingerprint = hex_lower(&sha256_bytes(&pair.public_key));
+    assert_eq!(opened_with(&sent, &[(&pair.secret_key, &fingerprint)]), 0);
+}
+
+fn sync_same_epoch_v2(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    dana: &crate::sync_device_chain_tests::DeviceChainFixture,
+) -> (crate::sync::device_chain::SyncedUserDeviceChain, String) {
+    use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
+    use crate::sync::unread_people_tests::guards::same_epoch_v2_link;
+    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync_device_chain_tests::pin_fixture_root_identity;
+    use crate::sync_transport_tests::json_resp;
+    use crate::test_support::FixedClock;
+
+    pin_fixture_root_identity(db, dana);
+    let (l2, h2) = same_epoch_v2_link(dana);
+    let body = serde_json::json!({
+        "head": { "userId": dana.user_id, "version": 2, "stateHash": h2 },
+        "links": [dana.link1, l2],
+    });
+    let mut http =
+        DynamicMockHttp::new(move |_: &tearleads_client::ports::HttpRequest| json_resp(200, &body));
+    let clock = FixedClock(1_780_358_400_000);
+    let synced = sync_user_device_chain(
+        db,
+        &mut authed_mock_client(&mut http, &clock),
+        SyncUserDeviceChainParams {
+            user_id: dana.user_id,
+            root_signing_public_key: &dana.root_sign_pk,
+            root_recovery_public_key: &dana.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-02T00:00:00.000Z",
+        },
+    )
+    .unwrap();
+    (synced, h2)
+}
+
+/// A personal-org rotation rekeys folders shared with another member whose device chain
+/// advanced within the same `userKeyEpoch` (e.g. enrolling a second device).
+#[test]
+fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() {
+    use crate::admin::personal_org_rotation_trust::ResolvedRotationTrust;
+    use crate::sync::SyncError;
+    use crate::sync::crypto::derive_user_encryption_key_pair;
+    use crate::sync::mutations::{
+        ContainerMutationContext, ContainerShareRecipient, UserEncryptionTarget,
+    };
+    use crate::sync_container_query_helpers::share_container_to;
+    use crate::sync_device_chain_tests::build_device_chain_fixture;
+
+    let mut world = World::new();
+    let alice = &world.alice;
+    let dana = build_device_chain_fixture();
+    let (synced, h2) = sync_same_epoch_v2(&mut world.db, &dana);
+
+    let mut trust = ResolvedRotationTrust::new();
+    trust
+        .register_verified_user_chain(dana.user_id, &dana.root_sign_pk, &synced)
+        .unwrap();
+    let _ = trust
+        .user_targets
+        .insert(alice.target.user_id.clone(), alice.target.clone());
+
+    let v1_pub = derive_user_encryption_key_pair(&dana.ep1_secret)
+        .unwrap()
+        .public_key;
+    let v1_target = UserEncryptionTarget {
+        user_id: dana.user_id.to_owned(),
+        user_device_state_hash: dana.hash1.clone(),
+        user_key_epoch: 1,
+        key_fingerprint: hex_lower(&sha256_bytes(&v1_pub)),
+        public_key: v1_pub,
+    };
+    let recipient = ContainerShareRecipient::User {
+        target: &v1_target,
+        access_level: "write",
+    };
+    let (shared, _) = share_container_to(
+        &mut SplitMixRng(71),
+        &world.other.writer_projection,
+        alice,
+        &recipient,
+        "2026-06-02T00:00:00.000Z",
+    );
+    let keys = alice.caller_keys();
+    let groups = StringMap::new();
+    let signers = signer_keys_for(&[alice]);
+    let ids = ["ctr-other".to_owned()];
+
+    let ctx_without = ContainerMutationContext {
+        author: &alice.author,
+        caller_keys: &keys,
+        user_targets: &trust.user_targets,
+        user_chain_histories: None,
+        group_policies: &groups,
+        signer_public_keys: &signers,
+        now_iso: "2026-06-02T00:00:00.000Z",
+    };
+    let make_state = |proj| RekeyPlanState {
+        projections_by_id: BTreeMap::from([("ctr-other".to_owned(), proj)]),
+        authored_paths: Vec::new(),
+        temp_keks: StringMap::new(),
+        heads: Vec::new(),
+        requests: Vec::new(),
+    };
+    let mut state_without = make_state(shared.clone());
+    let err = plan_rekeys_for_ids(
+        &mut world.db,
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(72),
+        &ctx_without,
+        &ids,
+        &mut state_without,
+    )
+    .unwrap_err();
+    assert!(matches!(err, SyncError::PeopleUnread(_)), "{err:?}");
+
+    let ctx = ContainerMutationContext {
+        user_chain_histories: Some(&trust.user_chain_histories),
+        ..ctx_without
+    };
+    let mut state = make_state(shared);
+    plan_rekeys_for_ids(
+        &mut world.db,
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(73),
+        &ctx,
+        &ids,
+        &mut state,
+    )
+    .unwrap();
+    assert_eq!(state.requests.len(), 1);
+    assert!(state.requests[0].to_string().contains(&h2));
+}

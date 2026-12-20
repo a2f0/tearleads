@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::access::Cited;
 use tearleads_core::keying::document::access::{
     DocumentLinkSetManifestInput, ReceivedManifest, verify_document_link_set_manifest,
@@ -18,6 +19,8 @@ use super::super::cited_paths::{
     collect_document_chain_genesis_first, reconstruct_cited_container_paths,
     record_document_chain_floors, select_target_container_path,
 };
+use super::super::cited_paths_floors::assert_container_heads_descend_from_floors;
+use super::super::step_projection_checkpoints::{linked_folder_leaf_id, linked_folder_paths};
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
@@ -25,11 +28,15 @@ use super::projection_replay::{
     VerificationMemo, path_entry_json, verify_container_bundle_memoized,
 };
 use super::projection_verify::verify_signed_access_bundle_event;
+use super::projection_verify_doc_key::linked_folders;
 
 /// Iteratively verifies `head_bundle` and every predecessor in `doc_history`
 /// from genesis to head via `tearleads-core`'s [`verify_document_link_set_manifest`],
 /// resolving every cited container manifest from `memo` / `ctr_bundles_by_hash`
 /// and enforcing container lineage floors across the chain.
+///
+/// Returns the verified hashes, and for each container the newest state that the
+/// chain cites.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_document_manifest_chain_with_core(
     head_bundle: &Value,
@@ -40,7 +47,7 @@ pub(super) fn verify_document_manifest_chain_with_core(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
-) -> Result<BTreeSet<String>, SyncError> {
+) -> Result<(BTreeSet<String>, BTreeMap<String, Value>), SyncError> {
     let chain = collect_document_chain_genesis_first(head_bundle, doc_history)?;
     let policies_json = build_referenced_principal_policies_json(group_policies);
     let container_event_deps = collect_container_event_dependencies(ctr_bundles_by_hash);
@@ -55,8 +62,8 @@ pub(super) fn verify_document_manifest_chain_with_core(
         let dep_hashes = read_dependency_hashes(raw_event)?;
 
         ensure_cited_containers_verified(
-            &dep_hashes,
-            target_mh,
+            "document event",
+            dep_hashes.iter().map(String::as_str).chain([target_mh]),
             ctr_bundles_by_hash,
             signer_public_keys,
             group_policies,
@@ -100,7 +107,75 @@ pub(super) fn verify_document_manifest_chain_with_core(
             "state": derived_state,
         }));
     }
-    Ok(verified_hashes)
+    Ok((verified_hashes, floor_by_container_id))
+}
+
+/// Refuses a folder that the server adds to those of the verified `document`, in
+/// either list. It would get no key, but its state would be recorded.
+pub(super) fn assert_served_folders_are_linked(
+    doc_projection: &Value,
+    document: &Value,
+) -> Result<(), SyncError> {
+    let linked = linked_folders(document)?;
+    for folder in linked_folder_paths(doc_projection) {
+        if !linked_folder_leaf_id(folder).is_some_and(|id| linked.contains(&id)) {
+            return Err(SyncError::crypto(
+                "document projection names a container that the document is not linked to",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses `documentKekTargets` that cite a different link-set manifest hash than
+/// the verified `document`.
+pub(super) fn assert_document_head_matches_targets(
+    doc_projection: &Value,
+    document: &Value,
+) -> Result<(), SyncError> {
+    let verified_head_mh = req_str(document, "manifestHash", "documentManifest")?;
+    if let Some(kek_targets) = doc_projection
+        .get("documentKekTargets")
+        .filter(|v| !v.is_null())
+    {
+        let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
+        if cited_mh != verified_head_mh {
+            return Err(SyncError::Crypto(
+                "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a folder that is served at an older state than one the document's own
+/// history or current key bundle cites. Such a state is validly signed, and may
+/// still name someone who has lost access since.
+pub(super) fn assert_folders_follow_document_history(
+    served_hash_by_container_id: &BTreeMap<String, String>,
+    cited_by_container_id: &BTreeMap<String, Value>,
+    bundle_floor_hashes: &[String],
+    folders_by_hash: &StringMap<Value>,
+) -> Result<(), SyncError> {
+    let entries =
+        StringMap::from_pairs(folders_by_hash.iter().map(|(hash, it)| (hash.clone(), it)));
+    let mut served = StringMap::new();
+    for (container_id, hash) in served_hash_by_container_id {
+        let folder = entries.get(hash).copied().ok_or_else(|| {
+            SyncError::Protocol(format!("served container {container_id} was not verified"))
+        })?;
+        let _ = served.insert(container_id.clone(), folder);
+    }
+    assert_container_heads_descend_from_floors(
+        &served,
+        &entries,
+        &CitedPathFloors {
+            floor_manifest_hashes: bundle_floor_hashes,
+            floor_by_container_id: Some(cited_by_container_id),
+            ..CitedPathFloors::default()
+        },
+    )
 }
 
 fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {
@@ -118,26 +193,23 @@ fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {
     Ok(out)
 }
 
-fn ensure_cited_containers_verified(
-    dep_hashes: &[String],
-    target_mh: &str,
+/// Verifies every container manifest that `citer` cites and that no path before it did.
+pub(super) fn ensure_cited_containers_verified<'h>(
+    citer: &str,
+    cited_hashes: impl IntoIterator<Item = &'h str>,
     ctr_bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
-    for hash in dep_hashes
-        .iter()
-        .map(String::as_str)
-        .chain(std::iter::once(target_mh))
-    {
+    for hash in cited_hashes {
         if memo.contains_key(hash) {
             continue;
         }
         if !ctr_bundles_by_hash.contains_key(hash) {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::MissingDependency,
-                format!("document event cites unavailable container manifest {hash}"),
+                format!("{citer} cites unavailable container manifest {hash}"),
             )));
         }
         let _ = verify_container_bundle_memoized(

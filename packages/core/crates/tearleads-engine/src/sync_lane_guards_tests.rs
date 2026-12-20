@@ -21,7 +21,7 @@ use crate::sync::containers::{
 use crate::sync::document_pull::query_document_pulls;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 #[test]
 fn container_lane_wire_refuses_ids_only_and_heads_only_shape_mismatches() {
@@ -105,6 +105,7 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
     assert!(matches!(
         crawl_container_document_lane(
             &mut db,
+            &mut TestRng(7),
             &mut client,
             "ctr-1",
             "notes",
@@ -139,6 +140,7 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
     .unwrap();
     let clash_out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-1",
         "notes",
@@ -199,6 +201,7 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
     // Epoch 5 links to ["ctr-1", "ctr-2"]; stale epoch 2 MUST NOT drop "ctr-2"!
     let _ = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-1",
         "notes",
@@ -208,6 +211,7 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
     .unwrap();
     let _ = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-1",
         "notes",
@@ -299,6 +303,7 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
     assert!(matches!(
         crawl_container_document_lane(
             &mut db,
+            &mut TestRng(7),
             &mut client,
             "ctr-1",
             "notes",
@@ -386,7 +391,7 @@ fn seed_pending_move_intent(db: &mut impl StoragePort, container_id: &str) {
 }
 
 #[test]
-fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_replayed_restoration() {
+fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restore_nothing() {
     let dir = TempTestDir::new("quarantine-and-replay");
     let mut db = open_chacha_db(&dir, "qr.db", 0x60);
     let clock = FixedClock(1_765_000_000_000);
@@ -440,20 +445,10 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_repla
     let _ =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-1", "2026-04-01T00:00:01Z")
             .unwrap();
-    assert_eq!(
-        get_container_tombstone(&mut db, "ctr-root")
-            .unwrap()
-            .unwrap()
-            .reason,
-        TombstoneReason::AccessRevoked
-    );
-    assert_eq!(
-        get_container_tombstone(&mut db, "ctr-child")
-            .unwrap()
-            .unwrap()
-            .reason,
-        TombstoneReason::AccessRevoked
-    );
+    for id in ["ctr-root", "ctr-child"] {
+        let fence = get_container_tombstone(&mut db, id).unwrap().unwrap();
+        assert_eq!(fence.reason, TombstoneReason::AccessRevoked, "{id}");
+    }
     assert_eq!(
         list_local_intents_by_lane_status(
             &mut db,
@@ -466,11 +461,12 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_repla
         "LocalWorkSurvives: unsigned quarantine MUST retain local_intents"
     );
 
-    // 2. Fresh restorationId r1 restores ctr-root and records its receipt.
+    // 2. A fresh restorationId r1 restores nothing.
     let out_r1 =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-2", "2026-04-01T00:00:02Z")
             .unwrap();
-    assert_eq!(out_r1.hydrated_container_ids, vec!["ctr-root"]);
+    assert_eq!(out_r1.fenced_container_ids, vec!["ctr-root"]);
+    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
 
     // 3. Second revocation + replayed r1 MUST STAY FENCED!
     let _ =
@@ -482,10 +478,16 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_repla
     assert_eq!(out_replay.fenced_container_ids, vec!["ctr-root"]);
     assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
 
-    // 4. Fresh restorationId r2 clears the new fence and restores ctr-root!
+    // 4. Neither does a fresh restorationId r2, and the unsent move is still there.
     let out_r2 =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-5", "2026-04-01T00:00:05Z")
             .unwrap();
-    assert_eq!(out_r2.hydrated_container_ids, vec!["ctr-root"]);
-    assert!(get_container(&mut db, "ctr-root").unwrap().is_some());
+    assert_eq!(out_r2.fenced_container_ids, vec!["ctr-root"]);
+    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
+    let (lane, pending) = (
+        LocalIntentLane::ContainerMove,
+        LocalIntentSyncStatus::Pending,
+    );
+    let unsent = list_local_intents_by_lane_status(&mut db, lane, pending).unwrap();
+    assert_eq!(unsent.len(), 1);
 }

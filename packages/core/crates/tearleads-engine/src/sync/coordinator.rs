@@ -9,6 +9,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
+use tearleads_client::repos::container_restorations::renew_container_restoration_tries;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
@@ -23,12 +24,16 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::{encode_base64, get_import_blob_metadata};
 
 use super::SyncError;
-pub use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
-pub use super::coordinator_types::{
-    ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle,
-    SyncLaneExecutor, SyncStepReport, classify_sync_error, load_interest_nodes,
+use super::container_restorations::coordinator_restorations::RestorationPace;
+pub use super::coordinator_lanes::{
+    AdmittedLane, HELD_BIRTHS_FAILURE_KEY, SyncLaneKind, SyncLaneScheduler,
+    claimed_roles_failure_key,
 };
 use super::coordinator_types::{LaneFailure, OrganizationPauseGate};
+pub use super::coordinator_types::{
+    SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor, SyncStepReport,
+    classify_sync_error, load_interest_nodes,
+};
 use super::document_write::random_uuid_v4;
 use super::http::SessionContext;
 use super::projections_wire::HeldProjectionCitations;
@@ -47,6 +52,7 @@ pub struct SyncEngine {
     pub(super) lane_failures: StringMap<LaneFailure>,
     pub(super) purge_hint_document_ids: BTreeSet<String>,
     pub(super) attempted_fenced_root_fallbacks: BTreeMap<String, i64>,
+    pub(super) restoration_pace: RestorationPace,
     pub(super) tree_ready: bool,
 }
 
@@ -79,6 +85,7 @@ impl SyncEngine {
             lane_failures: StringMap::new(),
             purge_hint_document_ids: BTreeSet::new(),
             attempted_fenced_root_fallbacks: BTreeMap::new(),
+            restoration_pace: RestorationPace::default(),
             tree_ready: false,
         }
     }
@@ -272,6 +279,9 @@ impl SyncEngine {
             for container_id in list_owed_document_lane_containers(deps.storage)? {
                 self.request_document_lane_crawl(container_id);
             }
+        }
+        if renew_container_restoration_tries(deps.storage)? {
+            self.request_container_restorations();
         }
         let nodes = load_interest_nodes(deps.storage)?;
         self.realtime.sync_interest(deps.ws, &nodes, true)

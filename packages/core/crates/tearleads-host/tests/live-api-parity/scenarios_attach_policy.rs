@@ -202,7 +202,6 @@ pub fn run_principal_policy_and_org_read_model_scenario(provision: &ProvisionDat
         principal_type: "organization",
         principal_id: &provision.alice.organization_id,
         signers: &signers,
-        external_authority: None,
         expected_reference: None,
         now_iso: NOW_ISO,
     };

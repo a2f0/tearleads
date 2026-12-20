@@ -18,6 +18,7 @@ use crate::seed::deterministic::derive_organization_trash_system_slot;
 
 use super::super::SyncError;
 use super::super::purge_placement::ExpectedPurgePlacement;
+use super::super::purge_selection::PurgeSelection;
 
 /// Result of deleting a single container.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,27 +41,27 @@ pub struct PurgeContainerOutcome {
     /// Number of multi-linked documents unlinked from the purged subtree.
     pub unlinked_document_count: usize,
     /// Number of documents kept because they are no longer where the user
-    /// selected them, because the server's word that they are gone is unproven,
-    /// or because the workflow had no requests left for them.
+    /// selected them, or because the server's word that they are gone is unproven.
     pub kept_document_count: usize,
-    /// Folders kept because they were moved out, still hold something, or had to
-    /// wait for another run like the documents above.
+    /// Folders kept because they were moved out or still hold something.
     pub kept_container_ids: Vec<String>,
     /// Deleted container ids (leaf-first).
     pub deleted_container_ids: Vec<String>,
+    /// What this run had no requests left for, to start the next one with.
+    pub not_reached: Option<Box<PurgeSelection>>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct AffectedDocumentRow {
-    pub(super) local_id: String,
-    pub(super) document_id: Option<String>,
+    local_id: String,
+    document_id: Option<String>,
 }
 
-pub(super) struct PurgeScope {
-    pub(super) to_delete: Vec<ContainerRecord>,
+struct PurgeScope {
+    to_delete: Vec<ContainerRecord>,
     root_is_synced: bool,
-    pub(super) expected: ExpectedPurgePlacement,
-    pub(super) docs: Vec<AffectedDocumentRow>,
+    expected: ExpectedPurgePlacement,
+    docs: Vec<AffectedDocumentRow>,
 }
 
 /// Returns `true` when `container` is a Trash system container (either the
@@ -245,7 +246,7 @@ pub fn ensure_container_locally_empty<S: StoragePort + ?Sized>(
 }
 
 /// Names what `container_id` still holds on this device, if anything.
-pub(super) fn local_container_content<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn local_container_content<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<&'static str>, SyncError> {
@@ -280,7 +281,7 @@ pub fn delete_local_only_container<S: StoragePort + ?Sized>(
     })
 }
 
-pub(super) fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
+fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
     storage: &mut S,
     root_id: &str,
     keep_root: bool,
@@ -308,18 +309,18 @@ pub(super) fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
     })
 }
 
-/// Returns the selection to check when purging `root_id` (with `keep_root`)
+/// Returns the selection to delete when purging `root_id` (with `keep_root`)
 /// touches at least one synced container or synced document requiring remote API
 /// calls, or takes anything out of a synced folder, whose signed place has to be
 /// checked. Returns `None` if nothing needs the API.
 ///
 /// # Errors
 /// Returns [`SyncError`] if `root_id` is missing or invalid (`keep_root` on non-Trash).
-pub fn placement_for_remote_purge<S: StoragePort + ?Sized>(
+pub fn selection_for_remote_purge<S: StoragePort + ?Sized>(
     storage: &mut S,
     root_id: &str,
     keep_root: bool,
-) -> Result<Option<ExpectedPurgePlacement>, SyncError> {
+) -> Result<Option<PurgeSelection>, SyncError> {
     let scope = collect_validated_purge_scope(storage, root_id, keep_root)?;
     let is_remote = (scope.root_is_synced
         && !(scope.docs.is_empty() && scope.to_delete.is_empty()))
@@ -328,7 +329,14 @@ pub fn placement_for_remote_purge<S: StoragePort + ?Sized>(
             .iter()
             .any(|c| c.server_created_at.is_some())
         || scope.docs.iter().any(|d| d.document_id.is_some());
-    Ok(is_remote.then_some(scope.expected))
+    Ok(is_remote.then(|| PurgeSelection {
+        root_id: root_id.to_owned(),
+        keep_root,
+        expected: scope.expected,
+        documents: scope.docs.into_iter().map(|d| d.local_id).collect(),
+        folders: scope.to_delete.into_iter().map(|c| c.id).collect(),
+        unlink_count: 0,
+    }))
 }
 
 /// Synchronously purges a strictly local-only container subtree (or local-only Trash contents).
@@ -367,5 +375,6 @@ pub fn purge_container_tree_local<S: StoragePort + ?Sized>(
         kept_document_count: 0,
         kept_container_ids: Vec::new(),
         deleted_container_ids,
+        not_reached: None,
     })
 }

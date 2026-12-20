@@ -61,11 +61,21 @@ function fetchRecoveryFolderSnapshot(
     typeof documentQueries.listLocalSyncNotices === "function"
       ? documentQueries.listLocalSyncNotices(scopeInput)
       : Promise.resolve<LocalSyncNotice[]>([]);
-  return Promise.all([
+  return Promise.allSettled([
     documentQueries.listRecoveryFolders(scopeInput),
     documentQueries.listRecoveryFolderMoveIds(scopeInput),
     noticesPromise,
   ]);
+}
+
+function getLoadError(
+  results: ReadonlyArray<PromiseSettledResult<unknown>>,
+): string | null {
+  const failed = results.find((result) => result.status === "rejected");
+  if (!failed) return null;
+  return failed.reason instanceof Error
+    ? failed.reason.message
+    : "Could not load retained folders.";
 }
 
 function useRecoveryFolderSnapshotState(params: {
@@ -83,6 +93,7 @@ function useRecoveryFolderSnapshotState(params: {
   const [pendingMoveIds, setPendingMoveIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
+  const [loadError, setLoadError] = useState<string | null>(null);
   const {
     accessibleOrganizationIds,
     currentOrganizationId,
@@ -97,6 +108,7 @@ function useRecoveryFolderSnapshotState(params: {
     setFolders([]);
     setNotices([]);
     setPendingMoveIds(new Set());
+    setLoadError(null);
     setConfirm(null);
     setError(null);
   }, [
@@ -112,22 +124,15 @@ function useRecoveryFolderSnapshotState(params: {
       documentQueries,
       currentOrganizationId,
       accessibleOrganizationIds,
-    ).then(
-      ([next, moves, nextNotices]) => {
-        if (!current) return;
-        setFolders(next);
-        setPendingMoveIds(new Set(moves));
-        setNotices(nextNotices);
-      },
-      (cause: unknown) => {
-        if (!current) return;
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load retained folders.",
-        );
-      },
-    );
+    ).then((results) => {
+      if (!current) return;
+      // A question that failed leaves its last answer in place.
+      const [next, moves, nextNotices] = results;
+      if (next.status === "fulfilled") setFolders(next.value);
+      if (moves.status === "fulfilled") setPendingMoveIds(new Set(moves.value));
+      if (nextNotices.status === "fulfilled") setNotices(nextNotices.value);
+      setLoadError(getLoadError(results));
+    });
     return () => {
       current = false;
     };
@@ -138,9 +143,15 @@ function useRecoveryFolderSnapshotState(params: {
     documentQueries,
     documentListRevision,
     revision,
-    setError,
   ]);
-  return { folders, notices, pendingMoveIds, setFolders, setNotices };
+  return {
+    folders,
+    loadError,
+    notices,
+    pendingMoveIds,
+    setFolders,
+    setNotices,
+  };
 }
 
 export function partitionRecoveryFolders(params: {
@@ -190,17 +201,23 @@ export function useExplorerRecoveryFolders(
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
-  const { folders, notices, pendingMoveIds, setFolders, setNotices } =
-    useRecoveryFolderSnapshotState({
-      accessibleOrganizationIds: stableAccessibleIds,
-      currentOrganizationId,
-      documentListRevision,
-      documentQueries,
-      nodeIdsKey,
-      revision,
-      setConfirm,
-      setError,
-    });
+  const {
+    folders,
+    loadError,
+    notices,
+    pendingMoveIds,
+    setFolders,
+    setNotices,
+  } = useRecoveryFolderSnapshotState({
+    accessibleOrganizationIds: stableAccessibleIds,
+    currentOrganizationId,
+    documentListRevision,
+    documentQueries,
+    nodeIdsKey,
+    revision,
+    setConfirm,
+    setError,
+  });
   const localFolders = listLocalOrphanFolders(
     containerNodes,
     currentOrganizationId,
@@ -227,6 +244,10 @@ export function useExplorerRecoveryFolders(
       }
     },
   });
+  const refresh = () => {
+    setError(null);
+    setRevision((value) => value + 1);
+  };
   const dismissNotice = async (noticeId: string) => {
     if (typeof documentQueries.dismissLocalSyncNotice !== "function") return;
     try {
@@ -244,12 +265,12 @@ export function useExplorerRecoveryFolders(
     folders,
     notices,
     localFolders,
-    error,
+    error: error ?? loadError,
     confirm,
     setConfirm,
     busy,
     discard,
     dismissNotice,
-    setRevision,
+    refresh,
   };
 }

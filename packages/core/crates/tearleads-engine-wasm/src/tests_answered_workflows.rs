@@ -8,14 +8,18 @@ use tearleads_client::ports::PortError;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::admin::policy_mutations::compute_authored_policy_head;
 
 use crate::commands_answered_workflow::{attempts_for, may_start_over};
 use crate::host_bridge::HostStoragePort;
 use crate::remote_tape::RecordedHttpStep;
+use crate::test_host::NativeCallbackHost;
 use crate::tests_http_slot_races::{identity_answer, import_user};
 use crate::tests_http_slots::{Sync, sends_http};
 use crate::tests_remote_auth_ops::first_http;
-use crate::tests_remote_org_groups::{GroupFixture, MEMBER_GRP, ORG_ID, build_fixture};
+use crate::tests_remote_org_groups::{
+    GroupFixture, MEMBER_GRP, ORG_ID, build_fixture, cache_policy,
+};
 
 /// Checks whether the Members group vouches for `u-bob`. The check reads their
 /// identity, then the group's policy, then more.
@@ -36,6 +40,22 @@ fn check_bob(sync: &mut Sync, fx: &GroupFixture) -> u64 {
     let (request, _, url, _) = first_http(&started);
     assert!(url.ends_with("/auth/user-identity/u-bob"), "{url}");
     request
+}
+
+/// Stores the organization's policy as the newest one that the device verified.
+pub(crate) fn hold_directory(host: &NativeCallbackHost, directory: &Value) {
+    cache_policy(host, directory);
+    let head = compute_authored_policy_head(directory).unwrap();
+    let _ = advance_principal_policy_checkpoint(
+        &mut HostStoragePort::new(host),
+        "organization",
+        ORG_ID,
+        ORG_ID,
+        i64::try_from(head.version).unwrap(),
+        &head.state_hash,
+        "2026-04-02T00:00:00.000Z",
+    )
+    .unwrap();
 }
 
 pub(crate) fn members_answer(fx: &GroupFixture) -> Value {
@@ -78,6 +98,7 @@ fn asks_members_policy(status: &Value) -> u64 {
 fn fixture() -> (Sync, GroupFixture) {
     let (sync, _) = Sync::with_background_request();
     let fx = build_fixture(&sync.host);
+    hold_directory(&sync.host, &fx.directory);
     (sync, fx)
 }
 

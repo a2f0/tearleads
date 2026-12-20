@@ -289,10 +289,9 @@ fn ids_only_missing_root_triggers_fallback_preserving_watermark_and_fences() {
         ROOT_MEMBERSHIP_FULL_LANE_ID
     );
     assert!(out.hydrated_container_ids.contains(&"new-root".to_owned()));
-    assert!(
-        out.hydrated_container_ids
-            .contains(&"revoked-root".to_owned())
-    );
+    // The server's mark shows no removed folder. Its signed state is read for that.
+    assert_eq!(out.fenced_container_ids, ["revoked-root"]);
+    assert!(out.owes_restoration);
     assert!(!out.hydrated_container_ids.contains(&"held-root".to_owned()));
     let owed = list_owed_document_lane_containers(&mut db).unwrap();
     assert!(owed.contains(&"new-root".to_owned()));

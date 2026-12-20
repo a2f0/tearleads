@@ -523,6 +523,118 @@
       ]
     },
     {
+      "name": "container_restorations",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
+      "description": "Removed folders that a listing has named again, until their signed state is read.\n\nThe listing is unsigned and can be old, so it only asks the question: a folder\nis shown again once its verified state gives this user access. The listing's\nposition moves on at once, so the question is stored in the same transaction.",
+      "columns": [
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Removed container that a listing named."
+        },
+        {
+          "name": "generation",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Removal that the listing came after, from `container_hydration_tombstones`.\nA later removal deletes the row."
+        },
+        {
+          "name": "listed_row",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The listed row as JSON. Its organization, parent and access level give way\nto the signed ones."
+        },
+        {
+          "name": "listed_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The row's server time as observed in the latest listing."
+        },
+        {
+          "name": "root_lane",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Whether the root lane listed it, so that it is shown without its parent."
+        },
+        {
+          "name": "tries",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Reads in this session that settled nothing. At 5 the folder waits for a new\nlisting or the next start."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"container_restorations\" (\n  \"container_id\" TEXT NOT NULL PRIMARY KEY,\n  \"generation\" INTEGER NOT NULL,\n  \"listed_row\" TEXT NOT NULL,\n  \"listed_at\" TEXT NOT NULL,\n  \"root_lane\" INTEGER NOT NULL DEFAULT 0,\n  \"tries\" INTEGER NOT NULL DEFAULT 0\n)"
+      ]
+    },
+    {
+      "name": "container_role_claims",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
+      "description": "Roles that a listing gives to folders whose signed head this device has not\nverified. A role decides where the app puts deleted notes and contacts, so\n`containers.system_slot` takes it only from a signed head. Until then the\nclaim says that the account may already have the folder, and no second one\nmay be created.",
+      "columns": [
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Folder the listing named."
+        },
+        {
+          "name": "system_slot",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Slot the listing gives it."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"container_role_claims\" (\n  \"container_id\" TEXT NOT NULL PRIMARY KEY,\n  \"system_slot\" TEXT NOT NULL\n)"
+      ]
+    },
+    {
       "name": "container_search_content",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/container_search.rs",
@@ -664,7 +776,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Sync lane category, such as `container_parent` or\n`container_documents`. `container_restoration` stores the last reconciled\naccess loss for a folder."
+          "description": "Sync lane category, such as `container_parent` or\n`container_documents`. `container_organization` stores the organization\nof a folder whose row was removed, with the time that row was made. Earlier\nbuilds also wrote `container_restoration` and `container_quarantine_parent`\nrows, which nothing reads any more."
         },
         {
           "name": "lane_id",
@@ -799,7 +911,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Opaque app-owned slot naming a system folder, such as an organization's\nTrash: `sys_v1_` and a base64url SHA-256 digest. Null for ordinary\nfolders."
+          "description": "Opaque app-owned slot naming a system folder, such as an organization's\nTrash: `sys_v1_` and a base64url SHA-256 digest. Comes from this device's\nown create or a verified signed head, never from a listing. Null for\nordinary folders."
         },
         {
           "name": "display_name",
@@ -3485,7 +3597,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Latest access epoch persisted for the document. Defaults to\nthe initial epoch."
+          "description": "Epoch of the document's access manifest, from its last sync or\nfrom a listing at that epoch or a later one. It is not the epoch of the\ncontent key, which a key renewal raises alone. Defaults to the initial epoch."
         },
         {
           "name": "access_state_hash",
@@ -4104,6 +4216,52 @@
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"local_intents\" (\n  \"id\" TEXT PRIMARY KEY,\n  \"lane\" TEXT NOT NULL,\n  \"intent_type\" TEXT NOT NULL,\n  \"subject_id\" TEXT NOT NULL,\n  \"local_id\" TEXT,\n  \"target_container_id\" TEXT NOT NULL,\n  \"source_container_id\" TEXT,\n  \"replace_linked_containers\" INTEGER NOT NULL DEFAULT 0,\n  \"remote_container_id\" TEXT,\n  \"remote_metadata_document_id\" TEXT,\n  \"remote_metadata_access_state_hash\" TEXT,\n  \"sync_status\" TEXT NOT NULL,\n  \"hold_kind\" TEXT,\n  \"hold_since\" TEXT,\n  \"failure_code\" TEXT,\n  \"last_error\" TEXT,\n  \"last_attempted_at\" TEXT,\n  \"created_at\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  UNIQUE (\"lane\", \"subject_id\")\n)",
         "CREATE INDEX IF NOT EXISTS \"local_intents_lane_status_created_idx\" ON \"local_intents\" (\"lane\", \"sync_status\", \"created_at\")"
+      ]
+    },
+    {
+      "name": "local_repairs",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/local_repairs.rs",
+      "description": "Corrections of rows that an earlier build stored wrongly. Backups leave this\ntable out and a restore empties it, so restored rows are always corrected:\nan earlier build may have restored the backup and written to it since.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "The correction's name. One that has to be repeated gets a new name."
+        },
+        {
+          "name": "repaired_at",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "When it was made, in milliseconds since the epoch, or null\nwhile it has only failed. It is then tried again at the next start."
+        },
+        {
+          "name": "last_error",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Why it failed, or null once it was made."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"local_repairs\" (\n  \"name\" TEXT NOT NULL PRIMARY KEY,\n  \"repaired_at\" INTEGER,\n  \"last_error\" TEXT\n)"
       ]
     },
     {

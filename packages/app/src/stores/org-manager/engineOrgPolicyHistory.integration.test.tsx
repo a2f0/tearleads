@@ -164,7 +164,7 @@ test("the organization's history is read at its newest head", () =>
     },
   ));
 
-test("a group's history is read with the Admins that vouch for it", () =>
+test("a group's history is read up to its listed state", () =>
   withHistory(
     () => ({ entries: [ENTRY], nextBeforeVersion: null }),
     async (actions, asked) => {
@@ -178,21 +178,13 @@ test("a group's history is read with the Admins that vouch for it", () =>
         principalId: "grp-team",
         principalType: "group",
       });
-      expect(asked[0]).toMatchObject({
-        authority: {
-          groupId: "grp-admins",
-          stateHash: "head-of-grp-admins",
-        },
-        pinnedStateHash: "head-of-grp-team",
-      });
+      expect(asked[0]).toMatchObject({ pinnedStateHash: "head-of-grp-team" });
+      // Which group is Admins is not for the server's list to say.
+      expect(JSON.stringify(asked[0])).not.toContain("grp-admins");
 
       const older = await actions.loadGroupPresentationDetails("grp-team", 2);
       expect(older.members).toBeNull();
       expect(asked[1]).toMatchObject({ beforeVersion: 2 });
-
-      // Admins cite nobody but themselves.
-      await actions.loadGroupPresentationDetails("grp-admins");
-      expect(asked[2]).not.toHaveProperty("authority");
     },
   ));
 

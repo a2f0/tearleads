@@ -153,7 +153,7 @@ where
     })
 }
 
-const RESET_DOC_COMMON_COLS: &str = r#""access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL, "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL, "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL, "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL, "create_target_container_ids" = NULL"#;
+pub(super) const RESET_DOC_COMMON_COLS: &str = r#""access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL, "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL, "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL, "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL, "create_target_container_ids" = NULL"#;
 
 #[allow(clippy::too_many_arguments)]
 fn reset_document_server_identity<S, R>(
@@ -429,7 +429,12 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn run_sync_savepoint<S, T, F>(storage: &mut S, name: &str, work: F) -> Result<T, SyncError>
+/// Runs `work`, and undoes all its writes if it fails.
+pub(super) fn run_sync_savepoint<S, T, F>(
+    storage: &mut S,
+    name: &str,
+    work: F,
+) -> Result<T, SyncError>
 where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,

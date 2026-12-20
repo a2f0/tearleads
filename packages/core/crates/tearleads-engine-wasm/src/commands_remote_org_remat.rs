@@ -13,7 +13,6 @@ use tearleads_engine::sync::mutations::{
     parse_descendant_rekeys_required, persist_acknowledged_container_mutations_atomically,
     recite_held_pinned_descendants,
 };
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::commands_remote_org_groups::submit_group_commit;
 use crate::commands_remote_org_groups_parse::GroupCommitSpec;
@@ -106,11 +105,12 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         &container_ids,
         ports.signers,
         ports.warmed_chains,
+        inputs.author,
         inputs.group_policies,
         inputs.now_iso,
     )?;
-    let checkpoints = RecipientCheckpoints::load(ports.storage)?;
     let ctx = inputs.as_ctx(ports.signers);
+    let checkpoints = ctx.load_checkpoints(ports.storage)?;
     let mut state = RematBatchState {
         projections_by_id,
         authored_paths: Vec::new(),

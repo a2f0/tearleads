@@ -22,6 +22,11 @@ export type PurgeMoveSettlement = "waiting" | "unsettled";
 export interface PurgeOptions {
   onMoveSettlement?: ((settlement: PurgeMoveSettlement) => void) | undefined;
   onProgress?: ((progress: PurgeProgress) => void) | undefined;
+  /**
+   * Nobody waits any longer for a part of the deletion that has begun. What it
+   * still deletes is not reported, and nothing follows it.
+   */
+  onUnanswered?: (() => void) | undefined;
   signal?: AbortSignal | undefined;
 }
 

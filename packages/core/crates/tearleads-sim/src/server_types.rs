@@ -37,7 +37,7 @@ pub struct FaultSchedule {
     pub spoof_next_auth_user_id: Option<String>,
     /// When set, the server re-lists purged documents on document-lane crawls (dishonest server).
     pub dishonest_relist_purged_docs: bool,
-    /// When set, the server replays revoked containers without a fresh `restorationId`.
+    /// When set, the server lists revoked containers as if access had returned.
     pub dishonest_replay_revoked_containers: bool,
     /// Count of `GET /blobs/stages/multipart/{id}` requests returning 404 to test forged `AlreadyBound`.
     pub forge_already_bound_adoptions: u32,

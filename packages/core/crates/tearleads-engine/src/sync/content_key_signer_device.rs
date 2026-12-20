@@ -1,0 +1,391 @@
+//! A device with one unsent edit, and a server that chooses what it serves.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates, list_queued_history_updates,
+};
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::blobs::PureRustBulkCrypto;
+use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
+use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
+use crate::editing::CONTAINER_METADATA_APP_KIND;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, signer_keys_for, status_resp,
+};
+use crate::test_support::{FixedClock, seed_document_stub};
+
+use super::content_key_signer_fixture::{DOC, ORG, SIGNED_AT};
+use super::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
+use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_trust::fetch_and_verify_container_projection;
+use super::hex_lower;
+use super::projections_citations::HeldProjectionCitations;
+use super::step_attach::AttachmentSyncStepMachine;
+use super::step_doc::DocumentSyncStepMachine;
+use super::step_http::{
+    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
+};
+use super::step_projection_checkpoints::advance_document_manifest_checkpoint;
+use super::{SyncError, WriterKeyMap};
+
+const UPDATE: &str = "11111111-2222-4333-8444-555555555501";
+const EDIT: &str = "Written after the key was replaced";
+const NOW_MS: u64 = 1_775_044_800_000;
+
+/// An account as `GET /auth/user-identity/{userId}` answers for it.
+fn identity_response(account: &UserActor) -> Value {
+    json!({
+        "userId": account.author.signer_user_id,
+        "signingPublicKey": encode_canonical_base64(&account.author.signer_public_key),
+        "signingKeyFingerprint": account.author.signer_key_fingerprint(),
+        "encapsulationPublicKey": encode_canonical_base64(&account.target.public_key),
+        "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&account.target.public_key)),
+    })
+}
+
+/// A device that has the document and one edit that it did not send yet.
+pub(super) struct Device {
+    pub(super) storage: NativeSqliteConnection,
+    pub(super) app_kind: &'static str,
+    pub(super) local_id: &'static str,
+    /// The bundles of older epochs that the server answers a sync with.
+    pub(super) older: Vec<Value>,
+    pub(super) exec: DefaultSyncLaneExecutor,
+    held: HeldProjectionCitations,
+}
+
+pub(super) struct Pass {
+    pub(super) result: Result<(), SyncError>,
+    /// The bodies of what the device sent: edits, or changes of the folders.
+    pub(super) pushed: Vec<Value>,
+}
+
+impl Device {
+    pub(super) fn new(user: &UserActor, known: &[&UserActor]) -> Self {
+        Self::with("documents", "local-doc", user, known)
+    }
+
+    /// A device whose edit is to the name of the folder `container_id`.
+    pub(super) fn renaming(
+        container_id: &'static str,
+        user: &UserActor,
+        known: &[&UserActor],
+    ) -> Self {
+        Self::with(CONTAINER_METADATA_APP_KIND, container_id, user, known)
+    }
+
+    fn with(
+        app_kind: &'static str,
+        local_id: &'static str,
+        user: &UserActor,
+        known: &[&UserActor],
+    ) -> Self {
+        let mut storage = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut storage, NOW_MS.try_into().unwrap()).unwrap();
+        queue_edit(&mut storage, app_kind, local_id);
+        let mut exec =
+            DefaultSyncLaneExecutor::new(user.author.clone(), user.caller_keys(), app_kind, 77);
+        let signers: WriterKeyMap = signer_keys_for(known);
+        for (identity, key) in signers {
+            exec.register_trusted_signer_key(identity, key).unwrap();
+        }
+        Self {
+            storage,
+            app_kind,
+            local_id,
+            older: Vec::new(),
+            exec,
+            held: HeldProjectionCitations::default(),
+        }
+    }
+
+    /// Another operation of the device verifies the document as `seen`.
+    pub(super) fn records(&mut self, seen: &Value) {
+        advance_document_manifest_checkpoint(&mut self.storage, seen, None, SIGNED_AT).unwrap();
+        self.exec.note_trust_commit();
+    }
+
+    /// The sync lane reads `folder`.
+    pub(super) fn loads(&mut self, folder: &Value) {
+        let answer = |_: &HttpRequest| encode_container_query_response(&[folder]);
+        let mut http = DynamicMockHttp::new(answer);
+        let _ = fetch_and_verify_container_projection(
+            &mut self.exec,
+            &mut self.storage,
+            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &mut self.held,
+            folder["containerId"].as_str().unwrap(),
+            SIGNED_AT,
+        )
+        .unwrap();
+    }
+
+    /// Links the document to `folder`, or takes it out of there.
+    pub(super) fn relink(
+        &mut self,
+        op: DocumentLinkSetOp,
+        folder: &Value,
+        projection: &Value,
+    ) -> Pass {
+        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+            if request.url.ends_with("/documents/writer-projections/query") {
+                encode_document_query_response(projection)
+            } else if request
+                .url
+                .ends_with("/containers/writer-projections/query")
+            {
+                encode_container_query_response(&[folder])
+            } else {
+                status_resp(200, &json!([]))
+            }
+        });
+        let result = mutate_document_link_set(
+            &mut self.exec,
+            &mut self.storage,
+            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0x11CC + op as u64),
+            &mut self.held,
+            DOC,
+            folder["containerId"].as_str().unwrap(),
+            op,
+            SIGNED_AT,
+        );
+        let sent = http.requests.into_iter();
+        let changes = sent.filter(|request| request.url.ends_with("link"));
+        Pass {
+            result: result.map(drop),
+            pushed: changes.filter_map(|request| request.body).collect(),
+        }
+    }
+
+    /// Reads the document to upload what is attached to it.
+    pub(super) fn attach(&mut self, projection: &Value) -> Pass {
+        let answer = |_: &HttpRequest| encode_document_query_response(projection);
+        let mut http = DynamicMockHttp::new(answer);
+        let mut machine = AttachmentSyncStepMachine::new(self.local_id, DOC);
+        let result = run_step_machine_blocking(
+            &mut self.exec,
+            &mut self.storage,
+            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xA77),
+            &mut self.held,
+            SIGNED_AT,
+            |deps, incoming| machine.step(deps, incoming),
+        );
+        Pass {
+            result,
+            pushed: Vec::new(),
+        }
+    }
+
+    /// Records that the device read the document with the key of `bundle`.
+    pub(super) fn has_read(&mut self, bundle: &Value) {
+        let _ = self
+            .storage
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "documents" SET content_key_bundle = ?1"#.to_owned(),
+                bindings: vec![SqlValue::Text(bundle.to_string())],
+            })
+            .unwrap();
+    }
+
+    /// How many edits the device still has to send.
+    pub(super) fn queued(&mut self) -> usize {
+        list_queued_history_updates(&mut self.storage, self.app_kind, self.local_id)
+            .unwrap()
+            .len()
+    }
+
+    pub(super) fn incident_codes(&mut self) -> Vec<String> {
+        let incidents = list_security_incidents(&mut self.storage, 8).unwrap();
+        incidents.into_iter().map(|it| it.code).collect()
+    }
+
+    /// One document pass against a server that serves `projection` and knows
+    /// the accounts `accounts`.
+    pub(super) fn sync(&mut self, projection: &Value, accounts: &[&UserActor]) -> Pass {
+        self.sync_with(accounts, |_| projection.clone())
+    }
+
+    /// [`Self::sync`], where `served` runs while a read of the document is on its
+    /// way and says what the server answers.
+    pub(super) fn sync_with(
+        &mut self,
+        accounts: &[&UserActor],
+        mut served: impl FnMut(&mut Self) -> Value,
+    ) -> Pass {
+        let mut rng = SplitMixRng(0x5EED);
+        let mut machine = DocumentSyncStepMachine::new(self.app_kind, self.local_id, DOC);
+        let mut incoming = None;
+        let mut pushed = Vec::new();
+        for _ in 0..24 {
+            let mut deps = StepRuntimeDeps::<
+                ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>,
+            > {
+                exec: &mut self.exec,
+                storage: &mut self.storage,
+                blob_store: None,
+                crypto: &PureRustBulkCrypto,
+                rng: &mut rng,
+                held_citations: &mut self.held,
+                env: StepHttpEnv {
+                    api_origin: "https://api.example",
+                    bearer_token: Some("tok-1"),
+                    now_ms: NOW_MS,
+                    now_iso: "2026-04-07T00:00:05.000Z",
+                },
+            };
+            let request = match machine.step(&mut deps, incoming.take()) {
+                Ok(SyncStepProgress::NeedHttp(request)) => request,
+                Ok(SyncStepProgress::Done(())) => {
+                    return Pass {
+                        result: Ok(()),
+                        pushed,
+                    };
+                }
+                Err(err) => {
+                    return Pass {
+                        result: Err(err),
+                        pushed,
+                    };
+                }
+            };
+            let url = request.url.as_str();
+            incoming = Some(Ok(
+                if url.ends_with("/documents/writer-projections/query") {
+                    encode_document_query_response(&served(self))
+                } else if url.ends_with("/containers/writer-projections/query") {
+                    as_folder_name(&encode_document_query_response(&served(self)))
+                } else if let Some((_, user_id)) = url.split_once("/auth/user-identity/") {
+                    accounts
+                        .iter()
+                        .find(|account| account.author.signer_user_id == user_id)
+                        .map_or_else(not_found, |account| {
+                            status_resp(200, &identity_response(account))
+                        })
+                } else if url.contains("/auth/device-states/") {
+                    not_found()
+                } else if url.ends_with(&format!("/documents/{DOC}/sync")) {
+                    let body: Value = serde_json::from_slice(&request.body).unwrap();
+                    let answer = accept_push(&body, &self.older);
+                    if body["outgoingUpdates"]
+                        .as_array()
+                        .is_some_and(|updates| !updates.is_empty())
+                    {
+                        pushed.push(body);
+                    }
+                    answer
+                } else {
+                    panic!("unexpected request: {url}")
+                },
+            ));
+        }
+        panic!("the pass did not end");
+    }
+}
+
+fn not_found() -> HttpResponse {
+    status_resp(404, &json!({ "error": "not found" }))
+}
+
+/// Whether the holder of `key` can read the edit that the device sent.
+pub(super) fn opens(pass: &Pass, epoch: u32, key: &[u8; 32]) -> bool {
+    let Some(body) = pass.pushed.first() else {
+        return false;
+    };
+    let update = &body["outgoingUpdates"][0];
+    let text = |field: &str| update[field].as_str().unwrap();
+    let opened = decrypt_document_loro_update(
+        &PureRustBulkCrypto,
+        key,
+        &DocumentUpdateRecordMeta {
+            organization_id: ORG,
+            document_id: DOC,
+            content_key_epoch: epoch,
+            update_id: UPDATE,
+            partial_start_vv: text("partialStartVersionVector"),
+            partial_end_vv: text("partialEndVersionVector"),
+            dependency_vv: text("dependencyVersionVector"),
+        },
+        text("plaintextHash"),
+        text("encryptedData"),
+    );
+    opened.is_ok_and(|plain| {
+        plain
+            .windows(EDIT.len())
+            .any(|window| window == EDIT.as_bytes())
+    })
+}
+
+/// The same answer as one that asks for a folder together with its name.
+fn as_folder_name(answer: &HttpResponse) -> HttpResponse {
+    let mut answer: Value = serde_json::from_slice(&answer.body).unwrap();
+    let mut document = answer["results"][0]["projection"].take();
+    let folder = document
+        .as_object_mut()
+        .unwrap()
+        .remove("authorizingContainerPaths")
+        .unwrap()[0]
+        .clone();
+    answer["results"][0] = json!({
+        "containerId": folder["containerId"], "projection": folder, "metadataDocument": document,
+    });
+    status_resp(200, &answer)
+}
+
+fn accept_push(body: &Value, older: &[Value]) -> HttpResponse {
+    let ids: Vec<&Value> = body["outgoingUpdates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|update| &update["id"])
+        .collect();
+    status_resp(
+        200,
+        &json!({
+            "documentId": DOC, "commitLsn": "0/0", "commitLsnMode": "untracked",
+            "acceptedOutgoingUpdateIds": ids, "contentKeyBundles": older, "updates": [],
+            "pullPage": {
+                "hasMore": false, "nextCursor": Value::Null,
+                "throughUpdateCount": 0, "throughUpdateId": Value::Null,
+            },
+        }),
+    )
+}
+
+fn queue_edit(storage: &mut NativeSqliteConnection, app_kind: &str, local_id: &str) {
+    let doc = create_document_with_peer_id(77).unwrap();
+    initialize_document_kind(&doc, "note").unwrap();
+    set_document_text(&doc, EDIT).unwrap();
+    let update = export_updates_since(&doc, None).unwrap();
+    seed_document_stub(storage, app_kind, local_id, DOC);
+    append_history_updates(
+        storage,
+        &[DocumentHistoryUpdate {
+            id: format!("queued:{UPDATE}"),
+            app_kind: app_kind.to_owned(),
+            local_id: local_id.to_owned(),
+            update_data: encode_base64(&update),
+            created_at: SIGNED_AT.to_owned(),
+            state: HistoryUpdateState::QueuedLocal {
+                update_id: UPDATE.to_owned(),
+                rekey_count: 0,
+                partial: None,
+            },
+        }],
+    )
+    .unwrap();
+}

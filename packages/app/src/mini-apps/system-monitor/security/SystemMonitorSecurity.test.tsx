@@ -24,10 +24,7 @@ function CaptureEngineClient() {
   return null;
 }
 
-async function recordIncident(
-  code: KeyingVerificationError["code"],
-  operation: string,
-) {
+async function capturedEngineClient(): Promise<EngineClient> {
   await waitFor(
     () => {
       expect(engineClientRef.current).not.toBeNull();
@@ -37,11 +34,20 @@ async function recordIncident(
   const engineClient = engineClientRef.current;
   if (!engineClient)
     throw new Error("The pane engine client was not captured.");
+  return engineClient;
+}
+
+async function recordIncident(
+  code: KeyingVerificationError["code"],
+  operation: string,
+  objectId = "6a1f0c2e-3b4d-4e5f-8a6b-7c8d9e0f1a2b",
+) {
+  const engineClient = await capturedEngineClient();
   await act(async () => {
     const result = await engineClient.dispatch({
       input: {
         code,
-        objectId: "6a1f0c2e-3b4d-4e5f-8a6b-7c8d9e0f1a2b",
+        objectId,
         objectKind: "document",
         operation,
       },
@@ -78,11 +84,22 @@ test(
     await monitor.findByText("Data failed verification");
     expect(monitor.queryByText("Server state went backwards")).toBeNull();
 
+    // Only an incident that asks to start over offers the way there.
+    const exportButton = { name: "Export Local Changes" };
+    await recordIncident("object_mismatch", "organization.accepted");
+    await monitor.findByText("Your changes may have been read");
+    expect(monitor.queryByRole("button", exportButton)).toBeNull();
+    await recordIncident("object_mismatch", "organization.undecided");
+    await monitor.findByRole("button", exportButton);
+    expect(
+      monitor.getByRole("button", { name: "Open Identity Manager" }),
+    ).toBeTruthy();
+
     await recordIncident("rollback", "document.sync");
     await monitor.findByText("Server state went backwards");
     const table = view.getByRole("table", { name: "Security incidents" });
     await waitFor(() => {
-      expect(within(table).getAllByRole("row")).toHaveLength(3);
+      expect(within(table).getAllByRole("row")).toHaveLength(5);
     });
     expect(within(table).getByText("Rollback")).toBeTruthy();
     expect(within(table).getByText("Hash mismatch")).toBeTruthy();
@@ -95,9 +112,11 @@ test(
       const rollbackRow = within(table).getByText("Rollback").closest("tr");
       expect(rollbackRow?.textContent).toMatch(/2$/);
     });
-    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(within(table).getAllByRole("row")).toHaveLength(5);
 
-    fireEvent.click(view.getByRole("button", { name: "Export Local Changes" }));
+    const [exportChanges] = monitor.getAllByRole("button", exportButton);
+    if (!exportChanges) throw new Error("no button exports the changes");
+    fireEvent.click(exportChanges);
     await view.findByRole(
       "region",
       { name: "Backup / Restore" },
@@ -105,4 +124,44 @@ test(
     );
   },
   PANE_ASYNC_TEST_TIMEOUT_MS * 3,
+);
+
+test(
+  "an incident of a note that was tied to somebody else's document names the note and the way out",
+  async () => {
+    const view = renderPane({
+      children: <CaptureEngineClient />,
+      hostConfig: createTestHostConfig({ autoProvisionIdentity: true }),
+      pinSystemMonitor: false,
+    });
+    openSystemMonitor(view);
+    const monitor = within(
+      await view.findByRole("region", { name: "System Monitor" }),
+    );
+    fireEvent.click(await monitor.findByRole("tab", { name: "Security" }));
+    const engineClient = await capturedEngineClient();
+    const localId = crypto.randomUUID();
+    await act(async () => {
+      await engineClient.dispatch({
+        method: "saveDocument",
+        params: {
+          documentKind: "note",
+          localId,
+          text: "Letter to my doctor",
+        },
+      });
+    });
+    await recordIncident(
+      "signer_mismatch",
+      "document.adoption.verify",
+      localId,
+    );
+    await monitor.findByText(/save it as a copy/);
+    const table = view.getByRole("table", { name: "Security incidents" });
+    await within(table).findByText("Letter to my doctor");
+    expect(
+      within(table).getByText("Connected to somebody else's item"),
+    ).toBeTruthy();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS * 2,
 );

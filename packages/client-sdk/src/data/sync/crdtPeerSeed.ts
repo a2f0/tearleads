@@ -91,12 +91,15 @@ function memoryOnlyRuntimePeerSeed(
   return seed;
 }
 
+interface ScopeRuntimeSeeds {
+  /** The runtime that has the device's seed. */
+  readonly owner: WeakRef<object>;
+  readonly seeds: WeakMap<object, Promise<string>>;
+}
+
 const runtimeSeedsByEnvironment = new WeakMap<
   PeerSeedEnvironment,
-  {
-    owners: Map<string, WeakRef<object>>;
-    seeds: WeakMap<object, Map<string, Promise<string>>>;
-  }
+  Map<string, ScopeRuntimeSeeds>
 >();
 
 /** Share a seed across one runtime's documents, never concurrent runtimes. */
@@ -111,28 +114,26 @@ export function getRuntimePeerSeed(
   } catch {
     return memoryOnlyRuntimePeerSeed(scope, owner);
   }
-  let runtimeSeeds = runtimeSeedsByEnvironment.get(resolvedEnvironment);
-  if (!runtimeSeeds) {
-    runtimeSeeds = { owners: new Map(), seeds: new WeakMap() };
-    runtimeSeedsByEnvironment.set(resolvedEnvironment, runtimeSeeds);
+  let scopes = runtimeSeedsByEnvironment.get(resolvedEnvironment);
+  if (!scopes) {
+    scopes = new Map();
+    runtimeSeedsByEnvironment.set(resolvedEnvironment, scopes);
   }
-  let seeds = runtimeSeeds.seeds.get(owner);
-  if (!seeds) {
-    seeds = new Map();
-    runtimeSeeds.seeds.set(owner, seeds);
-  }
-  const cached = seeds.get(scope);
+  const held = scopes.get(scope);
+  const cached = held?.seeds.get(owner);
   if (cached) return cached;
   let seed: Promise<string>;
-  if (runtimeSeeds.owners.get(scope)?.deref()) {
+  if (held?.owner.deref()) {
     // A second live runtime in the same tab cannot reuse the device counters.
     // Its seed is memory-only; random storage namespaces would grow forever.
     seed = Promise.resolve(crypto.randomUUID());
+    held.seeds.set(owner, seed);
   } else {
-    runtimeSeeds.owners.set(scope, new WeakRef(owner));
     seed = getScopedPeerSeed(scope, resolvedEnvironment);
+    const seeds = held?.seeds ?? new WeakMap<object, Promise<string>>();
+    seeds.set(owner, seed);
+    scopes.set(scope, { owner: new WeakRef(owner), seeds });
   }
-  seeds.set(scope, seed);
   return seed;
 }
 
@@ -278,5 +279,7 @@ export function rotateRuntimePeerSeed(
     // Best-effort rotation when Web Storage is unavailable.
   }
   seedCachesByEnvironment.get(resolvedEnvironment)?.delete(scope);
-  runtimeSeedsByEnvironment.get(resolvedEnvironment)?.owners.delete(scope);
+  // Also for a runtime that goes on living: it opens the new database again when
+  // the user tries again after an error.
+  runtimeSeedsByEnvironment.get(resolvedEnvironment)?.delete(scope);
 }

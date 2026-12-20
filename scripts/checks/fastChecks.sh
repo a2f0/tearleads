@@ -31,6 +31,7 @@ run_fast_checks() {
   step_timings_run file-names bun run lint:files
   step_timings_run skill-placeholders bun run lint:skill-placeholders
   step_timings_run python-usage bun run lint:python-usage
+  step_timings_run postgres-tests bun run lint:postgres-tests
   step_timings_run agent-skills bun run agents:check
   step_timings_run source-shape-worktree bun run lint:source-shape
   step_timings_run duplication bun run lint:duplication

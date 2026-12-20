@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use tearleads_client::repos::containers::list_all_containers;
 use tearleads_engine::backup::codec::create_backup_file_name_from_parts;
 use tearleads_engine::backup::decoder::{
     inspect_backup_manifest_from_source, read_backup_file_header_from_source,
@@ -29,6 +30,10 @@ use crate::io_ctx::{
     with_authenticated_session,
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
+use crate::online_sync_keys::DOCUMENTS_APP_KIND;
+use crate::online_sync_refusals::{
+    RefusedSyncItem, format_refused_summary, has_any_documents, report_refused_items,
+};
 use crate::trace::Tracer;
 
 /// Whether `tearleads backup` syncs online first or exports the local store only.
@@ -97,8 +102,22 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let mut temp_guard = TempArchiveGuard::new(temp_path.clone());
     let mut sink = FileBackupSink::new(temp_file);
 
-    let (mut store, skipped_paused) =
+    let (mut store, sync_notes) =
         open_backup_source_store(env, global, opts, &cred, &now_iso, tracer, io)?;
+
+    if !sync_notes.refused_items.is_empty() {
+        let has_any_data = !list_all_containers(store.db_mut())?.is_empty()
+            || has_any_documents(store.db_mut(), DOCUMENTS_APP_KIND)?;
+        if !has_any_data {
+            store.close_now();
+            report_refused_items(&sync_notes.refused_items, io)?;
+            return Err(CliError::Runtime(format!(
+                "backup aborted: every item failed verification; skipped {} refused item(s) ({})",
+                sync_notes.refused_items.len(),
+                format_refused_summary(&sync_notes.refused_items),
+            )));
+        }
+    }
 
     let crypto = PureRustBulkCrypto;
     let export_opts = ExportLocalBackupOptions {
@@ -123,7 +142,21 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     commit_temp_archive(&temp_path, &dest, opts.force)?;
     temp_guard.disarm();
 
-    report_backup_result(&dest, opts, &exported, &skipped_paused, io)
+    report_backup_result(&dest, opts, &exported, &sync_notes, io)?;
+    if !sync_notes.refused_items.is_empty() {
+        return Err(CliError::Runtime(format!(
+            "backup is incomplete: skipped {} refused item(s) ({})",
+            sync_notes.refused_items.len(),
+            format_refused_summary(&sync_notes.refused_items),
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct BackupSyncNotes {
+    skipped_paused: Vec<String>,
+    refused_items: Vec<RefusedSyncItem>,
 }
 
 fn open_backup_source_store<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
@@ -137,12 +170,15 @@ fn open_backup_source_store<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 ) -> Result<
     (
         tearleads_host::account_store::NativeAccountStore,
-        Vec<String>,
+        BackupSyncNotes,
     ),
     CliError,
 > {
     if opts.source_mode == BackupSourceMode::Offline {
-        return Ok((open_account_store(env, global, cred)?, Vec::new()));
+        return Ok((
+            open_account_store(env, global, cred)?,
+            BackupSyncNotes::default(),
+        ));
     }
     let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
@@ -163,7 +199,7 @@ fn open_backup_source_store<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                     user_id: &auth.session.user_id,
                     derived: &cred.derived,
                     requested_org_id: global.org.as_deref(),
-                    mode: OnlineSyncMode::FullBackup {
+                    mode: OnlineSyncMode::PartialBackup {
                         include_blobs: !opts.no_blobs,
                     },
                     now_iso,
@@ -180,20 +216,27 @@ fn open_backup_source_store<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         }
     };
     tracer.event(&format!(
-        "synced {} org(s), {} container(s), {} document(s), {} hydrated blob(s)",
+        "synced {} org(s), {} container(s), {} document(s), {} hydrated blob(s), {} refused item(s)",
         summary.organization_count,
         summary.container_count,
         summary.document_count,
-        summary.hydrated_blob_count
+        summary.hydrated_blob_count,
+        summary.refused_items.len()
     ));
-    Ok((store, summary.skipped_paused_organization_ids))
+    Ok((
+        store,
+        BackupSyncNotes {
+            skipped_paused: summary.skipped_paused_organization_ids,
+            refused_items: summary.refused_items,
+        },
+    ))
 }
 
 fn report_backup_result<I: CliIo>(
     dest: &Path,
     opts: &BackupCommandOptions,
     exported: &tearleads_engine::backup::ExportLocalBackupStreamResult,
-    skipped_paused: &[String],
+    sync_notes: &BackupSyncNotes,
     io: &mut I,
 ) -> Result<(), CliError> {
     if opts.no_password {
@@ -202,18 +245,23 @@ fn report_backup_result<I: CliIo>(
     if opts.source_mode == BackupSourceMode::Offline && exported.manifest.summary.row_count == 0 {
         io.write_stderr_line("Warning: local store had 0 rows; wrote an empty backup archive.")?;
     }
+    let write_prefix = if sync_notes.refused_items.is_empty() {
+        "Wrote"
+    } else {
+        "Wrote incomplete backup"
+    };
     io.write_stdout_line(&printable(&format!(
-        "Wrote {} ({}, {} tables, {} rows, {} blobs).",
+        "{write_prefix} {} ({}, {} tables, {} rows, {} blobs).",
         dest.display(),
         format_bytes(exported.bytes_written),
         exported.manifest.summary.table_count,
         exported.manifest.summary.row_count,
         exported.manifest.summary.blob_count,
     )))?;
-    if !skipped_paused.is_empty() {
+    if !sync_notes.skipped_paused.is_empty() {
         io.write_stdout_line(&printable(&format!(
             "Skipped paused organization(s): {}.",
-            skipped_paused.join(", "),
+            sync_notes.skipped_paused.join(", "),
         )))?;
     }
     if exported.manifest.summary.missing_blob_count > 0 {
@@ -223,6 +271,7 @@ fn report_backup_result<I: CliIo>(
             "Some referenced attachments were not available locally and were recorded as missing."
         })?;
     }
+    report_refused_items(&sync_notes.refused_items, io)?;
     Ok(())
 }
 
@@ -258,7 +307,7 @@ pub(crate) fn resolve_backup_password<I: CliIo>(
 /// cross-identity refusal without `--force`, security-anchor/purge conflict
 /// refusal, or missing confirmation.
 pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
-    env: &CliEnv<K, F>,
+    env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
     archive_path: &Path,
     inspect_only: bool,
@@ -335,6 +384,7 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             db,
             blobs,
             &crypto,
+            &mut env.rng,
             &env.clock,
             &archive_source,
             &restore_opts,

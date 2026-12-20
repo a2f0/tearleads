@@ -15,7 +15,7 @@ jobs:
   core:
     name: Rust and WASM core
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -58,7 +58,7 @@ jobs:
   core-oss:
     name: OSS billing isolation
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout

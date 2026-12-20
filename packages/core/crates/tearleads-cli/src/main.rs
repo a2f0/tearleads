@@ -26,10 +26,12 @@ mod io_format;
 mod keepass;
 mod online_sync;
 mod online_sync_containers;
+mod online_sync_doc_lanes;
 mod online_sync_keys;
 mod online_sync_lanes;
 mod online_sync_orgs;
 mod online_sync_policy;
+mod online_sync_refusals;
 mod runner;
 mod secrets;
 mod seed_assets;
@@ -43,6 +45,8 @@ mod trace_http;
 
 #[cfg(test)]
 mod args_tests;
+#[cfg(test)]
+mod cli_backup_damaged_item_tests;
 #[cfg(test)]
 mod cli_backup_fs_tests;
 #[cfg(test)]
@@ -84,6 +88,8 @@ mod keepass_map_tests;
 #[cfg(test)]
 mod keepass_tests;
 #[cfg(test)]
+mod online_sync_doc_lanes_tests;
+#[cfg(test)]
 mod online_sync_keys_tests;
 #[cfg(test)]
 mod online_sync_lanes_tests;
@@ -99,6 +105,8 @@ mod online_sync_mock_server;
 mod online_sync_orgs_tests;
 #[cfg(test)]
 mod online_sync_purged_tests;
+#[cfg(test)]
+mod online_sync_refusals_tests;
 #[cfg(test)]
 mod secrets_tests;
 #[cfg(test)]

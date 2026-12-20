@@ -10,7 +10,7 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_mutations_fixtures::{
     ActorFixture, build_root_projection, build_share_ack, build_share_command_params,
-    encode_projection_query_body,
+    encode_projection_query_body, folder_below_a_group,
 };
 
 fn call_ok(
@@ -119,6 +119,27 @@ fn insert_held_bundle(state: &mut WasmEngineState, hash: &str) {
         .held_citations_mut()
         .bundles
         .insert(hash.to_owned(), json!({ "manifestHash": hash }));
+}
+
+/// The page shows a folder until a change of it finds that it is refused.
+#[test]
+fn a_refused_folder_change_makes_the_page_read_its_folders_again() {
+    let (host, mut state) = setup_authed_sync();
+    let known = json!({
+        "id": "ctr-root", "organizationId": "org-2", "displayName": "Root",
+        "serverCreatedAt": "2026-04-01T00:00:00.000Z",
+    });
+    let _ = call_ok(&host, &mut state, "upsertContainer", &known);
+    let alice = ActorFixture::new(0x11, "org-1", "alice", "dev-a");
+    let bob = ActorFixture::new(0x33, "org-1", "bob", "dev-b");
+    let (elsewhere, _, _) = build_root_projection(&host, "org-1", "ctr-root", &alice);
+    let params = build_share_command_params(&alice, &bob, &elsewhere);
+    let refused = call_ok(&host, &mut state, "remoteContainerMutation", &params);
+    let refused = &refused["result"];
+    assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
+    let effects = refused["effects"].as_array().unwrap();
+    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    assert!(effects.contains(&read_again), "{refused}");
 }
 
 #[test]
@@ -234,4 +255,34 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     )
     .unwrap();
     assert_eq!(*unwrapped, root_kek);
+}
+
+/// A new device: the page loads a folder and shares it before any sync pass has run.
+/// A group has access above the folder, and this device knows nothing of that group.
+#[test]
+fn a_folder_that_only_the_page_has_loaded_is_shared() {
+    for outdated in [false, true] {
+        let (host, mut state) = setup_authed_sync();
+        let alice = ActorFixture::new(0x11, "org-1", "alice", "dev-a");
+        let bob = ActorFixture::new(0x33, "org-1", "bob", "dev-b");
+        let folder = folder_below_a_group(&host, &alice, outdated);
+
+        let query = json!({ "containerIds": ["ctr-sub"] });
+        let asked = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
+        let (id, url, _) = first_send_http_with_body(&asked);
+        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let served = encode_projection_query_body(&folder);
+        let answered = deliver_json(&host, &mut state, id, 200, &served);
+        let loaded = &answered["result"]["lastWorkflowResult"]["results"][0]["projection"];
+
+        let mut share = build_share_command_params(&alice, &bob, loaded);
+        share["containerId"] = json!("ctr-sub");
+        let sent = call_ok(&host, &mut state, "remoteContainerMutation", &share);
+        let (_, url, _) = first_send_http_with_body(&sent);
+        let first = if outdated { "rekey" } else { "share" };
+        assert!(
+            url.ends_with(&format!("/containers/ctr-sub/{first}")),
+            "{url}"
+        );
+    }
 }

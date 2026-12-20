@@ -5,33 +5,13 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::mutations::ancestor_projection;
 
 use crate::commands_remote_org_remat_plan::{GrantBatchTarget, RematBatchState};
 
 pub(crate) enum GrantTargetOp<'a> {
     Grant(&'a str),
     IntermediateRekey,
-}
-
-fn synthesize_prefix_projection(
-    descendant_proj: &Value,
-    mid_idx: usize,
-    mid_id: &str,
-) -> Option<Value> {
-    let path = descendant_proj.get("path")?.as_array()?;
-    let keks = descendant_proj.get("containerKeks")?.as_array()?;
-    let (Some(path_prefix), Some(keks_prefix)) = (path.get(..=mid_idx), keks.get(..=mid_idx))
-    else {
-        return None;
-    };
-    let mut obj = descendant_proj.as_object()?.clone();
-    obj.insert("containerId".to_owned(), Value::String(mid_id.to_owned()));
-    obj.insert("path".to_owned(), Value::Array(path_prefix.to_vec()));
-    obj.insert(
-        "containerKeks".to_owned(),
-        Value::Array(keks_prefix.to_vec()),
-    );
-    Some(Value::Object(obj))
 }
 
 pub(crate) fn expand_and_sort_grant_targets<'a>(
@@ -108,7 +88,7 @@ pub(crate) fn expand_and_sort_grant_targets<'a>(
                     let synth = if state.projections_by_id.contains_key(mid_id) {
                         None
                     } else {
-                        synthesize_prefix_projection(proj, mid_idx, mid_id)
+                        ancestor_projection(proj, mid_idx)
                     };
                     let _ = rotating.insert(mid_id.to_owned());
                     to_insert.push((mid_idx + 1, mid_id.to_owned(), synth));

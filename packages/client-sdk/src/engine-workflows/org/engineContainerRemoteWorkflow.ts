@@ -64,27 +64,35 @@ export async function runEngineSyncQueryContainerProjections(
   ).results;
 }
 
+/** Deletes a folder, or what is in the Trash, for good. */
+export type ContainerPurgeCommand = {
+  /** What the last run of the same deletion did not reach. */
+  readonly continuation?: string;
+} & (
+  | { readonly containerId: string; readonly method: "purgeContainer" }
+  | { readonly method: "emptyTrash"; readonly trashContainerId: string }
+);
+
 type DeletePurgeCommand =
   | {
       readonly containerId: string;
       readonly method: "deleteContainer";
       readonly requiredAncestorId?: string;
     }
-  | { readonly containerId: string; readonly method: "purgeContainer" }
-  | { readonly method: "emptyTrash"; readonly trashContainerId: string }
+  | ContainerPurgeCommand
   | {
       readonly documentId?: string;
       readonly localId: string;
       readonly method: "purgeDocument";
     };
 
-type DeletePurgeLocalResult =
+export type LocalDeletePurgeResult =
   | Extract<EngineDeleteContainerResult, { readonly mode: "local" }>
   | Extract<EnginePurgeContainerResult, { readonly mode: "local" }>
   | Extract<EnginePurgeDocumentResult, { readonly mode: "local" }>;
 
 type DeletePurgeOutcome =
-  | { readonly mode: "local"; readonly result: DeletePurgeLocalResult }
+  | { readonly mode: "local"; readonly result: LocalDeletePurgeResult }
   | {
       readonly data: Readonly<Record<string, unknown>>;
       readonly mode: "remote";
@@ -100,11 +108,15 @@ function isDeletePurgeOf(operation: ContainerDeletePurgeOperation) {
     (expectedId === null || workflow.requestId === expectedId);
 }
 
+interface DeletePurgeOptions extends EngineRemoteWorkflowOptions {
+  readonly stopBeforeStart?: AbortSignal | undefined;
+}
+
 export function runEngineContainerDeletePurge(
   client: EngineClient,
   command: DeletePurgeCommand,
   operation: ContainerDeletePurgeOperation,
-  options?: EngineRemoteWorkflowOptions,
+  options?: DeletePurgeOptions,
 ): Promise<DeletePurgeOutcome> {
   return runWithPolicy(
     client,
@@ -112,7 +124,7 @@ export function runEngineContainerDeletePurge(
     async () => {
       const outcome = await dispatchWorkflow<
         ContainerDeletePurgeWorkflowResult,
-        DeletePurgeLocalResult
+        LocalDeletePurgeResult
       >({
         client,
         command,
@@ -131,6 +143,7 @@ export function runEngineContainerDeletePurge(
             : { kind: "started", status: response.result.syncStatus };
         },
         signal: options?.signal,
+        stopBeforeStart: options?.stopBeforeStart,
         timeoutMs: options?.timeoutMs,
       });
       if (outcome.kind === "local") {

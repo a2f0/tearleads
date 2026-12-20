@@ -396,6 +396,7 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
 
     let out_disc = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-live",
         "notes",
@@ -415,6 +416,7 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
 
     let out_unlink = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-live",
         "notes",

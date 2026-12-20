@@ -9,10 +9,8 @@ import {
   operation,
 } from "../../../../../test/helpers/explorer/syncPanelFixtures";
 import { EXPLORER_LABELS } from "../../labels";
-import {
-  ExplorerWriteQueueEntryView,
-  WriteQueueDiscardConfirmDialog,
-} from "./ExplorerWriteQueueViews";
+import { WriteQueueConfirmDialog } from "./ExplorerWriteQueueConfirmDialog";
+import { ExplorerWriteQueueEntryView } from "./ExplorerWriteQueueViews";
 
 afterEach(cleanup);
 
@@ -145,8 +143,9 @@ test("write queue discard dialog focuses cancel, closes on Escape, and restores 
   try {
     let cancelCount = 0;
     const view = render(
-      <WriteQueueDiscardConfirmDialog
-        item={item()}
+      <WriteQueueConfirmDialog
+        mode="local-edits"
+        name="Offline note"
         onCancel={() => {
           cancelCount += 1;
         }}

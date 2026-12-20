@@ -63,6 +63,19 @@ export interface EngineRemotePolicyHistorySignerInput {
   readonly signingKeyFingerprint?: string;
 }
 
+interface EngineRemoteProvisionOrganizationBase {
+  readonly operation: "provisionOrganization";
+  readonly userId: string;
+  readonly organizationProfileName?: string;
+  readonly rosterProfileNickname?: string;
+  readonly systemContainers?: ReadonlyArray<{
+    readonly slotNamespace: string;
+    readonly name: string;
+    readonly icon?: string;
+  }>;
+  readonly nowIso?: string;
+}
+
 export type EngineRemoteOrgWorkflowInput = {
   readonly claimToken?: string;
 } & (
@@ -102,24 +115,31 @@ export type EngineRemoteOrgWorkflowInput = {
   | {
       readonly operation: "createOrganization";
       readonly finalizeReplacement: true;
+      readonly nativeSubscriptionRestore?: false;
       readonly userId: string;
       readonly replacesOrganizationId: string;
       readonly replacementSignerPublicKeyBase64?: string;
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "provisionOrganization";
+      /** Forgets the kept attempt of a store restore. Sends nothing. */
+      readonly operation: "createOrganization";
+      readonly finalizeReplacement: true;
+      readonly nativeSubscriptionRestore: true;
+      readonly replacesOrganizationId?: never;
       readonly userId: string;
-      readonly organizationProfileName?: string;
-      readonly rosterProfileNickname?: string;
-      readonly replacesOrganizationId?: string;
-      readonly systemContainers?: ReadonlyArray<{
-        readonly slotNamespace: string;
-        readonly name: string;
-        readonly icon?: string;
-      }>;
+      readonly organizationId: string;
       readonly nowIso?: string;
     }
+  | (EngineRemoteProvisionOrganizationBase & {
+      readonly replacesOrganizationId?: string;
+      readonly nativeSubscriptionRestore?: false;
+    })
+  | (EngineRemoteProvisionOrganizationBase & {
+      readonly replacesOrganizationId?: never;
+      /** Keeps the attempt, so that a later try continues with the same organization. */
+      readonly nativeSubscriptionRestore: true;
+    })
   | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
@@ -188,8 +208,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly grant?: string;
       readonly knownCurrentState?: Readonly<Record<string, unknown>>;
       readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      readonly externalAuthority?: Readonly<Record<string, unknown>>;
-      readonly expectedReferences?: ReadonlyArray<EngineRemotePrincipalHeadRefInput>;
       readonly stageId?: string;
       readonly nowIso?: string;
     }
@@ -202,11 +220,6 @@ export type EngineRemoteOrgWorkflowInput = {
       /** The head the page belongs to. */
       readonly pinnedStateHash: string;
       readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      /** The newest known head of Admins, if the principal's states cite it. */
-      readonly authority?: {
-        readonly groupId: string;
-        readonly stateHash: string;
-      };
       /** The version after the newest one wanted; the newest page if omitted. */
       readonly beforeVersion?: number;
       readonly nowIso?: string;

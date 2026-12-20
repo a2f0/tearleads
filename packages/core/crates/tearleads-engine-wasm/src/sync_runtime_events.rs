@@ -221,6 +221,7 @@ impl WasmSyncRuntime {
         self.pending_document_syncs.clear();
         self.pending_metadata_syncs.clear();
         self.pending_attachment_syncs.clear();
+        self.held_by_moves.clear();
         self.intent_replay_wait = IntentReplayWaitState::Idle;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
         self.primary_doc_cache_dirty = false;
@@ -231,6 +232,7 @@ impl WasmSyncRuntime {
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
         self.pending_deleted_create_widening.clear();
+        self.claimed_role_ids.clear();
         self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;

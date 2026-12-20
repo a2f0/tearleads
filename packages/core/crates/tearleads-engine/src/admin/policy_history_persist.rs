@@ -14,7 +14,7 @@ use tearleads_client::repos::principal_history::{
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, load_current_and_retained_bundles, save_current_principal_policy_bundle,
 };
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::{
@@ -23,8 +23,9 @@ use super::policy_history::{
 use super::policy_history_bundle::{
     extract_projection_member_user_ids, verify_and_build_current_bundle,
 };
+use super::policy_history_directory::directory_in;
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
-use super::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
+use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
@@ -142,6 +143,22 @@ fn build_stored_policy_bundle(
     }))
 }
 
+/// Stores `policy`, whose checkpoint is `version`, unless it is stored already.
+pub(crate) fn store_verified_policy<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    policy: &PrincipalPolicyBundle,
+    version: i64,
+) -> Result<(), RepoError> {
+    let hash = &policy.state_hash;
+    let stored =
+        load_current_and_retained_bundles(tx, &policy.principal_type, &policy.principal_id, hash)?;
+    if stored.iter().all(|it| it.state_hash != *hash) {
+        let checkpoint = Some((version, hash.as_str()));
+        let _ = save_current_principal_policy_bundle(tx, policy, version, None, checkpoint, &[])?;
+    }
+    Ok(())
+}
+
 fn persist_verified_history_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &FinalizeHistoryContext<'_>,
@@ -167,22 +184,7 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
             ctx.now_iso,
         )?;
         if let Some(bundle_row) = payload.stored_bundle {
-            let existing = load_current_and_retained_bundles(
-                tx,
-                ctx.principal_type,
-                ctx.principal_id,
-                head_state_hash,
-            )?;
-            if existing.iter().all(|b| b.state_hash != head_state_hash) {
-                let _ = save_current_principal_policy_bundle(
-                    tx,
-                    bundle_row,
-                    version_i64,
-                    None,
-                    Some((version_i64, head_state_hash)),
-                    &[],
-                )?;
-            }
+            store_verified_policy(tx, bundle_row, version_i64)?;
         }
         Ok(())
     })?;
@@ -356,24 +358,24 @@ pub(super) fn assert_no_checkpoint_rollback(
     Ok(())
 }
 
-/// Whether the directory that `organization` signs names a group by a state older
+/// The directory that `organization` signs, if it names a group by a state older
 /// than its checkpoint. Both change in one commit, so the server has a newer
 /// directory then.
-pub(super) fn names_outdated_group<S: StoragePort + ?Sized>(
+pub(super) fn outdated_directory<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization: &VerifiedPrincipalHistorySummary,
-) -> Result<bool, SyncError> {
+) -> Result<Option<OrganizationAuthorityDescriptor>, SyncError> {
     let Some(directory) = organization
         .current_bundle
         .as_ref()
         .and_then(|bundle| bundle.pointer("/currentPayload/ciphertext"))
         .and_then(Value::as_str)
-        .and_then(|payload| parse_organization_authority_descriptor(payload).ok())
+        .and_then(|payload| directory_in(payload, &organization.head.principal_id).ok())
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let checkpoints = RecipientCheckpoints::load(storage)?;
-    Ok(directory.group_heads.iter().any(|group| {
+    let outdated = directory.group_heads.iter().any(|group| {
         checkpoints
             .check_principal(
                 "group",
@@ -382,5 +384,6 @@ pub(super) fn names_outdated_group<S: StoragePort + ?Sized>(
                 &group.state_hash,
             )
             .is_err()
-    }))
+    });
+    Ok(outdated.then_some(directory))
 }

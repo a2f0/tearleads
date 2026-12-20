@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
+import { mapLocalIntent } from "./engineProtoOrgMappers";
 import {
   mapGetSliceSnapshotResponse,
   mapSliceRevisionsResponse,
@@ -10,6 +11,7 @@ import {
   expandEngineSliceInvalidationKeys,
   indexEngineSliceRevisions,
 } from "./engineSliceHelpers";
+import { LocalIntentSummarySchema } from "./generated/tearleads/engine/v1/org_pb";
 import {
   GetSliceSnapshotResponseSchema,
   ListSliceRevisionsResponseSchema,
@@ -130,6 +132,21 @@ describe("@tearleads/core live ViewModel slices", () => {
         }),
       ),
     ).toThrow(/Slice snapshot mismatch/);
+  });
+
+  test("rejects unknown lanes and statuses of waiting changes", () => {
+    const intent = (lane: string, syncStatus: string) =>
+      mapLocalIntent(create(LocalIntentSummarySchema, { lane, syncStatus }));
+    expect(intent("container.move", "blocked")).toMatchObject({
+      lane: "container.move",
+      syncStatus: "blocked",
+    });
+    expect(() => intent("container-move", "blocked")).toThrow(
+      /Invalid local intent lane/,
+    );
+    expect(() => intent("container.move", "waiting")).toThrow(
+      /Invalid local intent status/,
+    );
   });
 
   test("TS dirtyEngineSlicesForMethod matches Rust dirty_slices_for_command across mutations", () => {
@@ -276,13 +293,6 @@ describe("@tearleads/core live ViewModel slices", () => {
         },
       );
       assertParity(
-        "setDocumentContainerLinks",
-        dirtyEngineSlicesForMethod("setDocumentContainerLinks"),
-        () => {
-          engine.setDocumentContainerLinks("doc-parity-note", ["ctr-parity"]);
-        },
-      );
-      assertParity(
         "setOrgSyncPause",
         dirtyEngineSlicesForMethod("setOrgSyncPause"),
         () => {
@@ -296,33 +306,31 @@ describe("@tearleads/core live ViewModel slices", () => {
           engine.deleteDocument("doc-parity-note", { force: true });
         },
       );
-      assertParity(
-        "recordContainerTombstone",
-        dirtyEngineSlicesForMethod("recordContainerTombstone"),
-        () => {
-          engine.recordContainerTombstone("ctr-tomb", "deleted");
-        },
-      );
-      // Keep a linked document in ctr-parity before force-deleting so deleteContainers
-      // proves both DocumentSession (containerIds) and SyncQueues stay in parity.
+      // A note goes with its folder, so this covers the note's slices as well.
+      engine.upsertContainer({
+        displayName: "Parity Child",
+        id: "ctr-parity-child",
+        organizationId: "org-parity",
+        parentId: "ctr-parity",
+      });
       engine.saveDocument({
-        containerId: "ctr-parity",
+        containerId: "ctr-parity-child",
         documentKind: "note",
         localId: "doc-parity-linked",
-        text: "linked to deleted container",
+        text: "in the purged folder",
       });
       assertParity(
-        "deleteContainers",
-        dirtyEngineSlicesForMethod("deleteContainers"),
+        "purgeContainer",
+        dirtyEngineSlicesForMethod("purgeContainer"),
         () => {
-          engine.deleteContainers(["ctr-parity"], { force: true });
+          engine.purgeContainer("ctr-parity-child");
         },
       );
       expect(
         engine.getSliceSnapshot("document-session", {
           localId: "doc-parity-linked",
-        }).state.containerIds,
-      ).toEqual([]);
+        }).state.document,
+      ).toBeNull();
       const exported = engine.exportBackup({
         allowUnencrypted: true,
         includeBlobs: false,

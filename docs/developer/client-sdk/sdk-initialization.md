@@ -45,7 +45,7 @@ SQLite vocabulary:
 
 | SDK / core export | Use for |
 | --- | --- |
-| [`ensure_tables`](../../../packages/core/crates/tearleads-client/src/schema/mod.rs), [`ensure_full_database_schema`](../../../packages/core/crates/tearleads-client/src/schema/mod.rs) | Canonical 76-table Rust SQLite schema catalog, required-column checks, and v1–v25 local schema migrations inside `tearleads-client` |
+| [`ensure_tables`](../../../packages/core/crates/tearleads-client/src/schema/mod.rs), [`ensure_full_database_schema`](../../../packages/core/crates/tearleads-client/src/schema/mod.rs) | Canonical 79-table Rust SQLite schema catalog, required-column checks, and v1–v25 local schema migrations inside `tearleads-client` |
 | [`ExecSql`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts), [`runSerializedSqlMutation`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Explicit SQLite executor and serialized mutation helpers for host-owned persistence edges |
 | [`registerSchemaMemoConnection`](../../../packages/client-sdk/src/data/sqlite/schemaMemo/schemaMemoReset.ts) | Registering a connection to clear its schema memo on cross-realm schema-reset broadcasts after a host operation rebuilds tables (local backup restore) |
 | [`purgeOpfsSqliteDatabase(dbName)`](../../../packages/sqlite-worker/src/purgeOpfsDatabase.ts), [`wipeOpfsStorage(options?)`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts) | Purging one OPFS SAHPool database or removing every entry in the origin's OPFS (`wipeOpfsStorage` resolves `"unavailable"` where the calling thread has no OPFS) |

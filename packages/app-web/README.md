@@ -63,6 +63,13 @@ engine are always of one release:
 
 The development servers keep the fixed names at the web root.
 
+There are two engine files, and
+[`engineFile.ts`](src/servers/engineFile.ts) picks one by itself. The demo and
+`bun run dev` get the one that can fill a local database with made-up content. The
+app and its browser tests get the one without those commands. A build that would
+ship the wrong one stops. If the file for development is missing, build both with
+`bun run --cwd packages/core build:engine-wasm`.
+
 ## Local development
 
 From the repository root, with the API running:

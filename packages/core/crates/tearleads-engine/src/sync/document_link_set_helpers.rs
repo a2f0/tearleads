@@ -18,7 +18,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intent_ops::{
     RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
 };
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
@@ -32,9 +32,12 @@ use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
+use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
-use super::mutations::wire_types::classify_parkable_intent_http_error;
+use super::manifest_epoch::ManifestEpoch;
+use super::mutations::wire_types::classify_parkable_move_error;
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -94,23 +97,25 @@ pub(super) fn authorizing_path_refs_for_link_set(
 pub(super) fn target_wrap_from_container_projection(
     container_projection: &Value,
 ) -> Result<VerifiedDocWrapTarget, SyncError> {
-    let leaf_bundle = container_projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let levels = |field: &str| {
+        container_projection
+            .get(field)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let (path, keks) = (levels("path"), levels("containerKeks"));
+    let leaf_bundle = path
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf bundle"))?;
-    let leaf_kek = container_projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let leaf_kek = keks
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf containerKek"))?;
     let state = leaf_bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("container leaf bundle missing state"))?;
     let id = req_field(state, "containerId", "container leaf state")?.to_owned();
     let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
-    let key_public_key =
-        req_field(state, "containerKeyPublicKey", "container leaf state")?.to_owned();
+    let public_key = FolderPublicKey::of_path(path, keks)?;
     let key_epoch_id = req_field(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
     let key_epoch_u64 = leaf_kek
         .get("containerKeyEpoch")
@@ -126,7 +131,7 @@ pub(super) fn target_wrap_from_container_projection(
         manifest_hash,
         key_epoch_id,
         key_epoch,
-        key_public_key,
+        public_key,
     })
 }
 
@@ -274,13 +279,13 @@ pub(super) fn persist_link_set_local_ack<S: StoragePort + ?Sized>(
     document_id: &str,
     linked_ids: &[String],
     manifest_hash: &str,
-    content_key_epoch: u32,
+    manifest_epoch: ManifestEpoch,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let refs: Vec<&str> = linked_ids.iter().map(String::as_str).collect();
     replace_document_container_links(storage, document_id, &refs, now_iso)?;
     if let Some(mut row) = find_document_by_server_id(storage, app_kind, document_id)? {
-        row.access_epoch = i64::from(content_key_epoch);
+        row.access_epoch = manifest_epoch.get();
         row.access_state_hash = Some(manifest_hash.to_owned());
         now_iso.clone_into(&mut row.updated_at);
         let _ = upsert_document(storage, &row)?;
@@ -313,26 +318,21 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    match leave_foreign_document_before_move(exec, storage, rng, client, held, intent, now_iso) {
+        Ok(false) => {}
+        Ok(true) => return Ok(true),
+        Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),
+    }
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
-    let mut links = tearleads_core::canonical::collect_btree_set(
-        targets
+    let folders = |is_unlink: bool| {
+        let wanted = targets
             .iter()
-            .filter(|t| {
-                matches!(
-                    t.operation,
-                    IntentLinkOperation::Link | IntentLinkOperation::Keep
-                )
-            })
-            .map(|t| t.container_id.clone()),
-    );
-    let mut unlinks = tearleads_core::canonical::collect_btree_set(
-        targets
-            .iter()
-            .filter(|t| t.operation == IntentLinkOperation::Unlink)
-            .map(|t| t.container_id.clone()),
-    );
+            .filter(|t| (t.operation == IntentLinkOperation::Unlink) == is_unlink);
+        tearleads_core::canonical::collect_btree_set(wanted.map(|t| t.container_id.clone()))
+    };
+    let (mut links, mut unlinks) = (folders(false), folders(true));
     if links.is_empty() && unlinks.is_empty() {
         links.insert(intent.target_container_id.clone());
         if let Some(ref src) = intent.source_container_id
@@ -340,6 +340,11 @@ where
         {
             unlinks.insert(src.clone());
         }
+    }
+    // Earlier versions could store such an entry: the note is to leave the folder that
+    // it is to be in. Nothing is sent, so it also stays where others moved it since.
+    if links.is_empty() {
+        unlinks.remove(&intent.target_container_id);
     }
 
     let mut latest_linked: Option<Vec<String>> = None;
@@ -414,8 +419,14 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     err: SyncError,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Some((status, code)) = classify_parkable_intent_http_error(&err, "write_access_denied")
-    else {
+    let parked = match &err {
+        // What the server would refuse with a 403.
+        SyncError::ContainerAuthorAccess(_) => {
+            Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
+        }
+        _ => classify_parkable_move_error(&err, "write_access_denied"),
+    };
+    let Some((status, code)) = parked else {
         return Err(err);
     };
     let msg = err.to_string();

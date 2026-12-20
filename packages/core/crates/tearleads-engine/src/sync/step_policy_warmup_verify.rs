@@ -1,5 +1,5 @@
-//! Policy bundle response handling, signature verification, external-authority
-//! chasing, and historical member-envelope target resolution for
+//! Policy bundle response handling, signature verification, and historical
+//! member-envelope target resolution for
 //! [`super::step_policy_warmup::GroupPolicyWarmupStep`].
 
 use std::collections::BTreeSet;
@@ -12,28 +12,41 @@ use super::executor_peer_collect::collect_missing_policy_bundle_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::{
-    StagedPolicyCheckpoint, build_external_authority_json, extract_bundle_external_authority_id,
-    extract_projection_user_ids, group_epoch_id, unwrap_matching_member_envelope,
+    StagedPolicyCheckpoint, extract_projection_user_ids, group_epoch_id,
+    unwrap_matching_member_envelope,
 };
 use super::mutations::author::GroupPrincipalPolicyRef;
+use super::organization_admins::{CitedAuthority, unauthorized};
 use super::principal_sync::verify_principal_member_envelopes_response;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 use super::step_policy_warmup::{
     BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy, PolicyWarmupSubPhase,
     verify_group_bundle_core,
 };
+use super::step_policy_warmup_authority::OrganizationAuthority;
+use super::step_policy_warmup_pages::{PolicyPage, PolicyRead};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
-    /// Reads the current policy of each group of `held`, the state the executor has.
+    /// Reads the current policy of each group of `outdated` (forcing a refresh
+    /// even if cached), plus any group in `referenced` that the executor does
+    /// not yet satisfy (including missing `member_identities` for held signers).
     pub(super) fn for_outdated<P: StepPorts>(
         deps: &StepRuntimeDeps<'_, P>,
-        held: Vec<ReferencedGroupTarget>,
+        outdated: Vec<ReferencedGroupTarget>,
+        referenced: Vec<ReferencedGroupTarget>,
     ) -> Self {
-        let mut step = Self::for_targets(deps, held);
-        for target in &step.targets {
-            let _ = step.working_policies.remove(&target.head.principal_id);
+        let force_ids: Vec<String> = outdated
+            .iter()
+            .map(|target| target.head.principal_id.clone())
+            .collect();
+        let mut targets = outdated;
+        targets.extend(referenced);
+        let mut step = Self::for_targets(deps, targets);
+        step.force_refresh_ids = force_ids.iter().cloned().collect();
+        for id in force_ids {
+            let _ = step.working_policies.remove(&id);
         }
         step
     }
@@ -43,31 +56,46 @@ impl GroupPolicyWarmupStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         author_uid: &str,
-        kind: BundleTargetKind,
-        existing_cp: PrincipalPolicyCheckpoint,
+        read: Box<PolicyRead>,
         raw: Result<HttpResponse, PortError>,
         warmed_users: &BTreeSet<String>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let bundle = decode_step_json_response(raw)?;
-        if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
+        self.checking = None;
+        let page = decode_step_json_response(raw)?;
+        if page.get("unchanged").and_then(Value::as_bool) == Some(true) {
             return Err(SyncError::protocol(
                 "server returned unchanged: true for an unconditional group policy request",
             ));
         }
-        let mut missing = collect_missing_policy_bundle_signer_users(
-            &bundle,
-            deps.exec.signer_public_keys(),
-            deps.exec.trusted_chain_histories(),
-        );
+        let (read, bundle) = match read.add(deps.storage, page)? {
+            PolicyPage::More(read, path) => {
+                return self.ask_for_policy(deps, read, &path).map(Some);
+            }
+            PolicyPage::Whole(read, bundle) => (read, bundle),
+        };
+        self.note_length(&read);
+        let PolicyRead {
+            kind, existing_cp, ..
+        } = *read;
+        let collect_missing =
+            |held: &super::held_people::HeldPeople,
+             policy_signers: &super::held_people::HeldPeople,
+             exec: &super::executor::DefaultSyncLaneExecutor| {
+                let signers = held.signers(exec.signer_public_keys());
+                let signers = policy_signers.signers(&signers);
+                let histories = held.histories(exec.trusted_chain_histories());
+                let histories = policy_signers.histories(&histories);
+                let mut users =
+                    collect_missing_policy_bundle_signer_users(&bundle, &signers, &histories);
+                users.retain(|uid| !held.contains(uid) && !policy_signers.contains(uid));
+                users
+            };
+        let mut missing = collect_missing(&self.held, &self.staged.policy_signers, deps.exec);
         if !missing.is_empty() {
             warm_pinned_root_signers_from_storage(deps, &missing)?;
-            missing = collect_missing_policy_bundle_signer_users(
-                &bundle,
-                deps.exec.signer_public_keys(),
-                deps.exec.trusted_chain_histories(),
-            );
+            missing = collect_missing(&self.held, &self.staged.policy_signers, deps.exec);
         }
-        let warmup = PeerChainWarmupStep::new(missing, warmed_users);
+        let warmup = PeerChainWarmupStep::new(missing, warmed_users).holding();
         if !warmup.is_empty() {
             self.sub = PolicyWarmupSubPhase::WarmBundlePeers {
                 kind,
@@ -90,6 +118,7 @@ impl GroupPolicyWarmupStep {
         bundle: Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
         if !self.refreshed_self_keys
+            && !matches!(kind, BundleTargetKind::Organization { .. })
             && bundle_needs_self_key_refresh(&bundle, author_uid, &self.working_caller)
         {
             self.refreshed_self_keys = true;
@@ -102,14 +131,21 @@ impl GroupPolicyWarmupStep {
             return Ok(None);
         }
         match kind {
-            BundleTargetKind::ExternalAuthority {
-                principal_id,
-                organization_id,
-            } => self.finish_external_authority_verify(
+            BundleTargetKind::Organization { organization_id } => self.finish_organization_verify(
                 deps,
                 author_uid,
-                principal_id,
-                &organization_id,
+                organization_id,
+                &existing_cp,
+                &bundle,
+            ),
+            BundleTargetKind::Admins {
+                directory,
+                organization_id,
+            } => self.finish_admins_verify(
+                deps,
+                author_uid,
+                directory,
+                organization_id,
                 &existing_cp,
                 &bundle,
             ),
@@ -119,50 +155,7 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    fn finish_external_authority_verify<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        author_uid: &str,
-        principal_id: String,
-        organization_id: &str,
-        existing_cp: &PrincipalPolicyCheckpoint,
-        bundle: &Value,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let (ver_i64, head_state_hash, policy_ref) = verify_group_bundle_core(
-            bundle,
-            deps.exec,
-            None,
-            None,
-            existing_cp,
-            author_uid,
-            &mut self.working_caller,
-        )?;
-        let ext_auth = build_external_authority_json(bundle, &principal_id)?;
-        self.record_staged_group(
-            &principal_id,
-            organization_id,
-            ver_i64,
-            head_state_hash,
-            policy_ref,
-        );
-        let _ = self.external_authorities.insert(principal_id, ext_auth);
-        if let Some(child) = self.pending_child.take() {
-            let _ = self
-                .staged
-                .authority_parents
-                .insert(child.target.head.principal_id.clone(), child.ext_pid);
-            return self.finish_referenced_group_verify(
-                deps,
-                author_uid,
-                child.target,
-                child.existing_cp,
-                child.bundle,
-            );
-        }
-        Ok(None)
-    }
-
-    fn finish_referenced_group_verify<P: StepPorts>(
+    pub(super) fn finish_referenced_group_verify<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         author_uid: &str,
@@ -170,43 +163,43 @@ impl GroupPolicyWarmupStep {
         existing_cp: PrincipalPolicyCheckpoint,
         bundle: Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let ext_auth = if let Some(parent_pid) = extract_bundle_external_authority_id(&bundle)? {
-            if parent_pid == target.head.principal_id {
-                return Err(SyncError::protocol(
-                    "group policy cannot reference itself as externalAuthority",
-                ));
-            }
-            if !self.external_authorities.contains_key(&parent_pid) {
-                let org_id = target.organization_id.clone();
-                self.pending_child = Some(Box::new(PendingChildPolicy {
-                    target,
-                    existing_cp,
-                    bundle,
-                    ext_pid: parent_pid.clone(),
-                }));
-                return Ok(Some(self.begin_group_fetch(
-                    deps,
-                    &parent_pid,
-                    &org_id,
-                    BundleTargetKind::ExternalAuthority {
-                        principal_id: parent_pid.clone(),
-                        organization_id: org_id.clone(),
-                    },
-                )?));
-            }
-            self.external_authorities.get(&parent_pid)
-        } else {
-            None
+        let group_id = &target.head.principal_id;
+        self.checking = Some((target.organization_id.clone(), group_id.clone()));
+        let cited = CitedAuthority::of(group_id, &bundle)?;
+        if let Some(cited) = &cited
+            && let Some(missing) = self.missing_authority(&target, cited, &bundle)?
+        {
+            self.pending_child = Some(Box::new(PendingChildPolicy {
+                target,
+                existing_cp,
+                bundle,
+            }));
+            return self.fetch_authority(deps, missing).map(Some);
+        }
+        let admins = match self.authorities.get(&target.organization_id) {
+            Some(OrganizationAuthority::Verified(admins)) if cited.is_some() => Some(admins),
+            _ => None,
         };
+        let signers = self.resolve_policy_signers(deps.exec, &bundle)?;
         let (ver_i64, head_state_hash, policy_ref) = verify_group_bundle_core(
             &bundle,
-            deps.exec,
-            ext_auth,
+            &signers,
+            admins,
             Some(&target.head),
             &existing_cp,
             author_uid,
             &mut self.working_caller,
         )?;
+        self.check_policy_signer_identities(&bundle, admins)?;
+        let admins = admins.map(|it| it.directory().admins_head().principal_id.clone());
+        self.record_policy_signers("group", group_id, &bundle);
+        self.keep_if_needed_again(&bundle, deps.env.now_iso);
+        if let Some(admins) = admins {
+            let _ = self
+                .staged
+                .authority_parents
+                .insert(group_id.clone(), admins);
+        }
         self.finish_or_request_historical_envelopes(
             deps,
             author_uid,
@@ -281,7 +274,7 @@ impl GroupPolicyWarmupStep {
             ver_i64,
             head_state_hash,
             policy_ref,
-        );
+        )?;
         Ok(None)
     }
 
@@ -343,7 +336,7 @@ impl GroupPolicyWarmupStep {
             ver_i64,
             head_state_hash,
             policy_ref,
-        );
+        )?;
         Ok(())
     }
 
@@ -362,6 +355,8 @@ impl GroupPolicyWarmupStep {
         mut refresh: Box<SelfKeyEpochRefreshStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        // The group is verified. What can be refused now is the user's own chain.
+        self.checking = None;
         match refresh.step(deps, incoming)? {
             SyncStepProgress::NeedHttp(req) => {
                 self.sub = PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
@@ -395,12 +390,13 @@ impl GroupPolicyWarmupStep {
                     ver_i64,
                     head_state_hash,
                     policy_ref,
-                );
+                )?;
                 Ok(None)
             }
         }
     }
 
+    /// Uses and stages a verified group, unless this pass has a newer state of it.
     pub(super) fn record_staged_group(
         &mut self,
         principal_id: &str,
@@ -408,13 +404,23 @@ impl GroupPolicyWarmupStep {
         ver_i64: i64,
         head_state_hash: String,
         policy_ref: GroupPrincipalPolicyRef,
-    ) {
-        self.staged.checkpoints.push(StagedPolicyCheckpoint {
+    ) -> Result<(), SyncError> {
+        let owner = self.staged.organization_of(principal_id);
+        if owner.is_some_and(|owner| owner != organization_id) {
+            return Err(unauthorized(format!(
+                "group {principal_id} is claimed for organization {organization_id} and for another"
+            )));
+        }
+        let is_newest = self.staged.stage_checkpoint(StagedPolicyCheckpoint {
+            principal_type: "group",
             principal_id: principal_id.to_owned(),
             organization_id: organization_id.to_owned(),
             version: ver_i64,
             state_hash: head_state_hash,
         });
+        if !is_newest {
+            return Ok(());
+        }
         let _ = self
             .working_policies
             .insert(policy_ref.principal_id.clone(), policy_ref.clone());
@@ -422,6 +428,7 @@ impl GroupPolicyWarmupStep {
             .staged
             .policies
             .insert(policy_ref.principal_id.clone(), policy_ref);
+        Ok(())
     }
 }
 
