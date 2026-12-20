@@ -20,12 +20,18 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
+use tearleads_client::repos::intent_ops::{
+    delete_local_intent_by_lane_subject, new_container_move_intent,
+};
+use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
@@ -51,7 +57,7 @@ use super::projections_citations::{
     HeldProjectionCitations, complete_served_access_manifest_bundle,
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
-use super::step_attach_upload::UploadPendingAttachmentsStep;
+use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPhase};
 use super::step_http::SyncStepProgress;
 use super::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp};
 use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
@@ -146,6 +152,33 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
         "expected direct multipart initiate, got {}",
         req_fresh.url
     );
+
+    // After a version conflict the next round reads the list again. What was added to the
+    // note after a move of its folder stays here.
+    let mut moved = pending.clone();
+    moved.slot_id = "slot-2".to_owned();
+    upsert_pending_attachment(deps.storage, &moved).unwrap();
+    let now = SEC_ENV.now_iso.to_owned();
+    replace_document_container_links(deps.storage, "doc-up", &["shared"], &now).unwrap();
+    let source = "root".to_owned();
+    let waiting = new_container_move_intent(
+        "m".to_owned(),
+        "shared",
+        "private",
+        source,
+        false,
+        now.clone(),
+        &now,
+    );
+    upsert_local_intent(deps.storage, &waiting).unwrap();
+    fresh_step.phase = UploadPhase::StartRound;
+    let SyncStepProgress::Done(held) = fresh_step.step(&mut deps, None, &mut warmed).unwrap()
+    else {
+        panic!("expected no request while the move waits");
+    };
+    assert_eq!(held.outgoing, OutgoingWrites::HeldByMove);
+    let lane = LocalIntentLane::ContainerMove;
+    assert!(delete_local_intent_by_lane_subject(deps.storage, lane, "shared").unwrap());
 
     // Requeued row -> MUST list existing server bindings first via GET /documents/doc-up/attachments.
     pending.requeued = true;

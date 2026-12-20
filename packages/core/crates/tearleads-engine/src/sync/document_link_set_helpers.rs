@@ -342,6 +342,11 @@ where
             unlinks.insert(src.clone());
         }
     }
+    // Earlier versions could store such an entry: the note is to leave the folder that
+    // it is to be in. Nothing is sent, so it also stays where others moved it since.
+    if links.is_empty() {
+        unlinks.remove(&intent.target_container_id);
+    }
 
     let mut latest_linked: Option<Vec<String>> = None;
     for cid in &links {

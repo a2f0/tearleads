@@ -351,7 +351,8 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
         &now_iso,
     )
     .map_err(|e| map_editing_error(&e))?;
-    if res.intent_enqueued {
+    // Moved back by hand, the folder has no entry any more, but what waited for it has.
+    if res.moved || res.intent_enqueued {
         auto_enqueue_local_intents(state);
     }
     Ok(json!({

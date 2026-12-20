@@ -98,8 +98,8 @@ and surfaced in TypeScript via
 | `Lifecycle` (4 — lowest) | `lifecycle` | Informational lifecycle state (not emitted by `SyncRefusalCode::category`) |
 
 `folder_move_refused` is the one code that is never stored: the pending-writes
-query gives it to writes below a folder whose move was refused, so it ends when
-that move is cancelled or settled.
+query gives it to writes below a folder whose move was refused, and to changes
+that put a note or folder there, so it ends when that move is cancelled or settled.
 
 A code always means that something refused the work. A request that never got an
 answer has no code: the

@@ -59,6 +59,7 @@ function kickAndWrap<M extends "sync" | "async", T>(
   shouldKick: (result: T) => boolean,
   wrap: (result: T) => MutationDispatchResult,
 ): ModeVal<M, MutationDispatchResult> {
+  // A move that is taken back leaves no entry, but releases what waited for it.
   return ops.chain(call, (result) =>
     ops.map(shouldKick(result) ? ops.kick() : ops.noop, () => wrap(result)),
   );
@@ -138,16 +139,15 @@ function dispatchContainerMutation<M extends "sync" | "async">(
       return kickAndWrap(
         ops,
         engine.moveContainer(request.containerId, request.targetParentId),
-        (r) => r.intentEnqueued,
+        (r) => r.moved || r.intentEnqueued,
         (result) => ({ kind: "containerMoved", result }),
       );
     case "cancelContainerMove":
-      return ops.map(
+      return kickAndWrap(
+        ops,
         engine.cancelContainerMove(request.containerId),
-        (res) => ({
-          kind: "containerMoveCancelled",
-          result: res,
-        }),
+        (r) => r.cancelled,
+        (result) => ({ kind: "containerMoveCancelled", result }),
       );
     case "discardBlockedContainerCreate":
       return ops.map(
@@ -191,7 +191,7 @@ function dispatchMutationShared<M extends "sync" | "async">(
       return kickAndWrap(
         ops,
         engine.relinkDocument(request.params),
-        (r) => r.intentEnqueued,
+        (r) => r.changed || r.intentEnqueued,
         (result) => ({ kind: "documentRelinked", result }),
       );
     case "restoreDocumentContent":

@@ -9,7 +9,8 @@ use tearleads_client::repos::intents::{
     PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
 };
 use tearleads_client::repos::waiting_moves::{
-    RefusedFolderMoves, container_waits_for_move, document_waits_for_move,
+    RefusedFolderMoves, container_takes_nothing_yet, container_waits_for_move,
+    document_waits_for_move,
 };
 
 use crate::NativeSqliteConnection;
@@ -93,6 +94,8 @@ fn a_folder_move_concerns_all_that_is_below_it() {
         ] {
             let found = container_waits_for_move(&mut conn, folder).unwrap();
             assert_eq!(found, expected, "{folder}");
+            let found = container_takes_nothing_yet(&mut conn, folder).unwrap();
+            assert_eq!(found, expected, "into {folder}");
         }
     }
     project.sync_status = LocalIntentSyncStatus::Synced;
@@ -113,6 +116,18 @@ fn a_settled_lower_move_leaves_the_upper_one_in_force() {
         upsert_local_intent(&mut conn, &moved).unwrap();
         assert_eq!(waits(&mut conn, "note"), still_waits, "{folder}");
     }
+}
+
+#[test]
+fn a_folder_takes_nothing_until_it_is_created() {
+    let mut conn = device();
+    let created = move_of(LocalIntentLane::ContainerCreate, "project");
+    upsert_local_intent(&mut conn, &created).unwrap();
+    for (folder, expected) in [("project", true), ("inner", false), ("root", false)] {
+        let found = container_takes_nothing_yet(&mut conn, folder).unwrap();
+        assert_eq!(found, expected, "{folder}");
+    }
+    assert!(!container_waits_for_move(&mut conn, "project").unwrap());
 }
 
 #[test]

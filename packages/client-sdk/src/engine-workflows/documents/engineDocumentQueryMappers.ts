@@ -329,10 +329,13 @@ function addLocalIntentToPendingWrites(
       updatedAt: intent.updatedAt,
     },
   );
-  const isBlocked =
-    intent.syncStatus === "blocked" || intent.failureCode !== null;
   const refusalCode = parseSyncRefusalCode(intent.failureCode);
+  // That code names another entry's refusal, and this one only waits for it.
+  const isBlocked =
+    intent.syncStatus === "blocked" ||
+    (intent.failureCode !== null && refusalCode !== "folder_move_refused");
   if (isBlocked) markEntryBlocked(entry, refusalCode);
+  else entry.primaryRefusalCode ??= refusalCode;
   entry.operations.push({
     byteLength: 0,
     category: null,

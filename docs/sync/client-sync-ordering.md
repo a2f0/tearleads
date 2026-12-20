@@ -69,6 +69,11 @@ nothing written in it is sent
 ([`waiting_moves.rs`](../../packages/core/crates/tearleads-client/src/repos/waiting_moves.rs)).
 Its edits and attachments go out once the move is settled or cancelled.
 
+For the same reason nothing is put into a folder while a move of it, or of a
+folder above it, is not settled: no note, no folder and no new folder. Each change
+waits only for folders above its destination on this device, so waiting changes
+cannot wait for each other in a circle, and they go out from the top down.
+
 **Foreground workflows.** These phases order background passes only. A read that
 a user waits for runs beside whichever pass is in flight, so opening a panel
 does not wait for sync to finish, and the phases do not wait for the read. A change

@@ -22,6 +22,9 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_mutations::{ROOT_ID, mark_container_synced};
 
+#[path = "tests_changes_into_moved_folders.rs"]
+mod into_moved_folders;
+
 const NOTE: &str = "known-note";
 const NEW_NOTE: &str = "new-note";
 const ARCHIVE: &str = "20000000-0000-4000-8000-000000000077";
@@ -371,11 +374,14 @@ fn moving_a_refused_folder_back_by_hand_releases_its_notes() {
     device.refusal = 403;
     device.move_folder();
     device.edit("private");
+    device.save_new_note(&json!(CTR_ID));
     assert_eq!(device.sync(), ["move", "read"]);
 
     let back = json!({ "containerId": CTR_ID, "targetParentId": ROOT_ID });
     let _ = device.call("moveContainer", &back);
-    assert!(device.sync().contains(&"send"));
+    let asked = device.sync();
+    assert!(asked.contains(&"send"), "{asked:?}");
+    assert!(asked.contains(&"create note"), "{asked:?}");
     assert!(!device.has_unsent_edits());
 }
 

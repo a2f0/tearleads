@@ -148,6 +148,7 @@ mod sync_download_history;
 mod sync_durable_recovery;
 mod sync_effects;
 mod sync_http_slots;
+mod sync_intent_documents;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
 mod sync_intent_reconcile;

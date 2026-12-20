@@ -4,10 +4,11 @@
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
-use tearleads_client::repos::intents::LocalIntentRecord;
 #[cfg(test)]
-use tearleads_client::repos::intents::{LocalIntentHold, delete_local_sync_notice};
+use tearleads_client::repos::intents::delete_local_sync_notice;
+use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord};
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
@@ -125,7 +126,14 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
            )"#,
     )?;
     let mut pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
-    name_refused_folder_moves(&mut storage, &mut queued_updates, &mut pending_attachments)?;
+    let mut local_intents =
+        list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
+    name_refused_folder_moves(
+        &mut storage,
+        &mut queued_updates,
+        &mut pending_attachments,
+        &mut local_intents,
+    )?;
     let pending_attachments_total = count_sql_rows(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM "document_pending_attachments""#,
@@ -134,8 +142,6 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM "local_intents" WHERE sync_status <> 'synced'"#,
     )?;
-    let local_intents =
-        list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
     let orphaned_document_ids = query_orphaned_document_ids(&mut storage, lim_i64)?;
     let orphaned_document_count = count_orphaned_documents(host)?;
     let retained_recovery_folder_ids = query_recovery_folder_ids(&mut storage, lim_i64)?;
@@ -337,11 +343,16 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     updates: &mut [QueuedUpdateRow],
     attachments: &mut [PendingAttachmentRow],
+    intents: &mut [LocalIntentRecord],
 ) -> Result<(), (&'static str, String)> {
-    if updates.is_empty() && attachments.is_empty() {
+    // A refused move is among the entries itself.
+    if intents.is_empty() {
         return Ok(());
     }
     let refused = RefusedFolderMoves::load(storage).map_err(crate::cmd_errors::repo_err)?;
+    if refused.is_empty() {
+        return Ok(());
+    }
     let reason = || Some(SyncRefusalCode::FolderMoveRefused.as_str().to_owned());
     for row in updates {
         let holds = if row.app_kind == CONTAINER_METADATA_APP_KIND {
@@ -358,6 +369,20 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
         let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
         if refused.hold_document(&row.local_id, document, folder) {
             row.sync_failure_code = reason();
+        }
+    }
+    let ids: Vec<String> = intents.iter().map(|row| row.id.clone()).collect();
+    let listed = list_intent_link_targets(storage, &ids).map_err(crate::cmd_errors::repo_err)?;
+    for row in intents {
+        let holds = match listed.get(&row.id) {
+            Some(folders) => folders.iter().any(|folder| {
+                folder.operation == IntentLinkOperation::Link
+                    && refused.hold_new_in(&folder.container_id)
+            }),
+            None => refused.hold_new_in(&row.target_container_id),
+        };
+        if holds && row.failure_code.is_none() && row.hold == LocalIntentHold::None {
+            row.failure_code = reason();
         }
     }
     Ok(())

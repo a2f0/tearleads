@@ -116,6 +116,12 @@ impl RefusedFolderMoves {
         Ok(found)
     }
 
+    /// Whether no folder move is refused.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.moved.is_empty()
+    }
+
     /// Whether the document is in such a folder, or below it.
     #[must_use]
     pub fn hold_document(
@@ -126,7 +132,13 @@ impl RefusedFolderMoves {
     ) -> bool {
         self.documents.contains(local_id)
             || document_id.is_some_and(|id| self.documents.contains(id))
-            || container_id.is_some_and(|id| self.moved.contains(id) || self.below.contains(id))
+            || container_id.is_some_and(|id| self.hold_new_in(id))
+    }
+
+    /// Whether what is put into the folder waits.
+    #[must_use]
+    pub fn hold_new_in(&self, container_id: &str) -> bool {
+        self.moved.contains(container_id) || self.below.contains(container_id)
     }
 
     /// Whether the folder is below such a folder. A refused folder has a reason
@@ -164,7 +176,8 @@ pub fn document_waits_for_move<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
 ) -> Result<bool, RepoError> {
-    waits_for_move(storage, FOLDERS_OF_DOCUMENT, document_id, local_id)
+    let own = &own_placement();
+    waits_for_move(storage, FOLDERS_OF_DOCUMENT, own, document_id, local_id)
 }
 
 /// Whether a move of the folder, or of a folder above it, is not settled.
@@ -175,14 +188,40 @@ pub fn container_waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
-    waits_for_move(storage, "SELECT ?2", "", container_id)
+    waits_for_move(storage, "SELECT ?2", &own_placement(), "", container_id)
+}
+
+/// Whether nothing may be put into the folder yet: its creation is not settled, or a
+/// move of it or of a folder above it is not. Until then the members of its old place
+/// could read what arrives in it.
+///
+/// Waiting changes wait only for folders above their own place on this device, so they
+/// cannot wait for each other in a circle.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<bool, RepoError> {
+    let own = "i.lane = 'container.create' AND i.subject_id = ?1";
+    waits_for_move(storage, "SELECT ?2", own, container_id, container_id)
+}
+
+/// A refused move whose note is shown in its old place again holds nothing.
+fn own_placement() -> String {
+    format!(
+        "i.lane = 'document.placement' AND i.subject_id = ?1
+         AND COALESCE(i.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}'"
+    )
 }
 
 /// `UNION` drops folders that were seen before, so a cycle ends the walk.
 fn waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     folders: &str,
-    document_id: &str,
+    own: &str,
+    own_subject_id: &str,
     id: &str,
 ) -> Result<bool, RepoError> {
     let found = exec_sql(
@@ -195,14 +234,13 @@ fn waits_for_move<S: StoragePort + ?Sized>(
                )
                SELECT 1 AS waits FROM "local_intents" i
                WHERE i.sync_status <> 'synced'
-                 AND ((i.lane = 'document.placement' AND i.subject_id = ?1
-                       AND COALESCE(i.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}')
+                 AND (({own})
                    OR (i.lane = 'container.move'
                        AND i.subject_id IN (SELECT id FROM above WHERE id IS NOT NULL)))
                LIMIT 1"#
         ),
         vec![
-            SqlValue::Text(document_id.to_owned()),
+            SqlValue::Text(own_subject_id.to_owned()),
             SqlValue::Text(id.to_owned()),
         ],
     )?;

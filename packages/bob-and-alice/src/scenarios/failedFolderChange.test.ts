@@ -45,13 +45,7 @@ test(
     const root = world.root(alice);
     const reference = world.documentRef(document);
 
-    let failing = true;
-    let refused = 0;
-    laptop.transport.overrideResponses(isFolderCreation, () => {
-      if (!failing) return null;
-      refused += 1;
-      return Response.json({ error: "Unavailable" }, { status: 503 });
-    });
+    const creation = refuse(laptop, isFolderCreation, 503);
     const planned = await (await laptop.tree()).createChild(root.id, "Planned");
     if (!planned) throw new Error("expected the folder on Alice's device");
     const localId = crypto.randomUUID();
@@ -60,7 +54,7 @@ test(
       localId,
     });
     await note.setText("in the new folder");
-    await until(() => refused > 0, "the folder to be refused");
+    await until(() => creation.count > 0, "the folder to be refused");
 
     await store.setText("v2 by Alice");
     world.model.edit(document.documentId, alice.userId, "v2 by Alice");
@@ -78,7 +72,7 @@ test(
     );
     expect(note.getSnapshot().documentId ?? null).toBeNull();
 
-    failing = false;
+    creation.active = false;
     // Nothing is restarted: the next try comes within a minute.
     await until(
       () => Boolean(note.getSnapshot().documentId),
@@ -143,29 +137,18 @@ for (const moved of ["note", "folder of the note"] as const) {
     async () => {
       const scene = await sharedNote();
       const { alice, bob, laptop, note, store } = scene;
-      const other = await scene.world.createDocument(alice, scene.shared, "v1");
-      await expectAccess(scene.world, other);
-      const otherStore = await readDocument(
-        laptop,
-        scene.world.documentRef(other),
-      );
-      if (!otherStore) throw new Error("expected Alice's other note");
+      const other = await noteInShared(scene);
 
-      let refused = 0;
-      let failing = true;
       const { history } = laptop.transport;
       const isMove = ({ method, path }: ObservedRequest) =>
         method === "POST" &&
         (path === `/containers/${scene.child.id}/move` ||
           path === `/documents/${note.documentId}/link`);
-      laptop.transport.overrideResponses(isMove, () => {
-        if (!failing) return null;
-        refused += 1;
-        return Response.json({ error: "Unavailable" }, { status: 503 });
-      });
+      const move = refuse(laptop, isMove, 503);
       const before = history.length;
-      if (moved === "note") await moveNote(laptop, note, scene);
-      else {
+      if (moved === "note") {
+        await moveNote(laptop, note, scene.child, scene.archive);
+      } else {
         const tree = await laptop.tree();
         await tree.moveContainer(scene.child.id, scene.archive.id);
       }
@@ -173,20 +156,11 @@ for (const moved of ["note", "folder of the note"] as const) {
       store.attachFiles([
         { bytes: bytesOf("secret"), mimeType: "text/plain", name: "file.txt" },
       ]);
-      await until(() => refused > 0, "the move to be refused");
+      await until(() => move.count > 0, "the move to be refused");
 
-      // Other notes go on.
-      await otherStore.setText("v2");
-      scene.world.model.edit(other.documentId, alice.userId, "v2");
-      await until(
-        async () =>
-          (await readText(firstDevice(bob), scene.world.documentRef(other))) ===
-          "v2",
-        "Alice's other edit to reach Bob",
-        10_000,
-      );
+      await other.editReachesBob();
       await store.setText("private, corrected");
-      await until(() => refused > 2, "two more tries", 30_000);
+      await until(() => move.count > 2, "two more tries", 30_000);
       const isWrite = documentWrite(note.documentId);
       const sent = (exchange: ObservedRequest) =>
         isWrite(exchange) ||
@@ -195,7 +169,7 @@ for (const moved of ["note", "folder of the note"] as const) {
       const bobsNote = scene.world.documentRef(note);
       expect(await readText(firstDevice(bob), bobsNote)).toBe("before");
 
-      failing = false;
+      move.active = false;
       await until(() => history.slice(before).some(sent), "the edit", 90_000);
       const after = history.slice(before);
       const settled = after.findIndex(
@@ -215,11 +189,97 @@ for (const moved of ["note", "folder of the note"] as const) {
       model.edit(note.documentId, alice.userId, "private, corrected");
       const phone = await scene.world.newDevice(alice);
       await expectAccess(scene.world, note);
-      await expectAccess(scene.world, other);
+      await expectAccess(scene.world, other.note);
       expect(
         await readAttachmentText(phone, scene.world, note, "file.txt"),
       ).toBe("secret");
       expectNoSecurityIncidents(scene.world);
+    },
+    TIMEOUT_MS,
+  );
+}
+
+// Alice takes Child out of Bob's reach. The server has not moved it yet, so what she
+// puts into it meanwhile would still be his to read: a folder, a folder in that one,
+// and a note.
+for (const end of ["cancelled", "accepted"] as const) {
+  test(
+    `what is put into a folder waits until the folder's move is ${end}`,
+    async () => {
+      const scene = await sharedNote();
+      const { alice, archive, bob, child, laptop, world } = scene;
+      const { history } = laptop.transport;
+      const bobsDevice = firstDevice(bob);
+      const drafts = await world.createFolder(
+        alice,
+        world.root(alice),
+        "Draft",
+      );
+      const draft = await world.createDocument(alice, drafts, "in a folder");
+      const loose = await world.createDocument(alice, archive, "on its own");
+      const other = await noteInShared(scene);
+      const isPost = (path: string) => (sent: ObservedRequest) =>
+        sent.method === "POST" && sent.path === path;
+      const isMove = isPost(`/containers/${child.id}/move`);
+      const changes = [
+        isPost(`/containers/${drafts.id}/move`),
+        isFolderCreation,
+        isPost(`/documents/${loose.documentId}/link`),
+      ];
+
+      const move = refuse(laptop, isMove, end === "cancelled" ? 403 : 503);
+      const before = history.length;
+      const tree = await laptop.tree();
+      await tree.moveContainer(child.id, archive.id);
+      await until(() => move.count > 0, "the move to be refused");
+      await tree.moveContainer(drafts.id, child.id);
+      const inner = await tree.createChild(drafts.id, "Inner");
+      if (!inner) throw new Error("expected the folder on Alice's device");
+      await moveNote(laptop, loose, archive, child);
+
+      await other.editReachesBob();
+      const sent = () => history.slice(before);
+      const taken = (matches: (sent: ObservedRequest) => boolean) =>
+        sent().findIndex((each) => matches(each) && (each.status ?? 500) < 300);
+      for (const change of changes) expect(sent().some(change)).toBe(false);
+      for (const { containerId, documentId } of [
+        { ...draft, containerId: drafts.id },
+        { ...loose, containerId: child.id },
+      ]) {
+        const inChild = { containerIds: [containerId], documentId };
+        expect(await readText(bobsDevice, inChild)).toBeNull();
+      }
+
+      // Nothing else is done to wake the device.
+      if (end === "cancelled") {
+        expect(await tree.cancelContainerMove(child.id)).toBe(true);
+      } else {
+        move.active = false;
+        world.model.moveContainer(child.id, archive.id);
+      }
+      await until(
+        () => changes.every((change) => taken(change) >= 0),
+        "all that was put into the folder",
+        end === "cancelled" ? 15_000 : 90_000,
+      );
+      const order = [...(end === "accepted" ? [isMove] : []), ...changes];
+      const places = order.map(taken);
+      expect(places).toEqual([...places].sort((a, b) => a - b));
+      await laptop.idle();
+
+      world.model.moveContainer(drafts.id, child.id);
+      world.model.addContainer({ containerId: inner.id, parentId: drafts.id });
+      world.model.linkDocument(loose.documentId, child.id);
+      world.model.unlinkDocument(loose.documentId, archive.id);
+      for (const { documentId } of [draft, loose]) {
+        const bobReads = world.model.canRead(bob.userId, documentId);
+        expect(bobReads).toBe(end === "cancelled");
+      }
+      await world.newDevice(alice);
+      for (const note of [scene.note, draft, loose, other.note]) {
+        await expectAccess(world, note);
+      }
+      expectNoSecurityIncidents(world);
     },
     TIMEOUT_MS,
   );
@@ -265,11 +325,31 @@ async function sharedNote(): Promise<Scene> {
   return { alice, bob, laptop, note, oldKey, store, world, ...folders };
 }
 
-/** Moves the note into the Archive and does not wait for the server. */
+/** A second note in Shared, whose edit must not wait for a change of Child. */
+async function noteInShared({ alice, bob, laptop, shared, world }: Scene) {
+  const note = await world.createDocument(alice, shared, "v1");
+  await expectAccess(world, note);
+  const reference = world.documentRef(note);
+  const store = await readDocument(laptop, reference);
+  if (!store) throw new Error("expected Alice's other note");
+  const editReachesBob = async () => {
+    await store.setText("v2");
+    world.model.edit(note.documentId, alice.userId, "v2");
+    await until(
+      async () => (await readText(firstDevice(bob), reference)) === "v2",
+      "Alice's other edit to reach Bob",
+      10_000,
+    );
+  };
+  return { editReachesBob, note };
+}
+
+/** Moves the note and does not wait for the server. */
 async function moveNote(
   device: Device,
   note: SharedDocument,
-  { archive, child }: Scene,
+  from: Folder,
+  to: Folder,
 ): Promise<void> {
   const moved = await device.sdk.containerContents
     .documentLinks()
@@ -279,10 +359,25 @@ async function moveNote(
       note: await heldSummary(device, note),
       replaceLinkedContainers: true,
       setLinkedContainerIdsForDocument: () => undefined,
-      sourceContainerId: child.id,
-      targetContainerId: archive.id,
+      sourceContainerId: from.id,
+      targetContainerId: to.id,
     });
-  expect(moved.note?.containerId).toBe(archive.id);
+  expect(moved.note?.containerId).toBe(to.id);
+}
+
+/** Answers the matching requests with `status` for as long as it is active. */
+function refuse(
+  device: Device,
+  matches: (sent: ObservedRequest) => boolean,
+  status: number,
+) {
+  const refusal = { active: true, count: 0 };
+  device.transport.overrideResponses(matches, () => {
+    if (!refusal.active) return null;
+    refusal.count += 1;
+    return Response.json({ error: "Refused" }, { status });
+  });
+  return refusal;
 }
 
 /** The keys that a write names: the folders' key targets behind its text. */

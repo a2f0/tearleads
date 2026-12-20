@@ -166,6 +166,7 @@ impl WasmSyncRuntime {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
             self.pending_deleted_create_widening.clear();
+            self.held_by_moves.clear();
             self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();

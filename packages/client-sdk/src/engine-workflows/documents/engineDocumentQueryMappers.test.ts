@@ -51,6 +51,40 @@ const file: EnginePendingWritesResult["pendingAttachments"][number] = {
   title: "Note",
 };
 
+const movedFolder: EnginePendingWritesResult["localIntents"][number] = {
+  createdAt: CREATED_AT,
+  failureCode: REASON,
+  holdKind: null,
+  holdSince: null,
+  id: "entry",
+  intentType: "container.move",
+  lane: "container.move",
+  lastError: null,
+  localId: null,
+  sourceContainerId: "drafts",
+  subjectId: "moved-folder",
+  syncStatus: "pending",
+  targetContainerId: "folder",
+  updatedAt: CREATED_AT,
+};
+
+test("a folder moved into a refused folder keeps waiting and says why", () => {
+  const result = pendingWrites({ pendingAttachments: [], queuedUpdates: [] });
+  const entries = mapEnginePendingWrites({
+    ...result,
+    localIntents: [movedFolder],
+  });
+  expect(entries).toMatchObject([
+    {
+      category: "waiting",
+      objectKind: "container",
+      operations: [{ kind: "move", refusalCode: REASON, status: "pending" }],
+      primaryRefusalCode: REASON,
+      status: "pending",
+    },
+  ]);
+});
+
 for (const [name, waiting] of [
   ["text", { pendingAttachments: [], queuedUpdates: [text] }],
   ["a file alone", { pendingAttachments: [file], queuedUpdates: [] }],

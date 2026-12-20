@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
@@ -158,22 +158,19 @@ impl AttachmentSyncStepMachine {
         Ok(None)
     }
 
-    fn advance_after_kek_hydration<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        doc_projection: Value,
-    ) -> Result<(), SyncError> {
-        self.outgoing =
-            self.outgoing
-                .after_document_moves(storage, &self.local_id, &self.document_id)?;
-        if self.outgoing != OutgoingWrites::Send {
-            let next = HydrateAttachmentsStep::new(
-                self.local_id.clone(),
-                self.document_id.clone(),
-                doc_projection,
-                self.download_limits,
-            );
-            self.phase = AttachPhase::HydrateMissing(Box::new(next));
+    fn hydrate_missing(&mut self, doc_projection: Value) {
+        let next = HydrateAttachmentsStep::new(
+            self.local_id.clone(),
+            self.document_id.clone(),
+            doc_projection,
+            self.download_limits,
+        );
+        self.phase = AttachPhase::HydrateMissing(Box::new(next));
+    }
+
+    fn advance_after_kek_hydration(&mut self, doc_projection: Value) -> Result<(), SyncError> {
+        if self.outgoing == OutgoingWrites::ReadOnly {
+            self.hydrate_missing(doc_projection);
         } else {
             let access = build_attachment_access_material(&doc_projection, &self.document_id)?;
             self.phase = AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
@@ -222,7 +219,7 @@ impl AttachmentSyncStepMachine {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    self.advance_after_kek_hydration(deps.storage, doc_projection)?;
+                    self.advance_after_kek_hydration(doc_projection)?;
                     Ok(None)
                 }
             },
@@ -231,6 +228,11 @@ impl AttachmentSyncStepMachine {
                     SyncStepProgress::NeedHttp(req) => {
                         self.phase = AttachPhase::UploadPending(sub);
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(out) if out.outgoing != OutgoingWrites::Send => {
+                        self.outgoing = out.outgoing;
+                        self.hydrate_missing(out.doc_projection);
+                        Ok(None)
                     }
                     SyncStepProgress::Done(out) => {
                         let next = DetachRemovedSlotsStep::new(
@@ -251,13 +253,7 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(proj) => {
-                        let next = HydrateAttachmentsStep::new(
-                            self.local_id.clone(),
-                            self.document_id.clone(),
-                            proj,
-                            self.download_limits,
-                        );
-                        self.phase = AttachPhase::HydrateMissing(Box::new(next));
+                        self.hydrate_missing(proj);
                         Ok(None)
                     }
                 }

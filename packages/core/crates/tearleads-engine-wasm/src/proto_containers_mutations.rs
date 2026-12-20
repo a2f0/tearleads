@@ -268,7 +268,8 @@ pub(crate) fn handle_move_container<H: EngineHostCallbacks>(
         &now_iso,
     )
     .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    if res.intent_enqueued {
+    // Moved back by hand, the folder has no entry any more, but what waited for it has.
+    if res.moved || res.intent_enqueued {
         auto_enqueue_local_intents(ctx.state);
     }
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
