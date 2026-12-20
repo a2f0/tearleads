@@ -63,7 +63,7 @@ async function setUpLinked(count: number, survives: boolean) {
     await world.linkDocument(alice, document, folder);
   }
   expect(await shownFolder(phone, document)).toBe(first.id);
-  return { alice, document, first, others, phone, trash, world };
+  return { alice, document, first, home, others, phone, trash, world };
 }
 
 const REFUSALS = {
@@ -137,6 +137,29 @@ test("a folder that a document was taken out of goes although its links keep cha
   );
   expect(result).toBe(false);
   expect(requests).toContain(deleted(first));
+}, 240_000);
+
+test("a folder goes that another device has just taken the document out of", async () => {
+  const { alice, document, first, home, others, phone, trash, world } =
+    await setUpLinked(2, true);
+  const [second] = others;
+  if (!second) throw new Error("Expected a second folder");
+  phone.transport.rewriteRequests(isUnlink, async (body) => {
+    if (unlinkedFolder(body) === second.id)
+      await world.unlinkDocument(alice, document, second);
+    return body;
+  });
+
+  const tree = await phone.tree();
+  const { requests, result } = await requestsOf(phone, () =>
+    tree.emptyTrash(trash.id),
+  );
+  expect(result).toBe(true);
+  expect(
+    requests.filter((request) => request.startsWith("DELETE")).sort(),
+  ).toEqual([deleted(first), deleted(second)].sort());
+  expect(await shownFolder(phone, document)).toBe(home.id);
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a document purged through a group leaves a device that was restarted", async () => {

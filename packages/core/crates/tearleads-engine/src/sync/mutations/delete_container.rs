@@ -100,6 +100,8 @@ where
         let links = shown.expected.split_links(&current)?;
         if unlinked {
             show_where_still_linked(storage, run, local_id, &links, now_iso)?;
+            // Another device can have taken it out of the next folder as well.
+            sync_document_links(storage, local_id, document_id, &current, now_iso)?;
             if links.inside.is_empty() && !links.outside.is_empty() {
                 return Ok(DocPurgeDisposition::Unlinked);
             }

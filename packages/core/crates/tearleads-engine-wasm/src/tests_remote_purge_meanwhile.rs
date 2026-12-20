@@ -259,8 +259,8 @@ fn a_document_that_the_user_puts_elsewhere_during_its_unlink_is_not_purged() {
 }
 
 #[test]
-fn an_unlink_that_the_user_makes_needless_leaves_the_local_links_alone() {
-    // The folder is restored and the document linked before the unlink is signed.
+fn a_folder_restored_before_its_unlink_is_signed_keeps_its_local_link() {
+    // The document stays in KEEP then, so it is taken out of CHILD instead.
     let read = "/containers/writer-projections/query";
     let (host, data, asked) = empty_two_folders(read, |host, state| {
         upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
@@ -269,10 +269,11 @@ fn an_unlink_that_the_user_makes_needless_leaves_the_local_links_alone() {
         let _ = call_ok(host, state, "relinkDocument", &input);
         state.sync = saved_sync;
     });
-    assert_eq!(asked, Vec::<String>::new());
-    assert_eq!(data["keptDocumentCount"], 1);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(data["unlinkedDocumentCount"], 1);
     let links = list_document_container_links(&mut HostStoragePort::new(&host), SHARED).unwrap();
-    for folder in [CHILD, HOME, KEEP] {
+    assert_eq!(links.len(), 2, "{links:?}");
+    for folder in [HOME, KEEP] {
         assert!(
             links.iter().any(|id| id == folder),
             "{folder} is not in {links:?}"
