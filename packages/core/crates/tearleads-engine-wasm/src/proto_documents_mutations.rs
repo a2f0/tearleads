@@ -268,11 +268,9 @@ fn decode_restore_payload(
     let mut rows = Vec::with_capacity(payload.rows.len());
     for row in &payload.rows {
         let id = require_non_empty(&row.id, "id")?.to_owned();
-        let fields = row
-            .fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let fields = tearleads_core::canonical::collect_btree_map(
+            row.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
         rows.push(RestoreDocumentRow { id, fields });
     }
     let icon = payload.icon_update.as_ref().map(|upd| {
