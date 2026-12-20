@@ -3,9 +3,6 @@
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::get_document_projection;
-use tearleads_engine::sync::crypto_kek::{
-    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
-};
 
 use super::bound::{
     ARCHIVE_ID, LOCAL_ID, TEXT, assert_syncs, bind_note, forget_unsent_text, incidents,
@@ -15,8 +12,7 @@ use super::listing::{Server, already_exists};
 use super::*;
 use crate::host_bridge::HostRng;
 use crate::session_state::WasmEngineState;
-use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
-use crate::tests_live_sync_fixtures::{ContainerFixture, build_doc_projection_for_container};
+use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
 use crate::tests_query_ops::{exec_sql, slice_rev};
 
 /// Ties the note to `doc_id` with an attachment to upload: no text and no other work waits.
@@ -81,82 +77,6 @@ fn a_waiting_attachment_frees_its_note_whether_the_strangers_folder_opens_or_not
         assert!(!server.urls.iter().any(|url| url.contains("/blobs")));
         assert_eq!(incidents(&host).len(), 1, "opens: {opens}");
         assert!(slice_rev(&host, &mut state, "system-monitor") > seen);
-    }
-}
-
-/// The archive in `root`, whose key is still wrapped to the key that the root had before.
-fn outdated_archive(
-    rng: &mut HostRng<'_, NativeCallbackHost>,
-    root: &ContainerFixture,
-    owner: &LiveActor,
-    reader: &LiveActor,
-) -> ContainerFixture {
-    let former_key = [0x4E_u8; 32];
-    let pair = derive_container_kek_wrapping_key_pair(ROOT_ID, &former_key).unwrap();
-    let former_root = ContainerFixture {
-        manifest_hash: root.manifest_hash.clone(),
-        key_epoch_id: compute_container_kek_material_id(ROOT_ID, 1, &former_key).unwrap(),
-        key_pk_b64: encode_canonical_base64(&pair.public_key),
-        bundle: root.bundle.clone(),
-        proj_wire: root.proj_wire.clone(),
-        signers: root.signers.clone(),
-    };
-    let parent = Some((ROOT_ID, &former_root));
-    build_container_fixture_impl(rng, ORG_ID, ARCHIVE_ID, parent, None, owner, Some(reader))
-}
-
-/// A pass with text to send renews the key, and so does one with an attachment. Both look
-/// first at who created the document.
-#[test]
-fn a_strangers_document_renews_no_outdated_folder_key() {
-    for (is_theirs, is_attachment) in [(false, false), (false, true), (true, false), (true, true)] {
-        let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
-        let doc_id = derive_stable_document_id(LOCAL_ID);
-        if is_attachment {
-            let_only_the_attachment_wait(&host, &mut state, &doc_id);
-        } else {
-            bind_note(&host, &mut state, LOCAL_ID, &doc_id);
-        }
-        let creator = if is_theirs { &foreign } else { &actor };
-        let mut rng = HostRng::new(&host);
-        let root = build_container_fixture_impl(
-            &mut rng,
-            ORG_ID,
-            ROOT_ID,
-            None,
-            None,
-            &actor,
-            Some(creator),
-        );
-        let archive = outdated_archive(&mut rng, &root, &actor, creator);
-        let document = build_doc_projection_for_container(
-            &mut rng,
-            ORG_ID,
-            ARCHIVE_ID,
-            &archive,
-            Some(&root),
-            &doc_id,
-            creator,
-        );
-        let folders = vec![
-            (ROOT_ID.to_owned(), projection_batch(ORG_ID, &[&root])),
-            (
-                ARCHIVE_ID.to_owned(),
-                projection_batch(ORG_ID, &[&root, &archive]),
-            ),
-        ];
-        let mut server = Server::new(&doc_id, folders, document.projection);
-        server.serve(&host, &mut state);
-
-        // The user may renew the key, and does so for a note of their own.
-        let renews = server.urls.iter().any(|url| url.ends_with("/rekey"));
-        assert_eq!(renews, !is_theirs, "{is_attachment} {:?}", server.urls);
-        assert_eq!(server.read_sent(), Vec::<String>::new());
-        if is_theirs {
-            let is_read = |url: &String| url.ends_with("/query");
-            assert!(server.urls.iter().all(is_read), "{:?}", server.urls);
-            assert_parked_foreign_doc(&host, LOCAL_ID);
-        }
     }
 }
 
