@@ -210,7 +210,7 @@ pub(in crate::sync) fn validate_descendant_ids(
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if the server sent another folder.
-pub(in crate::sync) fn place_served_descendant(
+pub fn place_served_descendant(
     served: &Value,
     container_id: &str,
     organization_id: &str,

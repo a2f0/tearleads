@@ -15,7 +15,7 @@ use tearleads_engine::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
     MAX_ROTATION_CONTAINER_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
     build_container_revoke_plan, build_container_share_plan, check_unread_people_of_folders,
-    is_missing_projection_signer, rebase_on_deepest_ancestor,
+    is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
 };
 use tearleads_engine::sync::projections::query_container_writer_projections;
@@ -418,11 +418,12 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
         })?;
         check_known_organization(ports.storage, served)?;
-        let _ = rebase_on_deepest_ancestor(served, &state.authored_paths).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "carried descendant '{cid}' does not sit below any planned rotation"
-            ))
-        })?;
+        let _ = place_served_descendant(
+            served,
+            cid,
+            &inputs.author.organization_id,
+            &state.authored_paths,
+        )?;
         served_list.push((cid, served));
     }
     verify_projections_batch(

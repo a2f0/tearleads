@@ -78,8 +78,9 @@ pub use self::author::{
 };
 pub use self::carried_rekeys::{
     SubmittedContainerRotation, ancestor_projection, check_unread_people_of_folders,
-    outdated_folder_above, plan_carried_descendant_rekeys, rebase_container_writer_projection,
-    rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
+    outdated_folder_above, place_served_descendant, plan_carried_descendant_rekeys,
+    rebase_container_writer_projection, rebase_on_deepest_ancestor,
+    submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{

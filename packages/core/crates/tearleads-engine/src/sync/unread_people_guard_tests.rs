@@ -280,3 +280,145 @@ fn more_than_one_projection_batch_of_unread_signers_is_chunked() {
     let carried = honest.writes[2].body.as_ref().unwrap()["containerRekeys"].as_array();
     assert_eq!(carried.unwrap().len(), 34);
 }
+
+/// An extra dropped from `container_batch` falls back to a single fetch even when a stale
+/// cached projection still matches the local checkpoint.
+#[test]
+fn batch_fetch_falls_back_when_stale_cached_extra_is_omitted() {
+    use crate::admin_group_commit_fixtures::SIGNED_AT;
+    use crate::sync::executor_trust::{
+        fetch_and_verify_container_projection, fetch_and_verify_container_projections_batch,
+    };
+    use crate::sync::mutations::ContainerShareRecipient;
+    use crate::sync::projections_wire::HeldProjectionCitations;
+    use crate::sync_container_query_helpers::{
+        encode_container_query_response, share_container_to,
+    };
+    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+
+    let dana = build_device_chain_fixture();
+    let mut here = Here::new();
+    let moved = private_folder(&here.alice);
+    let child_a = folder_in(&mut SplitMixRng(9), &moved, "ctr-a", &here.alice);
+    let child_b_old = folder_in(&mut SplitMixRng(10), &moved, "ctr-b", &here.alice);
+    let dana_target = target_of(&dana);
+    let dana_admin = ContainerShareRecipient::User {
+        target: &dana_target,
+        access_level: "admin",
+    };
+    let child_b_shared = share_container_to(
+        &mut SplitMixRng(11),
+        &child_b_old,
+        &here.alice,
+        &dana_admin,
+        SIGNED_AT,
+    )
+    .0;
+    let eve = build_device_chain_fixture_of(0x70);
+    let child_b_by_dana = shared(&child_b_shared, &at_her_device(&dana), &target_of(&eve));
+
+    let mut held = HeldProjectionCitations::default();
+    let old_b = child_b_old.clone();
+    let mut prime_http =
+        DynamicMockHttp::new(move |_: &HttpRequest| encode_container_query_response(&[&old_b]));
+    let _ = fetch_and_verify_container_projection(
+        &mut here.lane,
+        &mut here.org.storage,
+        &mut authed_mock_client(&mut prime_http, &CLOCK),
+        &mut held,
+        "ctr-b",
+        "2026-06-02T00:00:00.000Z",
+    )
+    .unwrap();
+    here.lane
+        .prime_verified_container_projection("ctr-b".to_owned(), child_b_old);
+
+    let single_b_queries = std::cell::Cell::new(0_usize);
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+        if let Some(resp) = introduce(&dana, req) {
+            return resp;
+        }
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let ids: Vec<&str> = body["containerIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        if ids.len() > 1 {
+            let resp = encode_container_query_response(&[&child_a]);
+            let mut val: Value = serde_json::from_slice(&resp.body).unwrap();
+            val["results"].as_array_mut().unwrap().push(json!({
+                "containerId": "ctr-b",
+                "failure": { "status": 409, "error": "stale" },
+            }));
+            json_resp(200, &val)
+        } else {
+            assert_eq!(ids, vec!["ctr-b"]);
+            single_b_queries.set(single_b_queries.get() + 1);
+            encode_container_query_response(&[&child_b_by_dana])
+        }
+    });
+    fetch_and_verify_container_projections_batch(
+        &mut here.lane,
+        &mut here.org.storage,
+        &mut authed_mock_client(&mut http, &CLOCK),
+        &mut held,
+        &["ctr-a".to_owned(), "ctr-b".to_owned()],
+        "2026-06-02T00:00:00.000Z",
+    )
+    .unwrap();
+    assert_eq!(single_b_queries.get(), 1);
+    assert!(
+        here.lane
+            .signer_public_keys()
+            .iter()
+            .any(|(k, _)| k.writer_user_id == dana.user_id),
+    );
+}
+
+/// Mid-chunk 64-entry cache eviction does not trigger redundant 1-by-1 refetches.
+#[test]
+fn batch_fetch_skips_refetch_after_mid_chunk_cache_eviction() {
+    use crate::sync::executor_trust::fetch_and_verify_container_projections_batch;
+    use crate::sync::projections_wire::HeldProjectionCitations;
+    use crate::sync_container_query_helpers::encode_container_query_response;
+    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+
+    let mut here = Here::new();
+    let moved = private_folder(&here.alice);
+    for i in 0..62_usize {
+        here.lane
+            .prime_verified_container_projection(format!("ctr-pad-{i}"), moved.clone());
+    }
+    let cap_folders: Vec<Value> = (0..4_u64)
+        .map(|i| {
+            folder_in(
+                &mut SplitMixRng(200 + i),
+                &moved,
+                &format!("ctr-cap-{i}"),
+                &here.alice,
+            )
+        })
+        .collect();
+    let cap_ids: Vec<String> = (0..4).map(|i| format!("ctr-cap-{i}")).collect();
+    let cap_queries = std::cell::Cell::new(0_usize);
+    let mut cap_http = DynamicMockHttp::new(|req: &HttpRequest| {
+        if req.url.ends_with("/query") {
+            cap_queries.set(cap_queries.get() + 1);
+        }
+        let refs: Vec<&Value> = cap_folders.iter().collect();
+        encode_container_query_response(&refs)
+    });
+    let mut held = HeldProjectionCitations::default();
+    fetch_and_verify_container_projections_batch(
+        &mut here.lane,
+        &mut here.org.storage,
+        &mut authed_mock_client(&mut cap_http, &CLOCK),
+        &mut held,
+        &cap_ids,
+        "2026-06-02T00:00:00.000Z",
+    )
+    .unwrap();
+    assert_eq!(cap_queries.get(), 1);
+}

@@ -210,16 +210,29 @@ fn append_carried_descendants_checks_placement_before_signers_unread() {
 
     // Unrelated folder (not sitting below `parent`) signed by unread Carol.
     let mut unrelated = carol_child.clone();
-    unrelated["containerId"] = json!("ctr-unrelated");
     let _ = unrelated["path"].as_array_mut().unwrap().remove(0);
     let _ = unrelated["containerKeks"].as_array_mut().unwrap().remove(0);
-    unrelated["path"][0]["state"]["containerId"] = json!("ctr-unrelated");
-    unrelated["containerKeks"][0]["containerId"] = json!("ctr-unrelated");
 
-    let err_unrelated = run_append_carried(&groups, &alice, &parent, "ctr-unrelated", &unrelated);
+    let err_unrelated = run_append_carried(&groups, &alice, &parent, "ctr-carol-child", &unrelated);
     assert!(
         matches!(&err_unrelated, SyncError::Protocol(msg) if msg.contains("does not sit below")),
         "expected placement refusal, got {err_unrelated:?}"
+    );
+    let mut wrong_id = carol_child.clone();
+    wrong_id["containerId"] = json!("ctr-other-id");
+    let err_wrong_id = run_append_carried(&groups, &alice, &parent, "ctr-other-id", &wrong_id);
+    assert!(
+        matches!(&err_wrong_id, SyncError::Protocol(msg) if msg.contains("disagreed with requested")),
+        "expected leaf containerId refusal, got {err_wrong_id:?}"
+    );
+    let mut wrong_org = carol_child.clone();
+    wrong_org["path"][1]["manifest"]["organizationId"] = json!("org-foreign");
+    wrong_org["path"][1]["state"]["organizationId"] = json!("org-foreign");
+    wrong_org["path"][1]["manifestHash"] = json!("e".repeat(64));
+    let err_wrong_org = run_append_carried(&groups, &alice, &parent, "ctr-carol-child", &wrong_org);
+    assert!(
+        matches!(&err_wrong_org, SyncError::Protocol(msg) if msg.contains("belongs to organization")),
+        "expected foreign organizationId refusal, got {err_wrong_org:?}"
     );
     let err_placed = run_append_carried(&groups, &alice, &parent, "ctr-carol-child", &carol_child);
     assert!(

@@ -80,9 +80,15 @@ pub(super) fn fetch_and_verify_container_projections_batch<
     container_ids: &[String],
     now_iso: &str,
 ) -> Result<(), SyncError> {
+    let mut seen = BTreeSet::new();
+    let unique_ids: Vec<String> = container_ids
+        .iter()
+        .filter(|id| seen.insert((*id).clone()))
+        .cloned()
+        .collect();
     let mut warmed_users = BTreeSet::new();
     let mut rng = NoopRng;
-    for chunk in container_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
+    for chunk in unique_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
         let Some((primary_id, extra_ids)) = chunk.split_first() else {
             continue;
         };
@@ -102,7 +108,7 @@ pub(super) fn fetch_and_verify_container_projections_batch<
             |deps, incoming| step.step(deps, incoming, &mut warmed_users),
         )?;
         for eid in extra_ids {
-            if exec.cached_container_projection(storage, eid)?.is_none() {
+            if !step.verified_extra_ids.contains(eid) {
                 let _ = fetch_and_verify_container_projection(
                     exec, storage, client, held, eid, now_iso,
                 )?;
@@ -149,7 +155,12 @@ pub(super) fn fetch_and_verify_container_projections_pair<
         now_iso,
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     )?;
-    let secondary = match exec.cached_container_projection(storage, secondary_id)? {
+    let cached = if step.verified_extra_ids.contains(secondary_id) {
+        exec.cached_container_projection(storage, secondary_id)?
+    } else {
+        None
+    };
+    let secondary = match cached {
         Some(cached) => cached.clone(),
         None => fetch_and_verify_container_projection(
             exec,
