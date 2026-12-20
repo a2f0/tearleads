@@ -126,6 +126,7 @@ fn resolve_container_links_and_org<H: EngineHostCallbacks>(
         get_document_projection(storage, local_id)
             .map_err(crate::cmd_errors::repo_err)?
             .and_then(|projection| projection.organization_id)
+            .filter(|org| !org.is_empty())
     } else {
         None
     };

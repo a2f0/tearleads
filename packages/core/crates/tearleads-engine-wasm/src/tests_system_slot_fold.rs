@@ -379,7 +379,7 @@ fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
             .as_ref()
             .unwrap()
             .rejected_reconcile_targets
-            .contains(&(ORG_ID.to_owned(), REMOTE_CONTACTS_ID.to_owned())),
+            .contains(&(ORG_ID.to_owned(), REMOTE_CONTACTS_ID.to_owned(), true)),
         "foreign remote system twin must be recorded in rejected_reconcile_targets"
     );
     let mut storage = HostStoragePort::new(&host);

@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{DocumentProjectionRecord, get_document_projection};
 
 use crate::WasmEngineState;
@@ -12,6 +13,10 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok};
 use crate::tests_mutations::{ROOT_ID, setup_local_root};
+use crate::tests_session_root::{
+    answer_projection, ask_root, replay_answer, root_batch, root_incidents,
+};
+use crate::tests_session_root_answers::{BOBS_ORG, SHARED, engine_that_lists_bobs_root};
 
 const NOTE: &str = "note-1";
 const OTHER_ORG: &str = "99999999-0000-4000-8000-000000000099";
@@ -63,6 +68,39 @@ fn a_document_with_a_folder_does_not_leave_its_organization_for_that_root() {
     let refused = call_cmd(&host, &mut state, "relinkDocument", &target);
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(stored(&host).container_id.as_deref(), Some(ROOT_ID));
+}
+
+#[test]
+fn an_uploaded_document_without_a_folder_stays_out_of_that_root() {
+    let (host, mut state) = setup_local_root();
+    let note = json!({
+        "localId": NOTE, "documentId": "remote-1", "organizationId": ORG_ID,
+        "documentKind": "note", "title": "note", "text": "note", "userId": USER_ID,
+        "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let _ = call_ok(&host, &mut state, "saveDocument", &note);
+    let root = local_root(&host, &mut state);
+    let refused = file(&host, &mut state, &root);
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(stored(&host).container_id, None);
+}
+
+/// After a restart nothing says which root is the user's own, so the local one is
+/// tried on Bob's, which the user did not sign. Notes for Bob still need that root.
+#[test]
+fn a_root_that_does_not_take_the_local_one_is_still_verified() {
+    let (host, mut state, founder) = engine_that_lists_bobs_root(BOBS_ORG);
+    let local = local_root(&host, &mut state);
+    let batch = root_batch(&host, BOBS_ORG, SHARED, &founder);
+    let next = replay_answer(&host, &mut state, 200, &batch);
+    assert_eq!(ask_root(&host, BOBS_ORG, None).root_container_id, None);
+    let _ = answer_projection(&host, &mut state, &next, 200, &batch);
+
+    let root = ask_root(&host, BOBS_ORG, None).root_container_id;
+    assert_eq!(root.as_deref(), Some(SHARED));
+    let kept = get_container(&mut HostStoragePort::new(&host), &local).unwrap();
+    assert!(kept.is_some(), "the local root waits for the user's own");
+    assert_eq!(root_incidents(&host).len(), 0);
 }
 
 /// The user looks at another organization and gives the note another kind.

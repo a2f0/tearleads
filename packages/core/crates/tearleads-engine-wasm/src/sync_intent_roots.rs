@@ -161,7 +161,7 @@ fn select_unverified_root<S: StoragePort + ?Sized>(
     organization_id: &str,
     owner: Option<&str>,
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
-    if runtime.is_refused_target(organization_id, root_id)
+    if runtime.is_refused_target(organization_id, root_id, owner.is_some())
         || runtime.engine.is_organization_sync_blocked(organization_id)
         || keep_known_organization_root(
             storage,
@@ -204,7 +204,7 @@ fn select_fold(
             .engine
             .is_organization_sync_blocked(&c.organization_id)
     })?;
-    if !runtime.is_refused_target(&remote_root.organization_id, &remote_root.id)
+    if !runtime.is_refused_target(&remote_root.organization_id, &remote_root.id, true)
         && let Some(local_root) = all
             .iter()
             .find(|c| c.id != remote_root.id && is_local_only_root(c))
@@ -235,7 +235,7 @@ fn select_system_fold(
             || remote_sys.metadata_document_id.is_none()
             || remote_sys.parent_id.as_deref() != Some(remote_root.id.as_str())
             || remote_sys.organization_id != remote_root.organization_id
-            || runtime.is_refused_target(&remote_sys.organization_id, &remote_sys.id)
+            || runtime.is_refused_target(&remote_sys.organization_id, &remote_sys.id, true)
         {
             return None;
         }
@@ -275,15 +275,19 @@ impl WasmSyncRuntime {
         };
         if previous.author().organization_id != organization_id {
             self.rejected_reconcile_targets
-                .retain(|(refused_in, _)| refused_in != organization_id);
+                .retain(|(refused_in, _, _)| refused_in != organization_id);
             let _ = self.clear_adoption_retry_backoff();
         }
     }
 
-    fn is_refused_target(&self, organization_id: &str, container_id: &str) -> bool {
+    /// A folder refused as the user's own can still be the root of an organization
+    /// that somebody else founded, so each rule has refusals of its own.
+    fn is_refused_target(&self, organization_id: &str, container_id: &str, own: bool) -> bool {
         self.rejected_reconcile_targets
             .iter()
-            .any(|(organization, target)| organization == organization_id && target == container_id)
+            .any(|(organization, target, as_own)| {
+                organization == organization_id && target == container_id && *as_own == own
+            })
     }
 
     /// Puts off the check of a listed root that got no verdict, such as after a
@@ -348,9 +352,16 @@ impl WasmSyncRuntime {
             }
             _ => return Ok(()),
         };
+        let own = !matches!(
+            work,
+            ReplayWorkItem::VerifyOrganizationRoot { own: false, .. }
+        );
         // The same folder may well be the root of another organization.
-        self.rejected_reconcile_targets
-            .insert((organization_id.to_owned(), refused_id.to_owned()));
+        self.rejected_reconcile_targets.insert((
+            organization_id.to_owned(),
+            refused_id.to_owned(),
+            own,
+        ));
         if !is_served_root {
             return Ok(());
         }

@@ -174,6 +174,7 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
     next_links: &BTreeSet<String>,
     to_link: &BTreeSet<String>,
     proj_org: Option<String>,
+    is_uploaded: bool,
 ) -> Result<(Option<String>, StringMap<ContainerRecord>), EditingError> {
     let mut expected_org = proj_org;
     if expected_org.is_none() {
@@ -190,8 +191,11 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
         let ctr = get_container(storage, cid)?
             .ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
         // A root made on this device has no organization until it is folded into
-        // the account's one. A document that has no folder yet may go there.
-        let is_local_birth_folder = current_links.is_empty() && ctr.organization_id.is_empty();
+        // the account's one. A document that had no folder yet may go there.
+        let is_local_birth_folder = !is_uploaded
+            && current_links.is_empty()
+            && ctr.organization_id.is_empty()
+            && ctr.server_created_at.is_none();
         if let Some(ref org) = expected_org {
             if ctr.organization_id != *org && !is_local_birth_folder {
                 return Err(EditingError::InvalidInput(format!(
@@ -393,6 +397,7 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &next_links,
         &to_link,
         proj.as_ref().and_then(|p| p.organization_id.clone()),
+        doc_row.document_id.is_some(),
     )?;
     let primary_container_id =
         resolve_relink_primary(input.target_container_id, existing_primary, &next_links)?;
