@@ -5,7 +5,10 @@ import type {
   EngineBootstrapLocalRootResult,
   EngineContactIdentityCandidate,
   EngineDatabaseCharacteristicsResult,
+  EngineDigestDocumentsOptions,
   EngineDismissLocalSyncNoticeResult,
+  EngineDocumentFolderDigest,
+  EngineDocumentShardDigest,
   EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
   EngineListAllDocumentsOptions,
@@ -53,6 +56,12 @@ export type CoLocatedRustEngineQueryRequest =
       readonly method: "listAllDocuments";
       readonly options?: EngineListAllDocumentsOptions;
     }
+  | {
+      readonly id: number;
+      readonly method: "digestDocuments";
+      readonly options?: EngineDigestDocumentsOptions;
+    }
+  | { readonly id: number; readonly method: "digestDocumentFolders" }
   | {
       readonly id: number;
       readonly method: "loadDocumentSummary";
@@ -186,6 +195,14 @@ export type CoLocatedRustEngineQueryResultPayload =
   | {
       readonly kind: "allDocuments";
       readonly result: EngineListAllDocumentsResult;
+    }
+  | {
+      readonly kind: "documentDigests";
+      readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
+    }
+  | {
+      readonly kind: "documentFolderDigests";
+      readonly folders: ReadonlyArray<EngineDocumentFolderDigest>;
     }
   | {
       readonly kind: "documentSummary";

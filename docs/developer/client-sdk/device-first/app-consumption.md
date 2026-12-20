@@ -15,9 +15,10 @@ The app subscribes rather than orchestrating network:
   calls `view.setActiveContainer(activeContainerId)`, which drives Layer B
   priority, and surfaces the active container's summaries from the
   [`LocalProjectionView`](../../../../packages/client-sdk/src/client/deviceFirst/index.ts)
-  snapshot into the Explorer view model. It opens no
-  documents: the SDK's discovered-document primer does that whether or not
-  Explorer is mounted.
+  snapshot into the Explorer view model. Every change in the engine has the
+  open item windows, Recovery, and document details read again, because they
+  show more than the view holds. It opens no documents: the SDK's
+  discovered-document primer does that whether or not Explorer is mounted.
 - [`useExplorerInteractionState.ts`](../../../../packages/app/src/mini-apps/explorer/hooks/useExplorerInteractionState.ts)
   runs Refresh through `reconciler.catchUpNow()`, the catch-up a reconnect
   runs, and open-time catch-up through

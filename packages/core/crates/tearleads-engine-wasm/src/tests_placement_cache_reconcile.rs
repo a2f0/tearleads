@@ -25,6 +25,7 @@ use crate::tests_live_sync_fixtures::{
     DocProjectionFixture, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_root_membership_sweep::has_slice;
 
 fn set_doc_access_hash(host: &NativeCallbackHost, doc_id: &str, hash: &str) {
     let mut storage = HostStoragePort::new(host);
@@ -287,6 +288,7 @@ fn start_pending_doc_crawl_page(
     assert!(url1.contains("/containers/documents/query"), "url={url1}");
     let page = make_f1_doc_lane_page(&srv_id, hash, update_count, has_more);
     let s2 = deliver_http_json(&host, &mut state, r1, 200, &page);
+    assert!(has_slice(&s2, "contacts"));
     (host, state, srv_id, s2)
 }
 

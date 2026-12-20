@@ -5,6 +5,7 @@ import type {
   LocalProjectionView,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { fingerprintDocumentFolders } from "../../../../test/helpers/documentFolders";
 import { useExplorerViewProjectionSync } from "./useExplorerViewProjectionSync";
 
 afterEach(() => cleanup());
@@ -36,21 +37,32 @@ function createFakeView(
 ): {
   view: LocalProjectionView;
   emit: (next: ReadonlyMap<string, ReadonlyArray<DocumentSummary>>) => void;
+  publish: (change: Partial<LocalProjectionSnapshot>) => void;
   activeContainerCalls: Array<string | null>;
 } {
-  let summariesByContainerId = initialSummariesByContainerId;
+  const read = (
+    summaries: ReadonlyMap<string, ReadonlyArray<DocumentSummary>>,
+  ) => ({
+    documentFolders: fingerprintDocumentFolders(summaries),
+    documentSummariesByContainerId: summaries,
+  });
+  let snapshot: LocalProjectionSnapshot = {
+    containers: [],
+    ready: true,
+    ...read(initialSummariesByContainerId),
+  };
   const listeners = new Set<() => void>();
   const activeContainerCalls: Array<string | null> = [];
 
-  const snapshot = (): LocalProjectionSnapshot => ({
-    containers: [],
-    documentSummariesByContainerId: summariesByContainerId,
-    linkedContainerIdsByDocumentId: new Map(),
-    ready: true,
-  });
+  const publish = (change: Partial<LocalProjectionSnapshot>) => {
+    snapshot = { ...snapshot, ...change };
+    for (const listener of listeners) {
+      listener();
+    }
+  };
 
   const view: LocalProjectionView = {
-    getSnapshot: snapshot,
+    getSnapshot: () => snapshot,
     setActiveContainer: (containerId) => {
       activeContainerCalls.push(containerId);
     },
@@ -65,12 +77,8 @@ function createFakeView(
 
   return {
     activeContainerCalls,
-    emit: (next) => {
-      summariesByContainerId = next;
-      for (const listener of listeners) {
-        listener();
-      }
-    },
+    emit: (next) => publish(read(next)),
+    publish,
     view,
   };
 }
@@ -227,6 +235,35 @@ test("reordering the same members does not bump the link projection", () => {
   act(() => {
     emit(contactsMap([createSummary("teammate"), createSummary("you")]));
   });
+  expect(onDocumentLinksChanged).toHaveBeenCalledTimes(1);
+});
+
+// The item windows, Recovery and document details show more than the view holds.
+// Each merge has them read again.
+test("a change that leaves the active rows alone still has the windows read again", () => {
+  const rows = [createSummary("you")];
+  const { view, emit, publish } = createFakeView(contactsMap(rows));
+  const { mergeDocumentSummaries, onDocumentLinksChanged } = renderSync(view);
+  expect(mergeDocumentSummaries).toHaveBeenCalledTimes(1);
+
+  act(() =>
+    emit(
+      new Map([
+        ["contacts", rows],
+        ["notes", [createSummary("a")]],
+      ]),
+    ),
+  );
+  expect(mergeDocumentSummaries).toHaveBeenCalledTimes(2);
+  act(() =>
+    publish({ documentFolders: new Map(view.getSnapshot().documentFolders) }),
+  );
+  expect(mergeDocumentSummaries).toHaveBeenCalledTimes(3);
+  act(() => publish({ containers: [] }));
+  expect(mergeDocumentSummaries).toHaveBeenCalledTimes(4);
+  // Such as a sync notice, or a folder that is only in Recovery.
+  act(() => publish({}));
+  expect(mergeDocumentSummaries).toHaveBeenCalledTimes(5);
   expect(onDocumentLinksChanged).toHaveBeenCalledTimes(1);
 });
 

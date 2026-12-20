@@ -44,6 +44,7 @@ export interface EngineContactSummary {
   readonly localId: string;
   readonly documentId: string | null;
   readonly containerId: string | null;
+  readonly effectiveAccessLevel: string | null;
   readonly firstName: string;
   readonly lastName: string;
   readonly nickname: string;

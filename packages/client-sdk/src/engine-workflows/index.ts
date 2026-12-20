@@ -107,11 +107,16 @@ export {
   pullEngineDocumentHistoryPage,
 } from "./documents/engineDocumentHistory";
 export {
+  createEngineDocumentList,
+  digestEngineDocumentFolders,
+  type EngineDocumentList,
+  listEngineAllDocuments,
+} from "./documents/engineDocumentList";
+export {
   countOrgScopedItems,
   createEngineDocumentQueries,
   discardEngineDocumentLocalState,
   findEngineDocumentOwner,
-  listEngineAllDocuments,
   loadEngineDocumentSummary,
   loadEngineRecoverySummary,
   mapEngineDocumentSummary,
