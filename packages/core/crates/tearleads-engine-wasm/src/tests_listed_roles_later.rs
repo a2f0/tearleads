@@ -230,7 +230,7 @@ fn a_refresh_waits_for_a_role_that_arrives_after_its_parents_listing() {
 /// the group names. Those notes still go to the account's own root.
 #[test]
 fn the_folder_of_group_names_is_not_taken_for_the_accounts_root() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
+    let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let mut storage = HostStoragePort::new(&host);
     let mut root = get_container(&mut storage, ROOT_ID).unwrap().unwrap();
