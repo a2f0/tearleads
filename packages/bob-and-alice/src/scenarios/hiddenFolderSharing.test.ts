@@ -50,8 +50,11 @@ test("a group gets another access level in a hidden folder", async () => {
     current.shareWithGroup(alice, folder, team, "read"),
   );
   expect(first).toEqual([NEW_KEY]);
-  await world.addToGroup(alice, team, carol);
   expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 1);
+  // Alice is not in the group herself, so it gets a new key with Carol, and every
+  // folder of the group with it, hidden before or not.
+  await world.addToGroup(alice, team, carol);
+  expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 2);
   await world.editDocument(alice, document, "after Bob left");
   await expectAccess(world, document);
 }, 300_000);
@@ -169,3 +172,35 @@ test("a group that loses a hidden folder cannot read what is written later", asy
   await world.editDocument(alice, document, "after the group lost it");
   await expectAccess(world, document);
 }, 300_000);
+
+// The server takes no change of a folder that cites an older state of any of its
+// groups, also if the change is about somebody else.
+test.each(["a person", "another group"])(
+  "%s loses a hidden folder after the folder got its new key",
+  async (who) => {
+    world = await World.create();
+    const current = world;
+    const { alice, document, folder, guest, keyEpoch } =
+      await folderWithBobsKey(world, [], async (owner, shared) => {
+        if (who === "a person") {
+          const carol = await memberOf(current, owner, "carol");
+          await current.shareWithUser(owner, shared, carol);
+          return carol;
+        }
+        const office = await groupOfCarol(current, owner);
+        await current.shareWithGroup(owner, shared, office, "read");
+        return office;
+      });
+    if (!guest) throw new Error("expected somebody to revoke");
+
+    const writes = await writesOf(firstDevice(alice), () =>
+      current.revoke(alice, folder, guest),
+    );
+    expect(writes).toEqual([NEW_KEY]);
+    // The revocation makes a new key as well.
+    expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 2);
+    await world.editDocument(alice, document, "after the guest lost it");
+    await expectAccess(world, document);
+  },
+  300_000,
+);

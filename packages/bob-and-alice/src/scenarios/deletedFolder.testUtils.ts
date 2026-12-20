@@ -89,11 +89,13 @@ async function hideFolder({ id }: Folder): Promise<() => Promise<void>> {
 /**
  * Bob is removed from a group while the server says that one of its folders was
  * deleted. Then the folder is back, with the key that Bob still has. The people
- * called `others` stay in the group.
+ * called `others` stay in the group. `share` can give the folder to a guest
+ * before that.
  */
-export async function folderWithBobsKey(
+export async function folderWithBobsKey<Guest>(
   world: World,
   others: readonly string[] = [],
+  share?: (alice: User, folder: Folder) => Promise<Guest>,
 ) {
   const alice = await world.register("alice");
   const bob = await memberOf(world, alice, "bob");
@@ -101,6 +103,7 @@ export async function folderWithBobsKey(
   for (const name of others) {
     await world.addToGroup(alice, team, await memberOf(world, alice, name));
   }
+  const guest = await share?.(alice, folder);
   const document = await world.createDocument(alice, folder, "before");
   await expectAccess(world, document);
 
@@ -109,7 +112,7 @@ export async function folderWithBobsKey(
   await world.removeFromGroup(alice, team, bob);
   await showAgain();
   expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch);
-  return { alice, document, folder, keyEpoch, team };
+  return { alice, document, folder, guest, keyEpoch, team };
 }
 
 const KEY_CHANGE = /^\/containers\/[0-9a-f-]{36}\/rekey$/;
