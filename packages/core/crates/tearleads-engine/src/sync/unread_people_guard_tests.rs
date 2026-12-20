@@ -18,7 +18,7 @@ use super::super::step_recipient_refresh_fixtures::{CLOCK, stop};
 use super::super::step_recipient_refresh_identity_tests::{Here, introduce};
 use super::super::step_recipient_refresh_user_tests::{answer, read_on_the_page, target_of};
 use super::super::{SyncError, WriterKeyMap, hex_lower};
-use super::{needs_keys_for, private_folder, shared};
+use super::{at_her_device, needs_keys_for, private_folder, shared};
 
 /// Builds a valid v2 device-state link for `dana` that keeps `keyEpoch = 1` (e.g. enrolling
 /// a second device) and returns `(link2_json, state_hash_v2)`.
@@ -241,4 +241,42 @@ fn target_has_named_state_checks_chain_version_order_and_missing_epoch() {
         None,
         Some(&dana.hash1)
     ));
+}
+
+/// More than `MAX_WRITER_PROJECTION_BATCH_ITEMS` (32) unread-signer folders are fetched in
+/// chunked projection batches without exceeding the batch limit.
+#[test]
+fn more_than_one_projection_batch_of_unread_signers_is_chunked() {
+    let dana = build_device_chain_fixture();
+    let mut here = Here::new();
+    let moved = private_folder(&here.alice);
+    let shared_below = folder_in(&mut SplitMixRng(9), &moved, "ctr-shared", &here.alice);
+    let shared_below = shared(&shared_below, &here.alice, &target_of(&dana));
+    let dana_actor = at_her_device(&dana);
+    let ids: Vec<String> = (0..33_u64).map(|i| format!("ctr-d-{i}")).collect();
+    let children: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            folder_in(
+                &mut SplitMixRng(100 + i as u64),
+                &shared_below,
+                id,
+                &dana_actor,
+            )
+        })
+        .collect();
+    let mut folders: Vec<&Value> = vec![&moved, &shared_below];
+    folders.extend(children.iter());
+    let mut required: Vec<&str> = vec!["ctr-shared"];
+    required.extend(ids.iter().map(String::as_str));
+
+    let honest = here.send_move(
+        &folders,
+        |req| introduce(&dana, req),
+        needs_keys_for(&required),
+    );
+    assert_eq!(honest.writes.len(), 3, "{:?}", honest.result);
+    let carried = honest.writes[2].body.as_ref().unwrap()["containerRekeys"].as_array();
+    assert_eq!(carried.unwrap().len(), 34);
 }

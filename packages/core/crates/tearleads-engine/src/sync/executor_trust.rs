@@ -15,7 +15,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
-    UsedHeldCitations, to_served_access_manifest_bundle,
+    MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations, to_served_access_manifest_bundle,
 };
 use super::step_http::run_step_machine_blocking;
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -66,7 +66,8 @@ pub(super) fn fetch_and_verify_container_projection<
 
 /// Fetches, warms any unknown peer chains and referenced `group` principal
 /// policies (plus caller group ML-KEM unwrap keys), and cryptographically
-/// verifies a batch of `ContainerWriterProjection`s in one query round trip.
+/// verifies a batch of `ContainerWriterProjection`s, chunked by
+/// [`MAX_WRITER_PROJECTION_BATCH_ITEMS`].
 pub(super) fn fetch_and_verify_container_projections_batch<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -79,26 +80,28 @@ pub(super) fn fetch_and_verify_container_projections_batch<
     container_ids: &[String],
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let Some((primary_id, extra_ids)) = container_ids.split_first() else {
-        return Ok(());
-    };
-    let mut step = if extra_ids.is_empty() {
-        FetchVerifiedProjectionStep::container(primary_id)
-    } else {
-        FetchVerifiedProjectionStep::container_batch(primary_id, extra_ids.to_vec())
-    };
     let mut warmed_users = BTreeSet::new();
     let mut rng = NoopRng;
-    let _ = run_step_machine_blocking(
-        exec,
-        storage,
-        client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        held,
-        now_iso,
-        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
-    )?;
+    for chunk in container_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
+        let Some((primary_id, extra_ids)) = chunk.split_first() else {
+            continue;
+        };
+        let mut step = if extra_ids.is_empty() {
+            FetchVerifiedProjectionStep::container(primary_id)
+        } else {
+            FetchVerifiedProjectionStep::container_batch(primary_id, extra_ids.to_vec())
+        };
+        let _ = run_step_machine_blocking(
+            exec,
+            storage,
+            client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            held,
+            now_iso,
+            |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+        )?;
+    }
     Ok(())
 }
 

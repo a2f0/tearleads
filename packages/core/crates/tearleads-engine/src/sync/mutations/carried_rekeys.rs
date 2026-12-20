@@ -318,13 +318,12 @@ where
         })?;
         // Refuse a folder already known in another organization before placement or reads.
         let _ = hold_to_known_organization(storage, served)?;
-        let below =
-            place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
-        placed.push((container_id, served, below));
+        let _ = place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
+        placed.push((container_id, served));
     }
 
     let mut unread_signers = Vec::new();
-    for (container_id, served, _) in &placed {
+    for (container_id, served) in &placed {
         match ctx.accept(storage, served) {
             Ok(()) => {}
             Err(err) if is_missing_projection_signer(&err) => {
@@ -339,13 +338,13 @@ where
 
     // All the people to read are named at once, so that each folder costs no request.
     check_unread_people_of_folders(
-        placed.iter().map(|(_, _, below)| below),
+        placed.iter().map(|(_, served)| *served),
         &ctx.author.signer_user_id,
         ctx.user_targets,
         &checkpoints,
     )?;
 
-    for (container_id, served, _) in placed {
+    for (container_id, served) in placed {
         let rebased =
             place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
         let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);

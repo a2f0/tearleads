@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
-use tearleads_core::canonical::{StringMap, device_signer_name};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
@@ -25,7 +25,6 @@ use crate::auth::current_enrollment::require_active_signer;
 use crate::sync::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
 };
-use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::{
@@ -66,13 +65,6 @@ impl ResolvedRotationTrust {
         }
     }
 
-    fn add_writer_signer(&mut self, uid: &str, device_id: &str, fp: &str, pk: Vec<u8>) {
-        let key = WriterKeyIdentity::new(uid, device_id, fp);
-        if !self.writer_signers.contains_key(&key) {
-            let _ = self.writer_signers.insert(key, pk);
-        }
-    }
-
     pub(super) fn register_verified_user_chain(
         &mut self,
         user_id: &str,
@@ -81,14 +73,11 @@ impl ResolvedRotationTrust {
     ) -> Result<(), SyncError> {
         let root_fp = hex_lower(&sha256_bytes(root_signing_pk));
         self.add_policy_signer(user_id, &root_fp, root_signing_pk.to_vec());
-        self.add_writer_signer(user_id, "root", &root_fp, root_signing_pk.to_vec());
-        self.add_writer_signer(
-            user_id,
-            &format!("signing-key:{root_fp}"),
-            &root_fp,
-            root_signing_pk.to_vec(),
-        );
-        self.register_chain_device_signers(user_id, synced);
+        for dev in &synced.chain.devices {
+            if let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key {
+                self.add_policy_signer(user_id, &dev.signing_key_fingerprint, pk.clone());
+            }
+        }
         register_synced_chain_signers(
             &mut self.user_chain_histories,
             &mut self.writer_signers,
@@ -96,52 +85,6 @@ impl ResolvedRotationTrust {
             synced,
         )?;
         self.register_chain_head_target(user_id, synced)
-    }
-
-    fn register_chain_device_signers(&mut self, user_id: &str, synced: &SyncedUserDeviceChain) {
-        let state_hashes: Vec<String> = synced
-            .advance
-            .state_hashes
-            .iter()
-            .map(|h| hex_lower(h))
-            .collect();
-        for (idx, dev) in synced.chain.devices.iter().enumerate() {
-            let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key else {
-                continue;
-            };
-            self.add_policy_signer(user_id, &dev.signing_key_fingerprint, pk.clone());
-            self.add_writer_signer(
-                user_id,
-                &dev.device_id,
-                &dev.signing_key_fingerprint,
-                pk.clone(),
-            );
-            let added_ver = synced
-                .advance
-                .added_devices
-                .get(idx)
-                .map_or(1_u64, |a| f64_to_u64(a.added_version).unwrap_or(1));
-            let removed_ver = synced
-                .advance
-                .added_devices
-                .get(idx)
-                .and_then(|a| a.removed_version)
-                .and_then(|v| f64_to_u64(v).ok());
-            for (v_idx, sh) in state_hashes.iter().enumerate() {
-                let ver = u64::try_from(v_idx + 1).unwrap_or(u64::MAX);
-                if ver >= added_ver
-                    && removed_ver.is_none_or(|r| ver < r)
-                    && let Some(canon) = device_signer_name(&dev.device_id, sh)
-                {
-                    self.add_writer_signer(
-                        user_id,
-                        &canon,
-                        &dev.signing_key_fingerprint,
-                        pk.clone(),
-                    );
-                }
-            }
-        }
     }
 
     fn register_chain_head_target(
