@@ -79,7 +79,7 @@ impl Here {
 }
 
 /// The server's answer for all of `documents`.
-fn answer_for(documents: &[&Value]) -> HttpResponse {
+pub(super) fn answer_for(documents: &[&Value]) -> HttpResponse {
     let mut answers = documents.iter().map(|document| {
         let answer = encode_document_query_response(document);
         serde_json::from_slice::<Value>(&answer.body).unwrap()

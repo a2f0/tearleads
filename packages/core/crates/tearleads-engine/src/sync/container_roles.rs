@@ -191,6 +191,12 @@ impl ProjectionTarget {
             SyncError::Keying(_)
                 | SyncError::Crypto(_)
                 | SyncError::Protocol(_)
+                | SyncError::Core(_)
+                | SyncError::Repo(
+                    RepoError::RollbackDetected { .. }
+                        | RepoError::EquivocationDetected { .. }
+                        | RepoError::OwnershipMismatch { .. }
+                )
                 | SyncError::HttpStatus {
                     status: 403 | 404,
                     ..

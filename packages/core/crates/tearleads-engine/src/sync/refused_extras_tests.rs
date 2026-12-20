@@ -6,27 +6,38 @@ use std::cell::Cell;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::identity_pins::{
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+};
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{
     ADMINS, Authoring, BOB, CAROL, ORG, Organization, SIGNED_AT, TEAM, no_caller_keys, targets_of,
 };
-use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
 use crate::sync_container_test_helpers::{DynamicMockHttp, UserActor, authed_mock_client};
+use crate::sync_device_chain_tests::pin_fixture_root_identity;
 use crate::sync_transport_tests::json_resp;
 
-use super::SyncError;
+use super::containers::container_roles::signed_metadata_document_id;
 use super::document_link_set_authority_tests::policies_served;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::held_people_fixtures::{FOLDER, Person, rekeyed_by, shared_by, two_danas};
+use super::invented_signer_batch_tests::answer_for;
 use super::invented_signer_tests::{Group, two_bobs};
 use super::mutations::ContainerShareRecipient;
 use super::projections_wire::{HeldProjectionCitations, to_served_access_manifest_bundle};
-use super::step_projection::FetchVerifiedProjectionStep;
+use super::served_organization_tests::document_named;
+use super::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, policy_answer, remove, team_of};
 use super::step_recipient_refresh_identity_tests::{Here, introduce_signer, root_key_of};
 use super::step_repair_stale_tests::lane_of;
+use super::{SyncError, hex_lower};
 
 const OTHER: &str = "ctr-other";
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -289,5 +300,163 @@ fn a_signer_of_a_group_is_asked_for_again_with_the_folder() {
         assert_eq!(here.incidents(), [], "{path}");
         assert!(read.is_ok(), "{path}: {read:?}");
         assert!(here.stored_key(BOB).is_some(), "{path}");
+    }
+}
+
+#[test]
+fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
+    for is_rollback in [true, false] {
+        let here = &mut Here::new();
+        let server = Server::new(here, Fault::Devices);
+        let dana = &server.danas[0].who;
+        if is_rollback {
+            server.read(here, [OTHER, ""], Fault::Nothing).0.unwrap();
+            here.lane = lane_of(&here.alice);
+            here.lane.register_user_target(here.alice.target.clone());
+        } else {
+            pin_fixture_root_identity(&mut here.org.storage, dana);
+            let cp = UserDeviceChainCheckpoint {
+                identity_trust_domain: ORIGIN.into(),
+                user_id: dana.user_id.into(),
+                root_signing_key_fingerprint: root_key_of(dana),
+                root_recovery_key_fingerprint: hex_lower(&sha256_bytes(&dana.root_rec_pk)),
+                version: 1,
+                state_hash: "0".repeat(64),
+                updated_at: SIGNED_AT.into(),
+            };
+            advance_user_device_chain_checkpoint(&mut here.org.storage, &cp).unwrap();
+        }
+        let dev_path = format!("/auth/device-states/{}", dana.user_id);
+        let answer = |req: &HttpRequest| {
+            if is_rollback && req.url.contains(&dev_path) {
+                return json_resp(404, &json!({ "error": "User not found" }));
+            }
+            server.answer(Fault::Nothing, req)
+        };
+        server.queries.set(0);
+        let step = FetchVerifiedProjectionStep::container_batch(FOLDER, vec![OTHER.into()]);
+        here.read_while(step, None, answer).unwrap();
+        assert_eq!(server.queries.get(), 2);
+        assert!(!here.keeps_folder(OTHER));
+
+        let step = FetchVerifiedProjectionStep::container_batch(OTHER, vec![FOLDER.into()]);
+        let err = here.read_while(step, None, answer).unwrap_err();
+        assert!(match err {
+            SyncError::Repo(RepoError::RollbackDetected { .. }) => is_rollback,
+            SyncError::Repo(RepoError::EquivocationDetected { .. }) => !is_rollback,
+            other => panic!("unexpected refusal: {other:?}"),
+        });
+    }
+
+    let mut ctr = ProjectionTarget::ContainerBatch {
+        primary_id: FOLDER.into(),
+        extra_ids: vec![OTHER.into()],
+    };
+    let ownership = SyncError::Repo(RepoError::OwnershipMismatch {
+        scope: format!("principal_policy:group/{TEAM}"),
+        expected_org: ORG.into(),
+        actual_org: "other-org".into(),
+    });
+    assert!(ctr.drop_extras(&ownership));
+    assert!(matches!(ctr, ProjectionTarget::Container(ref id) if id == FOLDER));
+    let mut doc = ProjectionTarget::DocumentBatch {
+        primary_id: "doc-1".into(),
+        extra_ids: vec!["doc-2".into()],
+    };
+    let core_err = SyncError::Core(tearleads_core::CoreError::Decode("bad".into()));
+    assert!(doc.drop_extras(&core_err));
+    assert!(matches!(doc, ProjectionTarget::Document(ref id) if id == "doc-1"));
+}
+
+#[test]
+fn document_batch_and_container_metadata_leave_out_refused_extras() {
+    let here = &mut Here::new();
+    let server = Server::new(here, Fault::Group);
+    let primary_doc = document_named("doc-primary", &here.alice, &server.folders[0]);
+    let other_doc = document_named("doc-other", &here.alice, &server.folders[1]);
+    let docs = [&primary_doc, &other_doc];
+
+    let doc_queries = Cell::new(0);
+    let step = FetchVerifiedProjectionStep::document_batch("doc-primary", vec!["doc-other".into()]);
+    here.read_while(step, None, |req| {
+        if req.url.ends_with("/documents/writer-projections/query") {
+            doc_queries.set(doc_queries.get() + 1);
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let ids = body["documentIds"].as_array().unwrap();
+            let wanted: Vec<_> = docs
+                .iter()
+                .copied()
+                .filter(|d| ids.contains(&d["documentId"]))
+                .collect();
+            return answer_for(&wanted);
+        }
+        server.answer(Fault::Group, req)
+    })
+    .unwrap();
+    assert_eq!(doc_queries.get(), 2);
+    assert!(!here.lane.has_prefetched_doc_projection("doc-other"));
+
+    let meta_id = signed_metadata_document_id(&server.folders[0]).unwrap();
+    let other_meta_id = signed_metadata_document_id(&server.folders[1]).unwrap();
+    let meta_doc = document_named(meta_id, &here.alice, &server.folders[0]);
+    let encoded: Value =
+        serde_json::from_slice(&encode_document_query_response(&meta_doc).body).unwrap();
+    let mut meta_proj = encoded["results"][0]["projection"].clone();
+    let _ = meta_proj
+        .as_object_mut()
+        .unwrap()
+        .remove("authorizingContainerPaths");
+
+    let meta_queries = Cell::new(0);
+    let step = FetchVerifiedProjectionStep::container_metadata_batch(
+        FOLDER,
+        meta_id,
+        vec![(OTHER.into(), other_meta_id.into())],
+    );
+    here.read_while(step, None, |req| {
+        if req.url.ends_with("/containers/writer-projections/query") {
+            meta_queries.set(meta_queries.get() + 1);
+            let mut body: Value =
+                serde_json::from_slice(&server.answer(Fault::Group, req).body).unwrap();
+            body["bundles"]
+                .as_object_mut()
+                .unwrap()
+                .extend(encoded["bundles"].as_object().unwrap().clone());
+            for item in body["results"].as_array_mut().unwrap() {
+                if item["containerId"] == FOLDER {
+                    item["metadataDocument"] = meta_proj.clone();
+                }
+            }
+            return json_resp(200, &body);
+        }
+        server.answer(Fault::Group, req)
+    })
+    .unwrap();
+    assert_eq!(meta_queries.get(), 2);
+    assert!(here.keeps_folder(FOLDER));
+    assert!(!here.keeps_folder(OTHER));
+}
+
+#[test]
+fn a_primary_batch_http_failure_is_not_retried() {
+    for status in [403_u16, 404] {
+        let here = &mut Here::new();
+        let queries = Cell::new(0);
+        let step = FetchVerifiedProjectionStep::container_batch(FOLDER, vec![OTHER.into()]);
+        let err = here
+            .read_while(step, None, |req| {
+                queries.set(queries.get() + 1);
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let results: Vec<Value> = body["containerIds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| json!({ "containerId": id, "failure": { "status": status, "error": "gone" } }))
+                    .collect();
+                json_resp(200, &json!({ "bundles": {}, "omittedBundles": [], "results": results }))
+            })
+            .unwrap_err();
+        assert!(matches!(err, SyncError::HttpStatus { status: got, .. } if got == status));
+        assert_eq!(queries.get(), 1, "{status}");
     }
 }
