@@ -53,6 +53,21 @@ async function openAdmins(pane: HTMLElement) {
   });
 }
 
+function parseColumn(row: Record<string, unknown>, column: string) {
+  return JSON.parse(String(row[column]));
+}
+
+/** The group that the organization's policy names as Admins. */
+function adminsGroupId(storage: Storage): string {
+  const [row] = storage.execEngineSql(
+    'SELECT "current_payload_json" FROM "principal_policy_bundles" WHERE "principal_type" = ? AND "is_current" = 1',
+    ["organization"],
+  );
+  invariant(row, "The app has not stored the organization's policy.");
+  const { ciphertext } = parseColumn(row, "current_payload_json");
+  return JSON.parse(atob(ciphertext)).adminGroupId;
+}
+
 /**
  * Leaves what an earlier version could store: a state of the group that an admin
  * of another one signed, as the newest state that this device has verified.
@@ -63,8 +78,7 @@ function storeFalseState(storage: Storage, groupId: string) {
     [groupId],
   );
   invariant(row, "The app has not stored the group's policy.");
-  const parse = (column: string) => JSON.parse(String(row[column]));
-  const state = parse("current_state_json");
+  const state = parseColumn(row, "current_state_json");
   const version = state.version + 1;
   const stateHash = "f".repeat(64);
   const falseState = {
@@ -81,10 +95,10 @@ function storeFalseState(storage: Storage, groupId: string) {
     version,
   };
   const previous = [
-    ...parse("previous_states_json"),
+    ...parseColumn(row, "previous_states_json"),
     {
-      grants: parse("current_grants_json"),
-      projection: parse("current_projection_json"),
+      grants: parseColumn(row, "current_grants_json"),
+      projection: parseColumn(row, "current_projection_json"),
       state,
     },
   ];
@@ -118,10 +132,8 @@ test("a note in a folder of a refused group opens, and its text can be copied", 
   await createNoteInContainer(first.pane, "/", TEXT);
   await openAdmins(first.pane);
   await waitForLifecycleQuiet();
-  const known = await first.sdk().organizations.loadDirectoryAndGroups();
-  const admins = known?.groups.find(({ name }) => name === "Admins");
-  invariant(admins, "Expected the Admins group.");
-  storeFalseState(storage, admins.groupId);
+  const groupId = adminsGroupId(storage);
+  storeFalseState(storage, groupId);
   await unmountLifecyclePane(first);
   await waitFor(() => expect(storage.closedEngineClients.size).toBe(1));
 
@@ -137,7 +149,7 @@ test("a note in a folder of a refused group opens, and its text can be copied", 
   await waitFor(
     () =>
       expect(reported()).toEqual([
-        { code: "unauthorized", object_id: admins.groupId },
+        { code: "unauthorized", object_id: groupId },
       ]),
     { timeout: 20_000 },
   );

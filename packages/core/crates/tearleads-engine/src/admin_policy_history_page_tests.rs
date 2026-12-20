@@ -256,9 +256,8 @@ fn a_group_and_the_organization_may_be_known_to_different_states() {
 
         // The new states cite the state of Admins in which Bob is one.
         world.move_on(true);
-        for level in ["read", "write", "read"] {
-            let step = format!("regrant-{}", world.directories.len());
-            world.commit(&step, &grant(level));
+        for (step, level) in [("2nd", "read"), ("3rd", "write"), ("4th", "read")] {
+            world.commit(step, &grant(level));
         }
         let mut server = world.server();
         if ahead == "organization" {
