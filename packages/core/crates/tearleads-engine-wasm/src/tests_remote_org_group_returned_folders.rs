@@ -4,6 +4,7 @@
 
 use tearleads_engine::admin::policy_snapshot::{load_cached_group_policy, opened_group_keys};
 use tearleads_engine::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use super::super::names::keys_of;
 use super::super::recipients::{cited, pin_identity};
@@ -24,6 +25,29 @@ impl SharedFolder {
         let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
         let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
         shared
+    }
+
+    /// [`Self::back`] with a copy of the folder in the lane, from before its new key.
+    fn with_a_copy() -> Self {
+        let mut shared = Self::back();
+        pin_identity(&shared.groups.host, USER_ID, &shared.groups.fx.alice);
+        shared.groups.sign_in();
+        let copy = shared.folder.clone();
+        let lane = shared.lane();
+        lane.prime_verified_container_projection(CONTAINER_ID.to_owned(), copy);
+        shared
+    }
+
+    fn lane(&mut self) -> &mut DefaultSyncLaneExecutor {
+        let runtime = self.groups.state.sync.as_mut().unwrap();
+        runtime.executor.as_mut().unwrap()
+    }
+
+    fn has_a_copy(&mut self) -> bool {
+        let copy = self
+            .lane()
+            .cached_verified_container_projection(CONTAINER_ID);
+        copy.is_some()
     }
 
     fn ask_for_grant(&mut self, group_id: &str, level: &str) -> Change {
@@ -303,18 +327,7 @@ fn a_refused_grant_is_reported_and_the_next_attempt_needs_no_other_key() {
 #[test]
 fn a_failed_change_leaves_no_copy_from_before_the_new_key() {
     for (is_move, is_taken) in [(false, true), (false, false), (true, true), (true, false)] {
-        let mut shared = SharedFolder::back();
-        pin_identity(&shared.groups.host, USER_ID, &shared.groups.fx.alice);
-        shared.groups.sign_in();
-        let copy = shared.folder.clone();
-        let lane = |shared: &mut SharedFolder| {
-            let runtime = shared.groups.state.sync.as_mut().unwrap();
-            runtime.executor.take().unwrap()
-        };
-        let mut exec = lane(&mut shared);
-        exec.prime_verified_container_projection(CONTAINER_ID.to_owned(), copy);
-        shared.groups.state.sync.as_mut().unwrap().executor = Some(exec);
-
+        let mut shared = SharedFolder::with_a_copy();
         let mut asked = if is_move {
             shared.ask_to_move_another_in()
         } else {
@@ -333,9 +346,27 @@ fn a_failed_change_leaves_no_copy_from_before_the_new_key() {
         let Groups { host, state, .. } = &mut shared.groups;
         let failed = deliver_json(host, state, asked.id, 409, &refusal);
         assert_eq!(failed["lastWorkflowResult"]["ok"], false, "{failed}");
-        let exec = lane(&mut shared);
-        let held = exec.cached_verified_container_projection(CONTAINER_ID);
-        assert_eq!(held.is_none(), is_taken, "move {is_move}");
+        assert_eq!(shared.has_a_copy(), !is_taken, "move {is_move}");
+    }
+}
+
+/// The folder has its new key. The grant itself is refused, or its answer is lost.
+#[test]
+fn a_change_that_is_not_confirmed_leaves_no_older_copy_either() {
+    for (status, outcome) in [(403, "initial_refusal"), (503, "outcome_unknown")] {
+        let mut shared = SharedFolder::with_a_copy();
+        let new_key = shared.ask_for_grant(MEMBER_GRP, "read");
+        let commit = shared.take_new_key(&new_key);
+        assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
+        let shown = shared.revision("system-monitor");
+        let error = json!({ "error": "not now", "code": "forbidden" });
+        let Groups { host, state, .. } = &mut shared.groups;
+        let ended = deliver_json(host, state, commit.id, status, &error);
+        let data = &ended["lastWorkflowResult"]["data"];
+        assert_eq!(data["outcome"], outcome, "{ended}");
+        assert!(!shared.has_a_copy(), "{outcome}");
+        assert_eq!(shared.incidents(), 1);
+        assert_ne!(shared.revision("system-monitor"), shown, "{outcome}");
     }
 }
 

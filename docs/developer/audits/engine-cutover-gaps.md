@@ -44,7 +44,7 @@ afterwards. **Read** means it comes from the code alone.
 | --- | --- | --- | --- |
 | 1 | Checking folder listings against the signed head | Run | B12, design approved; Team A for the purge, in `fix/purge-placement-check` |
 | 2 | Key rotation after a device removal | Run, see the sign-in audit | B7b, the personal organization first; shared ones after Team A's `fix/new-organization-current-key-stack` |
-| 3 | Changing a group after its folder was deleted | Run | Fixed by Team A, `fix/removal-past-deleted-folders` |
+| 3 | Changing a group after its folder was deleted | Run | Fixed by Team A, `fix/deleted-folders-on-folder-keys` |
 | 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | Fixed by B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
 | 5 | Catching up while the live connection is down | Run | Team A (B16) |
 | 6 | Changing an organization from a paired install | Read | Team A, `fix/enrolled-device-org-signer` |

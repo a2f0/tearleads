@@ -332,12 +332,13 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                 }
                 JournalRecoveryOutcome::Recovered { mutation, response } => {
                     if let AuthoredPrincipalMutation::Compound { request, .. } = &mutation {
-                        record_folders_without_new_key(
+                        // The commit stands, with or without the notice.
+                        let _ = record_folders_without_new_key(
                             storage,
                             &scope.organization_id,
                             request,
                             now_iso,
-                        )?;
+                        );
                     }
                     if let (Some(cursor), Some(rm)) = (
                         read_model_cursor.as_deref(),

@@ -199,13 +199,12 @@ impl SharedFolder {
         notices.into_iter().map(|notice| notice.message).collect()
     }
 
-    /// Changes when the Explorer, which shows the notices, has to read again.
-    fn explorer_revision(&mut self) -> Value {
+    /// Changes when `view` has to read again.
+    fn revision(&mut self, view: &str) -> Value {
         let Groups { host, state, .. } = &mut self.groups;
         let revisions = call_ok(host, state, "listSliceRevisions", &json!({}));
         let mut views = revisions["revisions"].as_array().unwrap().iter();
-        let explorer = views.find(|view| view["slice"] == "explorer").unwrap();
-        explorer["revision"].clone()
+        views.find(|it| it["slice"] == view).unwrap()["revision"].clone()
     }
 
     fn incidents(&self) -> usize {
@@ -286,7 +285,7 @@ fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
     let outcome = &unknown["lastWorkflowResult"]["data"]["outcome"];
     assert_eq!(outcome, "outcome_unknown", "{unknown}");
     assert_eq!(shared.notices(), [""; 0]);
-    let shown = shared.explorer_revision();
+    let shown = shared.revision("explorer");
 
     let key = encode_canonical_base64(&shared.groups.fx.alice.verify_key);
     let recover = json!({ "signingPublicKeyBase64": key });
@@ -302,5 +301,5 @@ fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
     let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
     assert_eq!(outcome, "recovered", "{done}");
     assert_eq!(shared.notices().len(), 1);
-    assert_ne!(shared.explorer_revision(), shown);
+    assert_ne!(shared.revision("explorer"), shown);
 }
