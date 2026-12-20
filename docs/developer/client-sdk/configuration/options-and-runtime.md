@@ -97,9 +97,12 @@ store's `purgeContainer` and `emptyTrash`, delete only what is still in the
 selected folder [by its signed
 path](../../../sync/document-purge-verification.md#before-a-purge-is-signed). What
 was moved out elsewhere is kept: `purgeDocument` then resolves to `null`, and the
-other two to `false`. They also resolve to `false` if there is more to delete than
-one run can do, which is about 28 documents; call them again to go on. Documents
-that were kept count towards that until this device has synced their folders.
+other two to `false`. One call deletes everything that was selected when it was
+made, [in as many runs as that
+takes](../../../sync/document-purge-verification.md#a-deletion-in-several-runs).
+`onProgress` reports each run, and `signal` stops the call before the next one,
+which then resolves to `false`. `onUnanswered` says that a run took too long to
+wait for: it may still delete what it has begun, and no other run follows.
 See [device-first.md](../device-first.md).
 
 ## Constructor Options

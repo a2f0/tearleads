@@ -368,6 +368,7 @@ message PendingAttachmentUploadItem {
   optional string document_id = 8;
   optional string container_id = 9;
   optional string title = 10 [(tearleads.core.v1.zeroize) = true];
+  optional string sync_failure_code = 11;
 }
 
 message ListPendingWritesResponse {

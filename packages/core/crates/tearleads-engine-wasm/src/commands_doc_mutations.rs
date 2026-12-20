@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 
 use loro::LoroDoc;
 #[cfg(test)]
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
+#[cfg(test)]
+use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
@@ -16,6 +18,8 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::{BlobStorePort as _, PureRustBulkCrypto};
+#[cfg(test)]
+use tearleads_engine::crdt::document_shape::RawFieldValue;
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments, set_document_text,
     upsert_document_row, write_structured_fields,
@@ -62,6 +66,7 @@ pub(crate) fn build_doc_record_core(
     document_id: Option<String>,
     effective_access_level: Option<&str>,
     existing: Option<&DocumentRecord>,
+    new_row_salt: Option<String>,
     end_vv: &str,
     now_iso: &str,
 ) -> DocumentRecord {
@@ -87,7 +92,7 @@ pub(crate) fn build_doc_record_core(
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: new_row_salt,
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,
@@ -371,4 +376,64 @@ pub(crate) fn persist_saved_document<H: EngineHostCallbacks>(
         Ok(mat)
     })
     .map_err(crate::cmd_errors::repo_err)
+}
+
+#[cfg(test)]
+pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let out = crate::commands_documents::read_document_core(host, local_id)?;
+    let mut fields = Map::new();
+    for (k, v) in out.fields {
+        let jv = match v {
+            RawFieldValue::Null | RawFieldValue::Other => Value::Null,
+            RawFieldValue::String(s) | RawFieldValue::NonString(s) => Value::String(s),
+            RawFieldValue::Bool(b) => Value::Bool(b),
+            RawFieldValue::Integer(n) => Value::from(n),
+            RawFieldValue::Float(f) => Value::from(f),
+        };
+        fields.insert(k, jv);
+    }
+    let rows: Vec<Value> = out
+        .rows
+        .into_iter()
+        .map(|r| json!({ "id": r.id, "fields": r.fields }))
+        .collect();
+    let attachments: Vec<Value> = out
+        .attachments
+        .into_iter()
+        .map(|a| {
+            json!({
+                "slotId": a.slot_id,
+                "name": a.name,
+                "mimeType": a.mime_type,
+                "byteLength": a.byte_length,
+                "contentSha256": a.content_sha256,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "localId": local_id,
+        "documentKind": out.document_kind,
+        "text": out.text,
+        "fields": Value::Object(fields),
+        "rows": rows,
+        "attachments": attachments,
+        "versionVector": out.version_vector,
+    }))
+}
+
+#[cfg(test)]
+pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let container_id = req_str(params, "containerId")?;
+    let mut storage = HostStoragePort::new(host);
+    let docs = list_document_projections_in_container(&mut storage, container_id)
+        .map_err(crate::cmd_errors::repo_err)?;
+    let items = crate::commands_queries::encode_rich_document_summaries(&mut storage, &docs)?;
+    Ok(json!({ "documents": items }))
 }

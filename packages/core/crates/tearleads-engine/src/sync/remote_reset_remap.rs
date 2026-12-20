@@ -275,12 +275,10 @@ where
     R: RngPort + ?Sized,
 {
     let mut merged_targets = BTreeMap::new();
-    let derived_ids: Vec<String> = document_recovery_ids
-        .values()
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let derived_ids: Vec<String> =
+        tearleads_core::canonical::collect_btree_set(document_recovery_ids.values().cloned())
+            .into_iter()
+            .collect();
     if derived_ids.is_empty() {
         return Ok(merged_targets);
     }

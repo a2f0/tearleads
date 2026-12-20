@@ -13,6 +13,7 @@ use tearleads_engine::sync::session_root::{
 };
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::sync_intent_reconcile::listed_group_names_roots;
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Work item executed on the structural `LocalIntents` replay lane.
@@ -78,7 +79,14 @@ pub(crate) fn select_root_work<S: StoragePort + ?Sized>(
         return Ok(None);
     }
     let all = list_all_containers(storage)?;
-    if let Some(fold) = select_fold(runtime, &all, user_id, &exec.author().organization_id) {
+    let names_roots = listed_group_names_roots(storage)?;
+    if let Some(fold) = select_fold(
+        runtime,
+        &all,
+        &names_roots,
+        user_id,
+        &exec.author().organization_id,
+    ) {
         return Ok(Some(fold));
     }
     select_own_root(runtime, storage, user_id)
@@ -120,13 +128,18 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         .bound_root(user_id)
         .map(|(organization_id, _)| organization_id);
     let all = list_all_containers(storage)?;
+    let names_roots = listed_group_names_roots(storage)?;
     let organizations: BTreeSet<(bool, &str)> = all
         .iter()
-        .filter(|c| is_remote_root(c) && Some(c.organization_id.as_str()) != own)
+        .filter(|c| {
+            is_remote_root(c)
+                && !names_roots.contains(&c.id)
+                && Some(c.organization_id.as_str()) != own
+        })
         .map(|c| (c.organization_id != declared, c.organization_id.as_str()))
         .collect();
     for (_, organization_id) in organizations {
-        let Some(root) = only_remote_root(&all, organization_id) else {
+        let Some(root) = only_remote_root(&all, &names_roots, organization_id) else {
             continue;
         };
         let Some(work) = select_unverified_root(runtime, storage, &root.id, organization_id, None)?
@@ -146,11 +159,12 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
 
 fn only_remote_root<'a>(
     all: &'a [ContainerRecord],
+    names_roots: &BTreeSet<String>,
     organization_id: &str,
 ) -> Option<&'a ContainerRecord> {
-    let mut roots = all
-        .iter()
-        .filter(|c| c.organization_id == organization_id && is_remote_root(c));
+    let mut roots = all.iter().filter(|c| {
+        c.organization_id == organization_id && is_remote_root(c) && !names_roots.contains(&c.id)
+    });
     roots.next().filter(|_| roots.next().is_none())
 }
 
@@ -183,6 +197,7 @@ fn select_unverified_root<S: StoragePort + ?Sized>(
 fn select_fold(
     runtime: &WasmSyncRuntime,
     all: &[ContainerRecord],
+    names_roots: &BTreeSet<String>,
     user_id: &str,
     declared_organization_id: &str,
 ) -> Option<ReplayWorkItem> {
@@ -197,7 +212,7 @@ fn select_fold(
         Some((org_id, root_id)) => all
             .iter()
             .find(|c| c.id == root_id && c.organization_id == org_id && is_remote_root(c)),
-        None => only_remote_root(all, declared_organization_id),
+        None => only_remote_root(all, names_roots, declared_organization_id),
     }
     .filter(|c| {
         !runtime

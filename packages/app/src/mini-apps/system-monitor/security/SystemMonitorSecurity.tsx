@@ -11,6 +11,7 @@ import {
   MiniAppTableFrame,
   MiniAppTableRow,
 } from "../../../components/mini-app/MiniAppTable";
+import { GroupKeyRefusalBanner } from "../../../components/security-incidents/GroupKeyRefusalBanner";
 import {
   getSecurityIncidentGuidance,
   getSecurityIncidentObjectKindLabel,
@@ -18,10 +19,13 @@ import {
   getSecurityIncidentRecoveryTone,
   listSecurityIncidentRecoveries,
   type SecurityIncidentRecovery,
+  securityIncidentsStartOver,
 } from "../../../components/security-incidents/securityIncidentGuidance";
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
+import { useGroupKeyRefusalNotices } from "../../../stores/security-incidents/useGroupKeyRefusalNotices";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
+import { useIncidentItemName } from "./useIncidentItemName";
 
 const columns = [
   { header: "Incident", id: "incident" },
@@ -51,14 +55,20 @@ function RestoreRecoveryActions() {
 }
 
 function RecoveryBanner({
+  incidents,
   recovery,
 }: {
+  readonly incidents: ReadonlyArray<SecurityIncident>;
   readonly recovery: SecurityIncidentRecovery;
 }) {
   const guidance = getSecurityIncidentRecoveryGuidance(recovery);
   return (
     <MiniAppNoticeBanner
-      actions={recovery === "restore" ? <RestoreRecoveryActions /> : undefined}
+      actions={
+        securityIncidentsStartOver(recovery, incidents) ? (
+          <RestoreRecoveryActions />
+        ) : undefined
+      }
       description={guidance.description}
       title={guidance.title}
       tone={getSecurityIncidentRecoveryTone(recovery)}
@@ -67,7 +77,8 @@ function RecoveryBanner({
 }
 
 function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
-  const guidance = getSecurityIncidentGuidance(incident.code);
+  const guidance = getSecurityIncidentGuidance(incident);
+  const itemName = useIncidentItemName(incident);
   return (
     <MiniAppTableRow>
       <MiniAppTableCell>
@@ -79,6 +90,7 @@ function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
       <MiniAppTableCell>
         <span className="system-monitor-security-incident">
           <span>{getSecurityIncidentObjectKindLabel(incident.objectKind)}</span>
+          {itemName ? <strong>{itemName}</strong> : null}
           {incident.objectId ? <code>{incident.objectId}</code> : null}
         </span>
       </MiniAppTableCell>
@@ -106,7 +118,11 @@ function SecurityIncidentList({
   return (
     <div className="system-monitor-security">
       {listSecurityIncidentRecoveries(incidents).map((recovery) => (
-        <RecoveryBanner key={recovery} recovery={recovery} />
+        <RecoveryBanner
+          incidents={incidents}
+          key={recovery}
+          recovery={recovery}
+        />
       ))}
       <MiniAppTableFrame className="system-monitor-security-table">
         <MiniAppTable aria-label="Security incidents" columns={columns}>
@@ -119,11 +135,7 @@ function SecurityIncidentList({
   );
 }
 
-/**
- * The Security tab: verification failures this device recorded in its local
- * incident ledger, with what each means and how to recover.
- */
-export function SystemMonitorSecurity() {
+function SecurityIncidentLedger() {
   const state = useSecurityIncidents();
   switch (state.status) {
     case "loading":
@@ -146,4 +158,25 @@ export function SystemMonitorSecurity() {
         <SecurityIncidentList incidents={state.incidents} />
       );
   }
+}
+
+/**
+ * The Security tab: the groups that keep an old key, and the verification
+ * failures this device recorded in its local incident ledger, with what each
+ * means and how to recover.
+ */
+export function SystemMonitorSecurity() {
+  const notices = useGroupKeyRefusalNotices();
+  return (
+    <>
+      {notices.length > 0 ? (
+        <div className="system-monitor-security">
+          {notices.map((notice) => (
+            <GroupKeyRefusalBanner key={notice.id} notices={[notice]} />
+          ))}
+        </div>
+      ) : null}
+      <SecurityIncidentLedger />
+    </>
+  );
 }

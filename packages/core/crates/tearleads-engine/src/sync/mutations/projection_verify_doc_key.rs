@@ -233,7 +233,7 @@ fn opening_folders<'a>(
     Ok(opened)
 }
 
-fn linked_folders(document: &Value) -> Result<Vec<&str>, SyncError> {
+pub(super) fn linked_folders(document: &Value) -> Result<Vec<&str>, SyncError> {
     document
         .pointer("/state/linkedContainerIds")
         .and_then(Value::as_array)

@@ -12,10 +12,13 @@ use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
 use tearleads_engine::auth::device_recovery::{
     SeedPhraseRecoveryOptions, SeedPhraseRecoveryOutcome, recover_with_seed_phrase,
 };
+use tearleads_engine::auth::enrolled_signer::{NamedDeviceHead, follow_named_device_head};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::{
-    AuthenticateOptions, TwoFactorCredential, authenticate_with_signing_key, logout_session,
+    AuthenticateOptions, AuthenticatedSession, TwoFactorCredential, authenticate_with_signing_key,
+    logout_session,
 };
+use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
 use tearleads_engine::sync::{SyncError, hex_lower};
 use zeroize::Zeroizing;
 
@@ -205,6 +208,48 @@ fn resolve_enrolled_login_keys<H: EngineHostCallbacks>(
     })
 }
 
+/// Follows the device head that the sign-in's answer names, so that an install
+/// hears of a user key that another one made.
+///
+/// The sign-in stands either way. If only the keys cannot be read, the list that
+/// was verified stays, so an older one is refused from then on. The install's own
+/// state stays as it was, and the next sign-in looks again.
+fn follow_device_head<H: EngineHostCallbacks>(
+    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    authed: &AuthenticatedSession,
+) {
+    let head_hash = authed.user_device_head_state_hash.as_deref();
+    let named = authed
+        .user_device_head_version
+        .zip(head_hash)
+        .map(|(version, state_hash)| NamedDeviceHead {
+            version,
+            state_hash,
+        });
+    let user_id = &authed.session.user_id;
+    let followed = follow_named_device_head(
+        ctx.storage,
+        ctx.client,
+        &PureRustBulkCrypto,
+        user_id,
+        named,
+        ctx.now_iso,
+    );
+    if let Err(err) = followed {
+        let api_origin = ctx.client.api_origin().to_owned();
+        record_keying_security_incident(
+            ctx.storage,
+            Some(&api_origin),
+            "login",
+            "principal",
+            None,
+            None,
+            &err,
+            ctx.now_iso,
+        );
+    }
+}
+
 #[inline(never)]
 fn exec_login<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
@@ -255,6 +300,9 @@ fn exec_login<H: EngineHostCallbacks>(
     );
     let authed =
         authenticate_with_signing_key(ctx.client, ctx.rng, &resolved.pk, &resolved.sk, &opts)?;
+    if *use_enrolled_device_key {
+        follow_device_head(ctx, &authed);
+    }
     let root_container_id =
         scratch.accept_root(ctx.storage, ctx.client.api_origin(), &authed, ctx.now_iso)?;
     if install_session.unwrap_or(true) {

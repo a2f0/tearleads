@@ -45,6 +45,10 @@ pub struct ProvisionOrganizationInput<'a> {
     pub system_containers: &'a [ProvisionedSystemContainerSpec],
     /// Purged personal organization being replaced, if any.
     pub replaces_organization_id: Option<&'a str>,
+    /// Whether this organization is provisioned as the destination of a native
+    /// subscription restore (`nativeSubscriptionRestore: true` on the wire).
+    #[cfg(feature = "billing")]
+    pub native_subscription_restore: bool,
     /// Canonical ISO-8601 `signedAt` / local persistence timestamp.
     pub now_iso: &'a str,
 }
@@ -139,6 +143,16 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    #[cfg(feature = "billing")]
+    let native_subscription_restore = input.native_subscription_restore;
+    #[cfg(not(feature = "billing"))]
+    let native_subscription_restore = false;
+    if native_subscription_restore && input.replaces_organization_id.is_some() {
+        return Err(SyncError::protocol(
+            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId",
+        ));
+    }
+
     let api_origin = client.as_sync_client().api_origin().to_owned();
     let device_keys = decode_enrollment_keys(enrollment)?;
     let epoch_secrets = decode_key_epoch_secrets(&enrollment.key_epoch_secrets)?;
@@ -250,29 +264,34 @@ where
         );
         let _ = req_map.insert("replacementAuthorization".to_owned(), signed_auth.to_json());
     }
+    #[cfg(feature = "billing")]
+    if input.native_subscription_restore {
+        let _ = req_map.insert("nativeSubscriptionRestore".to_owned(), Value::Bool(true));
+    }
     let request_body = Value::Object(req_map);
-    let creation_intent = input.replaces_organization_id.is_none().then(|| {
-        let sys_json: Vec<Value> = input
-            .system_containers
-            .iter()
-            .map(|c| {
-                serde_json::json!({
-                    "icon": c.icon,
-                    "name": c.name,
-                    "slotNamespace": c.slot_namespace,
+    let creation_intent =
+        (input.replaces_organization_id.is_none() && !native_subscription_restore).then(|| {
+            let sys_json: Vec<Value> = input
+                .system_containers
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "icon": c.icon,
+                        "name": c.name,
+                        "slotNamespace": c.slot_namespace,
+                    })
                 })
+                .collect();
+            serde_json::json!({
+                "encapsulationPublicKey": root_pin.encapsulation_public_key,
+                "organizationProfileName": input.organization_profile_name,
+                "provisionedSystemContainers": sys_json,
+                "rosterProfileNickname": input.roster_profile_nickname,
+                "signingPublicKey": root_pin.signing_public_key,
+                "userId": input.user_id,
             })
-            .collect();
-        serde_json::json!({
-            "encapsulationPublicKey": root_pin.encapsulation_public_key,
-            "organizationProfileName": input.organization_profile_name,
-            "provisionedSystemContainers": sys_json,
-            "rosterProfileNickname": input.roster_profile_nickname,
-            "signingPublicKey": root_pin.signing_public_key,
-            "userId": input.user_id,
-        })
-        .to_string()
-    });
+            .to_string()
+        });
 
     let outcome = submit_organization_creation(
         storage,
@@ -285,7 +304,7 @@ where
             creation_intent,
             replaces_organization_id: input.replaces_organization_id.map(str::to_owned),
             #[cfg(feature = "billing")]
-            native_subscription_restore: false,
+            native_subscription_restore: input.native_subscription_restore,
             replacement_signer_public_key: input
                 .replaces_organization_id
                 .map(|_| device_keys.signing_public_key.clone()),

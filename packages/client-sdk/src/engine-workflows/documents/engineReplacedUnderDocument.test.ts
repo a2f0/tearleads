@@ -198,3 +198,74 @@ test("views are read again from the new engine", async () => {
     1,
   );
 });
+
+test("restore, relink, and kind-save finish across a real engine worker crash", async () => {
+  const { openTab, workers } = browser();
+  const only = await openTab("only");
+  const store = await openNote(only, "Before.");
+  await only.client.dispatch({
+    method: "upsertContainer",
+    params: { displayName: "Archive", id: "c-2", organizationId: "org-1" },
+  });
+
+  const restorePromise = store.restoreContent({
+    rows: [{ fields: { done: "no" }, id: "old-row-1" }],
+    structuredFields: {},
+    text: "Restored.",
+  });
+  await Promise.resolve();
+  workers[0]?.crash();
+  expect(await restorePromise).toBe(true);
+  expect(await storedText(only)).toBe("Restored.");
+  expect(store.getSnapshot().rows).toHaveLength(1);
+  expect(store.getSnapshot().rows[0]?.fields).toEqual({ done: "no" });
+
+  const relinkPromise = store.relink({
+    accessEpoch: 1,
+    containerId: "c-2",
+    documentId: null,
+    localId: NOTE,
+  });
+  await Promise.resolve();
+  workers[1]?.crash();
+  const moved = await relinkPromise;
+  expect(moved).toMatchObject({ containerId: "c-2", id: NOTE });
+
+  const savePromise = store.setStructuredFields("contact", { name: "Ada" });
+  await Promise.resolve();
+  workers[2]?.crash();
+  await savePromise;
+  const raw = await only.client.dispatch({
+    localId: NOTE,
+    method: "readDocument",
+  });
+  expect(raw.kind).toBe("documentRead");
+  if (raw.kind === "documentRead") {
+    expect(raw.document.fields).toMatchObject({ name: "Ada" });
+  }
+  expect(store.getSnapshot().unsaved).toBeUndefined();
+
+  // Structured contact restore verifies against raw fields (not padded projection).
+  const contact = getOrCreateEngineDocumentStore(
+    only.client,
+    "contact-1",
+    makeDocumentsRuntime(),
+    { containerId: FOLDER, initialDocumentKind: "contact" },
+  );
+  contact.retainSession();
+  expect(await contact.ensureInitialized()).toBe(true);
+  await contact.setStructuredFields("contact", { firstName: "Grace" });
+  const restoreContact = contact.restoreContent({
+    rows: [],
+    structuredFields: { firstName: "Ada" },
+    text: "Bio.",
+  });
+  await Promise.resolve();
+  workers[3]?.crash();
+  expect(await restoreContact).toBe(true);
+  expect(contact.getSnapshot()).toMatchObject({
+    documentKind: "contact",
+    structuredFields: { firstName: "Ada" },
+    text: "Bio.",
+  });
+});

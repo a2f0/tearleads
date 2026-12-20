@@ -3,6 +3,8 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
+use super::checkpoints::list_access_manifest_checkpoints_of_object;
+use super::container_organization::get_listed_container_organization;
 pub use super::containers_removal::{
     DiscoveryQuarantineOutcome, count_pending_container_intents, delete_containers_cascade,
     get_unsynced_container_move_source, has_unsynced_container_structural_intent,
@@ -68,7 +70,9 @@ const SELECT_CONTAINER_COLS: &str = "id, organization_id, parent_id, metadata_do
 
 /// Inserts or updates a `containers` row, preserving the original
 /// `local_created_at` on conflict and rejecting cross-organization reassignment
-/// with [`RepoError::OwnershipMismatch`].
+/// with [`RepoError::OwnershipMismatch`]. A folder whose row is gone keeps the
+/// organization of that row and of its first checkpoint, so removing it and
+/// listing it again does not move it either.
 ///
 /// # Errors
 /// Returns [`RepoError::OwnershipMismatch`], [`RepoError::Storage`],
@@ -83,12 +87,27 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
             r#"SELECT organization_id FROM "containers" WHERE id = ?1"#,
             vec![SqlValue::Text(record.id.clone())],
         )?;
-        if let Some(row) = existing.rows.first() {
-            let stored_org = req_text(row, "containers", "organization_id")?;
-            if !stored_org.is_empty() && stored_org != record.organization_id {
+        let stored_org = match existing.rows.first() {
+            Some(row) => req_text(row, "containers", "organization_id")?,
+            None => String::new(),
+        };
+        let known_orgs = if stored_org.is_empty() && !record.organization_id.is_empty() {
+            let listed = get_listed_container_organization(tx, &record.id)?;
+            let pinned = list_access_manifest_checkpoints_of_object(tx, "container", &record.id)?;
+            let first = pinned.into_iter().next().map(|first| first.organization_id);
+            listed
+                .map(|listed| listed.organization_id)
+                .into_iter()
+                .chain(first)
+                .collect()
+        } else {
+            vec![stored_org]
+        };
+        for known_org in known_orgs {
+            if !known_org.is_empty() && known_org != record.organization_id {
                 return Err(RepoError::OwnershipMismatch {
                     scope: format!("container:{}", record.id),
-                    expected_org: stored_org,
+                    expected_org: known_org,
                     actual_org: record.organization_id.clone(),
                 });
             }
@@ -252,7 +271,8 @@ pub struct ContainerHydrationTombstone {
 
 /// Records a container removal in `container_hydration_tombstones`, raising
 /// `generation`, clearing `cleared` back to `false`, keeping `deleted` sticky,
-/// and preserving the later `updated_at`.
+/// and preserving the later `updated_at`. A listing from before the removal no
+/// longer asks for the container.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -281,6 +301,11 @@ pub fn record_container_tombstone<S: StoragePort + ?Sized>(
                 SqlValue::Text(reason.as_str().to_owned()),
                 SqlValue::Text(updated_at.to_owned()),
             ],
+        )?;
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
+            vec![SqlValue::Text(container_id.to_owned())],
         )?;
         get_container_tombstone(tx, container_id)?.ok_or_else(|| RepoError::CorruptRow {
             table: "container_hydration_tombstones",
@@ -346,152 +371,8 @@ pub fn clear_container_tombstone_if_generation<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
-/// Verified root/system-folder binding in `verified_session_roots`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedSessionRoot {
-    /// Owning organization id.
-    pub organization_id: String,
-    /// Verified container id.
-    pub container_id: String,
-    /// Epoch-1 `container.create` signer user id.
-    pub create_signer_user_id: String,
-    /// Root container id of the path.
-    pub root_container_id: String,
-    /// Epoch-1 signer user id of the root container.
-    pub root_create_signer_user_id: String,
-    /// Parent id (`None` for a root).
-    pub parent_id: Option<String>,
-    /// System slot (`None` for a root).
-    pub system_slot: Option<String>,
-}
-
-/// Upserts a `verified_session_roots` binding.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn upsert_verified_session_root<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    root: &VerifiedSessionRoot,
-) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"INSERT INTO "verified_session_roots" (
-             organization_id, container_id, create_signer_user_id,
-             root_container_id, root_create_signer_user_id, parent_id, system_slot
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-           ON CONFLICT (organization_id, container_id) DO UPDATE SET
-             create_signer_user_id = excluded.create_signer_user_id,
-             root_container_id = excluded.root_container_id,
-             root_create_signer_user_id = excluded.root_create_signer_user_id,
-             parent_id = excluded.parent_id,
-             system_slot = excluded.system_slot"#,
-        vec![
-            SqlValue::Text(root.organization_id.clone()),
-            SqlValue::Text(root.container_id.clone()),
-            SqlValue::Text(root.create_signer_user_id.clone()),
-            SqlValue::Text(root.root_container_id.clone()),
-            SqlValue::Text(root.root_create_signer_user_id.clone()),
-            opt_text_bind(root.parent_id.as_deref()),
-            opt_text_bind(root.system_slot.as_deref()),
-        ],
-    )?;
-    Ok(())
-}
-
-/// The folder id of the verified root of `organization_id`: the one that
-/// `create_signer_user_id` signed, or the first one verified when it is `None`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn get_verified_organization_root<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    create_signer_user_id: Option<&str>,
-) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT container_id FROM "verified_session_roots"
-           WHERE organization_id = ?1 AND parent_id IS NULL AND system_slot IS NULL
-             AND (?2 IS NULL OR create_signer_user_id = ?2)
-           ORDER BY rowid LIMIT 1"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            opt_text_bind(create_signer_user_id),
-        ],
-    )?;
-    res.rows
-        .first()
-        .map(|row| req_text(row, "verified_session_roots", "container_id"))
-        .transpose()
-}
-
-/// Who signed the creation of `container_id`, when this install has verified it
-/// as a root of `organization_id`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn get_verified_root_signer<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    container_id: &str,
-) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT create_signer_user_id FROM "verified_session_roots"
-           WHERE organization_id = ?1 AND container_id = ?2
-             AND parent_id IS NULL AND system_slot IS NULL"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(container_id.to_owned()),
-        ],
-    )?;
-    res.rows
-        .first()
-        .map(|row| req_text(row, "verified_session_roots", "create_signer_user_id"))
-        .transpose()
-}
-
-/// Records an immutable `superseded_container_bindings` replay fence.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn record_superseded_container_binding<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-    organization_id: &str,
-    superseded_at: &str,
-) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"INSERT OR IGNORE INTO "superseded_container_bindings"
-             (container_id, organization_id, superseded_at)
-           VALUES (?1, ?2, ?3)"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(superseded_at.to_owned()),
-        ],
-    )?;
-    Ok(())
-}
-
-/// Checks whether `(container_id, organization_id)` is fenced as superseded.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn is_container_binding_superseded<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-    organization_id: &str,
-) -> Result<bool, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT 1 FROM "superseded_container_bindings"
-           WHERE container_id = ?1 AND organization_id = ?2"#,
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-        ],
-    )?;
-    Ok(!res.rows.is_empty())
-}
+pub use super::containers_session_roots::{
+    VerifiedSessionRoot, get_verified_organization_root, get_verified_root_signer,
+    is_container_binding_superseded, record_superseded_container_binding,
+    upsert_verified_session_root,
+};

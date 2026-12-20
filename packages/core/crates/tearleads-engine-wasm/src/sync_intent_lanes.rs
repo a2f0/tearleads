@@ -27,15 +27,16 @@ use crate::sync_intent_eligible::{
     apply_placement_doc_projection_snapshot, record_create_target_if_posting_document,
     record_intent_keying_incident, snapshot_placement_doc_projection,
 };
-use crate::sync_intent_roots::ReplayWorkItem;
+pub(crate) use crate::sync_intent_roots::ReplayWorkItem;
 use crate::sync_intent_select::{
     ReplayFollowup, SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
+use crate::sync_step_lanes::push_refusal_effect;
 
-const INTENT_REPLAY_SLICES: [&str; 6] = [
+pub(crate) const INTENT_REPLAY_SLICES: [&str; 6] = [
     "explorer",
     "favorites",
     "document-session",
@@ -69,6 +70,8 @@ impl WasmSyncRuntime {
         self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
 
         let now_iso = format_epoch_ms_iso(now_ms);
+        self.release_abandoned_births(host, now_ms, effects)
+            .map_err(crate::cmd_errors::repo_err)?;
         let selected =
             select_next_eligible_intent(self, host).map_err(crate::cmd_errors::repo_err)?;
         let work = match selected {
@@ -218,6 +221,12 @@ impl WasmSyncRuntime {
                         effects,
                     );
                 } else {
+                    if let Some(err) = replay_err.as_ref() {
+                        push_refusal_effect(err, effects);
+                        if self.put_refused_move_aside(host, &op, err, effects) {
+                            return LaneStartOutcome::Settled;
+                        }
+                    }
                     let msg = payload
                         .get("error")
                         .and_then(Value::as_str)
@@ -269,10 +278,8 @@ impl WasmSyncRuntime {
             self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused);
             return;
         }
-        if let ReplayWorkItem::Intent(ref intent) = op.work
-            && intent.lane == tearleads_client::repos::intents::LocalIntentLane::ContainerCreate
-        {
-            self.clear_adoption_retry_for(&intent.subject_id);
+        if let ReplayWorkItem::Intent(ref intent) = op.work {
+            self.forget_refused_try(intent);
         }
         if let (Some(cid), Some(meta_id)) = (
             payload.get("metadataContainerId").and_then(Value::as_str),
@@ -311,7 +318,7 @@ impl WasmSyncRuntime {
         }
         if matches!(
             payload.get("outcome").and_then(Value::as_str),
-            Some("parked" | "settled")
+            Some("parked" | "settled" | "create_conflict")
         ) {
             self.enqueue_owed_document_lanes(host);
         }

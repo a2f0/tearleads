@@ -94,6 +94,7 @@ export function mapPendingWritesResponse(
       name: a.name,
       requeued: a.requeued,
       slotId: a.slotId,
+      syncFailureCode: a.syncFailureCode ?? null,
       title: a.title ?? null,
     })),
     queuedUpdates: res.queuedUpdates.map((u) => ({

@@ -268,7 +268,9 @@ pub fn list_owed_document_listing_revalidations<S: StoragePort + ?Sized>(
 }
 
 /// Deletes listing revalidations whose `(local_id, document_id)` is no longer
-/// held in `documents` (`app_kind = 'documents'`).
+/// held in `documents` (`app_kind = 'documents'`) or in any folder. A note that
+/// left its last folder may not be readable any more, and a folder that lists it
+/// again owes the read anew.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -283,6 +285,10 @@ pub fn forget_unheld_document_listing_revalidations<S: StoragePort + ?Sized>(
              WHERE d.app_kind = 'documents'
                AND d.local_id = document_listing_revalidations.local_id
                AND d.document_id = document_listing_revalidations.document_id
+           )
+           OR NOT EXISTS (
+             SELECT 1 FROM "document_container_projection" l
+             WHERE l.document_id = document_listing_revalidations.document_id
            )"#,
         Vec::new(),
     )?;

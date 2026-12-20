@@ -24,7 +24,8 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 - The audit found [four gaps](#gaps). Two came with the move to the engine: after
   a device is removed, the app no longer rotates the keys that device still
   holds, except in one attempt right after the removal, and an install without
-  root keys cannot change an organization.
+  root keys cannot change an organization. Both are fixed since, apart from the
+  cases that [gap 1](#1-removed-devices-keep-their-access) still lists.
 - The first move needs no engine change. Letting the unlock paths leave the
   page's WASM file needs one new engine service that answers before a database
   is open.
@@ -120,27 +121,24 @@ wrote itself.
 
 ### 1. Removed devices keep their access
 
-**Half closed.** If the rotation of the personal organization fails, the install
+**Mostly closed.** If the rotation of the personal organization fails, the install
 that removed the device finishes it, after a restart too, and so does any other
-install once it signs in with its root keys
+install once it signs in again
 ([when it runs](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)).
-These cases are still open, and each needs a change in the engine:
+The same install also follows up a removal whose answer never arrived. In shared
+organizations an administrator's install finds the outdated groups with a
+[daily look](../client-sdk/runtime-behavior.md#shared-organizations), also if
+another administrator signed them. These cases are still open, and each needs a
+change in the engine:
 
-- **The user's other installs do not hear of the new key** if they were paired or
-  recovered, or restart with a stored session. Only `enrollDevice` refreshes the
-  stored keys, and it needs root keys. Nothing they receive says that the keys
-  changed, so they do not look.
-- **A removal whose answer never arrived**, because the connection broke or the
-  app closed, leaves no trace on the install that sent it. The engine writes its
-  marker before the request, but undoes every write of a step that waits for an
-  answer. Nothing rotates until a sign-in with root keys brings the new key.
-- **Shared organizations never rotate.** Nothing starts it. Starting it showed
-  that an administrator cannot rotate what another one has signed, and that a
-  failed read counts as nothing to do.
+- **A shared group can stay on the old key for a day**, or longer if no
+  administrator's client runs, because the server does not announce new keys.
+- **A group with a deleted folder** does not rotate, see
+  [engine cutover gaps](engine-cutover-gaps.md#3-a-deleted-folder-blocks-group-changes).
 - **A personal organization with a member this install never verified** does not
   rotate, for example one that another administrator added. The engine has no
-  pinned identity for them and stops. Sharing asks the signed member list
-  instead (`verifyRosterRecipient`), and the rotation does not.
+  pinned identity for them and stops. Sharing and the rotation of shared
+  organizations ask the signed member list instead, and this one does not.
 
 The rest of this section describes `3bc45ccf7`.
 
@@ -173,10 +171,10 @@ The calls were lost when
 [#4006](https://github.com/a2f0/tearleads/pull/4006) removed the old client
 runtime. Until then `deviceKeySelfRefresh.ts` and
 `sharedGroupEpochRotationPorts.ts` made them. The scenarios that cover this,
-`sharedGroupAutoRotation` and `deviceRemovalKeyIsolation`, still pass because the
-test harness sends both operations itself
-([`engineDeviceOrgFacade.ts:61`](../../../packages/bob-and-alice/src/harness/engineDeviceOrgFacade.ts),
-[`engineDeviceAuthFacade.ts:74`](../../../packages/bob-and-alice/src/harness/engineDeviceAuthFacade.ts)).
+`sharedGroupAutoRotation` and `deviceRemovalKeyIsolation`, still passed because
+the test harness sent both operations itself, until both calls were removed
+([`engineDeviceOrgFacade.ts`](../../../packages/bob-and-alice/src/harness/engineDeviceOrgFacade.ts),
+[`engineDeviceAuthFacade.ts`](../../../packages/bob-and-alice/src/harness/engineDeviceAuthFacade.ts)).
 
 Both halves were reproduced by switching the harness calls off. In
 `sharedGroupAutoRotation`, the shared group then stays on the old key epoch until
@@ -247,7 +245,7 @@ above. The case with root keys was read in the code, not run.
 | Area | Exists | Missing |
 | --- | --- | --- |
 | Older, forked or mismatched chains | `auth_device_security_tests.rs:38`, `sync_device_chain_security_tests.rs` | an empty or older chain on an install without a checkpoint |
-| Rotation after a removal | `admin_personal_org_rotation_tests.rs:303` and `:354`, the two scenarios above, and `deviceRemovalRotationRetry` | anything that fails while nothing starts the rotation of shared organizations |
+| Rotation after a removal | `admin_personal_org_rotation_tests.rs:303` and `:354`, the two scenarios above, `deviceRemovalRotationRetry`, `sharedOrgKeyLook`, and the `admin_shared_org_rotation` and `admin_key_look` tests | a shared organization whose rotation stops halfway, against the real API |
 | Organization changes from a paired install | the `devicePairing` scenario | anything that uses the signer the app supplies |
 | Sign-in, recovery, pairing, two-factor | `engineAuthWorkflows`, `engineAuthRaces`, `engineAuthHooks` and `engineIdentityHooks` integration tests in [`packages/app/src/providers/engine`](../../../packages/app/src/providers/engine/), `deviceSignIn` and `devicePairing` scenarios | a direct test of `resolveEngineLoginKey` for each lookup that fails |
 | Interrupted multi-step operations | none found | a fold or a removal that stops between two calls |
@@ -259,13 +257,13 @@ files" are `remote.proto`, `remote_operations.rs`, `workflow-policies.json` and
 `coLocatedRustEngineWorkflowPolicies.ts`, which the organization work in #4060 is
 changing too.
 
-1. **Start the rotations again** (done for the personal organization). Send both
-   operations from the SDK after an authenticated sync start and after a
-   membership refresh, with the enrolled device as the actor, so no secret leaves
-   the page. That needs `apiBaseUrl` in each call, or the SDK falls back to the
-   root keys. Delete the harness's own calls in the same PR, so that the scenarios
-   fail without the fix. Add the restart case for the install that removed the
-   device, and a recovery that removes the others. Changes
+1. **Start the rotations again** (done, for shared organizations with a daily
+   look). Send both operations from the SDK after an authenticated sync start and
+   after a membership refresh, with the enrolled device as the actor, so no
+   secret leaves the page. That needs `apiBaseUrl` in each call, or the SDK falls
+   back to the root keys. Delete the harness's own calls in the same PR, so that
+   the scenarios fail without the fix. Add the restart case for the install that
+   removed the device, and a recovery that removes the others. Changes
    `engine-workflows/auth`, its callers and the
    [scenarios](../../../packages/bob-and-alice/), and none of the shared files.
    Step 8 moves the trigger into the engine.

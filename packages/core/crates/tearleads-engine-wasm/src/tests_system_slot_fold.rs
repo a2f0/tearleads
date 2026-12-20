@@ -313,6 +313,7 @@ fn assert_foreign_projection_fails_only_creator_check(
     accept_container_projection(
         &mut HostStoragePort::new(host),
         projection,
+        exec.author(),
         exec.signer_public_keys(),
         &tearleads_core::canonical::StringMap::new(),
         NOW,
@@ -459,7 +460,7 @@ fn nothing_is_folded_before_this_install_has_pinned_the_users_identity() {
 #[test]
 fn kept_root_does_not_fold_other_org_or_subfolder_system_copies() {
     let slot = derive_organization_system_slot("contacts", ORG_ID);
-    for (label, copy_id, parent_id, copy_org) in [
+    let cases = [
         (
             "same-org-subfolder",
             "local-sub-contacts",
@@ -472,21 +473,16 @@ fn kept_root_does_not_fold_other_org_or_subfolder_system_copies() {
             ROOT_ID,
             "org-other",
         ),
-    ] {
+    ];
+    for (label, copy_id, parent_id, copy_org) in cases {
         let (host, mut state, actor) = setup_authed_engine(true);
         seed_kept_root_and_remote_twin(&host, &mut state, &actor, &slot);
         {
             let mut storage = HostStoragePort::new(&host);
-            upsert_container(
-                &mut storage,
-                &ctr_row("subfolder-1", Some(ROOT_ID), ORG_ID, None, true),
-            )
-            .unwrap();
-            upsert_container(
-                &mut storage,
-                &ctr_row(copy_id, Some(parent_id), copy_org, Some(&slot), false),
-            )
-            .unwrap();
+            let sub = ctr_row("subfolder-1", Some(ROOT_ID), ORG_ID, None, true);
+            let copy = ctr_row(copy_id, Some(parent_id), copy_org, Some(&slot), false);
+            upsert_container(&mut storage, &sub).unwrap();
+            upsert_container(&mut storage, &copy).unwrap();
             // So that the root itself leaves nothing to do.
             let root = verified_root(ORG_ID, ROOT_ID, &actor.author.signer_user_id);
             upsert_verified_session_root(&mut storage, &root).unwrap();

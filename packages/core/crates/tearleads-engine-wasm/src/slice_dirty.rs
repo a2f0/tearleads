@@ -258,19 +258,10 @@ pub(crate) fn dirty_slices_for_command(
             }
         }
         "saveDocument" => dirty_slices_for_save_document(params, result),
-        "upsertContainer" | "recordContainerTombstone" => vec![
+        "upsertContainer" => vec![
             SliceId::Explorer,
             SliceId::Favorites,
             SliceId::OrgManager,
-            SliceId::SystemMonitor,
-        ],
-        "deleteContainers" => vec![
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::Favorites,
-            SliceId::Contacts,
-            SliceId::OrgManager,
-            SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ],
         "openDocumentSession" | "applyDocumentSessionEdit" | "runIndexBackfillBatch" => {
@@ -291,12 +282,6 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::Contacts,
             SliceId::SyncQueues,
             SliceId::SystemMonitor,
-        ],
-        "setDocumentContainerLinks" => vec![
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::Favorites,
-            SliceId::Contacts,
         ],
         "setOrgSyncPause" => vec![
             SliceId::Runtime,

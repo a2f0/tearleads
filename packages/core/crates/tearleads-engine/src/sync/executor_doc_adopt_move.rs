@@ -94,7 +94,7 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
             tx,
             spec.local_id,
             spec.document_id,
-            Some(spec.org_id),
+            spec.org_id,
             &local_links,
             spec.now_iso,
         )?;
@@ -151,7 +151,7 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         tx,
         spec.local_id,
         spec.document_id,
-        Some(spec.org_id),
+        spec.org_id,
         &link_refs,
         spec.now_iso,
     )
@@ -161,7 +161,8 @@ pub(super) fn build_primed_doc_projection_from_create(
     container_id: &str,
     prepared: &PreparedPromoteAttempt,
 ) -> Option<Value> {
-    let (ctr_proj, target, plan) = (&prepared.ctr_proj, &prepared.target, &prepared.plan);
+    let (folder, plan) = (&prepared.folder, &prepared.plan);
+    let (ctr_proj, target) = (&folder.projection, &folder.target);
     let completed_manifest = complete_served_access_manifest_bundle(&plan.served_bundle).ok()?;
     let ctr_path = ctr_proj.get("path")?.clone();
     let policy_evidence = ctr_proj
@@ -264,6 +265,25 @@ pub(super) fn has_replayable_placement_intent<S: StoragePort + ?Sized>(
             .as_ref()
             .is_some_and(is_replayable_placement_intent),
     )
+}
+
+/// The folder that shows a document once `signed`, the folders of its verified head, are
+/// read. It stays in the folder that shows it while it is in there, or while a move made
+/// on this device is still to be sent.
+pub(super) fn folder_shown_after_read<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    document_id: &str,
+    signed: &[&str],
+) -> Result<Option<String>, RepoError> {
+    let shown = get_document_projection(storage, local_id)?.and_then(|doc| doc.container_id);
+    if let Some(folder) = shown
+        && (signed.contains(&folder.as_str())
+            || has_replayable_placement_intent(storage, document_id)?)
+    {
+        return Ok(Some(folder));
+    }
+    Ok(signed.first().map(|&folder| folder.to_owned()))
 }
 
 pub(super) fn finish_document_lane_page_state<S: StoragePort + ?Sized>(

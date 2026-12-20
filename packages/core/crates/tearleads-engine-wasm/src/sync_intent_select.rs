@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -91,8 +92,11 @@ where
                 local_id,
                 document_id,
             } => {
-                let needs_sync =
-                    has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
+                let owes_read =
+                    find_document_listing_revalidation(self.tx, &local_id, &document_id)
+                        .map_or(true, |owed| owed.is_some());
+                let needs_sync = owes_read
+                    || has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
                 json!({
                     "outcome": "settled",
                     "createdDocumentLocalId": local_id,
@@ -402,7 +406,9 @@ impl WasmSyncRuntime {
 
     /// Clears every waiting time, and says whether anything was waiting.
     pub(crate) fn clear_adoption_retry_backoff(&mut self) -> bool {
-        !std::mem::take(&mut self.adoption_retry_state).is_empty()
+        let had_adoption = !std::mem::take(&mut self.adoption_retry_state).is_empty();
+        let had_moves = !std::mem::take(&mut self.refused_move_retry_state).is_empty();
+        had_adoption || had_moves
     }
 
     pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {

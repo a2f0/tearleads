@@ -107,6 +107,7 @@ export function mapEngineSessionToDocumentSnapshot(
     icon: session.icon,
     ready: true,
     ...(session.relinkedElsewhere ? { relinkedElsewhere: true as const } : {}),
+    ...(session.deferInitialUpdate ? { waitsForFile: true as const } : {}),
     rows: session.rows.map((row) => ({
       createdAt: row.createdAt ?? "",
       createdBy: row.createdBy ?? "",

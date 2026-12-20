@@ -243,6 +243,7 @@ export interface EnginePendingAttachmentUploadItem {
   readonly documentId: string | null;
   readonly containerId: string | null;
   readonly title: string | null;
+  readonly syncFailureCode: string | null;
 }
 
 export interface EnginePendingWritesResult {

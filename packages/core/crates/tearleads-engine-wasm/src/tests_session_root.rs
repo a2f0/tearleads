@@ -34,7 +34,9 @@ use crate::tests_child_projection_fixtures::{
 };
 use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
 use crate::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
-use crate::tests_live_sync_fixtures::{LiveActor, call_ok, deliver_http_json, find_http_effect};
+use crate::tests_live_sync_fixtures::{
+    LiveActor, call_ok, deliver_http_json, find_http_effect, know_founder,
+};
 use crate::tests_mutations::ROOT_ID;
 
 const ORIGIN: &str = "https://api.example";
@@ -222,6 +224,8 @@ fn a_stranger_cannot_sign_a_root_with_the_users_own_ids() {
     let (host, mut state, actor) = setup_authed_engine(false);
     let stranger = LiveActor::new(91, ORG_ID, "user-stranger", "device-stranger");
     install_credentials_with_extra_signer(&host, &mut state, &actor, &stranger);
+    // Even if the stranger founded a rogue org with this ID, their root is not the user's own.
+    know_founder(&host, ORG_ID, "user-stranger");
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     name_root(&mut state, ROOT_ID);
 
@@ -229,11 +233,7 @@ fn a_stranger_cannot_sign_a_root_with_the_users_own_ids() {
     let _ = replay_answer(&host, &mut state, 200, &batch);
 
     assert_eq!(own_root(&host), None);
-    assert_eq!(
-        selected_root(&host, &state),
-        None,
-        "it is not asked for again"
-    );
+    assert_eq!(selected_root(&host, &state), None, "not asked for again");
     let incidents = root_incidents(&host);
     assert_eq!(incidents.len(), 1);
     assert_eq!(incidents[0].object_id.as_deref(), Some(ROOT_ID));
@@ -363,6 +363,9 @@ pub(crate) fn sync_with_root_history(signer_id: &str) -> (NativeCallbackHost, Wa
         signer.target = actor.target.clone();
     }
     install_credentials_with_extra_signer(&host, &mut state, &actor, &signer);
+    if signer_id != USER_ID {
+        know_founder(&host, ORG_ID, signer_id);
+    }
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     let root = build_container_fixture_impl(
         &mut HostRng::new(&host),

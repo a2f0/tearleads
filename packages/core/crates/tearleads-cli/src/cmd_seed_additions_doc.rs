@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
     list_queued_history_updates,
@@ -29,6 +30,16 @@ use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::trace::Tracer;
 
+/// The refusal that the store has recorded for a document with text left to send.
+fn why_unsent(store: &mut NativeAccountStore, local_id: &str) -> Result<String, CliError> {
+    let record = get_document(store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
+    Ok(match record.map(|doc| doc.sync_failure) {
+        Some(DocumentSyncFailure::Failed { code, message, .. }) => code.unwrap_or(message),
+        Some(DocumentSyncFailure::RemotelyPurged { message, .. }) => message,
+        Some(DocumentSyncFailure::None) | None => "no refusal recorded".to_owned(),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_one_member_task<
     H: HttpPort + ?Sized,
@@ -45,7 +56,7 @@ pub(crate) fn apply_one_member_task<
     task: &PendingMemberTask,
     now_iso: &str,
 ) -> Result<bool, CliError> {
-    let (local_id, document_id) = match task {
+    let (owner_local_id, document_id) = match task {
         PendingMemberTask::Note {
             local_id,
             document_id,
@@ -57,6 +68,9 @@ pub(crate) fn apply_one_member_task<
             ..
         } => (local_id.as_str(), document_id.as_str()),
     };
+    // The owner created this document, so the member's store keeps it under the server's id,
+    // as a listing does. The owner's local id only names the rows of an addition.
+    let local_id = document_id;
     if matches!(
         session.pull_single_document(
             store.db_mut(),
@@ -90,7 +104,7 @@ pub(crate) fn apply_one_member_task<
             &recon.doc,
             addition,
             later,
-            local_id,
+            owner_local_id,
             *addition_idx,
             &derived.keys.signing_secret_key,
             &DocumentRowAttribution {
@@ -138,8 +152,9 @@ pub(crate) fn apply_one_member_task<
     )?;
     let remaining = list_queued_history_updates(store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
     if !remaining.is_empty() {
+        let reason = why_unsent(store, local_id)?;
         return Err(CliError::Runtime(format!(
-            "member failed to settle update to {document_id} ({} queued remaining)",
+            "member failed to settle update to {document_id} ({} queued remaining: {reason})",
             remaining.len()
         )));
     }

@@ -221,6 +221,7 @@ impl WasmSyncRuntime {
         self.pending_document_syncs.clear();
         self.pending_metadata_syncs.clear();
         self.pending_attachment_syncs.clear();
+        self.held_by_moves.clear();
         self.intent_replay_wait = IntentReplayWaitState::Idle;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
         self.primary_doc_cache_dirty = false;
@@ -230,7 +231,9 @@ impl WasmSyncRuntime {
         self.initiator_pairings.clear();
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
+        self.unsettled_deletion_orgs.clear();
         self.pending_deleted_create_widening.clear();
+        self.claimed_role_ids.clear();
         let _ = self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
@@ -356,5 +359,46 @@ impl WasmSyncRuntime {
         self.engine.scheduler_mut().dispose();
         self.clear_ephemeral_state();
         self.engine.enter_logged_out();
+    }
+
+    pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
+        self.engine.request_container_crawl(parent_id);
+    }
+
+    pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
+        self.engine.request_document_lane_crawl(container_id);
+    }
+
+    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("doc:{document_id}"));
+        self.engine.request_document_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_metadata_document_sync(
+        &mut self,
+        container_id: String,
+        document_id: String,
+    ) {
+        self.engine
+            .request_metadata_document_sync(container_id, document_id);
+    }
+
+    pub(crate) fn request_local_intents_replay(&mut self) {
+        self.engine.request_local_intents_replay();
+    }
+
+    /// The page asks for the attachments of a note, so its lost files are tried
+    /// once more. The page asks by itself only once for each lost file.
+    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
+        if let Some(executor) = self.executor.as_mut() {
+            executor.retry_lost_files(&local_id);
+        }
+        self.request_attachment_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_attachment_sync(local_id, document_id);
     }
 }

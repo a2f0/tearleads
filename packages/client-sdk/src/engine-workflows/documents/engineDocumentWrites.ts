@@ -11,6 +11,11 @@ import {
   MAX_EDIT_ATTEMPTS,
   remainingDocumentEdit,
 } from "./engineDocumentEditRecovery";
+import {
+  FIRST_ENGINE_WAIT_MS,
+  MAX_ENGINE_WAIT_MS,
+  waitForEngine,
+} from "./engineDocumentEngineLoss";
 import type { createDocumentStoreLifecycle } from "./engineDocumentStoreLifecycle";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 import {
@@ -20,13 +25,12 @@ import {
   type UnsavedReason,
 } from "./engineDocumentTypedText";
 
-const FIRST_ENGINE_WAIT_MS = 250;
-const MAX_ENGINE_WAIT_MS = 8_000;
-
 type DocumentStoreLifecycle = ReturnType<typeof createDocumentStoreLifecycle>;
 
 export interface EngineDocumentEditOptions {
   readonly commitMode?: "deferRemoteSync" | "immediate" | "stageOnly";
+  /** True when an earlier lost command may already have persisted the edit. */
+  readonly mayAlreadyBeStored?: boolean | undefined;
   readonly onBeforeApplySnapshot?: (() => void) | undefined;
   readonly stillCurrent?: (() => boolean) | undefined;
 }
@@ -60,20 +64,6 @@ export interface EngineDocumentWriter {
   readonly showTypedText: (text: string) => number | null;
   readonly unsavedReason: () => UnsavedReason;
   readonly writeTypedText: (text: string, seq: number | null) => Promise<void>;
-}
-
-/** Waits for another engine to take over, or for `delayMs`. */
-function waitForEngine(client: EngineClient, delayMs: number): Promise<void> {
-  return new Promise((resolve) => {
-    let unsubscribe: (() => void) | undefined;
-    const done = () => {
-      clearTimeout(timer);
-      unsubscribe?.();
-      resolve();
-    };
-    const timer = setTimeout(done, delayMs);
-    unsubscribe = client.onEngineRestart?.(done);
-  });
 }
 
 interface WriterContext {
@@ -263,7 +253,10 @@ export function createEngineDocumentWriter(
           ? { onStored: options.onBeforeApplySnapshot }
           : {}),
         prepare: (session, retried) => {
-          const left = retried ? remainingDocumentEdit(edit, session) : edit;
+          const left =
+            retried || options?.mayAlreadyBeStored
+              ? remainingDocumentEdit(edit, session)
+              : edit;
           return left && editParams(ctx, left, options?.commitMode);
         },
         stillCurrent: options?.stillCurrent,

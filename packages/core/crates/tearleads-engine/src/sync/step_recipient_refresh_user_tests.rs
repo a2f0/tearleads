@@ -22,14 +22,22 @@ use crate::sync_device_chain_tests::{
 };
 use crate::sync_transport_tests::json_resp;
 
-use super::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
-use super::mutations::{ContainerShareRecipient, UserEncryptionTarget};
+use super::device_chain::{
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
+};
+use super::mutations::{
+    ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
+};
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, repair, repair_while, stop};
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_repair_stale_tests::lane_of;
 
 /// What the server says of Dana's devices before and after one was removed.
-fn answer(dana: &DeviceChainFixture, removed: bool, request: &HttpRequest) -> Option<HttpResponse> {
+pub(super) fn answer(
+    dana: &DeviceChainFixture,
+    removed: bool,
+    request: &HttpRequest,
+) -> Option<HttpResponse> {
     let (_, after) = request.url.split_once("/auth/device-states/")?;
     let known = usize::from(after.ends_with("afterVersion=1"));
     let (version, hash, links) = if removed {
@@ -42,12 +50,17 @@ fn answer(dana: &DeviceChainFixture, removed: bool, request: &HttpRequest) -> Op
     Some(json_resp(200, &json!({ "head": head, "links": links })))
 }
 
-/// The page reads Dana's devices, which the lane does not hear of.
-fn read_on_the_page(dana: &DeviceChainFixture, storage: &mut NativeSqliteConnection) {
+/// Dana's devices before or after one was removed, as the page reads them. The lane does
+/// not hear of it.
+pub(super) fn read_on_the_page(
+    dana: &DeviceChainFixture,
+    removed: bool,
+    storage: &mut NativeSqliteConnection,
+) -> SyncedUserDeviceChain {
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
-        answer(dana, true, request).expect("asks for the devices only")
+        answer(dana, removed, request).expect("asks for the devices only")
     });
-    let synced = sync_user_device_chain(
+    sync_user_device_chain(
         storage,
         &mut authed_mock_client(&mut http, &CLOCK),
         SyncUserDeviceChainParams {
@@ -58,34 +71,38 @@ fn read_on_the_page(dana: &DeviceChainFixture, storage: &mut NativeSqliteConnect
             now_iso: SIGNED_AT,
         },
     )
-    .unwrap();
-    assert_eq!(synced.checkpoint.state_hash, dana.hash2);
+    .unwrap()
 }
 
 /// How many container keys in `writes` open with the key that is made from `secret`.
-fn opened(writes: &[RecordedRequest], secret: &[u8; 32]) -> usize {
+pub(super) fn opened(writes: &[RecordedRequest], secret: &[u8; 32]) -> usize {
     let key = derive_user_encryption_key_pair(secret).unwrap();
     let fingerprint = hex_lower(&sha256_bytes(&key.public_key));
     opened_with(writes, &[(&key.secret_key, &fingerprint)])
 }
 
-/// A folder that Alice shared with Dana before Dana removed a device.
-fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Value {
+/// Dana with the key and the devices from before she removed one.
+pub(super) fn target_of(dana: &DeviceChainFixture) -> UserEncryptionTarget {
     let first_key = derive_user_encryption_key_pair(&dana.ep1_secret)
         .unwrap()
         .public_key;
-    let target = UserEncryptionTarget {
+    UserEncryptionTarget {
         user_id: dana.user_id.to_owned(),
         user_device_state_hash: dana.hash1.clone(),
         user_key_epoch: 1,
         key_fingerprint: hex_lower(&sha256_bytes(&first_key)),
         public_key: first_key,
-    };
+    }
+}
+
+/// A folder that Alice shared with Dana before Dana removed a device.
+pub(super) fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Folder {
+    let target = target_of(dana);
     let recipient = ContainerShareRecipient::User {
         target: &target,
         access_level: "write",
     };
-    Folder::new(alice, &recipient, "ctr-dana").needs_key
+    Folder::new(alice, &recipient, "ctr-dana")
 }
 
 #[test]
@@ -97,7 +114,7 @@ fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
     let mut lane = lane_of(&alice);
     lane.register_user_target(alice.target.clone());
     pin_fixture_root_identity(storage, &dana);
-    let folder = shared_with(&dana, &alice);
+    let folder = shared_with(&dana, &alice).needs_key;
 
     // The lane meets Dana for the first time.
     let before = |request: &HttpRequest| answer(&dana, false, request);
@@ -110,7 +127,8 @@ fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
     );
     assert_eq!(opened(&unaware.writes, &dana.ep1_secret), 1);
 
-    read_on_the_page(&dana, storage);
+    let after = read_on_the_page(&dana, true, storage);
+    assert_eq!(after.checkpoint.state_hash, dana.hash2);
     let withheld = repair(&mut lane, storage, &folder, before, stop);
     assert_eq!((withheld.reads.len(), withheld.writes.len()), (1, 0));
     assert_refused("devices", withheld.result, KeyingVerificationCode::Rollback);
@@ -162,8 +180,10 @@ fn repair_with_a_folder_below(dana_changes: bool) -> (usize, usize, usize, usize
     let mut lane = lane_of(&alice);
     lane.register_user_target(alice.target.clone());
     pin_fixture_root_identity(&mut org.storage, &dana);
-    let above = shared_with(&dana, &alice);
-    let below = folder_in(&mut SplitMixRng(9), &above, "ctr-below", &alice);
+    let folder = shared_with(&dana, &alice);
+    let above = folder.needs_key;
+    let below = folder_in(&mut SplitMixRng(9), &folder.current, "ctr-below", &alice);
+    let below = rebase_container_writer_projection(&below, &above).unwrap();
 
     let changed = Cell::new(false);
     let reads = |request: &HttpRequest| {
@@ -182,7 +202,7 @@ fn repair_with_a_folder_below(dana_changes: bool) -> (usize, usize, usize, usize
         needs_a_key_below,
         |db, _| {
             if changed.get() {
-                read_on_the_page(&dana, db);
+                let _ = read_on_the_page(&dana, true, db);
             }
         },
     );

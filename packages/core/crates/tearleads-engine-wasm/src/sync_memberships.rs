@@ -9,7 +9,10 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
-use tearleads_client::repos::org_ops::{read_org_sync_pause_state, write_org_sync_pause_change};
+use tearleads_client::repos::org_ops::{
+    delete_ordinary_org_provisioning_attempt_by_organization_id, read_org_sync_pause_state,
+    write_org_sync_pause_change,
+};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_grants::{
@@ -74,15 +77,16 @@ pub(crate) fn reconcile_membership_pauses_in_storage<S: StoragePort + ?Sized>(
     let mut nonce_err: Option<SyncError> = None;
     let res = run_in_savepoint(storage, "apply_org_memberships_pauses", |tx| {
         let mut current = read_org_sync_pause_state(tx)?;
-        let next_paused: BTreeSet<String> = memberships
-            .iter()
-            .filter(|m| {
-                m.sync_paused
-                    && (!m.is_personal_organization_owner
-                        || current.paused.contains(&m.organization_id))
-            })
-            .map(|m| m.organization_id.clone())
-            .collect();
+        let next_paused: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+            memberships
+                .iter()
+                .filter(|m| {
+                    m.sync_paused
+                        && (!m.is_personal_organization_owner
+                            || current.paused.contains(&m.organization_id))
+                })
+                .map(|m| m.organization_id.clone()),
+        );
         let newly_paused: Vec<String> = next_paused.difference(&current.paused).cloned().collect();
         let resumed_ids: Vec<String> = current.paused.difference(&next_paused).cloned().collect();
         if newly_paused.is_empty() && resumed_ids.is_empty() {
@@ -244,6 +248,20 @@ impl WasmSyncRuntime {
             return;
         };
         let mut storage = HostStoragePort::new(host);
+        if !list.memberships.is_empty()
+            && let Some(user_id) = self.engine.session().map(|s| s.user_id.as_str())
+        {
+            let _ = run_in_savepoint(&mut storage, "clear_known_org_attempts", |tx| {
+                for membership in &list.memberships {
+                    let _ = delete_ordinary_org_provisioning_attempt_by_organization_id(
+                        tx,
+                        user_id,
+                        &membership.organization_id,
+                    )?;
+                }
+                Ok(())
+            });
+        }
         let Ok(applied_pauses) =
             reconcile_membership_pauses_in_storage(&mut storage, &list.memberships, || {
                 let mut rand_bytes = [0_u8; 16];

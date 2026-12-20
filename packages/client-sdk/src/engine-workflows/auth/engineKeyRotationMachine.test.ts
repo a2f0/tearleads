@@ -12,9 +12,11 @@ import {
 } from "./engineKeyRotationMachine";
 
 const TIMING: KeyRotationTiming = {
+  afterConnectMs: 0,
   maxQuietWaitMs: 10,
   maxRetryMs: 100,
   minIntervalMs: 30,
+  repeatMs: null,
 };
 const CONNECTED: KeyRotationConnection = {
   organizationId: "own",
@@ -23,12 +25,12 @@ const CONNECTED: KeyRotationConnection = {
 };
 
 /** Plays events at given times and records when checks start, and for whom. */
-function play() {
+function play(timing = TIMING) {
   let state: EngineKeyRotationState = INITIAL_ENGINE_KEY_ROTATION_STATE;
   const started: string[] = [];
   const at = (now: number, event: EngineKeyRotationEvent) => {
     const before = state;
-    state = transitionEngineKeyRotation(state, event, now, TIMING);
+    state = transitionEngineKeyRotation(state, event, now, timing);
     if (
       state.status === "checking" &&
       !(before.status === "checking" && before.check === state.check)
@@ -48,7 +50,7 @@ function play() {
       if (state.status !== "checking") throw new Error("no check under way");
       return state.check;
     },
-    nextAt: () => nextKeyRotationCheckAt(state, TIMING),
+    nextAt: () => nextKeyRotationCheckAt(state, timing),
     started,
     state: () => state,
   };
@@ -62,6 +64,26 @@ describe("engine key rotation", () => {
     for (let now = 2; now < 200; now += 20) p.connect(now, { ...CONNECTED });
     expect(p.started).toEqual(["0 alice"]);
     expect(p.nextAt()).toBeNull();
+  });
+
+  test("a status that repeats changes nothing while a check waits", () => {
+    const p = play();
+    p.connect(0, { ...CONNECTED, quiet: false });
+    const waiting = p.state();
+    p.connect(4, { ...CONNECTED, quiet: false });
+    expect(p.state()).toBe(waiting);
+    expect(p.nextAt()).toBe(10);
+  });
+
+  test("an interrupted check stays due and is no failure", () => {
+    const p = play();
+    p.connect(0, CONNECTED);
+    p.finish(5, "interrupted");
+    expect(p.nextAt()).toBe(35);
+    p.at(35, { type: "time-passed" });
+    p.finish(40, "failed");
+    expect(p.nextAt()).toBe(70);
+    expect(p.started).toEqual(["0 alice", "35 alice"]);
   });
 
   test("a status that was read counts only if none has been pushed since", () => {
@@ -130,25 +152,25 @@ describe("engine key rotation", () => {
     expect(p.started).toEqual(["0 alice", "40 alice"]);
   });
 
-  test("an unfinished removal is followed at once, or on the next connection", () => {
+  test("a wanted check runs at once, or on the next connection", () => {
     const p = play();
     p.connect(0, CONNECTED);
     p.finish(0, "skipped");
-    p.at(5, { type: "removal-unfinished" });
+    p.at(5, { type: "check-wanted" });
     expect(p.started.slice(1)).toEqual(["5 alice"]);
 
     p.finish(6, "skipped");
     p.connect(7, null);
-    p.at(8, { type: "removal-unfinished" });
+    p.at(8, { type: "check-wanted" });
     expect(p.nextAt()).toBeNull();
     p.connect(9, CONNECTED);
     expect(p.started.slice(2)).toEqual(["9 alice"]);
   });
 
-  test("a removal that ends during a check asks for another one", () => {
+  test("a check that is wanted during another one follows it", () => {
     const p = play();
     p.connect(0, CONNECTED);
-    p.at(1, { type: "removal-unfinished" });
+    p.at(1, { type: "check-wanted" });
     p.finish(2, "skipped");
     expect(p.started).toEqual(["0 alice", "2 alice"]);
   });
@@ -170,6 +192,38 @@ describe("engine key rotation", () => {
       expect(p.check()).toMatchObject(change);
     },
   );
+
+  test("a new connection is left to the first sync for a while", () => {
+    const p = play({ ...TIMING, afterConnectMs: 50 });
+    p.connect(0, CONNECTED);
+    expect(p.started).toEqual([]);
+    expect(p.nextAt()).toBe(50);
+    p.at(50, { type: "time-passed" });
+    expect(p.started).toEqual(["50 alice"]);
+
+    const wanted = play({ ...TIMING, afterConnectMs: 50 });
+    wanted.connect(0, CONNECTED);
+    wanted.at(20, { type: "check-wanted" });
+    expect(wanted.started).toEqual(["20 alice"]);
+  });
+
+  test("a check that repeats is due again later, or sooner if it is wanted", () => {
+    const p = play({ ...TIMING, repeatMs: 500 });
+    p.connect(0, CONNECTED);
+    p.finish(1, "checked");
+    expect(p.nextAt()).toBe(501);
+    p.at(100, { type: "check-wanted" });
+    expect(p.started).toEqual(["0 alice", "100 alice"]);
+    p.finish(101, "failed");
+    expect(p.nextAt()).toBe(131);
+    p.at(131, { type: "time-passed" });
+    p.finish(140, "checked");
+    expect(p.nextAt()).toBe(640);
+    // A new connection asks at once, because it may have missed something.
+    p.connect(200, null);
+    p.connect(300, CONNECTED);
+    expect(p.started).toHaveLength(4);
+  });
 
   test("nothing follows once it has stopped", () => {
     const p = play();

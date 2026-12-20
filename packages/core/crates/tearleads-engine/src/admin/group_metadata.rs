@@ -365,8 +365,9 @@ where
 /// the keys that `open_container` returns; a built-in group needs none.
 ///
 /// # Errors
-/// Returns [`SyncError`] if the payload was sealed for another organization or
-/// group, `open_container` has no key that opens it, or it holds no valid name.
+/// Returns [`SyncError::ContainerKekTargetUnreachable`] if `open_container` has
+/// not the key that it is sealed under, and another [`SyncError`] if the payload was
+/// sealed for another organization or group, or holds no valid name.
 pub fn open_group_name<C, K>(
     crypto: &C,
     summary: &VerifiedPrincipalHistorySummary,
@@ -389,9 +390,11 @@ where
         organization_id,
         container_id: sealed.container_id,
         container_key_epoch_id: sealed.container_key_epoch_id,
-        key_material: keks
-            .get(sealed.container_key_epoch_id)
-            .ok_or_else(|| SyncError::protocol("Group metadata historical key is unavailable"))?,
+        key_material: keks.get(sealed.container_key_epoch_id).ok_or_else(|| {
+            SyncError::ContainerKekTargetUnreachable {
+                container_id: sealed.container_id.to_owned(),
+            }
+        })?,
     };
     open_sealed_name(crypto, &key, group_id, &sealed)
 }

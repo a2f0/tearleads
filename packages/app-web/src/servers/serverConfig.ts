@@ -4,15 +4,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import index from "../index.html";
+import { type EngineKind, engineFilePath } from "./engineFile";
 
 const require = createRequire(import.meta.url);
-
-// The SDK's SQLite worker files, built with the SDK.
-function sqliteAsset(name: string) {
-  return Bun.file(
-    fileURLToPath(import.meta.resolve(`@tearleads/client-sdk/sqlite/${name}`)),
-  );
-}
 
 const pdfWorker = Bun.file(
   new URL(
@@ -67,7 +61,7 @@ function matchesIfNoneMatch(header: string | null, etag: string): boolean {
     .some((candidate) => candidate.trim().replace(/^W\//, "") === etag);
 }
 
-function compressedWasmRoute(file: ReturnType<typeof sqliteAsset>) {
+function compressedWasmRoute(file: ReturnType<typeof Bun.file>) {
   let cached: Promise<{
     readonly etag: string;
     readonly gzipped: Uint8Array<ArrayBuffer>;
@@ -116,19 +110,22 @@ function compressedWasmRoute(file: ReturnType<typeof sqliteAsset>) {
   };
 }
 
-export const coreRoutes = {
-  ...pdfAssetRoutes,
-  ...continuityAssetRoutes,
-  "/engine-worker.js": new Response(sqliteAsset("engine-worker.js"), {
-    headers: { "Content-Type": "application/javascript" },
-  }),
-  "/sqlite3.wasm": compressedWasmRoute(sqliteAsset("sqlite3.wasm")),
-  "/tearleads_engine_wasm.wasm": compressedWasmRoute(
-    sqliteAsset("tearleads_engine_wasm.wasm"),
-  ),
-  [`/pdfjs/${pdfjsVersion}/pdf.worker.js`]: new Response(pdfWorker, {
-    headers: { "Content-Type": "application/javascript" },
-  }),
-};
+export function coreRoutes(engine: EngineKind) {
+  const engineFile = (name: string) => Bun.file(engineFilePath(engine, name));
+  return {
+    ...pdfAssetRoutes,
+    ...continuityAssetRoutes,
+    "/engine-worker.js": new Response(engineFile("engine-worker.js"), {
+      headers: { "Content-Type": "application/javascript" },
+    }),
+    "/sqlite3.wasm": compressedWasmRoute(engineFile("sqlite3.wasm")),
+    "/tearleads_engine_wasm.wasm": compressedWasmRoute(
+      engineFile("tearleads_engine_wasm.wasm"),
+    ),
+    [`/pdfjs/${pdfjsVersion}/pdf.worker.js`]: new Response(pdfWorker, {
+      headers: { "Content-Type": "application/javascript" },
+    }),
+  };
+}
 
 export const devRoute = { "/*": index };

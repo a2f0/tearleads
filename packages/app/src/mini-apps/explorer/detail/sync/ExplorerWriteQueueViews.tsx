@@ -3,100 +3,15 @@ import type {
   DomainSyncSnapshot,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
-import { useId, useMemo, useRef } from "react";
-import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
-  MiniAppModalHighlight,
-  MiniAppModalPanel,
-  MiniAppStatus,
-  useModalEscapeAndFocusRestore,
-} from "../../../../components/mini-app/MiniAppLayout";
+import { useMemo } from "react";
+import { MiniAppStatus } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   ExplorerWriteQueueEntryDetail,
   type WriteQueueEntryDetailActions,
 } from "./ExplorerWriteQueueEntryDetail";
-import { getWriteQueueItemKey, getWriteQueueItemName } from "./writeQueueItems";
+import { getWriteQueueItemKey } from "./writeQueueItems";
 import "./ExplorerWriteQueueViews.css";
-
-export type WriteQueueDiscardMode =
-  | "local-edits"
-  | "local-copy"
-  | "blocked-folder";
-
-function getDiscardDialogCopy(mode: WriteQueueDiscardMode) {
-  switch (mode) {
-    case "local-copy":
-      return {
-        action: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
-        body: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmBody,
-        title: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmTitle,
-      };
-    case "blocked-folder":
-      return {
-        action: EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction,
-        body: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmBody,
-        title: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmTitle,
-      };
-    case "local-edits":
-      return {
-        action: EXPLORER_LABELS.writeQueueDiscardAction,
-        body: EXPLORER_LABELS.writeQueueDiscardConfirmBody,
-        title: EXPLORER_LABELS.writeQueueDiscardConfirmTitle,
-      };
-  }
-}
-
-// The dialog names the object and states the consequence: discarding deletes
-// local work irreversibly, and the action sits next to Retry in the row menu,
-// so a mis-tap must not be able to destroy anything.
-export function WriteQueueDiscardConfirmDialog(params: {
-  item: PendingWriteQueueItem;
-  mode?: WriteQueueDiscardMode | undefined;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const titleId = useId();
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  useModalEscapeAndFocusRestore(params.onCancel, cancelButtonRef);
-  const copy = getDiscardDialogCopy(params.mode ?? "local-edits");
-  return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        role="dialog"
-        aria-labelledby={titleId}
-        aria-modal="true"
-      >
-        <MiniAppModalForm
-          onSubmit={(event) => {
-            event.preventDefault();
-            params.onConfirm();
-          }}
-        >
-          <h2 id={titleId}>{copy.title}</h2>
-          <MiniAppStatus>
-            <MiniAppModalHighlight>
-              {getWriteQueueItemName(params.item)}
-            </MiniAppModalHighlight>
-            {" — "}
-            {copy.body}
-          </MiniAppStatus>
-          <MiniAppActions>
-            <MiniAppButton ref={cancelButtonRef} onClick={params.onCancel}>
-              Cancel
-            </MiniAppButton>
-            <MiniAppButton type="submit" variant="danger">
-              {copy.action}
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
-  );
-}
 
 /** Why nothing queued can leave right now: offline, signed out, or billing. */
 export function WriteQueueBlockers(params: {

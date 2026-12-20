@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareEngineAsset } from "./engineAsset";
+import {
+  engineFilePath,
+  engineKindOf,
+  requireDevEngine,
+} from "../src/servers/engineFile";
+import { prepareEngineAsset, SEEDING_TEXT } from "./engineAsset";
 
 const FILES = {
   "engine-worker.js": "worker",
@@ -20,7 +25,8 @@ beforeEach(async () => {
 
 afterEach(() => rm(dir, { force: true, recursive: true }));
 
-const prepare = () => prepareEngineAsset({ distDir: dir, sourceDir: dir });
+const prepare = (engine: "app" | "dev" = "app") =>
+  prepareEngineAsset({ distDir: dir, engine, sourceDir: dir });
 
 test("writes the worker and its modules into one directory", async () => {
   const asset = await prepare();
@@ -47,5 +53,29 @@ test("refuses a build whose scripts start another engine", async () => {
   const asset = await prepare();
   await expect(asset.emitAndAssertBuildOutput([script])).rejects.toThrow(
     "No script starts the engine from",
+  );
+});
+
+test("the app and the demo each refuse the engine of the other", async () => {
+  await expect(prepare("dev")).rejects.toThrow("lacks the seeding commands");
+  const wasm = join(dir, "tearleads_engine_wasm.wasm");
+  await writeFile(wasm, `engine ${SEEDING_TEXT}`);
+  await expect(prepare("app")).rejects.toThrow("has the seeding commands");
+  expect((await prepare("dev")).workerUrl).toMatch(/^\/engine\//);
+});
+
+test("only the demo gets the engine that can seed", () => {
+  expect(engineKindOf("demo")).toBe("dev");
+  for (const variant of ["app", "screenshot", "", undefined]) {
+    expect(engineKindOf(variant)).toBe("app");
+  }
+  expect(engineFilePath("app", "tearleads_engine_wasm.wasm")).not.toContain(
+    "engine-dev",
+  );
+});
+
+test("a missing engine for development names the command that builds it", () => {
+  expect(() => requireDevEngine(join(dir, "missing.wasm"))).toThrow(
+    "bun run --cwd packages/core build:engine-wasm",
   );
 });

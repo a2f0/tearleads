@@ -310,7 +310,11 @@ test("a startup open joining an on-demand store replays onto the RestartProbeCon
   try {
     // Hydrated persisted document with no acknowledged listing coverage yet.
     insertPersistedDocument(db, "v1");
-    host.setDocumentContainerLinks(LOCAL_ID, [CONTAINER_ID]);
+    db.query(
+      `INSERT INTO "document_container_projection" (
+        document_id, container_id, updated_at
+      ) VALUES (?1, ?2, '2026-04-07T00:00:00.000Z')`,
+    ).run(LOCAL_ID, CONTAINER_ID);
 
     recorder.record({ action: "Restart" });
 

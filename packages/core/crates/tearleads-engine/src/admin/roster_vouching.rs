@@ -1,16 +1,16 @@
 //! Transitive signed-roster vouching for unpinned share/group recipients
 //! (port of `rosterVouchedAdmission.ts` + `recipientAdmission.ts`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
-use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
-use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 use super::policy_types::PrincipalHeadRef;
@@ -18,6 +18,7 @@ use super::roster_vouching_history::{
     StagedAdmissionCache, VerifiedMembersHistory, load_verified_members_history, membership_start,
     pin_bundle_fingerprint, req_state_field,
 };
+use super::roster_vouching_session::RosterVouching;
 use crate::sync::SyncError;
 use crate::sync::principal_sync::{
     PrincipalPolicySignerKey, verify_principal_member_envelopes_response,
@@ -38,6 +39,8 @@ pub struct VerifyRosterRecipientInput<'a> {
     pub members_state_hash: Option<&'a str>,
     /// Optional pre-resolved signer keys (root/device keys for known signers).
     pub signers: &'a [PrincipalPolicySignerKey],
+    /// What the recipient is verified for, as a security incident names it.
+    pub operation: &'a str,
     /// Current ISO-8601 timestamp.
     pub now_iso: &'a str,
 }
@@ -84,46 +87,16 @@ where
     K: ClockPort + ?Sized,
 {
     let api_origin = client.as_sync_client().api_origin().to_owned();
-    if let Some(pin) = get_trusted_user_identity_pin(storage, &api_origin, input.user_id)?
-        && pin.provenance >= IdentityPinProvenance::Link
-    {
-        return Ok(RosterRecipientAdmission::Verified { pin });
-    }
-    let result = verify_roster_vouched_inner(storage, client, &api_origin, input);
-    if let Err(ref err) = result
-        && matches!(err, SyncError::Keying(_) | SyncError::Crypto(_))
-    {
-        let code = match err {
-            SyncError::Keying(refusal) => match refusal.kind {
-                KeyingRefusalKind::Verification(c) => c.as_str(),
-                KeyingRefusalKind::PrincipalPolicyValidation(c) => c.as_str(),
-                KeyingRefusalKind::Error => "keying_error",
-            },
-            _ => "crypto_verification_failed",
-        };
-        let _ = append_security_incident(
-            storage,
-            &SecurityIncidentWrite {
-                trust_domain: Some(api_origin),
-                code: code.to_owned(),
-                operation: "container.share.roster_vouch".to_owned(),
-                object_kind: "user".to_owned(),
-                object_id: Some(input.user_id.to_owned()),
-                organization_id: Some(input.organization_id.to_owned()),
-                evidence_hashes: BTreeMap::new(),
-                detected_at: input.now_iso.to_owned(),
-                last_detected_at: input.now_iso.to_owned(),
-                occurrence_count: 1,
-            },
-        );
-    }
-    result
+    RosterVouching::new(&api_origin, input.now_iso).verify(storage, client, input)
 }
 
-fn verify_roster_vouched_inner<S, H, K>(
+/// Verifies a recipient without a verified pin. `known_members` keeps the list
+/// for the next recipient of the same operation.
+pub(super) fn verify_roster_vouched_inner<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
-    api_origin: &str,
+    cache: &mut StagedAdmissionCache,
+    known_members: &mut Option<Arc<VerifiedMembersHistory>>,
     input: &VerifyRosterRecipientInput<'_>,
 ) -> Result<RosterRecipientAdmission, SyncError>
 where
@@ -131,29 +104,32 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut cache = StagedAdmissionCache::new(api_origin.to_owned(), input.now_iso.to_owned());
+    let api_origin = cache.api_origin().to_owned();
     let Some(recipient_pin) = cache.load_pin(storage, client, input.user_id)? else {
         return Ok(RosterRecipientAdmission::Unvouched);
     };
-    let members = load_verified_members_history(
-        storage,
-        client,
-        &mut cache,
-        input.organization_id,
-        input.members_group_id,
-        input.members_state_hash,
-        input.signers,
-    )?;
+    let members = match known_members {
+        Some(members) => members,
+        None => known_members.insert(Arc::new(load_verified_members_history(
+            storage,
+            client,
+            cache,
+            input.organization_id,
+            input.members_group_id,
+            input.members_state_hash,
+            input.signers,
+        )?)),
+    };
     let Some(current_member) = find_projection_member(&members.current_projection, input.user_id)
     else {
         return Ok(RosterRecipientAdmission::Unvouched);
     };
-    assert_identity_commitment(api_origin, current_member, &recipient_pin)?;
+    assert_identity_commitment(&api_origin, current_member, &recipient_pin)?;
     let current_envs = extract_envelopes_slice(&members.current_member_envelopes)?;
     assert_member_envelope_matches_device_chain(
         storage,
         client,
-        &mut cache,
+        cache,
         current_envs,
         input.user_id,
         &recipient_pin,
@@ -164,8 +140,8 @@ where
     let vouched = authenticate(
         storage,
         client,
-        &mut cache,
-        &members,
+        cache,
+        members,
         input.user_id,
         &recipient_pin,
         members.head.version,
@@ -176,11 +152,11 @@ where
         return Ok(RosterRecipientAdmission::Unvouched);
     }
     cache.commit_staged_pins(storage)?;
-    let final_pin =
-        get_trusted_user_identity_pin(storage, api_origin, input.user_id)?.unwrap_or(recipient_pin);
+    let final_pin = get_trusted_user_identity_pin(storage, &api_origin, input.user_id)?
+        .unwrap_or(recipient_pin);
     Ok(RosterRecipientAdmission::RosterVouched {
         pin: final_pin,
-        members_head: members.head,
+        members_head: members.head.clone(),
     })
 }
 
@@ -396,10 +372,10 @@ fn assert_state_envelopes(
     let proj_arr = projection
         .as_array()
         .ok_or_else(|| SyncError::protocol("Members projection is not an array"))?;
-    let env_users: BTreeSet<&str> = envs
-        .iter()
-        .filter_map(|e| e.get("userId").and_then(Value::as_str))
-        .collect();
+    let env_users: BTreeSet<&str> = tearleads_core::canonical::collect_btree_set(
+        envs.iter()
+            .filter_map(|e| e.get("userId").and_then(Value::as_str)),
+    );
     let exact_members = env_users.len() == proj_arr.len()
         && proj_arr.iter().all(|m| {
             m.get("userId")

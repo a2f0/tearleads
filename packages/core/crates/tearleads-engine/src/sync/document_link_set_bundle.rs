@@ -26,17 +26,19 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
+use super::step_projection_checkpoints::linked_folder_leaf_id;
 
-/// Whether a change is still called for by a verified head.
-type StillWanted<'a> = &'a dyn Fn(&Value) -> Result<bool, SyncError>;
+/// Whether a change is still called for by this device's rows, once so many
+/// requests were sent, and by a verified head.
+type StillWanted<'a, S> = &'a dyn Fn(&mut S, usize, &Value) -> Result<bool, SyncError>;
 
 /// A link change, with the condition that it is signed on.
-pub struct DocumentLinkSetChange<'a> {
+pub struct DocumentLinkSetChange<'a, S: ?Sized> {
     pub(super) op: DocumentLinkSetOp,
-    still_wanted: Option<StillWanted<'a>>,
+    still_wanted: Option<StillWanted<'a, S>>,
 }
 
-impl fmt::Debug for DocumentLinkSetChange<'_> {
+impl<S: ?Sized> fmt::Debug for DocumentLinkSetChange<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DocumentLinkSetChange")
             .field("op", &self.op)
@@ -44,13 +46,19 @@ impl fmt::Debug for DocumentLinkSetChange<'_> {
     }
 }
 
-impl DocumentLinkSetChange<'_> {
-    pub(super) fn is_wanted_for(&self, head: &Value) -> Result<bool, SyncError> {
-        self.still_wanted.map_or(Ok(true), |wanted| wanted(head))
+impl<S: ?Sized> DocumentLinkSetChange<'_, S> {
+    pub(super) fn is_wanted_for(
+        &self,
+        storage: &mut S,
+        requests: usize,
+        head: &Value,
+    ) -> Result<bool, SyncError> {
+        self.still_wanted
+            .map_or(Ok(true), |wanted| wanted(storage, requests, head))
     }
 }
 
-impl From<DocumentLinkSetOp> for DocumentLinkSetChange<'_> {
+impl<S: ?Sized> From<DocumentLinkSetOp> for DocumentLinkSetChange<'_, S> {
     fn from(op: DocumentLinkSetOp) -> Self {
         Self {
             op,
@@ -60,9 +68,13 @@ impl From<DocumentLinkSetOp> for DocumentLinkSetChange<'_> {
 }
 
 impl DocumentLinkSetOp {
-    /// Signs the change only for a head that `still_wanted` holds for. A refused
-    /// attempt is followed by one for a newer head.
-    pub(super) fn only_if(self, still_wanted: StillWanted<'_>) -> DocumentLinkSetChange<'_> {
+    /// Sends the change only for a head that `still_wanted` holds for, also after
+    /// the reads that signing it takes. A refused attempt is followed by one for a
+    /// newer head.
+    pub(super) fn only_if<S: ?Sized>(
+        self,
+        still_wanted: StillWanted<'_, S>,
+    ) -> DocumentLinkSetChange<'_, S> {
         DocumentLinkSetChange {
             op: self,
             still_wanted: Some(still_wanted),
@@ -271,7 +283,7 @@ fn carry_link_set_bundle<R: RngPort + ?Sized>(
                     container_manifest_hash: &t.manifest_hash,
                     container_key_epoch_id: &t.key_epoch_id,
                     container_key_epoch: t.key_epoch,
-                    container_public_key_b64: &t.key_public_key,
+                    container_public_key_b64: t.public_key.for_wrapping()?,
                 },
                 &current_dek,
             )?
@@ -405,24 +417,26 @@ pub(super) fn build_updated_doc_projection(
     if let Some(prev_manifest) = prev_doc_proj.get("documentManifest") {
         history.push(prev_manifest.clone());
     }
-    let mut auth_paths: Vec<Value> = prev_doc_proj
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let folders = |list| {
+        let folders = prev_doc_proj.get(list).and_then(Value::as_array);
+        folders.cloned().unwrap_or_default()
+    };
+    let is_target = |folder: &Value| {
+        linked_folder_leaf_id(folder).or_else(|| folder.get("containerId").and_then(Value::as_str))
+            == Some(target_container_id)
+    };
+    let mut auth_paths: Vec<Value> = folders("authorizingContainerPaths");
+    // The target may be among these if this user could not open it before.
+    let mut public_paths: Vec<Value> = folders("linkedContainerPublicPaths");
+    public_paths.retain(|folder| !is_target(folder));
     match op {
         DocumentLinkSetOp::Link => {
-            if !auth_paths
-                .iter()
-                .any(|p| p.get("containerId").and_then(Value::as_str) == Some(target_container_id))
-            {
+            if !auth_paths.iter().any(is_target) {
                 auth_paths.push(target_proj.clone());
             }
         }
         DocumentLinkSetOp::Unlink => {
-            auth_paths.retain(|p| {
-                p.get("containerId").and_then(Value::as_str) != Some(target_container_id)
-            });
+            auth_paths.retain(|folder| !is_target(folder));
         }
     }
     let mut manifest_paths: Vec<Value> = prev_doc_proj
@@ -447,6 +461,10 @@ pub(super) fn build_updated_doc_projection(
         obj.insert(
             "authorizingContainerPaths".to_owned(),
             Value::Array(auth_paths),
+        );
+        obj.insert(
+            "linkedContainerPublicPaths".to_owned(),
+            Value::Array(public_paths),
         );
         obj.insert(
             "documentManifestContainerPaths".to_owned(),

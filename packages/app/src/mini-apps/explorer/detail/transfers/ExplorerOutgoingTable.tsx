@@ -22,8 +22,8 @@ import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
 import { resolveWriteQueueEntryCapabilities } from "../../shared/syncAttentionPresentation";
+import type { WriteQueueDiscardMode } from "../sync/ExplorerWriteQueueConfirmDialog";
 import { WriteQueueRowActionsCell } from "../sync/ExplorerWriteQueueRowActions";
-import type { WriteQueueDiscardMode } from "../sync/ExplorerWriteQueueViews";
 import { getWriteQueueEntryClipboardText } from "../sync/writeQueueEntryClipboardText";
 import {
   getOperationsLabel,

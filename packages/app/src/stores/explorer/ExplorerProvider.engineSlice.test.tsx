@@ -303,7 +303,13 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
         return { kind: "sliceSnapshot", snapshot };
       }
       if (command.method === "listContainers") {
-        return { containers: [projectsSummary], kind: "containers" };
+        return {
+          containers: [
+            { ...projectsSummary, displayName: "/", id: "root" },
+            projectsSummary,
+          ],
+          kind: "containers",
+        };
       }
       if (command.method === "ensureSystemContainer") {
         ensuredSlots.push(command.params.systemSlot);

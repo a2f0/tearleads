@@ -1,6 +1,7 @@
 import { ApiClient } from "@tearleads/api-client";
-import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
+import type { EngineLocalIntentSummary } from "@tearleads/core/engine-wasm";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import { createDocumentProjectorRegistry } from "../../data/documents/documentKindRegistry";
 import { createDomainScope } from "../../data/shared/domainScope";
 import type {
@@ -10,73 +11,26 @@ import type {
 } from "../../engine";
 import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
-
-type StoredDocument = Pick<
-  EngineDocumentSessionSnapshot,
-  | "attachments"
-  | "canWrite"
-  | "documentKind"
-  | "icon"
-  | "rows"
-  | "structuredFields"
-  | "text"
->;
-type EditCommand = Extract<
-  EngineClientCommand,
-  { readonly method: "applyDocumentSessionEdit" }
->;
-type SaveCommand = Extract<
-  EngineClientCommand,
-  { readonly method: "saveDocument" }
->;
-type Edit = Extract<EditCommand["params"], { readonly edit: unknown }>["edit"];
-
-const EMPTY: StoredDocument = {
-  attachments: [],
-  canWrite: true,
-  documentKind: "note",
-  icon: null,
-  rows: [],
-  structuredFields: {},
-  text: "",
-};
-
-const UNDATED = {
-  createdAt: null,
-  createdBy: null,
-  updatedAt: null,
-  updatedBy: null,
-};
-
-function applied(document: StoredDocument, edit: Edit): StoredDocument {
-  switch (edit.kind) {
-    case "setText":
-      return { ...document, text: edit.text };
-    case "patchFields": {
-      const structuredFields = { ...document.structuredFields };
-      for (const [key, value] of Object.entries(edit.patch)) {
-        if (value === null) delete structuredFields[key];
-        else structuredFields[key] = value;
-      }
-      return { ...document, structuredFields };
-    }
-    case "upsertRow": {
-      const others = document.rows.filter((row) => row.id !== edit.rowId);
-      const held = document.rows.find((row) => row.id === edit.rowId);
-      const fields = { ...held?.fields, ...edit.fields };
-      const row = { ...UNDATED, fields, id: edit.rowId };
-      return { ...document, rows: [...others, row] };
-    }
-    default:
-      throw new Error(`The fake engine knows no ${edit.kind}.`);
-  }
-}
+import {
+  applyFakeEdit,
+  applyFakeRestore,
+  type Edit,
+  type EditCommand,
+  EMPTY_STORED_DOCUMENT,
+  type RelinkCommand,
+  type RestoreCommand,
+  type SaveCommand,
+  type StoredDocument,
+} from "./replaceableEngineDoc.testUtils";
 
 /**
  * An engine whose documents are on disk and whose open sessions are only in
  * memory, so that a new one knows the documents and none of the sessions.
  */
 export class ReplaceableEngine {
+  readonly blobs = new Map<string, Uint8Array>();
+  /** If set, `readBlob` rejects with this error. */
+  blobReadError: Error | null = null;
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
@@ -91,10 +45,31 @@ export class ReplaceableEngine {
   readonly nextEdits: Array<
     "lost-after" | "lost-before" | "part-missing" | "refused"
   > = [];
+  /** What happens to the next commands that are one step: they are done. */
+  readonly nextSteps: Array<
+    "lost-after" | "lost-before" | "stopped-after" | "stopped-before"
+  > = [];
+  /** Every such command that arrived. */
+  readonly steps: string[] = [];
+  /** The folder of each document that was moved. */
+  readonly folders = new Map<string, string>();
+  /** All linked folders of a document when explicitly seeded or relinked. */
+  readonly linkedFolders = new Map<string, string[]>();
+  /** Parked placement intents keyed by localId or documentId, cleared on relink. */
+  readonly parkedIntents = new Map<string, EngineLocalIntentSummary>();
+  /**
+   * When true, `saveDocument` mirrors real Rust `save_document_core`: it keeps
+   * an existing document's kind while writing raw Loro fields, and session
+   * snapshots project `{}` for `"note"` while `readDocument` returns raw fields.
+   */
+  preservesExistingKind = false;
   /** Runs after a document was opened, before its first edit arrives. */
   onOpened: () => void = () => undefined;
+  /** Runs after each one-step command loses its engine. */
+  onStepLost: (method: string) => void = () => undefined;
   /** No engine answers while this is false. */
   isRunning = true;
+  private freshRowSeq = 0;
   private readonly restartListeners = new Set<() => void>();
   private sessions = new Set<string>();
 
@@ -126,7 +101,7 @@ export class ReplaceableEngine {
   };
 
   store(localId: string, document: Partial<StoredDocument>): void {
-    const held = this.disk.get(localId) ?? EMPTY;
+    const held = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
     this.disk.set(localId, { ...held, ...document });
   }
 
@@ -158,7 +133,31 @@ export class ReplaceableEngine {
       case "applyDocumentSessionEdit":
         return this.edit(command.params);
       case "saveDocument":
-        return this.save(command.params);
+        return this.step(command.method, () => this.save(command.params));
+      case "restoreDocumentContent":
+        return this.step(command.method, () => this.restore(command.params));
+      case "relinkDocument":
+        return this.step(command.method, () => this.relink(command.params));
+      case "readDocument":
+        return this.read(command.localId);
+      case "loadDocumentSummary":
+        return this.summary(command.localId);
+      case "listDocumentContainerLinks":
+        return {
+          containerIds: this.linkedFolders.get(command.localId) ?? [],
+          kind: "documentContainerLinks",
+        };
+      case "listLocalIntents":
+        return {
+          intents: [...this.parkedIntents.values()],
+          kind: "localIntents",
+        };
+      case "readBlob":
+        if (this.blobReadError) throw this.blobReadError;
+        return {
+          bytes: this.blobs.get(command.storageKey) ?? null,
+          kind: "blobRead",
+        };
       case "closeDocumentSession": {
         const closed = this.sessions.delete(command.localId);
         return {
@@ -190,12 +189,130 @@ export class ReplaceableEngine {
       if (params.createIfMissing === false) {
         throw new Error("[NOT_FOUND] [not_found] document not found");
       }
-      this.disk.set(params.localId, EMPTY);
+      this.disk.set(params.localId, EMPTY_STORED_DOCUMENT);
     }
     this.sessions.add(params.localId);
     const answer = this.answer(params.localId);
     this.onOpened();
     return answer;
+  }
+
+  private step(
+    method: string,
+    run: () => EngineClientCommandResult,
+  ): EngineClientCommandResult {
+    this.steps.push(method);
+    const fate = this.nextSteps.shift();
+    const ran = fate !== "lost-before" && fate !== "stopped-before";
+    const result = ran ? run() : null;
+    if (result && !fate) return result;
+    this.forgetSessions();
+    if (fate === "stopped-after" || fate === "stopped-before") {
+      this.isRunning = false;
+    }
+    this.onStepLost(method);
+    throw new EngineLostError("The engine stopped.");
+  }
+
+  private restore(params: RestoreCommand["params"]): EngineClientCommandResult {
+    const { content, localId } = params;
+    if (!content) throw new Error("only explicit restore is known");
+    const held = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
+    this.store(
+      localId,
+      applyFakeRestore(
+        held,
+        content,
+        this.blobs,
+        () => `restored-row-${++this.freshRowSeq}`,
+      ),
+    );
+    return {
+      kind: "documentContentRestored",
+      result: {
+        calendarChanged: false,
+        changed: true,
+        contactChanged: false,
+        documentId: null,
+        localId,
+        queuedUpdateId: null,
+        versionVector: "{}",
+      },
+    };
+  }
+
+  private read(localId: string): EngineClientCommandResult {
+    const held = this.disk.get(localId);
+    if (!held) throw new Error("[NOT_FOUND] [not_found] document not found");
+    return {
+      document: {
+        attachments: held.attachments.map(
+          ({ byteLength, contentSha256, mimeType, name, slotId }) => ({
+            byteLength,
+            contentSha256,
+            mimeType,
+            name,
+            slotId,
+          }),
+        ),
+        documentKind: held.documentKind,
+        fields: { ...held.structuredFields },
+        localId,
+        rows: held.rows.map(({ fields, id }) => ({
+          fields: { ...fields },
+          id,
+        })),
+        text: held.text,
+        versionVector: "{}",
+      },
+      kind: "documentRead",
+    };
+  }
+
+  private relink(params: RelinkCommand["params"]): EngineClientCommandResult {
+    const { localId, targetContainerId } = params;
+    if (!localId) throw new Error("relink requires localId");
+    const containerId = targetContainerId ?? "c-1";
+    const documentId =
+      this.disk.get(localId)?.documentId ?? params.documentId ?? null;
+    this.folders.set(localId, containerId);
+    this.parkedIntents.delete(localId);
+    if (documentId !== null) {
+      this.linkedFolders.set(documentId, [containerId]);
+      this.parkedIntents.delete(documentId);
+    } else {
+      // Matches Rust write_relink_projections clearing localId links when unsynced.
+      this.linkedFolders.set(localId, []);
+    }
+    return {
+      kind: "documentRelinked",
+      result: {
+        changed: true,
+        documentId,
+        intentEnqueued: false,
+        linkedContainerIds: [containerId],
+        localId,
+        primaryContainerId: containerId,
+      },
+    };
+  }
+
+  private summary(localId: string): EngineClientCommandResult {
+    const held = this.disk.get(localId);
+    const documentId = held?.documentId ?? null;
+    const linkedPrimary =
+      documentId !== null ? this.linkedFolders.get(documentId)?.[0] : undefined;
+    return {
+      document: {
+        containerId: this.folders.get(localId) ?? linkedPrimary ?? "c-1",
+        documentId,
+        documentKind: held?.documentKind ?? "note",
+        localId,
+        title: this.text(localId) ?? "",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      kind: "documentSummary",
+    };
   }
 
   private save(params: SaveCommand["params"]): EngineClientCommandResult {
@@ -205,9 +322,15 @@ export class ReplaceableEngine {
       this.nextEdits.shift();
       throw new Error("[INTERNAL] [repo_error] disk full");
     }
+    const existing = this.disk.get(localId);
+    const storedKind =
+      this.preservesExistingKind && existing
+        ? existing.documentKind
+        : documentKind;
+    const base = existing ?? EMPTY_STORED_DOCUMENT;
     const patch = { kind: "patchFields", patch: fields } as const;
     this.store(localId, {
-      ...applied({ ...EMPTY, documentKind }, patch),
+      ...applyFakeEdit({ ...base, documentKind: storedKind }, patch),
       text,
     });
     return {
@@ -217,7 +340,7 @@ export class ReplaceableEngine {
         calendarItemCount: 0,
         contactChanged: false,
         contactProjected: false,
-        documentKind,
+        documentKind: storedKind,
         localId,
         queuedUpdateId: "update-1",
         searchIndexed: false,
@@ -246,7 +369,7 @@ export class ReplaceableEngine {
       throw new Error("[NOT_FOUND] [not_found] blob not found");
     if (fate !== "lost-before") {
       this.edits.push(params.edit);
-      this.disk.set(localId, applied(document, params.edit));
+      this.disk.set(localId, applyFakeEdit(document, params.edit));
     }
     if (fate) {
       this.sessions = new Set();
@@ -256,7 +379,12 @@ export class ReplaceableEngine {
   }
 
   private answer(localId: string): EngineClientCommandResult {
-    const document = this.disk.get(localId) ?? EMPTY;
+    const document = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
+    const structuredFields =
+      this.preservesExistingKind &&
+      document.documentKind === DEFAULT_DOCUMENT_KIND
+        ? {}
+        : document.structuredFields;
     return {
       kind: "documentSessionSnapshot",
       snapshot: {
@@ -265,7 +393,6 @@ export class ReplaceableEngine {
         contactChanged: false,
         containerId: this.folder,
         deferInitialUpdate: false,
-        documentId: null,
         effectiveAccessLevel: document.canWrite ? "admin" : "read",
         fieldValidationIssues: [],
         hasPendingLocalWrites: false,
@@ -274,6 +401,7 @@ export class ReplaceableEngine {
         queuedUpdateId: null,
         relinkedElsewhere: false,
         seedTag: null,
+        structuredFields,
         title: document.text,
         unsavedLocalEdits: false,
         versionVector: "{}",

@@ -199,6 +199,7 @@ impl AuthRuntimeScratch {
         if let Some(binding) = self.authenticated_root {
             rt.session_root_binding = Some(binding);
             rt.rejected_reconcile_targets.clear();
+            rt.unsettled_deletion_orgs.clear();
             rt.pending_deleted_create_widening.clear();
             let _ = rt.clear_adoption_retry_backoff();
             // The root named now waits to be verified.

@@ -288,7 +288,7 @@ where
         api_origin,
         &collab_account,
         collab_derived,
-        RecipientCheckpoints::load(collab_store.db_mut())?,
+        RecipientCheckpoints::load_with_identities(collab_store.db_mut())?,
         now_iso,
     );
     let _ = tracer.span("admit owner to collaborator organization", || {

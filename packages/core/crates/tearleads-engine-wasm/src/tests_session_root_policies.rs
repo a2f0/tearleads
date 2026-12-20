@@ -51,28 +51,28 @@ struct Check {
 
 /// The user's own root, then that of the organization the page is in, then that
 /// of another one.
-fn checks() -> [Check; 3] {
+fn checks() -> [Box<Check>; 3] {
     let (host, mut state, actor) = setup_authed_engine(true);
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     let row = remote_root_row(SHARED, ORG_ID);
     upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
     name_root(&mut state, SHARED);
-    let own = Check {
+    let own = Box::new(Check {
         host,
         state,
         founder: actor,
         organization_id: ORG_ID,
         owner: Some(USER_ID),
-    };
+    });
     let listed = |declared| {
         let (host, state, founder) = engine_that_lists_bobs_root(declared);
-        Check {
+        Box::new(Check {
             host,
             state,
             founder,
             organization_id: BOBS_ORG,
             owner: None,
-        }
+        })
     };
     [own, listed(BOBS_ORG), listed(ORG_ID)]
 }
@@ -89,6 +89,7 @@ impl Check {
             key_fingerprint: key.key_fingerprint.clone(),
             encapsulation_public_key_b64: encode_canonical_base64(&key.public_key),
             member_user_ids: vec![key.user_id.clone()],
+            member_identities: std::collections::BTreeMap::new(),
             historical_heads: Vec::new(),
         };
         let root = build_shared_container_fixture(

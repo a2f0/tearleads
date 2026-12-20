@@ -212,6 +212,8 @@ const GARDEN: ProvisionOrganizationInput<'static> = ProvisionOrganizationInput {
     roster_profile_nickname: None,
     system_containers: &[],
     replaces_organization_id: None,
+    #[cfg(feature = "billing")]
+    native_subscription_restore: false,
     now_iso: NOW,
 };
 

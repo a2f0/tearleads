@@ -4,6 +4,7 @@
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
+use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_proto::engine::v1::{
     CalendarSliceParams, CalendarSliceState, ContactsSliceParams, ContactsSliceState,
@@ -17,13 +18,14 @@ use tearleads_proto::engine::v1::{
     ListLocalIntentsRequest, ListLocalSyncNoticesRequest, ListOrgSyncPausesRequest,
     ListSecurityIncidentsRequest, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
     OrgManagerSliceParams, OrgManagerSliceState, QueryCalendarRequest, ReadDocumentRequest,
-    RuntimeSliceState, SearchContainersRequest, SearchDocumentsRequest, SliceRevisionEntry,
-    SyncQueuesSliceParams, SyncQueuesSliceState, SystemMonitorSliceParams, SystemMonitorSliceState,
+    RuntimeSliceState, SearchDocumentsRequest, SliceRevisionEntry, SyncQueuesSliceParams,
+    SyncQueuesSliceState, SystemMonitorSliceParams, SystemMonitorSliceState,
     get_slice_snapshot_request, get_slice_snapshot_response,
 };
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
 
+use crate::commands_containers::shown_container_ids;
 use crate::commands_containers_summary::build_container_summaries;
 use crate::commands_queries::encode_rich_document_summaries_proto;
 use crate::commands_slices::{resolve_orphaned_document_count, resolve_slice_badge_counts};
@@ -114,12 +116,16 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 doc_req.query.clone_from(&query);
                 doc_req.limit = lim_u32;
                 let doc_ids = self.search_documents(doc_req)?.local_ids;
-                let ctr_ids = self
-                    .search_containers(SearchContainersRequest {
-                        query,
-                        limit: lim_u32,
-                    })?
-                    .container_ids;
+                let mut storage = HostStoragePort::new(self.host);
+                let mut ctr_ids =
+                    search_containers_hybrid(&mut storage, &query, limit).map_err(|err| {
+                        EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err))
+                    })?;
+                if !ctr_ids.is_empty() {
+                    let shown = shown_container_ids(&mut storage)
+                        .map_err(EngineProtoError::from_cmd_err)?;
+                    ctr_ids.retain(|id| shown.contains(id));
+                }
                 (doc_ids, ctr_ids)
             }
             None => (Vec::new(), Vec::new()),
@@ -291,6 +297,11 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             {
                 found_containers.push(c);
             }
+        }
+        if !found_containers.is_empty() {
+            let shown =
+                shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+            found_containers.retain(|it| shown.contains(&it.id));
         }
         let containers = build_container_summaries(
             &mut storage,

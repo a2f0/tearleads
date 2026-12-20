@@ -15,6 +15,7 @@ import {
   runEngineRemoteAuthWorkflow,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import { mapDeviceDescriptorInput } from "./engineAuthSessionHelpers";
 import {
   extractApprovedRootIdentity,
@@ -22,7 +23,11 @@ import {
   resolveMutationActor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
-import { reportUnfinishedRemoval } from "./engineKeyRotationRetries";
+import {
+  type GroupKeyRefusal,
+  readGroupKeyRefusals,
+} from "./engineGroupKeyRefusals";
+import { reportDeviceRemoval } from "./engineKeyRotationRemovals";
 
 export type { EngineTwoFactorSetupResult } from "./engineTwoFactorWorkflow";
 export {
@@ -133,7 +138,11 @@ async function runDeviceMutation<TSuccess>(
 ): Promise<
   | TSuccess
   | { readonly status: "not_active" }
-  | { readonly reason: string; readonly status: "unavailable" }
+  | {
+      readonly reason: string;
+      readonly serverMayHaveCommitted?: boolean;
+      readonly status: "unavailable";
+    }
 > {
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
@@ -160,10 +169,15 @@ async function runDeviceMutation<TSuccess>(
     );
     return onSuccess(data);
   } catch (error: unknown) {
-    if (error instanceof EngineRemoteWorkflowError && error.status === 404) {
-      return { status: "not_active" };
-    }
-    return { reason: unknownErrorMessage(error), status: "unavailable" };
+    const refusal = error instanceof EngineRemoteWorkflowError ? error : null;
+    if (refusal?.status === 404) return { status: "not_active" };
+    return {
+      reason: unknownErrorMessage(error),
+      serverMayHaveCommitted:
+        error instanceof WorkflowTimeoutError ||
+        refusal?.serverMayHaveCommitted === true,
+      status: "unavailable",
+    };
   }
 }
 
@@ -209,23 +223,27 @@ export function updateEngineDeviceDescriptor(
   );
 }
 
-export async function flushEnginePersonalOrgRotation(
+interface KeyRotationOptions {
+  readonly apiBaseUrl?: string | undefined;
+  readonly includeAllMembers?: boolean | undefined;
+  readonly organizationId?: string | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly userId?: string | null | undefined;
+}
+
+/** Returns what the engine answered, which is nothing if there is no user. */
+async function runKeyRotation(
   client: EngineClient,
   tearleads: Tearleads,
-  options?: {
-    readonly apiBaseUrl?: string | undefined;
-    readonly includeAllMembers?: boolean | undefined;
-    readonly organizationId?: string | null | undefined;
-    readonly signal?: AbortSignal | undefined;
-    readonly userId?: string | null | undefined;
-  },
-): Promise<boolean> {
+  includeAllMembers: boolean,
+  options?: KeyRotationOptions,
+): Promise<Readonly<Record<string, unknown>>> {
   const userId = options?.userId ?? tearleads.session.userId;
   const organizationId =
     options?.organizationId ?? tearleads.session.snapshot.defaultOrganizationId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
   if (!userId || !organizationId || !rootPub) {
-    return false;
+    return {};
   }
   const actor = await resolvePreferredDeviceActor(
     client,
@@ -233,13 +251,11 @@ export async function flushEnginePersonalOrgRotation(
     options?.apiBaseUrl,
     userId,
   );
-  const data = await runEngineRemoteOrgWorkflow(
+  return runEngineRemoteOrgWorkflow(
     client,
     {
       actor,
-      ...(options?.includeAllMembers === true
-        ? { includeAllMembers: true }
-        : {}),
+      ...(includeAllMembers ? { includeAllMembers } : {}),
       operation: "flushPersonalOrgRotation",
       organizationId,
       rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
@@ -248,7 +264,55 @@ export async function flushEnginePersonalOrgRotation(
     },
     { signal: options?.signal },
   );
-  return readNonEmptyString(readRecordField(data, "status")) === "rotated";
+}
+
+/**
+ * Rotates the groups still wrapped to an older user key. Returns `unanswered`
+ * while a removal asked for here may still reach the server, `none` if there was
+ * nothing to rotate, or null if nobody is signed in.
+ */
+export async function runEnginePersonalOrgRotation(
+  client: EngineClient,
+  tearleads: Tearleads,
+  options?: KeyRotationOptions,
+): Promise<string | null> {
+  const data = await runKeyRotation(
+    client,
+    tearleads,
+    options?.includeAllMembers === true,
+    options,
+  );
+  return readNonEmptyString(readRecordField(data, "status"));
+}
+
+/** Rotates the groups of the user's personal organization if one needs it. */
+export async function flushEnginePersonalOrgRotation(
+  client: EngineClient,
+  tearleads: Tearleads,
+  options?: KeyRotationOptions,
+): Promise<boolean> {
+  const status = await runEnginePersonalOrgRotation(client, tearleads, options);
+  return status === "rotated";
+}
+
+/**
+ * Runs a part of the look at the keys of a shared organization's members, which
+ * rotates a group that is wrapped for an old one. Nothing is left to do now
+ * unless the status is `continue`.
+ */
+export async function lookAtSharedOrganizationKeys(
+  client: EngineClient,
+  tearleads: Tearleads,
+  options: KeyRotationOptions & { readonly organizationId: string },
+): Promise<{
+  readonly refusals: ReadonlyArray<GroupKeyRefusal>;
+  readonly status: string | null;
+}> {
+  const data = await runKeyRotation(client, tearleads, true, options);
+  return {
+    refusals: readGroupKeyRefusals(data, options.organizationId),
+    status: readNonEmptyString(readRecordField(data, "status")),
+  };
 }
 
 export async function removeEngineDevice(
@@ -285,8 +349,12 @@ export async function removeEngineDevice(
       tearleads,
       { apiBaseUrl },
     ).catch(() => false);
-    if (!personalOrgRotated) reportUnfinishedRemoval(client);
+    reportDeviceRemoval(client, { personalOrgRotated });
     return { ...outcome, personalOrgRotated };
   }
-  return outcome;
+  if (outcome.status !== "unavailable") return outcome;
+  const { reason, serverMayHaveCommitted: mayBeRemoved, status } = outcome;
+  // The server may have removed the device without this install hearing of it.
+  if (mayBeRemoved) reportDeviceRemoval(client, { personalOrgRotated: false });
+  return { mayBeRemoved, reason, status };
 }

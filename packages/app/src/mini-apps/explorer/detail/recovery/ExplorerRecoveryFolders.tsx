@@ -257,11 +257,7 @@ export function ExplorerRecoveryFolders(params: RecoveryFoldersProps) {
               actions menu.
             </MiniAppStatus>
           ) : null}
-          <MiniAppButton
-            onClick={() => state.setRevision((value) => value + 1)}
-          >
-            Refresh list
-          </MiniAppButton>
+          <MiniAppButton onClick={state.refresh}>Refresh list</MiniAppButton>
           {state.error ? (
             <MiniAppStatus tone="error">{state.error}</MiniAppStatus>
           ) : null}

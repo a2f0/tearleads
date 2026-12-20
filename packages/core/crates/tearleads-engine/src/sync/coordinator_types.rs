@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
@@ -19,6 +18,7 @@ use tearleads_core::canonical::StringMap;
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
+use super::container_restorations::{ContainerRestorationOutcome, ContainerRestorationStep};
 use super::coordinator_lanes::SyncLaneKind;
 use super::http::SyncHttpClient;
 use super::projections_wire::HeldProjectionCitations;
@@ -117,6 +117,53 @@ where
         now_iso: &str,
     ) -> Result<(), SyncError>;
 
+    /// Checks contradicted deletion records for `target` across only the given
+    /// unblocked organizations.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on sync failure.
+    #[allow(clippy::too_many_arguments)]
+    fn check_doubtful_deletions(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        target: super::false_deletions::DoubtfulCheckTarget<'_>,
+    ) -> Result<(), SyncError> {
+        self.sync_document(
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            target.app_kind,
+            target.local_id,
+            target.document_id,
+            target.now_iso,
+        )
+    }
+
+    /// Reads the removed folders that a listing has named again. An executor that
+    /// reads no signed states shows none of them.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the local database fails.
+    #[allow(clippy::too_many_arguments)]
+    fn restore_containers(
+        &mut self,
+        _storage: &mut S,
+        _client: &mut SyncHttpClient<'_, H, K>,
+        _crypto: &C,
+        _rng: &mut R,
+        _held_citations: &mut HeldProjectionCitations,
+        _step: &mut ContainerRestorationStep,
+        _now_iso: &str,
+    ) -> Result<ContainerRestorationOutcome, SyncError> {
+        Ok(ContainerRestorationOutcome::default())
+    }
+
     /// Executes one attachment upload/hydration/detach pass for `(local_id, document_id)`.
     ///
     /// # Errors
@@ -152,43 +199,6 @@ pub struct SyncStepReport {
     pub primary_attention: Option<SyncRefusalCode>,
     /// Whether more immediately runnable work remains queued.
     pub has_more_work: bool,
-}
-
-/// Evidence for verifying a fetched container restoration destination manifest.
-#[derive(Debug, Clone, Copy)]
-pub struct ContainerRestorationVerification<'a> {
-    /// Raw ML-DSA-87 public key (`2,592` bytes) for the leaf event signer.
-    pub signer_public_key: &'a [u8],
-    /// Optional `{ manifestHash, state }` of the verified predecessor manifest.
-    pub previous_manifest: Option<&'a Value>,
-    /// Optional verified container path before the event.
-    pub previous_container_path: Option<&'a Value>,
-    /// Optional verified parent container path.
-    pub parent_container_path: Option<&'a Value>,
-    /// Optional verified destination parent container path.
-    pub destination_parent_container_path: Option<&'a Value>,
-    /// Optional inline principal policy directory JSON.
-    pub principal_policies: Option<&'a Value>,
-    /// Whether to persist and enforce monotonic `access_manifest_checkpoints`.
-    pub persist_checkpoint: bool,
-    /// ISO-8601 timestamp for checkpoint persistence.
-    pub now_iso: &'a str,
-}
-
-pub(super) fn extract_restoration_leaf_bundle(projection: &Value) -> Option<&Value> {
-    projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .or_else(|| {
-            projection
-                .get("containerKeks")
-                .and_then(Value::as_array)
-                .and_then(|arr| arr.last())
-                .and_then(|lvl| lvl.get("containerManifestHistory"))
-                .and_then(Value::as_array)
-                .and_then(|hist| hist.last())
-        })
 }
 
 /// Loads container tree nodes from SQLite for prioritized WS interest declaration.
@@ -228,6 +238,9 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
             message,
             ..
         } => classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
+        SyncError::ContainerKekRepairInaccessible { .. } => {
+            SyncRefusalCode::AncestorRepairInaccessible
+        }
         other => classify_sync_submit_refusal(None, None, &other.to_string()),
     })
 }
@@ -303,14 +316,20 @@ impl OrganizationPauseGate {
     }
 
     pub(super) fn paused_organization_ids(&self) -> BTreeSet<String> {
-        self.pauses
-            .iter()
-            .filter(|&(_, entry)| matches!(entry, OrganizationSyncPauseEntry::Paused))
-            .map(|(org_id, _)| org_id.clone())
-            .collect()
+        tearleads_core::canonical::collect_btree_set(
+            self.pauses
+                .iter()
+                .filter(|&(_, entry)| matches!(entry, OrganizationSyncPauseEntry::Paused))
+                .map(|(org_id, _)| org_id.clone()),
+        )
     }
 
     pub(super) fn park(&mut self, key: String, kind: SyncLaneKind) {
+        if let Some(existing) = self.parked_lanes.get(&key)
+            && super::false_deletions::preserves_existing_local_id(existing, &kind)
+        {
+            return;
+        }
         self.parked_lanes.insert(key, kind);
     }
 

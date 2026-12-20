@@ -9,7 +9,6 @@ import {
   RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/rpc_pb";
-import { DeleteContainersResponseSchema } from "./generated/tearleads/engine/v1/containers_pb";
 import { RunIndexBackfillBatchResponseSchema } from "./generated/tearleads/engine/v1/documents_pb";
 import {
   CloseDocumentSessionRequestSchema,
@@ -176,17 +175,6 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
               ),
             );
           }
-          if (name === "DeleteContainers") {
-            return wrapOk(
-              toBinary(
-                DeleteContainersResponseSchema,
-                create(DeleteContainersResponseSchema, {
-                  deletedCount: 1n,
-                  retainedSessionIds: ["doc-retained"],
-                }),
-              ),
-            );
-          }
           if (name === "RunIndexBackfillBatch") {
             return wrapOk(
               toBinary(
@@ -221,16 +209,7 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
     const bfRes = await asyncHost.runIndexBackfillBatch({ batchLimit: 4 });
     expect(bfRes.processedDocuments).toBe(2);
     expect(bfRes.done).toBe(true);
-    const delRes = await asyncHost.deleteContainers(["ctr-1"]);
-    expect(delRes).toEqual({
-      deletedCount: 1,
-      retainedSessionIds: ["doc-retained"],
-    });
-    expect(methods).toEqual([
-      "CloseDocumentSession",
-      "RunIndexBackfillBatch",
-      "DeleteContainers",
-    ]);
+    expect(methods).toEqual(["CloseDocumentSession", "RunIndexBackfillBatch"]);
   });
 
   test("dirtyEngineSlicesForMethod matches Rust gating for sessions and backfill", () => {

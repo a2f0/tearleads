@@ -6,12 +6,10 @@ import { App } from "./App";
 const browser = window as typeof window & {
   happyDOM: { setURL: (url: string) => void };
 };
-const initialUrl = window.location.href;
 
 afterEach(() => {
   cleanup();
   globalThis.localStorage.clear();
-  browser.happyDOM.setURL(initialUrl);
   delete window.Capacitor;
 });
 

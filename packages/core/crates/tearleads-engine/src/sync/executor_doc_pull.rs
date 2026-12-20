@@ -51,6 +51,75 @@ pub fn derive_record_peer_id(
     Ok(peer_id)
 }
 
+/// The writer number of an edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordWriter {
+    /// The Loro peer ID that the edit is written under.
+    pub peer_id: u64,
+    /// Salt behind `peer_id` for the row that the edit creates. `None` if the
+    /// record has a row, whose number stays as it is.
+    pub new_row_salt: Option<String>,
+}
+
+/// Returns a number that was never used, for an edit that starts a new history.
+///
+/// # Errors
+/// Returns [`SyncError`] if there are no random bytes.
+pub fn new_record_writer<R: RngPort + ?Sized>(
+    rng: &mut R,
+    local_id: &str,
+    runtime_seed: &str,
+    user_id: Option<&str>,
+) -> Result<RecordWriter, SyncError> {
+    let salt = random_uuid_v4(rng)?;
+    Ok(RecordWriter {
+        peer_id: derive_record_peer_id(runtime_seed, user_id, local_id, Some(&salt))?,
+        new_row_salt: Some(salt),
+    })
+}
+
+/// Returns the number under which this device edits a record.
+///
+/// A record without a row may have had an earlier local copy, whose changes the
+/// server already has. It gets a new salt, and so a number that was never used.
+///
+/// # Errors
+/// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
+pub fn resolve_record_writer<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    app_kind: &str,
+    local_id: &str,
+    runtime_seed: &str,
+    user_id: Option<&str>,
+) -> Result<RecordWriter, SyncError> {
+    let Some(row) = get_document(storage, app_kind, local_id)? else {
+        return new_record_writer(rng, local_id, runtime_seed, user_id);
+    };
+    let salt = row.peer_salt.as_deref();
+    Ok(RecordWriter {
+        peer_id: derive_record_peer_id(runtime_seed, user_id, local_id, salt)?,
+        new_row_salt: None,
+    })
+}
+
+/// Draws the salt for the row that the first page of a pull creates. `None` if the
+/// record has a row, which keeps its salt or goes on without one.
+///
+/// # Errors
+/// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
+pub fn draw_new_row_salt<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Option<String>, SyncError> {
+    if get_document(storage, app_kind, local_id)?.is_some() {
+        return Ok(None);
+    }
+    random_uuid_v4(rng).map(Some)
+}
+
 /// Derives the deterministic per-document Loro peer ID.
 ///
 /// When `runtime_peer_seed` is `Some` (non-empty), derives via
@@ -338,3 +407,7 @@ fn append_outbox_row<S: StoragePort + ?Sized>(
         }],
     )
 }
+
+#[cfg(test)]
+#[path = "restarted_note_number_tests.rs"]
+mod restarted_note_number_tests;

@@ -307,6 +307,16 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     let dir = TempTestDir::new("remote-reset-replace");
     let mut db = open_chacha_db(&dir, "reset.db", 0x11);
     seed_org_data(&mut db);
+    for removed in [OLD_CHILD, "ctr-elsewhere"] {
+        for insert in [
+            r#"INSERT INTO "container_hydration_tombstones" (container_id, reason, updated_at)
+               VALUES (?1, 'access_revoked', 'then')"#,
+            r#"INSERT INTO "container_restorations" (container_id, generation, listed_row, listed_at)
+               VALUES (?1, 1, '{}', 'then')"#,
+        ] {
+            exec(&mut db, insert, vec![SqlValue::Text(removed.to_owned())]);
+        }
+    }
     let mut rng = TestRng(81);
     let secret = Zeroizing::new([0x55_u8; 32]);
 
@@ -332,6 +342,11 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     assert_eq!(res.queued_container_create_count, 2);
     assert_eq!(res.queued_document_update_count, 3);
     assert_eq!(res.queued_attachment_upload_count, 1);
+    for table in ["container_hydration_tombstones", "container_restorations"] {
+        let left = format!(r#"SELECT group_concat("container_id") AS ids FROM "{table}""#);
+        let left = query_val(&mut db, &left, Vec::new(), "ids");
+        assert_eq!(left, SqlValue::Text("ctr-elsewhere".to_owned()), "{table}");
+    }
 
     assert_eq!(
         query_val(

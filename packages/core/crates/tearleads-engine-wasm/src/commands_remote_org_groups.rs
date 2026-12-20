@@ -178,6 +178,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         held,
         projection,
         &directory,
+        spec.author.loaded()?,
         &mut signers,
         now_iso,
     )?;
@@ -276,7 +277,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
             &created
         }
     };
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
     let AuthoredGroupCommit {
         mut mutation,
         group_head,
@@ -372,6 +373,9 @@ fn submit_with_containers<H: EngineHostCallbacks>(
     let inputs = RematMutationInputs {
         author: spec.author.loaded()?,
         user_targets,
+        user_chain_histories: executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::trusted_chain_histories),
         caller_keys: &containers.caller_keys,
         group_policies: &group_policies,
         now_iso,

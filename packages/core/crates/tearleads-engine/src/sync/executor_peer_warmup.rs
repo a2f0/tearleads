@@ -2,26 +2,31 @@
 //! (`GET /auth/user-identity/{userId}` + `GET /auth/device-states/{userId}`)
 //! for [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
 use super::auth::verify_and_pin_user_identity_response;
-use super::device_chain_step::{ChainSyncProgress, DeviceChainSyncStep, DeviceChainTarget};
-use super::document_sync_types::WriterKeyIdentity;
+use super::device_chain_step::{
+    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget,
+};
 use super::executor::DefaultSyncLaneExecutor;
+use super::held_people::HeldPeople;
+use super::named_identity::{UnstoredIdentity, root_signers};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
-use super::{SyncError, hex_lower, validate_path_segment};
+use super::step_projection_checkpoints::record_keying_security_incident;
+use super::verified_read::is_rollback_refusal;
+use super::vouched_users::check_named_devices;
+use super::{SyncError, validate_path_segment};
 
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
 const MAX_PEER_WARMUPS_PER_PASS: usize = 64;
@@ -34,15 +39,21 @@ struct DeviceChainFetchState {
 
 enum PeerWarmupPhase {
     NextUser,
-    AwaitIdentity { user_id: String },
+    AwaitIdentity {
+        user_id: String,
+    },
     SyncDeviceChain(Box<DeviceChainFetchState>),
+    /// Reads the devices of an identity that is not stored yet.
+    AwaitDevices(Box<(UnstoredIdentity, DeviceChainPager)>),
 }
 
 /// Resumable step sub-machine warming peer user identity pins and verified
 /// device chains on demand into [`DefaultSyncLaneExecutor`].
 pub(super) struct PeerChainWarmupStep {
     remaining: VecDeque<String>,
-    device_chain_users: Option<BTreeSet<String>>,
+    named_states: BTreeMap<String, Vec<String>>,
+    /// Whom this device did not know, unless they are stored right away.
+    held: Option<HeldPeople>,
     phase: PeerWarmupPhase,
 }
 
@@ -57,10 +68,21 @@ impl fmt::Debug for PeerChainWarmupStep {
 impl PeerChainWarmupStep {
     #[must_use]
     pub(super) fn new(candidates: Vec<String>, attempted_users: &BTreeSet<String>) -> Self {
+        let left = MAX_PEER_WARMUPS_PER_PASS.saturating_sub(attempted_users.len());
+        Self::up_to(left, candidates, attempted_users)
+    }
+
+    /// Reads every candidate, as none may be left out here.
+    #[must_use]
+    pub(super) fn of_all(candidates: Vec<String>, attempted_users: &BTreeSet<String>) -> Self {
+        Self::up_to(usize::MAX, candidates, attempted_users)
+    }
+
+    fn up_to(limit: usize, candidates: Vec<String>, attempted_users: &BTreeSet<String>) -> Self {
         let mut remaining = VecDeque::new();
         let mut queued = BTreeSet::new();
         for uid in candidates {
-            if attempted_users.len().saturating_add(remaining.len()) >= MAX_PEER_WARMUPS_PER_PASS {
+            if remaining.len() >= limit {
                 break;
             }
             if !attempted_users.contains(&uid)
@@ -72,14 +94,29 @@ impl PeerChainWarmupStep {
         }
         Self {
             remaining,
-            device_chain_users: None,
+            named_states: BTreeMap::new(),
+            held: None,
             phase: PeerWarmupPhase::NextUser,
         }
     }
 
+    /// Stores nobody whom this device does not know yet. See [`Self::take_held`].
     #[must_use]
-    pub(super) fn with_device_chain_filter(mut self, users: BTreeSet<String>) -> Self {
-        self.device_chain_users = Some(users);
+    pub(super) fn holding(mut self) -> Self {
+        self.held = Some(HeldPeople::default());
+        self
+    }
+
+    /// Whom this device did not know. A later read asks for those who are not stored.
+    pub(super) fn take_held(&mut self) -> HeldPeople {
+        self.held.take().unwrap_or_default()
+    }
+
+    /// The states of people's devices that verified folders name. The devices that the
+    /// server gives for them have to have had these, also if their identity is known.
+    #[must_use]
+    pub(super) fn with_named_states(mut self, states: BTreeMap<String, Vec<String>>) -> Self {
+        self.named_states = states;
         self
     }
 
@@ -127,6 +164,14 @@ impl PeerChainWarmupStep {
                         Err(SyncError::HttpStatus { status: 404, .. }) => continue,
                         Err(err) => return Err(err),
                     };
+                    let is_named = self.named_states.contains_key(&user_id);
+                    if is_named || self.held.is_some() {
+                        let (origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
+                        let person = UnstoredIdentity::served(origin, &user_id, &resp, now_iso)?;
+                        // Their devices are compared too, also if their root key signed.
+                        let pages = DeviceChainPager::new(&user_id, 0);
+                        return self.read_devices(deps, Box::new((person, pages)));
+                    }
                     let pin = verify_and_pin_user_identity_response(
                         deps.storage,
                         deps.env.api_origin,
@@ -137,32 +182,113 @@ impl PeerChainWarmupStep {
                     )?;
                     let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
                     register_root_signer_keys(deps.exec, &user_id, &root_sig)?;
-                    if self
-                        .device_chain_users
-                        .as_ref()
-                        .is_some_and(|needed| !needed.contains(&user_id))
-                    {
-                        let _ = attempted_users.remove(&user_id);
-                        continue;
-                    }
                     self.phase = sync_device_chain(deps.exec, user_id, root_sig, root_rec);
                 }
-                PeerWarmupPhase::SyncDeviceChain(mut state) => {
-                    match state.chain.step_with_deps(deps, incoming.take())? {
-                        ChainSyncProgress::NeedHttp(req) => {
-                            self.phase = PeerWarmupPhase::SyncDeviceChain(state);
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        ChainSyncProgress::NoChain => register_root_signer_keys(
-                            deps.exec,
-                            &state.user_id,
-                            &state.root_signing_pk,
-                        )?,
-                        ChainSyncProgress::Synced(_) => {}
+                PeerWarmupPhase::SyncDeviceChain(state) => {
+                    if let Some(req) = self.step_known_devices(deps, state, incoming.take())? {
+                        return Ok(SyncStepProgress::NeedHttp(req));
                     }
+                }
+                PeerWarmupPhase::AwaitDevices(mut read) => {
+                    let raw = require_incoming_response(incoming.take(), "peer_warmup_devices")?;
+                    let (person, pages) = &mut *read;
+                    let is_last = match decode_step_json_response(raw) {
+                        // The server has no devices of theirs.
+                        Err(SyncError::HttpStatus { status: 404, .. })
+                            if pages.is_at_first_page() =>
+                        {
+                            true
+                        }
+                        page => pages.add_page(&page?)?,
+                    };
+                    if !is_last {
+                        return self.read_devices(deps, read);
+                    }
+                    let user_id = person.user_id();
+                    // The app can have stored an identity meanwhile. That one stays.
+                    if get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, user_id)?
+                        .is_some()
+                    {
+                        let _ = attempted_users.remove(user_id);
+                        self.remaining.push_front(user_id.to_owned());
+                        continue;
+                    }
+                    let (person, pages) = *read;
+                    self.finish_newcomer(deps, person, pages, attempted_users)?;
                 }
             }
         }
+    }
+
+    /// Reads the devices of somebody whose identity is stored, and compares them with the
+    /// ones that folders name.
+    fn step_known_devices<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut state: Box<DeviceChainFetchState>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let named = self.named_states.get(&state.user_id);
+        let read = state.chain.step_with_deps(deps, incoming);
+        match read.inspect_err(|err| {
+            // Another operation may have read them further meanwhile.
+            if named.is_some() && !is_rollback_refusal(err) {
+                record_refusal(deps, &state.user_id, err);
+            }
+        })? {
+            ChainSyncProgress::NeedHttp(req) => {
+                self.phase = PeerWarmupPhase::SyncDeviceChain(state);
+                return Ok(Some(req));
+            }
+            ChainSyncProgress::NoChain => {
+                register_root_signer_keys(deps.exec, &state.user_id, &state.root_signing_pk)?;
+            }
+            ChainSyncProgress::Synced(_) => {}
+        }
+        let user_id = &state.user_id;
+        if let Some(named) = named
+            && *user_id != deps.exec.author().signer_user_id
+        {
+            let histories = deps.exec.trusted_chain_histories();
+            let _ = check_named_devices(histories, user_id, named)
+                .inspect_err(|err| record_refusal(deps, user_id, err))?;
+        }
+        Ok(None)
+    }
+
+    /// Stores `person` if their devices are the ones that folders name, or holds them
+    /// back if no folder does.
+    fn finish_newcomer<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut person: UnstoredIdentity,
+        pages: DeviceChainPager,
+        attempted_users: &mut BTreeSet<String>,
+    ) -> Result<(), SyncError> {
+        let added = person.add_devices(pages.fetched);
+        let user_id = person.user_id();
+        if let Some(named) = self.named_states.get(user_id) {
+            let vouched = added
+                .and_then(|()| check_named_devices(&person.histories, user_id, named))
+                .inspect_err(|err| record_refusal(deps, user_id, err))?;
+            return HeldPeople::of(person).store_vouched(deps, &vouched);
+        }
+        added?;
+        let _ = attempted_users.remove(user_id);
+        self.held.get_or_insert_default().add(person);
+        Ok(())
+    }
+
+    fn read_devices<P: StepPorts>(
+        &mut self,
+        deps: &StepRuntimeDeps<'_, P>,
+        read: Box<(UnstoredIdentity, DeviceChainPager)>,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        let path = read.1.path();
+        self.phase = PeerWarmupPhase::AwaitDevices(read);
+        deps.env
+            .build_json_request(HttpMethod::Get, &path, None, true)
+            .map(SyncStepProgress::NeedHttp)
     }
 }
 
@@ -185,6 +311,20 @@ fn sync_device_chain(
     }))
 }
 
+/// Records why the devices that the server gave for `user_id` were refused.
+fn record_refusal<P: StepPorts>(deps: &mut StepRuntimeDeps<'_, P>, user_id: &str, err: &SyncError) {
+    record_keying_security_incident(
+        deps.storage,
+        Some(deps.env.api_origin),
+        "container.recipient.verify",
+        "user",
+        Some(user_id),
+        None,
+        err,
+        deps.env.now_iso,
+    );
+}
+
 /// Pre-registers root ML-DSA-87 signing keys for any candidate `user_id`
 /// already pinned in `trusted_user_identity_pins`, avoiding an unnecessary
 /// `GET /auth/device-states/{userId}` round trip when cited signatures were
@@ -203,7 +343,9 @@ pub(super) fn warm_pinned_root_signers_from_storage<P: StepPorts>(
     Ok(())
 }
 
-fn decode_pin_public_keys(pin: &TrustedUserIdentityPin) -> Result<(Vec<u8>, Vec<u8>), SyncError> {
+pub(super) fn decode_pin_public_keys(
+    pin: &TrustedUserIdentityPin,
+) -> Result<(Vec<u8>, Vec<u8>), SyncError> {
     let signing_pk = decode_canonical_base64(&pin.signing_public_key)
         .ok_or_else(|| SyncError::crypto("pinned signing_public_key is not canonical base64"))?;
     let recovery_pk = decode_canonical_base64(&pin.encapsulation_public_key).ok_or_else(|| {
@@ -224,14 +366,8 @@ fn register_root_signer_keys(
     user_id: &str,
     root_signing_pk: &[u8],
 ) -> Result<(), SyncError> {
-    let fp = hex_lower(&sha256_bytes(root_signing_pk));
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(user_id, "root", &fp),
-        root_signing_pk.to_vec(),
-    )?;
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(user_id, &format!("signing-key:{fp}"), &fp),
-        root_signing_pk.to_vec(),
-    )?;
+    for (id, key) in root_signers(user_id, root_signing_pk) {
+        exec.register_trusted_signer_key(id, key)?;
+    }
     Ok(())
 }

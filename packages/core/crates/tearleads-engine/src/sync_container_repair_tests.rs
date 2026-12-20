@@ -11,7 +11,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
-    build_child_container_create_plan, build_container_rekey_plan, build_container_share_plan,
+    build_child_container_create_plan, build_container_rekey_plan,
     build_metadata_document_create_plan, derive_container_manifest_from_state,
     first_stale_kek_level_id, projection_with_current_ancestors,
     rebase_container_writer_projection, share_container, verify_document_writer_projection,
@@ -19,7 +19,7 @@ use crate::sync::mutations::{
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{
-    encode_container_query_response, sign_document_link_manifest,
+    encode_container_query_response, share_container_at, sign_document_link_manifest,
 };
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
@@ -55,7 +55,8 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(4_000);
 
-    let (mid_stale, leaf_stale) = build_stale_three_level_tree(&mut rng, &alice, &root, &ctx);
+    let (mid_stale, leaf_stale, leaf_with_direct) =
+        build_stale_three_level_tree(&mut rng, (&alice, &bob), &root, &ctx);
     assert!(known_keks.is_empty());
 
     let state = RefCell::new((mid_stale, leaf_stale.clone(), Vec::<String>::new()));
@@ -91,13 +92,11 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         &mut rng,
         &mut held,
         &clock,
-        &alice,
         &bob,
         &user_targets,
         &group_policies,
         &signer_keys,
-        &StringMap::new(),
-        leaf_stale,
+        (leaf_stale, leaf_with_direct),
     );
 }
 
@@ -146,10 +145,10 @@ fn handle_repair_http(
 
 fn build_stale_three_level_tree(
     rng: &mut TestRng,
-    alice: &UserActor,
+    (alice, bob): (&UserActor, &UserActor),
     root: &crate::sync::mutations::ContainerCreatePlan,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-) -> (Value, Value) {
+) -> (Value, Value, Value) {
     let crypto = &PureRustBulkCrypto;
     let empty_keks = StringMap::new();
     let mid = build_child_container_create_plan(
@@ -188,6 +187,14 @@ fn build_stale_three_level_tree(
         },
     )
     .unwrap();
+    let (leaf_with_direct, _) = share_container_at(
+        &mut SplitMixRng(0xB0B),
+        &leaf.writer_projection,
+        alice,
+        bob,
+        "admin",
+        ctx.now_iso,
+    );
     let root_v2 = build_container_rekey_plan(
         crypto,
         rng,
@@ -218,7 +225,9 @@ fn build_stale_three_level_tree(
         first_stale_kek_level_id(&leaf_stale).as_deref(),
         Some("ctr-mid")
     );
-    (mid_stale, leaf_stale)
+    let leaf_with_direct =
+        rebase_container_writer_projection(&leaf_with_direct, &root_v2.writer_projection).unwrap();
+    (mid_stale, leaf_stale, leaf_with_direct)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -227,15 +236,14 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     rng: &mut TestRng,
     held: &mut HeldProjectionCitations,
     clock: &FixedClock,
-    alice: &UserActor,
     bob: &UserActor,
     user_targets: &StringMap<crate::sync::mutations::UserEncryptionTarget>,
     group_policies: &StringMap<crate::sync::mutations::GroupPrincipalPolicyRef>,
     signer_keys: &crate::sync::WriterKeyMap,
-    alice_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
-    leaf_stale: Value,
+    (leaf_stale, leaf_with_direct): (Value, Value),
 ) {
     let crypto = &PureRustBulkCrypto;
+    crate::test_support::seed_founder(db, "org-1", "alice");
     // Inaccessible stale ancestor refusal: Bob cannot access/rekey ctr-mid -> ContainerKekRepairInaccessible!
     let bob_keys = bob.caller_keys();
     let bob_ctx = make_ctx(bob, &bob_keys, user_targets, group_policies, signer_keys);
@@ -254,7 +262,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
         rng,
         held,
         "ctr-leaf",
-        leaf_stale.clone(),
+        leaf_stale,
         &bob_ctx,
         &mut bob_held_keks,
     )
@@ -264,62 +272,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
         SyncError::ContainerKekRepairInaccessible { container_id } if container_id == "ctr-mid"
     ));
 
-    // Defensive fallback (server_decides): when leaf carries a real signed direct grant, returns current projection!
-    let alice_unwrap_keys = alice.caller_keys();
-    let share_bob = build_container_share_plan(
-        crypto,
-        rng,
-        &leaf_stale,
-        &ContainerShareRecipient::User {
-            target: &bob.target,
-            access_level: "admin",
-        },
-        &alice.author,
-        &alice_unwrap_keys,
-        group_policies,
-        &RecipientCheckpoints::none(),
-        alice_keks,
-        bob_ctx.now_iso,
-    )
-    .unwrap();
-    let mut leaf_with_direct = leaf_stale;
-    let prev_leaf_bundle = leaf_with_direct["path"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
-        .clone();
-    let grant_bundle = json!({
-        "event": {
-            "body": share_bob.head.body,
-            "event": share_bob.head.event,
-            "eventHash": share_bob.head.event_hash,
-        },
-        "manifest": share_bob.head.manifest,
-        "manifestHash": share_bob.head.manifest_hash,
-        "state": share_bob.head.state,
-    });
-    let share_ack_json = ack_from_mutation_request(
-        &share_bob.request,
-        Some(&prev_leaf_bundle["state"]),
-        None,
-        None,
-        None,
-    );
-    *leaf_with_direct["path"]
-        .as_array_mut()
-        .unwrap()
-        .last_mut()
-        .unwrap() = grant_bundle;
-    let leaf_kek = leaf_with_direct["containerKeks"]
-        .as_array_mut()
-        .unwrap()
-        .last_mut()
-        .unwrap();
-    leaf_kek["containerManifestHistory"] = json!([prev_leaf_bundle]);
-    leaf_kek["wraps"] = share_bob.request["wraps"].clone();
-    leaf_kek["keyTargetHash"] = share_ack_json["containerKek"]["keyTargetHash"].clone();
-    leaf_kek["recipientTargets"] = Value::Null;
+    // A folder with a direct grant of its own may get another one: the server decides.
     let fallback_proj = projection_with_current_ancestors(
         db,
         &mut c403,
@@ -335,7 +288,8 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     assert_eq!(fallback_proj["containerId"], "ctr-leaf");
 }
 
-fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &Value) -> Value {
+/// `prev_proj` after the rekey `req` of its folder, which was answered with `ack`.
+pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &Value) -> Value {
     let prev_path = prev_proj["path"].as_array().unwrap();
     let prev_keks = prev_proj["containerKeks"].as_array().unwrap();
     let prev_leaf = prev_path.last().unwrap();

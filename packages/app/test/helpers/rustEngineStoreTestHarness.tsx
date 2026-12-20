@@ -33,20 +33,32 @@ function withVerifiedRoot(
   organizationId: string,
   rootContainerId: string,
 ): EngineClient {
-  const dispatch = ((command: Parameters<EngineClient["dispatch"]>[0]) =>
-    command.method === "getOrganizationRoot" &&
-    command.input.organizationId === organizationId
-      ? Promise.resolve({
+  const original = client.dispatch.bind(client);
+  const dispatch = ((command: Parameters<EngineClient["dispatch"]>[0]) => {
+    if (command.method === "getOrganizationRoot") {
+      if (command.input.organizationId === organizationId) {
+        return Promise.resolve({
           kind: "organizationRoot",
           root: { localRootContainerId: null, rootContainerId },
-        })
-      : client.dispatch(command)) as EngineClient["dispatch"];
-  return new Proxy(client, {
-    get(target, property) {
-      if (property === "dispatch") return dispatch;
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
+        });
+      }
+      if (command.input.organizationId === null) {
+        return Promise.resolve({
+          kind: "organizationRoot",
+          root: {
+            localRootContainerId: rootContainerId,
+            rootContainerId: null,
+          },
+        });
+      }
+    }
+    return original(command);
+  }) as EngineClient["dispatch"];
+  return Object.defineProperty(client, "dispatch", {
+    configurable: true,
+    enumerable: true,
+    value: dispatch,
+    writable: true,
   });
 }
 
@@ -185,6 +197,17 @@ export async function bootRealEngineAppRuntime(options: {
   await waitFor(() => {
     if (tearleads.session.documentContainerId !== rootContainerId) {
       throw new Error("Waiting for the session to take the root folder");
+    }
+    if (
+      options.authenticated &&
+      !tearleads.session.snapshot.rootAcknowledgments.some(
+        (entry) =>
+          entry.confirmed === true &&
+          entry.organizationId === organizationId &&
+          entry.rootContainerId === rootContainerId,
+      )
+    ) {
+      throw new Error("Waiting for the session to confirm the root folder");
     }
   });
 

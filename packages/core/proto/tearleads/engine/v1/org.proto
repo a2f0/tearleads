@@ -344,6 +344,8 @@ message DeviceEnrollmentSummary {
   uint64 key_epoch_count = 9;
   optional string contacts_system_slot_v2 = 10;
   string updated_at = 11;
+  // Whether a key rotation of this install still has to be followed up.
+  bool key_rotation_marked = 12;
 }
 
 message GetDeviceEnrollmentResponse {

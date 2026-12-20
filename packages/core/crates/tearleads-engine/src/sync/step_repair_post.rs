@@ -12,10 +12,10 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_inc
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{
-    RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
+    CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use super::step_repair_carried::{
-    InaccessiblePolicy, decode_descendant_batch_response, handle_rekey_error,
+    decode_descendant_batch_response, people_of_descendants, rekey_error,
 };
 
 impl RepairDocumentAncestorsStep {
@@ -43,14 +43,14 @@ impl RepairDocumentAncestorsStep {
                 ctx,
                 unique_ids,
                 served_by_id,
-                refresh,
+                reads,
             } => Ok(self
                 .step_refresh_carried_recipients(
                     deps,
                     ctx,
                     unique_ids,
                     served_by_id,
-                    refresh,
+                    reads,
                     incoming,
                 )?
                 .map(SyncStepProgress::NeedHttp)),
@@ -94,7 +94,6 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         target: Box<TargetRepairState>,
         stale_level_id: String,
-        inaccessible_policy: InaccessiblePolicy,
         stale_proj: Value,
         mut refresh: RecipientRefreshStep,
         incoming: Option<Result<HttpResponse, PortError>>,
@@ -104,26 +103,17 @@ impl RepairDocumentAncestorsStep {
                 self.phase = RepairPhase::RefreshRecipients {
                     target,
                     stale_level_id,
-                    inaccessible_policy,
                     stale_proj,
                     refresh,
                 };
                 Ok(Some(req))
             }
-            Ok(SyncStepProgress::Done(())) => self.submit_primary_rekey(
-                deps,
-                target,
-                stale_level_id,
-                inaccessible_policy,
-                stale_proj,
-            ),
-            Err(err) if self.rollback.excuses(&err) => self.plan_and_start_rekey(
-                deps,
-                target,
-                stale_level_id,
-                inaccessible_policy,
-                stale_proj,
-            ),
+            Ok(SyncStepProgress::Done(())) => {
+                self.submit_primary_rekey(deps, target, stale_level_id, stale_proj)
+            }
+            Err(err) if self.rollback.excuses(&err) => {
+                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
+            }
             Err(err) => Err(err),
         }
     }
@@ -135,9 +125,8 @@ impl RepairDocumentAncestorsStep {
         unique_ids: Vec<String>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let (served_by_id, outdated) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
-        let refresh = RecipientRefreshStep::new(outdated);
-        self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, refresh, None)
+        let (served_by_id, reads) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
+        self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
     }
 
     fn step_refresh_carried_recipients<P: StepPorts>(
@@ -146,16 +135,37 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
-        mut refresh: RecipientRefreshStep,
-        incoming: Option<Result<HttpResponse, PortError>>,
+        mut reads: CarriedReads,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match refresh.step(deps, incoming) {
+        let progress = loop {
+            let signers = match &mut reads {
+                CarriedReads::People(people) => break people.step(deps, incoming.take()),
+                CarriedReads::Signers(signers) => signers,
+            };
+            let warmed = match signers.step(deps, incoming.take()) {
+                Ok(SyncStepProgress::Done(warmed)) => warmed,
+                Ok(SyncStepProgress::NeedHttp(req)) => break Ok(SyncStepProgress::NeedHttp(req)),
+                Err(err) => break Err(err),
+            };
+            match people_of_descendants(
+                deps,
+                &ctx.primary_plan,
+                &served_by_id,
+                warmed.held,
+                warmed.staged,
+            ) {
+                Ok(people) => reads = CarriedReads::People(RecipientRefreshStep::new(people)),
+                Err(err) => break Err(err),
+            }
+        };
+        match progress {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshCarriedRecipients {
                     ctx,
                     unique_ids,
                     served_by_id,
-                    refresh,
+                    reads,
                 };
                 Ok(Some(req))
             }
@@ -185,7 +195,7 @@ impl RepairDocumentAncestorsStep {
         )?;
         if cited.is_empty() {
             let classified = classify_container_mutation_http_error(err);
-            return handle_rekey_error(classified, ctx.inaccessible_policy, ctx.stale_level_id);
+            return Err(rekey_error(classified, &ctx.stale_level_id));
         }
         self.rollback.query_sent();
         self.phase = RepairPhase::RefreshCitedPolicies {
@@ -218,7 +228,6 @@ impl RepairDocumentAncestorsStep {
             )),
             target: ctx.target,
             stale_level_id: ctx.stale_level_id,
-            inaccessible_policy: ctx.inaccessible_policy,
         };
         Ok(None)
     }

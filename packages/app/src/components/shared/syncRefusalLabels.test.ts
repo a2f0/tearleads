@@ -13,6 +13,7 @@ const ALL_REFUSAL_CODES: Readonly<Record<SyncRefusalCode, true>> = {
   carried_rekey_limit_reached: true,
   container_cycle: true,
   destination_deleted: true,
+  folder_move_refused: true,
   foreign_container_create: true,
   foreign_document_create: true,
   incoming_update_quarantined: true,

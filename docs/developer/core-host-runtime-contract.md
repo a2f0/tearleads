@@ -235,6 +235,19 @@ auth, containers, and organization workflows live in OSS Protobuf packages
 (`tearleads.core.v1`, `tearleads.client.v1`, `tearleads.viewmodels.v1`,
 `tearleads.engine.v1`).
 
+`EngineVfsService` (`vfs.proto`) and the seeding commands
+(`SeedLocalContinuity`, `SeedLocalSyncRefusals`, `SeedVerifyLocal` of
+`EngineRemoteWorkflowService`) are for tests, development, the demo, and native
+hosts. Cargo feature `dev-services` of `tearleads-engine-wasm` adds their
+handlers, and `tearleads-native` always turns it on. So
+[`buildEngineWasm.sh`](../../packages/core/scripts/buildEngineWasm.sh) builds two
+engine files, each with a size limit of its own:
+
+- `pkg/engine/`, without the feature: what the app, the `@tearleads/client-sdk`
+  package, and nearly all tests use. It answers those calls with
+  `ERROR_CODE_UNIMPLEMENTED`.
+- `pkg/engine-dev/`, with the feature: for the demo site and `bun run dev`.
+
 Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 
 - **Schema**:
@@ -347,11 +360,9 @@ objects** that originate from or are signed for the REST API. Hosts treat these
 fields as opaque JSON without mutating key names or schema structure:
 
 - **Request fields** (`OpenGroupNameRequest.projection_json`, `metadata_projection_json`,
-  `parent_projection_json`, `projection_json`, `source_projection_json`,
-  `dest_projection_json`, `pairing_session_handoff_json`, `request_body_json`,
-  `leave_request_json`, `known_current_state_json`,
-  `external_authority_json`): carry both `[(require_well_formed) = true]` and
-  `[(zeroize) = true]`.
+  `projection_json`, `pairing_session_handoff_json`, `request_body_json`,
+  `leave_request_json`, `known_current_state_json`): carry both
+  `[(require_well_formed) = true]` and `[(zeroize) = true]`.
 - **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`
   and `RemoteWorkflowResult`, the `remote_workflow` arm of
   `SyncWorkflowResult`): carries `[(zeroize) = true]`.

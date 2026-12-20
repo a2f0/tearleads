@@ -7,6 +7,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, delete_containers_cascade, get_container, list_all_containers,
 };
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
@@ -16,6 +17,10 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::http::SyncHttpClient;
 
 use crate::error::CliError;
+use crate::online_sync_refusals::{
+    RefusedItemKind, RefusedSyncItem, clear_unverified_container_organizations,
+    is_item_verification_refusal,
+};
 
 const MAX_CONTAINERS_PER_SYNC: usize = 100_000;
 
@@ -28,6 +33,35 @@ pub(crate) fn crawl_target_container_tree<S, H, K, R>(
     target_org_ids: &BTreeSet<String>,
     skipped_paused_org_ids: &[String],
     now_iso: &str,
+) -> Result<Vec<ContainerRecord>, CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    crawl_target_container_tree_with_refusals(
+        storage,
+        client,
+        rng,
+        target_org_ids,
+        skipped_paused_org_ids,
+        now_iso,
+        None,
+    )
+}
+
+/// Variant of [`crawl_target_container_tree`] that, when `refused_items` is
+/// `Some`, skips child parent-lane verification/protocol refusals, resets the
+/// affected parent lane watermark, and continues crawling sibling folders.
+pub(crate) fn crawl_target_container_tree_with_refusals<S, H, K, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    target_org_ids: &BTreeSet<String>,
+    skipped_paused_org_ids: &[String],
+    now_iso: &str,
+    mut refused_items: Option<&mut Vec<RefusedSyncItem>>,
 ) -> Result<Vec<ContainerRecord>, CliError>
 where
     S: StoragePort + ?Sized,
@@ -61,8 +95,12 @@ where
         .collect();
     if !out_of_scope_roots.is_empty() {
         let refs: Vec<&str> = out_of_scope_roots.iter().map(String::as_str).collect();
-        delete_containers_cascade(storage, &refs)?;
-        let _ = delete_container_sync_watermark(storage, &ContainerSyncLane::Parent(None))?;
+        run_in_savepoint(storage, "prune_out_of_scope_roots", |tx| {
+            delete_containers_cascade(tx, &refs)?;
+            clear_unverified_container_organizations(tx, &refs)?;
+            let _ = delete_container_sync_watermark(tx, &ContainerSyncLane::Parent(None))?;
+            Ok(())
+        })?;
     }
 
     let root_outcome = root_res?;
@@ -91,7 +129,25 @@ where
             .into());
         }
         let outcome =
-            crawl_container_parent_lane(storage, client, Some(&parent_id), &rev, now_iso)?;
+            match crawl_container_parent_lane(storage, client, Some(&parent_id), &rev, now_iso) {
+                Ok(outcome) => outcome,
+                Err(err) if is_item_verification_refusal(&err) => {
+                    if let Some(refused) = refused_items.as_deref_mut() {
+                        let _ = delete_container_sync_watermark(
+                            storage,
+                            &ContainerSyncLane::Parent(Some(parent_id.clone())),
+                        )?;
+                        refused.push(RefusedSyncItem {
+                            kind: RefusedItemKind::Folder,
+                            id: parent_id,
+                            reason: err.to_string(),
+                        });
+                        continue;
+                    }
+                    return Err(err.into());
+                }
+                Err(err) => return Err(err.into()),
+            };
         if let Some(failure) = outcome.lane_failure {
             return Err(CliError::Runtime(format!(
                 "failed to discover child containers of {parent_id} (HTTP {}): {}",

@@ -22,7 +22,9 @@ use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
 use crate::tests_live_sync::{
     DEV_ID, ORG_ID as LIVE_ORG, USER_ID, setup_authed_engine, start_authed_engine,
 };
-use crate::tests_live_sync_fixtures::{LiveActor, deliver_http_json, find_http_effect};
+use crate::tests_live_sync_fixtures::{
+    LiveActor, deliver_http_json, find_http_effect, know_founder,
+};
 use crate::tests_mutations::ROOT_ID as LIVE_ROOT;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_reset::enroll_test_device;
@@ -223,6 +225,7 @@ pub(crate) fn engine_without_own_pin(
     let member = LiveActor::new(7, declared, USER_ID, DEV_ID);
     let founder = LiveActor::new(91, BOBS_ORG, "user-bob", "device-bob");
     install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
+    know_founder(&host, BOBS_ORG, "user-bob");
     upsert_container(
         &mut HostStoragePort::new(&host),
         &remote_root_row(SHARED, BOBS_ORG),
@@ -377,6 +380,7 @@ fn a_lost_check_does_not_hold_up_the_rest_of_its_lane() {
     let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
     let other = "40000000-0000-4000-8000-000000000199";
     let row = remote_root_row(other, "org-that-comes-later");
+    know_founder(&host, "org-that-comes-later", "user-bob");
     upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
     let batch = root_batch(&host, "org-that-comes-later", other, &founder);
     let step = replay_step(&host, &mut state);
@@ -436,6 +440,7 @@ fn each_listed_root_costs_one_request_and_is_known_after_a_restart() {
             .map(|index| {
                 let organization = format!("org-{index:02}");
                 let root = format!("40000000-0000-4000-8000-0000000001{index:02}");
+                know_founder(&host, &organization, "user-bob");
                 let row = remote_root_row(&root, &organization);
                 upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
                 let batch = root_batch(&host, &organization, &root, &founder);
@@ -456,7 +461,7 @@ fn each_listed_root_costs_one_request_and_is_known_after_a_restart() {
         assert_eq!(find_http_effect(&replay_step(&host, &mut state)), None);
 
         // The next start asks for nothing, and needs no connection to know them.
-        let mut restarted = start_authed_engine(&host);
+        let mut restarted = start_authed_engine(&host, &member, false);
         install_credentials_with_extra_signer(&host, &mut restarted, &member, &founder);
         assert_eq!(selected_root(&host, &restarted), None);
         for (organization, root, _) in &roots {

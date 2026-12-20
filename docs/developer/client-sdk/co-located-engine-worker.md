@@ -78,7 +78,8 @@ some of them
   that has no rule, so a call added to one of them later is refused until it
   is given one;
 - the local seed calls, unless the worker was started with
-  `allowLocalSeeding`;
+  `allowLocalSeeding`. The engine file in the SDK's package has none of them and
+  answers "unimplemented" even then;
 - a frame that is not exactly one method followed by at most one payload.
   Protobuf keeps the last of two `method` fields, so any other form could
   name one method to the worker and run another in the engine.
@@ -151,6 +152,17 @@ coordinate tabs on the same origin:
   own.
 - When the leader tab closes, the next waiting tab acquires the lock, spawns a
   fresh worker, and fires `onLeaderChange`.
+- The worker's first message, `workerStarted`, says that its script runs. It
+  comes before the worker loads any WASM, and the leader sends nothing before
+  it. A browser can lose the request for the script without reporting an error,
+  for example when the old tab closes while one service worker takes over from
+  another. So if the worker stays silent for five seconds, the leader asks for a
+  second one, once, and keeps the first: on a slow connection that one may still
+  win
+  ([`engineWorkerLoader.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLoader.ts)).
+  The first worker that reports gets the `open` message, and the other one is
+  terminated before that. A worker opens the database only when it gets this
+  message, so two never open it.
 - Every engine, named by its worker URL, has a channel of its own for commands,
   replies, and pushes. So a tab can neither use nor serve another release's
   engine. The lock has one name for all of them: two engines never open the same

@@ -55,20 +55,23 @@ pub(crate) struct GroupFixture {
     pub(crate) members: SignedPrincipalPolicyOutput,
     pub(crate) alice: TestKeys,
     bob: TestKeys,
-    admins: Value,
-    directory: Value,
+    pub(crate) admins: Value,
+    pub(crate) directory: Value,
 }
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     let alice = gen_keys(0x81);
     let bob = gen_keys(0x91);
     let mut rng = HostRng::new(host);
+    alice.verify_as(host, USER_ID);
+    bob.verify_as(host, BOB_ID);
+    let mut storage = HostStoragePort::new(host);
     let signer = PrincipalSigner {
         user_id: USER_ID,
         device_id: "root",
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
-        checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
@@ -331,8 +334,6 @@ impl Groups {
         let done = deliver_json(&self.host, &mut self.state, id, 200, &answer);
         let data = done["lastWorkflowResult"]["data"].clone();
         assert_eq!(data["outcome"], "committed", "{done}");
-        // The page reloads the directory before its next change.
-        cache_policy(&self.host, &body["organizationPolicy"]);
         self.directory_hash = compute_authored_policy_head(&body["organizationPolicy"])
             .unwrap()
             .state_hash;
@@ -353,10 +354,7 @@ struct Committed {
 }
 
 fn add_bob() -> Value {
-    json!({
-        "userId": BOB_ID,
-        "identityBundleFingerprint": hex_lower(&sha256_bytes(BOB_ID.as_bytes())),
-    })
+    gen_keys(0x91).as_new_member(BOB_ID)
 }
 
 #[test]
