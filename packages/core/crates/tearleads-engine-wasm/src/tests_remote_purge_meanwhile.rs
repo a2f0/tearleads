@@ -352,3 +352,25 @@ fn a_folder_that_is_sent_while_the_selected_one_is_checked_is_deleted_on_the_ser
     assert_eq!(data["deletedContainerIds"], deleted, "{ops:?}");
     assert!(ops.iter().any(|op| op.contains(NEW_FOLDER)), "{ops:?}");
 }
+
+#[test]
+fn an_unsent_document_put_into_a_folder_that_was_not_checked_is_kept() {
+    let mut trash = LargeTrash::with(0, 0);
+    save_in(&trash.host, &mut trash.state, CHILD, "c-unsent", None);
+    let read = "/containers/writer-projections/query";
+    let (data, _) = run_with_an_edit(&mut trash, read, |host, state| {
+        // It stays in the Trash, but another device can have restored PARENT.
+        let saved_sync = state.sync.take();
+        let input = json!({
+            "localId": "c-unsent", "targetContainerId": PARENT, "sourceContainerId": CHILD,
+        });
+        let _ = call_ok(host, state, "relinkDocument", &input);
+        state.sync = saved_sync;
+    });
+    assert_eq!(data["keptDocumentCount"], 1);
+    assert_eq!(
+        shown_folder(&trash.host, "c-unsent").as_deref(),
+        Some(PARENT)
+    );
+    assert_eq!(data["deletedContainerIds"], json!([CHILD]));
+}

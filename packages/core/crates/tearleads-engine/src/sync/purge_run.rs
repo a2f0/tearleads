@@ -147,18 +147,21 @@ impl PurgeRun {
         Ok(shown)
     }
 
-    /// Whether a document that was never sent may still go: it is in `now`, and no
-    /// copy of it is on the server. One whose rows are gone needs nothing.
+    /// Whether a document that was never sent may still go: it is in `now`, where
+    /// `folder` still decides for it, and no copy of it is on the server. One whose
+    /// rows are gone needs nothing.
     pub(super) fn is_unsent_in<S: StoragePort + ?Sized>(
         storage: &mut S,
         local_id: &str,
+        folder: &str,
         now: &Arc<ExpectedPurgePlacement>,
     ) -> Result<bool, SyncError> {
         let Some(row) = get_document_projection(storage, local_id)? else {
             return Ok(true);
         };
         let shown = ShownDocument::of(storage, row, Arc::clone(now))?;
-        Ok(!shown.is_taken_out && shown.document_id.is_none())
+        let is_there = !shown.is_taken_out && shown.folder.as_deref() == Some(folder);
+        Ok(is_there && shown.document_id.is_none())
     }
 
     /// The expected place, with only the folders that this device shows in it now.

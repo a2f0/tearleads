@@ -21,6 +21,9 @@ pub struct PurgeSelection {
     pub(super) documents: Vec<String>,
     /// The folders that no run has reached, leaf first.
     pub(super) folders: Vec<String>,
+    /// How many folders documents that are still left were taken out of. A run that
+    /// does nothing else hands back a different continuation by it.
+    pub(super) unlink_count: usize,
 }
 
 impl PurgeSelection {
@@ -45,21 +48,25 @@ impl PurgeSelection {
         }
     }
 
-    /// The same deletion with only these items left, or `None` without any.
+    /// The same deletion with only these items left, or `None` without any, after a
+    /// run that took documents among them out of `unlink_count` folders.
     pub(super) fn left_with(
         &self,
         documents: Vec<String>,
         folders: Vec<String>,
+        unlink_count: usize,
     ) -> Option<Box<Self>> {
         let rest = Self {
             documents,
             folders,
+            unlink_count: self.unlink_count + unlink_count,
             ..self.clone()
         };
         (rest.remaining_count() > 0).then(|| Box::new(rest))
     }
 
-    /// Text for the caller to hand back unchanged to [`Self::resume`].
+    /// Text for the caller to hand back unchanged to [`Self::resume`]. A run that
+    /// hands back what it was started with got no further.
     #[must_use]
     pub fn continuation(&self) -> String {
         json!({
@@ -70,6 +77,7 @@ impl PurgeSelection {
             "scope": self.expected.folders(),
             "documents": self.documents,
             "folders": self.folders,
+            "unlinkCount": self.unlink_count,
         })
         .to_string()
     }
@@ -95,6 +103,7 @@ impl PurgeSelection {
         let parent_id = optional_id("parentId")?;
         let trash_id = optional_id("trashId")?;
         let folders = ids("folders")?;
+        let unlink_count = value.get("unlinkCount").and_then(Value::as_u64);
         // What a selection of this kind always has: only a Trash is emptied, it
         // stays itself, and a folder without a parent is never deleted.
         let is_whole = if keep_root {
@@ -116,6 +125,9 @@ impl PurgeSelection {
             ),
             documents: ids("documents")?,
             folders,
+            unlink_count: unlink_count
+                .and_then(|count| usize::try_from(count).ok())
+                .ok_or_else(invalid)?,
         })
     }
 }

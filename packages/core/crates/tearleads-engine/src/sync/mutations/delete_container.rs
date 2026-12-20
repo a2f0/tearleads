@@ -36,8 +36,9 @@ enum DocPurgeDisposition {
     AlreadyPurged,
     Unlinked,
     Kept,
-    /// The run has too few requests left to go on with it.
-    NotReached,
+    /// The run has too few requests left to go on with it, after it took it out of
+    /// this many folders.
+    NotReached(usize),
 }
 
 /// Purges a document that its fetched head `current` has in no folder outside the
@@ -124,7 +125,7 @@ where
     } else {
         None
     };
-    let mut unlinked = false;
+    let mut unlink_count = 0;
     let mut reads = 0;
     loop {
         let (current, fetched) = match cached.take() {
@@ -148,7 +149,7 @@ where
             return Ok(DocPurgeDisposition::Kept);
         };
         let links = shown.expected.split_links(&current)?;
-        if unlinked {
+        if unlink_count > 0 {
             show_where_still_linked(
                 storage,
                 run,
@@ -165,8 +166,8 @@ where
         if shown.is_taken_out {
             return Ok(DocPurgeDisposition::Kept);
         }
-        if (unlinked || reads > 1) && !has_room(client.requests_sent(), max_requests) {
-            return Ok(DocPurgeDisposition::NotReached);
+        if (unlink_count > 0 || reads > 1) && !has_room(client.requests_sent(), max_requests) {
+            return Ok(DocPurgeDisposition::NotReached(unlink_count));
         }
         if let Some(folder) = next_unlink(&shown, &current)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
@@ -194,7 +195,7 @@ where
                 outcome => outcome?,
             };
             if outcome.mutated {
-                unlinked = true;
+                unlink_count += 1;
                 cached = exec.cached_document_projection(storage, document_id)?;
             }
             continue;
@@ -308,7 +309,7 @@ where
             .expected
             .holds_folder(exec, storage, client, held, &folder, was_sent, now_iso);
         let known = false_if_out_of_reach(holds)?;
-        let _ = signed_places.insert(folder, known);
+        let _ = signed_places.insert(folder.clone(), known);
         known
     };
     // Again after that answer: it can have been moved or sent meanwhile.
@@ -318,7 +319,7 @@ where
     }
     // Also if it is kept below: a workflow that starts over asks for the same again.
     let _ = signed_places.insert(run.selection().root_id.clone(), true);
-    if !PurgeRun::is_unsent_in(storage, local_id, place_now)? {
+    if !PurgeRun::is_unsent_in(storage, local_id, &folder, place_now)? {
         return Ok(DocPurgeDisposition::Kept);
     }
     purge_local_document_rows(storage, local_id)?;
@@ -373,6 +374,7 @@ where
     let root_id = &selection.root_id;
     let now = Arc::new(run.place_now(storage)?);
     let mut documents_left = Vec::new();
+    let mut unlink_count = 0;
     let mut purged_document_count = 0_usize;
     let mut unlinked_document_count = 0_usize;
     let mut kept_document_count = 0_usize;
@@ -424,7 +426,10 @@ where
             DocPurgeDisposition::AlreadyPurged => purged_document_count += 1,
             DocPurgeDisposition::Unlinked => unlinked_document_count += 1,
             DocPurgeDisposition::Kept => kept_document_count += 1,
-            DocPurgeDisposition::NotReached => documents_left.push(local_id.clone()),
+            DocPurgeDisposition::NotReached(unlinks) => {
+                documents_left.push(local_id.clone());
+                unlink_count += unlinks;
+            }
         }
     }
 
@@ -460,6 +465,6 @@ where
         kept_document_count,
         kept_container_ids,
         deleted_container_ids,
-        not_reached: selection.left_with(documents_left, folders_left),
+        not_reached: selection.left_with(documents_left, folders_left, unlink_count),
     })
 }

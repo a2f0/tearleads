@@ -162,18 +162,20 @@ test("a folder goes that another device has just taken the document out of", asy
   expectNoSecurityIncidents(world);
 }, 240_000);
 
-test("a document in more folders than one run can take it out of goes in one deletion", async () => {
+test("a document in more folders than two runs can take it out of goes in one deletion", async () => {
   const { document, others, phone, trash, world } = await setUpLinked(
-    35,
+    70,
     false,
   );
   const tree = await phone.tree();
   const { requests, result } = await requestsOf(phone, () =>
     tree.emptyTrash(trash.id),
   );
-  // More than the 64 requests of one run.
-  expect(requests.length).toBeGreaterThan(64);
   expect(result).toBe(true);
+  // Each takes two requests, and a run has 64.
+  expect(
+    requests.filter((request) => request.includes("/unlink ")),
+  ).toHaveLength(others.length);
   expect(
     requests.filter((request) => request.startsWith("DELETE")),
   ).toHaveLength(others.length + 1);

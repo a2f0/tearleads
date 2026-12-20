@@ -6,11 +6,19 @@ import { runEngineContainerPurge } from "./engineContainerPurge";
 
 type RunEnd = Readonly<Record<string, unknown>>;
 
-/** A run that purged `purged` documents and kept `kept`, with `left` to go. */
-function ran(purged: number, kept: number, left: number): RunEnd {
+/**
+ * A run that purged `purged` documents and kept `kept`, with `left` to go, as
+ * `continuation` says.
+ */
+function ran(
+  purged: number,
+  kept: number,
+  left: number,
+  continuation = `${left} left`,
+): RunEnd {
   return {
     data: {
-      continuation: left > 0 ? `${left} left` : null,
+      continuation: left > 0 ? continuation : null,
       deletedContainerIds: [],
       keptContainerIds: [],
       keptDocumentCount: kept,
@@ -107,6 +115,20 @@ test("a deletion that gets no further ends", async () => {
   const engine = engineWith([ran(0, 0, 10), ran(0, 0, 10)]);
   expect(await engine.empty()).toBe(false);
   expect(engine.continuations).toHaveLength(2);
+});
+
+test("a document that takes several runs to leave its folders is finished", async () => {
+  const engine = engineWith([
+    ran(0, 0, 10, "30 unlinked"),
+    ran(0, 0, 10, "60 unlinked"),
+    ran(10, 0, 0),
+  ]);
+  expect(await engine.empty()).toBe(true);
+  expect(engine.continuations).toEqual([
+    undefined,
+    "30 unlinked",
+    "60 unlinked",
+  ]);
 });
 
 test("a stopped deletion finishes its run and starts no other", async () => {

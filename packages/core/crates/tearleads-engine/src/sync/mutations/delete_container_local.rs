@@ -335,6 +335,7 @@ pub fn selection_for_remote_purge<S: StoragePort + ?Sized>(
         expected: scope.expected,
         documents: scope.docs.into_iter().map(|d| d.local_id).collect(),
         folders: scope.to_delete.into_iter().map(|c| c.id).collect(),
+        unlink_count: 0,
     }))
 }
 

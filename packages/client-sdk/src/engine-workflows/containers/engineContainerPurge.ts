@@ -93,8 +93,9 @@ export async function runEngineContainerPurge(
       totalCount: total,
     });
     if (!run.left) return kept === 0;
-    // An engine that gets no further must not be asked forever.
-    if (left && notReached >= left.count) return false;
+    // An engine that gets no further must not be asked forever. The count alone
+    // does not tell: one document can take several runs to leave its folders.
+    if (run.left.continuation === left?.continuation) return false;
     left = run.left;
   }
   return false;
