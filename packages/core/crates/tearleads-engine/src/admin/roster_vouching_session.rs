@@ -19,6 +19,7 @@ use super::roster_vouching_history::VerifiedMembersHistory;
 use crate::sync::SyncError;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::device_chain_history::{StagedVerifiedDeviceChain, chain_history_from_genesis};
+use crate::sync::verified_read::ask_again_if_older;
 
 /// Reads the signed `Members` history once, however many members it vouches for.
 #[derive(Debug, Clone)]
@@ -68,8 +69,9 @@ impl RosterVouching {
         {
             return Ok(RosterRecipientAdmission::Verified { pin });
         }
-        let result =
-            verify_roster_vouched_inner(storage, client, &mut self.cache, &mut self.members, input);
+        let result = ask_again_if_older(|| {
+            verify_roster_vouched_inner(storage, client, &mut self.cache, &mut self.members, input)
+        });
         if !matches!(result, Ok(RosterRecipientAdmission::RosterVouched { .. })) {
             self.cache.forget_staged();
         }
