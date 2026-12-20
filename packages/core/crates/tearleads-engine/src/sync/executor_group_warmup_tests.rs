@@ -153,6 +153,7 @@ fn build_signed_group_policy_bundle(
         key_fingerprint: grp_fp,
         encapsulation_public_key_b64: grp_b64,
         member_user_ids: vec![alice.author.signer_user_id.clone()],
+        member_identities: std::collections::BTreeMap::new(),
         historical_heads: Vec::new(),
     };
     SignedGroupBundle {
@@ -455,6 +456,7 @@ fn unwrap_current_group_kem_key_handles_wrapped_envelope_object_and_rejects_mism
         key_fingerprint: group_fp,
         encapsulation_public_key_b64: encode_canonical_base64(&group_pub),
         member_user_ids: vec!["alice".to_owned()],
+        member_identities: std::collections::BTreeMap::new(),
         historical_heads: Vec::new(),
     };
 

@@ -39,6 +39,7 @@ use crate::sync::mutations::{
     persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
@@ -121,6 +122,12 @@ where
             head: rotated_head,
             encapsulation_public_key: next_enc_pk,
             member_user_ids: &summary.member_user_ids,
+            member_identities: extract_member_identities(
+                summary
+                    .current_bundle
+                    .as_ref()
+                    .and_then(|it| it.get("currentProjection")),
+            ),
         });
         let policy = build_group_policy_ref(summary, next_override);
         file_group_keys(&snap, &policy, &mut caller_keys);

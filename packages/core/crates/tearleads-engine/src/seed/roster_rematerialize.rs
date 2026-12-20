@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
+use tearleads_core::canonical::collect_btree_map;
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
@@ -66,6 +67,10 @@ pub(super) fn snapshot_to_policy_ref(
             .iter()
             .map(|p| p.user_id.clone())
             .collect(),
+        member_identities: collect_btree_map(snapshot.projection.iter().map(|member| {
+            let identity = member.identity_bundle_fingerprint.clone();
+            (member.user_id.clone(), identity)
+        })),
         historical_heads: Vec::new(),
     }
 }

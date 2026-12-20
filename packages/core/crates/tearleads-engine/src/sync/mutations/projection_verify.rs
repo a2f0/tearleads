@@ -22,7 +22,6 @@ use super::projection_citations::assert_served_ancestors_descend_from_citations;
 use super::projection_replay::{
     VerificationMemo, VerifiedContainerNode, verify_container_bundle_memoized,
 };
-use super::projection_signers::container_signers;
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
@@ -52,24 +51,6 @@ pub(crate) fn verify_container_writer_projection(
         group_policies,
         &mut memo,
     )
-}
-
-/// Verifies `projection` as [`verify_container_writer_projection`] does. Returns the IDs of
-/// the users whose signatures that took: the server can send changes that nothing refers to.
-pub(in crate::sync) fn signers_of_container_projection(
-    projection: &Value,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-) -> Result<BTreeSet<String>, SyncError> {
-    let mut memo = VerificationMemo::new();
-    verify_container_writer_projection_with_memo(
-        projection,
-        &[],
-        signer_public_keys,
-        group_policies,
-        &mut memo,
-    )?;
-    Ok(container_signers(&memo))
 }
 
 pub(super) fn verify_container_writer_projection_with_memo(
