@@ -71,7 +71,12 @@ fn states_of(folders: &[&Value]) -> Value {
 
 /// `document` as it is served to Carol, who can open `home` but not `sub`.
 /// `made_in` is `sub` as it was when the document was linked into it.
-fn served_to_carol(document: &Value, home: &Value, sub: &Value, made_in: &Value) -> Value {
+pub(super) fn served_to_carol(
+    document: &Value,
+    home: &Value,
+    sub: &Value,
+    made_in: &Value,
+) -> Value {
     let mut served = document.clone();
     served["authorizingContainerPaths"] = json!([home]);
     served["linkedContainerPublicPaths"] = json!([{

@@ -15,6 +15,7 @@ mod cited_paths_floors;
 mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
+mod container_path_access;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
@@ -25,6 +26,18 @@ mod containers_root_crawl;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
 pub mod containers_wire;
+#[cfg(test)]
+mod content_key_authority_tests;
+#[cfg(test)]
+mod content_key_rotation_tests;
+#[cfg(test)]
+mod content_key_signer_device;
+#[cfg(test)]
+mod content_key_signer_fixture;
+#[cfg(test)]
+mod content_key_signer_folder;
+#[cfg(test)]
+mod content_key_signer_tests;
 /// Top-level imperative sync engine coordinator (`SyncEngine`).
 pub mod coordinator;
 mod coordinator_exec;
@@ -146,17 +159,22 @@ mod folder_key_repair;
 mod folder_key_repair_tests;
 #[cfg(test)]
 mod folder_key_server_fixture;
+#[cfg(test)]
+mod folder_key_signer_tests;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
 pub mod http_preparation;
 mod http_session;
+#[cfg(test)]
+mod listed_epoch_tests;
 mod listing_reads;
 #[cfg(test)]
 mod listing_reads_tests;
 /// Cryptographically verified local-only root and system container reconciliation.
 pub mod local_root_reconcile;
 mod local_root_reconcile_fold;
+pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
 mod origin;
@@ -213,6 +231,7 @@ mod step_attach_upload_retry;
 /// Resumable step-phase state machine for `DocumentSync`.
 pub mod step_doc;
 mod step_doc_finalize;
+mod step_doc_key_trust;
 mod step_doc_pull;
 mod step_doc_pull_apply;
 mod step_doc_pull_dek;

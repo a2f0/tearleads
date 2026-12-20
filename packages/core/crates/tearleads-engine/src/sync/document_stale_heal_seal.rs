@@ -21,7 +21,7 @@ use super::crypto_dek_wrap::{
 use super::crypto_kek::derive_container_kek_wrapping_key_pair;
 use super::document_stale_heal::ResolvedStaleHealMaterial;
 use super::document_stale_heal_support::{
-    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash,
+    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash, verified_targets,
 };
 use super::document_sync_wire::DocumentPullFrontier;
 use super::http::SyncHttpClient;
@@ -342,7 +342,12 @@ pub(super) fn build_refreshed_frontier(
     frontier.content_key_epoch = content_key_epoch;
     verified_link_set_manifest_hash(doc_projection, kek_targets)?
         .clone_into(&mut frontier.expected_link_set_manifest_hash);
-    req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?
-        .clone_into(&mut frontier.expected_target_hash);
+    frontier.expected_target_hash = verified_target_hash(doc_projection)?;
     Ok(frontier)
+}
+
+/// The hash of the folder keys that the document's key has to be wrapped for, as
+/// a write header signs it. The one in `documentKekTargets` is the server's word.
+fn verified_target_hash(doc_projection: &Value) -> Result<String, SyncError> {
+    compute_document_content_key_target_hash(&Value::Array(verified_targets(doc_projection)?))
 }

@@ -33,8 +33,9 @@ mod projection_citations;
 mod projection_replay;
 /// Cryptographic verification of container and document writer projections.
 pub(super) mod projection_verify;
-mod projection_verify_doc;
+pub(in crate::sync) mod projection_verify_doc;
 mod projection_verify_doc_chain;
+pub(in crate::sync) mod projection_verify_doc_key;
 /// Which folders above a document need a new key.
 pub mod stale_document_folders;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.

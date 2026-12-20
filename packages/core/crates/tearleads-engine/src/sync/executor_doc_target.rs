@@ -6,9 +6,9 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use crate::blobs::PureRustBulkCrypto;
 
 use super::SyncError;
+use super::container_path_access::resolve_verified_container_write_access_level;
 use super::document_stale_heal_support::req_field;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_authz::resolve_verified_container_write_access_level;
 use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
