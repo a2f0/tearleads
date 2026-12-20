@@ -200,10 +200,14 @@ async function loadPage(request) {
       return response;
     },
   );
+  let timer;
   const inTime = await Promise.race([
     page.catch(() => undefined),
-    new Promise((resolve) => setTimeout(resolve, PAGE_LIMIT_MS)),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, PAGE_LIMIT_MS);
+    }),
   ]);
+  clearTimeout(timer);
   if (inTime) {
     return inTime;
   }
