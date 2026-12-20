@@ -566,7 +566,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The row's server time; an older listing does not replace a newer one."
+          "description": "The row's server time as observed in the latest listing."
         },
         {
           "name": "root_lane",

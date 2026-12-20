@@ -11,12 +11,40 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::ContainerRestoration;
 
 use crate::sync::SyncError;
+use crate::sync::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::executor_trust::cache_verified_container_projection;
 use crate::sync::projections_citations::{
     HeldProjectionCitations, ProjectionBatchFailure, parse_batch_failure,
 };
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::step_projection::FetchVerifiedProjectionStep;
+
+/// The best that the server's answers in one run came to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RestorationResult {
+    /// It said nothing about any folder.
+    #[default]
+    Unanswered,
+    /// It answered, and every such folder stays hidden.
+    TurnedDown,
+    /// A folder was shown.
+    Shown,
+}
+
+/// What one run of [`super::step_container_restore::ContainerRestorationStep`] did.
+#[derive(Debug, Default)]
+pub struct ContainerRestorationOutcome {
+    /// What the folders shown owe next, as after a listing.
+    pub listed: ParentLaneCrawlOutcome,
+    /// What the answers came to.
+    pub result: RestorationResult,
+    /// Whether a folder waits for its organization's sync to resume.
+    pub paused: bool,
+    /// Whether more folders are waiting than one run reads.
+    pub more_owed: bool,
+    /// Why a folder has to be read again later, if one has to.
+    pub retry: Option<String>,
+}
 
 /// The part of `answer` about `container_id`, as the answer to a query for that
 /// folder alone.
@@ -101,10 +129,28 @@ impl Failure {
     }
 }
 
-/// What a request to `url` reads, whichever page or earlier key of it.
+/// What a request to `url` reads. Policy pages share one subject, while a
+/// historical `member-envelopes?stateHash=...` fetch stays keyed on its own URL
+/// so a missing historical state does not block the group's current policy.
 pub(in crate::sync) fn subject_of(url: &str) -> &str {
     let path = url.split_once('?').map_or(url, |(path, _)| path);
-    path.strip_suffix("/member-envelopes").unwrap_or(path)
+    if path.ends_with("/member-envelopes") {
+        url
+    } else {
+        path
+    }
+}
+
+/// Whether `err` is an HTTP or transport failure of the in-flight request
+/// itself (as opposed to a later verification error such as `RecipientBehind`).
+pub(in crate::sync) const fn is_http_answer_failure(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::Port(PortError::Network(_))
+            | SyncError::HttpStatus { .. }
+            | SyncError::PreparationExhausted { .. }
+            | SyncError::AmbiguousPreparationOutcome(_)
+    )
 }
 
 /// One folder of a batch query, whose initial uncited answer must be decoded
@@ -234,5 +280,38 @@ fn collect_strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
             .values()
             .for_each(|field| collect_strings(field, found)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_http_answer_failure, subject_of};
+    use crate::sync::SyncError;
+    use crate::sync::recipient_checkpoints::Recipient;
+
+    #[test]
+    fn historical_member_envelopes_stay_keyed_separately_from_current_policy() {
+        let base = "https://api.example/principals/group/team/policy";
+        assert_eq!(subject_of(base), base);
+        assert_eq!(subject_of(&format!("{base}?cursor=p2")), base);
+        let h1 = format!("{base}/member-envelopes?stateHash=aaa");
+        let h2 = format!("{base}/member-envelopes?stateHash=bbb");
+        assert_eq!(subject_of(&h1), h1);
+        assert_ne!(subject_of(&h1), base);
+        assert_ne!(subject_of(&h1), subject_of(&h2));
+    }
+
+    #[test]
+    fn non_http_transient_errors_do_not_count_as_http_answer_failures() {
+        assert!(!is_http_answer_failure(&SyncError::RecipientBehind(
+            Recipient::Folder("ctr-1".to_owned()),
+        )));
+        assert!(is_http_answer_failure(&SyncError::HttpStatus {
+            status: 503,
+            code: None,
+            message: "later".to_owned(),
+            retry_after_ms: None,
+            body: None,
+        }));
     }
 }

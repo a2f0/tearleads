@@ -444,6 +444,26 @@ fn a_folder_that_never_verifies_is_read_five_times_and_once_for_each_new_listing
     assert!(device.shows("ctr-a"));
 }
 
+/// An unsigned future timestamp on a contradicted listing must never prevent a
+/// later honest listing with an earlier timestamp from restoring the folder.
+#[test]
+fn a_skewed_future_listing_does_not_wedge_a_later_honest_listing() {
+    let mut shared = Shared::new();
+    let folder = shared.share(&shared.private("ctr-a"), "write");
+    let found = answers(&[("ctr-a", Ok(folder))]);
+    let device = &mut shared.device;
+    device.remove(&["ctr-a"]);
+    let mut skewed = device.row("ctr-a", "ctr-wrong-parent");
+    skewed.updated_at = "9999-12-31T23:59:59Z".to_owned();
+    let _ = device.list(&[skewed]);
+    let bad_run = device.run(|request| folder_answer(&found, request));
+    assert!(!bad_run.shown() && !device.shows("ctr-a"));
+    // A later honest listing has an earlier server timestamp and still replaces it.
+    let _ = device.list(&[device.row("ctr-a", PARENT)]);
+    let good_run = device.run(|request| folder_answer(&found, request));
+    assert!(good_run.shown() && device.shows("ctr-a"));
+}
+
 #[test]
 fn a_folder_of_a_paused_organization_waits_without_a_request() {
     let mut shared = Shared::new();

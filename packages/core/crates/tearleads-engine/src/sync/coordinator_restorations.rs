@@ -137,6 +137,12 @@ impl SyncEngine {
             Err(err) => (step.take_outcome(), Some(err)),
         };
         self.request_listed_followups(&outcome.listed);
+        if outcome.listed.woken_create_intents {
+            self.request_local_intents_replay();
+        }
+        for (cid, doc_id) in &outcome.listed.metadata_sync_container_ids {
+            self.request_metadata_document_sync(cid.clone(), doc_id.clone());
+        }
         for cid in &outcome.listed.hydrated_container_ids {
             self.request_container_crawl(Some(cid.clone()));
         }

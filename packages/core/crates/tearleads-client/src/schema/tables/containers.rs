@@ -112,7 +112,7 @@ const CONTAINER_METADATA_REVALIDATIONS: TableDefinition = TableDefinition {
 ///   A later removal deletes the row.
 /// - `listed_row`: The listed row as JSON. Its organization, parent and access level give way
 ///   to the signed ones.
-/// - `listed_at`: The row's server time; an older listing does not replace a newer one.
+/// - `listed_at`: The row's server time as observed in the latest listing.
 /// - `root_lane`: Whether the root lane listed it, so that it is shown without its parent.
 /// - `tries`: Reads in this session that settled nothing. At 5 the folder waits for a new
 ///   listing or the next start.

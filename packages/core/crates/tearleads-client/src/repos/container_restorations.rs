@@ -44,10 +44,12 @@ pub fn count_container_removals<S: StoragePort + ?Sized>(
     })
 }
 
-/// Stores that `owed` has to be read, in place of an older listing of the folder.
+/// Stores that `owed` has to be read, replacing any earlier listing of the folder.
 ///
 /// A folder that has used up its tries gets one more for each new listing, so a
-/// server that keeps listing it causes no more reads than listings.
+/// server that keeps listing it causes no more reads than listings. Unsigned
+/// server timestamps never prevent a newer listing from replacing a stale or
+/// contradicted `listed_row`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -62,9 +64,8 @@ pub fn owe_container_restoration<S: StoragePort + ?Sized>(
            VALUES (?1, ?2, ?3, ?4, ?5)
            ON CONFLICT (container_id) DO UPDATE SET
              generation = excluded.generation,
-             listed_row = CASE WHEN excluded.listed_at >= held.listed_at
-                               THEN excluded.listed_row ELSE held.listed_row END,
-             listed_at = max(excluded.listed_at, held.listed_at),
+             listed_row = excluded.listed_row,
+             listed_at = excluded.listed_at,
              root_lane = max(excluded.root_lane, held.root_lane),
              tries = min(held.tries, ?6)"#,
         vec![
