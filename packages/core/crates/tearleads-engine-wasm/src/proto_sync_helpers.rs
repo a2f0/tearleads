@@ -6,6 +6,7 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::http::SessionContext;
+use tearleads_engine::sync::refused_moves::wake_refused_folder_moves;
 use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, SyncDeliverHttpResponseRequest,
     SyncStatus,
@@ -91,6 +92,7 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     parent_id: Option<String>,
     container_id: Option<String>,
     reset_backoff: bool,
+    retry_item_id: Option<&str>,
 ) -> Result<&'a WasmSyncRuntime, (&'static str, String)> {
     if parent_id.is_some() && container_id.is_some() {
         return Err(crate::cmd_errors::err_msg(
@@ -99,6 +101,15 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
         ));
     }
     let runtime = state.require_sync_mut()?;
+    if let Some(id) = retry_item_id {
+        let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        if wake_refused_folder_moves(&mut storage, Some(id), &now_iso)
+            .map_err(crate::cmd_errors::repo_err)?
+        {
+            runtime.engine.request_local_intents_replay();
+        }
+    }
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {

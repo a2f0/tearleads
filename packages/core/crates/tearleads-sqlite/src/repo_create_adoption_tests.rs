@@ -370,6 +370,7 @@ fn wake_two_factor_denied_skips_placement_reconciled_and_preserves_targets() {
         .unwrap()
         .unwrap();
     assert_eq!(rep.sync_status, LocalIntentSyncStatus::Pending);
+    assert_eq!((&rep.failure_code, &rep.last_error), (&None, &None));
     assert!(rep.replace_linked_containers);
     let rep_targets = list_intent_link_targets(&mut conn, &["i-rep".to_owned()]).unwrap();
     assert_eq!(rep_targets.get("i-rep").unwrap().len(), 2);

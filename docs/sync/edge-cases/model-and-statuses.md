@@ -33,9 +33,10 @@ Retry is mostly event-driven: a parked failure waits for a keystroke, a remote
 WebSocket event, startup priming, reconnect, session verification, the billing
 recovery signal, the Sync Status tray's "Sync now", Explorer's Outgoing /
 Incoming / Sync Lanes Refresh, the write queue's "Retry sync" action, or (for
-permission failures — document writes and parked document moves alike) the
-org-access-restored signal, which is gated on recorded failure evidence. An app
-restart re-attempts everything retriable. Bounded timers also run alongside
+refused document writes) the org-access-restored signal, which is gated on
+recorded failure evidence. A folder move the server refused has
+[wakes of its own](#waking-a-refused-move). An app restart re-attempts everything
+retriable. Bounded timers also run alongside
 those triggers, including the `1,000ms` cooldown on failed lane re-arms and busy
 SQLite refusals, a `60,000ms` watermarked HTTP catch-up poll while online and
 authenticated without an acknowledged WebSocket, accepted-move settlement
@@ -77,12 +78,39 @@ changes go first (row 38).
 `error` (item-level rollup) — some operation has a recorded `lastError` or
 durable document failure row. `blocked` outranks `error` in the rollup.
 
-`denied` (internal document-move `sync_status`) — parked after a `403`
-permission denial (row 7). Excluded from routine structural replays; projected
-to the write queue as operation status `pending` with `lastError` so the item
-rolls up to `error` (unless another operation on the same item is `blocked`).
-Flipped back to `pending` by the org-access-restored signal, manual "Retry
-sync", or once per app launch.
+`denied` (internal move `sync_status`) — parked after a `403` permission denial,
+or after the verified folders showed that the user may not make the move (row
+7). Excluded from routine structural replays; the write queue shows it as
+`blocked` with its reason.
+
+### Waking a refused move
+
+A refused folder move goes back to `pending` for one more try on each of these:
+
+- **The access returns.** A folder listing gives the user `admin` on the folder
+  and write access on its destination, where they lacked one of them before. A
+  listing that repeats the same levels wakes nothing.
+- **"Retry sync" on that item.** The other refused moves stay parked.
+- **An app launch or a sign-in.** A renewed session is neither.
+
+Nothing else wakes a move refused for its access. A move refused because the
+organization requires two-factor authentication (`two_factor_required`) also goes
+back on every new session, a renewed one included, and on "Sync now". The engine
+cannot tell whether a session has passed the second factor, so it tries.
+
+A woken move keeps its refusal code until it settles, so the write queue goes on
+showing it. It is written afresh from newly fetched folders, never from copies
+held since the refusal. A second refusal parks it again, so a move that is
+refused every time adds no requests to an idle sync.
+
+The newest intention wins. Moving the folder again replaces the refused move. A
+listing, or the verified folder fetched for the retry, that shows the folder
+moved elsewhere since cancels it, and so does a listing that shows it deleted. If
+the folder or its destination cannot be reached, the move stays parked with its
+reason.
+
+A refused document move has no wake yet, and stays parked until the user moves
+the document again or cancels the move.
 
 ## Typed sync refusal taxonomy
 

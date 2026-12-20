@@ -369,6 +369,8 @@ use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 pub use self::error::SyncError;
 mod primitives;
+/// Refused folder moves: what wakes them, and what makes them out of date.
+pub mod refused_moves;
 mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub(crate) use self::executor_authz::{

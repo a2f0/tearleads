@@ -1,0 +1,204 @@
+//! A refused folder move never overrides a newer one, and never vanishes without
+//! a reason.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::json;
+use tearleads_client::repos::intents::LocalIntentSyncStatus;
+
+use crate::tests_mutations::ROOT_ID;
+use crate::tests_refused_move_world::{
+    DEST, ELSEWHERE, FOLDER, NOTHING, World, listed, removed, restored, sent,
+};
+
+#[test]
+fn moving_the_folder_again_replaces_the_refused_move() {
+    let mut world = World::with_refused_move();
+    world.move_folder(FOLDER, ELSEWHERE);
+    let queued = world.queued_move(FOLDER).unwrap();
+    assert_eq!(queued.target_container_id, ELSEWHERE);
+    assert_eq!(queued.failure_code, None, "a new move, not a woken one");
+    world.relaunch();
+    assert_eq!(world.run(), [sent(FOLDER)]);
+    let parked = world.queued_move(FOLDER).unwrap();
+    assert_eq!(parked.target_container_id, ELSEWHERE);
+}
+
+#[test]
+fn a_listing_of_a_newer_move_cancels_the_refused_one() {
+    let mut world = World::with_refused_move();
+    let moved = listed(FOLDER, ELSEWHERE, "admin");
+    world.server.listed = vec![moved];
+    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    assert_eq!(world.run(), NOTHING);
+
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+    world.retry(FOLDER);
+    world.relaunch();
+    assert_eq!(world.run(), NOTHING);
+}
+
+#[test]
+fn a_refused_move_stays_visible_when_its_destination_is_gone() {
+    let mut world = World::with_refused_move();
+    world.server.removed = vec![removed(DEST, "deleted")];
+    assert_eq!(world.list(Vec::new()), NOTHING);
+    assert_eq!(world.parent_of(DEST), None, "the destination is gone here");
+    world.assert_parked(FOLDER);
+
+    world.retry(FOLDER);
+    assert_eq!(world.run(), NOTHING);
+    world.assert_parked(FOLDER);
+    world.relaunch();
+    assert_eq!(world.run(), NOTHING);
+    world.assert_parked(FOLDER);
+}
+
+#[test]
+fn a_refused_move_stays_visible_when_its_destination_cannot_be_read() {
+    let mut world = World::with_refused_move();
+    let _ = world.server.folders.remove(DEST);
+    world.retry(FOLDER);
+    let before = world.server.requests.len();
+    assert_eq!(world.run(), NOTHING, "refused before it could be sent");
+    assert!(
+        world.server.requests[before..]
+            .iter()
+            .any(|path| path.ends_with("/containers/writer-projections/query")),
+        "the server was asked"
+    );
+    world.assert_parked(FOLDER);
+}
+
+#[test]
+fn a_newer_move_listed_after_the_wake_still_wins() {
+    let mut world = World::with_refused_move();
+    world.start();
+    let woken = world.queued_move(FOLDER).unwrap();
+    assert_eq!(woken.sync_status, LocalIntentSyncStatus::Pending);
+
+    world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
+    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    let _ = world.run();
+    assert!(world.server.listed.is_empty(), "the listing was asked for");
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    assert_eq!(world.queued_move(FOLDER), None);
+}
+
+#[test]
+fn a_refused_move_of_a_deleted_folder_is_cancelled() {
+    let mut world = World::with_refused_move();
+    world.server.removed = vec![removed(FOLDER, "deleted")];
+    assert_eq!(world.list(Vec::new()), NOTHING);
+    assert_eq!(world.queued_move(FOLDER), None);
+    world.relaunch();
+    assert_eq!(world.run(), NOTHING);
+}
+
+#[test]
+fn a_new_move_of_a_deleted_folder_is_cancelled() {
+    let mut world = World::new();
+    world.start();
+    world.move_folder(FOLDER, DEST);
+    world.remove(FOLDER, "deleted");
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    assert_eq!(world.queued_move(FOLDER), None);
+}
+
+/// `FOLDER` is moved elsewhere after its own move was refused, and no listing has
+/// said so yet. Only the folder itself can tell.
+fn move_elsewhere_unseen(world: &mut World) {
+    let _ = world.server.folders.remove(FOLDER);
+    world.move_folder(FOLDER, DEST);
+    assert_eq!(world.run(), NOTHING, "refused before it could be sent");
+    world.serve_under(FOLDER, ELSEWHERE);
+}
+
+fn assert_newer_move_wins(world: &mut World) {
+    assert_eq!(world.run(), NOTHING, "the folder has been moved since");
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+}
+
+#[test]
+fn a_newer_move_seen_only_in_the_verified_folder_still_wins() {
+    let mut world = World::new();
+    move_elsewhere_unseen(&mut world);
+    world.assert_parked(FOLDER);
+    world.retry(FOLDER);
+    assert_newer_move_wins(&mut world);
+}
+
+#[test]
+fn a_newer_move_beats_one_that_waited_for_a_second_factor() {
+    let mut world = World::new();
+    world.server.refusal = json!({ "code": "organization_two_factor_required", "error": "2fa" });
+    move_elsewhere_unseen(&mut world);
+    let parked = world.queued_move(FOLDER).unwrap();
+    let state = (parked.sync_status, parked.failure_code.as_deref());
+    let waiting = (LocalIntentSyncStatus::Denied, Some("two_factor_required"));
+    assert_eq!(state, waiting);
+
+    world.set_session("bearer-second-factor");
+    assert_newer_move_wins(&mut world);
+}
+
+/// The access goes after the wake and before the move is sent.
+#[test]
+fn a_woken_move_waits_in_sight_for_a_folder_out_of_reach() {
+    let mut world = World::with_refused_move();
+    world.start();
+    let reason = world.queued_move(FOLDER).unwrap().last_error;
+    world.remove(FOLDER, "access_revoked");
+    assert_eq!(world.parent_of(FOLDER), None, "the folder is gone here");
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    world.assert_parked(FOLDER);
+    assert_eq!(world.queued_move(FOLDER).unwrap().last_error, reason);
+
+    let back = world.list(vec![restored(FOLDER)]);
+    assert_eq!(back, [sent(FOLDER)], "access is back");
+}
+
+/// As above, but only the destination stays out of reach.
+#[test]
+fn a_woken_move_waits_in_sight_for_a_destination_out_of_reach() {
+    let mut world = World::with_refused_move();
+    world.start();
+    // The folder is shown in its destination, so it goes along with it.
+    world.remove(DEST, "access_revoked");
+    assert_eq!(world.list(vec![restored(FOLDER)]), NOTHING);
+    // Restoring a fenced folder waits for credentials to verify its signed state.
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    let parents = (world.parent_of(FOLDER), world.parent_of(DEST));
+    assert_eq!(parents, (Some(ROOT_ID.to_owned()), None));
+    world.assert_parked(FOLDER);
+
+    let back = world.list(vec![restored(DEST)]);
+    assert_eq!(back, [sent(FOLDER)], "access is back");
+}
+
+#[test]
+fn a_new_move_is_not_dropped_for_a_folder_out_of_reach() {
+    let mut world = World::new();
+    world.start();
+    world.move_folder(FOLDER, DEST);
+    world.remove(FOLDER, "access_revoked");
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    let waiting = world.queued_move(FOLDER).expect("the move is still there");
+    assert_eq!(
+        (waiting.sync_status, waiting.failure_code.as_deref()),
+        (
+            LocalIntentSyncStatus::Denied,
+            Some("missing_local_container")
+        )
+    );
+
+    let back = world.list(vec![restored(FOLDER)]);
+    assert_eq!(back, [sent(FOLDER)], "access is back");
+}

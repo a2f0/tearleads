@@ -275,6 +275,9 @@ pub(super) fn exec_sql_text3<S: StoragePort + ?Sized>(
 /// Retry. Reconciled `document.placement` intents (`placement_reconciled`, whose
 /// link targets have already been cleared) stay parked.
 ///
+/// A folder move keeps its refusal, which marks it as woken: its replay fetches
+/// both folders again and looks for a newer move. Other intents lose theirs.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
@@ -285,8 +288,8 @@ pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
         storage,
         r#"UPDATE "local_intents"
            SET sync_status = 'pending',
-               failure_code = NULL,
-               last_error = NULL,
+               failure_code = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> 'cancelled' THEN failure_code END,
+               last_error = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> 'cancelled' THEN last_error END,
                updated_at = ?1
            WHERE sync_status = 'denied'
              AND failure_code = 'two_factor_required'

@@ -263,6 +263,7 @@ fn sync_service_lifecycle_credentials_events_and_reset() -> TestRes<()> {
             parent_id: None,
             container_id: None,
             reset_backoff: false,
+            retry_item_id: None,
         },
     )?;
     let _: SyncRefreshRootLaneResponse = h.call(
