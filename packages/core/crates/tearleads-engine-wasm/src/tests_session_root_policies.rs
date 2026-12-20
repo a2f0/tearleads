@@ -4,7 +4,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::containers::{upsert_container, upsert_verified_session_root};
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
+use tearleads_client::repos::containers::{
+    ContainerRecord, upsert_container, upsert_verified_session_root,
+};
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -16,12 +19,17 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{
     Reader, build_shared_container_fixture, projection_batch,
 };
-use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
-use crate::tests_live_sync_fixtures::{LiveActor, call_ok, deliver_http_json, find_http_effect};
+use crate::tests_live_sync::{
+    CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, USER_ID, empty_sync_ok_response, seed_synced_note,
+    setup_authed_engine,
+};
+use crate::tests_live_sync_fixtures::{
+    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+};
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 use crate::tests_session_root::{
     answer_projection, ask_root, name_root, pin_identity, remote_root_row, replay_step, root_batch,
-    root_incidents, verified_root,
+    root_incidents, selected_root, verified_root,
 };
 use crate::tests_session_root_answers::{
     BOBS_ORG, SHARED, engine_that_lists_bobs_root, engine_without_own_pin,
@@ -30,6 +38,7 @@ use crate::tests_session_root_answers::{
 const ORIGIN: &str = "https://api.example";
 const GROUP_ID: &str = "88888888-8888-4888-8888-888888888888";
 const NOTE: &str = "note-1";
+const KNOWN_NOTE: &str = "known-note";
 
 /// A root to check, and who signed it.
 struct Check {
@@ -100,13 +109,48 @@ impl Check {
 
     /// Writes a note, as the page does.
     fn write_note(&mut self, container_id: &str, organization_id: &str) -> Value {
+        self.save_note(container_id, organization_id);
+        replay_step(&self.host, &mut self.state)
+    }
+
+    fn save_note(&mut self, container_id: &str, organization_id: &str) {
         let note = json!({
             "localId": NOTE, "containerId": container_id, "organizationId": organization_id,
             "documentKind": "note", "title": "note", "text": "note", "userId": USER_ID,
             "runtimePeerSeed": RUNTIME_SEED,
         });
         let _ = call_ok(&self.host, &mut self.state, "saveDocument", &note);
-        replay_step(&self.host, &mut self.state)
+    }
+
+    /// The server's id of the note, which it has once it is uploaded.
+    fn note_on_server(&self) -> Option<String> {
+        let mut storage = HostStoragePort::new(&self.host);
+        let note = get_document(&mut storage, "documents", NOTE).unwrap();
+        note.expect("the note is not lost").document_id
+    }
+
+    /// Answers until an edit of the known note was uploaded, and asserts that
+    /// nothing else is asked for before. No time passes.
+    fn uploads_an_edit(&mut self, mut step: Value, projection: &Value) {
+        let mut asked = Vec::new();
+        while let Some((id, _, url, body)) = find_http_effect(&step) {
+            asked.push(url.trim_start_matches(ORIGIN).to_owned());
+            if url.ends_with(&format!("/documents/{DOC_ID}/sync")) {
+                let updates = body["outgoingUpdates"].as_array().unwrap();
+                let sent = updates.iter().map(|u| u["id"].as_str().unwrap().to_owned());
+                let sent: Vec<String> = sent.collect();
+                assert!(!sent.is_empty(), "{body}");
+                let stored = empty_sync_ok_response(&sent);
+                let _ = deliver_http_json(&self.host, &mut self.state, id, 200, &stored);
+                return;
+            }
+            assert!(
+                url.ends_with("/documents/writer-projections/query"),
+                "{asked:?}"
+            );
+            step = deliver_http_json(&self.host, &mut self.state, id, 200, projection);
+        }
+        panic!("no edit was sent: {asked:?}, then {step}");
     }
 
     /// Lets an hour pass in which the server hands out the root and refuses
@@ -178,6 +222,29 @@ fn a_policy_that_cannot_be_read_leaves_the_root_to_be_checked_again() {
     }
 }
 
+/// This install has verified the group as one of another organization. No
+/// connection changes that, so the check is not repeated.
+#[test]
+fn a_root_that_names_a_group_of_another_organization_is_refused() {
+    for mut check in checks() {
+        let case = format!("{}, {:?}", check.organization_id, check.owner);
+        let _ = pin_principal_policy_owner(
+            &mut HostStoragePort::new(&check.host),
+            "group",
+            GROUP_ID,
+            "org-of-somebody-else",
+        )
+        .unwrap();
+        let root = check.root_with_a_group();
+        let step = replay_step(&check.host, &mut check.state);
+        let _ = answer_projection(&check.host, &mut check.state, &step, 200, &root);
+        assert_eq!(check.known_root(), None, "{case}");
+        assert_eq!(root_incidents(&check.host).len(), 1, "{case}");
+        check.host.advance_ms(600_000);
+        assert_eq!(selected_root(&check.host, &check.state), None, "{case}");
+    }
+}
+
 /// The server could otherwise say who the user is, and name a root to match.
 #[test]
 fn a_listed_root_is_not_checked_before_the_users_own_identity_is_pinned() {
@@ -221,14 +288,58 @@ fn no_key_is_wrapped_for_a_root_whose_policy_is_unreadable() {
         let asked = check.an_hour_without_policies(step);
         let [folder, _] = only_reads(&asked, &case);
         assert!(folder > 0, "{case}");
-        let mut storage = HostStoragePort::new(&check.host);
-        let note = get_document(&mut storage, "documents", NOTE)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            note.document_id, None,
-            "{case}: it is not sent, and not lost"
+        assert_eq!(check.note_on_server(), None, "{case}: it is not sent");
+    }
+}
+
+/// Only work that shares the lane of the check waits with it, and the sync status
+/// says so: a page takes a new note for finished when no lane reports an error.
+/// Edits of a note that the server has go out between two tries of the check.
+#[test]
+fn edits_of_a_known_note_go_out_while_the_users_own_root_keeps_failing() {
+    let [mut check, _, _] = checks();
+    let folder = ContainerRecord {
+        parent_id: Some("a-folder-out-of-sight".to_owned()),
+        ..remote_root_row(CTR_ID, ORG_ID)
+    };
+    upsert_container(&mut HostStoragePort::new(&check.host), &folder).unwrap();
+    let known = build_doc_projection_fixture(&check.host, ORG_ID, CTR_ID, DOC_ID, &check.founder);
+    let mut step = replay_step(&check.host, &mut check.state);
+    check.save_note(CTR_ID, ORG_ID);
+    seed_synced_note(&check.host, &mut check.state, KNOWN_NOTE, "first");
+    let session = json!({
+        "appKind": "documents", "localId": KNOWN_NOTE, "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let _ = call_ok(
+        &check.host,
+        &mut check.state,
+        "openDocumentSession",
+        &session,
+    );
+
+    for text in ["second", "third", "fourth"] {
+        let edit = json!({
+            "localId": KNOWN_NOTE, "commitMode": "immediate",
+            "edit": { "kind": "setText", "text": text },
+        });
+        let _ = call_ok(
+            &check.host,
+            &mut check.state,
+            "applyDocumentSessionEdit",
+            &edit,
         );
+        let later = json!({ "error": "later" });
+        let failed = answer_projection(&check.host, &mut check.state, &step, 503, &later);
+        check.uploads_an_edit(failed, &known.projection);
+
+        assert_eq!(check.known_root(), None, "{text}");
+        assert_eq!(check.note_on_server(), None, "{text}: the new note waits");
+        let status = call_ok(&check.host, &mut check.state, "syncStatus", &json!({}));
+        let failure = &status["lastLaneErrors"]["struct:intents"];
+        assert!(failure.to_string().contains("503"), "{text}: {status}");
+        // The check is due again.
+        check.host.advance_ms(60_000);
+        step = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
     }
 }
 

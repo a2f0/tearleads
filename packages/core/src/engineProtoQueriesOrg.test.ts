@@ -6,7 +6,7 @@ import {
   buildListAllDocumentsRequest,
   buildSearchDocumentsRequest,
 } from "./engineProtoQueryMappers";
-import { createEngineProtoClients } from "./engineWasm";
+import { createAsyncEngineHost, createEngineProtoClients } from "./engineWasm";
 import { openMemoryEngineWasmHost } from "./engineWasm.testUtils";
 import { encodeBase64 } from "./engineWasmCodec";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
@@ -309,6 +309,79 @@ describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
       );
     } finally {
       engine.close();
+    }
+  });
+
+  test("names the verified root of an organization and the root of this device", async () => {
+    const { close, db, host } = await openMemoryEngineWasmHost({
+      runtimePeerSeed: "wasm-root-seed",
+    });
+    const ask = (organizationId: string | null, ownerUserId: string | null) =>
+      host.getOrganizationRoot({
+        identityTrustDomain: "api.example",
+        organizationId,
+        ownerUserId,
+      });
+    try {
+      host.migrateSchema();
+      expect(ask(null, null)).toEqual({
+        localRootContainerId: null,
+        rootContainerId: null,
+      });
+      const { containerId } = host.bootstrapLocalRootContainer();
+      expect(ask("org-bob", null)).toEqual({
+        localRootContainerId: containerId,
+        rootContainerId: null,
+      });
+
+      db.run(
+        `INSERT INTO verified_session_roots (
+           organization_id, container_id, create_signer_user_id,
+           root_container_id, root_create_signer_user_id
+         ) VALUES ('org-bob', 'root-bob', 'bob', 'root-bob', 'bob')`,
+      );
+      expect(ask("org-bob", null).rootContainerId).toBe("root-bob");
+      const pqc = createPqcClient(createNativeCoreTransport());
+      for (const [seed, userId] of [
+        [0x61, "alice"],
+        [0x62, "bob"],
+      ] as const) {
+        const dsa = pqc.mlDsa87Keygen({ seed: new Uint8Array(32).fill(seed) });
+        const kem = pqc.mlKem1024Keygen({
+          seed: new Uint8Array(64).fill(seed),
+        });
+        expect(ask("org-bob", userId).rootContainerId).toBeNull();
+        host.setIdentityAccountBinding({
+          encapsulationPublicKeyBase64: encodeBase64(kem.publicKey),
+          identityTrustDomain: "api.example",
+          provenance: "self",
+          signingPublicKeyBase64: encodeBase64(dsa.publicKey),
+          userId,
+        });
+      }
+      expect(ask("org-bob", "bob").rootContainerId).toBe("root-bob");
+      expect(ask("org-bob", "alice").rootContainerId).toBeNull();
+
+      const asyncHost = createAsyncEngineHost(
+        { dispatch: async (request) => host.callRawProto(request) },
+        "wasm-root-seed",
+      );
+      const input = {
+        identityTrustDomain: "api.example",
+        organizationId: "org-bob",
+        ownerUserId: "bob",
+      };
+      expect(await asyncHost.getOrganizationRoot(input)).toEqual({
+        localRootContainerId: containerId,
+        rootContainerId: "root-bob",
+      });
+      expect(
+        captureCoreErrorCode(() =>
+          host.getOrganizationRoot({ ...input, identityTrustDomain: "" }),
+        ),
+      ).toBe(ErrorCode.INVALID_ARGUMENT);
+    } finally {
+      close();
     }
   });
 
