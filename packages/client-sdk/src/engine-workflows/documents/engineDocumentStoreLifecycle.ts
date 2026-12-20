@@ -1,23 +1,26 @@
-import type {
-  EngineDocumentSessionSnapshot,
-  EngineOpenDocumentSessionInput,
-} from "@tearleads/core/engine-wasm";
+import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
-import { subscribeEngineSliceUpdates } from "../engineSliceUpdates";
+import { refreshEngineUnsavedDocuments } from "../engineDocumentWritesRegistry";
+import {
+  buildOpenSessionParams,
+  runEngineOpenSessionEffect,
+} from "./engineDocumentOpen";
 import {
   type EngineDocumentSessionEvent,
   transitionEngineDocumentSession,
 } from "./engineDocumentSessionMachine";
-import {
-  mapEngineSessionToDocumentSnapshot,
-  normalizeInitialFields,
-} from "./engineDocumentStoreHelpers";
-import { applyInitialRowsToCreatedSession } from "./engineDocumentStoreMutations";
+import { mapEngineSessionToDocumentSnapshot } from "./engineDocumentStoreHelpers";
 import {
   createInitialStoreState,
+  type EngineDocumentOpenOutcome,
   type EngineDocumentStoreOptions,
   type EngineDocumentStoreState,
+  recordedStorageKey,
+  unsavedReasonOf,
 } from "./engineDocumentStoreState";
+
+import { attachEngineDocumentSubscriptions } from "./engineDocumentSubscriptions";
+import { showTypedFields } from "./engineDocumentTypedFields";
 
 export {
   createInitialStoreState,
@@ -25,37 +28,22 @@ export {
   type EngineDocumentStoreState,
 };
 
-function buildOpenSessionParams(
-  localId: string,
-  state: EngineDocumentStoreState,
-  overrideCreateIfMissing?: boolean,
-): EngineOpenDocumentSessionInput {
-  const { config, runtime } = state;
-  const fields = normalizeInitialFields(config.initialStructuredFields);
-  return {
-    ...(config.containerId ? { containerId: config.containerId } : {}),
-    createIfMissing: overrideCreateIfMissing ?? config.createIfMissing,
-    ...(config.deferInitialUpdate ? { deferInitialUpdate: true } : {}),
-    ...(config.documentId ? { documentId: config.documentId } : {}),
-    documentKind: config.initialDocumentKind,
-    ...(fields ? { initialFields: fields } : {}),
-    ...(config.initialText.length > 0
-      ? { initialText: config.initialText }
-      : {}),
-    localId,
-    ...(runtime.auth.organizationId
-      ? { organizationId: runtime.auth.organizationId }
-      : {}),
-    ...(runtime.auth.userId ? { userId: runtime.auth.userId } : {}),
-  };
-}
-
 function flushOpenWaiters(
   state: EngineDocumentStoreState,
-  result: boolean,
+  outcome: EngineDocumentOpenOutcome,
 ): void {
   const waiters = state.openWaiters.splice(0, state.openWaiters.length);
-  for (const resolve of waiters) resolve(result);
+  for (const resolve of waiters) resolve(outcome);
+}
+
+/** The outcome for everybody who waits for a document that is not open now. */
+function closedOutcome(
+  event: EngineDocumentSessionEvent,
+): EngineDocumentOpenOutcome {
+  const isEngineLost =
+    event.type === "engine-restarted" ||
+    (event.type === "open-failed" && event.cause === "engine-lost");
+  return isEngineLost ? "engine-lost" : "failed";
 }
 
 function flushCloseWaiters(state: EngineDocumentStoreState): void {
@@ -63,83 +51,23 @@ function flushCloseWaiters(state: EngineDocumentStoreState): void {
   for (const resolve of waiters) resolve();
 }
 
-function attachEngineDocumentSubscriptions(
-  client: EngineClient,
-  localId: string,
+/**
+ * The slots whose file was found lost and is still the recorded one. Another
+ * recorded file is a new copy, so its slot is no longer lost.
+ */
+function stillLostFiles(
   state: EngineDocumentStoreState,
-  emit: () => void,
-  applySessionSnapshot: (session: EngineDocumentSessionSnapshot) => void,
-): void {
-  if (!state.unsubscribeSyncStatus) {
-    let active = true;
-    const applySyncStatus = (status: {
-      readonly pendingAttachmentSyncs: ReadonlyArray<{
-        readonly documentId: string;
-        readonly localId: string;
-      }>;
-      readonly pendingDocumentSyncs: ReadonlyArray<{
-        readonly documentId: string;
-        readonly localId: string;
-      }>;
-    }) => {
-      if (!active) return;
-      const docId = state.config.documentId ?? state.snapshot.documentId;
-      const matchesDoc = (p: {
-        readonly documentId: string;
-        readonly localId: string;
-      }) => p.localId === localId || (docId !== null && p.documentId === docId);
-      const nextSyncing =
-        status.pendingDocumentSyncs.some(matchesDoc) ||
-        status.pendingAttachmentSyncs.some(matchesDoc);
-      if (nextSyncing !== state.syncing) {
-        state.syncing = nextSyncing;
-        state.snapshot = { ...state.snapshot, syncing: nextSyncing };
-        emit();
-      }
-    };
-    const unsubscribe = client.onSyncStatus(applySyncStatus);
-    state.unsubscribeSyncStatus = () => {
-      active = false;
-      unsubscribe();
-    };
-    void client
-      .dispatch({ method: "syncStatus" })
-      .then((res) => {
-        if (res.kind === "syncStatus") {
-          applySyncStatus(res.status);
-        }
-      })
-      .catch(() => undefined);
-  }
-  if (!state.unsubscribeSlice) {
-    state.unsubscribeSlice = subscribeEngineSliceUpdates(
-      client,
-      "document-session",
-      (sliceState) => {
-        if (state.sessionState.status !== "open") return;
-        if (sliceState.document === null) return;
-        const activeSessionId = state.sessionState.sessionId;
-        const refreshSeq = ++state.sliceRefreshSeq;
-        void client
-          .dispatch({
-            method: "openDocumentSession",
-            params: buildOpenSessionParams(localId, state, false),
-          })
-          .then((res) => {
-            if (
-              res.kind === "documentSessionSnapshot" &&
-              refreshSeq === state.sliceRefreshSeq &&
-              state.sessionState.status === "open" &&
-              state.sessionState.sessionId === activeSessionId
-            ) {
-              applySessionSnapshot(res.snapshot);
-            }
-          })
-          .catch(() => undefined);
-      },
-      { localId },
-    );
-  }
+  session: EngineDocumentSessionSnapshot,
+): ReadonlySet<string> {
+  return new Set(
+    session.attachments
+      .filter(
+        ({ slotId, storageKey }) =>
+          state.statusBySlot[slotId] === "unavailable" &&
+          recordedStorageKey(state, slotId) === storageKey,
+      )
+      .map(({ slotId }) => slotId),
+  );
 }
 
 function applyEngineSessionSnapshotToState(
@@ -147,6 +75,8 @@ function applyEngineSessionSnapshotToState(
   session: EngineDocumentSessionSnapshot,
   emit: () => void,
 ): void {
+  const lostFiles = stillLostFiles(state, session);
+  state.engineSession = session;
   state.unsavedLocalEdits = session.unsavedLocalEdits;
   state.config.deferInitialUpdate = session.deferInitialUpdate;
   if (session.documentId) state.config.documentId = session.documentId;
@@ -159,13 +89,18 @@ function applyEngineSessionSnapshotToState(
     }
   }
   for (const att of session.attachments) {
+    if (lostFiles.has(att.slotId)) continue;
     if (typeof att.storageKey === "string" && att.storageKey.length > 0) {
       nextStorageKeys[att.slotId] = att.storageKey;
     }
   }
   state.storageKeysBySlot = nextStorageKeys;
   state.statusBySlot = Object.fromEntries(
-    Object.entries(state.statusBySlot).filter(([k]) => activeSlots.has(k)),
+    Object.entries(state.statusBySlot).filter(
+      ([slotId, status]) =>
+        activeSlots.has(slotId) &&
+        (status !== "unavailable" || lostFiles.has(slotId)),
+    ),
   );
   const mapped = mapEngineSessionToDocumentSnapshot(session, state.snapshot, {
     attachmentStatusBySlotId: { ...state.statusBySlot },
@@ -175,64 +110,16 @@ function applyEngineSessionSnapshotToState(
   });
   state.snapshot = {
     ...mapped,
-    ...(state.optimisticText !== null ? { text: state.optimisticText } : {}),
-    ...(state.optimisticStructuredFields !== null
-      ? { structuredFields: state.optimisticStructuredFields }
+    ...(state.typedText.status !== "none"
+      ? { text: state.typedText.text }
       : {}),
+    structuredFields: showTypedFields(
+      state.typedFields,
+      mapped.structuredFields,
+    ),
+    unsaved: unsavedReasonOf(state) ?? undefined,
   };
   emit();
-}
-
-async function runEngineOpenSessionEffect(input: {
-  readonly applySessionSnapshot: (
-    session: EngineDocumentSessionSnapshot,
-  ) => void;
-  readonly client: EngineClient;
-  readonly dispatchEvent: (event: EngineDocumentSessionEvent) => void;
-  readonly localId: string;
-  readonly requestId: number;
-  readonly state: EngineDocumentStoreState;
-}): Promise<void> {
-  const { applySessionSnapshot, client, dispatchEvent, localId, requestId } =
-    input;
-  const { state } = input;
-  try {
-    const response = await client.dispatch({
-      method: "openDocumentSession",
-      params: buildOpenSessionParams(localId, state),
-    });
-    if (response.kind !== "documentSessionSnapshot") {
-      dispatchEvent({ requestId, type: "open-failed" });
-      return;
-    }
-    const stillWantsOpen =
-      state.sessionState.status === "opening" &&
-      state.sessionState.requestId === requestId &&
-      state.sessionState.closeWhenDone === "none";
-    if (stillWantsOpen) {
-      applySessionSnapshot(response.snapshot);
-      if (response.snapshot.created === true) {
-        await applyInitialRowsToCreatedSession({
-          applySessionSnapshot,
-          client,
-          initialRows: state.config.initialRows,
-          localId,
-          userId: state.runtime.auth.userId,
-        });
-      }
-    }
-    dispatchEvent({
-      nextRequestId: ++state.nextRequestId,
-      requestId,
-      type: "open-succeeded",
-    });
-  } catch (error) {
-    state.runtime.util.logError?.(
-      "Failed to open engine document session",
-      error,
-    );
-    dispatchEvent({ requestId, type: "open-failed" });
-  }
 }
 
 function createSessionMachineDriver(input: {
@@ -250,13 +137,19 @@ function createSessionMachineDriver(input: {
     if (
       state.listeners.size === 0 &&
       state.retainCount === 0 &&
-      state.sessionState.status === "idle" &&
+      (state.sessionState.status === "gone" ||
+        // What was refused is shown again with the document, and goes along with
+        // its next edit. A document that can only be read never has a next one.
+        (state.sessionState.status === "idle" &&
+          unsavedReasonOf(state) !== "refused")) &&
       state.queuedWriteCount === 0
     ) {
       state.unsubscribeSyncStatus?.();
       state.unsubscribeSyncStatus = null;
       state.unsubscribeSlice?.();
       state.unsubscribeSlice = null;
+      state.unsubscribeEngineRestart?.();
+      state.unsubscribeEngineRestart = null;
       onIdleUnused();
     }
   };
@@ -284,12 +177,12 @@ function createSessionMachineDriver(input: {
     const next = transitionEngineDocumentSession(state.sessionState, event);
     state.sessionState = next.state;
     if (next.state.status === "open") {
-      flushOpenWaiters(state, true);
+      flushOpenWaiters(state, "open");
       scheduleCloseIfUnretainedIdle();
     } else if (next.state.status === "suspended") {
       flushCloseWaiters(state);
-    } else if (next.state.status === "idle") {
-      flushOpenWaiters(state, false);
+    } else if (next.state.status === "idle" || next.state.status === "gone") {
+      flushOpenWaiters(state, closedOutcome(event));
       flushCloseWaiters(state);
       releaseSubscriptionsIfUnused();
     } else if (
@@ -297,7 +190,7 @@ function createSessionMachineDriver(input: {
       next.state.mode === "release" &&
       !next.state.reopenWhenDone
     ) {
-      flushOpenWaiters(state, false);
+      flushOpenWaiters(state, "failed");
     }
     if (next.effect.kind === "dispatch-open") {
       void runEngineOpenSessionEffect({
@@ -358,15 +251,99 @@ async function refreshOpenDocumentSnapshot(
   }
 }
 
+/** Shows what was typed and is not confirmed yet, or no longer waits for it. */
+function showUnconfirmedInput(
+  state: EngineDocumentStoreState,
+  emit: () => void,
+): void {
+  const { engineSession, typedFields, typedText } = state;
+  state.snapshot = {
+    ...state.snapshot,
+    structuredFields: showTypedFields(
+      typedFields,
+      engineSession?.structuredFields ?? state.snapshot.structuredFields,
+    ),
+    text:
+      typedText.status === "none"
+        ? (engineSession?.text ?? state.snapshot.text)
+        : typedText.text,
+    unsaved: unsavedReasonOf(state) ?? undefined,
+  };
+  emit();
+}
+
+interface SessionDriver {
+  readonly dispatchEvent: (event: EngineDocumentSessionEvent) => void;
+  readonly ensureInitialized: () => Promise<boolean>;
+  readonly state: EngineDocumentStoreState;
+}
+
+/** Opens the document again when another engine takes over. */
+function subscribeToEngineRestart(
+  client: EngineClient,
+  { dispatchEvent, ensureInitialized, state }: SessionDriver,
+): void {
+  state.unsubscribeEngineRestart ??=
+    client.onEngineRestart?.(() => {
+      if (state.sessionState.status === "idle" && state.retainCount > 0) {
+        void ensureInitialized();
+        return;
+      }
+      dispatchEvent({
+        requestId: ++state.nextRequestId,
+        type: "engine-restarted",
+      });
+    }) ?? null;
+}
+
+async function runWhileSessionClosed<T>(
+  { dispatchEvent, ensureInitialized, state }: SessionDriver,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (state.sessionState.status !== "suspended") {
+    await new Promise<void>((resolve) => {
+      state.closeWaiters.push(resolve);
+      dispatchEvent({
+        requestId: ++state.nextRequestId,
+        type: "exclusive-close-requested",
+      });
+    });
+  }
+  try {
+    return await work();
+  } finally {
+    const shouldReopen =
+      state.retainCount > 0 ||
+      (state.sessionState.status === "suspended" &&
+        state.sessionState.resumeWhenReleased);
+    dispatchEvent({
+      requestId: ++state.nextRequestId,
+      retainHeld: state.retainCount > 0,
+      type: "exclusive-released",
+    });
+    if (shouldReopen) {
+      await ensureInitialized();
+    }
+  }
+}
+
 export function createDocumentStoreLifecycle(
   client: EngineClient,
   localId: string,
   state: EngineDocumentStoreState,
-  onIdleUnused: () => void,
+  on: {
+    readonly onIdleUnused: () => void;
+    /** No sync of the document is waiting or under way any more. */
+    readonly onSynced: () => void;
+    /** A status says that sync runs for the user. Comes often. */
+    readonly onSyncReady: () => void;
+  },
 ) {
   const emit = () => {
     for (const listener of Array.from(state.listeners)) listener();
+    refreshEngineUnsavedDocuments(client);
   };
+  const showUnconfirmed = () => showUnconfirmedInput(state, emit);
   const applySessionSnapshot = (session: EngineDocumentSessionSnapshot) =>
     applyEngineSessionSnapshotToState(state, session, emit);
   const {
@@ -378,19 +355,22 @@ export function createDocumentStoreLifecycle(
     applySessionSnapshot,
     client,
     localId,
-    onIdleUnused,
+    onIdleUnused: on.onIdleUnused,
     state,
   });
 
-  const ensureInitialized = (): Promise<boolean> => {
+  const openSession = (): Promise<EngineDocumentOpenOutcome> => {
     if (state.sessionState.status === "open" && state.snapshot.ready) {
       scheduleCloseIfUnretainedIdle();
-      return Promise.resolve(true);
+      return Promise.resolve("open");
     }
-    if (state.runtime.infra.dbStatus !== "ready") {
-      return Promise.resolve(false);
+    if (
+      state.runtime.infra.dbStatus !== "ready" ||
+      state.sessionState.status === "gone"
+    ) {
+      return Promise.resolve("failed");
     }
-    return new Promise<boolean>((resolve) => {
+    return new Promise((resolve) => {
       state.openWaiters.push(resolve);
       dispatchEvent({
         requestId: ++state.nextRequestId,
@@ -399,36 +379,9 @@ export function createDocumentStoreLifecycle(
     });
   };
 
-  const runExclusiveWhileClosed = async <T>(
-    work: () => Promise<T>,
-  ): Promise<T> => {
-    if (state.sessionState.status !== "suspended") {
-      await new Promise<void>((resolve) => {
-        state.closeWaiters.push(resolve);
-        dispatchEvent({
-          requestId: ++state.nextRequestId,
-          type: "exclusive-close-requested",
-        });
-      });
-    }
-    try {
-      return await work();
-    } finally {
-      const shouldReopen =
-        state.retainCount > 0 ||
-        (state.sessionState.status === "suspended" &&
-          state.sessionState.resumeWhenReleased);
-      dispatchEvent({
-        requestId: ++state.nextRequestId,
-        retainHeld: state.retainCount > 0,
-        type: "exclusive-released",
-      });
-      if (shouldReopen) {
-        await ensureInitialized();
-      }
-    }
-  };
+  const ensureInitialized = async () => (await openSession()) === "open";
 
+  const driver: SessionDriver = { dispatchEvent, ensureInitialized, state };
   const refreshOpenSnapshot = (): Promise<void> =>
     refreshOpenDocumentSnapshot(client, localId, state, applySessionSnapshot);
 
@@ -436,20 +389,30 @@ export function createDocumentStoreLifecycle(
     applySessionSnapshot,
     emit,
     ensureInitialized,
-    ensureSubscriptions: () =>
-      attachEngineDocumentSubscriptions(
-        client,
-        localId,
-        state,
-        emit,
+    ensureSubscriptions: () => {
+      subscribeToEngineRestart(client, driver);
+      attachEngineDocumentSubscriptions(client, localId, state, {
         applySessionSnapshot,
-      ),
+        emit,
+        onSynced: on.onSynced,
+        onSyncReady: on.onSyncReady,
+      });
+    },
     isRetained: () => state.retainCount > 0,
     isSessionOpen: () => state.sessionState.status === "open",
+    loseSession: (sessionId: number) =>
+      dispatchEvent({
+        requestId: ++state.nextRequestId,
+        sessionId,
+        type: "session-lost",
+      }),
+    openSession,
     refreshOpenSnapshot,
     releaseSubscriptionsIfUnused,
     requestCloseIfUnretained,
-    runExclusiveWhileClosed,
+    runExclusiveWhileClosed: <T>(work: () => Promise<T>) =>
+      runWhileSessionClosed(driver, work),
     scheduleCloseIfUnretainedIdle,
+    showUnconfirmed,
   };
 }

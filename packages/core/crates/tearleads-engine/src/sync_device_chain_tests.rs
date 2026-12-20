@@ -260,11 +260,11 @@ struct FixtureKeys {
     dev_kem_fp: String,
 }
 
-fn generate_fixture_keys() -> FixtureKeys {
-    let (root_sign_pub, root_sign_priv) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
-    let (root_rec_pub, _) = ml_kem1024_keygen(&[0x11_u8; 64]).unwrap();
-    let (dev_sign_pub, dev_sign_priv) = ml_dsa87_keygen(&[0x12_u8; 32]).unwrap();
-    let (dev_kem_pub, dev_kem_priv) = ml_kem1024_keygen(&[0x13_u8; 64]).unwrap();
+fn generate_fixture_keys(seed: u8) -> FixtureKeys {
+    let (root_sign_pub, root_sign_priv) = ml_dsa87_keygen(&[seed; 32]).unwrap();
+    let (root_rec_pub, _) = ml_kem1024_keygen(&[seed + 1; 64]).unwrap();
+    let (dev_sign_pub, dev_sign_priv) = ml_dsa87_keygen(&[seed + 2; 32]).unwrap();
+    let (dev_kem_pub, dev_kem_priv) = ml_kem1024_keygen(&[seed + 3; 64]).unwrap();
     FixtureKeys {
         root_sign_fp: hex_lower(&sha256_bytes(&root_sign_pub)),
         root_rec_fp: hex_lower(&sha256_bytes(&root_rec_pub)),
@@ -307,9 +307,14 @@ fn build_v2_variants(
 }
 
 pub(crate) fn build_device_chain_fixture() -> DeviceChainFixture {
+    build_device_chain_fixture_of(0x10)
+}
+
+/// The same user with the root and device keys that are made from `seed`.
+pub(crate) fn build_device_chain_fixture_of(seed: u8) -> DeviceChainFixture {
     let user_id = "11111111-1111-4111-8111-111111111111";
     let dev_id = "22222222-2222-4222-8222-222222222222";
-    let k = generate_fixture_keys();
+    let k = generate_fixture_keys(seed);
     let ep1_secret = [0x41_u8; 32];
     let ep2_secret = [0x42_u8; 32];
     let ep1_pair = derive_user_encryption_key_pair(&ep1_secret).unwrap();

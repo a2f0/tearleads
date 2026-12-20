@@ -14,11 +14,22 @@ impl Groups {
     /// state from before this device last wrote to them, and the incidents that
     /// were recorded for it.
     fn refusal_of_the_first_state(&mut self, operation: &str, change: &Value) -> (String, usize) {
-        let (id, _, url, _) = first_http(&self.ask(operation, change));
-        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let asked = self.ask(operation, change);
         let first = projection_batch(ORG_ID, &[&self.container]);
-        let done = deliver_json(&self.host, &mut self.state, id, 200, &first);
-        assert_eq!(done["effects"], json!([]), "{done}");
+        self.refusal_after_reading(&asked, &first)
+    }
+
+    /// The refusal to a change once the server has sent `answer` for the container
+    /// that the engine asked for, and the incidents that were recorded for it.
+    pub(super) fn refusal_after_reading(
+        &mut self,
+        asked: &Value,
+        answer: &Value,
+    ) -> (String, usize) {
+        let (id, _, url, _) = first_http(asked);
+        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let done = deliver_json(&self.host, &mut self.state, id, 200, answer);
+        assert_eq!(done["activeHttpRequestIds"], json!([]), "{done}");
         let result = &done["lastWorkflowResult"];
         assert_eq!(result["ok"], false, "{result}");
         let mut storage = HostStoragePort::new(&self.host);
@@ -94,4 +105,24 @@ fn a_kept_container_behind_the_one_verified_is_asked_for_again() {
     let asked = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
     let (_, _, url, _) = first_http(&asked);
     assert!(url.ends_with("/writer-projections/query"), "{url}");
+}
+
+/// The keys held for Bob are not the ones that his entry would commit to.
+#[test]
+fn no_group_key_goes_to_an_identity_that_the_policy_does_not_name() {
+    let mut groups = Groups::new();
+    let _ = groups.create();
+    let another = json!({ "userId": BOB_ID, "identityBundleFingerprint": "a".repeat(64) });
+    let done = groups.ask("addUserToGroup", &another);
+    assert_eq!(done["effects"], json!([]), "{done}");
+    let result = &done["lastWorkflowResult"];
+    assert_eq!(result["ok"], false, "{result}");
+    assert!(
+        result["error"].as_str().unwrap().contains(BOB_ID),
+        "{result}"
+    );
+    let mut storage = HostStoragePort::new(&groups.host);
+    let incidents = list_security_incidents(&mut storage, 10).unwrap();
+    assert_eq!(incidents.len(), 1, "{incidents:?}");
+    assert_eq!(incidents[0].code, "hash_mismatch");
 }

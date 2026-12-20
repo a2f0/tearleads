@@ -54,6 +54,7 @@ mod session_refresh;
 pub mod session_state;
 /// Session options, edit operations, snapshot shapes, and icon/access helpers.
 pub mod session_types;
+mod system_container_lookup;
 
 pub use backfill::{
     CALENDAR_INDEXABLE_DOCUMENT_KINDS, DEFAULT_BACKFILL_BATCH_LIMIT, IndexBackfillBatchResult,

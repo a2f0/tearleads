@@ -39,11 +39,17 @@ mod admin_grants_billing_tests;
 #[cfg(test)]
 mod admin_group_commit_fixtures;
 #[cfg(test)]
+mod admin_group_commit_member_key_tests;
+#[cfg(test)]
 mod admin_group_commit_tests;
 #[cfg(test)]
 mod admin_group_commit_vector_tests;
 #[cfg(test)]
 mod admin_group_metadata_tests;
+#[cfg(test)]
+mod admin_invented_identity_fixtures;
+#[cfg(test)]
+mod admin_member_identity_tests;
 #[cfg(test)]
 mod admin_org_create_tests;
 #[cfg(test)]
@@ -106,6 +112,8 @@ mod auth_two_factor_sessions_tests;
 mod backup_e2e_tests;
 #[cfg(test)]
 mod backup_refusal_tests;
+#[cfg(test)]
+mod backup_repair_tests;
 #[cfg(test)]
 mod backup_stream_large_tests;
 #[cfg(test)]

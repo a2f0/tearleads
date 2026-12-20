@@ -1,7 +1,4 @@
-import type {
-  EngineFindDocumentSummaryOptions,
-  EngineListAllDocumentsOptions,
-} from "@tearleads/core/engine-wasm";
+import type { EngineFindDocumentSummaryOptions } from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries } from "../../client";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
@@ -44,20 +41,6 @@ const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
 };
 
 export { mapEngineDocumentSummary };
-
-export async function listEngineAllDocuments(
-  client: EngineClient,
-  options?: EngineListAllDocumentsOptions,
-): Promise<DocumentSummary[]> {
-  const response = await client.dispatch({
-    method: "listAllDocuments",
-    ...(options ? { options } : {}),
-  });
-  if (response.kind !== "allDocuments") {
-    return [];
-  }
-  return response.result.documents.map(mapEngineDocumentSummary);
-}
 
 export async function loadEngineDocumentSummary(
   client: EngineClient,

@@ -48,6 +48,11 @@ impl DeviceChainPager {
         }
     }
 
+    /// Whether the server has not sent a page yet.
+    pub(super) const fn is_at_first_page(&self) -> bool {
+        self.page_count == 0
+    }
+
     /// Path of the next page.
     pub(crate) fn path(&self) -> String {
         device_chain_page_path(&self.user_id, self.after_version)
@@ -135,7 +140,7 @@ impl DeviceChainSyncStep {
         let incoming = incoming.map(decode_step_json_response);
         if let Some(Err(SyncError::HttpStatus { status: 404, .. })) = incoming
             && let Some((prep, pager)) = &self.pages
-            && pager.page_count == 0
+            && pager.is_at_first_page()
         {
             return self.without_chain(prep, deps.env.api_origin);
         }

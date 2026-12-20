@@ -1,13 +1,11 @@
 //! Verified attachment blob hydration (`hydrate.ts` parity, enforcing
 //! `AttachmentContentIdentity.tla` and `AttachmentKeyReachability.tla`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
-};
+use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -18,6 +16,7 @@ use super::super::http::SyncHttpClient;
 use super::super::{SyncError, hex_lower};
 use super::envelope::decrypt_blob_v2_bytes;
 use super::keys::unwrap_blob_content_key_from_targets;
+use super::local_files::store_downloaded_file;
 use super::verify::{AttachmentBindingVerifyInput, verify_attachment_binding_and_write_header};
 use super::wire_http::{download_encrypted_blob_bytes, list_document_attachments};
 use super::wire_types::BlobAttachmentSummaryWire;
@@ -195,16 +194,11 @@ where
         return Ok(None);
     }
     let storage_key = format!("blob-{}", binding.blob_id);
-    let replacing_different_key = input
-        .held_slots
-        .get(&slot.slot_id)
-        .map(|(old_key, _)| old_key.as_str())
-        != Some(storage_key.as_str());
-    blob_store
-        .write_blob(&storage_key, &plaintext)
-        .map_err(|e| SyncError::Crypto(format!("failed to persist hydrated blob: {e}")))?;
-    if let Err(err) = upsert_attachment_blob_projection(
+    let held_key = input.held_slots.get(&slot.slot_id).map(|(k, _)| k.as_str());
+    store_downloaded_file(
         storage,
+        blob_store,
+        held_key,
         &AttachmentBlobProjectionRecord {
             local_id: input.local_id.to_owned(),
             slot_id: slot.slot_id.clone(),
@@ -216,19 +210,8 @@ where
             updated_at: input.now_iso.to_owned(),
             detached_at: None,
         },
-    ) {
-        if replacing_different_key {
-            let _ = blob_store.delete_blob(&storage_key);
-        }
-        return Err(err.into());
-    }
-    if let Some((old_storage_key, _)) = input.held_slots.get(&slot.slot_id)
-        && old_storage_key != &storage_key
-    {
-        // Best-effort cleanup after durable SQLite projection commit: failing
-        // here would falsely report an already-committed hydration as failed.
-        let _ = blob_store.delete_blob(old_storage_key);
-    }
+        &plaintext,
+    )?;
     Ok(Some(HydratedAttachmentResult {
         slot_id: slot.slot_id.clone(),
         blob_id: binding.blob_id.clone(),
@@ -324,6 +307,23 @@ pub(crate) fn rejected_binding_key(
     content_sha256: &str,
 ) -> String {
     format!("{slot_id}\0{binding_id}\0{content_sha256}")
+}
+
+/// Pairs every slot that needs a download with the binding the server lists.
+pub(crate) fn slots_to_hydrate(
+    slots: &[DocumentAttachmentSlotIntent],
+    bindings: &[BlobAttachmentSummaryWire],
+    held_slots: &tearleads_core::canonical::StringMap<(String, Option<String>)>,
+    rejected: &BTreeSet<String>,
+) -> VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)> {
+    slots
+        .iter()
+        .filter_map(|slot| {
+            let binding = bindings.iter().find(|b| b.slot_id == slot.slot_id)?;
+            should_hydrate_slot(slot, binding, held_slots, rejected)
+                .then(|| (slot.clone(), binding.clone()))
+        })
+        .collect()
 }
 
 pub(crate) fn should_hydrate_slot(

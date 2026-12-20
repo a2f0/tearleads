@@ -126,6 +126,7 @@ pub(super) fn apply_single_listed_doc_into_outcome(
     };
     let applied = apply_document_lane_page(
         conn,
+        &mut TestRng(7),
         lane_cid,
         &ContainerSyncLane::Documents(lane_cid.to_owned()),
         "documents",

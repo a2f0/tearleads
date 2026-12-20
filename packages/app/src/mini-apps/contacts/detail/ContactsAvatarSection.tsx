@@ -5,19 +5,17 @@ import type { ContactsStore } from "../../../stores/contacts/contactStore";
 import { DocumentContext } from "../../../stores/documents/DocumentsProvider";
 import type { ContactEntries } from "../types";
 
-function ContactPhotoHeader({
-  displayName,
-  isEditing,
-}: {
+function ContactPhotoHeader(params: {
   displayName: string;
   isEditing: boolean;
+  localId: string;
 }) {
-  const { avatar, gallery } = useContactPhotos({ displayName, isEditing });
+  const { avatar, gallery } = useContactPhotos(params);
   return (
     <>
       <div className="contacts-detail-header">
         {avatar}
-        <h2 className="contacts-detail-name">{displayName}</h2>
+        <h2 className="contacts-detail-name">{params.displayName}</h2>
       </div>
       {gallery}
     </>
@@ -49,7 +47,11 @@ export function ContactsAvatarSection({
   if (store)
     return (
       <DocumentContext.Provider value={store}>
-        <ContactPhotoHeader displayName={displayName} isEditing={canEdit} />
+        <ContactPhotoHeader
+          displayName={displayName}
+          isEditing={canEdit}
+          localId={entry.id}
+        />
       </DocumentContext.Provider>
     );
   return (

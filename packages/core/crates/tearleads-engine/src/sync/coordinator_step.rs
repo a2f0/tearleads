@@ -14,7 +14,7 @@ use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
 use super::coordinator::{SyncEngine, SyncEngineDeps};
-use super::coordinator_lanes::SyncLaneKind;
+use super::coordinator_lanes::{SyncLaneKind, lane_key_of_failure};
 use super::coordinator_types::{
     LaneFailure, SyncEngineLifecycle, classify_sync_error, load_interest_nodes,
 };
@@ -157,7 +157,7 @@ impl SyncEngine {
         self.lane_failures.retain(|key, _| {
             key.starts_with("realtime:")
                 || key.starts_with("local_intents:")
-                || lanes.contains_key(key)
+                || lanes.contains_key(&lane_key_of_failure(key))
         });
     }
 

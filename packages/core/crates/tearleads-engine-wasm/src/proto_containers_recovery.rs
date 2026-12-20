@@ -12,7 +12,7 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_container_mutations::{auto_enqueue_metadata_sync, resolve_metadata_peer_id};
+use crate::commands_container_mutations::{auto_enqueue_metadata_sync, resolve_metadata_writer};
 use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_dispatch::{
@@ -78,14 +78,15 @@ pub(crate) fn handle_set_container_primary_document<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
     let mut storage = HostStoragePort::new(ctx.host);
     let mut rng = HostRng::new(ctx.host);
-    let peer_id = resolve_metadata_peer_id(&mut storage, runtime_seed, user_id, container_id)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let writer =
+        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)
+            .map_err(EngineProtoError::from_cmd_err)?;
     let node = set_container_primary_document(
         &mut storage,
         &mut rng,
         container_id,
         document_id,
-        peer_id,
+        &writer,
         &now_iso,
     )
     .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;

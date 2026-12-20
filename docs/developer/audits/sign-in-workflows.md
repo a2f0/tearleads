@@ -122,18 +122,11 @@ wrote itself.
 
 **Half closed.** If the rotation of the personal organization fails, the install
 that removed the device finishes it, after a restart too, and so does any other
-install once it signs in with its root keys
+install once it signs in again
 ([when it runs](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)).
+The same install also follows up a removal whose answer never arrived.
 These cases are still open, and each needs a change in the engine:
 
-- **The user's other installs do not hear of the new key** if they were paired or
-  recovered, or restart with a stored session. Only `enrollDevice` refreshes the
-  stored keys, and it needs root keys. Nothing they receive says that the keys
-  changed, so they do not look.
-- **A removal whose answer never arrived**, because the connection broke or the
-  app closed, leaves no trace on the install that sent it. The engine writes its
-  marker before the request, but undoes every write of a step that waits for an
-  answer. Nothing rotates until a sign-in with root keys brings the new key.
 - **Shared organizations never rotate.** Nothing starts it. Starting it showed
   that an administrator cannot rotate what another one has signed, and that a
   failed read counts as nothing to do.

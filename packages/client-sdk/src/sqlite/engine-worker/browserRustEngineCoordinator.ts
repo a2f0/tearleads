@@ -115,8 +115,9 @@ export function createBrowserRustEngineCoordinator(
     createWorker: () => new ResolvedWorker(workerUrl, { type: "module" }),
     engineId: String(workerUrl).replace(/#.*$/u, ""),
     onLeaderChange: (event) => {
-      rest.onLeaderChange?.(event);
+      // First: the host's callback may throw, and the wait is over either way.
       notice?.onEngineReady();
+      rest.onLeaderChange?.(event);
     },
     onStateChange: (state) => {
       rest.onStateChange?.(state);

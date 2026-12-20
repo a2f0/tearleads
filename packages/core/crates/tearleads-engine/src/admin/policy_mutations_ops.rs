@@ -7,11 +7,11 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
+use super::policy_member_keys::members_with_an_older_key;
 use super::policy_mutations::{
     SignPrincipalPolicyInput, assert_targets_match_projection, sign_principal_policy_request,
     unwrap_principal_secret_with_key, wrap_principal_secret_for_members,
 };
-use super::policy_mutations_grants::has_stale_member_envelope_epoch;
 pub use super::policy_mutations_grants::{
     OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
     build_revoke_group_container_grant_policy, build_set_group_container_grant_policy,
@@ -127,6 +127,7 @@ pub fn build_initial_group_policy<R: RngPort + ?Sized>(
     let envelopes = wrap_principal_secret_for_members(
         rng,
         &sk,
+        input.initial_projection,
         input.initial_member_targets,
         &signer.checkpoints,
     )?;
@@ -179,6 +180,7 @@ pub fn build_initial_organization_policy<R: RngPort + ?Sized>(
     let envelopes = wrap_principal_secret_for_members(
         rng,
         &sk,
+        std::slice::from_ref(input.founder_projection),
         std::slice::from_ref(input.founder_target),
         &signer.checkpoints,
     )?;
@@ -208,10 +210,13 @@ pub fn build_initial_organization_policy<R: RngPort + ?Sized>(
 }
 
 /// Adds a user to an existing group (wrapping the existing key when direct admin
-/// and epochs match; otherwise rotating the ML-KEM-1024 key epoch).
+/// and every member still has the key it was wrapped for; otherwise rotating the
+/// ML-KEM-1024 key epoch).
 ///
 /// # Errors
-/// Returns [`SyncError`] if already a member, external authority is missing, or crypto fails.
+/// Returns [`SyncError::RecipientBehind`] if `current_member_targets` names a member
+/// by older devices than the signer's device has verified, and [`SyncError`] if
+/// already a member, external authority is missing, or crypto fails.
 pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &PrincipalSigner<'_>,
@@ -235,10 +240,10 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
     next_projection.push(input.target_member.clone());
 
     let direct_admin = is_direct_admin(&cur.projection, signer.user_id);
-    let epochs_match =
-        !has_stale_member_envelope_epoch(&cur.member_envelopes, input.current_member_targets);
+    let outdated =
+        members_with_an_older_key(cur, input.current_member_targets, &signer.checkpoints)?;
     if direct_admin
-        && epochs_match
+        && outdated.is_empty()
         && let Some(signer_sk) = input.signer_encryption_secret_key
         && let Ok(group_sk) = unwrap_principal_secret_with_key(
             &cur.member_envelopes,
@@ -249,6 +254,7 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
         let mut added = wrap_principal_secret_for_members(
             rng,
             &group_sk,
+            std::slice::from_ref(input.target_member),
             std::slice::from_ref(input.target_encryption),
             &signer.checkpoints,
         )?;
@@ -361,8 +367,13 @@ pub(super) fn build_rotated_group_policy<R: RngPort + ?Sized>(
     let cur = context.current;
     let ext_auth = resolve_ext_auth(cur, signer.user_id, context.external_authority)?;
     let (pk, sk) = generate_principal_kem(rng)?;
-    let envelopes =
-        wrap_principal_secret_for_members(rng, &sk, member_targets, &signer.checkpoints)?;
+    let envelopes = wrap_principal_secret_for_members(
+        rng,
+        &sk,
+        next_projection,
+        member_targets,
+        &signer.checkpoints,
+    )?;
     let pk_b64 = encode_canonical_base64(&pk);
     let key_fp = hex_lower(&sha256_bytes(&pk));
     sign_principal_policy_request(

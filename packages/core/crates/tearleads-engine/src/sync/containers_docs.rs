@@ -3,7 +3,7 @@
 
 use tearleads_core::canonical::StringMap;
 
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::containers::get_container_tombstone;
@@ -29,6 +29,8 @@ use super::containers_wire::{
     ContainerDocumentTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
     MAX_CONTAINER_READ_BATCH_LIMIT, SyncWatermarkWire, query_container_document_lanes,
 };
+use super::document_write::random_uuid_v4;
+use super::executor_doc_adopt::{ResolvedDiscoveredDoc, resolve_discovered_doc_record};
 use super::executor_doc_adopt_move::{
     finish_document_lane_page_state, has_replayable_placement_intent,
 };
@@ -50,8 +52,9 @@ pub struct DocumentLaneBatchEntry {
     pub outcome: DocumentLaneCrawlOutcome,
 }
 
-fn apply_document_lane_batch_result<S: StoragePort + ?Sized>(
+fn apply_document_lane_batch_result<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
+    rng: &mut R,
     entry: &mut DocumentLaneBatchEntry,
     res: ContainerDocumentLaneResult,
     app_kind: &str,
@@ -80,6 +83,7 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized>(
                 .flatten();
             let applied = apply_document_lane_page(
                 storage,
+                rng,
                 &entry.container_id,
                 &lane_key,
                 app_kind,
@@ -122,8 +126,9 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP/transport failure or empty batch input.
-pub fn step_container_document_lanes_batch<S, H, K>(
+pub fn step_container_document_lanes_batch<S, R, H, K>(
     storage: &mut S,
+    rng: &mut R,
     client: &mut SyncHttpClient<'_, H, K>,
     app_kind: &str,
     now_iso: &str,
@@ -131,6 +136,7 @@ pub fn step_container_document_lanes_batch<S, H, K>(
 ) -> Result<Vec<Result<ContainerLanePageStep, SyncError>>, SyncError>
 where
     S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
@@ -166,7 +172,7 @@ where
             continue;
         };
         steps.push(apply_document_lane_batch_result(
-            storage, entry, res, app_kind, now_iso,
+            storage, rng, entry, res, app_kind, now_iso,
         ));
     }
     Ok(steps)
@@ -264,8 +270,9 @@ fn reconcile_discovered_item_links<S: StoragePort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
+pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
+    rng: &mut R,
     container_id: &str,
     lane_key: &ContainerSyncLane,
     app_kind: &str,
@@ -277,6 +284,10 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     outcome: &mut DocumentLaneCrawlOutcome,
 ) -> Result<bool, SyncError> {
     validate_document_lane_entries(container_id, items, tombstones)?;
+    // This device may have written a listed note before and lost its history with the
+    // database. Its writer number is then known to the server, and the count behind
+    // it is gone, so a new row never goes on under that number.
+    let new_row_salt = random_uuid_v4(rng)?;
     let mut page_discovered = Vec::new();
     let mut page_unlinked = Vec::new();
     let mut settled = false;
@@ -296,25 +307,24 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             if get_document_purge_checkpoint(tx, &item.id)?.is_some() {
                 continue;
             }
-            let (record, update_links) =
-                match super::executor_doc_adopt::resolve_discovered_doc_record(
-                    tx,
-                    app_kind,
-                    container_id,
-                    item,
-                    now_iso,
-                )? {
-                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Upsert(rec, upd) => {
-                        (*rec, upd)
-                    }
-                    super::executor_doc_adopt::ResolvedDiscoveredDoc::DeferredCreateRetry => {
-                        wake_local_intents = true;
-                        continue;
-                    }
-                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Ignore => continue,
-                };
-            let _ = upsert_document(tx, &record)?;
-            if update_links {
+            let listed = match resolve_discovered_doc_record(
+                tx,
+                app_kind,
+                container_id,
+                item,
+                &new_row_salt,
+                now_iso,
+            )? {
+                ResolvedDiscoveredDoc::Upsert(listed) => listed,
+                ResolvedDiscoveredDoc::DeferredCreateRetry => {
+                    wake_local_intents = true;
+                    continue;
+                }
+                ResolvedDiscoveredDoc::Ignore => continue,
+            };
+            let record = &listed.record;
+            let _ = upsert_document(tx, record)?;
+            if listed.is_current {
                 if has_replayable_placement_intent(tx, &item.id)? {
                     skipped_for_placement = true;
                     if record.local_id != item.id {
@@ -329,9 +339,9 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                         now_iso,
                     )?;
                 }
-                if owe_listed_document_read(tx, app_kind, &record, item, now_iso)? {
-                    page_discovered.push(item.id.clone());
-                }
+            }
+            if owe_listed_document_read(tx, app_kind, &listed, item, now_iso)? {
+                page_discovered.push(item.id.clone());
             }
         }
         let (tomb_unlinked, tomb_skipped) = apply_document_lane_tombstones(
@@ -374,8 +384,9 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
 /// Returns [`SyncError`] on HTTP failure, protocol violation, watermark stall,
 /// or repository error.
 #[allow(clippy::too_many_arguments)]
-pub fn step_container_document_lane_page<S, H, K>(
+pub fn step_container_document_lane_page<S, R, H, K>(
     storage: &mut S,
+    rng: &mut R,
     client: &mut SyncHttpClient<'_, H, K>,
     container_id: &str,
     app_kind: &str,
@@ -387,6 +398,7 @@ pub fn step_container_document_lane_page<S, H, K>(
 ) -> Result<ContainerLanePageStep, SyncError>
 where
     S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
@@ -398,7 +410,7 @@ where
         outcome: std::mem::take(outcome),
     }];
     let results =
-        step_container_document_lanes_batch(storage, client, app_kind, now_iso, &mut entries);
+        step_container_document_lanes_batch(storage, rng, client, app_kind, now_iso, &mut entries);
     *outcome = std::mem::take(&mut entries[0].outcome);
     results?
         .into_iter()
@@ -417,8 +429,9 @@ where
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, protocol violation, pagination overflow,
 /// or repository error.
-pub fn crawl_container_document_lane<S, H, K>(
+pub fn crawl_container_document_lane<S, R, H, K>(
     storage: &mut S,
+    rng: &mut R,
     client: &mut SyncHttpClient<'_, H, K>,
     container_id: &str,
     app_kind: &str,
@@ -427,6 +440,7 @@ pub fn crawl_container_document_lane<S, H, K>(
 ) -> Result<DocumentLaneCrawlOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
@@ -448,6 +462,7 @@ where
     for _ in 0..MAX_LANE_CRAWL_PAGES {
         let step = step_container_document_lane_page(
             storage,
+            rng,
             client,
             container_id,
             app_kind,

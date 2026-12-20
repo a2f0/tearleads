@@ -46,6 +46,7 @@ pub enum DocumentSyncPassOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct DocumentSyncPrefetchOptions {
     /// Additional document IDs to prefetch in a batched writer-projection query.
+    /// Unused for a folder's name document, which is asked for by its folder.
     pub extra_prefetch_doc_ids: Vec<String>,
     /// Additional `(container_id, metadata_document_id)` pairs to prefetch in a
     /// batched container metadata query.

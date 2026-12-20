@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 
 #[cfg(test)]
 use serde_json::{Value, json};
-use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 #[cfg(test)]
 use tearleads_engine::editing::{
@@ -16,20 +15,21 @@ use tearleads_engine::editing::{
     cancel_container_move, create_child_container, discard_blocked_container_create,
     ensure_system_container, move_container, rename_container, set_container_icon,
 };
+use tearleads_engine::sync::RecordWriter;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-#[cfg(test)]
-use tearleads_engine::sync::document_write::random_uuid_v4;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 #[cfg(test)]
 use crate::commands_container_delete_purge::{
-    DeleteContainerOutcome, PurgeContainerOutcome, cmd_purge_document, delete_container_core,
+    DeleteContainerOutcome, PurgeContainerOutcome, delete_container_core,
     purge_or_empty_trash_core, remote_mode_status_json,
 };
 #[cfg(test)]
 use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
-use crate::commands_documents::derive_record_peer_id;
+#[cfg(test)]
+use crate::commands_document_purge::cmd_purge_document;
+use crate::commands_documents::resolve_record_writer;
 #[cfg(test)]
 use crate::commands_projection::encode_projection_container_node;
 #[cfg(test)]
@@ -38,9 +38,9 @@ use crate::commands_seed::{
 };
 #[cfg(test)]
 use crate::commands_sessions_parse::map_editing_error;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 #[cfg(test)]
-use crate::host_bridge::{HostRng, format_epoch_ms_iso};
+use crate::host_bridge::format_epoch_ms_iso;
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
 /// Dispatches device-first container/document mutation and local seed commands,
@@ -103,16 +103,21 @@ pub(crate) fn auto_enqueue_local_intents(state: &mut WasmEngineState) {
     }
 }
 
-pub(crate) fn resolve_metadata_peer_id<H: EngineHostCallbacks>(
+pub(crate) fn resolve_metadata_writer<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
+    rng: &mut HostRng<'_, H>,
     runtime_seed: &str,
     user_id: Option<&str>,
     container_id: &str,
-) -> Result<u64, (&'static str, String)> {
-    let existing = get_document(storage, CONTAINER_METADATA_APP_KIND, container_id)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
-    derive_record_peer_id(runtime_seed, user_id, container_id, peer_salt)
+) -> Result<RecordWriter, (&'static str, String)> {
+    resolve_record_writer(
+        storage,
+        rng,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        runtime_seed,
+        user_id,
+    )
 }
 
 #[cfg(test)]
@@ -136,14 +141,6 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let generated_id = if container_id.is_none() && system_slot.is_none() {
-        Some(random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?)
-    } else {
-        None
-    };
-    let effective_container_id = container_id.or(generated_id.as_deref());
-    let peer_key = effective_container_id.or(system_slot).unwrap_or(parent_id);
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, peer_key, None)?;
     let res = create_child_container(
         &mut storage,
         &mut rng,
@@ -153,10 +150,11 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
             name,
             icon,
             system_slot,
-            container_id: effective_container_id,
+            container_id,
             defer_remote_sync,
             await_parent_listing,
-            peer_id,
+            runtime_seed,
+            user_id,
             now_iso: &now_iso,
         },
     )
@@ -198,7 +196,6 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
     let user_id = opt_str(params, "userId")?;
     let now_iso = format_epoch_ms_iso(host.now_ms());
 
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, system_slot, None)?;
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let res = ensure_system_container(
@@ -213,7 +210,8 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
             defer_remote_sync,
             promote_local_only,
             await_parent_listing,
-            peer_id,
+            runtime_seed,
+            user_id,
             now_iso: &now_iso,
         },
     )
@@ -252,13 +250,14 @@ pub(crate) fn cmd_rename_container<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let peer_id = resolve_metadata_peer_id(&mut storage, runtime_seed, user_id, container_id)?;
+    let writer =
+        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)?;
     let node = rename_container(
         &mut storage,
         &mut rng,
         container_id,
         name,
-        peer_id,
+        &writer,
         &now_iso,
     )
     .map_err(|e| map_editing_error(&e))?;
@@ -281,13 +280,14 @@ pub(crate) fn cmd_set_container_icon<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let peer_id = resolve_metadata_peer_id(&mut storage, runtime_seed, user_id, container_id)?;
+    let writer =
+        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)?;
     let node = set_container_icon(
         &mut storage,
         &mut rng,
         container_id,
         icon,
-        peer_id,
+        &writer,
         &now_iso,
     )
     .map_err(|e| map_editing_error(&e))?;
@@ -448,8 +448,10 @@ fn run_purge_or_empty_trash_json<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     root_id: &str,
     keep_root: bool,
+    params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    match purge_or_empty_trash_core(host, state, root_id, keep_root)? {
+    let continuation = opt_str(params, "continuation")?;
+    match purge_or_empty_trash_core(host, state, root_id, keep_root, continuation)? {
         PurgeContainerOutcome::Local(out) => Ok(json!({
             "mode": "local",
             "rootContainerId": out.root_container_id,
@@ -470,7 +472,7 @@ fn cmd_purge_container<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    run_purge_or_empty_trash_json(host, state, req_str(params, "containerId")?, false)
+    run_purge_or_empty_trash_json(host, state, req_str(params, "containerId")?, false, params)
 }
 
 #[cfg(test)]
@@ -480,5 +482,11 @@ fn cmd_empty_trash<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    run_purge_or_empty_trash_json(host, state, req_str(params, "trashContainerId")?, true)
+    run_purge_or_empty_trash_json(
+        host,
+        state,
+        req_str(params, "trashContainerId")?,
+        true,
+        params,
+    )
 }

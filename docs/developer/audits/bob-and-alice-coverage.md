@@ -20,8 +20,8 @@ so they are not elapsed time.
 | `speed up` | 5 | 291.6 |
 | `needs sim feature` | 1 | 7.6 |
 | `retire` | 1 | 0.2 |
-| `after Phase 4` | 25 | 848.0 |
-| Total | 62 | 1,704.2 |
+| `after Phase 4` | 30 | 848.0 |
+| Total | 67 | 1,704.2 |
 
 - Almost nothing can be retired today. The one `retire` row saves 0.2 seconds.
 - Half of the time waits for Phase 4 of
@@ -32,10 +32,10 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 63 test files: 57 scenarios, 5 harness tests, and
+There are 67 test files: 61 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The missing ones are `staleDirectory`, added by #4099
-a day after #4092 last refreshed the table, and `deviceRemovalRotationRetry`.
+The timings table has 61. The six missing ones were added after #4092 last
+refreshed it. Their rows say `not timed`, and the seconds above leave them out.
 
 ## How the verdicts were given
 
@@ -137,6 +137,12 @@ check them before adding a simulator test for the same thing.
 | [`createRetryForeignCollision`](../../../packages/bob-and-alice/src/scenarios/createRetryForeignCollision.test.ts) | 12.0 | A create that collides with someone else's document is parked, and the next create still syncs. | The `409 document_manifest_already_exists`. | None. |
 | [`falseSpanAttachment`](../../../packages/bob-and-alice/src/scenarios/falseSpanAttachment.test.ts) | 11.4 | A reader that voided a false update can attach and remove a file. | The version check that accepts both. | None. |
 | [`systemSlotRace`](../../../packages/bob-and-alice/src/scenarios/systemSlotRace.test.ts) | 10.9 | Two installs create the same system folder. One wins and the other folds into it. | The unique slot and its `409`. | None. |
+| [`falseTrashListing`](../../../packages/bob-and-alice/src/scenarios/falseTrashListing.test.ts) | not timed | A server that lists a document or a folder in Trash cannot have it purged. An ordinary folder is not made the Trash by a listing, and one that an older version stored as the Trash cannot be emptied. A replayed older head is refused. | The API's refusal of a purge signed for an older head. | The engine's `tests_remote_purge_placement.rs`. Left out there: the API and the SDK. |
+| [`trashPurgePlacement`](../../../packages/bob-and-alice/src/scenarios/trashPurgePlacement.test.ts) | not timed | "Empty Trash" keeps a document that another device has taken out of Trash, and purges the rest. | The signed heads that the second device reads. | The same engine tests. |
+| [`listedFolderRole`](../../../packages/bob-and-alice/src/scenarios/listedFolderRole.test.ts) | not timed | A listing that calls a shared folder Trash or Contacts is not believed, the account's own folder keeps its role, and a new install makes no second one while the proof is missing. | Signed folders made by real installs. | The engine-wasm tests in `tests_listed_roles.rs`. Left out: the API's listings. |
+| [`listedFolderName`](../../../packages/bob-and-alice/src/scenarios/listedFolderName.test.ts) | not timed | A folder never shows the name in another folder's document. It gets its own once the server is honest, and a rename still arrives. | Two authors' signed documents. | The engine tests in `container_roles_tests.rs`. Left out: the rename. |
+| [`listedFolderNote`](../../../packages/bob-and-alice/src/scenarios/listedFolderNote.test.ts) | not timed | A note that a member wrote in a shared folder never becomes that folder's name, even if the server names it as the folder's metadata document. | Two authors' signed documents and the note's real content. | The engine tests in `container_roles_tests.rs`. Left out: a note as the document. |
+| [`listedFolderRename`](../../../packages/bob-and-alice/src/scenarios/listedFolderRename.test.ts) | not timed | A folder's new name is never sent to a shared note that the server names as the folder's metadata document. The rename reaches the folder's own document instead. | Two authors' signed documents, and which document each request is for. | The engine tests in `container_role_rename_tests.rs`. Left out: the API, and the new name on the folder's other device. |
 | [`interruptedImport`](../../../packages/bob-and-alice/src/scenarios/interruptedImport.test.ts) | not timed | An import that the app's end cut short is sent two minutes later with the text typed since, an import that takes longer sends its file afterwards, one that fails sends its document at once, and an ordinary one still sends both together. On the WASM host, because it moves the clock. | The second device's copy and its file. | The engine tests in `editing_held_births_tests.rs` and `tests_held_births.rs`. Left out of the scenario: a killed process, which the second file covers. |
 | [`oversizedCreate`](../../../packages/bob-and-alice/src/scenarios/oversizedCreate.test.ts) | 9.9 | A first write over the size limit stays queued with its reason, and the harness does not count it as created. | Little. Half of it tests the harness. | None. |
 | [`duplicateQueuedEdit`](../../../packages/bob-and-alice/src/scenarios/duplicateQueuedEdit.test.ts) | 6.7 | Two quick edits and a restart leave two queued updates, even when a sync pass races the second. One user, no sharing. | Nothing. | Sim `an_offline_queue_drains_on_reconnect` is close to the control case. Left out: the racing pass. This needs a simulator test, not a feature. |
@@ -219,7 +225,12 @@ No single test matches the whole file. Each assertion has its own:
 | [`firstMemberAdd`](../../../packages/bob-and-alice/src/scenarios/firstMemberAdd.test.ts) | 10.8 | Adding a member sends no profile create and no profile read. | No `409` from provisioning. | None. |
 | [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. The test injects that refusal. | Accepting the combined commit. | None. |
 | [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a member from a group without knowing that they are now an admin. | Accepting the commits. | None. |
-| [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart, also without root keys, and after a reload. Later starts look once, with two reads. | Accepting the late commit. | The unit tests of the trigger, which use a fake engine. |
+| [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart, also without root keys, and after a reload. If it stays closed, a paired install does it at its next sign-in. Later starts look once, with two reads. A removal whose answer is lost, or whose app closes first, is followed up, and one that never arrived can be repeated. | Accepting the late commit, and a removal that the server took unheard. | The unit tests of the trigger, which use a fake engine. |
+| [`deviceSignedOrganizationChanges`](../../../packages/bob-and-alice/src/scenarios/deviceSignedOrganizationChanges.test.ts) | not timed | A recovered install holds no root key on the page, changes its organization and a group with its device key, and does so again after a restart. | Accepting the device's signature on both. | None. |
+| [`falseTrashListing`](../../../packages/bob-and-alice/src/scenarios/falseTrashListing.test.ts) | not timed | A server that lists a document or a folder in Trash, or an ordinary folder as the Trash, cannot have it purged. A head older than the verified one is refused before anything is signed. | Little. The lies are rewritten answers. | None. |
+| [`movedNotePlace`](../../../packages/bob-and-alice/src/scenarios/movedNotePlace.test.ts) | not timed | A moved note is shown where its user put it while the move waits, after a move made offline, and in its signed folder after the move was refused for good. The test injects both refusals. | Little. The refusals never reach the API. | None. |
+| [`organizationProfileDevices`](../../../packages/bob-and-alice/src/scenarios/organizationProfileDevices.test.ts) | not timed | Every device of an organization opens the one profile and creates no second one. | The directory's document ID and the listing. | None. |
+| [`trashPurgePlacement`](../../../packages/bob-and-alice/src/scenarios/trashPurgePlacement.test.ts) | not timed | Emptying Trash purges what is still in it and keeps what another device took out meanwhile, with folders, unsent edits, and a purge done elsewhere first. | The purge, its proof, and the refused unlink. | Live 05 purges one document. Left out: every race. |
 
 ## Simulator features that would help
 

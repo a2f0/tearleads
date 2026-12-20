@@ -2,9 +2,9 @@
 
 #[cfg(test)]
 use serde_json::{Value, json};
-use tearleads_client::schema::ensure_full_database_schema;
 #[cfg(test)]
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
+use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};
 #[cfg(test)]
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
@@ -397,6 +397,7 @@ pub(crate) fn migrate_schema_core<H: EngineHostCallbacks>(
     let now_ms = i64::try_from(host.now_ms()).unwrap_or(i64::MAX);
     ensure_full_database_schema(&mut storage, now_ms)
         .map_err(|err| ("schema_error", err.to_string()))?;
+    run_local_repairs(&mut storage, now_ms);
     state.backup_sessions.sweep_orphaned_chunks(host);
     Ok(())
 }

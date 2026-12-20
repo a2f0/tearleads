@@ -67,7 +67,7 @@ function RecoveryBanner({
 }
 
 function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
-  const guidance = getSecurityIncidentGuidance(incident.code);
+  const guidance = getSecurityIncidentGuidance(incident);
   return (
     <MiniAppTableRow>
       <MiniAppTableCell>

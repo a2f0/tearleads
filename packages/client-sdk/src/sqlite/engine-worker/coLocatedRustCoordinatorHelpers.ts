@@ -1,13 +1,12 @@
 import {
-  type CoLocatedRustLeaderChangeEvent,
   type CoLocatedRustLeaderRef,
   type CreateCoLocatedRustEngineCoordinatorOptions,
-  computeRustRetryDelayMs,
   hasRustLeaderChanged,
 } from "./coLocatedRustCoordinatorTypes";
 import type { OtherEngineLeader } from "./coLocatedRustCrossTabMessages";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
+import { coordinatorFailed, EngineLostError } from "./engineLostError";
 import type {
   EngineWorkerLeaderEffect,
   EngineWorkerLeaderEvent,
@@ -21,6 +20,12 @@ interface QueuedCommand {
   /** Unset while the queue is held. */
   timeoutId?: ReturnType<typeof setTimeout> | undefined;
 }
+
+const SESSION_METHODS: ReadonlySet<string> = new Set([
+  "openDocumentSession",
+  "applyDocumentSessionEdit",
+  "closeDocumentSession",
+]);
 
 /** Queues commands issued while leader election or failover is in progress. */
 export class CoLocatedRustCommandQueue {
@@ -59,7 +64,7 @@ export class CoLocatedRustCommandQueue {
         this.queued.splice(idx, 1);
       }
       entry.reject(
-        new Error(
+        new EngineLostError(
           `Timed out waiting for Rust engine leader while queuing "${entry.command.method}".`,
         ),
       );
@@ -78,11 +83,22 @@ export class CoLocatedRustCommandQueue {
     }
   }
 
-  failAll(reason: string): void {
-    const items = this.queued.splice(0, this.queued.length);
-    for (const item of items) {
+  /** Refuses what was asked about open documents. Their views open them again. */
+  failSessionCommands(): void {
+    this.fail(new EngineLostError("The engine was replaced."), ({ command }) =>
+      SESSION_METHODS.has(command.method),
+    );
+  }
+
+  failAll(error: Error): void {
+    this.fail(error, () => true);
+  }
+
+  private fail(error: Error, matches: (item: QueuedCommand) => boolean): void {
+    for (const item of this.queued.filter(matches)) {
+      this.queued.splice(this.queued.indexOf(item), 1);
       clearTimeout(item.timeoutId);
-      item.reject(new Error(reason));
+      item.reject(error);
     }
   }
 }
@@ -207,9 +223,7 @@ export async function runCoordinatorDeleteDatabase(
     throw new Error("Co-located Rust engine coordinator is closed.");
   }
   if (initial.status === "failed") {
-    throw new Error(
-      `Co-located Rust engine coordinator failed: ${initial.reason}`,
-    );
+    throw coordinatorFailed(initial);
   }
   if (initial.status === "idle") {
     driver.start();
@@ -220,9 +234,7 @@ export async function runCoordinatorDeleteDatabase(
     throw new Error("Co-located Rust engine coordinator is closed.");
   }
   if (current.status === "failed") {
-    throw new Error(
-      `Co-located Rust engine coordinator failed: ${current.reason}`,
-    );
+    throw coordinatorFailed(current);
   }
   if (current.status === "other-engine") {
     throw new Error("Another tab uses the database with a different version.");
@@ -367,59 +379,22 @@ export class CoLocatedRustLeaderDeleteController {
   }
 }
 
-/**
- * How long an engine has to run, in base retry delays, before its next crash
- * counts as the first one again: 10 seconds by default.
- */
-const SETTLED_AFTER_BASE_DELAYS = 40;
-
-/** Manages exponential backoff retry scheduling for coordinator recovery. */
-export class CoLocatedRustRetryScheduler {
-  private timerId: ReturnType<typeof setTimeout> | null = null;
-
-  constructor(private readonly baseDelayMs: number) {}
-
-  schedule(attempt: number, onFire: () => void): void {
-    this.start(computeRustRetryDelayMs(this.baseDelayMs, attempt), onFire);
-  }
-
-  /** Runs `onSettled` unless the engine that has just opened fails before. */
-  scheduleSettled(onSettled: () => void): void {
-    this.start(this.baseDelayMs * SETTLED_AFTER_BASE_DELAYS, onSettled);
-  }
-
-  private start(delayMs: number, onFire: () => void): void {
-    this.cancel();
-    this.timerId = setTimeout(() => {
-      this.timerId = null;
-      onFire();
-    }, delayMs);
-  }
-
-  cancel(): void {
-    if (this.timerId !== null) {
-      clearTimeout(this.timerId);
-      this.timerId = null;
-    }
-  }
-}
-
 /** Updates leader tracking and invokes `onLeaderChange` without throwing. */
 export function recordAndEmitLeaderChange(
   previous: CoLocatedRustLeaderRef | null,
-  role: "leader" | "follower",
-  epoch: number,
-  leaderId: string,
-  onLeaderChange?: (event: CoLocatedRustLeaderChangeEvent) => void,
+  next: CoLocatedRustLeaderRef & { readonly role: "leader" | "follower" },
+  onLeaderChange: CreateCoLocatedRustEngineCoordinatorOptions["onLeaderChange"],
+  onEngineReplaced: () => void,
 ): CoLocatedRustLeaderRef {
+  const { epoch, leaderId, role } = next;
   const isFailover = hasRustLeaderChanged(previous, leaderId, epoch);
-  const next: CoLocatedRustLeaderRef = { epoch, leaderId };
+  if (isFailover) onEngineReplaced();
   try {
     onLeaderChange?.({ epoch, isFailover, leaderId, role });
   } catch {
     // Host callbacks must not break coordinator state transitions.
   }
-  return next;
+  return { epoch, leaderId };
 }
 
 export interface CoordinatorEffectDriver {
@@ -432,7 +407,9 @@ export interface CoordinatorEffectDriver {
   readonly requestLeaderLock: (epoch: number) => void;
   readonly scheduleRetry: (attempt: number, epoch: number) => void;
   readonly startWorker: (epoch: number) => void;
+  readonly requestWorkerAgain: () => void;
   readonly stopWorker: () => void;
+  readonly watchWorkerLoad: (epoch: number) => void;
 }
 
 /** Dispatches a single pure state-machine effect on the coordinator host. */
@@ -449,6 +426,12 @@ export function executeCoordinatorEffect(
       return;
     case "START_WORKER":
       driver.startWorker(effect.epoch);
+      return;
+    case "WATCH_WORKER_LOAD":
+      driver.watchWorkerLoad(effect.epoch);
+      return;
+    case "REQUEST_WORKER_AGAIN":
+      driver.requestWorkerAgain();
       return;
     case "STOP_WORKER":
       driver.stopWorker();

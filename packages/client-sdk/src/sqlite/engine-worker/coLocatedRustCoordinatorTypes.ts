@@ -1,7 +1,5 @@
-import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustBroadcastChannel } from "./coLocatedRustCrossTabMessages";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
-import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 import type {
   CoLocatedRustDedicatedWorker,
   CoLocatedRustEngineCommand,
@@ -15,7 +13,6 @@ import type {
 
 export const DEFAULT_RUST_COMMAND_TIMEOUT_MS = 15_000;
 const DEFAULT_RUST_OPEN_TIMEOUT_MS = 45_000;
-export const DEFAULT_RUST_RETRY_BASE_DELAY_MS = 250;
 
 export function resolveRustOpenTimeoutMs(options: {
   readonly commandTimeoutMs?: number;
@@ -63,7 +60,8 @@ export interface CoLocatedRustLeaderChangeEvent {
   readonly isFailover: boolean;
 }
 
-export interface CreateCoLocatedRustEngineCoordinatorOptions {
+export interface CreateCoLocatedRustEngineCoordinatorOptions
+  extends CoLocatedRustWorkerPushHandlers {
   readonly openOptions: CoLocatedEngineOpenOptions;
   readonly createWorker: () => CoLocatedRustDedicatedWorker;
   /**
@@ -77,17 +75,14 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions {
   readonly commandTimeoutMs?: number;
   readonly openTimeoutMs?: number;
   readonly retryBaseDelayMs?: number;
+  /** How long the worker's script may stay silent before it is asked for once more. */
+  readonly workerLoadLimitMs?: number;
   readonly locks?: CoLocatedLockManager;
   readonly createBroadcastChannel?: (
     name: string,
   ) => CoLocatedRustBroadcastChannel;
   readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
   readonly onLeaderChange?: (event: CoLocatedRustLeaderChangeEvent) => void;
-  readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
-  readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
-  readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
-  readonly onSyncError?: (message: string) => void;
-  readonly onSyncTrace?: (message: string) => void;
 }
 
 export interface CoLocatedRustEngineCoordinator {

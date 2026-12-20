@@ -160,7 +160,7 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
             rotated,
             new_parent_id: Some(dest.container_id),
             new_parent_manifest_hash: Some(dest.manifest_hash),
-            parent_target: Some((dest.manifest_bundle, dest.kek)),
+            parent_target: Some(dest.as_parent()?),
             unwrapped_keks: &unwrapped_all,
             dest_projection: Some(dest_projection),
             direct_grants,

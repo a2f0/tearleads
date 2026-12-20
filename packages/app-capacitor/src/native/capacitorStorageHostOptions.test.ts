@@ -111,6 +111,13 @@ describe("resolveCapacitorStorageHostOptions", () => {
       private readonly listeners = new Set<(event: MessageEvent) => void>();
       constructor(url: string | URL) {
         spawnedUrls.push(url);
+        // A worker reports by itself once its script runs.
+        queueMicrotask(() => this.emit({ event: "workerStarted" }));
+      }
+      private emit(data: unknown) {
+        for (const fn of this.listeners) {
+          fn(new MessageEvent("message", { data }));
+        }
       }
       addEventListener(type: string, fn: (event: MessageEvent) => void) {
         if (type === "message") this.listeners.add(fn);
@@ -128,13 +135,7 @@ describe("resolveCapacitorStorageHostOptions", () => {
             : method === "delete"
               ? { kind: "deleted" }
               : { kind: "closed" };
-        queueMicrotask(() => {
-          for (const fn of this.listeners) {
-            fn(
-              new MessageEvent("message", { data: { id, ok: true, payload } }),
-            );
-          }
-        });
+        queueMicrotask(() => this.emit({ id, ok: true, payload }));
       }
       terminate() {}
     }

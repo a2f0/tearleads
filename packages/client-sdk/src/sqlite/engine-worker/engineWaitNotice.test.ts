@@ -36,6 +36,7 @@ class FakeWorker implements CoLocatedRustDedicatedWorker {
   static asked: string[] = [];
   static last: FakeWorker | null = null;
   private readonly broken = FakeWorker.broken;
+  private reported = false;
   private readonly listeners = new Map<string, Set<(event: never) => void>>();
 
   constructor(private readonly url: string | URL) {
@@ -48,6 +49,12 @@ class FakeWorker implements CoLocatedRustDedicatedWorker {
   addEventListener(type: string, listener: (event: never) => void): void {
     const listeners = this.listeners.get(type) ?? new Set();
     this.listeners.set(type, listeners.add(listener));
+    if (type !== "message" || this.broken || this.reported) return;
+    this.reported = true;
+    const data = { event: "workerStarted" };
+    setTimeout(() =>
+      this.emit("message", new MessageEvent("message", { data })),
+    );
   }
   removeEventListener(type: string, listener: (event: never) => void): void {
     this.listeners.get(type)?.delete(listener);
@@ -187,10 +194,6 @@ test("an open tab stops when another release takes over", async () => {
   const next = await openTab("/engine/b/engine-worker.js");
   const follower = await openTab("/engine/a/engine-worker.js");
   await version(follower);
-  const statuses: unknown[] = [];
-  follower.coordinator.subscribePushEvents({
-    onSyncStatus: (status) => statuses.push(status),
-  });
 
   await leader.coordinator.close();
   await until(() => isLeader(next), "the new release to lead");

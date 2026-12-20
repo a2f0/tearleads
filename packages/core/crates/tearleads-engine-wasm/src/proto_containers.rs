@@ -50,6 +50,7 @@ use crate::proto_dispatch::{
     validate_opt_non_empty,
 };
 use crate::read_transaction::ReadTransaction;
+use crate::sync_root_refresh_runtime::is_group_names_slot;
 
 const CONTAINER_CRUD_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -76,6 +77,13 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         ContainerSyncStateKind::Synced => ContainerSyncState::Synced,
         ContainerSyncStateKind::Blocked => ContainerSyncState::Blocked,
     };
+    // The page takes a root without a role for the user's own. The folder of group
+    // names is a root as well, and a member who cannot read it never proves its role.
+    let names_slot = item
+        .claimed_system_slot
+        .as_ref()
+        .filter(|slot| c.parent_id.is_none() && is_group_names_slot(&c.organization_id, slot));
+    let system_slot = c.system_slot.as_ref().or(names_slot).cloned();
     ContainerSummary {
         id: c.id.clone(),
         organization_id: c.organization_id.clone(),
@@ -83,7 +91,7 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         metadata_document_id: c.metadata_document_id.clone(),
         display_name: c.display_name.clone(),
         icon: c.icon.clone(),
-        system_slot: c.system_slot.clone(),
+        system_slot,
         effective_access_level: c.effective_access_level.clone(),
         root_lane_member: c.root_lane_member,
         local_created_at: c.local_created_at.clone(),
@@ -92,6 +100,7 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         server_updated_at: c.server_updated_at.clone(),
         primary_document_id: item.primary_document_id,
         sync_state: sync_state.into(),
+        claimed_system_slot: item.claimed_system_slot,
     }
 }
 

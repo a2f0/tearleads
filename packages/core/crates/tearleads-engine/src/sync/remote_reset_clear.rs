@@ -116,11 +116,12 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 .to_owned(),
             bindings: vec![SqlValue::Text(cid.clone())],
         })?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "container_hydration_tombstones" WHERE "container_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(cid.clone())],
-        })?;
+        for table in ["container_hydration_tombstones", "container_role_claims"] {
+            tx.exec(&SqlQuery {
+                sql: format!(r#"DELETE FROM "{table}" WHERE "container_id" = ?1"#),
+                bindings: vec![SqlValue::Text(cid.clone())],
+            })?;
+        }
     }
     for did in &snapshot.old_document_ids {
         tx.exec(&SqlQuery {

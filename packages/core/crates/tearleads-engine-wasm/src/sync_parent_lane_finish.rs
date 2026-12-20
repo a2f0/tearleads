@@ -17,6 +17,7 @@ use tearleads_engine::sync::coordinator::{SyncEngineDeps, load_interest_nodes};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
+use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_root_membership::{
     ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind, RootDeltaLaneState,
@@ -70,7 +71,7 @@ impl WasmSyncRuntime {
         if has_visible_change {
             let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
             if has_doc_updates {
-                slice_keys.push("documents".to_owned());
+                slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
             }
             if !outcome.tombstoned_container_ids.is_empty() || outcome.woken_create_intents {
                 slice_keys.push("sync-queues".to_owned());
@@ -243,6 +244,8 @@ impl WasmSyncRuntime {
         let batch_res =
             step_container_parent_lanes_batch(&mut storage, &mut client, &now_iso, &mut entries);
         drop(client);
+        // The page is stored, whatever becomes of the rest of its listing.
+        self.note_claimed_roles(host);
 
         let steps = match batch_res {
             Ok(steps) => steps,
@@ -438,7 +441,7 @@ impl WasmSyncRuntime {
         }
         let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
         if lane.entry.outcome.access_changed || lane.entry.outcome.updated_document_count > 0 {
-            slice_keys.push("documents".to_owned());
+            slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
         }
         if !lane.entry.outcome.tombstoned_container_ids.is_empty()
             || lane.entry.outcome.woken_create_intents

@@ -5,6 +5,7 @@ import type {
   UserDeviceKeysResponse,
 } from "@tearleads/validators/response";
 import { USER_DEVICE_CHAIN_PAGE_LIMIT } from "@tearleads/validators/util";
+import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import {
   runCommitUserDeviceStateWorkflow,
   UserDeviceStateNotFoundError,
@@ -14,6 +15,7 @@ import {
   loadUserDeviceKeys,
   userExists,
 } from "../../workflows/auth/userDevices/store";
+import { runStampMemberKeyEpochChangeWorkflow } from "../../workflows/organizations/memberKeyEpochChange";
 import type { ApiServiceRuntime } from "../runtime";
 import { consumeFixedWindowQuota } from "./fixedWindowRateLimit";
 
@@ -92,9 +94,28 @@ export interface UserDeviceSessionStore {
 }
 
 /**
+ * Tells the user's organizations that the user has a new key. The state is
+ * stored by then, so a failure is reported and not answered: clients look for
+ * newer member keys on their own as well.
+ */
+async function announceNewUserKey(
+  runtime: ApiServiceRuntime,
+  userId: string,
+): Promise<void> {
+  try {
+    await runStampMemberKeyEpochChangeWorkflow(runtime.db, userId);
+  } catch (error) {
+    console.error("Failed to announce a member's new key epoch:", error);
+    reportBackgroundFailure(error);
+  }
+}
+
+/**
  * Appends one state to the caller's own chain. A device the state removes
  * loses its sessions as soon as the state is stored: its key can no longer
- * sign in, and what it already signed in with stops working too.
+ * sign in, and what it already signed in with stops working too. A state that
+ * opens a key epoch is then announced to the user's organizations, whose
+ * groups still wrap to the older key.
  */
 export async function commitUserDeviceState(
   runtime: ApiServiceRuntime,
@@ -107,11 +128,8 @@ export async function commitUserDeviceState(
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
   await enforceCommitRateLimit(runtime, caller, request);
-  const { head, removedDeviceIds } = await runCommitUserDeviceStateWorkflow(
-    runtime.db,
-    caller.userId,
-    request,
-  );
+  const { head, opensKeyEpoch, removedDeviceIds } =
+    await runCommitUserDeviceStateWorkflow(runtime.db, caller.userId, request);
   if (removedDeviceIds.length > 0) {
     const removed = new Set(removedDeviceIds);
     const open = await sessions.listUserSessions({
@@ -129,6 +147,7 @@ export async function commitUserDeviceState(
         ),
     );
   }
+  if (opensKeyEpoch) await announceNewUserKey(runtime, caller.userId);
   return { head };
 }
 

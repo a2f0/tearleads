@@ -323,6 +323,7 @@ fn same_page_older_unlink_preserves_relink_and_paginated_log_refuses_two_keyring
 
     let out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-1",
         "notes",

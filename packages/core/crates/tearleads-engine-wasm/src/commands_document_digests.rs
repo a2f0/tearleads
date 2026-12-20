@@ -1,0 +1,125 @@
+//! Fingerprints of documents (`digestDocuments`, `digestDocumentFolders`). A
+//! caller that holds a list's rows compares them and reads again only what
+//! changed, however long the list is. Both run after every change in the
+//! engine, so neither sorts the rows of a group.
+
+use std::hash::{DefaultHasher, Hash, Hasher as _};
+
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
+use tearleads_proto::engine::v1::{DocumentFolderDigest, DocumentShardDigest};
+
+use crate::commands_queries::{
+    HYDRATED_SQL, ListAllDocumentsCoreInput, all_documents_filter, sql_raw_str, sql_str, sql_u64,
+};
+use crate::document_placements::every_place_sql;
+
+/// The group that a document belongs to for good: the end of its local ID,
+/// which is random in the IDs that devices and the API make.
+pub(crate) const SHARD_SQL: &str = "substr(p.local_id, -2)";
+
+/// Everything a document summary shows, and whether the document's content has
+/// arrived, which listings can ask for.
+fn content_sql() -> String {
+    format!(
+        "json_array(p.local_id, p.document_id, p.container_id, p.organization_id, \
+         p.document_kind, p.title, p.icon, p.updated_at, d.effective_access_level, \
+         d.access_state_hash, (\
+           SELECT MIN(h.created_at) FROM \"document_history_updates\" h \
+           WHERE h.app_kind = 'documents' AND h.local_id = d.local_id), \
+         ab.blob_id, ab.storage_key, ab.mime_type, ab.byte_length, ({HYDRATED_SQL}))"
+    )
+}
+
+const FROM_SQL: &str = r#"FROM "document_projection" p
+LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
+LEFT JOIN "document_avatar_projection" av ON av.local_id = p.local_id
+LEFT JOIN "document_attachment_blob_projection" ab
+  ON ab.local_id = av.local_id AND ab.slot_id = av.slot_id AND ab.detached_at IS NULL"#;
+
+/// Fingerprints rows in whatever order SQLite hands them over, which can differ
+/// between two queries. It is compared only with another one of the same list on
+/// the same device, so this needs speed, not strength.
+fn digest<T: Hash>(rows: impl IntoIterator<Item = T>) -> String {
+    let sum = rows.into_iter().fold(0_u64, |sum, row| {
+        let mut hasher = DefaultHasher::new();
+        row.hash(&mut hasher);
+        sum.wrapping_add(hasher.finish())
+    });
+    format!("{sum:016x}")
+}
+
+/// Collects one JSON value of each row of a group, for `str::split`: JSON
+/// escapes a line break inside a value.
+fn lines_sql(json: &str) -> String {
+    format!("group_concat({json}, '\n')")
+}
+
+/// Fingerprints the documents that a listing with the same filters returns,
+/// by shard.
+#[inline(never)]
+pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &ListAllDocumentsCoreInput<'_>,
+) -> Result<Vec<DocumentShardDigest>, (&'static str, String)> {
+    let (filter, bindings) = all_documents_filter(input);
+    let content = lines_sql(&content_sql());
+    let res = storage
+        .exec(&SqlQuery {
+            sql: format!(
+                "SELECT {SHARD_SQL} AS shard, COUNT(*) AS total, \
+                 {content} AS content {FROM_SQL} \
+                 WHERE {filter} GROUP BY 1 ORDER BY 1"
+            ),
+            bindings,
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(res
+        .rows
+        .iter()
+        .map(|row| DocumentShardDigest {
+            shard: sql_raw_str(row, "shard"),
+            document_count: sql_u64(row, "total"),
+            content: digest(sql_raw_str(row, "content").split('\n')),
+        })
+        .collect())
+}
+
+/// Fingerprints which documents every container holds, and which no container
+/// does. A linked document counts in each of its containers. One that moves away
+/// and stays linked is still the same member, at another place of its own.
+#[inline(never)]
+pub(crate) fn digest_document_folders<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<DocumentFolderDigest>, (&'static str, String)> {
+    let places = every_place_sql();
+    let members = lines_sql("json_quote(local_id)");
+    let remote_ids = lines_sql("json_quote(document_id) || is_link");
+    let res = storage
+        .exec(&SqlQuery {
+            sql: format!(
+                "{places} SELECT container_id, COUNT(*) AS total, \
+                 {members} AS members, {remote_ids} AS remote_ids \
+                 FROM place WHERE document_kind <> ?1 GROUP BY 1 ORDER BY 1"
+            ),
+            bindings: vec![SqlValue::Text(
+                ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
+            )],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(res
+        .rows
+        .iter()
+        .map(|row| {
+            // Both follow the same rows in the same order.
+            let members = sql_raw_str(row, "members");
+            let remote_ids = sql_raw_str(row, "remote_ids");
+            DocumentFolderDigest {
+                container_id: sql_str(row, "container_id"),
+                document_count: sql_u64(row, "total"),
+                members: digest(members.split('\n')),
+                identities: digest(members.split('\n').zip(remote_ids.split('\n'))),
+            }
+        })
+        .collect())
+}
