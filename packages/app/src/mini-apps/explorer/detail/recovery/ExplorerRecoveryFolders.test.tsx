@@ -280,6 +280,41 @@ test.each([
   },
 );
 
+test("a refresh replaces the error of an earlier action", async () => {
+  let refuses = false;
+  const view = render(
+    <ExplorerRecoveryFolders
+      containerNodes={[]}
+      currentOrganizationId="org"
+      documentQueries={
+        {
+          dismissLocalSyncNotice: async () => {
+            throw new Error("The notice stayed.");
+          },
+          listLocalSyncNotices: async () => notices,
+          listRecoveryFolderMoveIds: async () => [],
+          listRecoveryFolders: async () => {
+            if (refuses) throw new Error("The engine refused.");
+            return [retained];
+          },
+        } as unknown as ContainerDocumentQueries
+      }
+      documentListRevision={0}
+      onContainerContextMenu={() => {}}
+      onRecoveryChanged={() => {}}
+      setSelectedId={() => {}}
+    />,
+  );
+  await view.findByText("Queued rename");
+  fireEvent.click(await view.findByRole("button", { name: "Dismiss" }));
+  await view.findByText("The notice stayed.");
+
+  refuses = true;
+  fireEvent.click(view.getByRole("button", { name: "Refresh list" }));
+  await view.findByText("The engine refused.");
+  expect(view.queryByText("The notice stayed.")).toBeNull();
+});
+
 test("recovery groups detached organization folders and warns when detached documents exist", async () => {
   const detachedRetained = {
     ...retained,

@@ -244,6 +244,10 @@ export function useExplorerRecoveryFolders(
       }
     },
   });
+  const refresh = () => {
+    setError(null);
+    setRevision((value) => value + 1);
+  };
   const dismissNotice = async (noticeId: string) => {
     if (typeof documentQueries.dismissLocalSyncNotice !== "function") return;
     try {
@@ -267,6 +271,6 @@ export function useExplorerRecoveryFolders(
     busy,
     discard,
     dismissNotice,
-    setRevision,
+    refresh,
   };
 }
