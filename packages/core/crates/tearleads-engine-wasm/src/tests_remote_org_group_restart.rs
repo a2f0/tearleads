@@ -194,8 +194,9 @@ fn a_name_waits_while_the_stored_group_and_organization_differ() {
     }
 }
 
-/// Bob made the folder, and Alice reaches it through Admins alone. Sharing it must
-/// not fail until the first sync.
+/// Alice reaches both folders through Admins alone. One is her own, and its first
+/// state is valid only because Admins has her. Bob made the other. Sharing one with a
+/// person or a group must not fail until the first sync.
 #[test]
 fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     let mut groups = Groups::live();
@@ -204,17 +205,19 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     let mut bob = live_actor(&groups.fx.bob, ORG_ID);
     BOB_ID.clone_into(&mut bob.author.signer_user_id);
     BOB_ID.clone_into(&mut bob.target.user_id);
-    let folder = build_shared_container_fixture(
-        &mut HostRng::new(&groups.host),
-        ORG_ID,
-        CONTAINER_ID,
-        None,
-        None,
-        &bob.author,
-        &[Reader::Admin(&bob.target), Reader::Group(&admins, "admin")],
-    );
-    let folder = create(&[&folder])["metadataProjection"].clone();
-    let share = json!({
+    let alice = live_actor(&groups.fx.alice, ORG_ID);
+    let by_admins = Reader::Group(&admins, "admin");
+    let folders = [
+        (&alice.author, vec![by_admins]),
+        (&bob.author, vec![Reader::Admin(&bob.target), by_admins]),
+    ]
+    .map(|(author, readers)| {
+        let rng = &mut HostRng::new(&groups.host);
+        let folder =
+            build_shared_container_fixture(rng, ORG_ID, CONTAINER_ID, None, None, author, &readers);
+        create(&[&folder])["metadataProjection"].clone()
+    });
+    let with_team = json!({
         "recipient": { "kind": "group", "principalId": GROUP_ID, "accessLevel": "read" },
         "groupPolicies": [{
             "principalId": team.principal_id,
@@ -225,22 +228,31 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
             "encapsulationPublicKeyBase64": team.encapsulation_public_key_b64,
             "memberUserIds": team.member_user_ids,
         }],
-        "signerPublicKeys": [{
-            "userId": BOB_ID,
-            "deviceId": bob.author.signer_device_id,
-            "keyFingerprint": bob.signer_fp,
-            "publicKeyBase64": encode_canonical_base64(&bob.author.signer_public_key),
-        }],
+    });
+    let with_bob =
+        json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
+    let signers = [(USER_ID, &alice), (BOB_ID, &bob)].map(|(user_id, actor)| {
+        json!({
+            "userId": user_id,
+            "deviceId": actor.author.signer_device_id,
+            "keyFingerprint": actor.signer_fp,
+            "publicKeyBase64": encode_canonical_base64(&actor.author.signer_public_key),
+        })
     });
 
     let mut other = downloaded(&groups);
     for device in [&mut groups, &mut other] {
-        device.state = start_app(&device.host, USER_ID, true);
-        device.install_credentials();
-        let asked = device.ask_container("share", &folder, &share);
-        let (_, method, url, _) = first_http(&asked);
-        assert_eq!(method, "POST", "{url}");
-        assert!(url.ends_with("/share"), "{url}");
+        for folder in &folders {
+            for mut share in [with_bob.clone(), with_team.clone()] {
+                share["signerPublicKeys"] = json!(signers);
+                device.state = start_app(&device.host, USER_ID, true);
+                device.install_credentials();
+                let asked = device.ask_container("share", folder, &share);
+                let (_, method, url, _) = first_http(&asked);
+                assert_eq!(method, "POST", "{url}");
+                assert!(url.ends_with("/share"), "{url}");
+            }
+        }
     }
 }
 

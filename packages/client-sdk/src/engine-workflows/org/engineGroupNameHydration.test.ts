@@ -58,17 +58,17 @@ test("a name that could not be read says when to ask again", async () => {
   const page = pageWithoutSession();
   setSystemTime(1_000_000);
   expect(await page.load()).toBe("");
-  expect(page.waits).toEqual([1_000]);
+  expect(page.waits).toEqual([10_000]);
 
   // Something else changed meanwhile. The wait goes on, and does not start anew.
-  setSystemTime(1_000_400);
+  setSystemTime(1_004_000);
   expect(await page.load()).toBe("");
-  expect(page.waits).toEqual([1_000, 600]);
+  expect(page.waits).toEqual([10_000, 6_000]);
   expect(page.attempts()).toBe(1);
 
-  setSystemTime(1_001_000);
+  setSystemTime(1_010_000);
   expect(await page.load()).toBe("");
-  expect(page.waits).toEqual([1_000, 600, 2_000]);
+  expect(page.waits).toEqual([10_000, 6_000, 20_000]);
   expect(page.attempts()).toBe(2);
 });
 

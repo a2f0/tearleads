@@ -237,7 +237,10 @@ fn a_false_state_is_found_in_every_group() {
 
         let nobody = gen_keys(0xa1);
         let refused = load_history(&mut groups, &server, &nobody, group, &Value::Null);
-        assert_eq!(refused["ok"], false, "{group}: {refused}");
+        assert_eq!(
+            refused["errorCode"], "false_group_policy",
+            "{group}: {refused}"
+        );
         assert_reported(&groups.host, group);
     }
 }

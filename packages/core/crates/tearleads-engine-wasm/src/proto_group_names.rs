@@ -36,11 +36,14 @@ pub(crate) fn handle_open_group_name<H: EngineHostCallbacks>(
     let installed = sync
         .and_then(|sync| sync.executor.as_ref())
         .map(DefaultSyncLaneExecutor::caller_keys);
-    let has_key = Cell::new(false);
+    // Another attempt can bring the policy or the container's key, but the payload stays.
+    let may_change = Cell::new(true);
     let open = || -> Result<String, SyncError> {
         let policy =
             load_cached_group_policy(&mut HostStoragePort::new(ctx.host), group_id, state_hash)?;
+        may_change.set(false);
         open_group_name(&PureRustBulkCrypto, &policy, organization_id, || {
+            may_change.set(true);
             let Some(projection) = &projection else {
                 return Ok(StringMap::new());
             };
@@ -61,25 +64,24 @@ pub(crate) fn handle_open_group_name<H: EngineHostCallbacks>(
                 projection,
                 &mut keys,
             );
-            let keks = unwrap_container_kek_path_for_mutation(
+            let opened = unwrap_container_kek_path_for_mutation(
                 &PureRustBulkCrypto,
                 projection,
                 &keys,
                 &StringMap::new(),
             )?;
-            has_key.set(true);
-            Ok(keks)
+            may_change.set(false);
+            Ok(opened)
         })
     };
     open()
         .map(|name| OpenGroupNameResponse { name })
         .map_err(|err| {
             let lacks_key = matches!(err, SyncError::ContainerKekTargetUnreachable { .. });
-            let is_final = has_key.get() && !lacks_key;
-            let code = if is_final {
-                NAME_UNREADABLE
-            } else {
+            let code = if may_change.get() || lacks_key {
                 "crypto_error"
+            } else {
+                NAME_UNREADABLE
             };
             EngineProtoError::from_cmd_err((code, err.to_string()))
         })

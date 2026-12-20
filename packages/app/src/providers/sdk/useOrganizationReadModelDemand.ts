@@ -99,9 +99,9 @@ function subscribeEngineOrgReadModelDemand(
   let active = true;
   let requestSeq = 0;
   let initialSyncTriggered = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retryAt = Number.POSITIVE_INFINITY;
   const loadFromEngine = () => {
-    clearTimeout(retry);
+    retryAt = Number.POSITIVE_INFINITY;
     const seq = ++requestSeq;
     const isCurrent = () => active && seq === requestSeq;
     void loadEngineOrgReadModelProjection({
@@ -114,7 +114,7 @@ function subscribeEngineOrgReadModelDemand(
         initialSyncTriggered = true;
       },
       onNamesMissed: (delayMs) => {
-        if (isCurrent()) retry = setTimeout(loadFromEngine, delayMs);
+        if (isCurrent()) retryAt = Date.now() + delayMs;
       },
       onProjection,
       tearleads,
@@ -129,12 +129,16 @@ function subscribeEngineOrgReadModelDemand(
     });
   };
   const unsubscribe = engineClient.subscribe("org-manager", loadFromEngine);
+  // A finished sync may have brought what a group name was missing.
+  const unsubscribeSync = engineClient.subscribe("explorer", () => {
+    if (!document.hidden && Date.now() >= retryAt) loadFromEngine();
+  });
   loadFromEngine();
   return () => {
     active = false;
     requestSeq += 1;
-    clearTimeout(retry);
     unsubscribe();
+    unsubscribeSync();
   };
 }
 

@@ -1,4 +1,5 @@
 import { hasEngineCode } from "../engineErrorCode";
+import { EngineRemoteWorkflowError } from "../engineRemoteWorkflowError";
 
 /** What this session knows of the name in one signed state of a group. */
 export type GroupNameState =
@@ -9,21 +10,31 @@ export type GroupNameState =
   | {
       readonly attempts: number;
       readonly keyStates: string;
+      /** Infinite if only new states of Admins or Members can help. */
       readonly retryAt: number;
       readonly status: "missed";
     };
 
 export type GroupNameEvent =
   | { readonly name: string; readonly type: "opened" }
-  | { readonly type: "refused" }
+  | { readonly type: "unreadable" }
   | {
       readonly at: number;
+      /** How many reads in a row have missed a name, with this one. */
+      readonly attempt: number;
       readonly keyStates: string;
-      readonly type: "missed";
+      /**
+       * A `missed` name was asked for. A `postponed` one was not, because others
+       * had failed before it, and a `refused` one would only fail again.
+       */
+      readonly type: "missed" | "postponed" | "refused";
     };
 
-const FIRST_RETRY_MS = 1_000;
+const FIRST_RETRY_MS = 10_000;
 const LONGEST_RETRY_MS = 60_000;
+
+/** One group may have a fault of its own. If two fail, the rest would as well. */
+const MISSES_PER_READ = 2;
 
 export function nextGroupNameState(
   state: GroupNameState | undefined,
@@ -31,13 +42,13 @@ export function nextGroupNameState(
 ): GroupNameState {
   if (event.type === "opened") return { name: event.name, status: "opened" };
   if (state && state.status !== "missed") return state;
-  if (event.type === "refused") return { status: "unreadable" };
-  const attempts = (state?.attempts ?? 0) + 1;
-  const wait = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
+  if (event.type === "unreadable") return { status: "unreadable" };
+  const { at, attempt, keyStates, type } = event;
+  const wait = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempt - 1));
   return {
-    attempts,
-    keyStates: event.keyStates,
-    retryAt: event.at + wait,
+    attempts: type === "postponed" ? attemptsOf(state) : attempt,
+    keyStates,
+    retryAt: type === "refused" ? Number.POSITIVE_INFINITY : at + wait,
     status: "missed",
   };
 }
@@ -59,42 +70,73 @@ export function isGroupNameDue(
   );
 }
 
-/** How long to wait before the first of `states` is due again, if any was missed. */
+/** How long to wait before the first of `states` is due again, if any will be. */
 export function groupNameRetryDelay(
   states: Iterable<GroupNameState | undefined>,
   now: number,
 ): number | null {
-  let delay: number | null = null;
+  let retryAt = Number.POSITIVE_INFINITY;
   for (const state of states) {
-    if (state?.status !== "missed") continue;
-    const wait = Math.max(0, state.retryAt - now);
-    delay = delay === null ? wait : Math.min(delay, wait);
+    if (state?.status === "missed") retryAt = Math.min(retryAt, state.retryAt);
   }
-  return delay;
+  return Number.isFinite(retryAt) ? Math.max(0, retryAt - now) : null;
+}
+
+function attemptsOf(state: GroupNameState | undefined): number {
+  return state?.status === "missed" ? state.attempts : 0;
+}
+
+/** The number of the next read of the names `keys`, if that misses one too. */
+export function nextGroupNameAttempt(
+  cache: ReadonlyMap<string, GroupNameState>,
+  keys: ReadonlyArray<string>,
+): number {
+  return 1 + Math.max(0, ...keys.map((key) => attemptsOf(cache.get(key))));
+}
+
+interface GroupNameRead {
+  readonly key: string;
+  readonly load: () => Promise<() => Promise<string>>;
 }
 
 /**
- * Reads one name and keeps what came of it. Each of `keySources` may bring a key
- * that was missing; one that a name has used is not there for the next.
+ * Reads `names` and keeps what came of each. Those that were missed before come
+ * last, and a read that misses several ends there, so that a fault of the server
+ * costs no more requests for many groups than for a few.
+ *
+ * Each of `keySources` may bring a key that was missing; one that a name has used
+ * is not there for the next.
  */
-export async function readGroupName(input: {
+export async function readGroupNames(input: {
   readonly cache: Map<string, GroupNameState>;
-  readonly key: string;
   readonly keySources: Array<() => Promise<unknown>>;
   readonly keyStates: string;
-  readonly load: () => Promise<() => Promise<string>>;
-}): Promise<GroupNameState> {
-  const { cache, key, keySources, keyStates, load } = input;
-  const event = await openWithKeySources(load, keySources).then(
-    (name): GroupNameEvent => ({ name, type: "opened" }),
-    (error: unknown): GroupNameEvent =>
-      isUnreadable(error)
-        ? { type: "refused" }
-        : { at: Date.now(), keyStates, type: "missed" },
+  readonly names: ReadonlyArray<GroupNameRead>;
+}): Promise<void> {
+  const { cache, keySources, keyStates } = input;
+  const keys = input.names.map(({ key }) => key);
+  const attempt = nextGroupNameAttempt(cache, keys);
+  const names = [...input.names].sort(
+    (left, right) =>
+      attemptsOf(cache.get(left.key)) - attemptsOf(cache.get(right.key)),
   );
-  const state = nextGroupNameState(cache.get(key), event);
-  cache.set(key, state);
-  return state;
+  const notOpened = (type: "missed" | "postponed" | "refused") =>
+    ({ at: Date.now(), attempt, keyStates, type }) as const;
+  let misses = 0;
+  for (const { key, load } of names) {
+    const event: GroupNameEvent =
+      misses >= MISSES_PER_READ
+        ? notOpened("postponed")
+        : await openWithKeySources(load, keySources).then(
+            (name): GroupNameEvent => ({ name, type: "opened" }),
+            (error: unknown): GroupNameEvent => {
+              if (isUnreadable(error)) return { type: "unreadable" };
+              return notOpened(isRefused(error) ? "refused" : "missed");
+            },
+          );
+    if (event.type === "missed") misses += 1;
+    cache.set(key, nextGroupNameState(cache.get(key), event));
+  }
 }
 
 async function openWithKeySources(
@@ -115,4 +157,15 @@ async function openWithKeySources(
 
 function isUnreadable(error: unknown): boolean {
   return hasEngineCode(error, "group_name_unreadable");
+}
+
+/** The server does not give the group out, or this device holds a false policy. */
+function isRefused(error: unknown): boolean {
+  return (
+    error instanceof EngineRemoteWorkflowError &&
+    (error.errorCode === "false_group_policy" ||
+      error.status === 403 ||
+      error.status === 404 ||
+      error.status === 410)
+  );
 }

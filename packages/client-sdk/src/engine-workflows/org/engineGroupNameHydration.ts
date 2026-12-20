@@ -10,8 +10,9 @@ import {
   type GroupNameState,
   groupNameRetryDelay,
   isGroupNameDue,
+  nextGroupNameAttempt,
   nextGroupNameState,
-  readGroupName,
+  readGroupNames,
 } from "./engineGroupNameState";
 import {
   resolvePolicyReader,
@@ -103,7 +104,8 @@ function keyStatesOf(directory: OrganizationDirectoryAndGroups): string {
 
 /**
  * Adds the names of the groups that the caller can read. A name that could not be
- * read yet stays empty, and `onMissed` gets the time to wait before the next call.
+ * read yet stays empty, and `onMissed` gets the time to wait at least before the
+ * next call.
  */
 export async function hydrateEngineCustomGroupNames(
   input: HydrationInput & {
@@ -161,11 +163,13 @@ async function hydrateDueGroupNames(
     task = runHydrateCustomGroupNames(input, cache, unresolved).finally(() => {
       inFlightMap.delete(batchKey);
       // A run may end before it comes to the names, for example offline.
-      const event = { at: Date.now(), keyStates, type: "missed" } as const;
-      for (const { key, state } of before) {
-        if (cache.get(key) === state) {
-          cache.set(key, nextGroupNameState(state, event));
-        }
+      const left = before.filter(({ key, state }) => cache.get(key) === state);
+      const keys = left.map(({ key }) => key);
+      const attempt = nextGroupNameAttempt(cache, keys);
+      const at = Date.now();
+      for (const { key, state } of left) {
+        const event = { at, attempt, keyStates, type: "missed" } as const;
+        cache.set(key, nextGroupNameState(state, event));
       }
     });
     inFlightMap.set(batchKey, task);
@@ -305,13 +309,10 @@ async function runHydrateCustomGroupNames(
     organizationId,
     signers,
   });
-  for (const { currentState, groupId } of unresolved) {
-    if (!currentState) continue;
-    const state = await readGroupName({
-      cache,
+  const names = unresolved.flatMap(({ currentState, groupId }) => {
+    if (!currentState) return [];
+    return {
       key: groupNameCacheKey(groupId, currentState.stateHash),
-      keySources,
-      keyStates: keyStatesOf(directory),
       load: async () => {
         const bundle = await loadEnginePrincipalPolicyBundle({
           client,
@@ -330,11 +331,11 @@ async function runHydrateCustomGroupNames(
             organizationId,
           });
       },
-    });
-    if (state.status !== "opened") {
-      getClientMap(metadataContainerCacheByClient, client).delete(
-        organizationId,
-      );
-    }
+    };
+  });
+  const keyStates = keyStatesOf(directory);
+  await readGroupNames({ cache, keySources, keyStates, names });
+  if (names.some(({ key }) => cache.get(key)?.status !== "opened")) {
+    getClientMap(metadataContainerCacheByClient, client).delete(organizationId);
   }
 }

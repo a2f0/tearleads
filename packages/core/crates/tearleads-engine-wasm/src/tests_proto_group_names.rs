@@ -165,6 +165,9 @@ fn a_group_name_opens_from_the_policy_the_engine_verified() -> TestRes<()> {
     ] {
         let message = h.expect_err_message(&rpc, &refused, ErrorCode::Internal)?;
         assert!(message.contains(reason), "{message}");
+        // What was sealed for another organization stays so.
+        let is_final = message.contains("[group_name_unreadable]");
+        assert_eq!(is_final, reason == "scope does not match", "{message}");
     }
 
     // With no keys of its own, a request falls back to the installed ones.
