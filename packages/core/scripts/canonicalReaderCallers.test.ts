@@ -43,7 +43,7 @@ const TEST_SOURCE = /(?:^|[/_])(?:tests?|fixtures?|mock)(?:[/_.]|$)/;
 
 /** A character, a raw string, a string, or a comment, whichever starts first. */
 const LITERAL_OR_COMMENT =
-  /'(?:[^'\\]|\\.)'|\br(#*)"[\s\S]*?"\1|"(?:[^"\\]|\\[\s\S])*"|\/\/.*$/gm;
+  /'(?:[^'\\]|\\.)'|\b[bc]?r(#*)"[\s\S]*?"\1|"(?:[^"\\]|\\[\s\S])*"|\/\/.*$/gm;
 
 /** The source without comments, and without imports that rename nothing here. */
 function codeOf(source: string): string {
@@ -123,6 +123,7 @@ describe("the scan", () => {
       `${written} let raw; raw = response.text; canonicalize_json(&raw)`,
       `${written} texts.map(canonicalize_json)`,
       codeOf('let raw = get("https://a"); canonicalize_json(&raw)'),
+      codeOf('let raw = [br"\\", b"//"]; canonicalize_json(&raw)'),
     ]) {
       expect(readsOf(code), code).toEqual([false]);
     }
