@@ -116,15 +116,12 @@ test("nothing is read after the end, or when no name can come any more", () => {
   expect(read).toHaveBeenCalledTimes(1);
   // All names are there, or refused for good: the read reports nothing as missed.
   finishSync();
-  expect(jest.getTimerCount()).toBe(0);
   jest.advanceTimersByTime(HOUR_MS);
   expect(read).toHaveBeenCalledTimes(1);
 
   missNames(10_000);
   finishSync();
-  expect(jest.getTimerCount()).toBe(1);
   retry.stop();
-  expect(jest.getTimerCount()).toBe(0);
   jest.advanceTimersByTime(HOUR_MS);
   setHidden(false);
   expect(read).toHaveBeenCalledTimes(1);

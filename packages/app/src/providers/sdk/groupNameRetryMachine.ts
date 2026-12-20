@@ -1,5 +1,5 @@
 /** When the page reads the group names again that it has missed. */
-export type GroupNameRetryState =
+type GroupNameRetryState =
   /** The last read has missed no name so far. */
   | { readonly status: "read"; readonly synced: boolean }
   /** Only a finished sync can bring what was missing. */
@@ -7,13 +7,13 @@ export type GroupNameRetryState =
   /** A sync has finished. The next read waits for its time and a visible page. */
   | { readonly status: "due"; readonly retryAt: number };
 
-export type GroupNameRetryEvent =
+type GroupNameRetryEvent =
   /** `retry`: the read that was due. Any other may come before its time. */
   | { readonly type: "read-started"; readonly retry: boolean }
   | { readonly type: "names-missed"; readonly retryAt: number }
   | { readonly type: "sync-finished" };
 
-export const INITIAL_GROUP_NAME_RETRY: GroupNameRetryState = {
+const INITIAL_GROUP_NAME_RETRY: GroupNameRetryState = {
   status: "read",
   synced: false,
 };
@@ -22,7 +22,7 @@ function hasSynced(state: GroupNameRetryState): boolean {
   return state.status === "due" || (state.status === "read" && state.synced);
 }
 
-export function nextGroupNameRetry(
+function nextGroupNameRetry(
   state: GroupNameRetryState,
   event: GroupNameRetryEvent,
 ): GroupNameRetryState {
