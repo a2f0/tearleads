@@ -3,6 +3,7 @@ import type {
   EngineDocumentSessionSnapshot,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { sha256Hex } from "@tearleads/crypto";
 import type {
   DocumentAttachmentStatus,
   DocumentAttachmentUpload,
@@ -65,6 +66,65 @@ export interface EngineDocumentOpsContext {
   readonly setContainerId: (containerId: string | null) => void;
 }
 
+type PreparedAttachment = Awaited<
+  ReturnType<typeof prepareAttachmentUploadPayload>
+>;
+
+async function writeAttachmentFile(
+  client: EngineClient,
+  file: PreparedAttachment,
+): Promise<void> {
+  await client.dispatch({
+    bytes: file.bytes,
+    method: "writeBlob",
+    storageKey: file.storageKey,
+  });
+}
+
+/** Whether the stored file holds exactly the content that its name promises. */
+async function attachmentFileIsStored(
+  client: EngineClient,
+  file: PreparedAttachment,
+): Promise<boolean> {
+  const read = await client.dispatch({
+    method: "readBlob",
+    storageKey: file.storageKey,
+  });
+  return (
+    read.kind === "blobRead" &&
+    read.bytes !== null &&
+    sha256Hex(read.bytes) === file.attachment.contentSha256
+  );
+}
+
+/**
+ * Applies the edit that names files stored just before. Notes with the same
+ * file share it, so a sync pass or a deleted note can give up the last row that
+ * names it in between, and the file goes. The engine then refuses the edit
+ * without storing anything: store the lost files again and repeat it once.
+ *
+ * Throws the engine's error when it refuses the edit for another reason or twice,
+ * so the caller can say that the files are not attached.
+ */
+async function applyEditNamingFiles(
+  ctx: EngineDocumentOpsContext,
+  files: ReadonlyArray<PreparedAttachment>,
+  edit: EngineDocumentSessionEdit,
+): Promise<void> {
+  try {
+    await ctx.applyEdit(edit);
+  } catch (error) {
+    let lostFile = false;
+    for (const file of files) {
+      if (await attachmentFileIsStored(ctx.client, file)) continue;
+      lostFile = true;
+      await writeAttachmentFile(ctx.client, file);
+      if (!(await attachmentFileIsStored(ctx.client, file))) throw error;
+    }
+    if (!lostFile || !(await ctx.applyEdit(edit))) throw error;
+  }
+}
+
 export async function runEngineAttachFiles(
   ctx: EngineDocumentOpsContext,
   files: ReadonlyArray<DocumentAttachmentUpload>,
@@ -88,15 +148,11 @@ export async function runEngineAttachFiles(
   );
   const nextKeys = { ...ctx.getStorageKeysBySlot() };
   for (const item of prepared) {
-    await ctx.client.dispatch({
-      bytes: item.bytes,
-      method: "writeBlob",
-      storageKey: item.storageKey,
-    });
+    await writeAttachmentFile(ctx.client, item);
     nextKeys[item.attachment.slotId] = item.storageKey;
   }
   ctx.setAttachmentMeta(nextKeys, ctx.getStatusBySlot());
-  await ctx.applyEdit({
+  await applyEditNamingFiles(ctx, prepared, {
     attachments: prepared.map((item) => item.attachment),
     kind: "addAttachments",
     settleDeferredInitialUpdate: true,
@@ -111,16 +167,12 @@ export async function runEngineReplaceAttachment(
   const ready = await ctx.ensureInitialized();
   if (!ready || !ctx.getSnapshot().canWrite) return;
   const prepared = await prepareAttachmentUploadPayload(file, slotId);
-  await ctx.client.dispatch({
-    bytes: prepared.bytes,
-    method: "writeBlob",
-    storageKey: prepared.storageKey,
-  });
+  await writeAttachmentFile(ctx.client, prepared);
   ctx.setAttachmentMeta(
     { ...ctx.getStorageKeysBySlot(), [slotId]: prepared.storageKey },
     ctx.getStatusBySlot(),
   );
-  await ctx.applyEdit({
+  await applyEditNamingFiles(ctx, [prepared], {
     attachment: prepared.attachment,
     kind: "replaceAttachment",
     settleDeferredInitialUpdate: true,

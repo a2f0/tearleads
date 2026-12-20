@@ -97,7 +97,7 @@ pub(super) fn sec_json_resp(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-fn fixture_exec(fx: &AttachmentTestFixture) -> DefaultSyncLaneExecutor {
+pub(super) fn fixture_exec(fx: &AttachmentTestFixture) -> DefaultSyncLaneExecutor {
     let author = ContainerMutationAuthor {
         organization_id: "org-1".to_owned(),
         signer_user_id: "user-test".to_owned(),

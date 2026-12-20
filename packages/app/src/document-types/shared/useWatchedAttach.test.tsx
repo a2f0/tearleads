@@ -1,0 +1,50 @@
+import { afterEach, expect, test } from "bun:test";
+import { createMemoryBlobStore } from "@tearleads/client-sdk";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
+import {
+  ATTACH_FAILED_LABEL,
+  AttachmentPreviewNotice,
+} from "./AttachmentPreviewNotice";
+import { useWatchedAttach } from "./useWatchedAttach";
+
+afterEach(cleanup);
+
+const refuse = (): Promise<void> =>
+  Promise.reject(new Error("the file is gone"));
+
+test("a failed attach is remembered until the next one works", async () => {
+  let attachFile = refuse;
+  const attach = () => attachFile();
+  const { result } = renderHook(() => useWatchedAttach(attach));
+  expect(result.current.attachFailed).toBe(false);
+
+  await act(async () => {
+    await expect(result.current.attach()).rejects.toThrow("the file is gone");
+  });
+  expect(result.current.attachFailed).toBe(true);
+
+  attachFile = () => Promise.resolve();
+  await act(() => result.current.attach());
+  expect(result.current.attachFailed).toBe(false);
+});
+
+test("a failed attach is not shown on another document", async () => {
+  const { rerender, result } = renderHook(
+    ({ attach }) => useWatchedAttach(attach),
+    { initialProps: { attach: refuse } },
+  );
+  await act(() => result.current.attach().catch(() => undefined));
+  expect(result.current.attachFailed).toBe(true);
+
+  rerender({ attach: () => Promise.resolve() });
+  expect(result.current.attachFailed).toBe(false);
+});
+
+test("the notice tells the user that a file was not attached", () => {
+  const blobStore = createMemoryBlobStore();
+  const view = render(<AttachmentPreviewNotice blobStore={blobStore} />);
+  expect(view.queryByRole("alert")).toBeNull();
+
+  view.rerender(<AttachmentPreviewNotice attachFailed blobStore={blobStore} />);
+  expect(view.getByRole("alert").textContent).toBe(ATTACH_FAILED_LABEL);
+});

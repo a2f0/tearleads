@@ -6,6 +6,9 @@ import { MiniAppStatus } from "../../components/mini-app/controls/MiniAppStatus"
 import { retryFailedPreviewReads } from "./attachmentPreviewReads";
 import { usePreviewReadHealth } from "./useAttachmentImageUrls";
 
+export const ATTACH_FAILED_LABEL =
+  "The file couldn't be attached. Please try again.";
+
 export const ATTACHMENT_PREVIEW_NOTICE_LABELS = {
   failed: "Some image previews couldn't be read.",
   reload: "Reload",
@@ -38,16 +41,31 @@ export async function reloadAfterSavingDocuments(
   reload();
 }
 
-/** What a gallery needs to report unresponsive or unreadable previews. */
+/**
+ * What a gallery needs to report a failed attach and unresponsive or unreadable
+ * previews.
+ */
 export interface AttachmentPreviewNoticeSource {
+  readonly attachFailed?: boolean | undefined;
   readonly blobStore: BlobStore;
   readonly engineClient?: EngineClient | null | undefined;
 }
 
 export function AttachmentPreviewNotice(params: AttachmentPreviewNoticeSource) {
-  const { blobStore, engineClient = null } = params;
+  const { attachFailed = false, blobStore, engineClient = null } = params;
   const health = usePreviewReadHealth(blobStore);
   const [reloading, setReloading] = useState(false);
+  if (attachFailed) {
+    return (
+      <MiniAppStatus
+        className="attachment-preview-notice"
+        role="alert"
+        tone="error"
+      >
+        {ATTACH_FAILED_LABEL}
+      </MiniAppStatus>
+    );
+  }
   if (health.stalledReads > 0) {
     return (
       <MiniAppStatus className="attachment-preview-notice" role="status">

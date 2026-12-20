@@ -13,6 +13,7 @@ import { useStructuredDocumentEditing } from "./StructuredDocument";
 import { useAttachmentImageUrls } from "./useAttachmentImageUrls";
 import { useBlobPickAttachment } from "./useBlobPickAttachment";
 import { useDocumentAttachmentSelection } from "./useDocumentAttachmentSelection";
+import { useWatchedAttach } from "./useWatchedAttach";
 
 interface StructuredDocumentAttachmentOptions {
   readonly containerId: string | null;
@@ -98,9 +99,12 @@ export function useStructuredDocumentAttachments(
     canWrite,
     ready,
     removeAttachment,
-    replaceAttachment,
+    replaceAttachment: replaceStoredAttachment,
     requestRemoteSync,
   } = useDocument();
+  const { attach: replaceAttachment, attachFailed } = useWatchedAttach(
+    replaceStoredAttachment,
+  );
   const { isEditing, slots } = options;
   const imageUrlBySlotId = useAttachmentImageUrls(
     attachments,
@@ -140,6 +144,7 @@ export function useStructuredDocumentAttachments(
     onRetryDownload: requestRemoteSync,
     onSelectedAttachment: handleSelectedAttachment,
     previewNotice: {
+      attachFailed,
       blobStore: infra.blobStore,
       engineClient,
     },

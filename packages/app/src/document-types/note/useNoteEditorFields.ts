@@ -29,6 +29,7 @@ import { downloadBytesAsFile } from "../../utils/downloadFile";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
 import { useAttachmentImageUrls } from "../shared/useAttachmentImageUrls";
 import { useBlobPickAttachment } from "../shared/useBlobPickAttachment";
+import { useWatchedAttach } from "../shared/useWatchedAttach";
 
 type NoteAttachmentStatusBySlotId = Readonly<
   Record<string, DocumentAttachmentStatus>
@@ -137,7 +138,9 @@ function useNoteAttachmentActions({
   removeAttachment,
   requestRemoteSync,
 }: {
-  attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) => void;
+  attachFiles: (
+    files: ReadonlyArray<DocumentAttachmentUpload>,
+  ) => Promise<void>;
   attachments: ReadonlyArray<DocumentAttachment>;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
   attachmentStorageKeyBySlotId: NoteAttachmentStorageKeyBySlotId;
@@ -233,16 +236,17 @@ function useNoteAttachmentActions({
 // slot; the routing slot id is inert. Returns `undefined` when picking is
 // unavailable so the "Attach Existing" button stays hidden.
 function useNoteBlobPickAttachment(params: {
-  attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) => void;
+  attachFiles: (
+    files: ReadonlyArray<DocumentAttachmentUpload>,
+  ) => Promise<void>;
   blobStore: BlobStore;
   containerId: string | null;
   localId: string;
 }): (() => void) | undefined {
   const { attachFiles, blobStore, containerId, localId } = params;
   const appendPickedBlob = useCallback(
-    (_slotId: string, attachment: DocumentAttachmentUpload) => {
-      attachFiles([attachment]);
-    },
+    (_slotId: string, attachment: DocumentAttachmentUpload) =>
+      attachFiles([attachment]),
     [attachFiles],
   );
   const blobPicker = useBlobPickAttachment({
@@ -278,16 +282,12 @@ export function useNoteEditorFields(
   const { infra } = useTearleadsRuntime();
   const { blobStore } = infra;
   const engineClient = useIdentityEngineClient();
-  const previewNotice = useMemo(
-    () => ({ blobStore, engineClient }),
-    [blobStore, engineClient],
-  );
   const { logError } = useLog();
   const {
     attachments,
     attachmentStatusBySlotId,
     attachmentStorageKeyBySlotId,
-    attachFiles,
+    attachFiles: attachStoredFiles,
     canAttach,
     canWrite,
     ready,
@@ -297,6 +297,12 @@ export function useNoteEditorFields(
     syncing,
     text,
   } = useDocument();
+  const { attach: attachFiles, attachFailed } =
+    useWatchedAttach(attachStoredFiles);
+  const previewNotice = useMemo(
+    () => ({ attachFailed, blobStore, engineClient }),
+    [attachFailed, blobStore, engineClient],
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileInputId = useId();
   const imageUrlBySlotId = useAttachmentImageUrls(

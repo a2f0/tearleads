@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import {
+  createEngineRuntimeShell,
+  type EngineClient,
+  type Tearleads,
+} from "@tearleads/client-sdk";
+import {
+  createEngineDocumentLinks,
+  localAttachmentStorageKey,
+} from "@tearleads/client-sdk/engine-workflows";
+import { sha256Hex } from "@tearleads/crypto";
+import { openEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
+
+type Dispatch = EngineClient["dispatch"];
+
+const FOLDER_ID = "folder-shared-file";
+const BYTES = new TextEncoder().encode("one file in two notes");
+const STORAGE_KEY = localAttachmentStorageKey(sha256Hex(BYTES));
+const UPLOAD = { bytes: BYTES, mimeType: "text/plain", name: "one.txt" };
+
+let client: EngineClient;
+let tearleads: Tearleads;
+
+beforeEach(async () => {
+  client = await openEngineClientForTest();
+  tearleads = createEngineRuntimeShell({
+    apiBaseUrl: "http://localhost:3001",
+    identityProvisioning: "manual",
+  });
+  await client.dispatch({
+    method: "upsertContainer",
+    params: {
+      displayName: "Folder",
+      id: FOLDER_ID,
+      organizationId: "org-shared-file",
+    },
+  });
+});
+
+afterEach(async () => {
+  tearleads.dispose();
+  await client.close();
+});
+
+/** The same engine behind a `dispatch` that a test can watch or extend. */
+function withDispatch(
+  wrap: (
+    command: Parameters<Dispatch>[0],
+    send: Dispatch,
+  ) => ReturnType<Dispatch>,
+): EngineClient {
+  return new Proxy(client, {
+    get(target, key) {
+      if (key === "dispatch") {
+        return (command: Parameters<Dispatch>[0]) =>
+          wrap(command, (inner) => target.dispatch(inner));
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+async function openNote(engine: EngineClient, localId: string) {
+  const note = createEngineDocumentLinks(engine, tearleads, {
+    dbStatus: "ready",
+    execSql: async () => [],
+  }).openDocument({
+    containerId: FOLDER_ID,
+    createIfMissing: true,
+    documentId: null,
+    initialDocumentKind: "note",
+    initialText: localId,
+    localId,
+  });
+  expect(await note.ensureInitialized()).toBe(true);
+  return note;
+}
+
+async function readFile(): Promise<Uint8Array | null> {
+  const read = await client.dispatch({
+    method: "readBlob",
+    storageKey: STORAGE_KEY,
+  });
+  return read.kind === "blobRead" ? read.bytes : null;
+}
+
+test("a file is attached although the last other note that named it goes in between", async () => {
+  const first = await openNote(client, "note-first");
+  await first.attachFiles([UPLOAD]);
+
+  let goneInBetween = false;
+  const racing = withDispatch(async (command, send) => {
+    const result = await send(command);
+    if (command.method === "writeBlob" && !goneInBetween) {
+      await send({
+        force: true,
+        localId: "note-first",
+        method: "deleteDocument",
+        purgeBlobs: true,
+      });
+      goneInBetween = (await readFile()) === null;
+    }
+    return result;
+  });
+  const second = await openNote(racing, "note-second");
+  await second.attachFiles([UPLOAD]);
+
+  expect(goneInBetween).toBe(true);
+  expect(second.getSnapshot().attachments.map(({ name }) => name)).toEqual([
+    "one.txt",
+  ]);
+  expect(await readFile()).toEqual(BYTES);
+});
+
+test("an attach that fails twice reports its error and names no file", async () => {
+  let edits = 0;
+  const losing = withDispatch(async (command, send) => {
+    if (command.method === "applyDocumentSessionEdit") {
+      edits += 1;
+      await send({ method: "deleteBlob", storageKey: STORAGE_KEY });
+    }
+    return send(command);
+  });
+  const note = await openNote(losing, "note-losing");
+
+  await expect(note.attachFiles([UPLOAD])).rejects.toThrow("writeBlob");
+
+  expect(edits).toBe(2);
+  expect(note.getSnapshot().attachments).toEqual([]);
+});
