@@ -8,12 +8,15 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
+use super::super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::ancestor_repair::first_stale_kek_level_id;
+use super::author::UserEncryptionTarget;
 use super::plan_helpers::read_projection_leaf;
+use super::plan_kek_rotate::refresh_user_device_heads;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::wire_types::{
     ContainerMutationPlanHead, ContainerRotationAck, MAX_ROTATION_CONTAINER_REKEYS,
@@ -167,7 +170,7 @@ where
         }
     }
 
-    plan_served_descendant_rekeys(
+    let planned = plan_served_descendant_rekeys(
         storage,
         crypto,
         rng,
@@ -176,7 +179,17 @@ where
         &served_by_id,
         ctx,
         base_known_keks,
-    )
+    );
+    if matches!(planned, Err(SyncError::Crypto(_))) {
+        let is_unread = |folder: &Value| {
+            !collect_missing_projection_signer_users(folder, ctx.signer_public_keys).is_empty()
+        };
+        served_by_id.retain(|_, folder| is_unread(folder));
+        if !served_by_id.is_empty() {
+            return Err(SyncError::SignersUnread(served_by_id.into_keys().collect()));
+        }
+    }
+    planned
 }
 
 /// The container ids in `required_ids`, each once.
@@ -232,6 +245,15 @@ pub(in crate::sync) fn place_served_descendant(
     })
 }
 
+fn people_of_folder(
+    projection: &Value,
+    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+) -> Result<Vec<Value>, SyncError> {
+    let state = read_projection_leaf(projection)?.state;
+    let grants = state.get("directGrants").and_then(Value::as_array);
+    refresh_user_device_heads(state, grants.map_or(&[], Vec::as_slice), user_targets)
+}
+
 /// Plans the rekeys of `unique_ids`, which `primary_plan` carries, from what
 /// the server sent for them.
 #[allow(clippy::too_many_arguments)]
@@ -260,6 +282,9 @@ where
     );
     let mut planned = Vec::with_capacity(unique_ids.len());
 
+    // All the people to read are named at once, so that each folder costs no request.
+    let mut unread = BTreeMap::new();
+    let mut accepted = Vec::with_capacity(unique_ids.len());
     for container_id in unique_ids {
         let served = served_by_id.get(container_id).ok_or_else(|| {
             SyncError::Protocol(format!(
@@ -267,6 +292,23 @@ where
             ))
         })?;
         ctx.accept(storage, served)?;
+        let below =
+            place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
+        match people_of_folder(&below, ctx.user_targets) {
+            Err(SyncError::PeopleUnread(people)) => {
+                for (id, states) in people {
+                    unread.entry(id).or_insert_with(Vec::new).extend(states);
+                }
+            }
+            read => drop(read?),
+        }
+        accepted.push((container_id, served));
+    }
+    if !unread.is_empty() {
+        return Err(SyncError::PeopleUnread(unread));
+    }
+
+    for (container_id, served) in accepted {
         let rebased =
             place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
         let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);

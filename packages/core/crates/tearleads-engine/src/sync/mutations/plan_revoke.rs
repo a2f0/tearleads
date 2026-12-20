@@ -86,7 +86,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
                 && h.get("principalId").and_then(Value::as_str) == Some(subject_id))
         })
         .collect();
-    let user_heads = refresh_user_device_heads(&remaining_grants, input.user_targets)?;
+    let user_heads = refresh_user_device_heads(leaf.state, &remaining_grants, input.user_targets)?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(remaining_grants, principal_heads, user_heads);
 

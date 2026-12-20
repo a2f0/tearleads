@@ -136,7 +136,7 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let user_heads = refresh_user_device_heads(&prev_grants, input.user_targets)?;
+    let user_heads = refresh_user_device_heads(leaf.state, &prev_grants, input.user_targets)?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(prev_grants, principal_heads, user_heads);
 

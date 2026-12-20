@@ -248,7 +248,7 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         .cloned()
         .unwrap_or_default();
     let principal_heads = refresh_principal_heads(leaf.state, &grants_raw, input.group_policies);
-    let user_heads = refresh_user_device_heads(&grants_raw, input.user_targets)?;
+    let user_heads = refresh_user_device_heads(leaf.state, &grants_raw, input.user_targets)?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(grants_raw, principal_heads, user_heads);
     let parent_manifest_hash = leaf

@@ -324,6 +324,16 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
     }
 }
 
+/// The page leaves out whoever only a folder below is shared with.
+#[test]
+fn people_whom_the_page_left_out_come_from_the_lane() {
+    let mut shared = Shared::new();
+    let projection = shared.projection.clone();
+    let change = json!({ "claimToken": "0123456789abcdef", "userTargets": [] });
+    let asked = shared.groups.ask_container("rekey", &projection, &change);
+    assert!(first_http(&asked).2.ends_with("/rekey"));
+}
+
 /// A group is given a container that another group may open already.
 #[test]
 fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state() {

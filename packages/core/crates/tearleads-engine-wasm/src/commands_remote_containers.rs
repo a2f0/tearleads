@@ -94,8 +94,8 @@ pub(crate) fn merge_group_policies(
     merged
 }
 
-/// The caller's user targets, with the live-sync executor's target for each user
-/// whose device chain this device has followed further than the caller had.
+/// The caller's user targets, with the live-sync executor's target for each user whom the
+/// caller left out or whose device chain this device has followed further.
 pub(crate) fn current_user_targets(
     storage: &mut impl StoragePort,
     given: &StringMap<UserEncryptionTarget>,
@@ -107,11 +107,9 @@ pub(crate) fn current_user_targets(
     };
     let checkpoints = RecipientCheckpoints::load(storage)?;
     for (id, held) in executor.user_targets() {
-        if let Some(target) = targets.get_mut(id)
-            && checkpoints.check_target(target).is_err()
-            && checkpoints.check_target(held).is_ok()
-        {
-            *target = held.clone();
+        let is_outdated = |given| checkpoints.check_target(given).is_err();
+        if targets.get(id).is_none_or(is_outdated) && !is_outdated(held) {
+            let _ = targets.insert(id.clone(), held.clone());
         }
     }
     Ok(targets)
