@@ -66,8 +66,8 @@ impl Fault {
             }
             Self::BreaksTheBundle => body["bundles"][&of_bad] = json!({}),
             Self::ForgesTheSignature => {
-                let other = body["bundles"][&of_other]["event"]["signature"].clone();
-                let signature = &mut body["bundles"][&of_bad]["event"]["signature"];
+                let other = body["bundles"][&of_other]["event"]["event"]["signature"].clone();
+                let signature = &mut body["bundles"][&of_bad]["event"]["event"]["signature"];
                 assert!(signature.is_string() && other.is_string() && *signature != other);
                 *signature = other;
             }

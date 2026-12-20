@@ -240,7 +240,7 @@ fn a_group_that_32_folders_share_is_asked_for_once_while_it_cannot_be_read() {
         let folders = it.listed(&ids, cites);
         for _ in 0..6 {
             let run = it.run_folders(&folders, |_| json_resp(503, &json!({ "error": "later" })));
-            assert_eq!(run.folders_asked(), [ids.clone()], "{cites}");
+            assert_eq!(run.folders_asked(), std::slice::from_ref(&ids), "{cites}");
             assert_eq!(group_reads(&run, TEAM), 1, "{cites}");
             assert_eq!(run.requests.len(), 2, "{cites}");
             assert!(!run.shown() && !run.turned_down(), "{cites}");

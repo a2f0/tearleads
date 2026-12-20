@@ -18,6 +18,34 @@ use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
 impl WasmSyncRuntime {
+    /// Asks again for a pass that the driver gave up.
+    fn request_again(&mut self, cancelled: CancelledLiveSync) {
+        match cancelled {
+            CancelledLiveSync::Attachment {
+                local_id,
+                document_id,
+            } => {
+                self.engine.request_attachment_sync(local_id, document_id);
+            }
+            CancelledLiveSync::MetadataDocument {
+                container_id,
+                document_id,
+            } => {
+                self.engine
+                    .request_metadata_document_sync(container_id, document_id);
+            }
+            CancelledLiveSync::Document {
+                local_id,
+                document_id,
+            } => {
+                self.engine.request_document_sync(local_id, document_id);
+            }
+            CancelledLiveSync::ContainerRestorations => {
+                self.engine.request_container_restorations();
+            }
+        }
+    }
+
     pub(crate) fn install_credentials<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -27,30 +55,8 @@ impl WasmSyncRuntime {
         let cold_start = self.executor.is_none();
         // Cancel any mid-pass live sync op so it restarts cleanly under the new
         // executor instead of mixing cached KEKs/rejected bindings across swaps.
-        match self.driver.cancel_inflight_live_sync() {
-            Some(CancelledLiveSync::Attachment {
-                local_id,
-                document_id,
-            }) => {
-                self.engine.request_attachment_sync(local_id, document_id);
-            }
-            Some(CancelledLiveSync::MetadataDocument {
-                container_id,
-                document_id,
-            }) => {
-                self.engine
-                    .request_metadata_document_sync(container_id, document_id);
-            }
-            Some(CancelledLiveSync::Document {
-                local_id,
-                document_id,
-            }) => {
-                self.engine.request_document_sync(local_id, document_id);
-            }
-            Some(CancelledLiveSync::ContainerRestorations) => {
-                self.engine.request_container_restorations();
-            }
-            None => {}
+        if let Some(cancelled) = self.driver.cancel_inflight_live_sync() {
+            self.request_again(cancelled);
         }
         if let Some(prev) = self.executor.as_ref() {
             executor.carry_over_caches_from(prev);
