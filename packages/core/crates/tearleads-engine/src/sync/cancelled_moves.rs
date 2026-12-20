@@ -115,15 +115,17 @@ where
 
 fn classify_reparent_block_code<S: StoragePort + ?Sized>(
     storage: &mut S,
+    subject_id: &str,
     parent_id: &str,
     why: &str,
-) -> &'static str {
-    if get_container(storage, parent_id).ok().flatten().is_none() {
-        "missing_local_container"
+) -> Result<&'static str, RepoError> {
+    if get_container(storage, subject_id)?.is_none() || get_container(storage, parent_id)?.is_none()
+    {
+        Ok("missing_local_container")
     } else if why.contains("maximum depth") {
-        "path_too_deep"
+        Ok("path_too_deep")
     } else {
-        "container_cycle"
+        Ok("container_cycle")
     }
 }
 
@@ -192,7 +194,12 @@ where
         match abandon_container_move_intent_cas(ports.storage, &shown) {
             Ok(_) => return Ok(ContainerMoveReplayOutcome::Settled),
             Err(RepoError::InvalidInput(why)) => {
-                let code = classify_reparent_block_code(ports.storage, parent_id, &why);
+                let code = classify_reparent_block_code(
+                    ports.storage,
+                    &intent.subject_id,
+                    parent_id,
+                    &why,
+                )?;
                 let _ = park_cancelled_container_move_for_parent_cas(
                     ports.storage,
                     &ParkCancelledMoveForParentCas {

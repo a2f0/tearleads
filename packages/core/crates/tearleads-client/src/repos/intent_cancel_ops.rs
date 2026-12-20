@@ -93,25 +93,29 @@ pub(crate) fn wake_blocked_cancelled_container_moves_in_tx<S: StoragePort + ?Siz
         let subject_id = req_text(row, "local_intents", "subject_id")?;
         let target_parent = req_text(row, "local_intents", "target_container_id")?;
         let updated_at = req_text(row, "local_intents", "updated_at")?;
-        if validate_container_reparent(tx, &subject_id, &target_parent).is_ok() {
-            let mut binds = cas_intent_binds(
-                LocalIntentLane::ContainerMove,
-                &subject_id,
-                &id,
-                &updated_at,
-            );
-            binds.push(SqlValue::Text(now_iso.to_owned()));
-            let res = exec_sql(
-                tx,
-                r#"UPDATE "local_intents"
-                   SET sync_status = 'pending',
-                       failure_code = NULL,
-                       last_error = NULL,
-                       updated_at = ?5
-                   WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
-                binds,
-            )?;
-            woken = woken.saturating_add(res.rows_affected);
+        match validate_container_reparent(tx, &subject_id, &target_parent) {
+            Ok(()) => {
+                let mut binds = cas_intent_binds(
+                    LocalIntentLane::ContainerMove,
+                    &subject_id,
+                    &id,
+                    &updated_at,
+                );
+                binds.push(SqlValue::Text(now_iso.to_owned()));
+                let res = exec_sql(
+                    tx,
+                    r#"UPDATE "local_intents"
+                       SET sync_status = 'pending',
+                           failure_code = NULL,
+                           last_error = NULL,
+                           updated_at = ?5
+                       WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
+                    binds,
+                )?;
+                woken = woken.saturating_add(res.rows_affected);
+            }
+            Err(RepoError::InvalidInput(_)) => {}
+            Err(other) => return Err(other),
         }
     }
     Ok(woken)
