@@ -5,10 +5,10 @@ import type {
 } from "@tearleads/client-sdk";
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback } from "react";
+import type { UserKeyCapabilities } from "../../../providers/engine/useUserKeyCapabilities";
 import { useIdentityLinks } from "../../../providers/identity-links/useIdentityLinks";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
-import { deriveOrgManagerCryptoCapabilities } from "../deriveOrgManagerState";
 import { runScopedOrgMutation } from "../hooks/runScopedOrgMutation";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { useOrgManagerRefreshers } from "../refreshers/useOrgManagerRefreshers";
@@ -26,6 +26,7 @@ interface OrgManagerMembershipMutationsParams {
   readonly directory: OrganizationDirectory | null;
   readonly invalidateSelectedGroupDetails: Refreshers["invalidateSelectedGroupDetails"];
   readonly isOperationActive: (organizationId: string) => boolean;
+  readonly keyCapabilities: UserKeyCapabilities;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly memberGroupId: string | null;
   readonly members: OrganizationGroupMembers | null;
@@ -78,19 +79,12 @@ type RemoveMemberInput = Pick<
 > & { readonly canSign: boolean };
 
 // Both mutations only check that the actor's keys are present before starting.
-function signingReadiness(
-  appData: OrgManagerMembershipMutationsParams["appData"],
-) {
-  const capabilities = deriveOrgManagerCryptoCapabilities(appData.crypto);
-  const canSign = Boolean(
-    appData.auth.userId &&
-      capabilities.hasSigningFingerprint &&
-      capabilities.hasSigningKeyPair,
-  );
-  return {
-    canSign,
-    canSignAndEncrypt: canSign && capabilities.hasEncapsulationKeyPair,
-  };
+function signingReadiness({
+  appData,
+  keyCapabilities,
+}: Pick<OrgManagerMembershipMutationsParams, "appData" | "keyCapabilities">) {
+  const canSign = Boolean(appData.auth.userId && keyCapabilities.canSign);
+  return { canSign, canSignAndEncrypt: canSign && keyCapabilities.canDecrypt };
 }
 
 async function addUserToSelectedGroup(
@@ -233,7 +227,7 @@ function useAddUserToSelectedGroup(
   params: OrgManagerMembershipMutationsParams,
 ) {
   const { verifyLink, resolveVerified } = useIdentityLinks();
-  const { canSignAndEncrypt } = signingReadiness(params.appData);
+  const { canSignAndEncrypt } = signingReadiness(params);
   const {
     addUserId,
     directory,
@@ -300,7 +294,7 @@ function useAddUserToSelectedGroup(
 function useRemoveUserFromSelectedGroup(
   params: OrgManagerMembershipMutationsParams,
 ) {
-  const { canSign } = signingReadiness(params.appData);
+  const { canSign } = signingReadiness(params);
   const {
     directory,
     invalidateSelectedGroupDetails,

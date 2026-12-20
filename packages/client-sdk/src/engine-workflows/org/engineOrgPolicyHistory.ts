@@ -40,7 +40,7 @@ async function openPolicyHistoryReader({
   client,
   tearleads,
 }: PolicyHistoryPageInput): Promise<PolicyHistoryReader | null> {
-  const reader = resolvePolicyReader(tearleads);
+  const reader = await resolvePolicyReader({ apiBaseUrl, client, tearleads });
   if (!reader) return null;
   const { organizationId, userId } = reader;
   const online = tearleads.network.online;

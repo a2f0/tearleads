@@ -66,6 +66,7 @@ pub(crate) fn submit_group_commit<H: EngineHostCallbacks>(
     spec: &GroupCommitSpec,
     mutation: &AuthoredPrincipalMutation,
 ) -> Result<JournalSubmitOutcome, SyncError> {
+    let author = spec.author.loaded()?;
     submit_journaled_principal_mutation(
         storage,
         client,
@@ -73,8 +74,8 @@ pub(crate) fn submit_group_commit<H: EngineHostCallbacks>(
         &spec.scope,
         mutation,
         JournalSigningKeypair {
-            public_key: &spec.author.signer_public_key,
-            secret_key: &spec.author.signer_secret_key,
+            public_key: &author.signer_public_key,
+            secret_key: &author.signer_secret_key,
         },
         spec.read_model_cursor.as_deref(),
     )
@@ -256,7 +257,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
     now_iso: &str,
 ) -> Result<CommitAttempt, SyncError> {
     let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
-    let author = &spec.author;
+    let author = spec.author.loaded()?;
     let mut caller_keys = merge_caller_keys(
         &spec.caller_keys,
         executor
@@ -379,7 +380,7 @@ fn submit_with_containers<H: EngineHostCallbacks>(
     );
     let mut warmed_chains = Vec::new();
     let inputs = RematMutationInputs {
-        author: &spec.author,
+        author: spec.author.loaded()?,
         user_targets,
         caller_keys: &containers.caller_keys,
         group_policies: &group_policies,

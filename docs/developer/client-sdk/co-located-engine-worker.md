@@ -99,14 +99,17 @@ A frame can hold key material, so neither side keeps one:
 ## Static assets to serve
 
 Serve these three files side by side from the app origin (copied from
-`@tearleads/client-sdk/sqlite/*`, precached in the service worker by
-[`buildServiceWorker.ts`](../../../packages/app-web/scripts/buildServiceWorker.ts),
-served with `Cache-Control: no-cache` by
-[`deployAppWeb.sh`](../../../packages/app-web/scripts/deployAppWeb.sh), and
-bundled by [`packages/app-web`](../../../packages/app-web/) in
-[`buildStaticAssets.ts`](../../../packages/app-web/scripts/buildStaticAssets.ts)
-and [`serverConfig.ts`](../../../packages/app-web/src/servers/serverConfig.ts),
-as well as [`packages/app-electrobun`](../../../packages/app-electrobun/) in
+`@tearleads/client-sdk/sqlite/*`). The web build puts them into
+`/engine/<hash>/`, named by their content
+([`engineAsset.ts`](../../../packages/app-web/scripts/engineAsset.ts)), so that
+[a page starts the engine it was built with](../../../packages/app-web/README.md#the-engine).
+They are precached in the service worker by
+[`buildServiceWorker.ts`](../../../packages/app-web/scripts/buildServiceWorker.ts)
+and served as immutable by
+[`deployAppWeb.sh`](../../../packages/app-web/scripts/deployAppWeb.sh). The fixed
+names below are used by the development servers
+([`serverConfig.ts`](../../../packages/app-web/src/servers/serverConfig.ts))
+and by [`packages/app-electrobun`](../../../packages/app-electrobun/) in
 [`packageElectrobunAssets.ts`](../../../packages/app-electrobun/scripts/packageElectrobunAssets.ts)):
 
 | Asset | Package export | Role |
@@ -148,6 +151,22 @@ coordinate tabs on the same origin:
   own.
 - When the leader tab closes, the next waiting tab acquires the lock, spawns a
   fresh worker, and fires `onLeaderChange`.
+- Every engine, named by its worker URL, has a channel of its own for commands,
+  replies, and pushes. So a tab can neither use nor serve another release's
+  engine. The lock has one name for all of them: two engines never open the same
+  database. A host must put the content's hash in the URL for this to tell
+  releases apart.
+- The channel that all releases share is only a lobby
+  ([`engineLobby.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineLobby.ts)):
+  a tab asks there who leads, and a leader answers with its engine. A tab that
+  finds another engine (`status: "other-engine"`) keeps its commands without a
+  time limit, because some are edits, and runs them on its own engine once it
+  gets the lock.
+- `onEngineWait`
+  ([`engineWaitNotice.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWaitNotice.ts))
+  tells the host why a tab has no engine: `busy`, `other-version`, or `stopped`
+  after three failures. A start that fails counts, and so does a crash within
+  ten seconds after a start.
 
 ## SQLite locking
 

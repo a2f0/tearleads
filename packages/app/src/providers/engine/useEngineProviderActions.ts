@@ -208,13 +208,9 @@ export function useEngineOpenAction(input: {
 
       const openOptions: CreateEngineClientOptions = {
         ...options,
-        onWaitingForAnotherTab: (waiting) => {
-          options.onWaitingForAnotherTab?.(waiting);
-          applyEvent({
-            requestId,
-            type: "WAITING_FOR_ANOTHER_TAB_CHANGED",
-            waiting,
-          });
+        onEngineWait: (reason) => {
+          options.onEngineWait?.(reason);
+          applyEvent({ reason, requestId, type: "ENGINE_WAIT_CHANGED" });
         },
       };
       const attempt = runEngineOpenAttempt({

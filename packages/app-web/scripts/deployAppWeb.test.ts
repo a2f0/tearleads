@@ -138,8 +138,9 @@ case "$1 $2" in
     if [[ "$WEB_DEPLOY_FAILURE" != missing-map ]]; then
       printf '{}' > "dist/chunk-$BUN_PUBLIC_APP_VARIANT.js.map"
     fi
-    printf 'engine' > dist/engine-worker.js
-    printf 'wasm' > dist/tearleads_engine_wasm.wasm
+    mkdir -p dist/engine/new1
+    printf 'new engine' > dist/engine/new1/engine-worker.js
+    printf 'new wasm' > dist/engine/new1/tearleads_engine_wasm.wasm
     printf 'cache' > dist/sw.js
     printf 'vendor' > dist/pdfjs/current/pdf.worker.js
     ;;
@@ -250,14 +251,12 @@ test.each(["staging", "production"] as const)(
           "Referrer-Policy: strict-origin-when-cross-origin",
         );
         expect(headers).toContain("/index.html\n  Cache-Control: no-cache");
-        expect(headers).toContain(
-          "/engine-worker.js\n  Cache-Control: no-cache",
-        );
-        expect(headers).toContain(
-          "/tearleads_engine_wasm.wasm\n  Cache-Control: no-cache",
-        );
         expect(headers).toContain("/sw.js\n  Cache-Control: no-cache");
-        for (const hashed of ["/chunk-*", "/tearleads-core-*.wasm"]) {
+        for (const hashed of [
+          "/chunk-*",
+          "/engine/*",
+          "/tearleads-core-*.wasm",
+        ]) {
           expect(headers).toContain(
             `${hashed}\n  Cache-Control: public, max-age=31536000, immutable`,
           );
@@ -319,7 +318,7 @@ test.each(["staging", "production"] as const)(
   },
 );
 
-test("a deploy keeps the page core that the live release names", async () => {
+test("a deploy keeps the page core and the engine that the live release names", async () => {
   const fixture = await deployFixture("production");
   const live = (path: string) => join(fixture.root, "live", path);
   const core = "\0asm live core";
@@ -328,9 +327,18 @@ test("a deploy keeps the page core that the live release names", async () => {
   try {
     await write(
       live("app.example.test/sw.js"),
-      'const PRECACHE_URLS = ["/tearleads-core-live1.wasm"];',
+      'const PRECACHE_URLS = ["/","/chunk-live.js","/engine-worker.js","/engine/live1/engine-worker.js","/engine/live1/tearleads_engine_wasm.wasm","/tearleads-core-live1.wasm"];',
     );
     await write(live("app.example.test/tearleads-core-live1.wasm"), core);
+    await write(live("app.example.test/chunk-live.js"), "live page");
+    await write(live("app.example.test/engine-worker.js"), "unhashed engine");
+    const engine = {
+      "engine/live1/engine-worker.js": "live engine",
+      "engine/live1/tearleads_engine_wasm.wasm": "\0asm live engine",
+    };
+    for (const [path, text] of Object.entries(engine)) {
+      await write(live(`app.example.test/${path}`), text);
+    }
     // The demo site names a file but answers with something else.
     await write(
       live("demo.example.test/sw.js"),
@@ -346,11 +354,21 @@ test("a deploy keeps the page core that the live release names", async () => {
     expect(await published("app", "tearleads-core-new1.wasm").text()).toBe(
       "new core",
     );
+    for (const [path, text] of Object.entries(engine)) {
+      expect(await published("app", path).text()).toBe(text);
+    }
+    expect(await published("app", "engine-worker.js").text()).toBe(
+      "unhashed engine",
+    );
+    expect(await published("app", "engine/new1/engine-worker.js").text()).toBe(
+      "new engine",
+    );
+    expect(await published("app", "chunk-live.js").exists()).toBe(false);
     expect(await published("demo", "tearleads-core-live2.wasm").exists()).toBe(
       false,
     );
     expect(result.stderr.toString()).toContain(
-      "Could not download tearleads-core-live2.wasm from demo.example.test",
+      "Could not download /tearleads-core-live2.wasm from demo.example.test",
     );
   } finally {
     await fixture.cleanup();

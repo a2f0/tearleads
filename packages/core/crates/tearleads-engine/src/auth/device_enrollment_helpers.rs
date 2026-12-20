@@ -28,12 +28,14 @@ use crate::sync::SyncError;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
 
+/// Brings the row of an enrolled device to the newest state of its user's chain,
+/// with the key epochs of that state, or scrubs it if the device was removed.
 pub(super) fn sync_existing_enrolled_device<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     user_id: &str,
-    root_keys: &RootKeyMaterial,
+    (root_signing_public_key, root_recovery_public_key): (&[u8], &[u8]),
     existing: &UserDeviceEnrollment,
     now_iso: &str,
 ) -> Result<DeviceEnrollmentOutcome, SyncError>
@@ -47,8 +49,8 @@ where
         storage,
         client,
         user_id,
-        &root_keys.signing_public_key,
-        &root_keys.recovery_public_key,
+        root_signing_public_key,
+        root_recovery_public_key,
         now_iso,
     )?
     else {

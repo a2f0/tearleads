@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
+use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{
     RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
@@ -32,15 +33,16 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        let kind = st.spec.workflow_kind();
-        let operation = st.spec.operation_name();
-        st.completed.push(RecordedHttpStep {
+        let kind = st.run.spec.workflow_kind();
+        let operation = st.run.spec.operation_name();
+        st.run.completed.push(RecordedHttpStep {
             request_digest: st.pending_request_digest,
             mutating: st.pending_request_mutating,
             response,
         });
         if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
             let committed = st
+                .run
                 .completed
                 .iter()
                 .any(RecordedHttpStep::server_may_have_committed);
@@ -52,28 +54,22 @@ impl WasmSyncRuntime {
                 committed,
             ));
         }
-        if st.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
+        if st.run.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
             return Some(encode_step_limit_result(
                 kind,
                 operation,
                 st.workflow_id,
-                &st.completed,
+                &st.run.completed,
             ));
         }
-        let step_input = TapeStepInput {
-            spec: &st.spec,
-            now_ms: st.now_ms,
-            now_iso: &st.now_iso,
-            initial_held: st.initial_held_citations.as_deref(),
-        };
-        match self.run_tape_step(host, &step_input, &mut st.completed, &mut st.rng_tape) {
+        match self.run_workflow_step(host, &mut st.run) {
             RemoteStepOutcome::Yield(next_request) => {
-                if st.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
+                if st.run.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
                     return Some(encode_step_limit_result(
                         kind,
                         operation,
                         st.workflow_id,
-                        &st.completed,
+                        &st.run.completed,
                     ));
                 }
                 st.request_id = self.driver.alloc_request_id();
@@ -263,6 +259,10 @@ impl WasmSyncRuntime {
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                         )
+                ) || matches!(
+                    input.spec,
+                    RemoteTapeSpec::OrgWorkflow(spec)
+                        if matches!(**spec, OrgWorkflowSpec::ProvisionOrganization { .. })
                 ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
                 }

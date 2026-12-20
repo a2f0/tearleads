@@ -259,14 +259,8 @@ fn container_mutation_decoder_preserves_rekey_revoke_verify_and_recover_fields()
 
 #[test]
 fn container_mutation_decoder_rejects_invalid_inputs() {
-    let mut enrolled_author = sample_author();
-    enrolled_author.use_enrolled_device_signer = true;
     for bad_cm in [
         RemoteContainerMutationRequest::default(),
-        cm_req(RemoteContainerMutationOperation::Create, |r| {
-            r.author = Some(enrolled_author);
-            r.parent_projection_json = Some("{}".to_owned());
-        }),
         cm_req(
             RemoteContainerMutationOperation::Move,
             attach_base_container_creds,

@@ -196,7 +196,6 @@ function createShellWorkflowRuntimeBuilder(input: {
       userId: sessionSnapshot.userId,
     });
     cachedCrypto = reuseIfShallowEqual(cachedCrypto, {
-      artifactSigner: null,
       encapsulationKeyPair: identitySnapshot.encapsulationKeyPair,
       signingFingerprint: identitySnapshot.signingFingerprint,
       signingKeyPair: identitySnapshot.signingKeyPair,

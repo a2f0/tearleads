@@ -11,6 +11,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
 
 use super::http::AdminHttpClient;
+use super::personal_org_rotation::PersonalOrgRotationActor;
 use super::policy_history::{
     PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
     fetch_and_verify_principal_policy_history,
@@ -20,6 +21,7 @@ use super::policy_mutations::{
     parse_organization_authority_descriptor,
 };
 use super::policy_snapshot::parse_snapshot_from_summary;
+use crate::auth::current_enrollment::require_active_signer;
 use crate::sync::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
 };
@@ -175,6 +177,36 @@ impl ResolvedRotationTrust {
         );
         Ok(())
     }
+}
+
+/// Reads the devices of the user who rotates, and trusts them. Nothing is sent,
+/// not even a rotation stored earlier, for a device that was removed itself.
+pub(super) fn trust_own_devices<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    actor: &PersonalOrgRotationActor<'_>,
+    now_iso: &str,
+) -> Result<ResolvedRotationTrust, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let own_chain = sync_user_device_chain(
+        storage,
+        client.as_sync_client_mut(),
+        SyncUserDeviceChainParams {
+            user_id: actor.user_id,
+            root_signing_public_key: actor.root_signing_public_key,
+            root_recovery_public_key: actor.root_recovery_public_key,
+            starting_chain: None,
+            now_iso,
+        },
+    )?;
+    require_active_signer(&own_chain, actor.device_id)?;
+    let mut trust = ResolvedRotationTrust::new();
+    trust.register_verified_user_chain(actor.user_id, actor.root_signing_public_key, &own_chain)?;
+    Ok(trust)
 }
 
 pub(super) fn ensure_member_targets_resolved<S, H, K>(

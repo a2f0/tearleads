@@ -37,6 +37,11 @@ impl NativeCallbackHost {
     pub(crate) fn advance_ms(&self, delta_ms: u64) {
         self.now_ms.set(self.now_ms.get().saturating_add(delta_ms));
     }
+
+    /// Makes this host's random bytes differ from those of other hosts.
+    pub(crate) fn start_rng_at(&self, counter: u64) {
+        self.rng_counter.set(counter);
+    }
 }
 
 impl EngineHostCallbacks for NativeCallbackHost {

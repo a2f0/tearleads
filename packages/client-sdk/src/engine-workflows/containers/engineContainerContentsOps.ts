@@ -317,6 +317,7 @@ function createEngineContainerDeleteAndShareOps(
         if (!organizationId) return false;
         return await runEngineShareContainerWithUser({
           accessLevel,
+          apiBaseUrl: ctx.getApiBaseUrl(),
           client: ctx.client,
           containerId,
           organizationId,
@@ -336,7 +337,7 @@ function createEngineContainerDeleteAndShareOps(
         if (!organizationId) return false;
         return await runEngineShareContainerWithGroup({
           accessLevel,
-          ...(ctx.getApiBaseUrl() ? { apiBaseUrl: ctx.getApiBaseUrl() } : {}),
+          apiBaseUrl: ctx.getApiBaseUrl(),
           client: ctx.client,
           containerId,
           expectedGroupName: options.expectedGroupName,

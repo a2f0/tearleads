@@ -62,6 +62,7 @@ export {
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
 } from "./auth/engineIdentityLinks";
+export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
 export {
   approveEngineDevicePairing,
   cancelEngineDevicePairing,
@@ -106,11 +107,16 @@ export {
   pullEngineDocumentHistoryPage,
 } from "./documents/engineDocumentHistory";
 export {
+  createEngineDocumentList,
+  digestEngineDocumentFolders,
+  type EngineDocumentList,
+  listEngineAllDocuments,
+} from "./documents/engineDocumentList";
+export {
   countOrgScopedItems,
   createEngineDocumentQueries,
   discardEngineDocumentLocalState,
   findEngineDocumentOwner,
-  listEngineAllDocuments,
   loadEngineDocumentSummary,
   loadEngineRecoverySummary,
   mapEngineDocumentSummary,
@@ -182,7 +188,6 @@ export {
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
   type EngineLiveSyncSessionTarget,
-  type ExplicitSyncInstallCredentialsPayload,
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,

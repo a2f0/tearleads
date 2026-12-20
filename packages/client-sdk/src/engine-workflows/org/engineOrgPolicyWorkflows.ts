@@ -2,8 +2,6 @@ import type {
   EngineAuthoredPrincipalMutation,
   EnginePolicyJournalScope,
 } from "@tearleads/core/engine-wasm";
-import { parseArtifactSigner } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
   CommitOrganizationGroupPolicyRequestSchema,
   CreateOrganizationGroupWithPolicyRequestSchema,
@@ -20,56 +18,94 @@ import {
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+import {
+  DeviceRemovedError,
+  policyJournalScopeOf,
+  resolveEngineOrgSigner,
+  resolveRootOrgSigner,
+} from "./engineOrgSigner";
 
-function resolvePolicyJournalContext(
+interface PolicyJournalContext {
+  readonly scope: EnginePolicyJournalScope;
+  readonly signingPublicKeyBase64: string;
+}
+
+/**
+ * The journals that may hold a commit of this install, the current one first.
+ * Each is kept under the key that signed it. An install that holds the root key
+ * signed with that key before its enrolled device did, so a commit it left
+ * unfinished is under the root key.
+ *
+ * The root key's journal does not hold up the device's, as another device's would
+ * not. The server answers a resent commit with its first outcome, and refuses one
+ * that does not follow the current state.
+ */
+async function resolvePolicyJournalContexts(
+  client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl: string,
   organizationId: string,
-): {
-  readonly scope: EnginePolicyJournalScope;
-  readonly signingPublicKeyBase64: string;
-} | null {
+  purpose: "inspect" | "send",
+): Promise<readonly PolicyJournalContext[]> {
   const runtime = tearleads.runtime.input();
   const userId = runtime.auth.userId ?? tearleads.session.userId;
-  const signingFingerprint =
-    runtime.crypto.signingFingerprint ?? tearleads.identity.signingFingerprint;
-  const signingPublicKey =
-    runtime.crypto.artifactSigner?.publicKey ??
-    runtime.crypto.signingKeyPair?.signingPublicKey ??
-    tearleads.identity.signingKeyPair?.signingPublicKey ??
-    null;
   const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
-  if (
-    !userId ||
-    !signingFingerprint ||
-    !signingPublicKey ||
-    !identityTrustDomain
-  ) {
-    return null;
+  if (!userId || !identityTrustDomain) return [];
+  const rootFingerprint = tearleads.identity.signingFingerprint;
+  const crypto = runtime.crypto.signingKeyPair
+    ? runtime.crypto
+    : tearleads.identity;
+  const current = await resolveEngineOrgSigner({
+    apiBaseUrl,
+    client,
+    crypto,
+    rootFingerprint,
+    userId,
+  }).catch((error: unknown) => {
+    // It sends nothing more, but can still drop what the root key left.
+    if (purpose === "inspect" && error instanceof DeviceRemovedError) {
+      return null;
+    }
+    throw error;
+  });
+  const root =
+    current && !current.deviceId
+      ? null
+      : await resolveRootOrgSigner(crypto, rootFingerprint);
+  return [current, root].flatMap((signer) =>
+    signer
+      ? [
+          {
+            scope: policyJournalScopeOf(signer, {
+              identityTrustDomain,
+              organizationId,
+              userId,
+            }),
+            signingPublicKeyBase64: signer.publicKeyBase64,
+          },
+        ]
+      : [],
+  );
+}
+
+/** The journal that holds a commit, and what it holds. */
+async function findPolicyJournalEntry(
+  client: EngineClient,
+  contexts: readonly PolicyJournalContext[],
+) {
+  for (const context of contexts) {
+    const response = await client.dispatch({
+      method: "getPolicyJournalStatus",
+      ...context,
+    });
+    if (
+      response.kind === "policyJournalStatus" &&
+      response.status.status !== "empty"
+    ) {
+      return { context, status: response.status };
+    }
   }
-  const artifactSigner = runtime.crypto.artifactSigner;
-  const parsedArtifactSigner = artifactSigner
-    ? parseArtifactSigner(artifactSigner.deviceName)
-    : null;
-  const deviceSigner =
-    artifactSigner && parsedArtifactSigner?.kind === "device"
-      ? {
-          deviceId: parsedArtifactSigner.deviceId,
-          fingerprint: artifactSigner.fingerprint,
-        }
-      : null;
-  return {
-    scope: {
-      ...(deviceSigner ? { deviceSigner } : {}),
-      identityTrustDomain,
-      organizationId,
-      signingFingerprint: deviceSigner
-        ? deviceSigner.fingerprint
-        : signingFingerprint,
-      userId,
-    },
-    signingPublicKeyBase64: bytesToBase64(signingPublicKey),
-  };
+  return null;
 }
 
 function toEngineMutation(
@@ -114,11 +150,15 @@ async function retryEnginePendingPolicyMutation(
   apiBaseUrl: string,
   organizationId: string,
 ): Promise<void> {
-  const ctx = resolvePolicyJournalContext(
+  const contexts = await resolvePolicyJournalContexts(
+    client,
     tearleads,
     apiBaseUrl,
     organizationId,
+    "send",
   );
+  const ctx =
+    (await findPolicyJournalEntry(client, contexts))?.context ?? contexts[0];
   if (!ctx) {
     throw new Error("Organization signing context is unavailable");
   }
@@ -159,21 +199,27 @@ export function createEnginePolicyJournalActions(
   | "readPendingPolicyMutation"
   | "retryPendingPolicyMutation"
 > {
-  return {
-    async abandonPendingPolicyMutation(input) {
-      const ctx = resolvePolicyJournalContext(
+  const findEntry = async (organizationId: string) =>
+    findPolicyJournalEntry(
+      client,
+      await resolvePolicyJournalContexts(
+        client,
         tearleads,
         apiBaseUrl,
-        input.organizationId,
-      );
-      if (!ctx) return false;
+        organizationId,
+        "inspect",
+      ),
+    );
+  return {
+    async abandonPendingPolicyMutation(input) {
+      const entry = await findEntry(input.organizationId);
+      if (!entry) return false;
       const response = await client.dispatch({
         method: "abandonPolicyJournal",
         params: {
+          ...entry.context,
           acknowledgeUnknownOutcome: input.acknowledgeUnknownOutcome,
           expectedMutation: toEngineMutation(input.mutation),
-          scope: ctx.scope,
-          signingPublicKeyBase64: ctx.signingPublicKeyBase64,
         },
       });
       return response.kind === "policyJournalAbandoned"
@@ -181,19 +227,14 @@ export function createEnginePolicyJournalActions(
         : false;
     },
     async discardUnreadablePolicyMutation(input) {
-      const ctx = resolvePolicyJournalContext(
-        tearleads,
-        apiBaseUrl,
-        input.organizationId,
-      );
-      if (!ctx) return false;
+      const entry = await findEntry(input.organizationId);
+      if (!entry) return false;
       const response = await client.dispatch({
         method: "discardUnreadablePolicyJournal",
         params: {
+          ...entry.context,
           acknowledgeUnknownOutcome: input.acknowledgeUnknownOutcome,
           expectedRecordId: input.recordId,
-          scope: ctx.scope,
-          signingPublicKeyBase64: ctx.signingPublicKeyBase64,
         },
       });
       return response.kind === "policyJournalDiscarded"
@@ -201,26 +242,16 @@ export function createEnginePolicyJournalActions(
         : false;
     },
     async readPendingPolicyMutation(organizationId) {
-      const ctx = resolvePolicyJournalContext(
-        tearleads,
-        apiBaseUrl,
-        organizationId,
-      );
-      if (!ctx) return null;
-      const response = await client.dispatch({
-        method: "getPolicyJournalStatus",
-        scope: ctx.scope,
-        signingPublicKeyBase64: ctx.signingPublicKeyBase64,
-      });
-      if (response.kind !== "policyJournalStatus") return null;
-      if (response.status.status === "empty") return null;
-      if (response.status.status === "unreadable") {
+      const entry = await findEntry(organizationId);
+      if (!entry) return null;
+      const { status } = entry;
+      if (status.status === "unreadable") {
         throw new UnreadablePrincipalMutationError(
-          response.status.recordId,
-          response.status.reason,
+          status.recordId,
+          status.reason,
         );
       }
-      return parseEngineAuthoredMutation(response.status.mutation);
+      return parseEngineAuthoredMutation(status.mutation);
     },
     retryPendingPolicyMutation: (organizationId) =>
       retryEnginePendingPolicyMutation(

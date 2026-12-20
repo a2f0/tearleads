@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { prepareBundledIconsAsset } from "./bundledIconsAsset";
+import { prepareEngineAsset } from "./engineAsset";
 import { preparePageCoreAsset } from "./pageCoreAsset";
 import { assertSentryBuildOutput } from "./sentryBuild";
 
@@ -20,6 +21,7 @@ const bundledIconsAsset = await prepareBundledIconsAsset({
     ),
   ),
 });
+const engineAsset = await prepareEngineAsset({ distDir });
 const pageCoreAsset = await preparePageCoreAsset({
   distDir,
   wasmPath: fileURLToPath(
@@ -35,6 +37,9 @@ const result = await Bun.build({
   minify: true,
   env: "BUN_PUBLIC_*",
   define: {
+    "process.env.BUN_PUBLIC_ENGINE_WORKER_URL": JSON.stringify(
+      engineAsset.workerUrl,
+    ),
     "process.env.BUN_PUBLIC_PAGE_CORE_URL": JSON.stringify(
       pageCoreAsset.assetUrl,
     ),
@@ -49,6 +54,7 @@ if (!result.success) {
 
 const outputPaths = result.outputs.map((output) => output.path);
 await bundledIconsAsset.emitAndAssertBuildOutput(outputPaths);
+await engineAsset.emitAndAssertBuildOutput(outputPaths);
 await pageCoreAsset.emitAndAssertBuildOutput(outputPaths);
 
 // Check the actual emitted entry. A naming or chunk-layout change must fail

@@ -174,7 +174,7 @@ Hosts without a renderer, such as the CLI, draw none.
 ### Co-located Rust engine worker dual-pack blobs
 
 Hosts that opt into the co-located browser Rust engine Dedicated Worker
-(`/engine-worker.js` + `/tearleads_engine_wasm.wasm`, via
+(`engine-worker.js` + `tearleads_engine_wasm.wasm`, via
 `createBrowserRustEngineCoordinator` and
 [`coLocatedRustBlobStore.ts`](../packages/client-sdk/src/data/blobs/coLocatedRustBlobStore.ts))
 keep encrypted v2 blob envelopes inside a synchronous OPFS

@@ -6,6 +6,10 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import {
+  loadBuiltinGroupIds,
+  readMemberKeyEpoch,
+} from "../harness/groupKeyEpochs";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 
@@ -123,9 +127,8 @@ test("removed device loses access to newly rotated personal root, documents, and
   const alicePhoneOldToken = alicePhone.sdk.session.authToken;
 
   const [aliceEpoch1SecretKey] =
-    alicePhone.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
-  const [bobEpoch1SecretKey] =
-    bobPhone.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
+    alicePhone.heldSecrets().userEncryptionSecretKeys;
+  const [bobEpoch1SecretKey] = bobPhone.heldSecrets().userEncryptionSecretKeys;
   if (!aliceEpoch1SecretKey || !bobEpoch1SecretKey) {
     throw new Error("expected enrolled epoch-1 user encryption secret keys");
   }
@@ -138,8 +141,7 @@ test("removed device loses access to newly rotated personal root, documents, and
     status: "removed",
     thisInstall: false,
   });
-  const bobLaptopKeys =
-    bobLaptop.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
+  const bobLaptopKeys = bobLaptop.heldSecrets().userEncryptionSecretKeys;
   expect(bobLaptopKeys).toHaveLength(2);
 
   await world.editDocument(
@@ -239,8 +241,7 @@ test("removed device loses access to newly rotated personal root, documents, and
     status: "removed",
     thisInstall: false,
   });
-  const aliceLaptopKeys =
-    aliceLaptop.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
+  const aliceLaptopKeys = aliceLaptop.heldSecrets().userEncryptionSecretKeys;
   expect(aliceLaptopKeys).toHaveLength(2);
 
   const postRemovalPersonalFolder = await world.createFolder(
@@ -393,13 +394,7 @@ test("a surviving enrolled device with no local pending marker rotates stale per
   const alicePhoneId = (await currentSession(alicePhone)).deviceId;
   if (!alicePhoneId) throw new Error("expected alice phone device");
 
-  const aliceDirectory =
-    await aliceLaptop.sdk.organizations.loadDirectoryAndGroups();
-  const aliceAdminGroupId = aliceDirectory?.groups.find(
-    (group) =>
-      group.isBuiltin && group.groupId !== aliceDirectory.memberGroupId,
-  )?.groupId;
-  if (!aliceAdminGroupId) throw new Error("expected alice admin group");
+  const groupIds = await loadBuiltinGroupIds(aliceLaptop);
 
   // Simulate the removing device committing the device removal (advancing
   // userKeyEpoch 1 -> 2) while failing its immediate personal-org rotation
@@ -415,36 +410,12 @@ test("a surviving enrolled device with no local pending marker rotates stale per
     thisInstall: false,
   });
 
-  // Confirm Admins still wraps to epoch 1 right after the failed rotation.
-  const readGroupEnvelopeEpoch = async (
-    device: Device,
-    groupId: string,
-  ): Promise<number | null> => {
-    const res = await fetch(
-      `${device.apiOrigin}/principals/group/${groupId}/policy`,
-      {
-        headers: {
-          authorization: `Bearer ${device.sdk.session.authToken}`,
-        },
-      },
+  // Admins and Members still wrap to epoch 1 right after the failed rotation.
+  const readKeyEpochs = (device: Device) =>
+    Promise.all(
+      groupIds.map((id) => readMemberKeyEpoch(device, id, alice.userId)),
     );
-    if (res.status === 202) return null;
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      currentMemberEnvelopes: {
-        envelopes: Array<{ userId: string; userKeyEpoch: number }>;
-      };
-    };
-    const self = body.currentMemberEnvelopes.envelopes.find(
-      (env) => env.userId === alice.userId,
-    );
-    if (!self) throw new Error(`expected self envelope in group ${groupId}`);
-    return self.userKeyEpoch;
-  };
-  const aliceMemberGroupId = aliceDirectory?.memberGroupId;
-  if (!aliceMemberGroupId) throw new Error("expected alice member group");
-  expect(await readGroupEnvelopeEpoch(aliceTablet, aliceAdminGroupId)).toBe(1);
-  expect(await readGroupEnvelopeEpoch(aliceTablet, aliceMemberGroupId)).toBe(1);
+  expect(await readKeyEpochs(aliceTablet)).toEqual([1, 1]);
 
   // Alice's surviving tablet NEVER performed the removal and has NO local
   // pending_personal_org_rotations marker. Signing in recovers epoch 2 and
@@ -452,9 +423,7 @@ test("a surviving enrolled device with no local pending marker rotates stale per
   const restartedTablet = await world.restartDevice(alice, aliceTablet);
   await until(
     async () =>
-      (await readGroupEnvelopeEpoch(restartedTablet, aliceAdminGroupId)) ===
-        2 &&
-      (await readGroupEnvelopeEpoch(restartedTablet, aliceMemberGroupId)) === 2,
+      (await readKeyEpochs(restartedTablet)).every((epoch) => epoch === 2),
     "surviving tablet with no local marker to auto-rotate stale personal-org Admins and Members groups to epoch 2",
   );
   expectNoSecurityIncidents(world);

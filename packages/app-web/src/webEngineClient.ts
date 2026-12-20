@@ -19,8 +19,13 @@ function randomHexKey32Bytes(): string {
   return hex;
 }
 
+/** This build's own worker. The development servers have one fixed name. */
+function releaseWorkerUrl(): string | undefined {
+  return process.env.BUN_PUBLIC_ENGINE_WORKER_URL;
+}
+
 /**
- * Opens the browser `/engine-worker.js` Rust engine client. Kept in a relative
+ * Opens the browser Rust engine client. Kept in a relative
  * helper module imported after `app/client` so `app/host/cspSafeValidation`
  * enables Zod `jitless` mode before `@tearleads/client-sdk` initializes any
  * top-level schemas.
@@ -28,11 +33,14 @@ function randomHexKey32Bytes(): string {
 export async function createWebEngineClient(
   options: CreateEngineClientOptions,
 ): Promise<EngineClient> {
-  return createBrowserRustEngineClient(options);
+  return createBrowserRustEngineClient({
+    ...options,
+    workerUrl: releaseWorkerUrl(),
+  });
 }
 
 /**
- * Opens an ephemeral in-memory browser `/engine-worker.js` Rust engine client
+ * Opens an ephemeral in-memory browser Rust engine client
  * opted in to local seeding for a derived multi-account browser seed session.
  */
 export async function createWebSeedAccountEngineClient(): Promise<EngineClient> {
@@ -43,15 +51,19 @@ export async function createWebSeedAccountEngineClient(): Promise<EngineClient> 
     key: randomHexKey32Bytes(),
     persistence: "memory",
     scopeKey: `seed-account-${id}`,
+    workerUrl: releaseWorkerUrl(),
   });
 }
 
 /**
  * Deletes an unopened browser Rust engine database and its OPFS dual-pack blob
- * directory via a short-lived `/engine-worker.js` worker.
+ * directory via a short-lived worker.
  */
 export function deleteWebEngineDatabase(
   options: DeleteEngineDatabaseOptions,
 ): Promise<void> {
-  return deleteBrowserRustEngineDatabase(options);
+  return deleteBrowserRustEngineDatabase({
+    ...options,
+    workerUrl: releaseWorkerUrl(),
+  });
 }

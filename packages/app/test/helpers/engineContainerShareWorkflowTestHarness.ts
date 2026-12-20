@@ -4,6 +4,7 @@ import type {
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
 import { runEngineShareContainerWithUser } from "@tearleads/client-sdk/engine-workflows";
+import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
@@ -30,15 +31,20 @@ export async function createAuthorRuntime(
   const deviceFingerprint = deviceSigning
     ? await toFingerprint(deviceSigning.signingPublicKey)
     : null;
-  const artifactSigner =
-    deviceSigning && deviceFingerprint
-      ? {
-          deviceName: "device-laptop-1",
-          fingerprint: deviceFingerprint,
-          privateKey: deviceSigning.signingPrivateKey,
-          publicKey: deviceSigning.signingPublicKey,
-        }
-      : null;
+  const enrollment: EngineDeviceEnrollmentSummary | null = deviceSigning
+    ? {
+        chainStateHash: "c".repeat(64),
+        chainVersion: 2,
+        deviceId: "laptop-1",
+        encapsulationPublicKey: "",
+        identityTrustDomain: "https://api.tearleads.test",
+        keyEpochCount: 1,
+        signingPublicKey: bytesToBase64(deviceSigning.signingPublicKey),
+        status: "enrolled",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        userId,
+      }
+    : null;
   const runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto"> = {
     auth: {
       isAuthenticated: true,
@@ -47,7 +53,6 @@ export async function createAuthorRuntime(
       userId,
     },
     crypto: {
-      artifactSigner,
       encapsulationKeyPair,
       signingFingerprint,
       signingKeyPair,
@@ -56,10 +61,8 @@ export async function createAuthorRuntime(
   };
   return {
     deviceFingerprint,
-    devicePublicKeyBase64: deviceSigning
-      ? bytesToBase64(deviceSigning.signingPublicKey)
-      : null,
     encapsulationKeyPair,
+    enrollment,
     runtime,
     signingFingerprint,
     signingKeyPair,
@@ -125,6 +128,7 @@ export function createShareWorkflowHarness(input: {
     readonly signingKeyFingerprint: string | null;
     readonly userId: string;
   }>;
+  readonly enrollment?: EngineDeviceEnrollmentSummary | null;
   readonly onExtraCommand?: (
     cmd: EngineClientCommand,
   ) => EngineClientCommandResult;
@@ -161,6 +165,12 @@ export function createShareWorkflowHarness(input: {
         return {
           kind: "syncStatus",
           status: makeBaseSyncStatus({ pendingHttpRequestId: id }),
+        };
+      }
+      if (cmd.method === "getDeviceEnrollment") {
+        return {
+          enrollment: input.enrollment ?? null,
+          kind: "deviceEnrollment",
         };
       }
       if (input.onExtraCommand) return input.onExtraCommand(cmd);
@@ -216,6 +226,7 @@ export function shareWithBob(
 ) {
   return runEngineShareContainerWithUser({
     accessLevel,
+    apiBaseUrl: "https://api.tearleads.test",
     client,
     containerId: "folder-1",
     organizationId: "org-1",

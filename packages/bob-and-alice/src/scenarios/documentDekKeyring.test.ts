@@ -206,7 +206,7 @@ test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-hea
     throw new Error("Expected initial devices");
   }
   const mallorySigningPrivateKey =
-    malloryDevice.sdk.runtime.input().crypto.artifactSigner?.privateKey ??
+    malloryDevice.heldSecrets().artifactSigner?.privateKey ??
     malloryDevice.sdk.identity.signingKeyPair?.signingPrivateKey;
   if (!mallorySigningPrivateKey) {
     throw new Error("Expected Mallory signing key pair");

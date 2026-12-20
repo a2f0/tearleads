@@ -10,9 +10,7 @@ use tearleads_engine::admin::policy_mutations::PrincipalSigner;
 #[cfg(test)]
 use tearleads_engine::admin::policy_mutations::{PrincipalGrantEntry, PrincipalHeadRef};
 use tearleads_engine::sync::WriterKeyMap;
-use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
-};
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
@@ -20,10 +18,11 @@ use zeroize::Zeroizing;
 use crate::commands::{opt_str, req_str};
 #[cfg(test)]
 use crate::commands_remote_containers_parse::{
-    parse_author, parse_caller_keys, parse_signer_public_keys, parse_user_targets,
+    parse_caller_keys, parse_signer_public_keys, parse_user_targets,
 };
 #[cfg(test)]
 use crate::commands_remote_org_local::{OrgWorkflowSpec, parse_journal_scope};
+use crate::commands_sync_creds::SyncAuthorInputCore;
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
@@ -66,7 +65,7 @@ pub(crate) struct GroupCommitSpec {
     pub(crate) read_model_cursor: Option<String>,
     pub(crate) organization_state_hash: String,
     pub(crate) change: RequestedGroupChange,
-    pub(crate) author: ContainerMutationAuthor,
+    pub(crate) author: SyncAuthorInputCore,
     pub(crate) caller_keys: CallerUnwrapKeys,
     pub(crate) user_targets: StringMap<UserEncryptionTarget>,
     pub(crate) signer_public_keys: WriterKeyMap,
@@ -151,7 +150,7 @@ pub(crate) fn parse_group_commit_spec(
         read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
         organization_state_hash: text("organizationStateHash")?,
         change,
-        author: parse_author(params)?,
+        author: crate::commands_sync_creds::parse_author_input_json(params)?,
         caller_keys: parse_caller_keys(params)?,
         user_targets: parse_user_targets(params)?,
         signer_public_keys: parse_signer_public_keys(params)?,

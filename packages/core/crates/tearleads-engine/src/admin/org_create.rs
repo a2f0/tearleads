@@ -134,16 +134,20 @@ where
         creation_intent,
         created_at: req.now_iso.clone(),
     };
-    let durable = load_or_save_org_provisioning_attempt(storage, &candidate)?;
-    if durable.user_id != req.user_id {
-        return Err(SyncError::protocol(
-            "stored organization provisioning attempt belongs to another user",
-        ));
+    let (mut durable, mut durable_body) = load_or_save_attempt(storage, &candidate)?;
+    // A request stored before one of the user's devices was removed is wrapped for
+    // a key that the removed device still holds. It is not sent again, although the
+    // server may have committed it: a second organization is better than one that
+    // the removed device can open.
+    if founder_key(&durable_body) != founder_key(&req.request_body) {
+        let _ = delete_org_provisioning_attempt(
+            storage,
+            &durable.replaced_organization_id,
+            &req.user_id,
+            Some(&durable.organization_id),
+        )?;
+        (durable, durable_body) = load_or_save_attempt(storage, &candidate)?;
     }
-    let durable_body: Value = serde_json::from_str(&durable.serialized_artifacts).map_err(|e| {
-        SyncError::Protocol(format!("stored provisioning attempt invalid JSON: {e}"))
-    })?;
-    validate_attempt_body(&durable_body, &durable)?;
 
     let http_result = client.post_json("/organizations", Some(&durable_body), true);
     let (result_ok, result_is_http, http_status, error_code) = match &http_result {
@@ -371,6 +375,30 @@ fn provisioning_attempt_key(req: &CreateOrganizationSubmitRequest) -> String {
         return format!("native-subscription-restore:{}", req.user_id);
     }
     req.organization_id.clone()
+}
+
+/// Stores `candidate`, or loads the request stored earlier for the same intent.
+fn load_or_save_attempt<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    candidate: &OrganizationProvisioningAttempt,
+) -> Result<(OrganizationProvisioningAttempt, Value), SyncError> {
+    let durable = load_or_save_org_provisioning_attempt(storage, candidate)?;
+    if durable.user_id != candidate.user_id {
+        return Err(SyncError::protocol(
+            "stored organization provisioning attempt belongs to another user",
+        ));
+    }
+    let body: Value = serde_json::from_str(&durable.serialized_artifacts).map_err(|e| {
+        SyncError::Protocol(format!("stored provisioning attempt invalid JSON: {e}"))
+    })?;
+    validate_attempt_body(&body, &durable)?;
+    Ok((durable, body))
+}
+
+/// The user key that the Admins group's secret is wrapped for.
+fn founder_key(body: &Value) -> Option<&str> {
+    body.pointer("/initialAdminGroup/initialGroupPolicy/memberEnvelopes/0/memberKeyFingerprint")?
+        .as_str()
 }
 
 fn validate_attempt_body(

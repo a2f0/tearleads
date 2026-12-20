@@ -2,6 +2,7 @@ import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { callerDeviceSignerOf, type EngineOrgSigner } from "./engineOrgSigner";
 import {
   collectEnginePolicySigners,
   type EngineResolvedUserTarget,
@@ -77,6 +78,7 @@ async function collectMembersHeadSigners(input: {
   readonly apiBaseUrl?: string | undefined;
   readonly client: EngineClient;
   readonly directoryUsers: EngineOrgReadModelResult["directoryUsers"];
+  readonly signer: EngineOrgSigner;
   readonly tearleads: Tearleads;
   readonly userId: string;
 }) {
@@ -88,7 +90,6 @@ async function collectMembersHeadSigners(input: {
     runtime.crypto.signingFingerprint ??
     tearleads.identity.signingFingerprint ??
     "";
-  const deviceSigner = runtime.crypto.artifactSigner;
   const resolvedTargets = await resolveDirectoryUserTargets({
     apiBaseUrl,
     client,
@@ -97,13 +98,7 @@ async function collectMembersHeadSigners(input: {
 
   return collectEnginePolicySigners({
     apiBaseUrl,
-    callerDeviceSigner: deviceSigner?.publicKey
-      ? {
-          fingerprint: deviceSigner.fingerprint,
-          publicKeyBase64: bytesToBase64(deviceSigner.publicKey),
-          userId,
-        }
-      : null,
+    callerDeviceSigner: callerDeviceSignerOf(input.signer, userId),
     callerRootSigner: {
       signingKeyFingerprint: signingFingerprint,
       signingPublicKeyBase64: signingKeyPair
@@ -128,11 +123,19 @@ export async function resolveEngineOrganizationMembersHead(input: {
   readonly client: EngineClient;
   readonly organizationId: string;
   readonly readModel: EngineOrgReadModelResult | null;
+  readonly signer: EngineOrgSigner;
   readonly tearleads: Tearleads;
   readonly userId: string;
 }): Promise<EngineLeaveMembersHead | null> {
-  const { apiBaseUrl, client, organizationId, readModel, tearleads, userId } =
-    input;
+  const {
+    apiBaseUrl,
+    client,
+    organizationId,
+    readModel,
+    signer,
+    tearleads,
+    userId,
+  } = input;
   const direct = resolveDirectMembersHead(readModel);
   if (direct) {
     return direct;
@@ -142,6 +145,7 @@ export async function resolveEngineOrganizationMembersHead(input: {
     apiBaseUrl,
     client,
     directoryUsers: readModel?.directoryUsers ?? [],
+    signer,
     tearleads,
     userId,
   });

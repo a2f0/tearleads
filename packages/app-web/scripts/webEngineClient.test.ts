@@ -10,6 +10,7 @@ const originalNavigator = globalThis.navigator;
 const originalWorker = globalThis.Worker;
 
 afterEach(() => {
+  delete process.env.BUN_PUBLIC_ENGINE_WORKER_URL;
   Object.defineProperty(globalThis, "BroadcastChannel", {
     configurable: true,
     value: originalBroadcastChannel,
@@ -28,7 +29,7 @@ afterEach(() => {
 });
 
 describe("createWebEngineClient", () => {
-  test("creates an EngineClient targeting /engine-worker.js, forwards blobKey/runtimePeerSeed, and deletes cleanly", async () => {
+  test("creates an EngineClient targeting the development server's /engine-worker.js, forwards blobKey/runtimePeerSeed, and deletes cleanly", async () => {
     const workerUrls: Array<string | URL> = [];
     const postedRequests: Array<unknown> = [];
     let terminatedCount = 0;
@@ -167,5 +168,31 @@ describe("createWebEngineClient", () => {
     expect(seedVer.kind).toBe("version");
     expect(workerUrls.at(-1)).toBe("/engine-worker.js#allowLocalSeeding=1");
     await seedClient.close();
+
+    // A release names its own worker, in each of the three ways to start one.
+    const releaseWorker = "/engine/abc123/engine-worker.js";
+    process.env.BUN_PUBLIC_ENGINE_WORKER_URL = releaseWorker;
+    workerUrls.length = 0;
+    const releaseClient = await createWebEngineClient({
+      dbName: "web-engine-release",
+      key: "test-key",
+      persistence: "memory",
+      scopeKey: "scope-release",
+    });
+    await releaseClient.dispatch({ method: "version" });
+    await releaseClient.close();
+    await deleteWebEngineDatabase({
+      dbName: "/app-identity-release.db",
+      persistence: "opfs-sahpool",
+      scopeKey: "scope-release",
+    });
+    const releaseSeedClient = await createWebSeedAccountEngineClient();
+    await releaseSeedClient.dispatch({ method: "version" });
+    await releaseSeedClient.close();
+    expect(workerUrls).toEqual([
+      releaseWorker,
+      releaseWorker,
+      `${releaseWorker}#allowLocalSeeding=1`,
+    ]);
   });
 });

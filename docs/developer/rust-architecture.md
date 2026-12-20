@@ -43,12 +43,12 @@ options, and 7-effect host runtime specification, see
    `tearleads-client`, and `tearleads-viewmodels`.
 2. **Co-located Engine WASM (`tearleads-engine-wasm` —
    `@tearleads/core/engine-wasm`)**: browser Dedicated Worker runtime
-   (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) co-locating
+   (`engine-worker.js` + `tearleads_engine_wasm.wasm`) co-locating
    `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), all 10 live
    SQLite-backed ViewModel slices, and a `TLB2` dual-pack OPFS blob store.
-   Wired into `app-web` (precached in the service worker and served with
-   `Cache-Control: no-cache`) and Capacitor's non-native browser dev shell via
-   `AppHostConfig.createEngineClient`. See
+   Wired into `app-web` (precached in the service worker and served from a
+   directory named by its content) and Capacitor's non-native browser dev shell
+   via `AppHostConfig.createEngineClient`. See
    [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
 3. **Native C ABI v6 (`tearleads-native` — `@tearleads/core/native`)**: built
    from one manifest ([`native-abi.json`](../../packages/core/native-abi.json))

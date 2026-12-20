@@ -28,9 +28,11 @@ mod commands_containers_summary;
 mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_doc_relink_restore;
+mod commands_document_digests;
 mod commands_document_purge;
 mod commands_document_summaries;
 mod commands_documents;
+mod commands_enrolled_signer;
 mod commands_org;
 mod commands_org_read_model;
 mod commands_params;
@@ -67,6 +69,7 @@ mod commands_remote_org_policy_persist;
 mod commands_remote_org_remat;
 mod commands_remote_org_remat_plan;
 mod commands_remote_org_remat_targets;
+mod commands_remote_org_stored_key;
 mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
@@ -89,6 +92,7 @@ mod commands_thumbnails;
 mod commands_verified_device_read;
 mod commands_verified_read;
 mod db_characteristics;
+mod document_placements;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod host_frame;
@@ -240,6 +244,10 @@ mod tests_proto_org_typed;
 #[cfg(test)]
 mod tests_proto_queries;
 #[cfg(test)]
+mod tests_proto_query_contacts;
+#[cfg(test)]
+mod tests_proto_query_digests;
+#[cfg(test)]
 mod tests_proto_query_lookup;
 #[cfg(test)]
 mod tests_proto_sessions;
@@ -278,6 +286,8 @@ mod tests_remote_container_proto;
 #[cfg(test)]
 mod tests_remote_divergence;
 #[cfg(test)]
+mod tests_remote_enrolled_signer;
+#[cfg(test)]
 mod tests_remote_mutations;
 #[cfg(test)]
 mod tests_remote_mutations_fixtures;
@@ -295,6 +305,8 @@ mod tests_remote_org_ops;
 mod tests_remote_org_proto;
 #[cfg(test)]
 mod tests_remote_org_proto_groups;
+#[cfg(test)]
+mod tests_remote_org_removed_device;
 #[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]

@@ -155,6 +155,10 @@ export type SyncAuthorCredentials = Message<"tearleads.engine.v1.SyncAuthorCrede
   signerDeviceId?: string | undefined;
 
   /**
+   * The engine signs with the key of its enrolled device, so neither key below is
+   * sent. `signer_device_id` then names that device, and a workflow refuses
+   * another one.
+   *
    * @generated from field: bool use_enrolled_device_signer = 4;
    */
   useEnrolledDeviceSigner: boolean;

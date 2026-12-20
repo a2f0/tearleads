@@ -1,9 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { UnverifiedUserIdentityError } from "@tearleads/client-sdk";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-} from "@tearleads/crypto";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import * as identityLinks from "../../../providers/identity-links/useIdentityLinks";
 import { useOrgManagerMembershipMutations } from "./useOrgManagerMembershipMutations";
@@ -42,11 +38,6 @@ test("an active directory selection reaches SDK admission and displays its refus
       addUserId: "bob",
       appData: {
         auth: { organizationId: "org-a", userId: "alice" },
-        crypto: {
-          signingFingerprint: "alice-signing",
-          signingKeyPair: generateSigningSeedAndKeyPair(),
-          encapsulationKeyPair: generateKemSeedAndKeyPair(),
-        },
       } as unknown as Params["appData"],
       directory: {
         currentUser: { isOrgAdmin: true },
@@ -61,6 +52,7 @@ test("an active directory selection reaches SDK admission and displays its refus
       },
       invalidateSelectedGroupDetails: () => {},
       isOperationActive: () => true,
+      keyCapabilities: { canDecrypt: true, canSign: true },
       logError: () => {},
       memberGroupId: "members",
       members: { groupId: "team", organizationId: "org-a", members: [] },
