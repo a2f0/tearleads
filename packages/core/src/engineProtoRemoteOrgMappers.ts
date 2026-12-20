@@ -47,6 +47,12 @@ function applyCreateOrgFields(
 ): void {
   req.operation = RemoteOrgWorkflowOperation.CREATE_ORGANIZATION;
   req.userId = input.userId;
+  if (input.finalizeReplacement === true && input.nativeSubscriptionRestore) {
+    req.finalizeReplacement = true;
+    req.nativeSubscriptionRestore = true;
+    req.organizationId = input.organizationId;
+    return;
+  }
   if (input.replacementSignerPublicKeyBase64 != null) {
     req.replacementSignerPublicKey = decodeCanonicalBase64Bytes(
       input.replacementSignerPublicKeyBase64,
@@ -249,6 +255,8 @@ function applyOrgLifecycleAndSync(
     case "provisionOrganization":
       req.operation = RemoteOrgWorkflowOperation.PROVISION_ORGANIZATION;
       req.userId = payload.userId;
+      req.nativeSubscriptionRestore =
+        payload.nativeSubscriptionRestore ?? false;
       req.systemContainers = encodeRemoteSystemContainers(
         payload.systemContainers,
       );

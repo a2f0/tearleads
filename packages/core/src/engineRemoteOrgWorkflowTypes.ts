@@ -102,10 +102,19 @@ export type EngineRemoteOrgWorkflowInput = {
   | {
       readonly operation: "createOrganization";
       readonly finalizeReplacement: true;
+      readonly nativeSubscriptionRestore?: false;
       readonly userId: string;
       readonly replacesOrganizationId: string;
       readonly replacementSignerPublicKeyBase64?: string;
       readonly nowIso?: string;
+    }
+  | {
+      /** Forgets the kept attempt of a store restore. Sends nothing. */
+      readonly operation: "createOrganization";
+      readonly finalizeReplacement: true;
+      readonly nativeSubscriptionRestore: true;
+      readonly userId: string;
+      readonly organizationId: string;
     }
   | {
       readonly operation: "provisionOrganization";
@@ -113,6 +122,8 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly organizationProfileName?: string;
       readonly rosterProfileNickname?: string;
       readonly replacesOrganizationId?: string;
+      /** Keeps the attempt, so that a later try continues with the same organization. */
+      readonly nativeSubscriptionRestore?: boolean;
       readonly systemContainers?: ReadonlyArray<{
         readonly slotNamespace: string;
         readonly name: string;

@@ -319,7 +319,11 @@ export {
   verifyExpectedGroupName,
 } from "./org/engineOrgPolicyLoading";
 export { createEnginePolicyJournalActions } from "./org/engineOrgPolicyWorkflows";
-export { createOrganizationViaEngine } from "./org/engineOrgProvision";
+export {
+  completeStoreRestoreOrganization,
+  createOrganizationViaEngine,
+  prepareStoreRestoreOrganization,
+} from "./org/engineOrgProvision";
 export {
   type EngineOrgSessionOptions,
   getCachedEngineUserOrganizations,
