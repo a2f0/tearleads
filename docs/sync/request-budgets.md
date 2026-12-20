@@ -270,7 +270,8 @@ pins this.
 
 A sign-in reads the user's devices, and then their keys, only if its answer names
 a state of the devices that the install has not stored. A server that always names
-a newer state can cause these two reads at each sign-in, and nothing more.
+a newer state, and then lists the stored one, can cause the first of these reads
+at each sign-in and nothing more.
 
 A removal or a key rotation whose answer never came adds to this. The next check
 first reads the user's own devices, and then their keys if the server took the

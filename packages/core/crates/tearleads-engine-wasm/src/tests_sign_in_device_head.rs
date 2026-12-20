@@ -127,6 +127,34 @@ fn a_failed_read_does_not_undo_the_sign_in_and_the_next_one_looks_again() {
     }
 }
 
+/// The answer to a sign-in is only a hint. The list itself is what counts.
+#[test]
+fn a_newer_state_that_is_only_claimed_costs_one_read() {
+    let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
+    let before = laptop.row();
+    let listed = server.head.clone();
+    server.head = Some(json!({
+        "userId": TEST_USER_ID, "version": before.chain_version + 1, "stateHash": "a".repeat(64),
+    }));
+    let mut status = start_sign_in(&mut laptop);
+    let mut request = pending(&status).expect("a request");
+    while !request.url.contains("/auth/device-states/") {
+        status = answer_request(
+            &laptop.host,
+            &mut laptop.state,
+            &mut server,
+            &status,
+            request.id,
+        );
+        request = pending(&status).expect("a read of the devices");
+    }
+    server.head = listed;
+    let (paths, result) = finish(&mut laptop, &mut server, status, None);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(device_reads(&paths).len(), 1, "{paths:?}");
+    assert_eq!(laptop.row(), before);
+}
+
 #[test]
 fn an_older_state_is_not_read() {
     let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
