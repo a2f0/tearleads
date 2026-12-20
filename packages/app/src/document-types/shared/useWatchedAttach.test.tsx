@@ -52,9 +52,18 @@ test("a failed attach is remembered until the next one works", async () => {
   });
   expect(result.current.attachFailed).toBe(true);
 
-  rerender({ attach: () => Promise.resolve(), localId: "note" });
+  const next = Promise.withResolvers<void>();
+  rerender({ attach: () => next.promise, localId: "note" });
+  let attached: Promise<void> | undefined;
+  act(() => {
+    attached = result.current.attach();
+  });
   expect(result.current.attachFailed).toBe(true);
-  await act(() => result.current.attach());
+
+  await act(async () => {
+    next.resolve();
+    await attached;
+  });
   expect(result.current.attachFailed).toBe(false);
 });
 

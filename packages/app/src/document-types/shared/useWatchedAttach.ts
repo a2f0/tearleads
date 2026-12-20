@@ -3,16 +3,24 @@ import { useCallback } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
 
-/** The documents, by local id, whose last attach failed. */
+/** The last failed attach of each document, by local id. */
 function createFailedAttaches() {
   const listeners = new Set<() => void>();
-  const localIds = new Set<string>();
+  const failures = new Map<string, object>();
+  const emit = () => {
+    for (const listener of [...listeners]) listener();
+  };
   return {
-    has: (localId: string) => localIds.has(localId),
-    set(localId: string, failed: boolean) {
-      if (failed) localIds.add(localId);
-      else localIds.delete(localId);
-      for (const listener of [...listeners]) listener();
+    get: (localId: string) => failures.get(localId),
+    report(localId: string) {
+      failures.set(localId, {});
+      emit();
+    },
+    /** Forgets `failure`, unless another attach failed after it. */
+    resolve(localId: string, failure: object | undefined) {
+      if (!failure || failures.get(localId) !== failure) return;
+      failures.delete(localId);
+      emit();
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -36,8 +44,8 @@ function getOrCreateFailedAttaches(scope: DomainScope): FailedAttaches {
 }
 
 /**
- * Wraps a document's attach function and tells whether a call failed since the
- * last one started, so the document can say that a file is not attached.
+ * Wraps a document's attach function and tells whether a call failed and none
+ * that started later worked, so the document can say that a file is not attached.
  *
  * A missing file must stay visible. So a call that works does not hide that an
  * overlapping one failed, and a document says so again when the user comes back
@@ -57,22 +65,24 @@ export function useWatchedAttach<Args extends ReadonlyArray<unknown>>(
 } {
   const { domainScope } = useTearleadsRuntime().state;
   const failed = getOrCreateFailedAttaches(domainScope);
-  const attachFailed = useTearleadsExternalValue(failed.subscribe, () =>
-    failed.has(localId),
+  const attachFailed = useTearleadsExternalValue(
+    failed.subscribe,
+    () => failed.get(localId) !== undefined,
   );
   const reportAttachFailed = useCallback(
-    () => failed.set(localId, true),
+    () => failed.report(localId),
     [failed, localId],
   );
   const watched = useCallback(
     async (...args: Args) => {
-      failed.set(localId, false);
+      const before = failed.get(localId);
       try {
         await attach(...args);
       } catch (error) {
         reportAttachFailed();
         throw error;
       }
+      failed.resolve(localId, before);
     },
     [attach, failed, localId, reportAttachFailed],
   );
