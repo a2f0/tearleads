@@ -10,6 +10,7 @@ use tearleads_client::repos::container_access::{
 use tearleads_client::repos::container_reconcile::{
     DormantContainerMetadata, clear_dormant_container_metadata, retain_dormant_container_metadata,
 };
+use tearleads_client::repos::container_restorations::count_container_removals;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, has_unsynced_container_structural_intent,
     list_all_containers, quarantine_containers_discovery_preserving,
@@ -30,40 +31,14 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
 use super::containers_fence::{
-    ParentLaneGate, apply_container_fence_transition, load_parent_lane_state,
+    ContainerFence, is_parent_lane_open, load_container_fence, owe_listed_container,
 };
+use super::containers_lane_parents::validate_parent_lane_entries;
 use super::containers_types::{ParentLaneCrawlOutcome, build_hydrated_container_record};
 use super::containers_wire::{
     ContainerParentIdItemWire, ContainerSummaryWire, ContainerTombstoneWire, SyncWatermarkWire,
 };
 use super::listing_reads::owe_listed_metadata_read;
-
-fn validate_parent_lane_entries(
-    expected_parent_id: Option<&str>,
-    items: &[ContainerSummaryWire],
-    tombstones: &[ContainerTombstoneWire],
-) -> Result<(), SyncError> {
-    if expected_parent_id.is_none() {
-        return validate_root_lane_parents(items, tombstones);
-    }
-    for item in items {
-        if item.parent_id.as_deref() != expected_parent_id {
-            return Err(SyncError::Protocol(format!(
-                "container {} parentId {:?} disagrees with requested parent lane {:?}",
-                item.id, item.parent_id, expected_parent_id
-            )));
-        }
-    }
-    for tomb in tombstones {
-        if tomb.parent_id.as_deref() != expected_parent_id {
-            return Err(SyncError::Protocol(format!(
-                "container tombstone {} parentId {:?} disagrees with requested parent lane {:?}",
-                tomb.container_id, tomb.parent_id, expected_parent_id
-            )));
-        }
-    }
-    Ok(())
-}
 
 /// Returns `true` when `frontier` matches or semantically covers
 /// `through_version` (matching TS `cursorCovers` / `satisfiesVersionVector`).
@@ -97,20 +72,60 @@ pub(super) struct ParentLanePageApplyOptions<'a> {
     pub(super) skip_watermark_write: bool,
     pub(super) paused_org_ids: &'a BTreeSet<String>,
     pub(super) extra_preserved_root_ids: &'a BTreeSet<String>,
+    /// [`count_container_removals`] when the page was asked for, or `None` to take
+    /// the page as it is.
+    pub(super) removals_at_request: Option<i64>,
+}
+
+/// What became of a parent-lane page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PageApplication {
+    /// The page is stored.
+    Applied,
+    /// Its parent was removed, so nothing in it counts.
+    ParentRemoved,
+    /// A folder in it was removed while the page was on its way. The page cannot
+    /// say which came first, so it has to be read again.
+    Overtaken,
 }
 
 #[derive(Default)]
-struct ParentLanePageBuffer {
+pub(super) struct ParentLanePageBuffer {
     hydrated: Vec<String>,
     child_crawls: Vec<String>,
     metadata_syncs: Vec<(String, String)>,
     fenced: Vec<String>,
+    owes_restoration: bool,
     tombstoned: Vec<String>,
     woken_creates: bool,
     observed_roots: Vec<ContainerParentIdItemWire>,
     access_changed: bool,
     updated_docs: usize,
     roster_promoted: Vec<String>,
+}
+
+impl ParentLanePageBuffer {
+    /// Adds what was stored to `outcome`, once the transaction has committed.
+    pub(super) fn record_in(self, outcome: &mut ParentLaneCrawlOutcome) {
+        outcome.hydrated_container_ids.extend(self.hydrated);
+        outcome.child_crawl_container_ids.extend(self.child_crawls);
+        outcome
+            .metadata_sync_container_ids
+            .extend(self.metadata_syncs);
+        outcome.fenced_container_ids.extend(self.fenced);
+        outcome.owes_restoration |= self.owes_restoration;
+        outcome.tombstoned_container_ids.extend(self.tombstoned);
+        outcome.woken_create_intents |= self.woken_creates;
+        outcome.access_changed |= self.access_changed;
+        outcome.updated_document_count = outcome
+            .updated_document_count
+            .saturating_add(self.updated_docs);
+        for cid in self.roster_promoted {
+            if !outcome.roster_profile_admin_promoted_ids.contains(&cid) {
+                outcome.roster_profile_admin_promoted_ids.push(cid);
+            }
+        }
+    }
 }
 
 fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
@@ -145,7 +160,6 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
     items: &[ContainerSummaryWire],
-    cleared_parent: Option<(&str, i64)>,
     buf: &mut ParentLanePageBuffer,
 ) -> Result<Vec<DocumentLaneRevalidation>, RepoError> {
     let is_root_lane = opts.expected_parent_id.is_none();
@@ -153,9 +167,16 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
     let mut changed_existing: Vec<(String, String)> = Vec::new();
 
     for item in items {
-        if !apply_container_fence_transition(tx, item, cleared_parent, opts.now_iso)? {
-            buf.fenced.push(item.id.clone());
-            continue;
+        match load_container_fence(tx, &item.id)? {
+            ContainerFence::Open => {}
+            fence => {
+                if let ContainerFence::Removed { generation } = fence {
+                    owe_listed_container(tx, item, generation, is_root_lane)?;
+                    buf.owes_restoration = true;
+                }
+                buf.fenced.push(item.id.clone());
+                continue;
+            }
         }
         if is_root_lane {
             buf.observed_roots.push(ContainerParentIdItemWire {
@@ -247,6 +268,44 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
 
     propagate_changed_containers_in_tx(tx, opts, &changed_existing, buf)?;
     Ok(owed)
+}
+
+/// Stores what a listing says about `items`, and what their folders owe next.
+pub(super) fn apply_listed_containers_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    opts: &ParentLanePageApplyOptions<'_>,
+    items: &[ContainerSummaryWire],
+    buf: &mut ParentLanePageBuffer,
+) -> Result<(), RepoError> {
+    let owed = apply_parent_lane_items_in_tx(tx, opts, items, buf)?;
+    buf.woken_creates |= wake_hydrated_container_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
+    let _ = clear_dormant_container_metadata(tx, &buf.hydrated)?;
+    // Record owed document-lane revalidations BEFORE advancing parent watermark
+    // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
+    request_document_lane_revalidations(tx, &owed)
+}
+
+/// Whether a folder in `items` was removed after the page was asked for.
+fn names_folder_removed_since<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    removals_at_request: Option<i64>,
+    items: &[ContainerSummaryWire],
+) -> Result<bool, RepoError> {
+    let Some(known) = removals_at_request else {
+        return Ok(false);
+    };
+    if count_container_removals(tx)? == known {
+        return Ok(false);
+    }
+    for item in items {
+        if matches!(
+            load_container_fence(tx, &item.id)?,
+            ContainerFence::Removed { .. }
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn propagate_changed_containers_in_tx<S: StoragePort + ?Sized>(
@@ -343,15 +402,17 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     tombstones: &[ContainerTombstoneWire],
     outcome: &mut ParentLaneCrawlOutcome,
     observed_root_items: &mut Vec<ContainerParentIdItemWire>,
-) -> Result<bool, SyncError> {
+) -> Result<PageApplication, SyncError> {
     validate_parent_lane_entries(opts.expected_parent_id, items, tombstones)?;
     let mut buf = ParentLanePageBuffer::default();
 
     let applied = run_in_savepoint(storage, "apply_parent_lane", |tx| {
-        let cleared_parent = match load_parent_lane_state(tx, opts.expected_parent_id)? {
-            ParentLaneGate::Fenced => return Ok(false),
-            ParentLaneGate::Open(cleared) => cleared,
-        };
+        if !is_parent_lane_open(tx, opts.expected_parent_id)? {
+            return Ok(PageApplication::ParentRemoved);
+        }
+        if names_folder_removed_since(tx, opts.removals_at_request, items)? {
+            return Ok(PageApplication::Overtaken);
+        }
         // Unwatermarked fallback pages (`skip_watermark_write == true`) only hydrate
         // live roots; skipping tombstones avoids replaying old ancestor tombstones.
         if !opts.skip_watermark_write && !tombstones.is_empty() {
@@ -383,19 +444,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                     .saturating_add(quarantined.updated_document_count);
             }
         }
-        let owed = apply_parent_lane_items_in_tx(
-            tx,
-            opts,
-            items,
-            cleared_parent.as_ref().map(|(p, g)| (p.as_str(), *g)),
-            &mut buf,
-        )?;
-        buf.woken_creates |=
-            wake_hydrated_container_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
-        let _ = clear_dormant_container_metadata(tx, &buf.hydrated)?;
-        // Record owed document-lane revalidations BEFORE advancing parent watermark
-        // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
-        request_document_lane_revalidations(tx, &owed)?;
+        apply_listed_containers_in_tx(tx, opts, items, &mut buf)?;
 
         if !opts.skip_watermark_write {
             if let Some(wm) = opts.next_watermark {
@@ -413,56 +462,12 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                 let _ = touch_container_sync_watermark_checked_at(tx, opts.lane_key, opts.now_iso)?;
             }
         }
-        Ok(true)
+        Ok(PageApplication::Applied)
     })?;
 
-    if applied {
-        outcome.hydrated_container_ids.extend(buf.hydrated);
-        outcome.child_crawl_container_ids.extend(buf.child_crawls);
-        outcome
-            .metadata_sync_container_ids
-            .extend(buf.metadata_syncs);
-        outcome.fenced_container_ids.extend(buf.fenced);
-        outcome.tombstoned_container_ids.extend(buf.tombstoned);
-        outcome.woken_create_intents |= buf.woken_creates;
-        outcome.access_changed |= buf.access_changed;
-        outcome.updated_document_count = outcome
-            .updated_document_count
-            .saturating_add(buf.updated_docs);
-        for cid in buf.roster_promoted {
-            if !outcome.roster_profile_admin_promoted_ids.contains(&cid) {
-                outcome.roster_profile_admin_promoted_ids.push(cid);
-            }
-        }
-        observed_root_items.extend(buf.observed_roots);
+    if applied == PageApplication::Applied {
+        observed_root_items.append(&mut buf.observed_roots);
+        buf.record_in(outcome);
     }
     Ok(applied)
-}
-
-/// The root discovery lane (`parentId == null`) lists top-level roots AND every
-/// directly granted nested container — including when an owner holds direct
-/// grants on both a parent and its nested folder on the same page (matching
-/// `listContainerRows.ts` and `containerEvents.ts`). Reject only impossible
-/// self-parenting entries (`id == parentId`).
-fn validate_root_lane_parents(
-    items: &[ContainerSummaryWire],
-    tombstones: &[ContainerTombstoneWire],
-) -> Result<(), SyncError> {
-    for item in items {
-        if item.parent_id.as_deref() == Some(item.id.as_str()) {
-            return Err(SyncError::Protocol(format!(
-                "root-lane container {} cites itself as parentId",
-                item.id
-            )));
-        }
-    }
-    for tomb in tombstones {
-        if tomb.parent_id.as_deref() == Some(tomb.container_id.as_str()) {
-            return Err(SyncError::Protocol(format!(
-                "root-lane container tombstone {} cites itself as parentId",
-                tomb.container_id
-            )));
-        }
-    }
-    Ok(())
 }

@@ -47,6 +47,9 @@ impl WasmSyncRuntime {
             }) => {
                 self.engine.request_document_sync(local_id, document_id);
             }
+            Some(CancelledLiveSync::ContainerRestorations) => {
+                self.engine.request_container_restorations();
+            }
             None => {}
         }
         if let Some(prev) = self.executor.as_ref() {
@@ -82,6 +85,8 @@ impl WasmSyncRuntime {
                 .transition(DriverEvent::WsStateChanged(ws_state), effects);
             effects.extend(ws_effects);
         }
+        // Without credentials, the lane was parked.
+        self.engine.request_container_restorations();
         self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
         for (local_id, document_id) in
             std::mem::take(&mut self.pending_document_syncs).into_values_vec()

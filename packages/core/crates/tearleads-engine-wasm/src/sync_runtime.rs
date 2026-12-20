@@ -387,6 +387,10 @@ impl WasmSyncRuntime {
                 self.finish_live_attachment_sync(host, blob_encryption, *att_op, response, effects);
                 None
             }
+            PendingHttpOp::ContainerRestorations(op) => {
+                self.finish_container_restorations(host, *op, response, effects);
+                None
+            }
             PendingHttpOp::DocumentPullPage(op) => {
                 Some(self.finish_document_pull_page(host, &op, response))
             }

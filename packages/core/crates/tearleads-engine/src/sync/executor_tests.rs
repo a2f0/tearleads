@@ -9,6 +9,7 @@ use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
+use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{TombstoneReason, get_container};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
@@ -22,7 +23,9 @@ use zeroize::Zeroizing;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::test_support::{FixedClock, TestRng};
 
-use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
+use super::containers_apply::{
+    PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
+};
 use super::containers_types::{
     ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
 };
@@ -213,7 +216,6 @@ fn make_summary(id: &str, parent_id: Option<&str>, access: &str) -> ContainerSum
         effective_access_level: access.to_owned(),
         metadata_document_id: format!("meta-{id}"),
         system_slot: None,
-        restoration_id: None,
         has_child_containers: false,
         metadata_update_count: 0,
         created_at: "2026-04-07T00:00:00.000Z".to_owned(),
@@ -242,7 +244,7 @@ fn apply_lane_res(
     tombs: &[ContainerTombstoneWire],
     rev: &str,
     ts: &str,
-) -> Result<bool, crate::sync::SyncError> {
+) -> Result<PageApplication, crate::sync::SyncError> {
     let lane = ContainerSyncLane::Parent(parent.map(str::to_owned));
     let paused = std::collections::BTreeSet::new();
     let opts = ParentLanePageApplyOptions {
@@ -254,6 +256,7 @@ fn apply_lane_res(
         skip_watermark_write: false,
         paused_org_ids: &paused,
         extra_preserved_root_ids: &paused,
+        removals_at_request: None,
     };
     apply_parent_lane_page(
         db,
@@ -273,7 +276,8 @@ fn apply_lane_ok(
     rev: &str,
     ts: &str,
 ) {
-    assert!(apply_lane_res(db, parent, items, tombs, rev, ts).unwrap());
+    let applied = apply_lane_res(db, parent, items, tombs, rev, ts).unwrap();
+    assert_eq!(applied, PageApplication::Applied);
 }
 
 #[test]
@@ -358,8 +362,8 @@ fn root_lane_accepts_cross_page_child_and_fences_all_descendants_on_parent_tombs
         );
     }
 
-    // Replaying `promoted-child` WITHOUT a fresh `restorationId` stays fenced;
-    // listing WITH a fresh `restorationId` clears its fence cleanly.
+    // A listing of `promoted-child` lifts no fence. It asks for the folder's signed
+    // state, and keeps that the root lane named it.
     apply_lane_ok(
         &mut db,
         None,
@@ -369,22 +373,10 @@ fn root_lane_accepts_cross_page_child_and_fences_all_descendants_on_parent_tombs
         "2026-04-07T00:03:00.000Z",
     );
     assert!(get_container(&mut db, "promoted-child").unwrap().is_none());
-    let mut restored = make_summary("promoted-child", Some("local-root"), "write");
-    restored.restoration_id = Some("restore-promoted-1".to_owned());
-    apply_lane_ok(
-        &mut db,
-        None,
-        &[restored],
-        &[],
-        "rev-5",
-        "2026-04-07T00:04:00.000Z",
-    );
-    assert!(
-        get_container(&mut db, "promoted-child")
-            .unwrap()
-            .unwrap()
-            .root_lane_member
-    );
+    let owed = list_owed_container_restorations(&mut db).unwrap();
+    assert_eq!(owed.len(), 1);
+    assert_eq!(owed[0].container_id, "promoted-child");
+    assert!(owed[0].root_lane);
 }
 
 fn apply_lane_err(

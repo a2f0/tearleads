@@ -29,6 +29,7 @@ use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
 use super::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use super::step_attach::{AttachmentSyncStepMachine, HydratedAttachmentDownload};
+use super::step_container_restore::{ContainerRestorationOutcome, ContainerRestorationStep};
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
 
@@ -421,6 +422,28 @@ where
             local_id,
             document_id,
             now_iso,
+        )
+    }
+
+    fn restore_containers(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        step: &mut ContainerRestorationStep,
+        now_iso: &str,
+    ) -> Result<ContainerRestorationOutcome, SyncError> {
+        run_step_machine_blocking(
+            self,
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            now_iso,
+            |deps, incoming| step.step(deps, incoming),
         )
     }
 

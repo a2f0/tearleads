@@ -23,6 +23,8 @@ mod container_access_docs;
 pub mod container_hierarchy;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
+/// Removed folders that a listing has named again.
+pub mod container_restorations;
 /// Containers, hydration tombstones, verified session roots, superseded
 /// bindings, and container delete/quarantine cascades.
 pub mod containers;

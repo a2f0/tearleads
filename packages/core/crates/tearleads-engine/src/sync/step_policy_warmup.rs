@@ -94,6 +94,8 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
+    /// Whether the server's answer is wanted even if a stored policy would do.
+    pub(super) skips_stored: bool,
     pub(super) sub: PolicyWarmupSubPhase,
 }
 
@@ -109,7 +111,7 @@ impl fmt::Debug for GroupPolicyWarmupStep {
 pub(super) fn verify_group_bundle_core(
     bundle: &Value,
     exec: &DefaultSyncLaneExecutor,
-    ext_auth: Option<&Value>,
+    admins: Option<&Value>,
     expected_head: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
     author_uid: &str,
@@ -120,13 +122,8 @@ pub(super) fn verify_group_bundle_core(
         exec.signer_public_keys(),
         exec.trusted_chain_histories(),
     )?;
-    let head = verify_principal_policy_bundle_json(
-        bundle,
-        &signers,
-        ext_auth,
-        expected_head,
-        existing_cp,
-    )?;
+    let head =
+        verify_principal_policy_bundle_json(bundle, &signers, admins, expected_head, existing_cp)?;
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
     let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
@@ -168,6 +165,7 @@ impl GroupPolicyWarmupStep {
             pending_child: None,
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
+            skips_stored: false,
             sub: PolicyWarmupSubPhase::NextTarget,
         }
     }
@@ -420,8 +418,9 @@ impl GroupPolicyWarmupStep {
         }
         let pid = target.head.principal_id.clone();
         let org_id = target.organization_id.clone();
-        if let Some(local_bundle) =
-            Self::try_load_local_group_bundle(deps, &pid, &target.head.state_hash)?
+        if !self.skips_stored
+            && let Some(local_bundle) =
+                Self::try_load_local_group_bundle(deps, &pid, &target.head.state_hash)?
         {
             let existing_cp = Self::load_group_checkpoint(deps, &pid, &org_id)?;
             if let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(

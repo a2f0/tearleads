@@ -252,7 +252,8 @@ pub struct ContainerHydrationTombstone {
 
 /// Records a container removal in `container_hydration_tombstones`, raising
 /// `generation`, clearing `cleared` back to `false`, keeping `deleted` sticky,
-/// and preserving the later `updated_at`.
+/// and preserving the later `updated_at`. A listing from before the removal no
+/// longer asks for the container.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -281,6 +282,11 @@ pub fn record_container_tombstone<S: StoragePort + ?Sized>(
                 SqlValue::Text(reason.as_str().to_owned()),
                 SqlValue::Text(updated_at.to_owned()),
             ],
+        )?;
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
+            vec![SqlValue::Text(container_id.to_owned())],
         )?;
         get_container_tombstone(tx, container_id)?.ok_or_else(|| RepoError::CorruptRow {
             table: "container_hydration_tombstones",

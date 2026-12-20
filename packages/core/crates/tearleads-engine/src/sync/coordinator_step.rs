@@ -124,6 +124,7 @@ impl SyncEngine {
             } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
             SyncLaneKind::ContainerParent { .. }
             | SyncLaneKind::ContainerDocuments { .. }
+            | SyncLaneKind::ContainerRestorations
             | SyncLaneKind::LocalIntents
             | SyncLaneKind::MetadataDocumentSync { .. } => true,
         });
@@ -143,6 +144,7 @@ impl SyncEngine {
                 container_id: id, ..
             } => !deleted_ids.contains(id),
             SyncLaneKind::ContainerParent { parent_id: None }
+            | SyncLaneKind::ContainerRestorations
             | SyncLaneKind::LocalIntents
             | SyncLaneKind::DocumentSync { .. }
             | SyncLaneKind::AttachmentSync { .. } => true,

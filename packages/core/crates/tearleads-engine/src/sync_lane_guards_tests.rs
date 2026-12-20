@@ -386,7 +386,7 @@ fn seed_pending_move_intent(db: &mut impl StoragePort, container_id: &str) {
 }
 
 #[test]
-fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_replayed_restoration() {
+fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restore_nothing() {
     let dir = TempTestDir::new("quarantine-and-replay");
     let mut db = open_chacha_db(&dir, "qr.db", 0x60);
     let clock = FixedClock(1_765_000_000_000);
@@ -466,11 +466,12 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_repla
         "LocalWorkSurvives: unsigned quarantine MUST retain local_intents"
     );
 
-    // 2. Fresh restorationId r1 restores ctr-root and records its receipt.
+    // 2. A fresh restorationId r1 restores nothing.
     let out_r1 =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-2", "2026-04-01T00:00:02Z")
             .unwrap();
-    assert_eq!(out_r1.hydrated_container_ids, vec!["ctr-root"]);
+    assert_eq!(out_r1.fenced_container_ids, vec!["ctr-root"]);
+    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
 
     // 3. Second revocation + replayed r1 MUST STAY FENCED!
     let _ =
@@ -482,10 +483,16 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_repla
     assert_eq!(out_replay.fenced_container_ids, vec!["ctr-root"]);
     assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
 
-    // 4. Fresh restorationId r2 clears the new fence and restores ctr-root!
+    // 4. Neither does a fresh restorationId r2, and the unsent move is still there.
     let out_r2 =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-5", "2026-04-01T00:00:05Z")
             .unwrap();
-    assert_eq!(out_r2.hydrated_container_ids, vec!["ctr-root"]);
-    assert!(get_container(&mut db, "ctr-root").unwrap().is_some());
+    assert_eq!(out_r2.fenced_container_ids, vec!["ctr-root"]);
+    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
+    let (lane, pending) = (
+        LocalIntentLane::ContainerMove,
+        LocalIntentSyncStatus::Pending,
+    );
+    let unsent = list_local_intents_by_lane_status(&mut db, lane, pending).unwrap();
+    assert_eq!(unsent.len(), 1);
 }

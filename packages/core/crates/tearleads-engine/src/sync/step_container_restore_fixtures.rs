@@ -1,0 +1,285 @@
+//! Bob's device, which has removed folders that Alice shared, and a server that
+//! answers about each of them on its own.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::containers::{get_container, quarantine_containers_discovery};
+use tearleads_client::repos::watermarks::ContainerSyncLane;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
+use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
+};
+use crate::sync_transport_tests::json_resp;
+use crate::test_support::{FixedClock, seed_container};
+
+use super::containers_apply::{
+    PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
+};
+use super::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
+use super::document_sync_wire::WriterKeyIdentity;
+use super::executor::DefaultSyncLaneExecutor;
+use super::projections_wire::HeldProjectionCitations;
+use super::step_container_restore::{ContainerRestorationOutcome, ContainerRestorationStep};
+use super::step_http::run_step_machine_blocking;
+use super::step_repair_stale_tests::lane_of;
+
+pub(super) const FOLDER_QUERY: &str = "/containers/writer-projections/query";
+
+/// What the server says about a folder, or the status of its refusal.
+pub(super) type Answer = Result<Value, u16>;
+
+/// Answers the folder query for each folder of `answers`.
+pub(super) fn folder_answer(
+    answers: &BTreeMap<String, Answer>,
+    request: &HttpRequest,
+) -> HttpResponse {
+    let body: Value = serde_json::from_slice(&request.body).unwrap();
+    let ids: Vec<&str> = body["containerIds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    let found: Vec<&Value> = ids
+        .iter()
+        .filter_map(|id| answers[*id].as_ref().ok())
+        .collect();
+    let mut response: Value =
+        serde_json::from_slice(&encode_container_query_response(&found).body).unwrap();
+    for id in ids {
+        if let Err(status) = answers[id] {
+            response["results"].as_array_mut().unwrap().push(json!({
+                "containerId": id,
+                "failure": { "status": status, "code": "refused", "error": "refused" },
+            }));
+        }
+    }
+    json_resp(200, &response)
+}
+
+/// What one run of the lane asked for and did.
+pub(super) struct Run {
+    pub(super) requests: Vec<RecordedRequest>,
+    pub(super) outcome: ContainerRestorationOutcome,
+}
+
+impl Run {
+    /// The folders that each folder query named.
+    pub(super) fn folders_asked(&self) -> Vec<Vec<String>> {
+        self.requests
+            .iter()
+            .filter(|request| request.url.ends_with(FOLDER_QUERY))
+            .map(|request| {
+                let ids = &request.body.as_ref().unwrap()["containerIds"];
+                serde_json::from_value(ids.clone()).unwrap()
+            })
+            .collect()
+    }
+}
+
+/// A device that keeps what listings and signed states tell it about folders.
+pub(super) struct Device {
+    pub(super) db: NativeSqliteConnection,
+    pub(super) lane: DefaultSyncLaneExecutor,
+    pub(super) organization_id: String,
+}
+
+impl Device {
+    /// The device of `user`, which knows `signer`'s key.
+    pub(super) fn new(db: NativeSqliteConnection, user: &UserActor, signer: &UserActor) -> Self {
+        let mut lane = lane_of(user);
+        let author = &signer.author;
+        lane.register_trusted_signer_key(
+            WriterKeyIdentity::new(
+                &author.signer_user_id,
+                &author.signer_device_id,
+                &author.signer_key_fingerprint(),
+            ),
+            author.signer_public_key.clone(),
+        )
+        .unwrap();
+        Self {
+            db,
+            lane,
+            organization_id: author.organization_id.clone(),
+        }
+    }
+
+    /// Records that a listing left out each of `ids`, which were shown before.
+    pub(super) fn remove(&mut self, ids: &[&str]) {
+        for id in ids {
+            if !self.shows(id) {
+                seed_container(&mut self.db, id, &self.organization_id, None, true);
+            }
+            let removed = quarantine_containers_discovery(&mut self.db, &[(*id, NOW)]).unwrap();
+            assert_eq!(removed, [*id]);
+        }
+    }
+
+    pub(super) fn shows(&mut self, id: &str) -> bool {
+        get_container(&mut self.db, id).unwrap().is_some()
+    }
+
+    /// The row with which the server lists a folder in `parent_id`. It claims
+    /// more access than anybody in these tests has.
+    pub(super) fn row(&self, id: &str, parent_id: &str) -> ContainerSummaryWire {
+        ContainerSummaryWire {
+            id: id.to_owned(),
+            organization_id: self.organization_id.clone(),
+            parent_id: Some(parent_id.to_owned()),
+            effective_access_level: "admin".to_owned(),
+            metadata_document_id: format!("meta-{id}"),
+            system_slot: None,
+            has_child_containers: false,
+            metadata_update_count: 0,
+            created_at: NOW.to_owned(),
+            updated_at: NOW.to_owned(),
+        }
+    }
+
+    /// Takes in a page of the root lane.
+    pub(super) fn list(&mut self, rows: &[ContainerSummaryWire]) -> ParentLaneCrawlOutcome {
+        let mut outcome = ParentLaneCrawlOutcome::default();
+        let applied = apply_parent_lane_page(
+            &mut self.db,
+            &ParentLanePageApplyOptions {
+                lane_key: &ContainerSyncLane::Parent(None),
+                expected_parent_id: None,
+                next_watermark: None,
+                revalidation_revision: "listed",
+                now_iso: NOW,
+                skip_watermark_write: false,
+                paused_org_ids: &BTreeSet::new(),
+                extra_preserved_root_ids: &BTreeSet::new(),
+                removals_at_request: None,
+            },
+            rows,
+            &[],
+            &mut outcome,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(applied, PageApplication::Applied);
+        outcome
+    }
+
+    /// How often each waiting folder was read in vain.
+    pub(super) fn tries(&mut self) -> Vec<(String, i64)> {
+        let found = self
+            .db
+            .exec(&SqlQuery {
+                sql: r#"SELECT container_id, tries FROM "container_restorations"
+                        ORDER BY container_id"#
+                    .to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+        found
+            .rows
+            .iter()
+            .map(
+                |row| match (row.columns.get("container_id"), row.columns.get("tries")) {
+                    (Some(SqlValue::Text(id)), Some(SqlValue::Integer(tries))) => {
+                        (id.clone(), *tries)
+                    }
+                    other => panic!("{other:?}"),
+                },
+            )
+            .collect()
+    }
+
+    pub(super) fn run(&mut self, answer: impl FnMut(&HttpRequest) -> HttpResponse) -> Run {
+        self.run_while(BTreeSet::new(), answer, |_| ())
+    }
+
+    /// Runs the lane once, with `meanwhile` before each of its steps.
+    pub(super) fn run_while(
+        &mut self,
+        paused_org_ids: BTreeSet<String>,
+        answer: impl FnMut(&HttpRequest) -> HttpResponse,
+        mut meanwhile: impl FnMut(&mut NativeSqliteConnection),
+    ) -> Run {
+        let mut http = DynamicMockHttp::new(answer);
+        let mut step = ContainerRestorationStep::new(paused_org_ids, "shown".to_owned());
+        let outcome = run_step_machine_blocking(
+            &mut self.lane,
+            &mut self.db,
+            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xB0B),
+            &mut HeldProjectionCitations::default(),
+            NOW,
+            |deps, incoming| {
+                meanwhile(deps.storage);
+                step.step(deps, incoming)
+            },
+        )
+        .unwrap();
+        Run {
+            requests: http.requests,
+            outcome,
+        }
+    }
+}
+
+/// Alice's folders in one of hers that Bob cannot see.
+pub(super) struct Shared {
+    pub(super) world: World,
+    pub(super) device: Device,
+}
+
+/// The folder that [`Shared`]'s folders lie in.
+pub(super) const PARENT: &str = "ctr-other";
+
+impl Shared {
+    pub(super) fn new() -> Self {
+        Self::with(World::new())
+    }
+
+    /// With what Bob's device has recorded in the database of `world`.
+    pub(super) fn with(mut world: World) -> Self {
+        let empty = NativeSqliteConnection::open_memory().unwrap();
+        let db = std::mem::replace(&mut world.db, empty);
+        Self {
+            device: Device::new(db, &world.bob, &world.alice),
+            world,
+        }
+    }
+
+    /// A folder that only Alice can reach.
+    pub(super) fn private(&self, id: &str) -> Value {
+        let parent = &self.world.other.writer_projection;
+        folder_in(&mut SplitMixRng(11), parent, id, &self.world.alice)
+    }
+
+    /// `folder` once Alice has shared it with Bob.
+    pub(super) fn share(&self, folder: &Value, level: &str) -> Value {
+        share_container_at(
+            &mut SplitMixRng(12),
+            folder,
+            &self.world.alice,
+            &self.world.bob,
+            level,
+            NOW,
+        )
+        .0
+    }
+
+    /// Removes each of `ids` and lists it again, as the server does when access
+    /// comes back.
+    pub(super) fn remove_and_list(&mut self, ids: &[&str]) {
+        self.device.remove(ids);
+        let rows: Vec<_> = ids.iter().map(|id| self.device.row(id, PARENT)).collect();
+        let listed = self.device.list(&rows);
+        assert!(listed.owes_restoration);
+        assert_eq!(listed.fenced_container_ids, ids);
+        assert!(!ids.iter().any(|id| self.device.shows(id)));
+    }
+}

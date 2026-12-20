@@ -16,6 +16,7 @@ impl PendingHttpOp {
         match self {
             Self::DocumentSync(op) => op.cancelled,
             Self::AttachmentSync(op) => op.cancelled,
+            Self::ContainerRestorations(op) => op.cancelled,
             _ => false,
         }
     }
@@ -66,6 +67,12 @@ impl WasmSyncRuntime {
                     .settle_interrupted(&op.admitted_key, op.admitted_token);
                 self.engine
                     .request_attachment_sync(op.local_id, op.document_id);
+            }
+            PendingHttpOp::ContainerRestorations(op) => {
+                self.engine
+                    .scheduler_mut()
+                    .settle_interrupted(&op.admitted_key, op.admitted_token);
+                self.engine.request_container_restorations();
             }
             PendingHttpOp::RefreshOrganizationMemberships { .. } => {
                 self.memberships.refresh_pending = true;

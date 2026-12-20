@@ -1,0 +1,140 @@
+//! How often the engine reads removed folders that a listing has named again.
+//!
+//! A listing is unsigned, so a server could start a read with each one it sends.
+//! Every run that shows no folder therefore doubles the time to the next.
+
+use super::coordinator::SyncEngine;
+use super::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
+use super::step_container_restore::ContainerRestorationOutcome;
+
+/// When the next run may start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum RestorationPace {
+    /// At once.
+    #[default]
+    Free,
+    /// After a pause, because the last runs showed nothing.
+    Waiting { runs: u32, until_ms: u64 },
+}
+
+impl RestorationPace {
+    /// The pace after a run that ended at `now_ms`.
+    const fn after_run(self, shown: bool, turned_down: bool, now_ms: u64) -> Self {
+        match (shown, turned_down, self) {
+            (true, _, _) => Self::Free,
+            // The server said nothing about a folder, which is not its doing.
+            (false, false, _) => self,
+            (false, true, Self::Free) => Self::wait(1, now_ms),
+            (false, true, Self::Waiting { runs, .. }) => Self::wait(runs.saturating_add(1), now_ms),
+        }
+    }
+
+    const fn wait(runs: u32, now_ms: u64) -> Self {
+        let doublings = if runs > 6 { 5 } else { runs - 1 };
+        let pause = DEFAULT_LANE_BACKOFF_MS << doublings;
+        let pause = if pause > MAX_LANE_BACKOFF_MS {
+            MAX_LANE_BACKOFF_MS
+        } else {
+            pause
+        };
+        Self::Waiting {
+            runs,
+            until_ms: now_ms.saturating_add(pause),
+        }
+    }
+
+    const fn not_before_ms(self) -> u64 {
+        match self {
+            Self::Free => 0,
+            Self::Waiting { until_ms, .. } => until_ms,
+        }
+    }
+}
+
+impl SyncEngine {
+    /// Requests a read of every removed folder that a listing has named again, as
+    /// soon as the pace allows one.
+    pub fn request_container_restorations(&mut self) {
+        let not_before_ms = self.restoration_pace.not_before_ms();
+        self.scheduler_mut()
+            .request_after(SyncLaneKind::ContainerRestorations, not_before_ms);
+    }
+
+    /// Whether a run may start now. If not, one is requested for later. Every
+    /// way to start the lane ends here, also a reconnect that clears its backoff.
+    pub fn may_restore_containers(&mut self, now_ms: u64) -> bool {
+        let may_start = self.restoration_pace.not_before_ms() <= now_ms;
+        if !may_start {
+            self.request_container_restorations();
+        }
+        may_start
+    }
+
+    /// Takes in what a run did, and requests the next if more folders wait.
+    pub fn record_container_restorations(
+        &mut self,
+        outcome: &ContainerRestorationOutcome,
+        now_ms: u64,
+    ) {
+        self.restoration_pace =
+            self.restoration_pace
+                .after_run(outcome.shown, outcome.turned_down, now_ms);
+        if outcome.more_owed {
+            self.request_container_restorations();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::coordinator::SyncEngineConfig;
+
+    #[test]
+    fn runs_that_show_nothing_come_at_most_once_a_minute() {
+        let mut pace = RestorationPace::Free;
+        let mut now_ms = 1_000;
+        let mut pauses = Vec::new();
+        for _ in 0..8 {
+            pace = pace.after_run(false, true, now_ms);
+            pauses.push(pace.not_before_ms() - now_ms);
+            now_ms = pace.not_before_ms();
+        }
+        assert_eq!(
+            pauses,
+            [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]
+        );
+        // No answer is no reason to wait longer, and a folder shown ends the wait.
+        assert_eq!(pace.after_run(false, false, now_ms), pace);
+        assert_eq!(pace.after_run(true, true, now_ms), RestorationPace::Free);
+    }
+
+    /// Listings, a reconnect and a resumed organization all request the lane.
+    #[test]
+    fn no_request_starts_a_run_before_its_time() {
+        let mut engine = SyncEngine::new(SyncEngineConfig {
+            api_origin: "https://api.tearleads.test".to_owned(),
+            app_kind: "documents".to_owned(),
+            user_id: "user-1".to_owned(),
+            device_id: "dev-1".to_owned(),
+        });
+        assert!(engine.may_restore_containers(1_000));
+        let refused = ContainerRestorationOutcome {
+            turned_down: true,
+            ..ContainerRestorationOutcome::default()
+        };
+        engine.record_container_restorations(&refused, 1_000);
+        engine.request_container_restorations();
+        assert_eq!(engine.scheduler_mut().admit_next(2_999), None);
+
+        let lane = SyncLaneKind::ContainerRestorations;
+        engine.scheduler_mut().request_immediate(lane, None);
+        engine.scheduler_mut().retry_failed_lanes_first();
+        let admitted = engine.scheduler_mut().admit_next(2_000).unwrap();
+        assert!(!engine.may_restore_containers(2_000));
+        engine.settle_lane(&admitted.key, admitted.token);
+        assert_eq!(engine.scheduler_mut().admit_next(2_999), None);
+        assert!(engine.scheduler_mut().admit_next(3_000).is_some());
+        assert!(engine.may_restore_containers(3_000));
+    }
+}

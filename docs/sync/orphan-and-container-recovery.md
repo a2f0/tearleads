@@ -91,11 +91,38 @@ delete wins.
 On the client, every container removed by a discovery cascade is recorded in
 `container_hydration_tombstones` as a durable
 [observation-generation fence](../../formal/tla/container-keying/ContainerTombstoneRecovery.md)
-(`generation = generation + 1, cleared = false`). Recovery fetches and verifies
-a [writer projection](../glossary/sync.md#writer-projection) after observing
-that fence; the unsigned tombstone reason and clock can never permanently bar a
-valid live container. A hydration fetched before the latest observation cannot
-cross the fence, and a moved descendant can return after a fresh verified fetch.
+(`generation = generation + 1, cleared = false`). The unsigned tombstone reason
+and clock can never permanently bar a valid live container, and no listing lifts
+the fence. A listing that names a fenced container stores a row in
+`container_restorations` with the removal it came after
+([`owe_listed_container`](../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)).
+The listing's position moves on, because the row remembers the container.
+
+The lane `struct:restorations`
+([`ContainerRestorationStep`](../../packages/core/crates/tearleads-engine/src/sync/step_container_restore.rs))
+then reads the signed state of up to 32 such containers in one request. A
+container comes back only if that state gives this user access, directly or
+through a group, is not older than the one this device verified before, and names
+the same organization and parent as the listing. A group policy is read again
+even if a copy is stored, since nobody signs a container again when somebody
+joins a group. If the container was removed again in the meantime, its
+`generation` no longer matches and it stays hidden.
+
+Each container gets its own answer:
+
+- **Shown:** the fence is lifted, and the lanes below the container are read from
+  the beginning, which brings its children back.
+- **Refused:** the row goes. A container whose state cannot be verified is tried
+  five times per session, and once more for each new listing.
+- **Not answered** (offline, `5xx`, `429`, a group policy that cannot be read
+  now): the row stays for the next run and no incident is recorded.
+
+A run that the server answered without showing any container doubles the pause
+before the next one, from 2 seconds up to 60, however many listings arrive.
+
+A listing can be on its way while one of its containers is removed. The web host
+notes how many removals it knew when it asked, and asks for such a page again, at
+most three times per crawl.
 
 ## Dormant retained container metadata
 

@@ -19,9 +19,14 @@ mod container_path_access;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
+mod containers_batch_entry;
 mod containers_docs;
 mod containers_fence;
+mod containers_lane_parents;
 mod containers_membership;
+#[cfg(test)]
+mod containers_overtaken_tests;
+mod containers_restore;
 mod containers_root_crawl;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
@@ -44,6 +49,7 @@ mod coordinator_exec;
 /// Deterministic lane scheduler enforcing `SyncLaneConcurrency.tla`.
 pub mod coordinator_lanes;
 mod coordinator_lanes_batch;
+mod coordinator_restorations;
 mod coordinator_step;
 mod coordinator_types;
 /// Auth challenge signing and user key-epoch / sealed-user-keyring crypto.
@@ -96,6 +102,8 @@ pub mod document_sync_wire;
 pub mod document_write;
 /// Structured sync error taxonomy.
 pub mod error;
+#[cfg(test)]
+mod error_tests;
 /// Production [`coordinator::SyncLaneExecutor`] (`DefaultSyncLaneExecutor`) over real ports.
 pub mod executor;
 mod executor_attach;
@@ -208,6 +216,14 @@ mod step_attach_recover_tests;
 mod step_attach_stage;
 mod step_attach_upload;
 mod step_attach_upload_retry;
+/// Resumable reads of removed folders that a listing has named again.
+pub mod step_container_restore;
+#[cfg(test)]
+mod step_container_restore_fixtures;
+#[cfg(test)]
+mod step_container_restore_group_tests;
+#[cfg(test)]
+mod step_container_restore_tests;
 /// Resumable step-phase state machine for `DocumentSync`.
 pub mod step_doc;
 mod step_doc_finalize;

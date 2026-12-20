@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, get_container_tombstone,
     record_container_tombstone, upsert_container,
@@ -60,8 +61,9 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
     let mut db = open_chacha_db(&dir, "containers.db", 0x31);
     let clock = FixedClock(1_765_000_000_000);
 
-    // 1. ctr-deleted (Deleted) -> must NEVER resurrect even with a valid hex restorationId.
-    // 2. ctr-revoked (AccessRevoked) -> blocks without restorationId, clears WITH restorationId.
+    // 1. ctr-deleted (Deleted) -> must NEVER resurrect, and no listing asks for it.
+    // 2. ctr-revoked (AccessRevoked) -> a listing only asks for its signed state,
+    //    with the server's restorationId as without it.
     let _ = record_container_tombstone(
         &mut db,
         "ctr-deleted",
@@ -125,6 +127,9 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
         out1.fenced_container_ids,
         vec!["ctr-deleted", "ctr-revoked"]
     );
+    assert!(out1.owes_restoration);
+    let asked = list_owed_container_restorations(&mut db).unwrap();
+    assert_eq!((asked.len(), &*asked[0].container_id), (1, "ctr-revoked"));
     assert_eq!(out1.tombstoned_container_ids, vec!["ctr-gone"]);
     assert!(get_container(&mut db, "ctr-live").unwrap().is_some());
     assert!(get_container(&mut db, "ctr-deleted").unwrap().is_none());
@@ -149,18 +154,16 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
         .unwrap();
     assert_eq!(wm.watermark_id, "ctr-live");
 
-    // Pass 2 restores ctr-revoked via restorationId and clears its AccessRevoked tombstone.
+    // Pass 2 lists ctr-revoked with a fresh restorationId, which lifts no fence.
     let out2 =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-2", "2026-04-01T00:00:06Z")
             .unwrap();
-    assert_eq!(out2.hydrated_container_ids, vec!["ctr-revoked"]);
-    assert!(get_container(&mut db, "ctr-revoked").unwrap().is_some());
-    assert!(
-        get_container_tombstone(&mut db, "ctr-revoked")
-            .unwrap()
-            .unwrap()
-            .cleared
-    );
+    assert_eq!(out2.hydrated_container_ids, Vec::<String>::new());
+    assert_eq!(out2.fenced_container_ids, vec!["ctr-revoked"]);
+    assert!(out2.owes_restoration);
+    assert!(get_container(&mut db, "ctr-revoked").unwrap().is_none());
+    let fence = get_container_tombstone(&mut db, "ctr-revoked").unwrap();
+    assert!(!fence.unwrap().cleared);
 }
 
 #[test]

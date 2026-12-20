@@ -116,8 +116,6 @@ pub struct ContainerSummaryWire {
     pub metadata_document_id: String,
     /// Optional system slot (`sys_v1_...`).
     pub system_slot: Option<String>,
-    /// Optional 64-hex `restorationId` proving restored access past a tombstone.
-    pub restoration_id: Option<String>,
     /// Server hint indicating whether this container has accessible child containers.
     pub has_child_containers: bool,
     /// Server-advertised metadata document update count (`0` when absent or empty).
@@ -280,6 +278,8 @@ pub struct ParentLaneCrawlOutcome {
     pub metadata_sync_container_ids: Vec<(String, String)>,
     /// Containers skipped due to an active tombstone fence.
     pub fenced_container_ids: Vec<String>,
+    /// Whether one of them now owes a read of its signed state.
+    pub owes_restoration: bool,
     /// Containers tombstoned and cascaded locally.
     pub tombstoned_container_ids: Vec<String>,
     /// Whether any non-terminal parked `container.create` intent (`Unavailable`,

@@ -316,7 +316,6 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         effective_access_level: "admin".to_owned(),
         created_at: SEC_ENV.now_iso.to_owned(),
         updated_at: SEC_ENV.now_iso.to_owned(),
-        restoration_id: None,
     };
     let empty_paused = BTreeSet::new();
     let root_lane = ContainerSyncLane::Parent(None);
@@ -332,6 +331,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
             skip_watermark_write: false,
             paused_org_ids: &empty_paused,
             extra_preserved_root_ids: &empty_paused,
+            removals_at_request: None,
         },
         &[make_item(2)],
         &[],
@@ -356,6 +356,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
             skip_watermark_write: false,
             paused_org_ids: &empty_paused,
             extra_preserved_root_ids: &empty_paused,
+            removals_at_request: None,
         },
         &[make_item(3)],
         &[],
