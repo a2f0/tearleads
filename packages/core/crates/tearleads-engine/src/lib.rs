@@ -129,6 +129,8 @@ mod crdt_interop_tests;
 #[cfg(test)]
 mod editing_backfill_projection_tests;
 #[cfg(test)]
+mod editing_held_births_tests;
+#[cfg(test)]
 mod editing_history_blame_tests;
 #[cfg(test)]
 mod editing_history_verify_tests;

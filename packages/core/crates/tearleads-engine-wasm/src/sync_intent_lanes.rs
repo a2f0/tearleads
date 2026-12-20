@@ -92,6 +92,8 @@ impl WasmSyncRuntime {
         self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
 
         let now_iso = format_epoch_ms_iso(now_ms);
+        self.release_abandoned_births(host, now_ms, effects)
+            .map_err(crate::cmd_errors::repo_err)?;
         let selected =
             select_next_eligible_intent(self, host).map_err(crate::cmd_errors::repo_err)?;
         let work = match selected {

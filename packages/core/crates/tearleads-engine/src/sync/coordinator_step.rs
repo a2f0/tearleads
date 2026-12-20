@@ -14,7 +14,7 @@ use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
 use super::coordinator::{SyncEngine, SyncEngineDeps};
-use super::coordinator_lanes::{SyncLaneKind, lane_key_of_failure};
+use super::coordinator_lanes::{HELD_BIRTHS_FAILURE_KEY, SyncLaneKind, lane_key_of_failure};
 use super::coordinator_types::{
     LaneFailure, SyncEngineLifecycle, classify_sync_error, load_interest_nodes,
 };
@@ -152,11 +152,14 @@ impl SyncEngine {
     }
 
     /// Drops the failures of lanes the scheduler no longer holds: they never run
-    /// again, so no success would clear them.
+    /// again, so no success would clear them. The release of held documents is not
+    /// a lane of its own and clears its failure itself.
     fn forget_cancelled_lane_failures(&mut self) {
         let lanes = &self.scheduler.lanes;
         self.lane_failures.retain(|key, _| {
-            key.starts_with("realtime:") || lanes.contains_key(&lane_key_of_failure(key))
+            key.starts_with("realtime:")
+                || key == HELD_BIRTHS_FAILURE_KEY
+                || lanes.contains_key(&lane_key_of_failure(key))
         });
     }
 

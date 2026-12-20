@@ -42,7 +42,6 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
 | Restoring a store subscription | `remove_native_restore_provisioning_attempt` | Entry 20 |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13 |
-| Sending an imported file whose first edit is held back | `list_deferred_tail_document_scopes` | Entry 13, lost in part |
 | Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part, described below |
 
 ### An organization that a folder left can list it again

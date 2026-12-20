@@ -153,7 +153,7 @@
     "packages/core/crates/tearleads-client/src/backup": 317,
     "packages/core/crates/tearleads-client/src/handlers": 451,
     "packages/core/crates/tearleads-client/src/projectors": 181,
-    "packages/core/crates/tearleads-client/src/repos": 3006,
+    "packages/core/crates/tearleads-client/src/repos": 3008,
     "packages/core/crates/tearleads-client/src/schema": 118,
     "packages/core/crates/tearleads-client/src/schema/tables": 907,
     "packages/core/crates/tearleads-client/src/storage": 105,
