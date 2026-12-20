@@ -16,7 +16,7 @@ import type {
 interface KeyRotationCheckContext {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
-  /** Aborts once the host has let go of the binding. */
+  /** Aborts once the host has let go. */
   readonly released: AbortSignal;
   readonly tearleads: Tearleads;
 }
@@ -40,25 +40,33 @@ async function readOwnKeyEpochCount(
 }
 
 /**
- * Runs `work` while `userId` stays signed in, with a signal that aborts once
- * that ends. Returns null if it ended, or was over before.
+ * Runs `work` while `userId` stays signed in and the host is there, with a
+ * signal that aborts once that ends. Returns null if it ended, or was over
+ * before.
  */
 async function whileSignedIn<T>(
-  { session }: Tearleads,
+  { released, tearleads: { session } }: KeyRotationCheckContext,
   userId: string,
   work: (signal: AbortSignal) => Promise<T>,
 ): Promise<T | null> {
   const ended = new AbortController();
+  const signal = AbortSignal.any([ended.signal, released]);
+  // The same user can sign in again without a sign-out in between.
+  const sameSignIn = session.captureSignIn();
   const endIfChanged = () => {
     // Signing out keeps the user's ID, and a check can start after it.
-    if (!session.isAuthenticated || session.userId !== userId) ended.abort();
+    if (!session.isAuthenticated || session.userId !== userId || !sameSignIn())
+      ended.abort();
   };
   const unsubscribe = session.subscribe(endIfChanged);
   try {
     endIfChanged();
-    return ended.signal.aborted ? null : await work(ended.signal);
+    if (signal.aborted) return null;
+    const result = await work(signal);
+    // It may rest on what was true before the sign-in changed.
+    return signal.aborted ? null : result;
   } catch (error) {
-    if (ended.signal.aborted) return null;
+    if (signal.aborted) return null;
     throw error;
   } finally {
     unsubscribe();
@@ -77,7 +85,7 @@ export function createKeyRotationChecker(
   const { apiBaseUrl, client, tearleads } = context;
   let lastChecked: string | null = null;
   return async ({ organizationId, userId }) => {
-    const outcome = await whileSignedIn(tearleads, userId, async (signal) => {
+    const outcome = await whileSignedIn(context, userId, async (signal) => {
       const keyEpochCount = (await readOwnKeyEpochCount(context, userId)) ?? 1;
       const basis = `${userId}:${organizationId}:${keyEpochCount}`;
       if (
@@ -97,8 +105,22 @@ export function createKeyRotationChecker(
       lastChecked = basis;
       return "checked";
     });
-    return outcome ?? "skipped";
+    return outcome ?? "interrupted";
   };
+}
+
+type KeyLookRun = Awaited<ReturnType<typeof lookAtSharedOrganizationKeys>>;
+
+/** Tells the user which groups keep their keys. The engine tries them again. */
+function reportRefusals(
+  { client, tearleads }: KeyRotationCheckContext,
+  organizationId: string,
+  { refusals, status }: KeyLookRun,
+): void {
+  reportGroupKeyRefusals(client, organizationId, refusals);
+  if (status !== "refused") return;
+  for (const { groupId, reason } of refusals)
+    tearleads.logError(`The key of group ${groupId} was refused`, reason);
 }
 
 const enqueueLook = createClientQueue();
@@ -108,40 +130,39 @@ const enqueueLook = createClientQueue();
  * from local state whether a look at the members' keys is due, and sends nothing
  * otherwise. A look at a large organization takes several runs, and whatever
  * else waits for the engine gets its turn between them. The engine remembers one
- * unfinished look, so only one organization is looked at at a time.
+ * unfinished look, so only one organization is looked at at a time. Once `left`
+ * aborts, the look ends and its answer counts for nothing.
  */
 export function createSharedKeyRotationChecker(
   context: KeyRotationCheckContext,
-): (check: KeyRotationCheck) => Promise<KeyRotationOutcome> {
-  const { apiBaseUrl, client, released, tearleads } = context;
+): (check: KeyRotationCheck, left: AbortSignal) => Promise<KeyRotationOutcome> {
+  const { apiBaseUrl, client, tearleads } = context;
   const look = async (
     organizationId: string,
     userId: string,
     signal: AbortSignal,
   ): Promise<KeyRotationOutcome> => {
     if (!resolveRootPublicKeys(tearleads.identity)) return "skipped";
-    while (!released.aborted) {
+    while (true) {
       const run = await lookAtSharedOrganizationKeys(client, tearleads, {
         apiBaseUrl,
         organizationId,
         signal,
         userId,
       });
+      if (signal.aborted) return "interrupted";
       if (run.status === "continue") continue;
-      reportGroupKeyRefusals(client, organizationId, run.refusals);
-      // These groups keep their keys, and the engine decides when to try again.
-      if (run.status === "refused") {
-        for (const { groupId, reason } of run.refusals)
-          tearleads.logError(`The key of group ${groupId} was refused`, reason);
-      }
+      reportRefusals(context, organizationId, run);
       return "checked";
     }
-    return "skipped";
   };
-  return async ({ organizationId, userId }) =>
-    (await enqueueLook(client, () =>
-      whileSignedIn(tearleads, userId, (signal) =>
+  return async ({ organizationId, userId }, left) => {
+    const released = AbortSignal.any([context.released, left]);
+    const outcome = await enqueueLook(client, () =>
+      whileSignedIn({ ...context, released }, userId, (signal) =>
         look(organizationId, userId, signal),
       ),
-    )) ?? "skipped";
+    );
+    return outcome ?? "interrupted";
+  };
 }

@@ -32,22 +32,38 @@ interface SentInput {
   readonly organizationId?: unknown;
 }
 
+type Answer = Readonly<Record<string, unknown>>;
+
+/** How a workflow ends, or null while the engine says nothing. */
+function endOfWorkflow(
+  input: object,
+  isRefused: boolean,
+  looks: Array<Answer | null>,
+) {
+  if (isRefused) return { error: "conflict", ok: false, status: 409 };
+  if (!("includeAllMembers" in input))
+    return { data: { status: "rotated" }, ok: true };
+  const data = looks.length > 0 ? looks.shift() : { status: "idle" };
+  return data ? { data, ok: true } : null;
+}
+
 /** An engine that answers from `local` and records what it is asked to send. */
 export function createEngine() {
   const statusListeners = new Set<(status: EngineWasmSyncStatus) => void>();
   const sent: SentInput[] = [];
   const feedListeners = new Set<() => void>();
-  /** What the next looks at shared organizations end with. */
-  const looks: Array<Readonly<Record<string, unknown>>> = [];
-  const local = { keyEpochCount: 1, read: Promise.resolve() };
+  /** What the next looks at shared organizations end with, null for nothing. */
+  const looks: Array<Answer | null> = [];
+  const local = {
+    keyEpochCount: 1,
+    /** Holds the answers of org workflows back. */
+    orgAnswer: Promise.resolve(),
+    read: Promise.resolve(),
+  };
   let reads = 0;
   let refusals = 0;
   let status = CONNECTED;
   let nextId = 1;
-  const answerTo = (input: object) =>
-    "includeAllMembers" in input
-      ? (looks.shift() ?? { status: "idle" })
-      : { status: "rotated" };
   const answer = (command: EngineClientCommand) => {
     switch (command.method) {
       case "getDeviceEnrollment":
@@ -67,18 +83,16 @@ export function createEngine() {
         const refused =
           input.operation === "flushPersonalOrgRotation" && refusals > 0;
         if (refused) refusals -= 1;
-        const requestId = nextId++;
-        const result = {
+        const end = endOfWorkflow(input, refused, looks);
+        const lastWorkflowResult = end && {
           kind: command.method,
           operation: input.operation,
-          requestId,
-          ...(refused
-            ? { error: "conflict", ok: false, status: 409 }
-            : { data: answerTo(input), ok: true }),
+          requestId: nextId++,
+          ...end,
         };
         return {
           kind: "syncStatus",
-          status: { ...status, effects: [], lastWorkflowResult: result },
+          status: { ...status, effects: [], lastWorkflowResult },
         };
       }
       default:
@@ -91,9 +105,13 @@ export function createEngine() {
         reads += 1;
         await local.read;
       }
-      // The worker's answer never comes in the same turn.
-      if (command.method === "remoteOrgWorkflow") await Bun.sleep(0);
-      return answer(command);
+      const answered = answer(command);
+      if (command.method === "remoteOrgWorkflow") {
+        await local.orgAnswer;
+        // The worker's answer never comes in the same turn.
+        await Bun.sleep(0);
+      }
+      return answered;
     },
     onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
       statusListeners.add(listener);

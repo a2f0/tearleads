@@ -68,17 +68,39 @@ function readConnection(
   return { organizationId, quiet: isQuiet(status), userId };
 }
 
-/** Follows each shared organization that the user has not paused. */
+/**
+ * Follows each shared organization that the user has not paused. The signal of a
+ * follower aborts when its organization is followed no longer.
+ */
 function followSharedOrganizations(
-  createFollower: () => KeyRotationFollower,
+  createFollower: (left: AbortSignal) => KeyRotationFollower,
   onLeft: (organizationId: string) => void,
 ) {
-  const followers = new Map<string, KeyRotationFollower>();
+  const followed = new Map<
+    string,
+    { readonly follower: KeyRotationFollower; readonly left: AbortController }
+  >();
   const dispatchToAll = (event: EngineKeyRotationEvent) => {
-    for (const follower of followers.values()) follower.dispatch(event);
+    for (const { follower } of followed.values()) follower.dispatch(event);
+  };
+  const follow = (organizationId: string) => {
+    const left = new AbortController();
+    const own = { follower: createFollower(left.signal), left };
+    followed.set(organizationId, own);
+    return own;
+  };
+  const leaveAllBut = (organizationIds: ReadonlySet<string>) => {
+    for (const [organizationId, { follower, left }] of followed) {
+      if (organizationIds.has(organizationId)) continue;
+      follower.dispatch({ type: "stopped" });
+      left.abort();
+      followed.delete(organizationId);
+      onLeft(organizationId);
+    }
   };
   return {
     dispatchToAll,
+    stop: () => leaveAllBut(new Set()),
     update(
       status: EngineWasmSyncStatus,
       connection: KeyRotationConnection | null,
@@ -92,16 +114,10 @@ function followSharedOrganizations(
           .filter((own) => !own.isPersonalOrganizationOwner && !own.syncPaused)
           .map((own) => own.organizationId),
       );
-      for (const [organizationId, follower] of followers) {
-        if (organizationIds.has(organizationId)) continue;
-        follower.dispatch({ type: "stopped" });
-        followers.delete(organizationId);
-        onLeft(organizationId);
-      }
+      leaveAllBut(organizationIds);
       for (const organizationId of organizationIds) {
-        const follower = followers.get(organizationId) ?? createFollower();
-        followers.set(organizationId, follower);
-        follower.dispatch({
+        const own = followed.get(organizationId) ?? follow(organizationId);
+        own.follower.dispatch({
           connection: { ...connection, organizationId },
           type: "status-pushed",
         });
@@ -145,10 +161,10 @@ export function bindEngineKeyRotation(
   });
   const checkShared = createSharedKeyRotationChecker(context);
   const shared = followSharedOrganizations(
-    () =>
+    (left) =>
       createKeyRotationFollower({
         logError,
-        runCheck: checkShared,
+        runCheck: (check) => checkShared(check, left),
         timing: options.sharedTiming ?? DEFAULT_SHARED_TIMING,
       }),
     (organizationId) => reportGroupKeyRefusals(client, organizationId, []),
@@ -166,7 +182,18 @@ export function bindEngineKeyRotation(
     shared.update(status, connection);
   };
 
+  const { session } = tearleads;
+  const readUserId = () => (session.isAuthenticated ? session.userId : null);
+  let followedUserId = readUserId();
+  const onSession = () => {
+    const userId = readUserId();
+    // The next user must not see which groups the last one was told about.
+    if (userId !== followedUserId) shared.stop();
+    followedUserId = userId;
+  };
+
   const unsubscribes = [
+    session.subscribe(onSession),
     client.onSyncStatus((status) => onStatus("status-pushed", status)),
     client.subscribe(ORGANIZATION_ENGINE_SLICE_ID, () =>
       shared.dispatchToAll({ type: "check-wanted" }),
@@ -186,7 +213,7 @@ export function bindEngineKeyRotation(
   return () => {
     released.abort();
     personal.dispatch({ type: "stopped" });
-    shared.dispatchToAll({ type: "stopped" });
+    shared.stop();
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
 }

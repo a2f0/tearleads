@@ -7,8 +7,15 @@ export interface KeyRotationConnection {
   readonly userId: string;
 }
 
-/** `skipped` means that a check was ruled out before the engine was asked. */
-export type KeyRotationOutcome = "checked" | "failed" | "skipped";
+/**
+ * `skipped` means that local state ruled the check out, at no request, and
+ * `interrupted` that the sign-in it ran for ended first.
+ */
+export type KeyRotationOutcome =
+  | "checked"
+  | "failed"
+  | "interrupted"
+  | "skipped";
 
 export interface KeyRotationTiming {
   /** How long a new connection is left to the first sync. */
@@ -122,7 +129,8 @@ function onCheckFinished(
   if (state.status !== "checking" || state.check !== check) return state;
   const { connection, dueSince, last, owner } = state;
   const failed = outcome === "failed";
-  const nextDue = failed ? 0 : repeatMs;
+  const isOpen = failed || outcome === "interrupted";
+  const nextDue = isOpen ? 0 : repeatMs;
   return {
     connection,
     dueSince: nextDue === null ? dueSince : due(state, now + nextDue),
@@ -142,6 +150,8 @@ function pauseAfter(
 ): number {
   switch (outcome) {
     case "checked":
+    // The engine may not have said yet that its user is gone.
+    case "interrupted":
       return minIntervalMs;
     case "failed":
       return Math.min(maxRetryMs, minIntervalMs * 2 ** (failures - 1));

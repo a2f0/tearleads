@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { EngineWasmSyncStatus } from "../../engine";
 import { enqueueClientWorkflow } from "../engineRemoteWorkflow";
 import { removeEngineDevice } from "./engineDevicesAndTwoFactor";
 import { getGroupKeyRefusals } from "./engineGroupKeyRefusals";
 import {
+  ALICE,
   API_BASE_URL,
   CONNECTED,
   cleanUp,
@@ -36,6 +37,31 @@ function memberOf(
 }
 
 afterEach(cleanUp);
+
+type Followed = ReturnType<typeof follow>;
+
+function signIn({ session }: Followed["tearleads"], userId: string) {
+  session.setContext({
+    authToken: "another token",
+    defaultOrganizationId: PERSONAL,
+    isAuthenticated: true,
+    organizationId: PERSONAL,
+    userId,
+  });
+}
+
+/** What ends a look at Team that is under way. */
+const ENDINGS: ReadonlyArray<readonly [string, (followed: Followed) => void]> =
+  [
+    ["the host lets go", ({ unbind }) => unbind()],
+    ["the user signs out", ({ tearleads }) => tearleads.session.logout()],
+    ["another user signs in", ({ tearleads }) => signIn(tearleads, "bob")],
+    ["the user leaves", ({ engine }) => engine.emit(memberOf([]))],
+    [
+      "the user pauses it",
+      ({ engine }) => engine.emit(memberOf([TEAM], [TEAM])),
+    ],
+  ];
 
 describe("shared organizations", () => {
   test("connecting asks the engine about each organization", async () => {
@@ -126,6 +152,27 @@ describe("shared organizations", () => {
     expect(errors).toHaveLength(2);
   });
 
+  /** The engine goes on with it, and then answers from what it has kept. */
+  test("a look that the page stops waiting for is asked about again", async () => {
+    const { engine, tearleads } = follow();
+    const errors: unknown[] = [];
+    tearleads.logError = (message) => void errors.push(message);
+    const refusals = [{ groupId: "g1", reason: "no", userId: "carol" }];
+    engine.looks.push(null, { refusals, status: "idle" });
+    const wait = setTimeout;
+    // The page waits for half a minute, which a test cannot.
+    const clock = spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms = 0,
+    ) => wait(run, ms > 25_000 ? 1 : ms)) as typeof setTimeout);
+    cleanups.push(() => clock.mockRestore());
+    engine.emit(memberOf([TEAM]));
+    await until(() => engine.rotations().length === 2);
+    await settle();
+    expect(errors).toHaveLength(1);
+    expect(getGroupKeyRefusals(engine.client).getSnapshot()).toHaveLength(1);
+  });
+
   /** The engine recorded the incident, and the next look comes by itself. */
   test("a refused group is reported and not tried again at once", async () => {
     const { engine, tearleads } = follow();
@@ -143,18 +190,15 @@ describe("shared organizations", () => {
     ]);
   });
 
-  test.each([
-    ["the host lets go", "unbind"],
-    ["the user signs out", "signOut"],
-  ] as const)("a look ends when %s", async (_name, how) => {
-    const { engine, tearleads, unbind } = follow();
+  test.each(ENDINGS)("a look ends when %s", async (_name, end) => {
+    const followed = follow();
+    const { engine, tearleads } = followed;
     const errors: unknown[] = [];
     tearleads.logError = (message) => void errors.push(message);
     engine.looks.push(...Array(1_000).fill({ status: "continue" }));
     engine.emit(memberOf([TEAM]));
     await until(() => engine.rotations().length > 0);
-    if (how === "unbind") unbind();
-    else tearleads.session.logout();
+    end(followed);
     await settle();
     const runs = engine.rotations().length;
     await settle();
@@ -162,6 +206,56 @@ describe("shared organizations", () => {
     expect(runs).toBeLessThan(1_000);
     expect(errors).toEqual([]);
   });
+
+  test.each(ENDINGS)("an answer after %s has no effect", async (_name, end) => {
+    const followed = follow();
+    const { engine, tearleads } = followed;
+    const errors: unknown[] = [];
+    tearleads.logError = (message) => void errors.push(message);
+    const answer = Promise.withResolvers<void>();
+    engine.local.orgAnswer = answer.promise;
+    const refusals = [{ groupId: "g1", reason: "no", userId: "carol" }];
+    engine.looks.push({ refusals, status: "refused" });
+    engine.emit(memberOf([TEAM]));
+    await until(() => engine.rotations().length === 1);
+    end(followed);
+    answer.resolve();
+    await settle();
+    expect(getGroupKeyRefusals(engine.client).getSnapshot()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test("a look that a new sign-in of its user interrupts runs again", async () => {
+    const { engine, tearleads } = follow();
+    const answer = Promise.withResolvers<void>();
+    engine.local.orgAnswer = answer.promise;
+    engine.emit(memberOf([TEAM]));
+    await until(() => engine.rotations().length === 1);
+    // No sign-out comes first, and the engine reports no lost connection.
+    signIn(tearleads, ALICE);
+    answer.resolve();
+    await until(() => engine.rotations().length === 2);
+    await settle();
+    expect(engine.rotations()).toHaveLength(2);
+  });
+
+  test.each(ENDINGS)(
+    "refused groups are forgotten when %s",
+    async (_name, end) => {
+      const followed = follow();
+      const { engine } = followed;
+      const known = getGroupKeyRefusals(engine.client);
+      engine.looks.push({
+        refusals: [{ groupId: "g1", reason: "no", userId: null }],
+        status: "refused",
+      });
+      engine.emit(memberOf([TEAM]));
+      await until(() => known.getSnapshot().length === 1);
+      end(followed);
+      await settle();
+      expect(known.getSnapshot()).toEqual([]);
+    },
+  );
 
   test("a group that keeps its key is known until a look ends without it", async () => {
     const { engine } = follow();
@@ -190,18 +284,5 @@ describe("shared organizations", () => {
     engine.looks.push({ status: "rotated" });
     engine.changeFeed();
     await until(() => known.getSnapshot().length === 0);
-  });
-
-  test("a refused group of an organization that the user left is forgotten", async () => {
-    const { engine } = follow();
-    const known = getGroupKeyRefusals(engine.client);
-    engine.looks.push({
-      refusals: [{ groupId: "g1", reason: "no", userId: null }],
-      status: "refused",
-    });
-    engine.emit(memberOf([TEAM]));
-    await until(() => known.getSnapshot().length === 1);
-    engine.emit(memberOf([]));
-    expect(known.getSnapshot()).toEqual([]);
   });
 });
