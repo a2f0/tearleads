@@ -8,7 +8,7 @@ use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent
 use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
 #[cfg(test)]
 use tearleads_client::repos::intents::delete_local_sync_notice;
-use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord};
+use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
@@ -381,7 +381,11 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
             }),
             None => refused.hold_new_in(&row.target_container_id),
         };
-        if holds && row.failure_code.is_none() && row.hold == LocalIntentHold::None {
+        let is_tried = matches!(
+            row.sync_status,
+            LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Blocked
+        );
+        if holds && is_tried && row.failure_code.is_none() && row.hold == LocalIntentHold::None {
             row.failure_code = reason();
         }
     }

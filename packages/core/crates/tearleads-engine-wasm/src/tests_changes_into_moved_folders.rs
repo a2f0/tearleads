@@ -1,12 +1,14 @@
 //! What the user puts into a folder whose own move is not settled waits for that move.
 //! On the server the folder is still in its old place, whose members could read it.
 
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
 use tearleads_client::repos::intents::LocalIntentLane;
 
 use super::*;
 use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::tests_query_ops::exec_sql;
 
 const INNER: &str = "20000000-0000-4000-8000-000000000079";
 
@@ -118,6 +120,18 @@ fn all_behind_a_refused_folder_move_waits_until_it_is_cancelled() {
         };
         assert_eq!(reason, expected, "{subject}");
     }
+
+    // An entry that the server has denied does not wait for the folder.
+    let set_status = |device: &Device, status: &str| {
+        let sql = r#"UPDATE "local_intents" SET sync_status = ?1 WHERE subject_id = ?2"#;
+        let values = [status, DOC_ID].map(|value| SqlValue::Text(value.to_owned()));
+        exec_sql(&device.host, sql, values.to_vec());
+    };
+    set_status(&device, "denied");
+    let denied = (DOC_ID.to_owned(), Value::Null);
+    let shown = device.reasons_of_changes();
+    assert!(shown.contains(&denied), "{shown:?}");
+    set_status(&device, "pending");
 
     device.cancel_move_of(OUTER);
     for (subject, reason) in device.reasons_of_changes() {

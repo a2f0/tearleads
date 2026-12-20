@@ -7,6 +7,7 @@ use std::fmt;
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::subsystems::documents::{
     RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
     transition_removed_slot_detach,
@@ -323,7 +324,14 @@ impl DetachRemovedSlotsStep {
                 let _ = slot_states.insert(slot_id, RemovedSlotDetachState::Seen);
             }
         }
-        if slot_states.is_empty() {
+        // Asked here, since the files are read again after the uploads.
+        if slot_states.is_empty()
+            || OutgoingWrites::Send.after_document_moves(
+                deps.storage,
+                &self.local_id,
+                &self.document_id,
+            )? != OutgoingWrites::Send
+        {
             deps.exec
                 .restore_removed_slot_states(&self.document_id, slot_states);
             return Ok(None);

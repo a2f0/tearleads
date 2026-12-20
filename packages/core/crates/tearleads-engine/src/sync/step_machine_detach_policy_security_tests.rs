@@ -14,6 +14,11 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::document_runtime::record_attachment_slots;
+use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::intent_ops::{
+    delete_local_intent_by_lane_subject, new_container_move_intent,
+};
+use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
@@ -94,6 +99,25 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
     let mut held = HeldProjectionCitations::default();
     let mut warmed = BTreeSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
+
+    // While a move of the folder waits, nothing is asked and the slot is kept for later.
+    let now = SEC_ENV.now_iso;
+    replace_document_container_links(deps.storage, doc_id, &["ctr-1"], now).unwrap();
+    let (id, at) = ("move".to_owned(), now.to_owned());
+    let waiting =
+        new_container_move_intent(id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
+    upsert_local_intent(deps.storage, &waiting).unwrap();
+    let mut waits = DetachRemovedSlotsStep::new(
+        "loc-det".to_owned(),
+        doc_id.to_owned(),
+        Value::Null,
+        access.clone(),
+    );
+    let done = waits.step(&mut deps, None, &mut warmed).unwrap();
+    assert!(matches!(done, SyncStepProgress::Done(_)));
+    assert!(deps.exec.has_removed_slot_states(doc_id));
+    let lane = LocalIntentLane::ContainerMove;
+    assert!(delete_local_intent_by_lane_subject(deps.storage, lane, "ctr-1").unwrap());
 
     // A) Bad detach ack fails and restores removed_slot_states.
     let mut step_a = DetachRemovedSlotsStep::new(

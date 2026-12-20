@@ -6,7 +6,6 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::waiting_moves::{container_waits_for_move, document_waits_for_move};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 
 use crate::commands_documents::has_durable_attachment_work;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -79,14 +78,18 @@ impl HeldWrites {
     }
 
     /// The note may have been deleted meanwhile.
-    fn is_unsent<H: EngineHostCallbacks>(&self, storage: &mut HostStoragePort<'_, H>) -> bool {
+    fn is_unsent<H: EngineHostCallbacks>(
+        &self,
+        storage: &mut HostStoragePort<'_, H>,
+        notes: &str,
+    ) -> bool {
         let app_kind = match self.kind {
             HeldKind::FolderName => CONTAINER_METADATA_APP_KIND,
-            HeldKind::Text => DOCUMENTS_APP_KIND,
+            HeldKind::Text => notes,
             HeldKind::Attachments => {
                 return has_durable_attachment_work(
                     storage,
-                    DOCUMENTS_APP_KIND,
+                    notes,
                     &self.local_id,
                     &self.document_id,
                     &[],
@@ -112,10 +115,11 @@ impl WasmSyncRuntime {
             return;
         }
         let mut storage = HostStoragePort::new(host);
+        let notes = self.engine.config().app_kind.clone();
         for held in std::mem::take(&mut self.held_by_moves) {
             if held.still_waits(&mut storage) {
                 self.held_by_moves.push(held);
-            } else if held.is_unsent(&mut storage) {
+            } else if held.is_unsent(&mut storage, &notes) {
                 let HeldWrites {
                     kind,
                     local_id,
