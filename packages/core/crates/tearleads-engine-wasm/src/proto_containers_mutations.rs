@@ -9,7 +9,6 @@ use tearleads_engine::editing::{
     cancel_container_move, create_child_container, discard_blocked_container_create,
     ensure_system_container, move_container, rename_container, set_container_icon,
 };
-use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_proto::engine::v1::{
     CancelContainerMoveRequest, CancelContainerMoveResponse, CreateChildContainerRequest,
     CreateChildContainerResponse, DeleteContainerRequest, DeleteContainerResponse,
@@ -29,7 +28,6 @@ use crate::commands_container_mutations::{
     auto_enqueue_local_intents, auto_enqueue_metadata_sync, ensure_intent_not_in_flight,
     resolve_metadata_writer,
 };
-use crate::commands_documents::derive_record_peer_id;
 use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_containers_recovery::{
@@ -78,18 +76,6 @@ pub(crate) fn handle_create_child_container<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(ctx.host);
     let mut rng = HostRng::new(ctx.host);
-    let generated_id = if container_id.is_none() && system_slot.is_none() {
-        Some(
-            random_uuid_v4(&mut rng)
-                .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::rng_err(err)))?,
-        )
-    } else {
-        None
-    };
-    let effective_container_id = container_id.or(generated_id.as_deref());
-    let peer_key = effective_container_id.or(system_slot).unwrap_or(parent_id);
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, peer_key, None)
-        .map_err(EngineProtoError::from_cmd_err)?;
     let res = create_child_container(
         &mut storage,
         &mut rng,
@@ -99,10 +85,11 @@ pub(crate) fn handle_create_child_container<H: EngineHostCallbacks>(
             name,
             icon,
             system_slot,
-            container_id: effective_container_id,
+            container_id,
             defer_remote_sync: request.defer_remote_sync,
             await_parent_listing: request.await_parent_listing,
-            peer_id,
+            runtime_seed,
+            user_id,
             now_iso: &now_iso,
         },
     )
@@ -130,8 +117,6 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
     let user_id = validate_opt_non_empty(request.user_id.as_deref(), "userId")?;
     let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
 
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, system_slot, None)
-        .map_err(EngineProtoError::from_cmd_err)?;
     let mut storage = HostStoragePort::new(ctx.host);
     let mut rng = HostRng::new(ctx.host);
     let res = ensure_system_container(
@@ -146,7 +131,8 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
             defer_remote_sync: request.defer_remote_sync,
             promote_local_only: request.promote_local_only,
             await_parent_listing: request.await_parent_listing,
-            peer_id,
+            runtime_seed,
+            user_id,
             now_iso: &now_iso,
         },
     )

@@ -8,6 +8,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::get_document;
+use tearleads_engine::auth::derive_system_container_id;
 use tearleads_engine::crdt::decode_version_vector;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::derive_record_peer_id;
@@ -104,6 +105,16 @@ impl Device {
         mark_container_synced(&self.host, FOLDER, "meta-folder-1");
     }
 
+    /// Rows as an earlier version left them.
+    fn forget_salts(&self) {
+        let mut storage = HostStoragePort::new(&self.host);
+        let query = SqlQuery {
+            sql: r#"UPDATE "documents" SET peer_salt = NULL"#.to_owned(),
+            bindings: vec![],
+        };
+        let _ = storage.exec(&query).unwrap();
+    }
+
     fn rename(&mut self, folder: &str, name: &str) {
         let _ = self.call(
             "renameContainer",
@@ -157,17 +168,35 @@ fn a_folder_renamed_before_its_name_was_read_gets_one_new_number() {
     });
 }
 
+/// The folder has the same id in every database. It gets its icon in a second step,
+/// as an older one does, and the row may have got a new salt by then.
+#[test]
+fn a_system_folder_that_is_set_up_again_gets_another_number() {
+    let folder = derive_system_container_id(ROOT_ID, "contacts");
+    assert_new_number_each_time(CONTAINER_METADATA_APP_KIND, &folder, |device| {
+        for icon in [Value::Null, "lucide:users".into()] {
+            let _ = device.call(
+                "ensureSystemContainer",
+                json!({
+                    "parentId": ROOT_ID,
+                    "organizationId": ORG_ID,
+                    "systemSlot": "contacts",
+                    "name": "Contacts",
+                    "icon": icon,
+                    "deferRemoteSync": true,
+                }),
+            );
+        }
+        let folder = derive_system_container_id(ROOT_ID, "contacts");
+        device.rename(&folder, "Renamed");
+    });
+}
+
 #[test]
 fn a_note_from_an_earlier_version_keeps_its_number() {
     let mut device = device(11);
     device.save_card("Written before");
-    let mut storage = HostStoragePort::new(&device.host);
-    let _ = storage
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "documents" SET peer_salt = NULL"#.to_owned(),
-            bindings: vec![],
-        })
-        .unwrap();
+    device.forget_salts();
     let (before, _) = device.writers("documents", CARD);
 
     device.change_card("Changed now");
@@ -187,10 +216,13 @@ fn a_folder_from_an_earlier_version_keeps_its_number() {
         json!({ "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Created" }),
     );
     let folder = created["container"]["id"].as_str().unwrap().to_owned();
-    let before = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
-    assert_eq!(before, (vec![number(&folder, None)], None));
+    device.forget_salts();
+    let (before, _) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
 
     device.rename(&folder, "Renamed");
 
-    assert_eq!(device.writers(CONTAINER_METADATA_APP_KIND, &folder), before);
+    let (after, salt) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
+    assert_eq!(salt, None);
+    assert!(after.contains(&number(&folder, None)));
+    assert_eq!(after.len(), before.len() + 1);
 }

@@ -17,8 +17,6 @@ use tearleads_engine::editing::{
 };
 use tearleads_engine::sync::RecordWriter;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-#[cfg(test)]
-use tearleads_engine::sync::document_write::random_uuid_v4;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
@@ -29,8 +27,6 @@ use crate::commands_container_delete_purge::{
 };
 #[cfg(test)]
 use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
-#[cfg(test)]
-use crate::commands_documents::derive_record_peer_id;
 use crate::commands_documents::resolve_record_writer;
 #[cfg(test)]
 use crate::commands_projection::encode_projection_container_node;
@@ -143,14 +139,6 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let generated_id = if container_id.is_none() && system_slot.is_none() {
-        Some(random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?)
-    } else {
-        None
-    };
-    let effective_container_id = container_id.or(generated_id.as_deref());
-    let peer_key = effective_container_id.or(system_slot).unwrap_or(parent_id);
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, peer_key, None)?;
     let res = create_child_container(
         &mut storage,
         &mut rng,
@@ -160,10 +148,11 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
             name,
             icon,
             system_slot,
-            container_id: effective_container_id,
+            container_id,
             defer_remote_sync,
             await_parent_listing,
-            peer_id,
+            runtime_seed,
+            user_id,
             now_iso: &now_iso,
         },
     )
@@ -205,7 +194,6 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
     let user_id = opt_str(params, "userId")?;
     let now_iso = format_epoch_ms_iso(host.now_ms());
 
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, system_slot, None)?;
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let res = ensure_system_container(
@@ -220,7 +208,8 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
             defer_remote_sync,
             promote_local_only,
             await_parent_listing,
-            peer_id,
+            runtime_seed,
+            user_id,
             now_iso: &now_iso,
         },
     )
