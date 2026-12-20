@@ -65,7 +65,7 @@ test("folders that a device saw removed come back, whatever changed meanwhile", 
   const plans = await world.createFolder(alice, hers, "Plans");
   const plan = await world.createDocument(alice, plans, "plan 1");
   const memo = await world.createDocument(alice, plans, "memo 1");
-  await (await primary(alice).tree()).setContainerIcon(plans.id, "star");
+  await (await primary(alice).tree()).setContainerIcon(plans.id, "lucide:star");
   const editors = await world.createGroup(alice, "Editors");
   const readers = await world.createGroup(alice, "Readers");
   await world.shareWithGroup(alice, plans, editors, "write");
@@ -159,7 +159,7 @@ test("folders that a device saw removed come back, whatever changed meanwhile", 
   await tree.refreshLocalContainers();
   const { nodes } = tree.getSnapshot();
   expect(levels(nodes, all)).toEqual(returned);
-  expect(nodes.find(({ id }) => id === plans.id)?.icon).toBe("star");
+  expect(nodes.find(({ id }) => id === plans.id)?.icon).toBe("lucide:star");
   expect(await heldSummary(his, memo)).toMatchObject({
     containerId: plans.id,
     title: "memo 1",
