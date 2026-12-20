@@ -1,4 +1,4 @@
-//! Lowercase hexadecimal, as hashes and fingerprints are written.
+//! Bytes and SHA-256 digests as lowercase hexadecimal text.
 
 use super::SyncError;
 
@@ -50,7 +50,7 @@ pub fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], SyncError> {
     Ok(out)
 }
 
-/// Reads one lowercase hex digit.
+/// The value of one lowercase hexadecimal digit.
 pub(crate) fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
