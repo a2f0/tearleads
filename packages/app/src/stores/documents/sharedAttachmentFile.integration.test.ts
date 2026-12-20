@@ -137,10 +137,10 @@ test("a file is attached although the last other note that named it goes in betw
 });
 
 test("an attach that fails twice reports its error and names no file", async () => {
-  let edits = 0;
+  let stored = 0;
   const losing = withDispatch(async (command, send) => {
+    if (command.method === "writeBlob") stored += 1;
     if (command.method === "applyDocumentSessionEdit") {
-      edits += 1;
       await send({ method: "deleteBlob", storageKey: STORAGE_KEY });
     }
     return send(command);
@@ -149,7 +149,8 @@ test("an attach that fails twice reports its error and names no file", async () 
 
   await expect(note.attachFiles([UPLOAD])).rejects.toThrow("writeBlob");
 
-  expect(edits).toBe(2);
+  // At first, and once more after the file was lost.
+  expect(stored).toBe(2);
   expect(note.getSnapshot().attachments).toEqual([]);
   expect(note.getSnapshot().attachmentStorageKeyBySlotId).toEqual({});
 });
