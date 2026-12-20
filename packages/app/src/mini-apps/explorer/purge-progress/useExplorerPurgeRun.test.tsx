@@ -41,6 +41,21 @@ test("a Stop that surfaces as an AbortError rejection settles as cancelled", asy
   expect(params.logError).not.toHaveBeenCalled();
 });
 
+test("a Stop that comes too late leaves a finished purge done", async () => {
+  let finish: () => void = () => {};
+  const purgeContainer = () =>
+    new Promise<boolean>((resolve) => {
+      finish = () => resolve(true);
+    });
+  const { result } = renderPurgeRun({ purgeContainer });
+
+  act(() => result.current.startContainerPurge("c1", "Folder"));
+  act(() => result.current.cancel());
+  act(() => finish());
+
+  await waitFor(() => expect(result.current.run?.status).toBe("done"));
+});
+
 test("a non-abort rejection settles as failed and is logged", async () => {
   const purgeContainer = async () => {
     throw new Error("boom");

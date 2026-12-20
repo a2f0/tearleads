@@ -28,21 +28,28 @@ test("a purge waiting on a queued move says it is finishing the move", () => {
   expect(screen.getByText("Finishing move to Trash…")).toBeTruthy();
 });
 
-test("a purge stopped before any progress deleted nothing", () => {
-  renderRun({ moveSettlement: "waiting", status: "cancelled" });
-  expect(screen.getByText("Stopped. Nothing was deleted.")).toBeTruthy();
-});
-
-test("a purge stopped after it began may have deleted items", () => {
-  // A remote delete can land even though its item then failed.
-  renderRun({
-    progress: { completedCount: 0, failedCount: 0, totalCount: 2 },
-    status: "cancelled",
+for (const [name, progress, text] of [
+  [
+    "that nothing is known of may have deleted items",
+    null,
+    "Stopped. Some items may be gone.",
+  ],
+  [
+    "that has only kept items so far may have deleted some",
+    { completedCount: 0, failedCount: 1, totalCount: 2 },
+    "Stopped. Some items may be gone.",
+  ],
+  [
+    "that has deleted items says so",
+    { completedCount: 1, failedCount: 0, totalCount: 2 },
+    "Stopped. Some items were permanently deleted.",
+  ],
+] as const) {
+  test(`a stopped purge ${name}`, () => {
+    renderRun({ progress, status: "cancelled" });
+    expect(screen.getByText(text)).toBeTruthy();
   });
-  expect(
-    screen.getByText("Stopped. Some items were permanently deleted."),
-  ).toBeTruthy();
-});
+}
 
 test("a purge that nobody waits for any longer may still delete items", () => {
   renderRun({ status: "unanswered" });

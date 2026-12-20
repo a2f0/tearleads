@@ -51,7 +51,7 @@ export const EXPLORER_LABELS = {
   newStructuredDocumentRouteLabel: "New document",
   newStructuredDocumentSearchLabel: "Search document types",
   purgeProgressCancelledStatus: "Stopped. Some items were permanently deleted.",
-  purgeProgressCancelledUntouchedStatus: "Stopped. Nothing was deleted.",
+  purgeProgressCancelledUnsureStatus: "Stopped. Some items may be gone.",
   purgeProgressCloseAction: "Close",
   purgeProgressDoneStatus: "Done.",
   // Delete Forever soon after Move to Trash waits for the move to sync first.

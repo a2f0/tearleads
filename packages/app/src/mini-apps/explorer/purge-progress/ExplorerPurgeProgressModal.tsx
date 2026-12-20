@@ -21,12 +21,11 @@ function getExplorerPurgeStatusText(run: ExplorerPurgeRunState): string {
     case "done":
       return EXPLORER_LABELS.purgeProgressDoneStatus;
     case "cancelled":
-      // The purge reports progress before its first destructive step, and a
-      // remote delete can land even when its item later fails or throws, so
-      // only a run stopped before any progress deleted nothing.
-      return run.progress
+      // The engine reports what is gone when one of its runs ends. One that
+      // failed can have deleted something as well, and nobody hears of it.
+      return run.progress && run.progress.completedCount > 0
         ? EXPLORER_LABELS.purgeProgressCancelledStatus
-        : EXPLORER_LABELS.purgeProgressCancelledUntouchedStatus;
+        : EXPLORER_LABELS.purgeProgressCancelledUnsureStatus;
     case "failed":
       return run.error ?? EXPLORER_LABELS.purgeProgressPartialFailure;
     case "unanswered":

@@ -73,10 +73,11 @@ function purgeRunWith(
     : current;
 }
 
-// Resolve the terminal state once the invoke promise settles: a user-cancelled
-// run is "cancelled"; a clean run with no failed items is "done"; anything else
-// (partial failure, thrown error) is "failed". An "unanswered" run stays that, also
-// if the user stopped it: nobody knows what it still deletes.
+// Resolve the terminal state once the invoke promise settles: a clean run with no
+// failed items is "done", also if Stop came too late for it; any other run that
+// the user cancelled is "cancelled"; anything else (partial failure, thrown error)
+// is "failed". An "unanswered" run stays that, also if the user stopped it: nobody
+// knows what it still deletes.
 function settledPurgeRun(
   current: ExplorerPurgeRunState | null,
   input: { aborted: boolean; succeeded: boolean },
@@ -84,12 +85,12 @@ function settledPurgeRun(
   if (current?.status !== "running") {
     return current;
   }
-  if (input.aborted) {
-    return { ...current, error: null, status: "cancelled" };
-  }
   const failedCount = current.progress?.failedCount ?? 0;
   if (input.succeeded && failedCount === 0) {
     return { ...current, error: null, status: "done" };
+  }
+  if (input.aborted) {
+    return { ...current, error: null, status: "cancelled" };
   }
   return {
     ...current,
