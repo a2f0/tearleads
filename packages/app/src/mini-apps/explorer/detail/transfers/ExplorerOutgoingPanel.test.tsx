@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent } from "@testing-library/react";
 import {
+  type OutgoingViewProps,
+  outgoingView,
   renderOutgoingView,
   rowFor,
 } from "../../../../../test/helpers/explorer/outgoingViewFixtures";
@@ -182,6 +184,64 @@ test("discard runs only after an explicit confirmation", () => {
   expect(
     view.queryByText(EXPLORER_LABELS.writeQueueDiscardConfirmTitle),
   ).toBeNull();
+});
+
+test("the question before cancelling a move closes when the move has ended", () => {
+  const cancelled: string[] = [];
+  const ignored = async () => true;
+  const shown = (writes: OutgoingViewProps["writes"]) => ({
+    recoveryActions: {
+      cancelContainerMove: ignored,
+      cancelDocumentMove: async (id: string) => {
+        cancelled.push(id);
+        return true;
+      },
+      copyDocument: async () => null,
+      discardBlockedContainerCreate: ignored,
+      discardDocumentEdits: ignored,
+      discardLocalDocument: ignored,
+      openBillingSettings: () => undefined,
+      openRecovery: () => undefined,
+      openTwoFactorSettings: () => undefined,
+      retryDocumentSync: async () => undefined,
+    },
+    writes,
+  });
+  const refusedMove = () =>
+    item({
+      operations: [
+        operation({
+          category: "access-lost",
+          kind: "move",
+          refusalCode: "move_access_denied",
+          status: "blocked",
+          targetContainerId: "refused-folder",
+        }),
+      ],
+      primaryRefusalCode: "move_access_denied",
+      status: "error",
+    });
+  const view = renderOutgoingView(shown([refusedMove()]));
+  fireEvent.click(
+    view.getByRole("button", {
+      name: `${EXPLORER_LABELS.writeQueueRowActionsLabel}: Offline note`,
+    }),
+  );
+  fireEvent.click(
+    view.getByRole("button", {
+      name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+    }),
+  );
+  expect(view.getByRole("dialog")).toBeTruthy();
+
+  // Reading the list again leaves the question open.
+  view.rerender(outgoingView(shown([refusedMove()])));
+  expect(view.getByRole("dialog")).toBeTruthy();
+
+  // The note has edits left, but no move to cancel.
+  view.rerender(outgoingView(shown([item()])));
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(cancelled).toEqual([]);
 });
 
 test("an entry's detail replaces the table", () => {

@@ -26,6 +26,7 @@ import {
   getExplorerUploadsSummaryLabel,
   getExplorerWriteQueueSummaryLabel,
 } from "../../labels";
+import { resolveWriteQueueEntryCapabilities } from "../../shared/syncAttentionPresentation";
 import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
 import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import {
@@ -45,6 +46,7 @@ import {
 import {
   countWriteQueueWrites,
   getMoveReturnPath,
+  getWriteQueueItemKey,
   getWriteQueueItemName,
 } from "../sync/writeQueueItems";
 import { ExplorerOutgoingTable } from "./ExplorerOutgoingTable";
@@ -132,6 +134,27 @@ function OutgoingEmptyMessage(params: {
 interface ConfirmRequest {
   readonly item: PendingWriteQueueItem;
   readonly mode: WriteQueueConfirmMode;
+}
+
+function canCancelMove(item: PendingWriteQueueItem): boolean {
+  const caps = resolveWriteQueueEntryCapabilities({
+    billingBlocked: false,
+    item,
+  });
+  return caps.canCancelDocumentMove || caps.canCancelContainerMove;
+}
+
+/** The open question. One about a move closes when that move has ended. */
+function useOutgoingConfirmRequest(
+  writes: ReadonlyArray<PendingWriteQueueItem>,
+) {
+  const [request, setRequest] = useState<ConfirmRequest | null>(null);
+  if (request?.mode === "cancel-move") {
+    const key = getWriteQueueItemKey(request.item);
+    const item = writes.find((write) => getWriteQueueItemKey(write) === key);
+    if (!item || !canCancelMove(item)) setRequest(null);
+  }
+  return [request, setRequest] as const;
 }
 
 function useOutgoingConfirmExecution(params: ExplorerOutgoingViewProps) {
@@ -283,14 +306,14 @@ function ExplorerOutgoingList(
 
 /** The Outgoing tab's content, from what its panel read. */
 export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
-  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(
-    null,
+  const [confirmRequest, setConfirmRequest] = useOutgoingConfirmRequest(
+    params.writes,
   );
   const executeConfirmed = useOutgoingConfirmExecution(params);
   const requestCancelMove = useCallback(
     (item: PendingWriteQueueItem) =>
       setConfirmRequest({ item, mode: "cancel-move" }),
-    [],
+    [setConfirmRequest],
   );
   const onCancelMove = params.recoveryActions ? requestCancelMove : undefined;
   const requestDiscard = useCallback(
@@ -298,7 +321,7 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
       item: PendingWriteQueueItem,
       mode: WriteQueueDiscardMode = "local-edits",
     ) => setConfirmRequest({ item, mode }),
-    [],
+    [setConfirmRequest],
   );
 
   return (
