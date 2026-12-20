@@ -137,8 +137,33 @@ impl Rejoined {
     }
 
     fn run_with(&mut self, cites: usize, state: usize) -> Run {
-        let groups = self.served[state].clone();
-        self.run(cites, |request| policy_answer(&groups, request).unwrap())
+        let groups = self.groups_at(state);
+        self.run(cites, |request| groups(request).unwrap())
+    }
+
+    /// What the server says about groups while `state` is the current one. It
+    /// keeps the group's key as each earlier state handed it to the members.
+    fn groups_at(&self, state: usize) -> impl Fn(&HttpRequest) -> Option<HttpResponse> + use<> {
+        let current = self.served[state].clone();
+        let earlier: BTreeMap<String, Value> = self
+            .states
+            .iter()
+            .zip(&self.served)
+            .map(|(head, served)| {
+                let envelopes = json!({
+                    "principalType": "group",
+                    "principalId": TEAM,
+                    "epoch": head.key_epoch,
+                    "stateHash": head.state_hash,
+                    "envelopes": served.get(TEAM).unwrap()["currentMemberEnvelopes"],
+                });
+                (head.state_hash.clone(), envelopes)
+            })
+            .collect();
+        move |request| match request.url.split_once("/member-envelopes?stateHash=") {
+            Some((_, state_hash)) => Some(json_resp(200, &earlier[state_hash])),
+            None => policy_answer(&current, request),
+        }
     }
 }
 
@@ -157,7 +182,7 @@ fn a_folder_comes_back_through_a_group_that_took_the_user_in_again() {
     for cites in [JOINED, REMOVED] {
         let mut it = Rejoined::new();
         let run = it.run_with(cites, REJOINED);
-        assert!(run.outcome.shown, "{cites}: {:?}", run.outcome.retry);
+        assert!(run.shown(), "{cites}: {:?}", run.outcome.retry);
         assert!(group_reads(&run) >= 1, "{cites}");
         let shown = get_container(&mut it.device.db, "ctr-team").unwrap();
         assert_eq!(shown.unwrap().effective_access_level, "write");
@@ -169,7 +194,7 @@ fn a_group_without_the_user_keeps_the_folder_hidden() {
     let mut it = Rejoined::new();
     let run = it.run_with(REMOVED, REMOVED);
     assert_eq!(group_reads(&run), 1);
-    assert!(run.outcome.turned_down && !run.outcome.shown);
+    assert!(run.turned_down() && !run.shown());
     assert!(!it.device.shows("ctr-team"));
     // It is settled, and a later listing asks again.
     assert_eq!(it.device.tries(), []);
@@ -182,12 +207,9 @@ fn a_group_state_older_than_the_known_one_is_refused() {
     for cites in [JOINED, REMOVED] {
         let mut it = Rejoined::new();
         let run = it.run_with(cites, JOINED);
-        assert!(!run.outcome.shown, "{cites}");
+        assert!(!run.shown(), "{cites}");
         assert!(!it.device.shows("ctr-team"), "{cites}");
-        assert!(
-            run.outcome.turned_down && run.outcome.retry.is_some(),
-            "{cites}"
-        );
+        assert!(run.turned_down() && run.outcome.retry.is_some(), "{cites}");
         assert_eq!(it.device.tries(), [("ctr-team".to_owned(), 1)], "{cites}");
         assert!(!it.device_counts_bob_in(), "{cites}");
     }
@@ -199,7 +221,7 @@ fn a_group_that_cannot_be_read_is_asked_for_again_without_an_incident() {
     for status in [429, 503] {
         let mut it = Rejoined::new();
         let run = it.run(REMOVED, |_| json_resp(status, &json!({ "error": "later" })));
-        assert!(!run.outcome.shown && !run.outcome.turned_down, "{status}");
+        assert!(!run.shown() && !run.turned_down(), "{status}");
         assert!(run.outcome.retry.is_some(), "{status}");
         assert_eq!(it.device.tries(), [("ctr-team".to_owned(), 0)], "{status}");
         let incidents = list_security_incidents(&mut it.device.db, 10).unwrap();
@@ -208,46 +230,64 @@ fn a_group_that_cannot_be_read_is_asked_for_again_without_an_incident() {
         // The folder comes back without another listing.
         let folder = it.folder("ctr-team", REMOVED);
         let folders = BTreeMap::from([("ctr-team".to_owned(), Answer::Ok(folder))]);
-        let groups = it.served[REJOINED].clone();
-        let run = it.device.run(|request| {
-            policy_answer(&groups, request).unwrap_or_else(|| folder_answer(&folders, request))
-        });
-        assert!(run.outcome.shown, "{status}: {:?}", run.outcome.retry);
+        let groups = it.groups_at(REJOINED);
+        let run = it
+            .device
+            .run(|request| groups(request).unwrap_or_else(|| folder_answer(&folders, request)));
+        assert!(run.shown(), "{status}: {:?}", run.outcome.retry);
     }
 }
 
-/// One folder waits for its group while another comes back in the same run.
+/// One folder waits for its group and one is refused, while two others come back
+/// in the same run, whichever comes first in the batch. The group is read for the
+/// folder's signatures if the device does not hold the cited state, and otherwise
+/// for Bob's access.
 #[test]
-fn a_group_that_cannot_be_read_holds_up_no_other_folder() {
-    let mut it = Rejoined::new();
-    let bob = it.org.bob.actor();
-    let direct = Folder::new(
-        &it.alice,
-        &ContainerShareRecipient::User {
-            target: &bob.target,
-            access_level: "read",
-        },
-        "ctr-zoe",
-    )
-    .current;
-    let folders = BTreeMap::from([
-        (
-            "ctr-team".to_owned(),
-            Answer::Ok(it.folder("ctr-team", REMOVED)),
-        ),
-        ("ctr-zoe".to_owned(), Answer::Ok(direct)),
-    ]);
-    it.device.remove(&["ctr-team", "ctr-zoe"]);
-    let rows = ["ctr-team", "ctr-zoe"].map(|id| it.device.row(id, &format!("{id}-parent")));
-    let _ = it.device.list(&rows);
-    let run = it.device.run(|request| {
-        if request.url.ends_with(FOLDER_QUERY) {
-            folder_answer(&folders, request)
-        } else {
-            json_resp(503, &json!({ "error": "later" }))
+fn folders_come_back_in_the_same_run_as_one_whose_group_cannot_be_read() {
+    for cites in [JOINED, REMOVED] {
+        for (waits, refused) in [("ctr-a", "ctr-b"), ("ctr-z", "ctr-y")] {
+            let mut it = Rejoined::new();
+            let bob = it.org.bob.actor();
+            let shared = |id: &str| {
+                let recipient = ContainerShareRecipient::User {
+                    target: &bob.target,
+                    access_level: "read",
+                };
+                Answer::Ok(Folder::new(&it.alice, &recipient, id).current)
+            };
+            let folders = BTreeMap::from([
+                ("ctr-m".to_owned(), shared("ctr-m")),
+                ("ctr-n".to_owned(), shared("ctr-n")),
+                (waits.to_owned(), Answer::Ok(it.folder(waits, cites))),
+                (refused.to_owned(), Answer::Err(403)),
+            ]);
+            let ids: Vec<&str> = folders.keys().map(String::as_str).collect();
+            it.device.remove(&ids);
+            let rows: Vec<_> = ids
+                .iter()
+                .map(|id| it.device.row(id, &format!("{id}-parent")))
+                .collect();
+            let _ = it.device.list(&rows);
+
+            let run = it.device.run(|request| {
+                if request.url.ends_with(FOLDER_QUERY) {
+                    folder_answer(&folders, request)
+                } else {
+                    json_resp(503, &json!({ "error": "later" }))
+                }
+            });
+            let case = format!("{cites} {waits}: {:?}", run.outcome.retry);
+            assert_eq!(run.folders_asked()[0], ids, "{case}");
+            assert!(
+                it.device.shows("ctr-m") && it.device.shows("ctr-n"),
+                "{case}"
+            );
+            assert!(
+                !it.device.shows(waits) && !it.device.shows(refused),
+                "{case}"
+            );
+            // No try is used up by what passes, and the refusal is final.
+            assert_eq!(it.device.tries(), [(waits.to_owned(), 0)], "{case}");
         }
-    });
-    assert!(it.device.shows("ctr-zoe"), "{:?}", run.outcome.retry);
-    assert!(!it.device.shows("ctr-team"));
-    assert_eq!(it.device.tries(), [("ctr-team".to_owned(), 0)]);
+    }
 }

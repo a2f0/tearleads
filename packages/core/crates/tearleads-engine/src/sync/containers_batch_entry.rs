@@ -7,9 +7,35 @@ use super::containers_membership::ParentLaneMode;
 use super::containers_types::ParentLaneCrawlOutcome;
 use super::containers_wire::{ContainerParentIdItemWire, SyncWatermarkWire};
 
-/// Pages that one crawl asks for again because a folder in them was removed while
-/// they were on their way. A server can report a removal with every answer.
-const MAX_OVERTAKEN_PAGES: u8 = 3;
+/// How often one crawl asks for a page again because a folder in it was removed
+/// while the page was on its way.
+const MAX_REPEATS: u8 = 3;
+
+/// What a crawl does with a page that names a folder which was removed after the
+/// page was asked for. A server can report a removal with every answer, so the
+/// crawl goes on after a few repeats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LatePages {
+    /// Asks for it again, as it did this many times before.
+    AskAgain(u8),
+    /// Takes it without its removed folders.
+    LeaveOut,
+    /// It left some out. The lane's stored position stays in front of them, so the
+    /// next crawl reads them again.
+    LeftOut,
+}
+
+impl LatePages {
+    const fn after_repeat(self) -> Self {
+        match self {
+            Self::AskAgain(repeats) if repeats.saturating_add(1) < MAX_REPEATS => {
+                Self::AskAgain(repeats.saturating_add(1))
+            }
+            Self::AskAgain(_) | Self::LeaveOut => Self::LeaveOut,
+            Self::LeftOut => Self::LeftOut,
+        }
+    }
+}
 
 /// Input state for one container parent lane in [`super::containers::step_container_parent_lanes_batch`].
 #[derive(Debug, Clone)]
@@ -36,8 +62,8 @@ pub struct ParentLaneBatchEntry {
     /// Number of recorded removals when the page on its way was asked for. A host
     /// that waits for the answer keeps it, so a folder removed meanwhile is noticed.
     pub removals_at_request: Option<i64>,
-    /// Pages that were asked for again because a folder in them was removed.
-    pub overtaken_pages: u8,
+    /// What to do with a page that a removal overtook.
+    pub(super) late_pages: LatePages,
     /// Accumulated crawl outcome across pages.
     pub outcome: ParentLaneCrawlOutcome,
 }
@@ -63,23 +89,14 @@ impl ParentLaneBatchEntry {
             last_page_root_items: Vec::new(),
             last_page_tombstoned_ids: Vec::new(),
             removals_at_request: None,
-            overtaken_pages: 0,
+            late_pages: LatePages::AskAgain(0),
             outcome: ParentLaneCrawlOutcome::default(),
         }
     }
 
-    /// What to compare the answer with. After its last repeat a page is taken as it
-    /// is: it then asks for a read that comes after the removal, so the folder's
-    /// signed state decides all the same.
-    pub(super) fn take_known_removals(&mut self) -> Option<i64> {
-        self.removals_at_request
-            .take()
-            .filter(|_| self.overtaken_pages < MAX_OVERTAKEN_PAGES)
-    }
-
     /// Has the page asked for once more.
     pub(super) fn ask_again(&mut self) -> ContainerLanePageStep {
-        self.overtaken_pages = self.overtaken_pages.saturating_add(1);
+        self.late_pages = self.late_pages.after_repeat();
         ContainerLanePageStep {
             applied: true,
             has_more: true,

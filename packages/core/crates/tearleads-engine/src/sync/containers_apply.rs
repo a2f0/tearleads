@@ -10,7 +10,6 @@ use tearleads_client::repos::container_access::{
 use tearleads_client::repos::container_reconcile::{
     DormantContainerMetadata, clear_dormant_container_metadata, retain_dormant_container_metadata,
 };
-use tearleads_client::repos::container_restorations::count_container_removals;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, has_unsynced_container_structural_intent,
     list_all_containers, quarantine_containers_discovery_preserving,
@@ -30,8 +29,9 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
+use super::containers_batch_entry::LatePages;
 use super::containers_fence::{
-    ContainerFence, is_parent_lane_open, load_container_fence, owe_listed_container,
+    ContainerFence, is_parent_lane_open, list_late_folders, take_listed_container,
 };
 use super::containers_lane_parents::validate_parent_lane_entries;
 use super::containers_types::{ParentLaneCrawlOutcome, build_hydrated_container_record};
@@ -72,9 +72,11 @@ pub(super) struct ParentLanePageApplyOptions<'a> {
     pub(super) skip_watermark_write: bool,
     pub(super) paused_org_ids: &'a BTreeSet<String>,
     pub(super) extra_preserved_root_ids: &'a BTreeSet<String>,
-    /// [`count_container_removals`] when the page was asked for, or `None` to take
-    /// the page as it is.
+    /// How many removals were recorded when the page was asked for, or `None` if
+    /// none can have come since.
     pub(super) removals_at_request: Option<i64>,
+    /// What to do if one has come since.
+    pub(super) late_pages: LatePages,
 }
 
 /// What became of a parent-lane page.
@@ -87,6 +89,9 @@ pub(super) enum PageApplication {
     /// A folder in it was removed while the page was on its way. The page cannot
     /// say which came first, so it has to be read again.
     Overtaken,
+    /// The same, but the page is stored without such folders. Nothing is noted
+    /// about them, and the lane's position stays in front of the page.
+    LeftOut,
 }
 
 #[derive(Default)]
@@ -167,13 +172,10 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
     let mut changed_existing: Vec<(String, String)> = Vec::new();
 
     for item in items {
-        match load_container_fence(tx, &item.id)? {
+        match take_listed_container(tx, item, is_root_lane)? {
             ContainerFence::Open => {}
             fence => {
-                if let ContainerFence::Removed { generation } = fence {
-                    owe_listed_container(tx, item, generation, is_root_lane)?;
-                    buf.owes_restoration = true;
-                }
+                buf.owes_restoration |= fence != ContainerFence::Deleted;
                 buf.fenced.push(item.id.clone());
                 continue;
             }
@@ -285,29 +287,6 @@ pub(super) fn apply_listed_containers_in_tx<S: StoragePort + ?Sized>(
     request_document_lane_revalidations(tx, &owed)
 }
 
-/// Whether a folder in `items` was removed after the page was asked for.
-fn names_folder_removed_since<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    removals_at_request: Option<i64>,
-    items: &[ContainerSummaryWire],
-) -> Result<bool, RepoError> {
-    let Some(known) = removals_at_request else {
-        return Ok(false);
-    };
-    if count_container_removals(tx)? == known {
-        return Ok(false);
-    }
-    for item in items {
-        if matches!(
-            load_container_fence(tx, &item.id)?,
-            ContainerFence::Removed { .. }
-        ) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn propagate_changed_containers_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
@@ -410,7 +389,8 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
         if !is_parent_lane_open(tx, opts.expected_parent_id)? {
             return Ok(PageApplication::ParentRemoved);
         }
-        if names_folder_removed_since(tx, opts.removals_at_request, items)? {
+        let late = list_late_folders(tx, opts.removals_at_request, items)?;
+        if !late.is_empty() && matches!(opts.late_pages, LatePages::AskAgain(_)) {
             return Ok(PageApplication::Overtaken);
         }
         // Unwatermarked fallback pages (`skip_watermark_write == true`) only hydrate
@@ -444,9 +424,26 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                     .saturating_add(quarantined.updated_document_count);
             }
         }
-        apply_listed_containers_in_tx(tx, opts, items, &mut buf)?;
+        if late.is_empty() {
+            apply_listed_containers_in_tx(tx, opts, items, &mut buf)?;
+        } else {
+            let in_time: Vec<ContainerSummaryWire> = items
+                .iter()
+                .filter(|item| !late.contains(&item.id))
+                .cloned()
+                .collect();
+            apply_listed_containers_in_tx(tx, opts, &in_time, &mut buf)?;
+        }
+        let application = if late.is_empty() {
+            PageApplication::Applied
+        } else {
+            PageApplication::LeftOut
+        };
+        buf.fenced.extend(late);
 
-        if !opts.skip_watermark_write {
+        let holds_position =
+            application == PageApplication::LeftOut || opts.late_pages == LatePages::LeftOut;
+        if !opts.skip_watermark_write && !holds_position {
             if let Some(wm) = opts.next_watermark {
                 let _ = save_container_sync_watermark(
                     tx,
@@ -462,10 +459,10 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                 let _ = touch_container_sync_watermark_checked_at(tx, opts.lane_key, opts.now_iso)?;
             }
         }
-        Ok(PageApplication::Applied)
+        Ok(application)
     })?;
 
-    if applied == PageApplication::Applied {
+    if matches!(applied, PageApplication::Applied | PageApplication::LeftOut) {
         observed_root_items.append(&mut buf.observed_roots);
         buf.record_in(outcome);
     }

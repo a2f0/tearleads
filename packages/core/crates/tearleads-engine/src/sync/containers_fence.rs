@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::{
-    ContainerRestoration, owe_container_restoration,
+    ContainerRestoration, count_container_removals, owe_container_restoration,
 };
 use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
 
@@ -55,8 +55,46 @@ pub(super) fn is_parent_lane_open<S: StoragePort + ?Sized>(
     })
 }
 
-/// Stores that a listing named a removed folder, so its signed state is read.
-pub(super) fn owe_listed_container<S: StoragePort + ?Sized>(
+/// Whether a listed folder may be shown. For a removed one, the read of its
+/// signed state is recorded as owed.
+pub(super) fn take_listed_container<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    item: &ContainerSummaryWire,
+    root_lane: bool,
+) -> Result<ContainerFence, RepoError> {
+    let fence = load_container_fence(tx, &item.id)?;
+    if let ContainerFence::Removed { generation } = fence {
+        owe_listed_container(tx, item, generation, root_lane)?;
+    }
+    Ok(fence)
+}
+
+/// The folders in `items` that may have been removed after the page was asked
+/// for: all removed ones, if any folder was removed since.
+pub(super) fn list_late_folders<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    removals_at_request: Option<i64>,
+    items: &[ContainerSummaryWire],
+) -> Result<Vec<String>, RepoError> {
+    let mut late = Vec::new();
+    let Some(known) = removals_at_request else {
+        return Ok(late);
+    };
+    if count_container_removals(tx)? == known {
+        return Ok(late);
+    }
+    for item in items {
+        if matches!(
+            load_container_fence(tx, &item.id)?,
+            ContainerFence::Removed { .. }
+        ) {
+            late.push(item.id.clone());
+        }
+    }
+    Ok(late)
+}
+
+fn owe_listed_container<S: StoragePort + ?Sized>(
     tx: &mut S,
     item: &ContainerSummaryWire,
     generation: i64,
@@ -89,7 +127,7 @@ fn container_summary_to_json(item: &ContainerSummaryWire) -> Value {
     })
 }
 
-/// Reads back the row that [`owe_listed_container`] stored.
+/// Reads back the row that [`take_listed_container`] stored.
 pub(super) fn listed_container(
     owed: &ContainerRestoration,
 ) -> Result<ContainerSummaryWire, SyncError> {

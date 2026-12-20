@@ -5,7 +5,7 @@
 
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
-use super::step_container_restore::ContainerRestorationOutcome;
+use super::step_container_restore::{ContainerRestorationOutcome, RestorationResult};
 
 /// When the next run may start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -19,13 +19,15 @@ pub(super) enum RestorationPace {
 
 impl RestorationPace {
     /// The pace after a run that ended at `now_ms`.
-    const fn after_run(self, shown: bool, turned_down: bool, now_ms: u64) -> Self {
-        match (shown, turned_down, self) {
-            (true, _, _) => Self::Free,
-            // The server said nothing about a folder, which is not its doing.
-            (false, false, _) => self,
-            (false, true, Self::Free) => Self::wait(1, now_ms),
-            (false, true, Self::Waiting { runs, .. }) => Self::wait(runs.saturating_add(1), now_ms),
+    const fn after_run(self, result: RestorationResult, now_ms: u64) -> Self {
+        match (result, self) {
+            (RestorationResult::Shown, _) => Self::Free,
+            // No answer about a folder starts no pause.
+            (RestorationResult::Unanswered, _) => self,
+            (RestorationResult::TurnedDown, Self::Free) => Self::wait(1, now_ms),
+            (RestorationResult::TurnedDown, Self::Waiting { runs, .. }) => {
+                Self::wait(runs.saturating_add(1), now_ms)
+            }
         }
     }
 
@@ -76,9 +78,7 @@ impl SyncEngine {
         outcome: &ContainerRestorationOutcome,
         now_ms: u64,
     ) {
-        self.restoration_pace =
-            self.restoration_pace
-                .after_run(outcome.shown, outcome.turned_down, now_ms);
+        self.restoration_pace = self.restoration_pace.after_run(outcome.result, now_ms);
         if outcome.more_owed {
             self.request_container_restorations();
         }
@@ -96,7 +96,7 @@ mod tests {
         let mut now_ms = 1_000;
         let mut pauses = Vec::new();
         for _ in 0..8 {
-            pace = pace.after_run(false, true, now_ms);
+            pace = pace.after_run(RestorationResult::TurnedDown, now_ms);
             pauses.push(pace.not_before_ms() - now_ms);
             now_ms = pace.not_before_ms();
         }
@@ -105,8 +105,9 @@ mod tests {
             [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]
         );
         // No answer is no reason to wait longer, and a folder shown ends the wait.
-        assert_eq!(pace.after_run(false, false, now_ms), pace);
-        assert_eq!(pace.after_run(true, true, now_ms), RestorationPace::Free);
+        assert_eq!(pace.after_run(RestorationResult::Unanswered, now_ms), pace);
+        let after = pace.after_run(RestorationResult::Shown, now_ms);
+        assert_eq!(after, RestorationPace::Free);
     }
 
     /// Listings, a reconnect and a resumed organization all request the lane.
@@ -120,7 +121,7 @@ mod tests {
         });
         assert!(engine.may_restore_containers(1_000));
         let refused = ContainerRestorationOutcome {
-            turned_down: true,
+            result: RestorationResult::TurnedDown,
             ..ContainerRestorationOutcome::default()
         };
         engine.record_container_restorations(&refused, 1_000);

@@ -33,7 +33,7 @@ fn a_folder_comes_back_at_the_level_that_its_signed_state_gives() {
     let run = device.run(|request| folder_answer(&found, request));
     assert_eq!(run.folders_asked(), [["ctr-a"]]);
     assert_eq!(run.requests.len(), 1);
-    assert!(run.outcome.shown && !run.outcome.turned_down);
+    assert!(run.shown() && !run.turned_down());
     assert_eq!(run.outcome.retry, None);
     // The listing said "admin".
     let shown = get_container(&mut device.db, "ctr-a").unwrap().unwrap();
@@ -66,9 +66,9 @@ fn a_removed_folder_that_no_listing_names_costs_no_request() {
 /// else than what was listed.
 #[test]
 fn a_state_that_does_not_bear_the_listing_out_shows_nothing() {
+    type Relist = fn(ContainerSummaryWire) -> ContainerSummaryWire;
     let private = |shared: &Shared| shared.private("ctr-a");
     let readable = |shared: &Shared| shared.share(&shared.private("ctr-a"), "admin");
-    type Relist = fn(ContainerSummaryWire) -> ContainerSummaryWire;
     let same: Relist = |row| row;
     let elsewhere: Relist = |row| ContainerSummaryWire {
         parent_id: Some("ctr-elsewhere".to_owned()),
@@ -97,7 +97,7 @@ fn a_state_that_does_not_bear_the_listing_out_shows_nothing() {
         let _ = device.list(&[row]);
         let run = device.run(|request| folder_answer(&found, request));
         assert_eq!(run.requests.len(), 1, "{case}");
-        assert!(run.outcome.turned_down && !run.outcome.shown, "{case}");
+        assert!(run.turned_down() && !run.shown(), "{case}");
         assert!(!device.shows("ctr-a"), "{case}");
         let tries: Vec<i64> = device.tries().into_iter().map(|(_, tries)| tries).collect();
         assert_eq!(tries, waiting, "{case}");
@@ -121,7 +121,7 @@ fn a_state_from_before_the_removal_is_refused_and_a_newer_one_is_not() {
         let found = answers(&[("ctr-child", Ok(state))]);
         let device = &mut shared.device;
         let run = device.run(|request| folder_answer(&found, request));
-        assert_eq!(run.outcome.shown, shown, "{:?}", run.outcome.retry);
+        assert_eq!(run.shown(), shown, "{:?}", run.outcome.retry);
         assert_eq!(device.shows("ctr-child"), shown);
     }
 }
@@ -154,16 +154,17 @@ fn a_folder_removed_during_the_read_stays_hidden() {
         },
     );
     assert_eq!((step, run.requests.len()), (2, 1));
-    assert!(!run.outcome.shown);
+    assert!(!run.shown());
     assert!(!device.shows("ctr-a"));
     assert_eq!(generation(device), before + 1);
     // Only a listing after the new removal asks again.
     assert_eq!(device.tries(), []);
 }
 
-/// Each folder of a batch gets its own verdict, whichever comes first in it.
+/// Each folder of a batch gets its own verdict, whichever comes first in it. The
+/// server has one folder in a state that it cannot serve, and refuses another.
 #[test]
-fn folders_come_back_in_the_same_run_as_one_that_fails_and_one_that_is_refused() {
+fn folders_come_back_in_the_same_run_as_one_in_conflict_and_one_that_is_refused() {
     for failing_first in [false, true] {
         let (good, later) = if failing_first {
             (["ctr-c", "ctr-d"], ["ctr-a", "ctr-b"])
@@ -175,7 +176,7 @@ fn folders_come_back_in_the_same_run_as_one_that_fails_and_one_that_is_refused()
         let found = answers(&[
             (good[0], first),
             (good[1], second),
-            (later[0], Err(503)),
+            (later[0], Err(409)),
             (later[1], Err(403)),
         ]);
         shared.remove_and_list(&["ctr-a", "ctr-b", "ctr-c", "ctr-d"]);
@@ -183,9 +184,9 @@ fn folders_come_back_in_the_same_run_as_one_that_fails_and_one_that_is_refused()
         let run = device.run(|request| folder_answer(&found, request));
         assert!(good.iter().all(|id| device.shows(id)), "{failing_first}");
         assert!(!later.iter().any(|id| device.shows(id)));
-        assert!(run.outcome.shown && run.outcome.retry.is_some());
-        // The server's refusal is final. A failure that passes uses up no try.
-        assert_eq!(device.tries(), [(later[0].to_owned(), 0)]);
+        assert!(run.shown() && run.outcome.retry.is_some());
+        // The refusal is final, and the conflict is asked about again.
+        assert_eq!(device.tries(), [(later[0].to_owned(), 1)]);
         let asked = run.folders_asked();
         assert_eq!(asked[0], ["ctr-a", "ctr-b", "ctr-c", "ctr-d"]);
         assert!(asked[1..].iter().all(|ids| ids.len() == 1), "{asked:?}");
@@ -203,7 +204,7 @@ fn a_failed_query_is_asked_once_and_costs_no_folder_a_try() {
                 .device
                 .run(|_| json_resp(status, &json!({ "error": "later" })));
             assert_eq!(run.folders_asked(), [["ctr-a", "ctr-b"]], "{status}");
-            assert!(run.outcome.retry.is_some() && !run.outcome.turned_down);
+            assert!(run.outcome.retry.is_some() && !run.turned_down());
         }
         let waiting = [("ctr-a".to_owned(), 0), ("ctr-b".to_owned(), 0)];
         assert_eq!(shared.device.tries(), waiting, "{status}");

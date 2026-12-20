@@ -26,6 +26,7 @@ use crate::test_support::{FixedClock, TestRng};
 use super::containers_apply::{
     PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
 };
+use super::containers_batch_entry::LatePages;
 use super::containers_types::{
     ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
 };
@@ -257,6 +258,7 @@ fn apply_lane_res(
         paused_org_ids: &paused,
         extra_preserved_root_ids: &paused,
         removals_at_request: None,
+        late_pages: LatePages::AskAgain(0),
     };
     apply_parent_lane_page(
         db,

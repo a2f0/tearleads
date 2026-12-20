@@ -50,6 +50,7 @@ use super::containers::{
     step_container_document_lanes_batch, step_container_parent_lanes_batch,
 };
 use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
+use super::containers_batch_entry::LatePages;
 use super::containers_wire::ContainerSummaryWire;
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_push::{
@@ -332,6 +333,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
             paused_org_ids: &empty_paused,
             extra_preserved_root_ids: &empty_paused,
             removals_at_request: None,
+            late_pages: LatePages::AskAgain(0),
         },
         &[make_item(2)],
         &[],
@@ -357,6 +359,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
             paused_org_ids: &empty_paused,
             extra_preserved_root_ids: &empty_paused,
             removals_at_request: None,
+            late_pages: LatePages::AskAgain(0),
         },
         &[make_item(3)],
         &[],

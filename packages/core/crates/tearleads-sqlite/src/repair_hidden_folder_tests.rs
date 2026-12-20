@@ -1,6 +1,6 @@
 //! The repair that has folders listed again which an earlier build passed over.
 
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};

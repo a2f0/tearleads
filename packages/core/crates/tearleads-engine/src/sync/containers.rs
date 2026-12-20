@@ -28,6 +28,7 @@ use super::SyncError;
 use super::containers_apply::{
     PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
 };
+use super::containers_batch_entry::LatePages;
 pub use super::containers_batch_entry::ParentLaneBatchEntry;
 pub use super::containers_docs::{
     DocumentLaneBatchEntry, crawl_container_document_lane, step_container_document_lane_page,
@@ -157,6 +158,7 @@ where
                     extra_preserved_root_ids: &empty_paused,
                     // Nothing else runs here while the answer is on its way.
                     removals_at_request: None,
+                    late_pages: LatePages::AskAgain(0),
                 },
                 &items,
                 &tombstones,
@@ -278,7 +280,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     entry.outcome.pages_fetched += 1;
     entry.last_page_root_items.clear();
     entry.last_page_tombstoned_ids.clear();
-    let removals_at_request = entry.take_known_removals();
+    let removals_at_request = entry.removals_at_request.take();
     let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
     match res {
         ContainerParentLaneResult::Failure { failure, .. } => {
@@ -329,16 +331,19 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     paused_org_ids: &entry.paused_org_ids,
                     extra_preserved_root_ids,
                     removals_at_request,
+                    late_pages: entry.late_pages,
                 },
                 &items,
                 &tombstones,
                 &mut entry.outcome,
                 &mut entry.last_page_root_items,
             )?;
-            if applied == PageApplication::Overtaken {
-                return Ok(entry.ask_again());
+            match applied {
+                PageApplication::Overtaken => return Ok(entry.ask_again()),
+                PageApplication::LeftOut => entry.late_pages = LatePages::LeftOut,
+                PageApplication::Applied | PageApplication::ParentRemoved => {}
             }
-            let applied = applied == PageApplication::Applied;
+            let applied = applied != PageApplication::ParentRemoved;
             if applied {
                 entry.last_page_tombstoned_ids = entry
                     .outcome

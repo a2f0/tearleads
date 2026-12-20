@@ -22,11 +22,14 @@ use crate::test_support::{FixedClock, seed_container};
 use super::containers_apply::{
     PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
 };
+use super::containers_batch_entry::LatePages;
 use super::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
 use super::document_sync_wire::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
 use super::projections_wire::HeldProjectionCitations;
-use super::step_container_restore::{ContainerRestorationOutcome, ContainerRestorationStep};
+use super::step_container_restore::{
+    ContainerRestorationOutcome, ContainerRestorationStep, RestorationResult,
+};
 use super::step_http::run_step_machine_blocking;
 use super::step_repair_stale_tests::lane_of;
 
@@ -71,6 +74,14 @@ pub(super) struct Run {
 }
 
 impl Run {
+    pub(super) fn shown(&self) -> bool {
+        self.outcome.result == RestorationResult::Shown
+    }
+
+    pub(super) fn turned_down(&self) -> bool {
+        self.outcome.result == RestorationResult::TurnedDown
+    }
+
     /// The folders that each folder query named.
     pub(super) fn folders_asked(&self) -> Vec<Vec<String>> {
         self.requests
@@ -159,6 +170,7 @@ impl Device {
                 paused_org_ids: &BTreeSet::new(),
                 extra_preserved_root_ids: &BTreeSet::new(),
                 removals_at_request: None,
+                late_pages: LatePages::AskAgain(0),
             },
             rows,
             &[],

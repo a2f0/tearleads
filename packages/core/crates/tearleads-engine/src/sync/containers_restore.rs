@@ -17,6 +17,7 @@ use super::SyncError;
 use super::containers_apply::{
     ParentLanePageApplyOptions, ParentLanePageBuffer, apply_listed_containers_in_tx,
 };
+use super::containers_batch_entry::LatePages;
 use super::containers_fence::{ContainerFence, is_parent_lane_open, load_container_fence};
 use super::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
 use super::executor::DefaultSyncLaneExecutor;
@@ -155,6 +156,7 @@ pub(super) fn show_restored_container<S: StoragePort + ?Sized>(
                 paused_org_ids,
                 extra_preserved_root_ids: &BTreeSet::new(),
                 removals_at_request: None,
+                late_pages: LatePages::AskAgain(0),
             },
             std::slice::from_ref(verified),
             &mut buf,

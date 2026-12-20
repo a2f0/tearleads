@@ -30,15 +30,25 @@ use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 const MAX_FOLDERS_PER_RUN: usize = 32;
 const FOLDER_QUERY: &str = "/containers/writer-projections/query";
 
+/// The best that the server's answers in one run came to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RestorationResult {
+    /// It said nothing about any folder.
+    #[default]
+    Unanswered,
+    /// It answered, and every such folder stays hidden.
+    TurnedDown,
+    /// A folder was shown.
+    Shown,
+}
+
 /// What one run of [`ContainerRestorationStep`] did.
 #[derive(Debug, Default)]
 pub struct ContainerRestorationOutcome {
     /// What the folders shown owe next, as after a listing.
     pub listed: ParentLaneCrawlOutcome,
-    /// Whether a folder was shown.
-    pub shown: bool,
-    /// Whether the server answered about a folder that stays hidden.
-    pub turned_down: bool,
+    /// What the answers came to.
+    pub result: RestorationResult,
     /// Whether a folder waits for its organization's sync to resume.
     pub paused: bool,
     /// Whether more folders are waiting than one run reads.
@@ -280,7 +290,9 @@ impl ContainerRestorationStep {
                 count_container_restoration_try(deps.storage, owed)?;
             }
         }
-        self.outcome.turned_down |= is_refused || !is_temporary;
+        if is_refused || !is_temporary {
+            self.note(RestorationResult::TurnedDown);
+        }
         if !is_refused {
             self.outcome.retry = Some(err.to_string());
         }
@@ -300,7 +312,7 @@ impl ContainerRestorationStep {
         let listed = listed_container(&owed)?;
         let contradiction = match judge_listed_container(deps.exec, listed, &projection) {
             Ok(RestorationVerdict::Reachable(verified)) => {
-                self.outcome.shown |= show_restored_container(
+                let is_shown = show_restored_container(
                     deps.storage,
                     &owed,
                     &verified,
@@ -309,6 +321,9 @@ impl ContainerRestorationStep {
                     deps.env.now_iso,
                     &mut self.outcome.listed,
                 )?;
+                if is_shown {
+                    self.note(RestorationResult::Shown);
+                }
                 return Ok(());
             }
             Ok(RestorationVerdict::NoAccess) => {
@@ -319,7 +334,7 @@ impl ContainerRestorationStep {
                     groups_on_path(&projection)
                 };
                 if groups.is_empty() {
-                    self.outcome.turned_down = true;
+                    self.note(RestorationResult::TurnedDown);
                     let _ = settle_container_restoration(deps.storage, &owed)?;
                 } else {
                     let outdated = OutdatedRecipients {
@@ -338,8 +353,12 @@ impl ContainerRestorationStep {
         };
         // The folder may have moved, and its next listing says so.
         count_container_restoration_try(deps.storage, &owed)?;
-        self.outcome.turned_down = true;
+        self.note(RestorationResult::TurnedDown);
         self.outcome.retry = Some(contradiction);
         Ok(())
+    }
+
+    fn note(&mut self, result: RestorationResult) {
+        self.outcome.result = self.outcome.result.max(result);
     }
 }

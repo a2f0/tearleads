@@ -49,6 +49,7 @@ fn a_page_overtaken_by_a_removal_is_asked_for_again() {
         found.len()
     };
 
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
     let (id, _, body) = step_until_parent_lanes_request(&host, &mut state);
     assert!(root_lane(&body).is_some(), "{body}");
     let mut storage = HostStoragePort::new(&host);

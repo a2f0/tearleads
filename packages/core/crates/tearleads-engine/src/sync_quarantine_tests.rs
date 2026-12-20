@@ -397,5 +397,5 @@ fn explicit_delete_cascade_removes_markers_of_earlier_builds() {
         sql: left.to_owned(),
         bindings: Vec::new(),
     };
-    assert!(db.exec(&query).unwrap().rows.is_empty());
+    assert_eq!(db.exec(&query).unwrap().rows.len(), 0);
 }

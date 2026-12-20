@@ -122,7 +122,10 @@ before the next one, from 2 seconds up to 60, however many listings arrive.
 
 A listing can be on its way while one of its containers is removed. The web host
 notes how many removals it knew when it asked, and asks for such a page again, at
-most three times per crawl.
+most three times per crawl. After that the crawl goes on without the removed
+container: the others are shown, nothing is noted about that one, and the
+listing's stored position stays in front of the page, so that the next crawl
+reads it again.
 
 ## Dormant retained container metadata
 
