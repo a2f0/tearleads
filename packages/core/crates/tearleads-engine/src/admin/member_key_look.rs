@@ -142,8 +142,9 @@ impl UnfinishedKeyLook {
             self.vouching = None;
             self.verified = verified;
         }
-        self.chains
-            .retain(|_, chain| now_ms.saturating_sub(chain.read_at_ms) < CHAIN_IS_FRESH_FOR_MS);
+        self.chains.retain(|_, chain| {
+            now_ms >= chain.read_at_ms && now_ms - chain.read_at_ms < CHAIN_IS_FRESH_FOR_MS
+        });
     }
 
     /// Ends the look. If it left a refused group, the next one can follow at once.

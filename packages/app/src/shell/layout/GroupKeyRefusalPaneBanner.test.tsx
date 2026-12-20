@@ -94,6 +94,16 @@ test("a dismissed message is shown again after the same user signs out and back 
   expect(text()).toContain("Carol");
 });
 
+test("a dismissed message is shown again if the refusal clears and recurs in the same session", () => {
+  const { text, update, view } = show([carol]);
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  expect(text()).toBe("");
+  update([], "alice");
+  expect(text()).toBe("");
+  update([carol], "alice");
+  expect(text()).toContain("Carol");
+});
+
 test("the button leads to the Security tab", () => {
   const { opened, text, view } = show([carol]);
   fireEvent.click(view.getByRole("button", { name: "Open Security" }));

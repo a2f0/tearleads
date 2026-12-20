@@ -27,11 +27,16 @@ export function GroupKeyRefusalPaneBannerView({
   const [last, setLast] = useState({ ids: NOTHING_DISMISSED, userId });
   if (last.userId !== userId) setLast({ ids: NOTHING_DISMISSED, userId });
   const dismissed = last.userId === userId ? last.ids : NOTHING_DISMISSED;
-  const shown = notices.filter(({ id }) => !dismissed.has(id));
+  const activeIds = new Set(notices.map(({ id }) => id));
+  const pruned = new Set([...dismissed].filter((id) => activeIds.has(id)));
+  if (last.userId === userId && pruned.size !== dismissed.size) {
+    setLast({ ids: pruned, userId });
+  }
+  const shown = notices.filter(({ id }) => !pruned.has(id));
   if (shown.length === 0) return null;
   const dismiss = () =>
     setLast({
-      ids: new Set([...dismissed, ...shown.map(({ id }) => id)]),
+      ids: new Set([...pruned, ...shown.map(({ id }) => id)]),
       userId,
     });
   return (

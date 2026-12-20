@@ -70,6 +70,7 @@ where
                         err,
                         &projection,
                         &ctx.author.organization_id,
+                        ctx.group_policies,
                         &trust.unreadable_groups,
                     )
                 })?;

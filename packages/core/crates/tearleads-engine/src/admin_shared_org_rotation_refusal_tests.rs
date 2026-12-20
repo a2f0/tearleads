@@ -245,6 +245,38 @@ fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
     assert!(org.http.chain_reads(CAROL) > reads_before);
 }
 
+/// If the system clock jumps backwards after a refused look, kept chains whose
+/// `read_at_ms` is now in the future must be dropped rather than treated as
+/// fresh via `saturating_sub`.
+#[test]
+fn a_clock_jump_backwards_drops_kept_chains_after_a_refusal() {
+    let mut rng = TestRng(131);
+    let carol = RosterUser::create(&mut rng, CAROL);
+    let dave = RosterUser::create(&mut rng, DAVE);
+    let mut org = SharedOrg::create(
+        &mut rng,
+        &[
+            Member {
+                user: &carol,
+                pin: Some(IdentityPinProvenance::Link),
+            },
+            Member {
+                user: &dave,
+                pin: None,
+            },
+        ],
+    );
+    org.renew_founders_key(&mut rng);
+    org.http.show_user(&RosterUser::create(&mut rng, DAVE));
+    let _ = org.rotate_what_is_possible(&mut rng);
+    let reads_before = org.http.chain_reads(CAROL);
+
+    org.now_ms = org.now_ms.saturating_sub(60_000);
+    let (_rotated, refusals) = org.rotate_what_is_possible(&mut rng);
+    assert_eq!(refusals.len(), 1);
+    assert!(org.http.chain_reads(CAROL) > reads_before);
+}
+
 /// A stored group policy that contradicts the organization's signed directory
 /// (`RepoError::FalseGroupPolicy`) must refuse the look and record its
 /// `group.accepted` security incident rather than retrying as a transient error.

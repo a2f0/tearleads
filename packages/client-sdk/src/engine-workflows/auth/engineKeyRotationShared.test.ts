@@ -325,4 +325,21 @@ describe("shared organizations", () => {
     expect(known.getSnapshot()).toEqual(firstOrder);
     expect(changes).toBe(changesAfterFirst);
   });
+
+  test("a look that returns no status keeps existing refusals", async () => {
+    const { engine } = follow();
+    const known = getGroupKeyRefusals(engine.client);
+    const refusals = [{ groupId: "g1", reason: "no", userId: "carol" }];
+    engine.looks.push({ refusals, status: "refused" });
+    engine.emit(memberOf([TEAM]));
+    await until(() => known.getSnapshot().length === 1);
+
+    engine.looks.push({});
+    engine.changeFeed();
+    await until(() => engine.rotations().length === 2);
+    await settle();
+    expect(known.getSnapshot()).toEqual([
+      { groupId: "g1", organizationId: TEAM, reason: "no", userId: "carol" },
+    ]);
+  });
 });

@@ -170,6 +170,7 @@ export function createSharedKeyRotationChecker(
       });
       if (signal.aborted) return "interrupted";
       if (run.status === "continue") continue;
+      if (run.status === null) return "skipped";
       reportRefusals(context, organizationId, run);
       return "checked";
     }

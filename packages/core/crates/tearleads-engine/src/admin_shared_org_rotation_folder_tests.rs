@@ -7,6 +7,7 @@ use serde_json::json;
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_client::schema::ensure_all_client_tables;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -18,6 +19,7 @@ use crate::admin_shared_org_rotation_folder_fixtures::{
     EDITORS_GRP, EditorsMayWrite, FOLDER, OTHER_FOLDER, OrgWithFolders,
 };
 use crate::sync::SyncError;
+use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::test_support::TestRng;
 
 const ANOTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
@@ -150,14 +152,20 @@ fn only_a_readable_grant_to_an_unread_group_excuses_a_folder() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_all_client_tables(&mut db, 1).unwrap();
     let unread = BTreeSet::from([EDITORS_GRP.to_owned()]);
-    let path = |kind: &str, id: &str| {
-        let grants = json!([{ "subjectType": kind, "subjectId": id, "accessLevel": "write" }]);
+    let path = |kind: &str, id: &str, level: &str| {
+        let grants = json!([{ "subjectType": kind, "subjectId": id, "accessLevel": level }]);
         json!({ "path": [{ "state": { "directGrants": grants } }] })
     };
     for (folder, is_excused) in [
-        (path("group", EDITORS_GRP), true),
-        (path("group", MEMBER_GRP), false),
-        (path("user", EDITORS_GRP), false),
+        (path("group", EDITORS_GRP, "write"), true),
+        (path("group", EDITORS_GRP, "admin"), true),
+        (path("group", EDITORS_GRP, "read"), false),
+        (
+            json!({ "path": [{ "state": { "directGrants": [{ "subjectType": "group", "subjectId": EDITORS_GRP }] } }] }),
+            false,
+        ),
+        (path("group", MEMBER_GRP, "write"), false),
+        (path("user", EDITORS_GRP, "write"), false),
         (json!({}), false),
         (json!({ "path": EDITORS_GRP }), false),
         (
@@ -170,7 +178,8 @@ fn only_a_readable_grant_to_an_unread_group_excuses_a_folder() {
             KeyingVerificationCode::HashMismatch,
         ] {
             let err = SyncError::Keying(KeyingRefusal::verification(code, "refused"));
-            let err = explain_refused_folder(&mut db, err, &folder, ORG_ID, &unread);
+            let err =
+                explain_refused_folder(&mut db, err, &folder, ORG_ID, &StringMap::new(), &unread);
             let stays = !is_excused || code != KeyingVerificationCode::Unauthorized;
             assert_eq!(
                 matches!(err, SyncError::Keying(_)),
@@ -195,4 +204,128 @@ fn a_forged_change_stays_an_incident_if_an_unrelated_group_is_unread() {
         });
         assert_one_incident(&incidents, "unauthorized");
     }
+}
+
+/// Naming a foreign-organization group anywhere on the folder projection —
+/// whether in `directGrants` (not unread) or in `containerKeks` — must keep
+/// the `unauthorized` incident even when an unread write group of this
+/// organization is also present on the path.
+#[test]
+fn a_foreign_group_on_a_folder_with_an_unread_group_stays_an_incident() {
+    const FOREIGN_GRP: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_all_client_tables(&mut db, 1).unwrap();
+    let _ = pin_principal_policy_owner(&mut db, "group", FOREIGN_GRP, ANOTHER_ORG).unwrap();
+    let unread = BTreeSet::from([EDITORS_GRP.to_owned()]);
+
+    let direct_foreign = json!({
+        "path": [{
+            "state": {
+                "organizationId": ORG_ID,
+                "directGrants": [
+                    { "subjectType": "group", "subjectId": EDITORS_GRP, "accessLevel": "write" },
+                    { "subjectType": "group", "subjectId": FOREIGN_GRP, "accessLevel": "read" }
+                ]
+            }
+        }]
+    });
+    let foreign_ref = |org_id: &str| {
+        json!({
+            "path": [{
+                "state": {
+                    "organizationId": ORG_ID,
+                    "directGrants": [
+                        { "subjectType": "group", "subjectId": EDITORS_GRP, "accessLevel": "write" }
+                    ]
+                }
+            }],
+            "containerKeks": [{
+                "containerManifestHistory": [{
+                    "state": {
+                        "organizationId": org_id,
+                        "referencedPrincipalHeads": [{
+                            "principalType": "group",
+                            "principalId": FOREIGN_GRP,
+                            "version": 1,
+                            "keyEpoch": 1,
+                            "keyFingerprint": "fp",
+                            "stateHash": "sh"
+                        }]
+                    }
+                }]
+            }]
+        })
+    };
+
+    for (label, folder) in [
+        ("directGrants foreign group", direct_foreign),
+        ("containerKeks foreign group in ORG_ID", foreign_ref(ORG_ID)),
+        (
+            "containerKeks foreign group in ANOTHER_ORG",
+            foreign_ref(ANOTHER_ORG),
+        ),
+    ] {
+        let err = SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Unauthorized,
+            "refused",
+        ));
+        let explained =
+            explain_refused_folder(&mut db, err, &folder, ORG_ID, &StringMap::new(), &unread);
+        assert!(
+            matches!(explained, SyncError::Keying(_)),
+            "{label}: expected Keying incident, got {explained}"
+        );
+    }
+}
+
+/// A group present in `group_policies` whose stored owner is unknown fails
+/// `check_stored_group_owners` and must not be excused by an unread write group.
+#[test]
+fn an_unpinned_policy_group_on_a_folder_with_an_unread_group_stays_an_incident() {
+    const UNPINNED_GRP: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_all_client_tables(&mut db, 1).unwrap();
+    let unread = BTreeSet::from([EDITORS_GRP.to_owned()]);
+    let mut policies = StringMap::new();
+    let _ = policies.insert(
+        UNPINNED_GRP.to_owned(),
+        GroupPrincipalPolicyRef {
+            principal_id: UNPINNED_GRP.to_owned(),
+            version: 1,
+            key_epoch: 1,
+            state_hash: "sh".to_owned(),
+            key_fingerprint: "fp".to_owned(),
+            encapsulation_public_key_b64: String::new(),
+            member_user_ids: Vec::new(),
+            historical_heads: Vec::new(),
+        },
+    );
+    let unpinned_folder = json!({
+        "path": [{
+            "state": {
+                "organizationId": ORG_ID,
+                "directGrants": [
+                    { "subjectType": "group", "subjectId": EDITORS_GRP, "accessLevel": "write" }
+                ],
+                "referencedPrincipalHeads": [{
+                    "principalType": "group",
+                    "principalId": UNPINNED_GRP,
+                    "version": 1,
+                    "keyEpoch": 1,
+                    "keyFingerprint": "fp",
+                    "stateHash": "sh"
+                }]
+            }
+        }]
+    });
+    let err = SyncError::Keying(KeyingRefusal::verification(
+        KeyingVerificationCode::Unauthorized,
+        "refused",
+    ));
+    let explained =
+        explain_refused_folder(&mut db, err, &unpinned_folder, ORG_ID, &policies, &unread);
+    assert!(
+        matches!(explained, SyncError::Keying(_)),
+        "unpinned policy group: expected Keying incident, got {explained}"
+    );
 }
