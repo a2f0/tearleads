@@ -142,6 +142,12 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
         let progress = self.advance(deps, incoming, warmed_users);
+        if matches!(
+            self.phase,
+            RepairPhase::AwaitRekeyPost(_) | RepairPhase::AwaitCarriedRekeyPost { .. }
+        ) {
+            self.rollback.settle();
+        }
         self.rollback.pause(deps.exec.trust_commit_epoch());
         progress
     }

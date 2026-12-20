@@ -139,6 +139,11 @@ impl RollbackCheck {
         self.seen_epoch = epoch;
     }
 
+    /// What was read is in use now, so a later query repeats none of it.
+    pub(super) const fn settle(&mut self) {
+        self.excuse = RollbackExcuse::None;
+    }
+
     /// A new query is judged by what happens after it.
     pub(super) fn query_sent(&mut self) {
         if self.excuse == RollbackExcuse::Overtaken {

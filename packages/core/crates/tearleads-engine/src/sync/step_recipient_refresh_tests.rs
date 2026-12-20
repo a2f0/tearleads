@@ -29,6 +29,7 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::{
     ContainerShareRecipient, rebase_container_writer_projection, share_container,
 };
@@ -212,7 +213,7 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
         }
     };
     let signers = team.lane.signer_public_keys().clone();
-    let meanwhile = |storage: &mut NativeSqliteConnection| {
+    let meanwhile = |storage: &mut NativeSqliteConnection, _: &mut DefaultSyncLaneExecutor| {
         if changed.get() {
             let none = StringMap::new();
             accept_container_projection(storage, &newer, &signers, &none, SIGNED_AT).unwrap();
@@ -231,13 +232,13 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
     assert_eq!(follows, &leaf["manifestHash"]);
 }
 
-fn asks_below(request: &HttpRequest) -> bool {
+pub(super) fn asks_below(request: &HttpRequest) -> bool {
     let body = String::from_utf8_lossy(&request.body);
     request.url.ends_with("/query") && body.contains(r#"["ctr-below"]"#)
 }
 
 /// The server wants a new key of the folder below in the same request.
-fn needs_a_key_below(body: &Value) -> HttpResponse {
+pub(super) fn needs_a_key_below(body: &Value) -> HttpResponse {
     match body["containerRekeys"].as_array() {
         Some(carried) if !carried.is_empty() => stop(body),
         _ => json_resp(
@@ -328,7 +329,7 @@ fn rekey_while_a_member_is_removed(group_below: bool) -> (Team, Vec<RecordedRequ
         }
         policy_answer(groups, request)
     };
-    let meanwhile = |storage: &mut NativeSqliteConnection| {
+    let meanwhile = |storage: &mut NativeSqliteConnection, _: &mut DefaultSyncLaneExecutor| {
         if asked.get() {
             let newer = &team.states[AFTER].state_hash;
             advance_principal_policy_checkpoint(storage, "group", TEAM, ORG, 4, newer, SIGNED_AT)
