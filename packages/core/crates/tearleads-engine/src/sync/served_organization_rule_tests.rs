@@ -7,7 +7,7 @@ use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
-    list_access_manifest_checkpoints_of_object,
+    delete_access_manifest_checkpoint, list_access_manifest_checkpoints_of_object,
 };
 use tearleads_client::repos::containers::{
     ContainerRecord, delete_containers_cascade, get_container, quarantine_containers_discovery,
@@ -406,17 +406,25 @@ fn a_true_folder_is_listed_again_after_a_false_listing_was_removed() {
     upsert_container(&mut db, &true_row).unwrap();
 }
 
-/// The true folder went on before this device knew better, or its clock was set
-/// back: then nothing tells which of the two came first, and neither is used. The
-/// incident is one of its own, because no repair of the server ends this.
+/// The server removed the folder before its false listing, or the true folder went on
+/// before this device knew better: then nothing tells which of the two came first, and
+/// neither is used. The incident is one of its own: no repair of the server ends this.
 #[test]
 fn a_folder_that_nothing_tells_the_organization_of_is_refused() {
-    let (mut db, _dir) = device_with_a_false_listing();
-    pin_next_epoch(&mut db, "container", FOLDER);
-    for organization_id in [FOREIGN, HOME] {
-        assert!(refused(&mut db, &folder_in(organization_id)));
+    let (mut db, _dir) = device();
+    seed_container(&mut db, FOLDER, FOREIGN, None, true);
+    let (mut removed, _removed_dir) = device_with_a_false_listing();
+    for db in [&mut db, &mut removed] {
+        delete_access_manifest_checkpoint(db, "container", HOME, FOLDER).unwrap();
+        pin(db, "container", FOLDER, HOME, AFTER);
     }
-    assert_eq!(pinned(&mut db, "container", FOLDER), [HOME]);
+    pin_next_epoch(&mut db, "container", FOLDER);
+    for db in [&mut db, &mut removed] {
+        for organization_id in [FOREIGN, HOME] {
+            assert!(refused(db, &folder_in(organization_id)));
+        }
+        assert_eq!(pinned(db, "container", FOLDER), [HOME]);
+    }
 
     let refusal = hold_to_known_organization(&mut db, &folder_in(HOME)).unwrap_err();
     let (operation, id) = ("container.create", Some(FOLDER));

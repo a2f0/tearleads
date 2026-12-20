@@ -6,7 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
-use super::document_link_set_authority::{assert_link_set_author_access, groups_without_author};
+use super::document_link_set_authority::{Evidence, assert_link_set_author_access};
 use super::document_link_set_bundle::{
     DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
     build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
@@ -30,18 +30,6 @@ use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
 const MAX_LINK_SET_ATTEMPTS: usize = 3;
-
-/// What a change was last checked against. A refusal asks for the next one, because
-/// access may have been given since, and the last one decides.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Evidence {
-    /// Copies of the document and the folder that this device may still have.
-    Cached,
-    /// Both as the server has them now.
-    Served,
-    /// The same, after the groups that may write were read again.
-    GroupsReadAgain,
-}
 
 /// Operation kind for [`mutate_document_link_set`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,11 +375,7 @@ where
     let mut evidence = Evidence::Cached;
     loop {
         let may_use_cache = evidence == Evidence::Cached;
-        let from_cache = may_use_cache
-            && (exec.verified_doc_projections.contains_key(document_id)
-                || exec
-                    .verified_container_projections
-                    .contains_key(target_container_id));
+        let checked = evidence.held(exec, document_id, target_container_id);
         let doc_proj = load_current_document(
             exec,
             storage,
@@ -427,16 +411,7 @@ where
             now_iso,
         )?;
         match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
-            Err(SyncError::ContainerAuthorAccess(_)) if from_cache => {
-                evidence = Evidence::Served;
-                exec.remove_verified_doc_projection(document_id);
-                exec.remove_verified_container_projection(target_container_id);
-                continue;
-            }
-            Err(denied @ SyncError::ContainerAuthorAccess(_))
-                if evidence != Evidence::GroupsReadAgain =>
-            {
-                let groups = groups_without_author(exec, &doc_proj, &target_proj, &parsed.org_id);
+            Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
                 let mut ports = MutationPorts {
                     exec: &mut *exec,
                     storage: &mut *storage,
@@ -445,10 +420,11 @@ where
                     rng: &mut *rng,
                     held: &mut *held,
                 };
-                if !ports.read_again(groups, now_iso)? {
-                    return Err(denied);
+                let folders = [&doc_proj, &target_proj];
+                match checked.next(&mut ports, folders, &parsed.org_id, now_iso)? {
+                    Some(next) => evidence = next,
+                    None => return Err(denied),
                 }
-                evidence = Evidence::GroupsReadAgain;
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
                 continue;
