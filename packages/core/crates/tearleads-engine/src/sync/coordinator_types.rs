@@ -306,11 +306,12 @@ impl OrganizationPauseGate {
     }
 
     pub(super) fn paused_organization_ids(&self) -> BTreeSet<String> {
-        self.pauses
-            .iter()
-            .filter(|&(_, entry)| matches!(entry, OrganizationSyncPauseEntry::Paused))
-            .map(|(org_id, _)| org_id.clone())
-            .collect()
+        tearleads_core::canonical::collect_btree_set(
+            self.pauses
+                .iter()
+                .filter(|&(_, entry)| matches!(entry, OrganizationSyncPauseEntry::Paused))
+                .map(|(org_id, _)| org_id.clone()),
+        )
     }
 
     pub(super) fn park(&mut self, key: String, kind: SyncLaneKind) {

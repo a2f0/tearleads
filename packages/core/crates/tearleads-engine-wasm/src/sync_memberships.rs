@@ -74,15 +74,16 @@ pub(crate) fn reconcile_membership_pauses_in_storage<S: StoragePort + ?Sized>(
     let mut nonce_err: Option<SyncError> = None;
     let res = run_in_savepoint(storage, "apply_org_memberships_pauses", |tx| {
         let mut current = read_org_sync_pause_state(tx)?;
-        let next_paused: BTreeSet<String> = memberships
-            .iter()
-            .filter(|m| {
-                m.sync_paused
-                    && (!m.is_personal_organization_owner
-                        || current.paused.contains(&m.organization_id))
-            })
-            .map(|m| m.organization_id.clone())
-            .collect();
+        let next_paused: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+            memberships
+                .iter()
+                .filter(|m| {
+                    m.sync_paused
+                        && (!m.is_personal_organization_owner
+                            || current.paused.contains(&m.organization_id))
+                })
+                .map(|m| m.organization_id.clone()),
+        );
         let newly_paused: Vec<String> = next_paused.difference(&current.paused).cloned().collect();
         let resumed_ids: Vec<String> = current.paused.difference(&next_paused).cloned().collect();
         if newly_paused.is_empty() && resumed_ids.is_empty() {

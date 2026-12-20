@@ -113,11 +113,9 @@ pub(crate) fn handle_save_document<H: EngineHostCallbacks>(
     let mut rows = Vec::with_capacity(request.rows.len());
     for row in &request.rows {
         let row_id = require_non_empty(&row.id, "id")?.to_owned();
-        let cells: BTreeMap<String, String> = row
-            .fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let cells: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+            row.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
         rows.push((row_id, cells));
     }
     let (attachments, attachments_meta) =
@@ -261,11 +259,12 @@ pub(crate) fn handle_relink_document<H: EngineHostCallbacks>(
 fn decode_restore_payload(
     payload: &ProtoRestoreDocumentPayload,
 ) -> Result<RestoreDocumentPayload, EngineProtoError> {
-    let structured_fields: BTreeMap<String, String> = payload
-        .structured_fields
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let structured_fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+        payload
+            .structured_fields
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
     let mut rows = Vec::with_capacity(payload.rows.len());
     for row in &payload.rows {
         let id = require_non_empty(&row.id, "id")?.to_owned();
