@@ -16,13 +16,22 @@ export const CONNECTED = {
 } as unknown as EngineWasmSyncStatus;
 
 /** What becomes of a removal's answer. */
-type Removal = "answered" | "lost" | "refused";
+type Removal = "answered" | "hanging" | "lost" | "refused";
 
-function unansweredRemoval(removal: Exclude<Removal, "answered">) {
+/** How a workflow ends, or null while the server says nothing. */
+function endOfWorkflow(
+  operation: string,
+  isRefused: boolean,
+  local: { readonly removal: Removal; readonly rotationStatus: string },
+) {
+  if (isRefused) return { error: "conflict", ok: false, status: 409 };
+  if (operation !== "removeDevice" || local.removal === "answered")
+    return { data: { status: local.rotationStatus }, ok: true };
+  if (local.removal === "hanging") return null;
   return {
     error: "unavailable",
     ok: false,
-    serverMayHaveCommitted: removal === "lost",
+    serverMayHaveCommitted: local.removal === "lost",
     status: 503,
   };
 }
@@ -65,19 +74,16 @@ export function createEngine() {
         const refused =
           input.operation === "flushPersonalOrgRotation" && refusals > 0;
         if (refused) refusals -= 1;
-        const result = {
+        const end = endOfWorkflow(input.operation, refused, local);
+        const lastWorkflowResult = end && {
           kind: command.method,
           operation: input.operation,
           requestId: nextId++,
-          ...(refused
-            ? { error: "conflict", ok: false, status: 409 }
-            : input.operation === "removeDevice" && local.removal !== "answered"
-              ? unansweredRemoval(local.removal)
-              : { data: { status: local.rotationStatus }, ok: true }),
+          ...end,
         };
         return {
           kind: "syncStatus",
-          status: { ...status, effects: [], lastWorkflowResult: result },
+          status: { ...status, effects: [], lastWorkflowResult },
         };
       }
       default:

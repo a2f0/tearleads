@@ -15,6 +15,7 @@ import {
   runEngineRemoteAuthWorkflow,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import { mapDeviceDescriptorInput } from "./engineAuthSessionHelpers";
 import {
   extractApprovedRootIdentity,
@@ -168,7 +169,9 @@ async function runDeviceMutation<TSuccess>(
     if (refusal?.status === 404) return { status: "not_active" };
     return {
       reason: unknownErrorMessage(error),
-      serverMayHaveCommitted: refusal?.serverMayHaveCommitted ?? false,
+      serverMayHaveCommitted:
+        error instanceof WorkflowTimeoutError ||
+        refusal?.serverMayHaveCommitted === true,
       status: "unavailable",
     };
   }

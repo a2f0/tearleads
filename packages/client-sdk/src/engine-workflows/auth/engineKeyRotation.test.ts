@@ -89,6 +89,18 @@ async function queueRotation(engine: ReturnType<typeof createEngine>) {
   };
 }
 
+/** The page waits for half a minute for a workflow, which a test cannot. */
+function cutLongWaitsShort(): void {
+  const wait = setTimeout;
+  const clock = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign(
+      (run: () => void, ms = 0) => wait(run, ms > 25_000 ? 1 : ms),
+      { __promisify__: wait.__promisify__ },
+    ),
+  );
+  cleanups.push(() => clock.mockRestore());
+}
+
 describe("bindEngineKeyRotation", () => {
   test("an install whose user never got a new key sends nothing", async () => {
     const { engine } = follow();
@@ -262,45 +274,31 @@ describe("bindEngineKeyRotation", () => {
     await until(() => engine.rotations().length === 2);
   });
 
-  test("a removal whose answer was lost is followed up without a new key", async () => {
-    const { engine, tearleads } = follow();
-    engine.emit(CONNECTED);
-    await settle();
-    expect(engine.sent).toEqual([]);
-    engine.local.keyRotationMarked = true;
-    engine.local.removal = "lost";
-    const outcome = await removeEngineDevice(
-      engine.client,
-      tearleads,
-      "phone",
-      API_BASE_URL,
-    );
-    expect(outcome).toMatchObject({
-      mayBeRemoved: true,
-      status: "unavailable",
+  for (const [removal, what, mayBeRemoved] of [
+    ["lost", "whose answer was lost is followed up without a new key", true],
+    ["hanging", "that the page stops waiting for is followed up", true],
+    ["refused", "that did not reach the server is not followed up", false],
+  ] as const) {
+    test(`a removal ${what}`, async () => {
+      const { engine, tearleads } = follow();
+      engine.emit(CONNECTED);
+      await settle();
+      expect(engine.sent).toEqual([]);
+      engine.local.keyRotationMarked = true;
+      engine.local.removal = removal;
+      if (removal === "hanging") cutLongWaitsShort();
+      const outcome = await removeEngineDevice(
+        engine.client,
+        tearleads,
+        "phone",
+        API_BASE_URL,
+      );
+      expect(outcome).toMatchObject({ mayBeRemoved, status: "unavailable" });
+      if (mayBeRemoved) await until(() => engine.rotations().length === 1);
+      await settle();
+      expect(engine.rotations()).toHaveLength(mayBeRemoved ? 1 : 0);
     });
-    await until(() => engine.rotations().length === 1);
-  });
-
-  test("a removal that did not reach the server is not followed up", async () => {
-    const { engine, tearleads } = follow();
-    engine.emit(CONNECTED);
-    await settle();
-    engine.local.keyRotationMarked = true;
-    engine.local.removal = "refused";
-    const outcome = await removeEngineDevice(
-      engine.client,
-      tearleads,
-      "phone",
-      API_BASE_URL,
-    );
-    expect(outcome).toMatchObject({
-      mayBeRemoved: false,
-      status: "unavailable",
-    });
-    await settle();
-    expect(engine.rotations()).toEqual([]);
-  });
+  }
 
   test("a rotation that may still arrive is asked about until it is settled", async () => {
     const { engine, tearleads } = follow();
