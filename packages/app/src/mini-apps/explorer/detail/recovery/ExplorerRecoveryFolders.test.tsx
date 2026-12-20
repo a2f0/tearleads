@@ -271,6 +271,12 @@ test.each([
     await view.findByText(hidden);
     expect(all.filter((text) => !view.queryByText(text))).toEqual([]);
     expect(view.queryByText("The engine refused.")).toBeNull();
+
+    // A later failure leaves the last answer in place.
+    refuses = true;
+    fireEvent.click(view.getByRole("button", { name: "Refresh list" }));
+    await view.findByText("The engine refused.");
+    expect(all.filter((text) => !view.queryByText(text))).toEqual([]);
   },
 );
 

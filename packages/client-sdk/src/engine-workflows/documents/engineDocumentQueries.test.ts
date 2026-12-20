@@ -35,11 +35,15 @@ function folderMove(
   };
 }
 
-test("lists refused folder moves too, and none twice when one is refused meanwhile", async () => {
-  // The engine refuses the move of "both" between the two questions.
+test("lists every unsettled folder move once, also one refused meanwhile", async () => {
+  // The move of "both" is refused between two questions. The engine parks a
+  // move as denied after a 403, and as unavailable without its destination.
   const listed: Record<string, Intent[]> = {
     blocked: [folderMove("both", "blocked"), folderMove("refused", "blocked")],
+    denied: [folderMove("forbidden", "denied")],
     pending: [folderMove("waiting", "pending"), folderMove("both", "pending")],
+    synced: [folderMove("settled", "synced")],
+    unavailable: [folderMove("astray", "unavailable")],
   };
   const dispatch = async (
     command: EngineClientCommand,
@@ -61,5 +65,5 @@ test("lists refused folder moves too, and none twice when one is refused meanwhi
 
   expect(
     await queries.listRecoveryFolderMoveIds({ currentOrganizationId: null }),
-  ).toEqual(["waiting", "both", "refused"]);
+  ).toEqual(["waiting", "both", "refused", "forbidden", "astray"]);
 });

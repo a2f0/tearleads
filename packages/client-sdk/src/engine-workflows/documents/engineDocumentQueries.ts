@@ -130,6 +130,13 @@ export function countOrgScopedItems(
   return { active, detached };
 }
 
+const UNSETTLED_MOVE_STATUSES = [
+  "pending",
+  "blocked",
+  "denied",
+  "unavailable",
+] as const;
+
 /**
  * The folders whose move still waits or was refused. Asks by lane, so that
  * other waiting changes do not use up what the engine lists for one question.
@@ -138,7 +145,7 @@ async function listEngineFolderMoveIds(
   client: EngineClient,
 ): Promise<string[]> {
   const responses = await Promise.all(
-    (["pending", "blocked"] as const).map((status) =>
+    UNSETTLED_MOVE_STATUSES.map((status) =>
       client.dispatch({
         lane: "container.move",
         limit: 1_000,
@@ -152,7 +159,7 @@ async function listEngineFolderMoveIds(
       ? response.intents.map((intent) => intent.subjectId)
       : [],
   );
-  // A move refused between the two questions is in both answers.
+  // A move refused between two questions is in both answers.
   return [...new Set(folderIds)];
 }
 

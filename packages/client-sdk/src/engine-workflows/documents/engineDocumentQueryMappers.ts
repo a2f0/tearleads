@@ -140,13 +140,11 @@ function intentOperationKind(
   return "update";
 }
 
+/** A folder move that still waits or was refused, for whatever reason. */
 export function isEngineFolderMoveIntent(
   intent: EngineLocalIntentSummary,
 ): boolean {
-  return (
-    intent.lane === "container.move" &&
-    (intent.syncStatus === "pending" || intent.syncStatus === "blocked")
-  );
+  return intent.lane === "container.move" && intent.syncStatus !== "synced";
 }
 
 interface MutablePendingWriteEntry {

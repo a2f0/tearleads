@@ -40,7 +40,7 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
       localId: null,
       sourceContainerId: "root",
       subjectId: "folder-1",
-      syncStatus: "pending",
+      syncStatus: "unavailable",
       targetContainerId: "missing-parent",
       updatedAt: "2026-01-01T00:00:00Z",
     },
