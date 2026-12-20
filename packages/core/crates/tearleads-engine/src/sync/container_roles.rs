@@ -17,6 +17,7 @@ use tearleads_client::repos::container_roles::{
 };
 use tearleads_client::repos::containers::ContainerRecord;
 
+use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
 use crate::sync::step_projection::ProjectionTarget;
 
@@ -178,6 +179,40 @@ impl ProjectionTarget {
             }
             _ => Cow::Borrowed(self),
         }
+    }
+
+    /// Leaves only what was asked for first, if `refusal` is about the answer and may be the
+    /// fault of something that came along. Returns whether anything did.
+    ///
+    /// Whatever is left out is asked for by itself later, and that shows what is wrong with it.
+    pub(in crate::sync) fn drop_extras(&mut self, refusal: &SyncError) -> bool {
+        let is_of_answer = matches!(
+            refusal,
+            SyncError::Keying(_)
+                | SyncError::Crypto(_)
+                | SyncError::Protocol(_)
+                | SyncError::Core(_)
+                | SyncError::Repo(
+                    RepoError::RollbackDetected { .. }
+                        | RepoError::EquivocationDetected { .. }
+                        | RepoError::OwnershipMismatch { .. }
+                )
+                | SyncError::HttpStatus {
+                    status: 403 | 404,
+                    ..
+                }
+        );
+        let alone = match self {
+            _ if !is_of_answer => return false,
+            Self::Document(_) | Self::Container(_) => return false,
+            Self::DocumentBatch { primary_id, .. } => Self::Document(std::mem::take(primary_id)),
+            Self::ContainerBatch { primary_id, .. } => Self::Container(std::mem::take(primary_id)),
+            Self::ContainerMetadata {
+                extra_containers, ..
+            } => return !std::mem::take(extra_containers).is_empty(),
+        };
+        *self = alone;
+        true
     }
 }
 

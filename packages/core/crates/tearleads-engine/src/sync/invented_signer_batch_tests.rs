@@ -71,7 +71,7 @@ impl Here {
         .map(drop)
     }
 
-    fn keeps_folder(&mut self, id: &str) -> bool {
+    pub(super) fn keeps_folder(&mut self, id: &str) -> bool {
         let storage = &mut self.org.storage;
         let kept = self.lane.cached_container_projection(storage, id);
         kept.unwrap().is_some()
@@ -79,7 +79,7 @@ impl Here {
 }
 
 /// The server's answer for all of `documents`.
-fn answer_for(documents: &[&Value]) -> HttpResponse {
+pub(super) fn answer_for(documents: &[&Value]) -> HttpResponse {
     let mut answers = documents.iter().map(|document| {
         let answer = encode_document_query_response(document);
         serde_json::from_slice::<Value>(&answer.body).unwrap()
