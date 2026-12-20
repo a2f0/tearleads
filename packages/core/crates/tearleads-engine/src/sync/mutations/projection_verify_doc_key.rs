@@ -185,7 +185,7 @@ fn key_targets(bundle: &Value) -> Result<&[Value], SyncError> {
         .ok_or_else(|| SyncError::protocol("contentKeyBundle missing targets"))
 }
 
-fn hash_list<'a>(signed: &'a Value, field: &str) -> Result<Vec<&'a str>, SyncError> {
+pub(super) fn hash_list<'a>(signed: &'a Value, field: &str) -> Result<Vec<&'a str>, SyncError> {
     signed
         .get(field)
         .and_then(Value::as_array)

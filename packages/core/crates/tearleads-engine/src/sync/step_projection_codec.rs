@@ -1,8 +1,11 @@
 //! Writer-projection query construction, batch response decoding, and staged
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::containers::container_roles::signed_metadata_document_id;
@@ -10,9 +13,9 @@ use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
 use super::group_owners::check_group_owners;
-use super::mutations::projection_verify::{
-    verify_container_writer_projection, verify_document_writer_projection,
-};
+use super::mutations::author::GroupPrincipalPolicyRef;
+use super::mutations::projection_verify::signers_of_container_projection;
+use super::mutations::projection_verify_doc::signers_of_document_projection;
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, ProjectionBatchFailure,
     UsedHeldCitations,
@@ -384,6 +387,29 @@ fn with_own_groups<S: StoragePort + ?Sized>(
     Ok((kept, left_out))
 }
 
+/// Verifies `projection`, which the server sent for `target`, or along with it as an extra.
+/// Returns the IDs of the users whose signatures that took.
+pub(super) fn verify_served(
+    target: &ProjectionTarget,
+    is_extra: bool,
+    projection: &Value,
+    signers: &super::WriterKeyMap,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<BTreeSet<String>, SyncError> {
+    let is_document = match target {
+        ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => true,
+        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => false,
+        ProjectionTarget::ContainerMetadata { .. } => {
+            !is_extra || projection.get("documentManifest").is_some()
+        }
+    };
+    if is_document {
+        signers_of_document_projection(projection, signers, groups)
+    } else {
+        signers_of_container_projection(projection, signers, groups)
+    }
+}
+
 #[inline(never)]
 pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -392,9 +418,7 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     extras: Vec<(String, Value)>,
     staged: &mut StagedGroupPolicyWarmup,
     signers: &super::WriterKeyMap,
-    groups: &tearleads_core::canonical::StringMap<
-        super::mutations::author::GroupPrincipalPolicyRef,
-    >,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut merged_groups = groups.clone();
     merged_groups.extend(staged.policies.clone());
@@ -402,53 +426,13 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     check_group_owners(storage, staged, projection)?;
     let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
     let mut hold = |projection: &Value| hold_to_known_organization(storage, projection).map(drop);
-    match target {
-        ProjectionTarget::Document(_) => {
-            verify_document_writer_projection(projection, signers, &merged_groups)?;
-        }
-        ProjectionTarget::DocumentBatch { .. } => {
-            verify_document_writer_projection(projection, signers, &merged_groups)?;
-            for (eid, eproj) in extras {
-                if verify_document_writer_projection(&eproj, signers, &merged_groups)
-                    .and_then(|()| hold(&eproj))
-                    .is_ok()
-                {
-                    verified_extras.push((eid, eproj));
-                } else {
-                    any_extra_rejected = true;
-                }
-            }
-        }
-        ProjectionTarget::Container(_) => {
-            verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
-        }
-        ProjectionTarget::ContainerBatch { .. } => {
-            verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
-            for (eid, eproj) in extras {
-                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups)
-                    .and_then(|()| hold(&eproj))
-                    .is_ok()
-                {
-                    verified_extras.push((eid, eproj));
-                } else {
-                    any_extra_rejected = true;
-                }
-            }
-        }
-        ProjectionTarget::ContainerMetadata { .. } => {
-            verify_document_writer_projection(projection, signers, &merged_groups)?;
-            for (eid, eproj) in extras {
-                let ok = if eproj.get("documentManifest").is_some() {
-                    verify_document_writer_projection(&eproj, signers, &merged_groups).is_ok()
-                } else {
-                    verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
-                };
-                if ok && hold(&eproj).is_ok() {
-                    verified_extras.push((eid, eproj));
-                } else {
-                    any_extra_rejected = true;
-                }
-            }
+    let _ = verify_served(target, false, projection, signers, &merged_groups)?;
+    for (eid, eproj) in extras {
+        let verified = verify_served(target, true, &eproj, signers, &merged_groups);
+        if verified.and_then(|_| hold(&eproj)).is_ok() {
+            verified_extras.push((eid, eproj));
+        } else {
+            any_extra_rejected = true;
         }
     }
     hold(projection)?;

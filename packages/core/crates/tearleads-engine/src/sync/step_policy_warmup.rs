@@ -23,6 +23,7 @@ use super::executor_principals::{
     parse_verified_group_policy_ref, policy_satisfies_target, unwrap_current_group_kem_key,
 };
 use super::group_owners::{GroupClaims, GroupOwner, owner_of};
+use super::held_people::HeldPeople;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
@@ -101,6 +102,8 @@ pub(super) struct GroupPolicyWarmupStep {
     /// The organization and the ID of the policy that is being verified.
     pub(super) checking: Option<(String, String)>,
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
+    /// People who were read for the folder that cites the policies, and are not stored.
+    pub(super) held: HeldPeople,
     /// The policies that took many answers to read and are not verified yet.
     pub(super) long_reads: BTreeSet<String>,
     pub(super) staged: StagedGroupPolicyWarmup,
@@ -175,6 +178,7 @@ impl GroupPolicyWarmupStep {
             authority_restarts: 0,
             checking: None,
             pending_child: None,
+            held: HeldPeople::default(),
             long_reads: BTreeSet::new(),
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
