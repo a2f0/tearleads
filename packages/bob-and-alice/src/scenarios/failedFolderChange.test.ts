@@ -199,6 +199,104 @@ for (const moved of ["note", "folder of the note"] as const) {
   );
 }
 
+// Alice takes a note out of Bob's reach and writes on. The server refuses the move for
+// good, so her device shows the note in Child again. Bob must not get what she wrote
+// before she has seen that and ended the move.
+for (const end of ["cancels the move", "moves it elsewhere"] as const) {
+  test(
+    `what is written for a refused folder waits until its user ${end}`,
+    async () => {
+      const scene = await sharedNote();
+      const { alice, archive, bob, child, laptop, note, store, world } = scene;
+      const other = await noteInShared(scene);
+      const drafts = await world.createFolder(
+        alice,
+        world.root(alice),
+        "Drafts",
+      );
+      await laptop.idle();
+
+      const { history } = laptop.transport;
+      const move = refuse(
+        laptop,
+        ({ method, path }) =>
+          method === "POST" && path === `/documents/${note.documentId}/link`,
+        403,
+      );
+      const before = history.length;
+      await moveNote(laptop, note, child, archive);
+      await store.setText("private");
+      store.attachFiles([
+        { bytes: bytesOf("secret"), mimeType: "text/plain", name: "file.txt" },
+      ]);
+      await until(
+        async () =>
+          move.count > 0 &&
+          (await heldSummary(laptop, note)).containerId === child.id,
+        "the note to be back in its folder",
+      );
+      await store.setText("private, corrected");
+      await other.editReachesBob();
+
+      const isWrite = documentWrite(note.documentId);
+      const sent = () =>
+        history
+          .slice(before)
+          .filter(
+            (each) =>
+              isWrite(each) ||
+              (each.method === "POST" && each.path.startsWith("/blobs")),
+          );
+      expect(sent()).toEqual([]);
+      const bobsNote = world.documentRef(note);
+      expect(await readText(firstDevice(bob), bobsNote)).toBe("before");
+      const { id: localId } = await heldSummary(laptop, note);
+      const contents = laptop.sdk.containerContents;
+      expect(
+        await contents.documentQueries().loadDocumentSyncState(localId),
+      ).toMatchObject({ hasRefusedMove: true, status: "blocked" });
+
+      if (end === "cancels the move") {
+        const links = contents.documentLinks();
+        const { cancelled } = await links.cancelDocumentMove({ localId });
+        expect(cancelled).toBe(true);
+      } else {
+        move.active = false;
+        await moveNote(laptop, note, child, drafts);
+        world.model.linkDocument(note.documentId, drafts.id);
+        world.model.unlinkDocument(note.documentId, child.id);
+      }
+      // Nothing else is done to wake the device.
+      await until(
+        () => history.slice(before).some(isWrite),
+        "the edit",
+        15_000,
+      );
+      await laptop.idle();
+
+      const staysShared = end === "cancels the move";
+      const keys = sent()
+        .filter(isWrite)
+        .map(({ body }) => keyOfWrite(body));
+      for (const key of keys) {
+        if (staysShared) expect(key).toEqual(scene.oldKey);
+        else expect(key).not.toEqual(scene.oldKey);
+      }
+      world.model.edit(note.documentId, alice.userId, "private, corrected");
+      const bobReads = world.model.canRead(bob.userId, note.documentId);
+      expect(bobReads).toBe(staysShared);
+      const phone = await world.newDevice(alice);
+      await expectAccess(world, note);
+      await expectAccess(world, other.note);
+      expect(await readAttachmentText(phone, world, note, "file.txt")).toBe(
+        "secret",
+      );
+      expectNoSecurityIncidents(world);
+    },
+    TIMEOUT_MS,
+  );
+}
+
 // Alice takes Child out of Bob's reach. The server has not moved it yet, so what she
 // puts into it meanwhile would still be his to read: a folder, a folder in that one,
 // and a note.

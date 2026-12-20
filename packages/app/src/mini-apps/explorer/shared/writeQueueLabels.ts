@@ -5,6 +5,10 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueBillingPausedMessage: "Billing is pausing sync for",
   writeQueueBlockedStatus: "Blocked",
   writeQueueCancelMoveAction: "Cancel move",
+  writeQueueCancelMoveConfirmBody:
+    "It then stays in the folder where the server has it. Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.",
+  writeQueueCancelMoveConfirmTitle: "Cancel this move?",
+  writeQueueCancelMoveDismissAction: "Keep waiting",
   writeQueueCancelMoveFailedStatus:
     "Could not cancel the queued move. Its state may have changed; try again.",
   writeQueueContainerType: "Folder",
@@ -88,6 +92,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueRecoveryBannerDescription:
     "Unsynced items or sync notices need your review in Recovery.",
   writeQueueRecoveryBannerTitle: "Items in Recovery",
+  writeQueueRefusedMoveHint:
+    "Text and files that were not sent yet stay on this device until you cancel the move or move this document to another folder.",
   writeQueueRefusalAncestorRepairInaccessible:
     "Sync cannot verify an inaccessible parent folder.",
   writeQueueRefusalAttachmentUploadFailed:

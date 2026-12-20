@@ -29,17 +29,23 @@ import {
 import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
 import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import {
+  WriteQueueConfirmDialog,
+  type WriteQueueConfirmMode,
+  type WriteQueueDiscardMode,
+} from "../sync/ExplorerWriteQueueConfirmDialog";
+import {
   ExplorerWriteQueueEntryView,
   WriteQueueBlockers,
-  WriteQueueDiscardConfirmDialog,
-  type WriteQueueDiscardMode,
   WriteQueueLoadError,
 } from "../sync/ExplorerWriteQueueViews";
 import {
   useWriteQueueActions,
   type WriteQueueActions,
 } from "../sync/useWriteQueueActions";
-import { countWriteQueueWrites } from "../sync/writeQueueItems";
+import {
+  countWriteQueueWrites,
+  getWriteQueueItemName,
+} from "../sync/writeQueueItems";
 import { ExplorerOutgoingTable } from "./ExplorerOutgoingTable";
 import {
   deriveOutgoingRows,
@@ -122,15 +128,20 @@ function OutgoingEmptyMessage(params: {
   );
 }
 
-interface DiscardRequest {
+interface ConfirmRequest {
   readonly item: PendingWriteQueueItem;
-  readonly mode: WriteQueueDiscardMode;
+  readonly mode: WriteQueueConfirmMode;
 }
 
-function useOutgoingDiscardExecution(params: ExplorerOutgoingViewProps) {
+function useOutgoingConfirmExecution(params: ExplorerOutgoingViewProps) {
   const { discardPendingWrites, recoveryActions } = params;
+  const cancelMove = useOutgoingCancelMove(recoveryActions);
   return useCallback(
-    (request: DiscardRequest) => {
+    (request: ConfirmRequest) => {
+      if (request.mode === "cancel-move") {
+        cancelMove(request.item);
+        return;
+      }
       if (request.mode === "local-copy") {
         if (!recoveryActions) return;
         void recoveryActions.discardLocalDocument(
@@ -148,7 +159,7 @@ function useOutgoingDiscardExecution(params: ExplorerOutgoingViewProps) {
       }
       discardPendingWrites(request.item);
     },
-    [discardPendingWrites, recoveryActions],
+    [cancelMove, discardPendingWrites, recoveryActions],
   );
 }
 
@@ -271,16 +282,21 @@ function ExplorerOutgoingList(
 
 /** The Outgoing tab's content, from what its panel read. */
 export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
-  const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(
     null,
   );
-  const executeDiscard = useOutgoingDiscardExecution(params);
-  const cancelMove = useOutgoingCancelMove(params.recoveryActions);
+  const executeConfirmed = useOutgoingConfirmExecution(params);
+  const requestCancelMove = useCallback(
+    (item: PendingWriteQueueItem) =>
+      setConfirmRequest({ item, mode: "cancel-move" }),
+    [],
+  );
+  const onCancelMove = params.recoveryActions ? requestCancelMove : undefined;
   const requestDiscard = useCallback(
     (
       item: PendingWriteQueueItem,
       mode: WriteQueueDiscardMode = "local-edits",
-    ) => setDiscardRequest({ item, mode }),
+    ) => setConfirmRequest({ item, mode }),
     [],
   );
 
@@ -289,13 +305,13 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
       {params.selectedEntryKey === null ? (
         <ExplorerOutgoingList
           {...params}
-          onCancelMove={params.recoveryActions ? cancelMove : undefined}
+          onCancelMove={onCancelMove}
           onRequestDiscard={requestDiscard}
         />
       ) : (
         <ExplorerWriteQueueEntryView
           actions={{
-            cancelMove: params.recoveryActions ? cancelMove : undefined,
+            cancelMove: onCancelMove,
             canDiscardRecoveryObjects: Boolean(params.recoveryActions),
             openBilling: params.recoveryActions?.openBillingSettings,
             openContainerInfoRoute: params.openContainerInfoRoute,
@@ -319,15 +335,15 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
           snapshot={params.snapshot}
         />
       )}
-      {discardRequest ? (
-        <WriteQueueDiscardConfirmDialog
-          item={discardRequest.item}
-          mode={discardRequest.mode}
-          onCancel={() => setDiscardRequest(null)}
+      {confirmRequest ? (
+        <WriteQueueConfirmDialog
+          mode={confirmRequest.mode}
+          name={getWriteQueueItemName(confirmRequest.item)}
+          onCancel={() => setConfirmRequest(null)}
           onConfirm={() => {
-            const current = discardRequest;
-            setDiscardRequest(null);
-            executeDiscard(current);
+            const current = confirmRequest;
+            setConfirmRequest(null);
+            executeConfirmed(current);
           }}
         />
       ) : null}

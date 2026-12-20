@@ -13,6 +13,11 @@ export type ContainerDocumentObjectSyncStatus =
 
 export interface ContainerDocumentObjectSyncState {
   category: SyncAttentionCategory | null;
+  /**
+   * The server refused the document's own move. Its edits and attachments stay on
+   * this device until the user cancels that move or moves the document again.
+   */
+  hasRefusedMove?: true;
   lastError: string | null;
   pendingAttachmentBytes: number;
   pendingAttachmentCount: number;

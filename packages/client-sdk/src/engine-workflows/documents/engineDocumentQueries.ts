@@ -18,12 +18,14 @@ import {
 } from "./engineContainerItemWindow";
 import {
   isEngineFolderMoveIntent,
+  leadingRefusalCode,
   mapEngineDocumentSummary,
   mapEngineLocalSyncNotice,
   mapEnginePendingDownload,
   mapEnginePendingWrites,
   mapEngineRecoveryFolder,
   parseSyncRefusalCode,
+  refusedDocumentMoveCode,
 } from "./engineDocumentQueryMappers";
 
 const EMPTY_STRING_LIST: ReadonlyArray<string> = [];
@@ -207,7 +209,11 @@ async function loadEngineDocumentSyncState(
   const attachments = pending.result.pendingAttachments.filter(
     (entry) => entry.localId === localId,
   );
-  if (!update && attachments.length === 0) {
+  const moveCode = refusedDocumentMoveCode(
+    pending.result.localIntents,
+    localId,
+  );
+  if (!update && attachments.length === 0 && moveCode === null) {
     if (pending.result.orphanedDocumentIds.includes(localId)) {
       const readError = await client
         .dispatch({ localId, method: "readDocument" })
@@ -230,12 +236,16 @@ async function loadEngineDocumentSyncState(
     }
     return syncedContainerDocumentObjectSyncState;
   }
-  const refusalCode = parseSyncRefusalCode(
-    update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
+  const refusalCode = leadingRefusalCode(
+    parseSyncRefusalCode(
+      update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
+    ),
+    moveCode,
   );
   return {
     category:
       refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,
+    ...(moveCode !== null ? { hasRefusedMove: true as const } : {}),
     lastError: update?.syncFailureMessage ?? null,
     pendingAttachmentBytes: attachments.reduce(
       (sum, att) => sum + att.byteLength,

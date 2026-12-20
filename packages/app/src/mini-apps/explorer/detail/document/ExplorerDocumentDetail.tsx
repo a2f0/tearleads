@@ -33,6 +33,7 @@ import {
   resolveDocumentAttentionBanner,
 } from "../../shared/syncAttentionPresentation";
 import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
+import { WriteQueueConfirmDialog } from "../sync/ExplorerWriteQueueConfirmDialog";
 import { getDocumentWriteQueueEntryKey } from "../sync/writeQueueItems";
 import {
   ExplorerDocumentHeader,
@@ -182,8 +183,10 @@ function DocumentAttentionBannerView(params: {
   banner: DocumentAttentionBanner | null;
   controls?: ExplorerDocumentBannerControls | undefined;
   documentId: string;
+  documentName: string;
 }) {
   const { banner, controls, documentId } = params;
+  const [isCancellingMove, setIsCancellingMove] = useState(false);
   if (!banner) return null;
 
   const renderedActions =
@@ -192,7 +195,9 @@ function DocumentAttentionBannerView(params: {
           <MiniAppButton
             key={actionId}
             onClick={() =>
-              runDocumentBannerAction(actionId, controls, documentId)
+              actionId === "cancel-move"
+                ? setIsCancellingMove(true)
+                : runDocumentBannerAction(actionId, controls, documentId)
             }
             variant={
               actionId === "discard-local-copy" ||
@@ -207,12 +212,25 @@ function DocumentAttentionBannerView(params: {
       : undefined;
 
   return (
-    <MiniAppNoticeBanner
-      actions={renderedActions}
-      description={banner.description}
-      title={banner.title}
-      tone={banner.tone}
-    />
+    <>
+      <MiniAppNoticeBanner
+        actions={renderedActions}
+        description={banner.description}
+        title={banner.title}
+        tone={banner.tone}
+      />
+      {controls && isCancellingMove ? (
+        <WriteQueueConfirmDialog
+          mode="cancel-move"
+          name={params.documentName}
+          onCancel={() => setIsCancellingMove(false)}
+          onConfirm={() => {
+            setIsCancellingMove(false);
+            runDocumentBannerAction("cancel-move", controls, documentId);
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -290,6 +308,7 @@ function buildDocumentAttentionBanner(params: {
 }): DocumentAttentionBanner | null {
   const { bannerControls, selectedDocument, syncState } = params;
   const hasPendingMove =
+    syncState.hasRefusedMove === true ||
     syncState.refusalCode === "move_access_denied" ||
     syncState.refusalCode === "move_partially_applied" ||
     syncState.refusalCode === "destination_deleted";
@@ -459,6 +478,7 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
         banner={banner}
         controls={params.bannerControls}
         documentId={params.selectedDocument.id}
+        documentName={selectedDocumentTitle}
       />
       <ExplorerDocumentBody
         document={params.selectedDocument}

@@ -323,13 +323,21 @@ export function resolveDocumentAttentionBanner(
   const reason = input.syncState.refusalCode
     ? getSyncRefusalReasonLabel(input.syncState.refusalCode)
     : null;
-  return (
-    resolveOrphanedOrPurgedBanner(input, saveCopyActions) ??
+  const lost = resolveOrphanedOrPurgedBanner(input, saveCopyActions);
+  if (lost) return lost;
+  const banner =
     resolveWriteDeniedOrTrashBanner(input, saveCopyActions) ??
     resolvePolicyOrLimitBanner(input, saveCopyActions, reason) ??
     resolveForeignCreateBanner(input, saveCopyActions, reason) ??
-    resolveMoveOrProblemBanner(input, saveCopyActions, reason)
-  );
+    resolveMoveOrProblemBanner(input, saveCopyActions, reason);
+  if (!banner || !input.hasPendingMove) return banner;
+  return {
+    ...banner,
+    actions: banner.actions.includes("cancel-move")
+      ? banner.actions
+      : ["cancel-move", ...banner.actions],
+    description: `${banner.description} ${EXPLORER_LABELS.writeQueueRefusedMoveHint}`,
+  };
 }
 
 export interface LocalSyncNoticePresentation {

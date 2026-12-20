@@ -201,6 +201,60 @@ test("write_access_denied locks editing and exposes Save a copy, Discard local e
   expect(calls).toEqual(["outgoing:document::doc-1"]);
 });
 
+test.each([
+  ["move_access_denied", "access-lost", "Move could not complete"],
+  ["destination_deleted", "limit-exceeded", "Move destination unavailable"],
+  ["server_rejected", "sync-problem", "Sync problem"],
+  ["two_factor_required", "waiting", "Two-factor authentication required"],
+] as const)(
+  "a note whose move was refused (%s) says that nothing is sent and asks before it is",
+  async (refusalCode, category, title) => {
+    stubDocumentViewer();
+    const { calls, controls } = makeControls();
+    const view = renderDetail({
+      controls,
+      selectedDocument: makeSummary(),
+      // Nothing is written yet.
+      syncState: {
+        ...syncedContainerDocumentObjectSyncState,
+        category,
+        hasRefusedMove: true,
+        refusalCode,
+        status: "blocked",
+      },
+    });
+
+    await waitFor(() => expect(view.getByText(title)).toBeTruthy());
+    expect(view.container.textContent).toContain(
+      EXPLORER_LABELS.writeQueueRefusedMoveHint,
+    );
+    const viewer = view.getByTestId("stub-doc-app");
+    expect(viewer.getAttribute("data-readonly")).toBe("false");
+
+    const cancelMove = { name: EXPLORER_LABELS.writeQueueCancelMoveAction };
+    fireEvent.click(view.getByRole("button", cancelMove));
+    expect(view.getByRole("dialog").textContent).toContain(
+      EXPLORER_LABELS.writeQueueCancelMoveConfirmBody,
+    );
+    fireEvent.click(
+      view.getByRole("button", {
+        name: EXPLORER_LABELS.writeQueueCancelMoveDismissAction,
+      }),
+    );
+    expect(view.queryByRole("dialog")).toBeNull();
+    expect(calls).toEqual([]);
+
+    fireEvent.click(view.getByRole("button", cancelMove));
+    const submit = view
+      .getByRole("dialog")
+      .querySelector('button[type="submit"]');
+    if (!submit) throw new Error("Missing cancel confirmation");
+    fireEvent.click(submit);
+    expect(calls).toEqual(["cancel-move:doc-1"]);
+    expect(view.queryByRole("dialog")).toBeNull();
+  },
+);
+
 test("orphaned document distinguishes active-org orphan from detached-org orphan via loadOrphanedDocumentSummary", async () => {
   stubDocumentViewer();
   const { controls } = makeControls();

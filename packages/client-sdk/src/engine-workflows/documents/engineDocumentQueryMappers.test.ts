@@ -116,6 +116,79 @@ for (const [name, waiting] of [
   });
 }
 
+const movedNote: EnginePendingWritesResult["localIntents"][number] = {
+  ...movedFolder,
+  failureCode: "write_access_denied",
+  holdKind: "placement_reconciled",
+  intentType: "document.move",
+  lane: "document.placement",
+  localId: "note",
+  subjectId: "server-note",
+  syncStatus: "denied",
+};
+
+async function stateOfNote(
+  waiting: Parameters<typeof pendingWrites>[0],
+  intent: typeof movedNote,
+) {
+  const result = { ...pendingWrites(waiting), localIntents: [intent] };
+  const client = {
+    dispatch: async () => ({ kind: "pendingWrites", result }),
+  } as unknown as EngineClient;
+  const fallback = {} as Parameters<typeof createEngineDocumentQueries>[1];
+  return createEngineDocumentQueries(client, fallback).loadDocumentSyncState(
+    "note",
+  );
+}
+
+test("a note says that its own move was refused, also before anything is written", async () => {
+  const nothing = { pendingAttachments: [], queuedUpdates: [] };
+  const refused = { hasRefusedMove: true, status: "blocked" };
+  // Not "write_access_denied", which would make the note read-only.
+  expect(await stateOfNote(nothing, movedNote)).toMatchObject({
+    ...refused,
+    pendingUpdateCount: 0,
+    refusalCode: "move_access_denied",
+  });
+  const queued = {
+    pendingAttachments: [file],
+    queuedUpdates: [{ ...text, syncFailureCode: null }],
+  };
+  expect(await stateOfNote(queued, movedNote)).toMatchObject({
+    ...refused,
+    pendingAttachmentCount: 1,
+    pendingUpdateCount: 1,
+    refusalCode: "move_access_denied",
+  });
+  for (const failureCode of ["server_rejected", "two_factor_required"]) {
+    expect(
+      await stateOfNote(nothing, { ...movedNote, failureCode }),
+    ).toMatchObject({ ...refused, refusalCode: failureCode });
+  }
+  // The note's own refusal comes first, and its move is still named.
+  const readOnly = { ...text, syncFailureCode: "write_access_denied" };
+  expect(
+    await stateOfNote(
+      { pendingAttachments: [], queuedUpdates: [readOnly] },
+      movedNote,
+    ),
+  ).toMatchObject({ ...refused, refusalCode: "write_access_denied" });
+});
+
+test("a move that only waits, and a refused second folder, are not refused moves", async () => {
+  const nothing = { pendingAttachments: [], queuedUpdates: [] };
+  for (const intent of [
+    { ...movedNote, failureCode: null, holdKind: null, syncStatus: "pending" },
+    { ...movedNote, failureCode: "parent_not_synced", syncStatus: "blocked" },
+    { ...movedNote, intentType: "document.link" },
+    { ...movedNote, localId: "other-note" },
+  ]) {
+    const state = await stateOfNote(nothing, intent);
+    expect(state).toMatchObject({ refusalCode: null, status: "synced" });
+    expect(state?.hasRefusedMove).toBeUndefined();
+  }
+});
+
 test("an item's own refusal is shown before the one that it waits for", async () => {
   const own = "move_access_denied";
   const waiting = pendingWrites({

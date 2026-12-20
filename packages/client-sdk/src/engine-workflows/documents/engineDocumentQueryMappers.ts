@@ -163,6 +163,28 @@ export function leadingRefusalCode(
   );
 }
 
+/** Why the server refused the document's own move, until the user ends that move. */
+export function refusedDocumentMoveCode(
+  intents: EnginePendingWritesResult["localIntents"],
+  localId: string,
+): SyncRefusalCode | null {
+  const move = intents.find(
+    (intent) =>
+      intent.lane === "document.placement" &&
+      intent.localId === localId &&
+      intent.syncStatus !== "synced" &&
+      intentOperationKind(intent) === "move",
+  );
+  const code = parseSyncRefusalCode(move?.failureCode);
+  if (code === null) return null;
+  // Of the document itself this code says that it can only be read.
+  if (code === "write_access_denied") return "move_access_denied";
+  const endsByItself =
+    code !== "two_factor_required" &&
+    classifySyncRefusalCode(code) === "waiting";
+  return endsByItself ? null : code;
+}
+
 interface MutablePendingWriteEntry {
   containerId: string | null;
   createdAt: string | null;

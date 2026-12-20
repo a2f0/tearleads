@@ -460,6 +460,14 @@ test("orphaned documents and dormant containers route to Recovery and offer esca
       name: EXPLORER_LABELS.writeQueueCancelMoveAction,
     }),
   );
+  const confirmCancel = view.getByRole("dialog");
+  expect(confirmCancel.textContent).toContain(
+    EXPLORER_LABELS.writeQueueCancelMoveConfirmBody,
+  );
+  expect(cancelledMoves).toEqual([]);
+  const submit = confirmCancel.querySelector('button[type="submit"]');
+  if (!submit) throw new Error("Missing cancel confirmation");
+  fireEvent.click(submit);
 
   expect(requestedDiscards).toEqual([
     ["orphan-doc-1", "local-copy"],
