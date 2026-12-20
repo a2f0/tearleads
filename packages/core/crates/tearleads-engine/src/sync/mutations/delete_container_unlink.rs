@@ -79,10 +79,11 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut unsent = Vec::new();
+    let mut unsent = None;
     if has_replayable_placement_intent(storage, document_id)? {
-        unsent = list_document_container_links(storage, document_id)?;
-        unsent.retain(|linked| linked != folder);
+        let mut shown = list_document_container_links(storage, document_id)?;
+        shown.retain(|linked| linked != folder);
+        unsent = Some(shown);
     }
     let outcome = mutate_document_link_set(
         exec,
@@ -100,11 +101,17 @@ where
         now_iso,
     )?;
     let has_left = !outcome.linked_container_ids.iter().any(|id| id == folder);
-    if has_left && let Some(shown) = unsent.first().cloned() {
-        let unsent: Vec<&str> = unsent.iter().map(String::as_str).collect();
-        replace_document_container_links(storage, document_id, &unsent, now_iso)?;
-        let left = BTreeSet::from([folder.to_owned()]);
-        repoint_unlinked_doc_primary(storage, local_id, &left, &shown, now_iso)?;
+    if has_left && let Some(mut links) = unsent {
+        // The user left it only where it no longer is: the signed links stay.
+        if links.is_empty() {
+            links.clone_from(&outcome.linked_container_ids);
+        }
+        let refs: Vec<&str> = links.iter().map(String::as_str).collect();
+        replace_document_container_links(storage, document_id, &refs, now_iso)?;
+        if let Some(shown) = links.first() {
+            let left = BTreeSet::from([folder.to_owned()]);
+            repoint_unlinked_doc_primary(storage, local_id, &left, shown, now_iso)?;
+        }
     }
     Ok(outcome)
 }

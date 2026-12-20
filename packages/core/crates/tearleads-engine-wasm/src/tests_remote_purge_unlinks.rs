@@ -127,6 +127,26 @@ fn a_folder_restored_before_its_unlink_is_signed_keeps_its_local_link() {
 }
 
 #[test]
+fn a_document_left_only_in_the_folder_of_its_unlink_is_shown_where_it_stays() {
+    // The user takes it out of KEEP, which the server has not heard of.
+    let read = "/containers/writer-projections/query";
+    let (host, data, asked) = empty_two_folders(read, |host, state| {
+        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+        let saved_sync = state.sync.take();
+        let input = json!({ "localId": "l-shared", "removeContainerIds": [KEEP] });
+        let _ = call_ok(host, state, "relinkDocument", &input);
+        state.sync = saved_sync;
+    });
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(data["unlinkedDocumentCount"], 1);
+    assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(KEEP));
+    let links = list_document_container_links(&mut HostStoragePort::new(&host), SHARED).unwrap();
+    assert_eq!(links, [KEEP]);
+    // It holds back no folder that it has left.
+    assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+}
+
+#[test]
 fn a_document_put_into_a_folder_restored_during_its_unlink_is_shown_there() {
     let (host, data, asked) = empty_two_folders("/unlink", |host, state| {
         upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);

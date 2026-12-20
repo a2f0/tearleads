@@ -39,6 +39,8 @@ enum DocPurgeDisposition {
     /// The run has too few requests left to go on with it, after it took it out of
     /// this many folders.
     NotReached(usize),
+    /// Its rows were gone before its turn was over, so nothing was kept.
+    Gone,
 }
 
 /// Purges a document that its fetched head `current` has in no folder outside the
@@ -146,7 +148,7 @@ where
         };
         // Again after every answer, since the user goes on working meanwhile.
         let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
-            return Ok(DocPurgeDisposition::Kept);
+            return Ok(DocPurgeDisposition::Gone);
         };
         let links = shown.expected.split_links(&current)?;
         if unlink_count > 0 {
@@ -313,8 +315,10 @@ where
         known
     };
     // Again after that answer: it can have been moved or sent meanwhile.
-    let now = run.document_at(storage, client.requests_sent(), local_id)?;
-    if !in_place || now.is_none_or(|now| now.is_taken_out || now.document_id.is_some()) {
+    let Some(now) = run.document_at(storage, client.requests_sent(), local_id)? else {
+        return Ok(DocPurgeDisposition::Gone);
+    };
+    if !in_place || now.is_taken_out || now.document_id.is_some() {
         return Ok(DocPurgeDisposition::Kept);
     }
     // Also if it is kept below: a workflow that starts over asks for the same again.
@@ -426,6 +430,7 @@ where
             DocPurgeDisposition::AlreadyPurged => purged_document_count += 1,
             DocPurgeDisposition::Unlinked => unlinked_document_count += 1,
             DocPurgeDisposition::Kept => kept_document_count += 1,
+            DocPurgeDisposition::Gone => {}
             DocPurgeDisposition::NotReached(unlinks) => {
                 documents_left.push(local_id.clone());
                 unlink_count += unlinks;

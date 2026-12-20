@@ -223,16 +223,38 @@ fn a_folder_that_is_filled_or_gone_here_while_the_server_deletes_does_not_end_th
 }
 
 #[test]
+fn a_document_that_goes_here_during_its_turn_is_not_reported_as_kept() {
+    // While its head is read, or the folder of one that was never sent.
+    let head = "/documents/writer-projections/query";
+    for (local_id, path) in [("b-doomed-000", head), ("a-unsent", "/containers/")] {
+        let mut trash = LargeTrash::with(0, 1);
+        save_in(&trash.host, &mut trash.state, CHILD, "a-unsent", None);
+        let (data, ops) = run_with_an_edit(&mut trash, path, |host, _| {
+            purge_local_document_rows(&mut HostStoragePort::new(host), local_id).unwrap();
+        });
+        assert_eq!(data["keptDocumentCount"], 0, "{local_id}: {ops:?}");
+        assert_eq!(data["purgedDocumentCount"], 2, "{local_id}: {ops:?}");
+        assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+    }
+}
+
+#[test]
 fn a_new_folder_that_is_sent_during_a_run_does_not_end_it() {
-    let mut trash = LargeTrash::with(0, 0);
-    put_new_folder_in(&trash.host, &mut trash.state, CHILD);
-    save_in(&trash.host, &mut trash.state, NEW_FOLDER, "c-unsent", None);
-    let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
-        upsert_synced_ctr(host, state, NEW_FOLDER, Some(CHILD), "New", None);
-    });
-    assert_eq!(data["purgedDocumentCount"], 2);
+    // Only the folder around the new one was checked for what was never sent in it.
     let deleted = json!([NEW_FOLDER, CHILD, PARENT]);
-    assert_eq!(data["deletedContainerIds"], deleted, "{ops:?}");
+    for (holds_document, deleted) in [(false, deleted), (true, json!([]))] {
+        let mut trash = LargeTrash::with(0, 0);
+        put_new_folder_in(&trash.host, &mut trash.state, CHILD);
+        if holds_document {
+            save_in(&trash.host, &mut trash.state, NEW_FOLDER, "c-unsent", None);
+        }
+        let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
+            upsert_synced_ctr(host, state, NEW_FOLDER, Some(CHILD), "New", None);
+        });
+        assert_eq!(data["purgedDocumentCount"], 1);
+        assert_eq!(data["keptDocumentCount"], u64::from(holds_document));
+        assert_eq!(data["deletedContainerIds"], deleted, "{ops:?}");
+    }
 }
 
 #[test]
