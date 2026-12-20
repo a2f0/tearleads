@@ -72,6 +72,8 @@ impl TestActor {
 }
 
 pub(super) struct StaleAncestorRepairSequence {
+    /// The document before `ctr-mid` got the key that `doc_batches` start with.
+    pub(super) current_doc_batch: Value,
     pub(super) doc_batches: Vec<Value>,
     pub(super) leaf_batches: Vec<Value>,
     pub(super) stale_mid_id: String,
@@ -107,28 +109,16 @@ pub(super) fn build_stale_ancestor_repair_sequence(
         "ctr-root",
         "00000000-0000-4000-8000-000000000101",
         None,
-        None,
         0x31,
-    );
-    let mid_v1 = build_signed_level(
-        rng,
-        actor,
-        org_id,
-        "ctr-mid",
-        "00000000-0000-4000-8000-000000000102",
-        Some(&root_v1),
-        Some(&root_v1),
-        0x32,
     );
     let mid_older = build_signed_level(
         rng,
         actor,
         org_id,
         "ctr-mid",
-        "00000000-0000-4000-8000-000000000106",
+        "00000000-0000-4000-8000-000000000102",
         Some(&root_v1),
-        Some(&root_v1),
-        0x39,
+        0x32,
     );
     let leaf = build_signed_level(
         rng,
@@ -136,9 +126,15 @@ pub(super) fn build_stale_ancestor_repair_sequence(
         org_id,
         "ctr-leaf-direct",
         "00000000-0000-4000-8000-000000000103",
-        Some(&mid_v1),
         Some(&mid_older),
         0x33,
+    );
+    let mid_v1 = rekey_signed_level(
+        rng,
+        actor,
+        org_id,
+        &[&root_v1, &mid_older],
+        "2026-04-07T00:00:01.000Z",
     );
     let root_v2 = rekey_signed_level(rng, actor, org_id, &[&root_v1], "2026-04-07T00:00:02.000Z");
     let mid_v2 = rekey_signed_level(
@@ -187,7 +183,7 @@ pub(super) fn build_stale_ancestor_repair_sequence(
     let target_hash = compute_document_content_key_target_hash(&json!([kek_target])).unwrap();
     let doc_path = vec![
         root_v1.manifest_hash.clone(),
-        mid_v1.manifest_hash.clone(),
+        mid_older.manifest_hash.clone(),
         leaf.manifest_hash.clone(),
     ];
     let doc_body = json!({
@@ -245,7 +241,7 @@ pub(super) fn build_stale_ancestor_repair_sequence(
             doc_derived.manifest_hash.clone(),
             to_served_access_manifest_bundle(&doc_bundle).unwrap(),
         );
-        for orig in [&root_v1, &mid_v1, &leaf] {
+        for orig in [&root_v1, &mid_older, &leaf] {
             bundles.insert(
                 orig.manifest_hash.clone(),
                 to_served_access_manifest_bundle(&orig.bundle).unwrap(),
@@ -319,6 +315,7 @@ pub(super) fn build_stale_ancestor_repair_sequence(
         )
     };
     StaleAncestorRepairSequence {
+        current_doc_batch: serve_doc(&[&root_v1, &mid_older, &leaf]),
         doc_batches,
         leaf_batches,
         stale_mid_id: mid_v1.id,

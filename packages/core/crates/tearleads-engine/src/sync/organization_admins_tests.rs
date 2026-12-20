@@ -41,11 +41,10 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_doc_ops::{
-    SignedDocumentCreatePlan, build_document_create_plan_with_id, extract_target_container,
-};
+use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
 use super::executor_principals::parse_verified_group_policy_ref;
 use super::executor_trust::fetch_and_verify_container_projection;
+use super::folder_key_currency::new_document::extract_target_container;
 use super::http::SessionContext;
 use super::mutations::{
     ContainerMutationAuthor, ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,

@@ -14,9 +14,7 @@ use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{
     RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
-use super::step_repair_carried::{
-    InaccessiblePolicy, decode_descendant_batch_response, handle_rekey_error,
-};
+use super::step_repair_carried::{decode_descendant_batch_response, rekey_error};
 
 impl RepairDocumentAncestorsStep {
     pub(super) fn step_post_rekey_phase<P: StepPorts>(
@@ -94,7 +92,6 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         target: Box<TargetRepairState>,
         stale_level_id: String,
-        inaccessible_policy: InaccessiblePolicy,
         stale_proj: Value,
         mut refresh: RecipientRefreshStep,
         incoming: Option<Result<HttpResponse, PortError>>,
@@ -104,26 +101,17 @@ impl RepairDocumentAncestorsStep {
                 self.phase = RepairPhase::RefreshRecipients {
                     target,
                     stale_level_id,
-                    inaccessible_policy,
                     stale_proj,
                     refresh,
                 };
                 Ok(Some(req))
             }
-            Ok(SyncStepProgress::Done(())) => self.submit_primary_rekey(
-                deps,
-                target,
-                stale_level_id,
-                inaccessible_policy,
-                stale_proj,
-            ),
-            Err(err) if self.rollback.excuses(&err) => self.plan_and_start_rekey(
-                deps,
-                target,
-                stale_level_id,
-                inaccessible_policy,
-                stale_proj,
-            ),
+            Ok(SyncStepProgress::Done(())) => {
+                self.submit_primary_rekey(deps, target, stale_level_id, stale_proj)
+            }
+            Err(err) if self.rollback.excuses(&err) => {
+                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
+            }
             Err(err) => Err(err),
         }
     }
@@ -185,7 +173,7 @@ impl RepairDocumentAncestorsStep {
         )?;
         if cited.is_empty() {
             let classified = classify_container_mutation_http_error(err);
-            return handle_rekey_error(classified, ctx.inaccessible_policy, ctx.stale_level_id);
+            return Err(rekey_error(classified, &ctx.stale_level_id));
         }
         self.rollback.query_sent();
         self.phase = RepairPhase::RefreshCitedPolicies {
@@ -218,7 +206,6 @@ impl RepairDocumentAncestorsStep {
             )),
             target: ctx.target,
             stale_level_id: ctx.stale_level_id,
-            inaccessible_policy: ctx.inaccessible_policy,
         };
         Ok(None)
     }
