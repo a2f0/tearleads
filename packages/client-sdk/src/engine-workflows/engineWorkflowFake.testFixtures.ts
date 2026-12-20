@@ -7,6 +7,22 @@ import type { EngineClient, EngineClientCommand } from "../engine";
 /** The workflows in flight, by request ID. */
 type ActiveWorkflows = ReadonlyMap<number, string>;
 
+function fakeStatus(
+  active: ActiveWorkflows,
+  parts: Partial<EngineWasmSyncStatus>,
+): EngineWasmSyncStatus {
+  return {
+    activeForegroundWorkflowIds: [...active.keys()],
+    activeHttpRequestIds: [...active.keys()],
+    authenticated: true,
+    effects: [],
+    lastWorkflowResult: null,
+    lifecycle: "active",
+    pendingHttpRequestId: null,
+    ...parts,
+  } as unknown as EngineWasmSyncStatus;
+}
+
 /**
  * A fake engine for tests of how workflows are dispatched. An auth workflow or
  * a container query starts a request, unless `refuses` gives an error for it,
@@ -22,26 +38,15 @@ export function fakeWorkflowEngine(options: {
   ) => Error | null;
 }) {
   const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
+  const restartListeners = new Set<() => void>();
   const dispatched: string[] = [];
   const active = new Map<number, string>();
   let nextId = 1;
   // A finished sign-in's token stays in the engine until it is claimed.
   let heldToken: string | null = null;
 
-  const status = (
-    extra: Partial<EngineWasmSyncStatus> = {},
-  ): EngineWasmSyncStatus =>
-    ({
-      activeForegroundWorkflowIds: [...active.keys()],
-      activeHttpRequestIds: [...active.keys()],
-      authenticated: true,
-      effects: [],
-      lastWorkflowResult: null,
-      lifecycle: "active",
-      pendingHttpRequestId: null,
-      ...options.describe(active),
-      ...extra,
-    }) as unknown as EngineWasmSyncStatus;
+  const status = (extra: Partial<EngineWasmSyncStatus> = {}) =>
+    fakeStatus(active, { ...options.describe(active), ...extra });
   const emit = (extra: Partial<EngineWasmSyncStatus> = {}) => {
     const next = status(extra);
     for (const listener of [...listeners]) listener(next);
@@ -78,6 +83,10 @@ export function fakeWorkflowEngine(options: {
         status: status({ effects } as unknown as Partial<EngineWasmSyncStatus>),
       });
     },
+    onEngineRestart(listener: () => void) {
+      restartListeners.add(listener);
+      return () => restartListeners.delete(listener);
+    },
     onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -108,6 +117,12 @@ export function fakeWorkflowEngine(options: {
         return;
       }
       throw new Error(`no ${operation} in flight`);
+    },
+    /** Puts a new engine in its place, which knows of no workflow. */
+    replace() {
+      active.clear();
+      nextId = 1;
+      for (const listener of [...restartListeners]) listener();
     },
     /** Sets the token the engine holds for its next claimant. */
     holdToken(token: string | null) {

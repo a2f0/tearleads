@@ -89,6 +89,11 @@ export interface EngineClient {
   ): Promise<EngineSliceSnapshot<K>>;
   dispatch(command: EngineClientCommand): Promise<EngineClientCommandResult>;
   getRevisions(): Promise<ReadonlyArray<EngineSliceRevisionEntry>>;
+  /**
+   * Another engine serves this client from now on. Whatever the one before held
+   * in memory has to be given to it again. Hosts with one engine never call it.
+   */
+  onEngineRestart?(listener: () => void): () => void;
   onHttpMetric?(listener: (event: EngineHttpMetricEvent) => void): () => void;
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void;
   onSyncError(listener: (message: string) => void): () => void;

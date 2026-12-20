@@ -245,7 +245,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
       /Timed out waiting for Rust engine leader/i,
     );
     const failed = queue.enqueue({ method: "syncStatus" });
-    queue.failAll("leader closed");
+    queue.failAll(new Error("leader closed"));
     await expect(failed).rejects.toThrow("leader closed");
   });
 

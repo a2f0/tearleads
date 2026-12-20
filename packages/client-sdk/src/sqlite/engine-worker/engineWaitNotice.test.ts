@@ -187,10 +187,6 @@ test("an open tab stops when another release takes over", async () => {
   const next = await openTab("/engine/b/engine-worker.js");
   const follower = await openTab("/engine/a/engine-worker.js");
   await version(follower);
-  const statuses: unknown[] = [];
-  follower.coordinator.subscribePushEvents({
-    onSyncStatus: (status) => statuses.push(status),
-  });
 
   await leader.coordinator.close();
   await until(() => isLeader(next), "the new release to lead");

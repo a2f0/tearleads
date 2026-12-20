@@ -129,6 +129,9 @@ export function pickCoLocatedPushHandlers(
   options: CoLocatedRustWorkerPushHandlers,
 ): CoLocatedRustWorkerPushHandlers {
   return {
+    ...(options.onEngineRestart
+      ? { onEngineRestart: options.onEngineRestart }
+      : {}),
     ...(options.onHttpMetric ? { onHttpMetric: options.onHttpMetric } : {}),
     ...(options.onInvalidateSlices
       ? { onInvalidateSlices: options.onInvalidateSlices }
@@ -172,6 +175,10 @@ export class CoLocatedRustPushEventHub {
     for (const sub of this.subscribers) {
       invokeSafely(() => invoke(sub));
     }
+  }
+
+  emitEngineRestart(): void {
+    this.dispatch((handlers) => handlers.onEngineRestart?.());
   }
 
   emitHttpMetric(event: EngineHttpMetricEvent): void {

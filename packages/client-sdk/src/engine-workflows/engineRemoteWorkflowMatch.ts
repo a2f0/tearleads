@@ -324,18 +324,32 @@ export function wasDroppedWhileStarting(
   );
 }
 
-export function workflowDroppedError(
+function outcomeUnknownError(
   operation: string,
+  cause: string,
+  errorCode: string,
 ): EngineRemoteWorkflowError {
-  return new EngineRemoteWorkflowError(
-    "sync logged out while request was in flight",
-    {
-      errorCode: "logout_cancelled_outcome_unknown",
-      operation,
-      serverMayHaveCommitted: true,
-    },
-  );
+  return new EngineRemoteWorkflowError(`${cause} while request was in flight`, {
+    errorCode,
+    operation,
+    serverMayHaveCommitted: true,
+  });
 }
+
+export const workflowDroppedError = (operation: string) =>
+  outcomeUnknownError(
+    operation,
+    "sync logged out",
+    "logout_cancelled_outcome_unknown",
+  );
+
+/** The engine that ran the workflow is gone, and its answer with it. */
+export const workflowLostError = (operation: string) =>
+  outcomeUnknownError(
+    operation,
+    "the engine was replaced",
+    "engine_replaced_outcome_unknown",
+  );
 
 /** Finds the result of the awaited workflow in `status`, if it carries one. */
 export function findMatchingResult<
