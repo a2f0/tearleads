@@ -1,5 +1,6 @@
 //! A member who removed a device has a new key. The removed device can still open
-//! the group's key, so no commit may keep that key once this device knows.
+//! the group's key, so adding a member may not keep that key once this device knows.
+//! Sharing a folder with the group still does.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};

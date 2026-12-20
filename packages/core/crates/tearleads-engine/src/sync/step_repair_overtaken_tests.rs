@@ -34,41 +34,49 @@ enum Reads {
     Group(i64),
 }
 
-/// Repairs a folder shared with the group. The server also wants a key for the
-/// folder below, and answers with one after the other of `served`, which are states
-/// of that folder. `overtaken` says what is read during which answer about that
-/// folder or the group. With `cites_older`, the server refuses a write that carries
-/// the folder below because of the group. Returns how often it was asked for that
-/// folder.
-fn repair(served: &[usize], overtaken: &[(usize, Reads)], cites_older: bool) -> (usize, Repaired) {
+/// Repairs a folder that is shared with the group. The server asks for a key of the
+/// folder below too. `below` and `groups` are the states that it answers with, one
+/// after the other, and `overtaken` is what another lane reads once so many of those
+/// answers were sent. With `cites_older`, the server refuses a write that carries the
+/// folder below, because of the group. Returns how often it was asked for that folder.
+fn repair(
+    below: &[usize],
+    groups: &[usize],
+    overtaken: &[(usize, Reads)],
+    cites_older: bool,
+) -> (usize, Repaired) {
     let mut team = Team::new();
     let carol = team.here.carol.actor();
     team.lane.register_user_target(carol.target.clone());
     let above = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
     let rng = &mut SplitMixRng(9);
-    let mut below = vec![folder_in(rng, &above, "ctr-below", &team.alice)];
+    let mut states = vec![folder_in(rng, &above, "ctr-below", &team.alice)];
     for access_level in ["read", "write"] {
         let recipient = ContainerShareRecipient::User {
             target: &carol.target,
             access_level,
         };
-        let newest = below.last().unwrap();
+        let newest = states.last().unwrap();
         let (next, _) = share_container_to(rng, newest, &team.alice, &recipient, SIGNED_AT);
-        below.push(next);
+        states.push(next);
     }
 
     let (asked, answered) = (Cell::new(0), Cell::new(0));
-    let groups = &team.served[AFTER];
+    let group_asked = Cell::new(0);
     let reads = |request: &HttpRequest| {
         let of_group = format!("/principals/group/{TEAM}/policy");
         if asks_below(request) {
             let nth = asked.replace(asked.get() + 1);
             answered.set(answered.get() + 1);
-            return Some(encode_container_query_response(&[&below[served[nth]]]));
+            return Some(encode_container_query_response(&[&states[below[nth]]]));
+        }
+        if request.url.contains(&of_group) {
+            answered.set(answered.get() + 1);
+            group_asked.set(group_asked.get() + 1);
         }
         // The group comes with the one whose members may change it.
-        answered.set(answered.get() + usize::from(request.url.contains(&of_group)));
-        policy_answer(groups, request)
+        let state = groups[usize::max(group_asked.get(), 1) - 1];
+        policy_answer(&team.served[state], request)
     };
     let signers = team.lane.signer_public_keys().clone();
     let newer = &team.states[AFTER].state_hash;
@@ -80,7 +88,7 @@ fn repair(served: &[usize], overtaken: &[(usize, Reads)], cites_older: bool) -> 
         match *read {
             Reads::Below(state) => {
                 let none = StringMap::new();
-                accept_container_projection(storage, &below[state], &signers, &none, SIGNED_AT)
+                accept_container_projection(storage, &states[state], &signers, &none, SIGNED_AT)
                     .unwrap();
             }
             Reads::Group(version) => {
@@ -109,26 +117,32 @@ fn repair(served: &[usize], overtaken: &[(usize, Reads)], cites_older: bool) -> 
     (asked.get(), done)
 }
 
-/// The folder below is overtaken, and again once the folder above had to be planned
-/// anew.
+const GROUP: Reads = Reads::Group(4);
+
 #[test]
-fn a_folder_below_may_be_overtaken_again_after_a_write() {
-    let overtaken = [
-        (1, Reads::Below(1)),
-        (2, Reads::Group(4)),
-        (4, Reads::Below(2)),
-    ];
-    let (asked, done) = repair(&[0, 1, 1, 2], &overtaken, false);
-    assert_eq!((asked, done.group_reads()), (4, 1), "{:?}", done.result);
+fn a_folder_below_may_be_overtaken_after_the_group_was() {
+    let overtaken = [(0, GROUP), (1, GROUP), (3, Reads::Below(1))];
+    let (asked, done) = repair(&[0, 1], &[BEFORE, AFTER], &overtaken, false);
+    assert_eq!((asked, done.group_reads()), (2, 2), "{:?}", done.result);
+    assert_eq!(done.cited(), [4, 4]);
+}
+
+/// The group changes while the folder below is read, so the folder above is read and
+/// planned anew.
+#[test]
+fn a_group_may_be_overtaken_after_the_folder_below_was() {
+    let overtaken = [(1, Reads::Below(1)), (2, GROUP), (3, GROUP)];
+    let (asked, done) = repair(&[0, 1, 1], &[BEFORE, AFTER], &overtaken, false);
+    assert_eq!((asked, done.group_reads()), (3, 2), "{:?}", done.result);
     assert_eq!(done.cited(), [3, 4, 4]);
 }
 
-/// The folder below is overtaken, and then the group that the server says is newer.
-/// It serves no state as new as the one read meanwhile, so the second answer counts.
+/// The server says that the group is newer, but serves no state as new as the one
+/// read meanwhile. The second such answer counts.
 #[test]
 fn a_group_may_be_overtaken_after_a_write_that_carries_a_folder() {
     let overtaken = [(1, Reads::Below(1)), (3, Reads::Group(5))];
-    let (asked, done) = repair(&[0, 1], &overtaken, true);
+    let (asked, done) = repair(&[0, 1], &[AFTER, AFTER], &overtaken, true);
     assert_eq!((asked, done.writes.len()), (2, 2), "{:?}", done.result);
     assert_eq!(done.group_reads(), 2, "{:?}", done.result);
     assert_refused("group", done.result, KeyingVerificationCode::Rollback);

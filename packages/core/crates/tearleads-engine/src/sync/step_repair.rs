@@ -351,6 +351,7 @@ impl RepairDocumentAncestorsStep {
         let Some(stale_level_id) = first_stale_kek_level_id(&target.projection) else {
             return Ok(None);
         };
+        self.rollback.settle();
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
