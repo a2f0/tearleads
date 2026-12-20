@@ -115,6 +115,41 @@ fn served_bundle_completion_and_citation_digests_match_typescript_kats() {
     );
 }
 
+/// Paths name a state by its key in the answer, so that has to be its hash.
+#[test]
+fn a_state_under_another_hash_is_refused() {
+    let (pub_k, priv_k) = ml_dsa87_keygen(&[0x11_u8; 32]).unwrap();
+    let grants = json!([{ "subjectType": "user", "subjectId": "admin-1", "accessLevel": "admin" }]);
+    let full =
+        build_signed_root_container_bundle("ctr-1", "org-1", &grants, "admin-1", &pub_k, &priv_k);
+    let served = to_served_access_manifest_bundle(&full).unwrap();
+    let decode = |key: &str| {
+        let response = json!({
+            "bundles": { key: served },
+            "omittedBundles": [],
+            "policyEvidenceByOrganization": { "org-1": { "organizationPayloads": [] } },
+            "results": [{
+                "containerId": "ctr-1",
+                "projection": {
+                    "containerId": "ctr-1", "organizationId": "org-1", "path": [key],
+                    "containerKeks": [{
+                        "containerId": "ctr-1", "containerKeyEpochId": "kek-1",
+                        "containerManifestHistory": [key], "epoch": 1,
+                    }],
+                },
+            }],
+        });
+        let held = HeldProjectionCitations::default();
+        decode_container_writer_projections_batch(&response, &["ctr-1".to_owned()], &held).map(drop)
+    };
+    decode(full["manifestHash"].as_str().unwrap()).unwrap();
+    let refused = decode(&"f".repeat(64)).unwrap_err().to_string();
+    assert!(
+        refused.contains("disagrees with bundles map key"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations() {
     let (pub_k, priv_k) = ml_dsa87_keygen(&[0x11_u8; 32]).unwrap();
