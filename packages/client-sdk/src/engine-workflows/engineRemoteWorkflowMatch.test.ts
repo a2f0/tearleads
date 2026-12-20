@@ -8,6 +8,8 @@ import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
 import {
   EngineRemoteWorkflowError,
   isOutdatedOrganizationError,
+} from "./engineRemoteWorkflowError";
+import {
   waitForHttpSlotFree,
   wasDroppedWhileStarting,
 } from "./engineRemoteWorkflowMatch";

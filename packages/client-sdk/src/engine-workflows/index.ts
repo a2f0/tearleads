@@ -233,11 +233,11 @@ export {
   runTypedRemoteWorkflow,
   runWithPolicy,
 } from "./engineRemoteWorkflow";
+export { isEngineSyncHttpBusyError } from "./engineRemoteWorkflowError";
 export {
   awaitWorkflowCompletion,
   extractStartedWorkflowId,
   findMatchingBufferedResult,
-  isEngineSyncHttpBusyError,
   isFreshWorkflowResult,
   type MatchingWorkflowPredicate,
   recordConsumedWorkflowRequestId,
