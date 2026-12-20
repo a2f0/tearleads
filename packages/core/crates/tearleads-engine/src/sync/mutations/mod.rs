@@ -31,6 +31,7 @@ mod plan_revoke;
 mod plan_share;
 mod projection_citations;
 mod projection_replay;
+mod projection_signers;
 /// Cryptographic verification of container and document writer projections.
 pub(super) mod projection_verify;
 pub(in crate::sync) mod projection_verify_doc;

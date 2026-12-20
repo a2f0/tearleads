@@ -73,8 +73,11 @@ impl HeldPeople {
         vouched: &VouchedUsers,
     ) -> Result<(), SyncError> {
         let is_one = |person: &UnstoredIdentity| vouched.contains(person.user_id());
-        let (those, rest) = std::mem::take(&mut self.0).into_iter().partition(is_one);
+        let (those, rest): (Vec<_>, _) = std::mem::take(&mut self.0).into_iter().partition(is_one);
         self.0 = rest;
+        if those.is_empty() {
+            return Ok(());
+        }
         let stored = run_sync_savepoint(deps.storage, "store_identity", |tx| {
             Self(those).store_in(tx, vouched)
         })?;

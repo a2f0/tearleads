@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, collect_btree_set, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -22,6 +22,7 @@ use super::projection_citations::assert_served_ancestors_descend_from_citations;
 use super::projection_replay::{
     VerificationMemo, VerifiedContainerNode, verify_container_bundle_memoized,
 };
+use super::projection_signers::container_signers;
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
@@ -69,10 +70,6 @@ pub(in crate::sync) fn signers_of_container_projection(
         &mut memo,
     )?;
     Ok(container_signers(&memo))
-}
-
-pub(super) fn container_signers(memo: &VerificationMemo) -> BTreeSet<String> {
-    collect_btree_set(memo.iter().map(|(_, node)| node.signer_user_id.clone()))
 }
 
 pub(super) fn verify_container_writer_projection_with_memo(

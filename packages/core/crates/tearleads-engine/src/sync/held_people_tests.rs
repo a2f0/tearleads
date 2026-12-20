@@ -10,7 +10,9 @@ use tearleads_core::keying::KeyingVerificationCode;
 use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response, share_container_to,
+};
 use crate::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan, signer_keys_for,
@@ -24,7 +26,9 @@ use crate::test_support::TestRng;
 
 use super::SyncError;
 use super::device_chain::FetchedDeviceChainPages;
-use super::executor_trust::fetch_and_verify_container_projection;
+use super::executor_trust::{
+    fetch_and_verify_container_projection, fetch_and_verify_document_projection,
+};
 use super::held_people::HeldPeople;
 use super::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, build_container_rekey_plan,
@@ -32,6 +36,7 @@ use super::mutations::{
 };
 use super::named_identity::UnstoredIdentity;
 use super::projections_wire::HeldProjectionCitations;
+use super::served_organization_tests::{DOCUMENT, document_in};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, stop};
 use super::step_recipient_refresh_identity_tests::{
@@ -109,6 +114,23 @@ impl Here {
             &mut authed_mock_client(&mut http, &CLOCK),
             &mut HeldProjectionCitations::default(),
             FOLDER,
+            SIGNED_AT,
+        )
+        .map(drop)
+    }
+
+    /// Reads `document` from a server that introduces `person`.
+    fn read_document(&mut self, document: &Value, person: &UserActor) -> Result<(), SyncError> {
+        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+            introduce_signer(person, request)
+                .unwrap_or_else(|| encode_document_query_response(document))
+        });
+        fetch_and_verify_document_projection(
+            &mut self.lane,
+            &mut self.org.storage,
+            &mut authed_mock_client(&mut http, &CLOCK),
+            &mut HeldProjectionCitations::default(),
+            DOCUMENT,
             SIGNED_AT,
         )
         .map(drop)
@@ -286,6 +308,66 @@ fn a_real_folder_that_is_not_below_introduces_nobody() {
     // The folder itself is fine.
     here.read(&elsewhere, &erin).unwrap();
     assert!(here.stored_key(ERIN).is_some());
+}
+
+/// The server sends a folder along that the document does not refer to, and says that Erin
+/// has made it.
+#[test]
+fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
+    let [_, invented] = two_erins();
+    let unrelated = make_root_plan(&mut TestRng(6), ORG, "ctr-unrelated", &invented);
+    let unrelated = unrelated.writer_projection;
+    let public = json!({ "containerId": "ctr-unrelated", "containerKeyEpoch": 1, "path": unrelated["path"] });
+    // The document's own folder with a higher number, which does not come after the real one.
+    let first = make_root_plan(&mut TestRng(6), ORG, FOLDER, &invented).writer_projection;
+    let later = rekeyed_by(&invented, &first, [&invented, &invented]);
+    assert_eq!(later["path"][0]["state"]["epoch"], 2);
+    let none = json!([]);
+    for (field, folder, earlier) in [
+        ("documentManifestContainerPaths", &unrelated["path"], &none),
+        (
+            "documentManifestContainerPaths",
+            &later["path"],
+            &first["path"],
+        ),
+        ("linkedContainerPublicPaths", &public, &none),
+        ("authorizingContainerPaths", &unrelated, &none),
+    ] {
+        let mut here = Here::new();
+        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &here.alice).writer_projection;
+        assert_eq!(root["path"][0]["state"]["epoch"], 1);
+        let mut document = document_in(&here.alice, &root);
+        document["documentContainerManifestHistory"] = earlier.clone();
+        let folders = document[field].as_array_mut().unwrap();
+        folders.push(folder.clone());
+        here.read_document(&document, &invented).unwrap();
+        here.assert_knows_nothing_of(ERIN, field);
+    }
+}
+
+/// Erin gave the folder a new key after the document was made, or she made the document.
+#[test]
+fn a_document_introduces_whoever_changed_its_folder_since() {
+    let [erin, _] = two_erins();
+    for case in ["folder", "document"] {
+        let mut here = Here::new();
+        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &here.alice).writer_projection;
+        let recipient = ContainerShareRecipient::User {
+            target: &erin.target,
+            access_level: "write",
+        };
+        let rng = &mut SplitMixRng(9);
+        let (folder, _) = share_container_to(rng, &root, &here.alice, &recipient, SIGNED_AT);
+        let mut document = document_in(&here.alice, &folder);
+        if case == "folder" {
+            let newest = rekeyed_by(&erin, &folder, [&here.alice, &erin]);
+            document["authorizingContainerPaths"] = json!([newest]);
+        } else {
+            document = document_in(&erin, &folder);
+        }
+        here.read_document(&document, &erin).unwrap();
+        assert!(here.stored_key(ERIN).is_some(), "{case}");
+    }
 }
 
 /// Somebody is held back, and the lane reads a newer list of their devices meanwhile.
