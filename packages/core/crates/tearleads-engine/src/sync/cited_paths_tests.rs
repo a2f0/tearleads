@@ -6,8 +6,9 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
 use super::cited_paths::{
-    CitedPathFloors, build_authorization_json_for_dependencies, pack_container_paths,
-    reconstruct_cited_container_paths,
+    CitedPathFloors, build_authorization_json_for_dependencies,
+    index_all_verified_projection_manifests, index_verified_projection_manifests,
+    pack_container_paths, reconstruct_cited_container_paths,
 };
 use super::document_sync_types::DocumentWriteAuthorizationEvidence;
 
@@ -269,4 +270,32 @@ fn authorization_json_for_dependencies_scopes_paths_and_refuses_unknown_hash() {
         SyncError::Keying(ref r)
             if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency))
     ));
+}
+
+#[test]
+fn the_index_for_key_bundles_adds_public_paths_and_what_events_cite() {
+    let state = |hash: &str, previous: Option<&str>, cited: &[&str]| {
+        json!({
+            "manifestHash": hash,
+            "event": {
+                "event": { "previousManifestHash": previous, "dependencyManifestHashes": cited },
+            },
+        })
+    };
+    let projection = json!({
+        "authorizingContainerPaths": [{ "path": [state("open", None, &["cited"])] }],
+        "linkedContainerPublicPaths": [{ "path": [state("public", Some("earlier"), &[])] }],
+        "documentContainerManifestHistory": [
+            state("cited", None, &[]), state("earlier", None, &[]), state("stray", None, &[]),
+        ],
+    });
+    let hashes = |index: StringMap<&Value>| {
+        let mut hashes: Vec<String> = index.iter().map(|(hash, _)| hash.clone()).collect();
+        hashes.sort();
+        hashes
+    };
+    let (_, all) = index_all_verified_projection_manifests(&projection);
+    assert_eq!(hashes(all), ["cited", "earlier", "open", "public"]);
+    let (_, opened) = index_verified_projection_manifests(&projection);
+    assert_eq!(hashes(opened), ["open"]);
 }

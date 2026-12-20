@@ -369,7 +369,8 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
 
 /// Cryptographically verifies a signed `DocumentContentKeyBundleResponse`
 /// (including `signedBundle`, `predecessorBridge`, `sealedKeyring`, and
-/// ML-DSA-87 signature obligations settled FIRST).
+/// ML-DSA-87 signature obligations settled FIRST). It does not say who may sign
+/// the bundle: use it on a bundle that this device signed itself.
 ///
 /// # Errors
 /// Returns [`SyncError`] on shape, signature, commitment, bridge, or keyring refusal.
@@ -379,7 +380,7 @@ pub fn verify_signed_document_content_key_bundle(
     expected_organization_id: &str,
     require_sealed_keyring: bool,
 ) -> Result<VerifiedDocumentKeyBundleSummary, SyncError> {
-    verify_signed_document_content_key_bundle_with_opening(
+    verify_content_key_bundle_signature(
         bundle_response,
         signer_public_key,
         expected_organization_id,
@@ -388,14 +389,13 @@ pub fn verify_signed_document_content_key_bundle(
     )
 }
 
-/// Cryptographically verifies a signed `DocumentContentKeyBundleResponse`,
-/// checking `signedBundle.linkSetManifestHash` against `expected_opening_manifest_hash`
-/// when provided (for carried bundles after a non-rotating `document.link`) or
-/// `bundle_response.linkSetManifestHash` when `None`.
+/// Verifies what a bundle's signature covers, not who may sign it: a served
+/// bundle has to pass `verify_content_key_bundle`. A bundle that a non-rotating
+/// `document.link` carried was signed for `expected_opening_manifest_hash`.
 ///
 /// # Errors
 /// Returns [`SyncError`] on shape, signature, commitment, bridge, or keyring refusal.
-pub fn verify_signed_document_content_key_bundle_with_opening(
+pub(super) fn verify_content_key_bundle_signature(
     bundle_response: &Value,
     signer_public_key: &[u8],
     expected_organization_id: &str,

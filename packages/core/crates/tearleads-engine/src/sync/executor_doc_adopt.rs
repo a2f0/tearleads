@@ -276,8 +276,27 @@ fn is_awaited_by_pending_create<S: StoragePort + ?Sized>(
     Ok(true)
 }
 
+pub(super) struct ListedDocument {
+    pub(super) record: Box<DocumentRecord>,
+    /// The listing is not older than the record, so its folders count.
+    pub(super) is_current: bool,
+    /// The listing shows another access state than the record held before it.
+    pub(super) state_changed: bool,
+}
+
+impl ListedDocument {
+    /// A record that this listing was the first to name.
+    const fn first(record: Box<DocumentRecord>) -> Self {
+        Self {
+            record,
+            is_current: true,
+            state_changed: false,
+        }
+    }
+}
+
 pub(super) enum ResolvedDiscoveredDoc {
-    Upsert(Box<DocumentRecord>, bool),
+    Upsert(ListedDocument),
     /// The listing names a pending create, which has to be sent again first.
     DeferredCreateRetry,
     Ignore,
@@ -295,15 +314,23 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<ResolvedDiscoveredDoc, RepoError> {
     if let Some(mut doc) = find_document_by_server_id(tx, app_kind, &item.id)? {
-        let is_fresh = item.current_access_epoch >= doc.access_epoch;
-        if is_fresh {
+        let state_changed = doc
+            .access_state_hash
+            .as_ref()
+            .is_some_and(|held| *held != item.current_access_state_hash);
+        let is_current = item.current_access_epoch >= doc.access_epoch;
+        if is_current {
             doc.access_epoch = item.current_access_epoch;
             doc.access_state_hash = Some(item.current_access_state_hash.clone());
             doc.effective_access_level
                 .clone_from(&item.effective_access_level);
         }
         now_iso.clone_into(&mut doc.updated_at);
-        return Ok(ResolvedDiscoveredDoc::Upsert(Box::new(doc), is_fresh));
+        return Ok(ResolvedDiscoveredDoc::Upsert(ListedDocument {
+            record: Box::new(doc),
+            is_current,
+            state_changed,
+        }));
     }
     if is_awaited_by_pending_create(tx, app_kind, container_id, item, now_iso)? {
         return Ok(ResolvedDiscoveredDoc::DeferredCreateRetry);
@@ -311,13 +338,12 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     if get_document(tx, app_kind, &item.id)?.is_some() {
         return Ok(ResolvedDiscoveredDoc::Ignore);
     }
-    Ok(ResolvedDiscoveredDoc::Upsert(
+    Ok(ResolvedDiscoveredDoc::Upsert(ListedDocument::first(
         Box::new(build_discovered_document_record(
             app_kind,
             item.id.clone(),
             item,
             now_iso,
         )),
-        true,
-    ))
+    )))
 }

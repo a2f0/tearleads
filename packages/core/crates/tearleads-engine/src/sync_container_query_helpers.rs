@@ -87,6 +87,27 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
                 .collect()
         })
         .unwrap_or_default();
+    let mut cite = |bundle: &Value| {
+        let hash = bundle["manifestHash"].as_str().unwrap().to_owned();
+        bundles.insert(
+            hash.clone(),
+            to_served_access_manifest_bundle(bundle).unwrap(),
+        );
+        Value::String(hash)
+    };
+    let wire_cited_paths: Vec<Value> = doc_proj
+        .get("documentManifestContainerPaths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|path| path.as_array().unwrap().iter().map(&mut cite).collect())
+        .collect();
+    let wire_earlier: Vec<Value> = doc_proj["documentContainerManifestHistory"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(&mut cite)
+        .collect();
     let wire_auth: Vec<Value> = doc_proj["authorizingContainerPaths"]
         .as_array()
         .unwrap()
@@ -106,8 +127,8 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
                     "organizationId": oid,
                     "documentManifest": dm_hash,
                     "documentManifestHistory": wire_doc_hist,
-                    "documentContainerManifestHistory": [],
-                    "documentManifestContainerPaths": [],
+                    "documentContainerManifestHistory": wire_earlier,
+                    "documentManifestContainerPaths": wire_cited_paths,
                     "authorizingContainerPaths": wire_auth,
                     "linkedContainerPublicPaths": wire_public_paths,
                     "contentKeyBundle": doc_proj["contentKeyBundle"],

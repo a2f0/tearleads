@@ -23,6 +23,7 @@ use tearleads_client::repos::verdicts::get_document_sync_progress;
 
 use super::containers_apply::frontier_covers_through_version;
 use super::containers_wire::{ContainerDocumentSummaryWire, ContainerSummaryWire};
+use super::executor_doc_adopt::ListedDocument;
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 
 /// Whether the updates that `record` holds and has judged are at least as many
@@ -49,7 +50,7 @@ fn has_read_updates<S: StoragePort + ?Sized>(
 }
 
 /// Reports whether a listed document has to sync, and calls `owe` to store the
-/// debt if the listing shows updates that `record` has not read.
+/// debt if the listing shows updates or an access state that `record` has not read.
 ///
 /// A record that never synced owes nothing here: every start asks for it anyway.
 fn owe_read_if_behind<S: StoragePort + ?Sized>(
@@ -58,12 +59,13 @@ fn owe_read_if_behind<S: StoragePort + ?Sized>(
     record: &DocumentRecord,
     document_id: &str,
     update_count: i64,
+    state_changed: bool,
     owe: impl FnOnce(&mut S) -> Result<(), RepoError>,
 ) -> Result<bool, RepoError> {
     if record.snapshot_end_version.is_empty() {
         return Ok(true);
     }
-    if has_read_updates(tx, app_kind, record, document_id, update_count)? {
+    if !state_changed && has_read_updates(tx, app_kind, record, document_id, update_count)? {
         return Ok(update_count != 0 && has_queued_history_updates(tx, app_kind, &record.local_id)?);
     }
     owe(tx)?;
@@ -71,27 +73,40 @@ fn owe_read_if_behind<S: StoragePort + ?Sized>(
 }
 
 /// Reports whether a listed note has to sync, and stores what it owes.
+///
+/// This does not ask whether the listing is older than the record: a listing
+/// that looks old must not move folders or rights, but its watermark moves on
+/// all the same, and an unneeded read costs less than a missed edit.
 pub(super) fn owe_listed_document_read<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
-    record: &DocumentRecord,
+    listed: &ListedDocument,
     item: &ContainerDocumentSummaryWire,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
-    owe_read_if_behind(tx, app_kind, record, &item.id, item.update_count, |tx| {
-        request_document_listing_revalidations(
-            tx,
-            &[DocumentListingRevalidation {
-                local_id: record.local_id.clone(),
-                document_id: item.id.clone(),
-                advertised_update_count: item.update_count,
-                advertised_access_epoch: item.current_access_epoch,
-                // The stored row keeps its revision unless one of the two grew.
-                revision: format!("{}:{}", item.current_access_epoch, item.update_count),
-                requested_at: now_iso.to_owned(),
-            }],
-        )
-    })
+    let record = &listed.record;
+    owe_read_if_behind(
+        tx,
+        app_kind,
+        record,
+        &item.id,
+        item.update_count,
+        listed.state_changed,
+        |tx| {
+            request_document_listing_revalidations(
+                tx,
+                &[DocumentListingRevalidation {
+                    local_id: record.local_id.clone(),
+                    document_id: item.id.clone(),
+                    advertised_update_count: item.update_count,
+                    advertised_access_epoch: item.current_access_epoch,
+                    // The stored row keeps its revision unless one of the two grew.
+                    revision: format!("{}:{}", item.current_access_epoch, item.update_count),
+                    requested_at: now_iso.to_owned(),
+                }],
+            )
+        },
+    )
 }
 
 /// Stores that a note has to be read once. Its create was committed while the
@@ -133,6 +148,7 @@ pub(super) fn owe_listed_metadata_read<S: StoragePort + ?Sized>(
         &record,
         document_id,
         count,
+        false,
         |tx| {
             request_container_metadata_revalidation(
                 tx,

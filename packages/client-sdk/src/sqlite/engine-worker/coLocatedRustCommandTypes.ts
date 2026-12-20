@@ -13,6 +13,11 @@ export type CoLocatedRustEngineCommand = OmitId<
 >;
 
 export interface CoLocatedRustWorkerPushHandlers {
+  /**
+   * Another engine serves this tab now. It knows nothing that the one before
+   * held in memory: no open documents, no credentials, no sync.
+   */
+  readonly onEngineRestart?: () => void;
   readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;

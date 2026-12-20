@@ -1,4 +1,4 @@
-import { afterEach, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import {
   expectAccess,
@@ -94,5 +94,37 @@ test("a device that has not heard of a new admin removes them from a group", asy
   holdDirectory(behind);
   await world.addToGroup(alice, { id: admins.groupId, name: "Admins" }, bob);
   await world.removeFromGroup(alice, editors, bob, behind);
+  expectNoSecurityIncidents(world);
+}, 180_000);
+
+// Whoever leaves keeps the keys from before, so the name may only be sealed with
+// the key from after. The person who typed it should not notice.
+test("a new group is created while people leave the organization", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  const carol = await world.register("carol");
+  await world.addToOrganization(alice, bob);
+  await world.addToOrganization(alice, carol);
+  const behind = await world.newDevice(alice);
+  const known = await behind.sdk.organizations.loadDirectoryAndGroups();
+  const id = known?.memberGroupId;
+  if (!id) throw new Error("Alice has no Members group");
+  world.model.addGroup(id, [alice.userId, bob.userId, carol.userId]);
+  await behind.idle();
+
+  // The device still has the folder from before Bob left. It finds that out from the
+  // directory and reads the folder again, which Carol has left by then as well.
+  await world.removeFromGroup(alice, { id, name: "Members" }, bob);
+  await behind.idle();
+  const read = behind.transport.hold("before-request", (request) =>
+    request.path.endsWith("/containers/writer-projections/query"),
+  );
+  const created = behind.sdk.organizations.createGroup("Family Care");
+  await read.wait();
+  await world.removeFromGroup(alice, { id, name: "Members" }, carol);
+  read.release();
+
+  expect((await created).name).toBe("Family Care");
   expectNoSecurityIncidents(world);
 }, 180_000);

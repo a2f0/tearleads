@@ -126,8 +126,9 @@ const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
 ///   server `documentId` exists.
 /// - `document_id`: Server document id once the record is known remotely, or
 ///   `null` while the document is local-only.
-/// - `access_epoch`: Latest access epoch persisted for the document. Defaults to
-///   the initial epoch.
+/// - `access_epoch`: Epoch of the document's access manifest, from its last sync or
+///   from a listing at that epoch or a later one. It is not the epoch of the
+///   content key, which a key renewal raises alone. Defaults to the initial epoch.
 /// - `access_state_hash`: Current document access/manifest state hash returned by
 ///   sync, when known.
 /// - `effective_access_level`: This user's access to the document as the server

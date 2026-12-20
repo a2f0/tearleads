@@ -1,0 +1,52 @@
+//! Which of the older document keys in a pulled page a sync pass may use.
+
+use serde_json::Value;
+
+use super::SyncError;
+use super::document_stale_heal_seal::extract_doc_org_id;
+use super::document_stale_heal_support::req_field;
+use super::mutations::projection_verify_doc::verify_content_key_bundle;
+use super::mutations::projection_verify_doc_key::KeyBundleEvidence;
+use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::step_projection_checkpoints::record_keying_security_incident;
+
+/// Refuses a page with an `older` key that no writer of the document signed, and
+/// records a security incident. The projection, with the current key, was
+/// verified when it was fetched.
+///
+/// A second key for an epoch is no reason to refuse one: after the server was
+/// restored from a backup, a writer makes the keys again that it lost.
+pub(super) fn verify_older_document_keys<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    doc_projection: &Value,
+    older: &[Value],
+) -> Result<(), SyncError> {
+    if older.is_empty() {
+        return Ok(());
+    }
+    let document_id = req_field(doc_projection, "documentId", "document projection")?;
+    let organization_id = extract_doc_org_id(doc_projection)?;
+    let evidence = KeyBundleEvidence::of_verified_projection(doc_projection, &organization_id)?;
+    let verdict = older.iter().try_for_each(|bundle| {
+        verify_content_key_bundle(
+            bundle,
+            document_id,
+            &evidence,
+            deps.exec.signer_public_keys(),
+            deps.exec.group_policies(),
+        )
+    });
+    if let Err(err) = &verdict {
+        record_keying_security_incident(
+            deps.storage,
+            Some(deps.env.api_origin),
+            "document.sync",
+            "document",
+            Some(document_id),
+            Some(&organization_id),
+            err,
+            deps.env.now_iso,
+        );
+    }
+    verdict
+}

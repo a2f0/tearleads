@@ -313,9 +313,9 @@ fn new_names_use_the_current_key_of_the_last_container() {
     }
 }
 
-/// The last container may carry the signature of an admin who has since left.
+/// Earlier states of the container carry the signatures of admins who have since left.
 #[test]
-fn former_admins_still_vouch_for_the_container() {
+fn the_directory_knows_the_admins_who_have_left() {
     let mut org = Organization::new();
     let administrators = |org: &mut Organization| {
         directory_group_policies(
