@@ -402,7 +402,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ],
         [
           {
-            expectedReferences: [HEAD],
             operation: "loadPolicyHistory",
             organizationId: ORG_ID,
             principalId: GROUP_ID,

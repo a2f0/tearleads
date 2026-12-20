@@ -6,15 +6,15 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use serde_json::json;
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin::policy_mutations::{
-    OrgDirectorySuccessorInput, SignPrincipalPolicyInput,
-    build_organization_directory_successor_policy, sign_principal_policy_request,
+    OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
 };
 use crate::admin::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, SignedPrincipalPolicyOutput,
-    encode_organization_authority_descriptor,
+    parse_organization_authority_descriptor,
 };
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
@@ -269,8 +269,6 @@ fn a_new_device_takes_a_state_that_an_admin_of_the_organization_signed() {
 fn a_new_device_refuses_a_directory_that_names_another_organization() {
     let mut world = SignedByAnAdmin::new("group-authority-misnamed");
     let install = &mut world.install;
-    let projection = [install.founder.projection("admin")];
-    let first = snapshot_from_output(&install.directory, projection.to_vec(), Vec::new());
     let [misnamed, named] = [OTHER_ORG, ORG_ID].map(|organization_id| {
         let descriptor = OrganizationAuthorityDescriptor {
             organization_id: organization_id.to_owned(),
@@ -278,29 +276,33 @@ fn a_new_device_refuses_a_directory_that_names_another_organization() {
             member_group_id: MEMBER_GRP.to_owned(),
             group_heads: vec![world.admins.head.clone(), install.held.head.clone()],
         };
-        let input = SignPrincipalPolicyInput {
-            principal_type: "organization",
-            principal_id: ORG_ID,
-            version: 1,
-            prev_state_hash: None,
-            key_epoch: 1,
-            encapsulation_public_key: &first.encapsulation_public_key,
-            key_fingerprint: &first.head.key_fingerprint,
-            payload_ciphertext: &encode_organization_authority_descriptor(&descriptor).unwrap(),
-            external_authority: None,
-            signed_at: NOW_ISO,
-            projection: &projection,
-            grants: &[],
-            member_envelopes: &first.member_envelopes,
-            container_mutations: None,
-        };
-        let signer = install.founder.root_signer();
-        sign_principal_policy_request(&mut TestRng(76), &signer, &input, None).unwrap()
+        install.sign_directory(&descriptor, None)
     });
     install.serve_directory(&[&misnamed]);
     install.assert_refused(ORG_ID, "is of another principal");
     install.serve_directory(&[&named]);
     install.read_folder();
+}
+
+/// Alice signed the policy for her organization, but its directory says that it is
+/// another's. The states it names say nothing about the groups of this one.
+#[test]
+fn a_directory_of_another_organization_is_not_taken_for_an_outdated_one() {
+    let mut install = Install::new("page-misnamed", MEMBER_GRP);
+    let (db, hash) = (&mut install.db, "2".repeat(64));
+    let newer = advance_principal_policy_checkpoint;
+    let _ = newer(db, "group", MEMBER_GRP, ORG_ID, 2, &hash, NOW_ISO).unwrap();
+    let directory = install.directory.clone();
+    let payload = &directory.request_json["encryptedPayload"]["ciphertext"];
+    let mut misnamed = parse_organization_authority_descriptor(payload.as_str().unwrap()).unwrap();
+    FOREIGN.clone_into(&mut misnamed.organization_id);
+    let next = install.sign_directory(&misnamed, Some(&directory.head.state_hash));
+    install.serve_directory(&[&directory, &next]);
+    let refused = install.load(MEMBER_GRP, false).map(|_| ()).unwrap_err();
+    assert!(
+        refused.to_string().contains("names another organization"),
+        "{refused}"
+    );
 }
 
 /// Someone who is in no group of the organization, as after a folder was shared

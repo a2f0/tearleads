@@ -77,73 +77,89 @@ where
     directory_in(payload_ct, organization_id)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn load_staged_admins_external_authority<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    signers: &mut Vec<PrincipalPolicySignerKey>,
-    admin_group_id: Option<&str>,
-    member_group_id: &str,
-    admins_pin: Option<&str>,
-) -> Result<Option<Value>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let Some(agid) = admin_group_id.filter(|id| *id != member_group_id) else {
-        return Ok(None);
-    };
-    let admins = fetch_and_verify_staged_policy(
-        storage, client, cache, signers, "group", agid, admins_pin, None,
-    )?;
-    Ok(Some(build_external_authority_from_entries(
-        &admins.head,
-        &admins.entries,
-    )?))
+/// The state that `directory` names for a group.
+fn named_state<'a>(directory: &'a OrganizationAuthorityDescriptor, id: &str) -> Option<&'a str> {
+    let head = directory.group_heads.iter().find(|h| h.principal_id == id);
+    head.map(|head| head.state_hash.as_str())
 }
 
+/// Reads the `Members` group of `directory`, the organization's signed policy. The
+/// history has to contain the state that the policy names and may go further.
+/// `asked_for` only says what to fetch: whoever runs the server chose it, and
+/// every state of another history can be signed as well.
 #[allow(clippy::too_many_arguments)]
-fn retry_members_with_org_admins_authority<S, H, K>(
+fn read_members<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     cache: &mut StagedAdmissionCache,
     signers: &mut Vec<PrincipalPolicySignerKey>,
-    organization_id: &str,
-    member_group_id: &str,
-    members_pin: Option<&str>,
+    directory: &OrganizationAuthorityDescriptor,
+    asked_for: Option<&str>,
+    external_authority: Option<&Value>,
 ) -> Result<VerifiedStagedPolicy, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let desc =
-        fetch_staged_org_authority_descriptor(storage, client, cache, signers, organization_id)?;
-    let admins_hash = desc
-        .group_heads
-        .iter()
-        .find(|h| h.principal_id == desc.admin_group_id)
-        .map(|h| h.state_hash.clone());
-    let fallback_ext = load_staged_admins_external_authority(
-        storage,
-        client,
-        cache,
-        signers,
-        Some(desc.admin_group_id.as_str()),
-        member_group_id,
-        admins_hash.as_deref(),
-    )?;
-    fetch_and_verify_staged_policy(
+    let id = &directory.member_group_id;
+    let members = fetch_and_verify_staged_policy(
         storage,
         client,
         cache,
         signers,
         "group",
-        member_group_id,
-        members_pin,
-        fallback_ext.as_ref(),
+        id,
+        asked_for,
+        external_authority,
+    )?;
+    let hashes = members.entries.iter();
+    let mut hashes = hashes.map(|it| it.pointer("/state/stateHash").and_then(Value::as_str));
+    let named = named_state(directory, id);
+    if named.is_none() || !hashes.any(|hash| hash == named) {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::HashMismatch,
+            "Members history lacks the state that the organization's policy names",
+        )));
+    }
+    Ok(members)
+}
+
+/// Reads `Members` again at the state that the organization's newest policy names,
+/// with the `Admins` that its states may cite.
+fn read_members_again<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    signers: &mut Vec<PrincipalPolicySignerKey>,
+    organization_id: &str,
+) -> Result<VerifiedStagedPolicy, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let directory =
+        fetch_staged_org_authority_descriptor(storage, client, cache, signers, organization_id)?;
+    let admins = fetch_and_verify_staged_policy(
+        storage,
+        client,
+        cache,
+        signers,
+        "group",
+        &directory.admin_group_id,
+        named_state(&directory, &directory.admin_group_id),
+        None,
+    )?;
+    let authority = build_external_authority_from_entries(&admins.head, &admins.entries)?;
+    read_members(
+        storage,
+        client,
+        cache,
+        signers,
+        &directory,
+        named_state(&directory, &directory.member_group_id),
+        Some(&authority),
     )
 }
 
@@ -167,11 +183,7 @@ where
 {
     validate_path_segment(organization_id, "organizationId")?;
     let mut signers = seed_signers.to_vec();
-    let held = match explicit_members_group_id {
-        Some(_) => held_directory(storage, organization_id)?,
-        None => None,
-    };
-    let desc = match held {
+    let directory = match held_directory(storage, organization_id)? {
         Some(held) => held,
         None => fetch_staged_org_authority_descriptor(
             storage,
@@ -181,70 +193,34 @@ where
             organization_id,
         )?,
     };
-    let find_head = |pid: &str| {
-        let mut heads = desc.group_heads.iter();
-        heads
-            .find(|h| h.principal_id == pid)
-            .map(|h| h.state_hash.clone())
-    };
-    let explicit_hash = explicit_members_state_hash.map(str::to_owned);
-    let (members_pin, admin_group_id, admins_pin) = match explicit_members_group_id {
-        // The server's list only calls the group Members.
-        Some(mgid) if mgid != desc.member_group_id => {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::Unauthorized,
-                "explicit membersGroupId disagrees with organization authority descriptor",
-            )));
-        }
-        Some(_) => (explicit_hash, None, None),
-        None => (
-            explicit_hash.or_else(|| find_head(&desc.member_group_id)),
-            Some(desc.admin_group_id.clone()),
-            find_head(&desc.admin_group_id),
-        ),
-    };
-    let member_group_id = desc.member_group_id;
-    let ext_authority = load_staged_admins_external_authority(
+    // The server's list only calls the group Members.
+    if explicit_members_group_id.is_some_and(|id| id != directory.member_group_id) {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Unauthorized,
+            "explicit membersGroupId disagrees with organization authority descriptor",
+        )));
+    }
+    let members = match read_members(
         storage,
         client,
         cache,
         &mut signers,
-        admin_group_id.as_deref(),
-        &member_group_id,
-        admins_pin.as_deref(),
-    )?;
-    let members = match fetch_and_verify_staged_policy(
-        storage,
-        client,
-        cache,
-        &mut signers,
-        "group",
-        &member_group_id,
-        members_pin.as_deref(),
-        ext_authority.as_ref(),
+        &directory,
+        explicit_members_state_hash,
+        None,
     ) {
-        Ok(verified) => verified,
-        // Another authority can vouch for an entry, but not against the checkpoint.
-        Err(err @ SyncError::Keying(_))
-            if ext_authority.is_none() && !contradicts_checkpoint(&err) =>
-        {
-            retry_members_with_org_admins_authority(
-                storage,
-                client,
-                cache,
-                &mut signers,
-                organization_id,
-                &member_group_id,
-                members_pin.as_deref(),
-            )?
+        // Another authority can vouch for an entry, and a newer policy can name
+        // the state, but neither helps against the checkpoint.
+        Err(err @ SyncError::Keying(_)) if !contradicts_checkpoint(&err) => {
+            read_members_again(storage, client, cache, &mut signers, organization_id)?
         }
-        Err(err) => return Err(err),
+        first => first?,
     };
     let current_member_envelopes = members.current_member_envelopes.ok_or_else(|| {
         SyncError::protocol("Members policy history missing currentMemberEnvelopes")
     })?;
     Ok(VerifiedMembersHistory {
-        member_group_id,
+        member_group_id: directory.member_group_id,
         head: members.head,
         entries: members.entries,
         current_projection: members.current_projection,

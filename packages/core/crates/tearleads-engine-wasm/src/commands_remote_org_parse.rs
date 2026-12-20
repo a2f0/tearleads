@@ -23,7 +23,7 @@ use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
 #[cfg(test)]
 use crate::commands_remote_org_groups_parse::{
-    parse_group_commit_spec, parse_head_ref, parse_owned_signer, req_obj_field, req_u64_field,
+    parse_group_commit_spec, parse_owned_signer, req_obj_field, req_u64_field,
 };
 #[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -324,19 +324,6 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
         .and_then(Value::as_array)
         .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
     let signers = parse_policy_signers_array(signers_arr)?;
-    let expected_references = match params.get("expectedReferences") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .map(parse_head_ref)
-            .collect::<Result<Vec<_>, _>>()?,
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "'expectedReferences' must be an array",
-            ));
-        }
-    };
     Ok(OrgWorkflowSpec::LoadPolicyHistory {
         organization_id: req_str(params, "organizationId")?.to_owned(),
         principal_type: req_str(params, "principalType")?.to_owned(),
@@ -348,7 +335,6 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
             .filter(|v| v.is_object())
             .cloned(),
         signers,
-        expected_references,
         stage_id: opt_str(params, "stageId")?.map(str::to_owned),
     })
 }

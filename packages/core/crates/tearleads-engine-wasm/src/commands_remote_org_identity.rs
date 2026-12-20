@@ -61,7 +61,6 @@ pub(crate) fn prepare_load_policy_history(
         grant,
         known_current_state,
         signers,
-        expected_references,
         stage_id,
     } = spec
     else {
@@ -86,7 +85,7 @@ pub(crate) fn prepare_load_policy_history(
         },
         signers: merge_trusted_signers(signers, executor),
         external_authority: None,
-        expected_references,
+        expected_references: Vec::new(),
         now_epoch_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
     };
     Ok(PreparedRead::Remote(if is_group {

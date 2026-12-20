@@ -130,11 +130,6 @@ function applyPolicyHistoryFields(
   if (input.knownCurrentState != null) {
     req.knownCurrentStateJson = JSON.stringify(input.knownCurrentState);
   }
-  if (input.expectedReferences != null) {
-    req.expectedReferences = input.expectedReferences.map(
-      encodePrincipalHeadRef,
-    );
-  }
 }
 
 function applyPolicyHistoryPageFields(

@@ -26,8 +26,7 @@ use crate::proto_remote_containers::{
 };
 use crate::proto_remote_org_groups::decode_group_commit;
 use crate::proto_remote_org_shared::{
-    decode_leave_members_head_proto, decode_policy_signers_proto, decode_principal_head_ref_proto,
-    decode_principal_signer_proto,
+    decode_leave_members_head_proto, decode_policy_signers_proto, decode_principal_signer_proto,
 };
 
 /// Decoded `RemoteOrgWorkflowRequest` payload routed by `commands_remote`.
@@ -183,11 +182,6 @@ fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, E
 fn decode_load_policy_history(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    let expected_references = req
-        .expected_references
-        .iter()
-        .map(|r| decode_principal_head_ref_proto(r, "expectedReferences"))
-        .collect::<Result<Vec<_>, _>>()?;
     Ok(OrgWorkflowSpec::LoadPolicyHistory {
         organization_id: require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?
             .to_owned(),
@@ -201,7 +195,6 @@ fn decode_load_policy_history(
             "knownCurrentState",
         )?,
         signers: decode_policy_signers_proto(&req.policy_signers)?,
-        expected_references,
         stage_id: opt_string(req.stage_id.as_deref(), "stageId")?,
     })
 }

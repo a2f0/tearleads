@@ -316,7 +316,6 @@ impl GroupHistoryReadStep {
     fn group(&self, named: &NamedGroup, admins: Option<&VerifiedPrincipalHistorySummary>) -> Phase {
         let read = PolicyHistoryRead {
             external_authority: admins.map(VerifiedPrincipalHistorySummary::external_authority),
-            expected_references: self.read.expected_references.clone(),
             ..self.named_read(&named.head)
         };
         let step = CaughtUpHistoryRead::new(read, named.head.state_hash.clone(), Reach::Cited);

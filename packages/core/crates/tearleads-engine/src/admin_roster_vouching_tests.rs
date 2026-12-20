@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
+use tearleads_client::repos::checkpoints::{
+    advance_principal_policy_checkpoint, get_principal_policy_checkpoint,
+};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
@@ -203,6 +205,94 @@ fn roster_vouching_refuses_a_group_that_is_only_listed_as_members() {
         assert!(!http.requests.iter().any(|it| it.starts_with(&path)));
         let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
         assert!(pin.is_none());
+    }
+}
+
+/// Eve is a contact of Alice's, and no admin. She founds a history of her own under
+/// the ID of Members and adds a Dave with keys of the server's. The server may show
+/// the real one to whoever asks for a state of it.
+#[test]
+fn roster_vouching_refuses_another_history_of_the_members_group() {
+    let mut rng = TestRng(46);
+    let (eve, [m1, m2], mut http) = eve_adds_dave(&mut rng);
+    let alice = RosterUser::create(&mut rng, ALICE);
+    http.register_user(&alice);
+    let admins = init_group(&mut rng, &alice.root_signer(), ADMIN_GRP, &alice);
+    let members = init_group(&mut rng, &alice.root_signer(), MEMBER_GRP, &alice);
+    let org = founded_by(&mut rng, &alice, [&admins, &members]);
+    http.register_policy("organization", ORG_ID, &[&org]);
+    http.register_policy("group", ADMIN_GRP, &[&admins]);
+    http.register_policy("group", MEMBER_GRP, &[&members]);
+    http.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
+    let forged = Some(m2.head.state_hash.as_str());
+    let contacts = [&alice, &eve].map(|user| user.pin(IdentityPinProvenance::Link));
+    for shows_the_real_one in [true, false] {
+        if !shows_the_real_one {
+            let real = &members.head.state_hash;
+            http.pinned_policies.retain(|(_, hash), _| hash != real);
+        }
+        for (group, hash) in [
+            (Some(MEMBER_GRP), forged),
+            (Some(MEMBER_GRP), None),
+            (None, forged),
+            (None, None),
+        ] {
+            let case = format!("{shows_the_real_one} {group:?} {hash:?}");
+            let dir = TempTestDir::new("roster-another-history");
+            let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+            for pin in &contacts {
+                upsert_trusted_user_identity_pin(&mut db, pin).unwrap();
+            }
+            let checked = run_verify(&mut db, &mut http, DAVE, group, hash);
+            let incidents = list_security_incidents(&mut db, 20).unwrap();
+            if shows_the_real_one {
+                let unvouched = matches!(checked, Ok(RosterRecipientAdmission::Unvouched));
+                assert!(unvouched && incidents.is_empty(), "{case}");
+            } else {
+                let refused = matches!(checked, Err(crate::sync::SyncError::Keying(_)));
+                assert!(refused && incidents.len() == 1, "{case}");
+            }
+            // Nothing of it is stored, neither about Dave nor about Eve.
+            let mut pin_of = |id| get_trusted_user_identity_pin(&mut db, ORIGIN, id).unwrap();
+            assert_eq!(pin_of(DAVE), None, "{case}");
+            assert_eq!(pin_of(EVE).as_ref(), Some(&contacts[1]), "{case}");
+            for (kind, id) in [("organization", ORG_ID), ("group", MEMBER_GRP)] {
+                let checkpoint = get_principal_policy_checkpoint(&mut db, kind, id).unwrap();
+                assert!(checkpoint.is_none(), "{case} {kind}");
+            }
+        }
+    }
+}
+
+/// The app asks for the state that its list names. The list and the organization's
+/// policy are not read at the same moment, so either can be the older one.
+#[test]
+fn roster_vouching_takes_a_list_that_is_older_or_newer_than_the_policy() {
+    let mut rng = TestRng(47);
+    let (eve, [founded, joined], mut http) = eve_adds_dave(&mut rng);
+    http.register_policy("group", MEMBER_GRP, &[&founded]);
+    http.register_policy("group", MEMBER_GRP, &[&founded, &joined]);
+    let admins = init_group(&mut rng, &eve.root_signer(), ADMIN_GRP, &eve);
+    http.register_policy("group", ADMIN_GRP, &[&admins]);
+    for (named, listed, finds_dave) in [
+        (&founded, &joined, true),
+        (&joined, &founded, true),
+        (&joined, &joined, true),
+        // Nobody has joined since the organization was founded.
+        (&founded, &founded, false),
+    ] {
+        let case = [named.head.version, listed.head.version];
+        let org = founded_by(&mut rng, &eve, [&admins, named]);
+        http.register_policy("organization", ORG_ID, &[&org]);
+        let dir = TempTestDir::new("roster-apart");
+        let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+        upsert_trusted_user_identity_pin(&mut db, &eve.pin(IdentityPinProvenance::Link)).unwrap();
+        let listed = Some(listed.head.state_hash.as_str());
+        let checked = run_verify(&mut db, &mut http, DAVE, Some(MEMBER_GRP), listed).unwrap();
+        let found = matches!(checked, RosterRecipientAdmission::RosterVouched { .. });
+        assert_eq!(found, finds_dave, "{case:?}");
+        let incidents = list_security_incidents(&mut db, 20).unwrap();
+        assert!(incidents.is_empty(), "{case:?} {incidents:?}");
     }
 }
 

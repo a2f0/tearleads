@@ -253,8 +253,8 @@ fn a_loaded_group_has_the_role_that_the_organization_signed() {
         let loaded = load_history(&mut groups, &server, &nobody, group, &Value::Null);
         assert_eq!(loaded["data"]["groupRole"], role, "{}", loaded["error"]);
     }
-    let incidents = list_security_incidents(&mut HostStoragePort::new(&groups.host), 10);
-    assert!(incidents.unwrap().is_empty());
+    let incidents = list_security_incidents(&mut HostStoragePort::new(&groups.host), 10).unwrap();
+    assert!(incidents.is_empty(), "{incidents:?}");
 }
 
 /// Changes what this device has recorded.

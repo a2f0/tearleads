@@ -160,7 +160,7 @@ message RemoteGroupCommit {
 }
 
 message RemoteOrgWorkflowRequest {
-  reserved 1, 28 to 46, 56, 65 to 67, 77, 78;
+  reserved 1, 28 to 46, 56, 57, 65 to 67, 77, 78;
   reserved "params_json", "journal", "request_json", "name", "payload_ciphertext", "initial_projection";
   reserved "member_targets", "initial_grants", "external_authority_head", "organization_policy_json";
   reserved "current", "target_member", "target_encryption", "signer_encryption_secret_key";
@@ -168,6 +168,7 @@ message RemoteOrgWorkflowRequest {
   reserved "container_id", "retirement_pin", "current_member_envelopes";
   reserved "expected_encapsulation_public_key", "caller_keys";
   reserved "external_authority_json", "authority_group_id", "authority_state_hash";
+  reserved "expected_references";
   RemoteOrgWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -226,7 +227,6 @@ message RemoteOrgWorkflowRequest {
     (tearleads.core.v1.zeroize) = true
   ];
   repeated RemotePolicyHistorySigner policy_signers = 55;
-  repeated RemotePrincipalHeadRef expected_references = 57;
   optional string stage_id = 58 [(tearleads.core.v1.require_well_formed) = true];
   IdentityPinProvenance provenance = 59;
   optional string expected_signing_key_fingerprint = 60 [(tearleads.core.v1.require_well_formed) = true];

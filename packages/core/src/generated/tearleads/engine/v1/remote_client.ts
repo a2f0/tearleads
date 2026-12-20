@@ -208,18 +208,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.policySigners ?? []) {
         assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
       }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal type", item?.principalType);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal id", item?.principalId);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.state hash", item?.stateHash);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.key fingerprint", item?.keyFingerprint);
-      }
       assertWellFormedString("stage id", request?.stageId);
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
@@ -505,18 +493,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       }
       for (const item of request?.policySigners ?? []) {
         assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal type", item?.principalType);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal id", item?.principalId);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.state hash", item?.stateHash);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.key fingerprint", item?.keyFingerprint);
       }
       assertWellFormedString("stage id", request?.stageId);
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);

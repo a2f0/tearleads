@@ -23,10 +23,9 @@ use super::policy_history::{
 use super::policy_history_bundle::{
     extract_projection_member_user_ids, verify_and_build_current_bundle,
 };
+use super::policy_history_directory::directory_in;
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
-use super::policy_types::{
-    OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
-};
+use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
@@ -371,7 +370,7 @@ pub(super) fn outdated_directory<S: StoragePort + ?Sized>(
         .as_ref()
         .and_then(|bundle| bundle.pointer("/currentPayload/ciphertext"))
         .and_then(Value::as_str)
-        .and_then(|payload| parse_organization_authority_descriptor(payload).ok())
+        .and_then(|payload| directory_in(payload, &organization.head.principal_id).ok())
     else {
         return Ok(None);
     };

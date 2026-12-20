@@ -188,7 +188,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly grant?: string;
       readonly knownCurrentState?: Readonly<Record<string, unknown>>;
       readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      readonly expectedReferences?: ReadonlyArray<EngineRemotePrincipalHeadRefInput>;
       readonly stageId?: string;
       readonly nowIso?: string;
     }

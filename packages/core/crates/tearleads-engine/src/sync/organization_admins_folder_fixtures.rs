@@ -9,8 +9,14 @@ use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest};
 use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
+use crate::admin::policy_mutations::{SignPrincipalPolicyInput, sign_principal_policy_request};
+use crate::admin::policy_types::{
+    OrganizationAuthorityDescriptor, SignedPrincipalPolicyOutput,
+    encode_organization_authority_descriptor,
+};
 use crate::admin_group_commit_fixtures::SIGNED_AT;
-use crate::admin_roster_vouching_fixtures::ORG_ID;
+use crate::admin_policy_tests::snapshot_from_output;
+use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
@@ -19,6 +25,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
 use crate::sync_transport_tests::json_resp;
+use crate::test_support::TestRng;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -293,6 +300,35 @@ fn accepted(document: &SignedDocumentCreatePlan, request: &HttpRequest) -> Value
 }
 
 impl Install {
+    /// Alice signs whatever `directory` says as the first policy of her organization,
+    /// or as the one that follows the state with the hash `after`.
+    pub(super) fn sign_directory(
+        &self,
+        directory: &OrganizationAuthorityDescriptor,
+        after: Option<&str>,
+    ) -> SignedPrincipalPolicyOutput {
+        let projection = [self.founder.projection("admin")];
+        let first = snapshot_from_output(&self.directory, projection.to_vec(), Vec::new());
+        let input = SignPrincipalPolicyInput {
+            principal_type: "organization",
+            principal_id: ORG_ID,
+            version: after.map_or(1, |_| 2),
+            prev_state_hash: after,
+            key_epoch: 1,
+            encapsulation_public_key: &first.encapsulation_public_key,
+            key_fingerprint: &first.head.key_fingerprint,
+            payload_ciphertext: &encode_organization_authority_descriptor(directory).unwrap(),
+            external_authority: None,
+            signed_at: NOW_ISO,
+            projection: &projection,
+            grants: &[],
+            member_envelopes: &first.member_envelopes,
+            container_mutations: None,
+        };
+        let signer = self.founder.root_signer();
+        sign_principal_policy_request(&mut TestRng(76), &signer, &input, None).unwrap()
+    }
+
     /// A document in `folder` that the lane has read and the user has edited.
     pub(super) fn edit_a_document(&mut self, folder: &Value) -> SignedDocumentCreatePlan {
         let document = self.document_in(folder, 1);
