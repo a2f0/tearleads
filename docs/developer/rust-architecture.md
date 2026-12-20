@@ -89,12 +89,13 @@ options, and 7-effect host runtime specification, see
    [`scripts/dev/runRustCli.sh`](../../scripts/dev/runRustCli.sh)), including
    encrypted on-disk storage, OS keychain integration, `.tbu` backup/restore,
    and OS-disk VFS export (`vfs_export_tree`). Target-neutral Virtual Filesystem
-   projection and sync-ready in-place note updates live in `tearleads-engine::vfs`
-   and are exposed cross-target through `EngineVfsService` (`vfs.proto`);
-   host-specific KeePass `.kdbx` archive interchange, internal dev
-   `matrix-secrets` `.env` workflows, and Continuity `seed`/`verify-seed`
-   harnesses intentionally remain in `tearleads-cli` rather than entering the
-   shared WASM/engine Protobuf contract. See
+   projection and sync-ready in-place note updates live in `tearleads-engine::vfs`.
+   The CLI calls them directly, and the native library exposes them through
+   `EngineVfsService` (`vfs.proto`, Cargo feature `dev-services`), which the
+   app's engine file leaves out. Host-specific KeePass `.kdbx` archive
+   interchange, internal dev `matrix-secrets` `.env` workflows, and Continuity
+   `seed`/`verify-seed` harnesses intentionally remain in `tearleads-cli` rather
+   than entering the shared WASM/engine Protobuf contract. See
    [`crates/tearleads-cli/README.md`](../../packages/core/crates/tearleads-cli/README.md).
 
 ## TypeScript-to-Rust bridge singletons

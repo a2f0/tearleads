@@ -1,4 +1,3 @@
-import type { EngineContainerTombstoneResult } from "./engineCommandTypes";
 import type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
@@ -12,7 +11,6 @@ import type {
   EngineRenameContainerInput,
   EngineSetContainerIconInput,
 } from "./engineMutationTypes";
-import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
 import type {
   EngineWasmContainerInput,
@@ -28,16 +26,13 @@ import {
   type CancelContainerMoveResponse,
   type ContainerSummary,
   ContainerSyncState,
-  ContainerTombstoneReason,
   type CreateChildContainerResponse,
   type DeleteContainerResponse,
-  type DeleteContainersResponse,
   type EmptyTrashResponse,
   type EnsureSystemContainerResponse,
   type MoveContainerResponse,
   type ProjectionContainerNode,
   type PurgeContainerResponse,
-  type RecordContainerTombstoneResponse,
   type RecoveryFolderSummary,
 } from "./generated/tearleads/engine/v1/containers_pb";
 
@@ -56,26 +51,6 @@ function decodeContainerSyncState(
     default:
       throw new Error(`Invalid proto container sync state: ${String(value)}`);
   }
-}
-
-export function encodeTombstoneReason(
-  reason: "deleted" | "access_revoked",
-): ContainerTombstoneReason {
-  if (reason === "deleted") return ContainerTombstoneReason.DELETED;
-  if (reason === "access_revoked") {
-    return ContainerTombstoneReason.ACCESS_REVOKED;
-  }
-  return ContainerTombstoneReason.UNSPECIFIED;
-}
-
-function decodeTombstoneReason(
-  reason: ContainerTombstoneReason,
-): "deleted" | "access_revoked" {
-  if (reason === ContainerTombstoneReason.DELETED) return "deleted";
-  if (reason === ContainerTombstoneReason.ACCESS_REVOKED) {
-    return "access_revoked";
-  }
-  throw new Error(`Invalid proto tombstone reason: ${String(reason)}`);
 }
 
 export function mapContainerSummary(
@@ -140,30 +115,6 @@ export function mapRecoveryFolder(
   };
 }
 
-export function mapTombstoneResponse(
-  res: RecordContainerTombstoneResponse,
-): EngineContainerTombstoneResult {
-  return {
-    cleared: res.cleared,
-    containerId: res.containerId,
-    generation: Number(res.generation),
-    reason: decodeTombstoneReason(res.reason),
-    updatedAt: res.updatedAt,
-  };
-}
-
-export function mapDeleteContainersResponse(res: DeleteContainersResponse): {
-  readonly deletedCount: number;
-  readonly retainedSessionIds?: ReadonlyArray<string>;
-} {
-  return {
-    deletedCount: Number(res.deletedCount),
-    ...(res.retainedSessionIds.length > 0
-      ? { retainedSessionIds: [...res.retainedSessionIds] }
-      : {}),
-  };
-}
-
 export function buildUpsertContainerRequest(params: EngineWasmContainerInput) {
   return {
     ...(params.displayName !== undefined
@@ -197,13 +148,6 @@ export function buildUpsertContainerRequest(params: EngineWasmContainerInput) {
     ...(params.systemSlot !== undefined
       ? { systemSlot: params.systemSlot }
       : {}),
-  };
-}
-
-export function buildSearchContainersRequest(query: string, limit?: number) {
-  return {
-    ...(limit !== undefined ? { limit: toOptionalUint32(limit, "limit") } : {}),
-    query,
   };
 }
 

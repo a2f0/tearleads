@@ -110,8 +110,9 @@ share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
 | Revoke | No. The app asks for it in [`engineOrgGrantRevocation.ts:167`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts) | [`commands_remote_containers_rotate.rs:132`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
 | Rekey | No. Sync does it by itself before it sends an edit | [`ancestor_repair.rs:183`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) |
 
-`commands_remote_containers_rotate.rs` also has a direct move (`:16`) and a
-direct rekey (`:117`), which the app does not use.
+`commands_remote_containers_rotate.rs` also had a direct move and a direct
+rekey, which the app did not use. They are gone, and with the move the only
+caller of `replay_move_container` outside the tests.
 
 A move, a revoke and a rekey do sign those folders below that the server says
 need a new key. The others keep the older head.
@@ -120,6 +121,23 @@ A user notices nothing. A dishonest server can show the older evidence beside
 those folders for longer.
 
 **Fix:** call the function in the three places. Team A.
+
+### Found while commands were removed
+
+Three small losses turned up when the commands that nobody sends were taken out
+of the engine. All of this is read, not run.
+
+| Lost | What a user notices | Suggested fix |
+| --- | --- | --- |
+| The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_download_history.rs)), but the panel reads the SDK's own list, and nothing calls `recordDomainCompletedDownload` ([`downloadHistory.ts:117`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)) any more. Before, `downloadCompletion.ts` and `metadataDownloadCompletion.ts` did | Explorer's Downloads panel never shows a finished download | Read the engine's list (`listDownloadHistory`) |
+| The security incident for a group whose signed name differs from the shown one. The share is still refused, but [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logs it and returns `false` | The share fails without a reason, and System Monitor lists no incident | Let the engine record it. Then `recordSecurityIncident` can go |
+| Text in an open note that could not be saved, when another device purges the note. The engine keeps a purged note if something in the database is unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), but does not ask the open note, and then closes it ([`session_manager.rs:129`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs)). Whether the old client lost it too was not checked | The note closes and that text is gone. Rare: every edit is saved at once, so it takes a failed save just before | Count an open note with unsaved text as unsent work |
+
+One more command that nobody sends is no loss. `rotateDeviceKeyEpoch` renews a
+user's key without removing a device. The old client (commit `337225559`) had no
+caller for it either. It sent `removeDevice`, which renews the key itself
+([`device_management_ops.rs:35`](../../../packages/core/crates/tearleads-engine/src/auth/device_management_ops.rs)),
+and the app still does. So the command can go.
 
 ## Called
 

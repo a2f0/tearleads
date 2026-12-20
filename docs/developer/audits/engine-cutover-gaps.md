@@ -53,7 +53,7 @@ afterwards. **Read** means it comes from the code alone.
 | 10 | Telling the app that billing blocks sync | Read | B11 |
 | 11 | Leaving rejected updates out of attribution | Run | B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
-| 13 | Smaller ones | Read | see the entry |
+| 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |

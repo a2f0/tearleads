@@ -8,22 +8,18 @@ import {
   buildEnsureSystemContainerRequest,
   buildListRecoveryFoldersRequest,
   buildRenameContainerRequest,
-  buildSearchContainersRequest,
   buildSetContainerIconRequest,
   buildSetPrimaryDocRequest,
   buildUpsertContainerRequest,
-  encodeTombstoneReason,
   mapCancelContainerMoveResponse,
   mapContainerSummary,
   mapCreateChildResponse,
   mapDeleteContainerResponse,
-  mapDeleteContainersResponse,
   mapEnsureSystemResponse,
   mapMoveContainerResponse,
   mapNodeResponse,
   mapPurgeContainerResponse,
   mapRecoveryFolder,
-  mapTombstoneResponse,
 } from "./engineProtoContainerMappers";
 import type { AsyncifyMethods } from "./transport";
 
@@ -31,11 +27,7 @@ export type EngineProtoContainerMethodKey =
   | "bootstrapLocalRootContainer"
   | "getContainer"
   | "listContainers"
-  | "listChildContainers"
   | "upsertContainer"
-  | "deleteContainers"
-  | "searchContainers"
-  | "recordContainerTombstone"
   | "setContainerPrimaryDocument"
   | "listRecoveryFolders"
   | "discardRecoveryFolder"
@@ -77,14 +69,10 @@ function createContainerCrudProtoMethods(
 ): Pick<
   EngineContainerMethods,
   | "bootstrapLocalRootContainer"
-  | "deleteContainers"
   | "discardRecoveryFolder"
   | "getContainer"
-  | "listChildContainers"
   | "listContainers"
   | "listRecoveryFolders"
-  | "recordContainerTombstone"
-  | "searchContainers"
   | "setContainerPrimaryDocument"
   | "upsertContainer"
 > {
@@ -94,14 +82,6 @@ function createContainerCrudProtoMethods(
         buildBootstrapRequest(options),
       );
       return { containerId: res.containerId, created: res.created };
-    },
-    deleteContainers(ids, options) {
-      return mapDeleteContainersResponse(
-        clients.containers.deleteContainers({
-          force: options?.force === true,
-          ids: [...ids],
-        }),
-      );
     },
     discardRecoveryFolder(containerId, organizationId, expectedRevision) {
       const res = clients.containers.discardRecoveryFolder({
@@ -115,11 +95,6 @@ function createContainerCrudProtoMethods(
       const res = clients.containers.getContainer({ id });
       return res.container ? mapContainerSummary(res.container) : null;
     },
-    listChildContainers(parentId) {
-      return clients.containers
-        .listChildContainers({ parentId })
-        .containers.map(mapContainerSummary);
-    },
     listContainers(organizationId) {
       return clients.containers
         .listContainers(organizationId !== undefined ? { organizationId } : {})
@@ -129,22 +104,6 @@ function createContainerCrudProtoMethods(
       return clients.containers
         .listRecoveryFolders(buildListRecoveryFoldersRequest(options))
         .recoveryFolders.map(mapRecoveryFolder);
-    },
-    recordContainerTombstone(containerId, reason, updatedAt) {
-      return mapTombstoneResponse(
-        clients.containers.recordContainerTombstone({
-          containerId,
-          reason: encodeTombstoneReason(reason),
-          ...(updatedAt !== undefined ? { updatedAt } : {}),
-        }),
-      );
-    },
-    searchContainers(query, limit) {
-      return [
-        ...clients.containers.searchContainers(
-          buildSearchContainersRequest(query, limit),
-        ).containerIds,
-      ];
     },
     setContainerPrimaryDocument(params) {
       return mapNodeResponse(
@@ -170,14 +129,10 @@ function createContainerMutationProtoMethods(
 ): Omit<
   EngineContainerMethods,
   | "bootstrapLocalRootContainer"
-  | "deleteContainers"
   | "discardRecoveryFolder"
   | "getContainer"
-  | "listChildContainers"
   | "listContainers"
   | "listRecoveryFolders"
-  | "recordContainerTombstone"
-  | "searchContainers"
   | "setContainerPrimaryDocument"
   | "upsertContainer"
 > {
@@ -273,14 +228,10 @@ function createAsyncContainerCrudProtoMethods(
 ): Pick<
   AsyncContainerMethods,
   | "bootstrapLocalRootContainer"
-  | "deleteContainers"
   | "discardRecoveryFolder"
   | "getContainer"
-  | "listChildContainers"
   | "listContainers"
   | "listRecoveryFolders"
-  | "recordContainerTombstone"
-  | "searchContainers"
   | "setContainerPrimaryDocument"
   | "upsertContainer"
 > {
@@ -290,14 +241,6 @@ function createAsyncContainerCrudProtoMethods(
         buildBootstrapRequest(options),
       );
       return { containerId: res.containerId, created: res.created };
-    },
-    async deleteContainers(ids, options) {
-      return mapDeleteContainersResponse(
-        await clients.containers.deleteContainers({
-          force: options?.force === true,
-          ids: [...ids],
-        }),
-      );
     },
     async discardRecoveryFolder(containerId, organizationId, expectedRevision) {
       const res = await clients.containers.discardRecoveryFolder({
@@ -310,11 +253,6 @@ function createAsyncContainerCrudProtoMethods(
     async getContainer(id) {
       const res = await clients.containers.getContainer({ id });
       return res.container ? mapContainerSummary(res.container) : null;
-    },
-    async listChildContainers(parentId) {
-      return (
-        await clients.containers.listChildContainers({ parentId })
-      ).containers.map(mapContainerSummary);
     },
     async listContainers(organizationId) {
       return (
@@ -329,24 +267,6 @@ function createAsyncContainerCrudProtoMethods(
           buildListRecoveryFoldersRequest(options),
         )
       ).recoveryFolders.map(mapRecoveryFolder);
-    },
-    async recordContainerTombstone(containerId, reason, updatedAt) {
-      return mapTombstoneResponse(
-        await clients.containers.recordContainerTombstone({
-          containerId,
-          reason: encodeTombstoneReason(reason),
-          ...(updatedAt !== undefined ? { updatedAt } : {}),
-        }),
-      );
-    },
-    async searchContainers(query, limit) {
-      return [
-        ...(
-          await clients.containers.searchContainers(
-            buildSearchContainersRequest(query, limit),
-          )
-        ).containerIds,
-      ];
     },
     async setContainerPrimaryDocument(params) {
       return mapNodeResponse(
@@ -374,14 +294,10 @@ function createAsyncContainerMutationProtoMethods(
 ): Omit<
   AsyncContainerMethods,
   | "bootstrapLocalRootContainer"
-  | "deleteContainers"
   | "discardRecoveryFolder"
   | "getContainer"
-  | "listChildContainers"
   | "listContainers"
   | "listRecoveryFolders"
-  | "recordContainerTombstone"
-  | "searchContainers"
   | "setContainerPrimaryDocument"
   | "upsertContainer"
 > {
