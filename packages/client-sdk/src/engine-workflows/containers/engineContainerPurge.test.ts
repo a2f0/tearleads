@@ -184,6 +184,8 @@ test("a deletion that is stopped while the engine is busy is not tried again", a
 test("a deletion that is stopped during a run still says what the run did", async () => {
   const engine = engineWith([ran(28, 0, 2)], () => {
     engine.stop.abort();
+    // Nor does it wait for an action that the user began meanwhile.
+    void runWithPolicy(engine.client, emptyTrash, () => new Promise(() => {}));
     return null;
   });
   expect(await engine.empty()).toBe(false);
