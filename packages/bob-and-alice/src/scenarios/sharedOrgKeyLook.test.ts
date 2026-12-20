@@ -4,6 +4,7 @@ import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   loadBuiltinGroupIds,
   readMemberKeyEpoch,
+  renewMemberKey,
 } from "../harness/groupKeyEpochs";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
@@ -41,27 +42,6 @@ async function openOrganization(current: World) {
   return { alice, bob, carol, membersId };
 }
 
-/** Gives Carol a new key while no administrator is online. */
-async function removePhone(current: World, carol: User, admins: User[]) {
-  const phone = await current.restartDevice(
-    carol,
-    await current.newDevice(carol),
-  );
-  const phoneId = (await phone.sdk.session.listSessions()).find(
-    (session) => session.isCurrent,
-  )?.deviceId;
-  if (!phoneId) throw new Error("expected the phone's device");
-  for (const admin of admins) {
-    await primary(admin).idle();
-    primary(admin).setOnline(false);
-  }
-  expect(await primary(carol).sdk.devices.remove(phoneId)).toMatchObject({
-    status: "removed",
-    thisInstall: false,
-  });
-  carol.devices.splice(carol.devices.indexOf(phone), 1);
-}
-
 const chainReads = (device: Device) =>
   device.transport.history.filter(({ path }) =>
     path.startsWith("/auth/device-states/"),
@@ -70,7 +50,7 @@ const chainReads = (device: Device) =>
 test("an administrator who did not found the organization rotates it, after an outage too", async () => {
   world = await World.create();
   const { alice, bob, carol, membersId } = await openOrganization(world);
-  await removePhone(world, carol, [alice, bob]);
+  await renewMemberKey(world, carol, [alice, bob]);
   expect(
     await readMemberKeyEpoch(primary(carol), membersId, carol.userId),
   ).toBe(1);

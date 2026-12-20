@@ -32,11 +32,12 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 68 test files: 62 scenarios, 5 harness tests, and
+There are 69 test files: 63 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
 The timings table has 61. The missing ones are `staleDirectory`, added by #4099
 a day after #4092 last refreshed the table, `deviceRemovalRotationRetry`,
-`sharedOrgKeyLook`, and four that have no row below either:
+`sharedOrgKeyLook`, `sharedRotationManyFolders`, and four that have no row below
+either:
 `deviceSignedOrganizationChanges`, `falseTrashListing`,
 `organizationProfileDevices`, and `trashPurgePlacement`.
 
@@ -223,6 +224,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a member from a group without knowing that they are now an admin. | Accepting the commits. | None. |
 | [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart, also without root keys, and after a reload. Later starts look once, with two reads. | Accepting the late commit. | The unit tests of the trigger, which use a fake engine. |
 | [`sharedOrgKeyLook`](../../../packages/bob-and-alice/src/scenarios/sharedOrgKeyLook.test.ts) | not timed | An administrator who did not found the organization rotates it for a member they never verified, after the first read failed with `503`. A second start on the same day reads no member's keys. | Accepting a rotation that another administrator signed. | `admin_shared_org_rotation_tests.rs` and `engineKeyRotationShared.test.ts`, each with a fake on the other side. |
+| [`sharedRotationManyFolders`](../../../packages/bob-and-alice/src/scenarios/sharedRotationManyFolders.test.ts) | not timed | Five outdated groups with 20 folders each and `Members` are rotated one per run, and no run takes as long as the page waits. It prints each run's time and requests. | Accepting a commit with 20 folders. | `admin_shared_org_rotation_tests.rs` has two groups and no folders. |
 
 ## Simulator features that would help
 
