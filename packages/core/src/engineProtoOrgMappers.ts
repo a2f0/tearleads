@@ -11,6 +11,10 @@ import type {
   EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
+import {
+  isEngineLocalIntentLane,
+  isEngineLocalIntentStatus,
+} from "./engineLocalIntents";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import { encodeWellFormedStringMap } from "./engineProtoDocumentShared";
 import {
@@ -239,29 +243,15 @@ export function mapOrgSyncPausesResponse(
 }
 
 function decodeIntentLane(lane: string): EngineLocalIntentSummary["lane"] {
-  switch (lane) {
-    case "container.create":
-    case "container.move":
-    case "document.placement":
-      return lane;
-    default:
-      throw new Error(`Invalid local intent lane: ${lane}`);
-  }
+  if (isEngineLocalIntentLane(lane)) return lane;
+  throw new Error(`Invalid local intent lane: ${lane}`);
 }
 
 function decodeIntentStatus(
   status: string,
 ): EngineLocalIntentSummary["syncStatus"] {
-  switch (status) {
-    case "blocked":
-    case "denied":
-    case "pending":
-    case "synced":
-    case "unavailable":
-      return status;
-    default:
-      throw new Error(`Invalid local intent status: ${status}`);
-  }
+  if (isEngineLocalIntentStatus(status)) return status;
+  throw new Error(`Invalid local intent status: ${status}`);
 }
 
 export function mapLocalIntent(

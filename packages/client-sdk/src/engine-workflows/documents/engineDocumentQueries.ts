@@ -136,7 +136,7 @@ export function countOrgScopedItems(
  */
 async function listEngineFolderMoveIds(
   client: EngineClient,
-): Promise<ReadonlyArray<string>> {
+): Promise<string[]> {
   const responses = await Promise.all(
     (["pending", "blocked"] as const).map((status) =>
       client.dispatch({
@@ -147,11 +147,13 @@ async function listEngineFolderMoveIds(
       }),
     ),
   );
-  return responses.flatMap((response) =>
+  const folderIds = responses.flatMap((response) =>
     response.kind === "localIntents"
       ? response.intents.map((intent) => intent.subjectId)
       : [],
   );
+  // A move refused between the two questions is in both answers.
+  return [...new Set(folderIds)];
 }
 
 export async function loadEngineRecoverySummary(

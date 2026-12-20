@@ -1,10 +1,10 @@
+import type { EngineListLocalIntentsOptions } from "./engineLocalIntents";
 import type { EngineMutationMethods } from "./engineMutationTypes";
 import type { EngineQueryMethods } from "./engineQueryTypes";
 import type { EngineSessionMethods } from "./engineSessionTypes";
 import type { EngineWasmHostState } from "./engineWasmState";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type {
-  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineWasmBackupExportOptions,
   EngineWasmBackupExportResult,

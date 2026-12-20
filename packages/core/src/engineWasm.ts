@@ -30,6 +30,10 @@ export type {
   EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
+export {
+  isEngineLocalIntentLane,
+  isEngineLocalIntentStatus,
+} from "./engineLocalIntents";
 export type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
