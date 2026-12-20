@@ -17,7 +17,9 @@ use tearleads_client::repos::container_restorations::{
 };
 use tearleads_core::canonical::StringMap;
 
-use super::container_restore_answer::{Failure, FailureKind, answer_about, subject_of};
+use super::container_restore_answer::{
+    AskedFolder, Failure, FailureKind, answer_about, is_local_database_error, subject_of,
+};
 use super::containers_fence::listed_container;
 use super::containers_restore::{
     RestorationVerdict, groups_on_path, judge_listed_container, show_restored_container,
@@ -29,7 +31,6 @@ use crate::sync::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
-use crate::sync::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 
 /// Folders that one run reads, which is what one projection query may name.
@@ -78,15 +79,6 @@ struct GroupRead {
     group_id: String,
     folder: VerifiedFolder,
     read: RecipientRefreshStep,
-}
-
-struct AskedFolder {
-    owed: ContainerRestoration,
-    /// Whether another operation overtook the first answer in this run.
-    is_repeat: bool,
-    /// It starts before the query is sent, so it notices what other operations
-    /// commit while the answer is on its way.
-    read: FetchVerifiedProjectionStep,
 }
 
 struct VerifiedFolder {
@@ -200,10 +192,7 @@ impl ContainerRestorationStep {
                     self.phase = RestorationPhase::Verify(Box::new(folder));
                 }
                 RestorationPhase::Verify(mut folder) => {
-                    match folder
-                        .read
-                        .step(deps, incoming.take(), &mut self.warmed_users)
-                    {
+                    match folder.step(deps, incoming.take(), &mut self.warmed_users) {
                         Ok(SyncStepProgress::NeedHttp(request))
                             if request.url.ends_with(FOLDER_QUERY) =>
                         {
@@ -225,6 +214,7 @@ impl ContainerRestorationStep {
                             );
                             self.judge(deps, VerifiedFolder { owed, projection })?;
                         }
+                        Err(err) if is_local_database_error(&err) => return Err(err),
                         Err(err) => self.fail(deps, &folder.owed, &err)?,
                     }
                 }
@@ -275,22 +265,15 @@ impl ContainerRestorationStep {
             deps.env
                 .build_json_request(HttpMethod::Post, FOLDER_QUERY, Some(&body), true)?;
         let mut asked = Vec::with_capacity(batch.len());
-        // The query names no held bundle, so a broken answer makes none of them wrong.
-        let held = std::mem::take(deps.held_citations);
         for owed in batch {
             // What was read before the removal says nothing about the time after it.
-            deps.exec
-                .remove_verified_container_projection(&owed.container_id);
-            let mut read = FetchVerifiedProjectionStep::container(owed.container_id.clone());
-            // The query above stands for the one that this starts with.
-            let _ = read.step(deps, None, &mut self.warmed_users)?;
-            asked.push(AskedFolder {
+            asked.push(AskedFolder::start(
                 owed,
                 is_repeat,
-                read,
-            });
+                deps,
+                &mut self.warmed_users,
+            )?);
         }
-        *deps.held_citations = held;
         self.is_overtaken = false;
         self.phase = RestorationPhase::AwaitFolders(asked);
         Ok(Some(request))
@@ -416,6 +399,7 @@ impl ContainerRestorationStep {
                 known
             }
             Ok(SyncStepProgress::Done(())) => None,
+            Err(err) if is_local_database_error(&err) => return Err(err),
             Err(err) => Some(self.remember(&err)),
         };
         let is_current = match failure {

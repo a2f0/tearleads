@@ -6,10 +6,17 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::HttpResponse;
+use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_restorations::ContainerRestoration;
 
 use crate::sync::SyncError;
-use crate::sync::projections_citations::{ProjectionBatchFailure, parse_batch_failure};
+use crate::sync::executor_trust::cache_verified_container_projection;
+use crate::sync::projections_citations::{
+    HeldProjectionCitations, ProjectionBatchFailure, parse_batch_failure,
+};
+use crate::sync::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_projection::FetchVerifiedProjectionStep;
 
 /// The part of `answer` about `container_id`, as the answer to a query for that
 /// folder alone.
@@ -100,6 +107,96 @@ pub(in crate::sync) fn subject_of(url: &str) -> &str {
     path.strip_suffix("/member-envelopes").unwrap_or(path)
 }
 
+/// One folder of a batch query, whose initial uncited answer must be decoded
+/// against an empty [`HeldProjectionCitations`].
+pub(in crate::sync) struct AskedFolder {
+    pub(in crate::sync) owed: ContainerRestoration,
+    /// Whether another operation overtook the first answer in this run.
+    pub(in crate::sync) is_repeat: bool,
+    is_decoding_answer: bool,
+    /// It starts before the query is sent, so it notices what other operations
+    /// commit while the answer is on its way.
+    pub(in crate::sync) read: FetchVerifiedProjectionStep,
+}
+
+impl AskedFolder {
+    /// Starts a read for `owed` without sending `knownCitations`, standing in
+    /// for the batch query sent for it.
+    pub(in crate::sync) fn start<P: StepPorts>(
+        owed: ContainerRestoration,
+        is_repeat: bool,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<Self, SyncError> {
+        deps.exec
+            .remove_verified_container_projection(&owed.container_id);
+        let mut read = FetchVerifiedProjectionStep::container(owed.container_id.clone());
+        let _ = step_without_citations(&mut read, deps, None, warmed_users)?;
+        Ok(Self {
+            owed,
+            is_repeat,
+            is_decoding_answer: true,
+            read,
+        })
+    }
+
+    /// Advances `self.read`, decoding its initial uncited query answer against
+    /// an empty [`HeldProjectionCitations`] so a dishonest server cannot resolve
+    /// or evict held citations.
+    pub(in crate::sync) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<SyncStepProgress<Value>, SyncError> {
+        if std::mem::take(&mut self.is_decoding_answer) {
+            step_without_citations(&mut self.read, deps, incoming, warmed_users)
+        } else {
+            self.read.step(deps, incoming, warmed_users)
+        }
+    }
+}
+
+/// Steps `read` with an empty [`HeldProjectionCitations`] so an uncited folder
+/// query neither sends `knownCitations` nor resolves or evicts held citations
+/// when decoding the server's answer.
+fn step_without_citations<P: StepPorts>(
+    read: &mut FetchVerifiedProjectionStep,
+    deps: &mut StepRuntimeDeps<'_, P>,
+    incoming: Option<Result<HttpResponse, PortError>>,
+    warmed_users: &mut BTreeSet<String>,
+) -> Result<SyncStepProgress<Value>, SyncError> {
+    let mut no_citations = HeldProjectionCitations::default();
+    let mut isolated = StepRuntimeDeps::<P> {
+        exec: deps.exec,
+        storage: deps.storage,
+        blob_store: None,
+        crypto: deps.crypto,
+        rng: deps.rng,
+        held_citations: &mut no_citations,
+        env: deps.env,
+    };
+    let progress = read.step(&mut isolated, incoming, warmed_users)?;
+    if let SyncStepProgress::Done(ref projection) = progress {
+        cache_verified_container_projection(deps.held_citations, projection);
+    }
+    Ok(progress)
+}
+
+/// Whether `err` is a local SQLite failure rather than a protocol or
+/// verification refusal.
+pub(in crate::sync) const fn is_local_database_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::Repo(
+            RepoError::Storage(_)
+                | RepoError::Schema(_)
+                | RepoError::CorruptRow { .. }
+                | RepoError::SavepointRollbackFailed { .. }
+        )
+    )
+}
+
 /// `answer` with `item` as its only result and only the bundles that it names.
 fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
     let mut named = BTreeSet::new();
@@ -108,6 +205,9 @@ fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
     for (field, value) in answer.as_object().into_iter().flatten() {
         let own = match (field.as_str(), value) {
             ("results", _) => Value::Array(vec![item.clone()]),
+            // The query sent no knownCitations, so another folder's omitted
+            // hashes must not reach this folder's part.
+            ("omittedBundles", Value::Array(_)) => Value::Array(Vec::new()),
             ("bundles", Value::Object(bundles)) => {
                 let mut own = Map::new();
                 for (hash, bundle) in bundles {

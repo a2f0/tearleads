@@ -2,15 +2,24 @@
 //! decides about no other.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::renew_container_restoration_tries;
+use tearleads_client::repos::incidents::list_security_incidents;
 
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync_container_stale_projection_helpers::NOW;
+use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
 use crate::sync_transport_tests::json_resp;
+use crate::test_support::FixedClock;
 
+use super::step_container_restore::ContainerRestorationStep;
 use super::step_container_restore_fixtures::{Answer, FOLDER_QUERY, PARENT, Shared, folder_answer};
+use crate::sync::SyncError;
+use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_repair_stale_tests::lane_of;
 
 /// What a server can get wrong about one folder of a batch.
@@ -228,4 +237,136 @@ fn a_signer_who_cannot_be_read_now_is_asked_for_once_and_costs_no_folder_a_try()
     assert_eq!(run.requests.len(), 2);
     let signer = &run.requests[1].url;
     assert!(signer.ends_with("/auth/user-identity/alice"), "{signer}");
+}
+
+fn batch_leaf_hash(results: &[Value], id: &str) -> String {
+    results.iter().find(|it| it["containerId"] == id).unwrap()["projection"]["path"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The batch query sends no `knownCitations`, so a dishonest server cannot use
+/// `omittedBundles` to poison sibling folders or cite held bundles / KEK levels
+/// alongside a forged signature to evict held citations or hide an incident.
+#[test]
+fn uncited_batch_answers_reject_omitted_citations_and_preserve_held_cache() {
+    let mut shared = Shared::new();
+    let ids = ["ctr-a", "ctr-b"];
+    let good: BTreeMap<String, Answer> = ids
+        .iter()
+        .map(|id| {
+            (
+                (*id).to_owned(),
+                Ok(shared.share(&shared.private(id), "write")),
+            )
+        })
+        .collect();
+    shared.remove_and_list(&ids);
+    let prime = shared.device.run(|req| folder_answer(&good, req));
+    assert!(prime.shown() && shared.device.shows("ctr-a") && shared.device.shows("ctr-b"));
+    let held_bundles_before = shared.device.held.bundles.clone();
+    let held_keks_before = shared.device.held.kek_levels.clone();
+    assert!(!held_bundles_before.is_empty() && !held_keks_before.is_empty());
+
+    // Case 1: unheld hash in `omittedBundles` + held KEK `levelDigest` on `ctr-b` with forged sig.
+    shared.remove_and_list(&ids);
+    let held_digest = held_keks_before.keys().next().unwrap().clone();
+    let run = shared.device.run(|req| {
+        let mut body: Value = serde_json::from_slice(&folder_answer(&good, req).body).unwrap();
+        let results = body["results"].as_array().unwrap().clone();
+        let (leaf_a, leaf_b) = (
+            batch_leaf_hash(&results, "ctr-a"),
+            batch_leaf_hash(&results, "ctr-b"),
+        );
+        body["bundles"][&leaf_b]["event"]["event"]["signature"] =
+            body["bundles"][&leaf_a]["event"]["event"]["signature"].clone();
+        body["omittedBundles"] = json!(["0".repeat(64)]);
+        for item in body["results"].as_array_mut().unwrap() {
+            if item["containerId"] == "ctr-b" {
+                let keks = item["projection"]["containerKeks"].as_array_mut().unwrap();
+                let history = keks[0]["containerManifestHistory"].clone();
+                keks[0] = json!({
+                    "levelDigest": held_digest,
+                    "containerManifestHistory": history,
+                });
+            }
+        }
+        json_resp(200, &body)
+    });
+    assert!(shared.device.shows("ctr-a"));
+    assert!(!shared.device.shows("ctr-b"));
+    assert!(run.outcome.retry.is_some());
+    assert_eq!(shared.device.held.bundles.len(), held_bundles_before.len());
+    assert_eq!(shared.device.held.kek_levels.len(), held_keks_before.len());
+
+    // Case 2: held bundle in `omittedBundles` + forged sig on `ctr-b` must still record incident.
+    let leaf_a_bundle = good["ctr-a"].as_ref().unwrap()["path"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    let held_a_hash = leaf_a_bundle["manifestHash"].as_str().unwrap().to_owned();
+    let sig_from_a = leaf_a_bundle["event"]["event"]["signature"].clone();
+    assert!(shared.device.held.bundles.contains_key(&held_a_hash));
+    assert_eq!(
+        list_security_incidents(&mut shared.device.db, 10)
+            .unwrap()
+            .len(),
+        0
+    );
+    shared.remove_and_list(&["ctr-b"]);
+    let _ = shared.device.run(|req| {
+        let mut body: Value = serde_json::from_slice(&folder_answer(&good, req).body).unwrap();
+        let leaf_b = batch_leaf_hash(body["results"].as_array().unwrap(), "ctr-b");
+        body["bundles"][&leaf_b]["event"]["event"]["signature"] = sig_from_a.clone();
+        body["omittedBundles"] = json!([held_a_hash]);
+        json_resp(200, &body)
+    });
+    assert!(!shared.device.shows("ctr-b"));
+    assert!(shared.device.held.bundles.contains_key(&held_a_hash));
+    let incidents = list_security_incidents(&mut shared.device.db, 10).unwrap();
+    assert_eq!(incidents.len(), 1, "incident hidden: {incidents:?}");
+}
+
+/// Local SQLite failures during verification must propagate as `Err` instead of
+/// charging a try and returning `TurnedDown`.
+#[test]
+fn local_database_failure_propagates_instead_of_turning_down() {
+    let mut shared = Shared::new();
+    let folder = shared.share(&shared.private("ctr-a"), "write");
+    let found = BTreeMap::from([("ctr-a".to_owned(), Ok(folder))]);
+    shared.remove_and_list(&["ctr-a"]);
+    let _ = shared
+        .device
+        .db
+        .exec(&SqlQuery {
+            sql: r#"CREATE TRIGGER fail_cp BEFORE INSERT ON "access_manifest_checkpoints"
+                    BEGIN SELECT RAISE(ABORT, 'disk full'); END"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let mut http = DynamicMockHttp::new(|req| folder_answer(&found, req));
+    let mut step = ContainerRestorationStep::new(BTreeSet::new(), "shown".to_owned());
+    let err = run_step_machine_blocking(
+        &mut shared.device.lane,
+        &mut shared.device.db,
+        &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(0xB0B),
+        &mut shared.device.held,
+        NOW,
+        |deps, incoming| step.step(deps, incoming),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, SyncError::Repo(RepoError::Storage(_))),
+        "expected storage error, got {err:?}"
+    );
+    assert_eq!(shared.device.tries(), [("ctr-a".to_owned(), 0)]);
 }
