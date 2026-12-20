@@ -15,8 +15,8 @@ import type { EngineClient, EngineClientCommand } from "../engine";
 import { workflowPolicyOf } from "../engine";
 import { createClientQueue, runUnlessAborted } from "./engineClientQueue";
 import { interruptWhenSettled } from "./engineForegroundWork";
+import { EngineRemoteWorkflowError } from "./engineRemoteWorkflowError";
 import {
-  EngineRemoteWorkflowError,
   type EngineRemoteWorkflowOptions,
   generateEngineClaimToken,
   isPlainRecord,

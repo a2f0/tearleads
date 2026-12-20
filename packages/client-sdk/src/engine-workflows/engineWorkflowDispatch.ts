@@ -8,11 +8,15 @@ import type {
 import { workflowPolicyOf } from "../engine";
 import { trackForegroundWork } from "./engineForegroundWork";
 import {
+  isEngineSyncHttpBusyError,
+  workflowDroppedError,
+  workflowLostError,
+} from "./engineRemoteWorkflowError";
+import {
   awaitWorkflowCompletion,
   extractStartedWorkflowId,
   findMatchingBufferedResult,
   findMatchingResult,
-  isEngineSyncHttpBusyError,
   type MatchingWorkflowPredicate,
   recordConsumedWorkflowRequestId,
   scheduleAbandonedSecretCleanup,
@@ -20,8 +24,6 @@ import {
   wasCutShortByRenewal,
   wasDroppedByLogout,
   wasDroppedWhileStarting,
-  workflowDroppedError,
-  workflowLostError,
 } from "./engineRemoteWorkflowMatch";
 import { readSettledStatus } from "./engineSettledRenewal";
 
