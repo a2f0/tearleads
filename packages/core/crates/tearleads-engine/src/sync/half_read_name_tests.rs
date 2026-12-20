@@ -26,6 +26,7 @@ use crate::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::test_support::{TestRng, seed_container};
 
 const SEED: &str = "the seed that the browser kept";
+const PARENT: &str = "ctr-parent";
 
 /// The name of a folder, as the server serves it to its owner.
 struct Name {
@@ -97,7 +98,9 @@ impl Name {
     fn half_read(&self, random: u8) -> NativeSqliteConnection {
         let mut db = NativeSqliteConnection::open_memory().unwrap();
         ensure_full_database_schema(&mut db, 1_000).unwrap();
-        seed_container(&mut db, FOLDER, HOME, None, true);
+        // A folder without a parent cannot be renamed.
+        seed_container(&mut db, PARENT, HOME, None, true);
+        seed_container(&mut db, FOLDER, HOME, Some(PARENT), false);
         self.read_page(&mut db, random, Some("page-2"));
         db
     }
