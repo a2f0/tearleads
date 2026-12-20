@@ -3,16 +3,14 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
-use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
-};
+use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
 use super::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
     DocumentAttachmentSlotIntent, HydrateAttachmentsInput, decrypt_verified_binding_bytes,
-    rejected_binding_key,
+    rejected_binding_key, store_downloaded_file,
 };
 use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::error::find_header;
@@ -338,7 +336,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         return Ok(None);
     }
     let storage_key = format!("blob-{}", binding.blob_id);
-    let old_key = target
+    let held_key = target
         .held_slots
         .get(&slot.slot_id)
         .map(|(k, _)| k.as_str());
@@ -346,11 +344,10 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         .blob_store
         .as_deref_mut()
         .ok_or_else(|| SyncError::protocol("attachment sync missing blob store"))?;
-    blob_store
-        .write_blob(&storage_key, &plaintext)
-        .map_err(|e| SyncError::Crypto(format!("failed to persist hydrated blob: {e}")))?;
-    if let Err(err) = upsert_attachment_blob_projection(
+    store_downloaded_file(
         deps.storage,
+        blob_store,
+        held_key,
         &AttachmentBlobProjectionRecord {
             local_id: target.local_id.to_owned(),
             slot_id: slot.slot_id.clone(),
@@ -362,15 +359,8 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
             updated_at: deps.env.now_iso.to_owned(),
             detached_at: None,
         },
-    ) {
-        if old_key != Some(storage_key.as_str()) {
-            let _ = blob_store.delete_blob(&storage_key);
-        }
-        return Err(err.into());
-    }
-    if let Some(old_storage_key) = old_key.filter(|&k| k != storage_key) {
-        let _ = blob_store.delete_blob(old_storage_key);
-    }
+        &plaintext,
+    )?;
     Ok(Some((storage_key, binding.blob_id.clone())))
 }
 

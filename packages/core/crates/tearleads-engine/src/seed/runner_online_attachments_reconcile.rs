@@ -14,7 +14,8 @@ use crate::crdt::document_shape::{
 use crate::crdt::{decode_base64, derive_peer_id, encode_version_vector};
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    AttachmentAccessMaterial, BlobContentKeyTargetRef, list_document_attachments,
+    AttachmentAccessMaterial, BlobContentKeyTargetRef, delete_unnamed_local_file,
+    list_document_attachments,
 };
 use crate::sync::document_pull::read_sendable_processed_cursor;
 use crate::sync::document_stale_heal::fetch_single_document_projection;
@@ -296,7 +297,7 @@ pub(super) fn cleanup_pending<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized
     storage_key: &str,
 ) {
     let _ = delete_pending_attachment(storage, local_id, slot_id);
-    let _ = blob_store.delete_blob(storage_key);
+    delete_unnamed_local_file(storage, blob_store, storage_key);
 }
 
 pub(super) fn make_pending_record(
