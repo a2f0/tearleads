@@ -137,7 +137,7 @@ impl User {
         }
     }
 
-    fn member_target(&self) -> MemberEncryptionTarget {
+    pub(crate) fn member_target(&self) -> MemberEncryptionTarget {
         MemberEncryptionTarget {
             user_id: self.id.to_owned(),
             user_device_state_hash: self.target.user_device_state_hash.clone(),

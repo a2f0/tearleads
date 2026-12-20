@@ -57,10 +57,15 @@ transparency log.
   group compare that state with
   [`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs),
   and a policy is signed only on top of the newest state that this device has
-  verified. Nothing is sent for a recipient that is behind. The client reads it
-  again, at most twice for one operation, also when the server refuses a request
-  because it cites an older group. A server that goes on serving the older state
-  is refused, and the app records a security incident. The same happens if the
+  verified. Adding a member to a group keeps the group's key only if every
+  member still has the key that it was wrapped for; otherwise the group gets a
+  new one. A removed device of a member can open the group's key until then,
+  also while this device has not heard of the removal. Sharing a folder with the
+  group does not look at the members' keys yet, and keeps the group's key.
+  Nothing is sent for a recipient that is behind. The client reads it again, at
+  most twice for one operation, also when the server refuses a request because
+  it cites an older group. A server that goes on serving the older state is
+  refused, and the app records a security incident. The same happens if the
   organization's directory names a group older than its checkpoint, since both
   change in one commit. A new organization is wrapped for the user's own newest
   key in the same way, and a device that finds out that it was itself removed
