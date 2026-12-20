@@ -10,7 +10,6 @@ use tearleads_core::canonical::StringMap;
 use super::super::SyncError;
 use super::super::cited_paths::collect_container_event_dependencies;
 use super::super::projections_verify::verify_content_key_bundle_signature;
-use super::super::step_projection_checkpoints::linked_folder_paths;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
@@ -20,11 +19,12 @@ use super::projection_verify::{
     verify_container_writer_projection_with_memo,
 };
 use super::projection_verify_doc_chain::{
-    assert_folders_follow_document_history, ensure_cited_containers_verified,
+    assert_document_head_matches_targets, assert_folders_follow_document_history,
+    assert_served_folders_are_linked, ensure_cited_containers_verified,
     verify_document_manifest_chain_with_core,
 };
 use super::projection_verify_doc_key::{
-    KeyBundleEvidence, cited_folder_hashes, current_document, linked_folders, opening_document,
+    KeyBundleEvidence, cited_folder_hashes, current_document, opening_document,
     verify_content_key_bundle_authority,
 };
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -106,19 +106,7 @@ pub(in crate::sync) fn signers_of_document_projection(
         &mut memo,
     )?;
     assert_served_folders_are_linked(doc_projection, doc_manifest)?;
-    let verified_head_mh = req_str(doc_manifest, "manifestHash", "documentManifest")?;
-    if let Some(kek_targets) = doc_projection
-        .get("documentKekTargets")
-        .filter(|v| !v.is_null())
-    {
-        let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
-        if cited_mh != verified_head_mh {
-            return Err(SyncError::Crypto(
-                "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
-                    .to_owned(),
-            ));
-        }
-    }
+    assert_document_head_matches_targets(doc_projection, doc_manifest)?;
     let documents = StringMap::from_pairs(
         std::iter::once(doc_manifest)
             .chain(doc_history)
@@ -136,9 +124,11 @@ pub(in crate::sync) fn signers_of_document_projection(
         &documents,
         signer_public_keys,
     )?;
+    let bundle_cited = cited_folder_hashes(bundle)?;
+    let bundle_floors: Vec<String> = bundle_cited.iter().map(|&h| h.to_owned()).collect();
     ensure_cited_containers_verified(
         "document content-key bundle",
-        cited_folder_hashes(bundle)?,
+        bundle_cited,
         &history_by_hash,
         signer_public_keys,
         group_policies,
@@ -154,8 +144,13 @@ pub(in crate::sync) fn signers_of_document_projection(
         citations: collect_container_event_dependencies(&history_by_hash),
         organization_id: &doc_org_id,
     };
-    assert_folders_follow_document_history(&served_folders, &cited_folders, &evidence.folders)?;
     verify_content_key_bundle_authority(bundle, &evidence, group_policies)?;
+    assert_folders_follow_document_history(
+        &served_folders,
+        &cited_folders,
+        &bundle_floors,
+        &evidence.folders,
+    )?;
     Ok(signers)
 }
 
@@ -300,25 +295,6 @@ fn verify_public_paths<'a>(
         )?;
     }
     Ok(cited_hashes)
-}
-
-/// Refuses a folder that the server adds to those of the verified `document`, in
-/// either list. It would get no key, but its state would be recorded.
-fn assert_served_folders_are_linked(
-    doc_projection: &Value,
-    document: &Value,
-) -> Result<(), SyncError> {
-    let linked = linked_folders(document)?;
-    for folder in linked_folder_paths(doc_projection) {
-        let path = folder.get("path").and_then(Value::as_array);
-        let leaf = path.and_then(|path| path.last()?.pointer("/state/containerId")?.as_str());
-        if !leaf.is_some_and(|id| linked.contains(&id)) {
-            return Err(SyncError::crypto(
-                "document projection names a container that the document is not linked to",
-            ));
-        }
-    }
-    Ok(())
 }
 
 #[inline(never)]

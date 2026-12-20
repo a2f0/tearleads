@@ -20,6 +20,7 @@ use super::super::cited_paths::{
     record_document_chain_floors, select_target_container_path,
 };
 use super::super::cited_paths_floors::assert_container_heads_descend_from_floors;
+use super::super::step_projection_checkpoints::linked_folder_paths;
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
@@ -27,6 +28,7 @@ use super::projection_replay::{
     VerificationMemo, path_entry_json, verify_container_bundle_memoized,
 };
 use super::projection_verify::verify_signed_access_bundle_event;
+use super::projection_verify_doc_key::linked_folders;
 
 /// Iteratively verifies `head_bundle` and every predecessor in `doc_history`
 /// from genesis to head via `tearleads-core`'s [`verify_document_link_set_manifest`],
@@ -108,12 +110,54 @@ pub(super) fn verify_document_manifest_chain_with_core(
     Ok((verified_hashes, floor_by_container_id))
 }
 
+/// Refuses a folder that the server adds to those of the verified `document`, in
+/// either list. It would get no key, but its state would be recorded.
+pub(super) fn assert_served_folders_are_linked(
+    doc_projection: &Value,
+    document: &Value,
+) -> Result<(), SyncError> {
+    let linked = linked_folders(document)?;
+    for folder in linked_folder_paths(doc_projection) {
+        let path = folder.get("path").and_then(Value::as_array);
+        let leaf = path.and_then(|path| path.last()?.pointer("/state/containerId")?.as_str());
+        if !leaf.is_some_and(|id| linked.contains(&id)) {
+            return Err(SyncError::crypto(
+                "document projection names a container that the document is not linked to",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses `documentKekTargets` that cite a different link-set manifest hash than
+/// the verified `document`.
+pub(super) fn assert_document_head_matches_targets(
+    doc_projection: &Value,
+    document: &Value,
+) -> Result<(), SyncError> {
+    let verified_head_mh = req_str(document, "manifestHash", "documentManifest")?;
+    if let Some(kek_targets) = doc_projection
+        .get("documentKekTargets")
+        .filter(|v| !v.is_null())
+    {
+        let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
+        if cited_mh != verified_head_mh {
+            return Err(SyncError::Crypto(
+                "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Refuses a folder that is served at an older state than one the document's own
-/// history cites. Such a state is validly signed, and may still name someone who
-/// has lost access since.
+/// history or current key bundle cites. Such a state is validly signed, and may
+/// still name someone who has lost access since.
 pub(super) fn assert_folders_follow_document_history(
     served_hash_by_container_id: &BTreeMap<String, String>,
     cited_by_container_id: &BTreeMap<String, Value>,
+    bundle_floor_hashes: &[String],
     folders_by_hash: &StringMap<Value>,
 ) -> Result<(), SyncError> {
     let entries =
@@ -129,6 +173,7 @@ pub(super) fn assert_folders_follow_document_history(
         &served,
         &entries,
         &CitedPathFloors {
+            floor_manifest_hashes: bundle_floor_hashes,
             floor_by_container_id: Some(cited_by_container_id),
             ..CitedPathFloors::default()
         },

@@ -10,6 +10,7 @@ import type {
   EngineIndexBackfillBatchResult,
   EngineInspectDocumentHistoryInput,
   EngineInspectDocumentHistoryResult,
+  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOpenDocumentSessionInput,
@@ -120,13 +121,10 @@ export type CoLocatedRustEngineExtraRequest =
       readonly paused: boolean;
       readonly resumeNonce?: string;
     }
-  | {
+  | ({
       readonly id: number;
       readonly method: "listLocalIntents";
-      readonly lane?: string;
-      readonly status?: string;
-      readonly limit?: number;
-    }
+    } & EngineListLocalIntentsOptions)
   | { readonly id: number; readonly method: "listLocalSyncNotices" }
   | {
       readonly id: number;

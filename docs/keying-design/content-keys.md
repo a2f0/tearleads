@@ -55,14 +55,16 @@ A device treats `authorizingContainerPaths` and `linkedContainerPublicPaths`
 alike. Before it wraps a key or records anything, each container in them must be
 one that the document's signed manifest links to, and must not be older than the
 state this device has recorded for it or than one that the document's own signed
-history cites. An older state is refused as a rollback, and the edit stays queued.
-If another operation of the device moved the recorded state while the answer was
-on its way, the device asks once more first.
+history or current content-key bundle cites. An older state is refused as a
+rollback, and the edit stays queued. If another operation of the device moved
+the recorded state while the answer was on its way, the device asks once more
+first.
 
 A device can only compare with what it has recorded. A container that was merely
 displayed is not recorded: its read is not verified until sync or a write reads
 the container. An older state than the displayed one can still be accepted until
-then, unless the document's history cites a newer one.
+then, unless the document's history or current content-key bundle cites a newer
+one.
 
 Combined with carried rekeys for multi-linked containers and their ancestors,
 writers verify that each child's pinned parent manifest carries the current

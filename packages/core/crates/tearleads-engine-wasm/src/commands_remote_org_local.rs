@@ -12,7 +12,6 @@ use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
 #[cfg(test)]
 use tearleads_engine::admin::policy_journal::DeviceSignerScope;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
-use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 #[cfg(test)]
 use tearleads_engine::admin::{
     org_usage::measure_organization_device_data_usage,
@@ -111,8 +110,6 @@ pub(crate) enum OrgWorkflowSpec {
         grant: Option<String>,
         known_current_state: Option<Value>,
         signers: Vec<PrincipalPolicySignerKey>,
-        external_authority: Option<Value>,
-        expected_references: Vec<PrincipalHeadRef>,
         stage_id: Option<String>,
     },
     LoadPolicyHistoryPage(Box<PolicyHistoryPageRead>),

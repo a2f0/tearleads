@@ -1,4 +1,8 @@
 import type {
+  EngineLocalIntentLane,
+  EngineLocalIntentStatus,
+} from "./engineLocalIntents";
+import type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
 } from "./engineWasmCodec";
@@ -41,13 +45,13 @@ export interface CreateEngineWasmHostOptions {
 
 export interface EngineLocalIntentSummary {
   readonly id: string;
-  readonly lane: string;
+  readonly lane: EngineLocalIntentLane;
   readonly intentType: string;
   readonly subjectId: string;
   readonly localId: string | null;
   readonly targetContainerId: string;
   readonly sourceContainerId: string | null;
-  readonly syncStatus: string;
+  readonly syncStatus: EngineLocalIntentStatus;
   readonly holdKind: string | null;
   readonly holdSince: string | null;
   readonly failureCode: string | null;

@@ -73,6 +73,10 @@ pub fn claimed_roles_failure_key(parent_id: Option<&str>) -> String {
 
 const CLAIMED_ROLES_FAILURE: &str = "containers:claimed_roles:";
 
+/// Names the release of held documents in the sync status while a document cannot
+/// be released. Every pass over local changes looks again and clears it.
+pub const HELD_BIRTHS_FAILURE_KEY: &str = "local_intents:held_births";
+
 /// The lane whose next run settles the failure `key`.
 pub(super) fn lane_key_of_failure(key: &str) -> Cow<'_, str> {
     key.strip_prefix(CLAIMED_ROLES_FAILURE)

@@ -9,7 +9,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, seed_founder};
 
 use super::linked_folder_paths;
 use crate::sync::cited_paths_floors::descends_from;
@@ -104,6 +104,26 @@ impl Two {
         ))
     }
 
+    /// Linked while Bob had access, but its current key bundle cites the folder after removal.
+    fn serve_key_cited(&self, state: &Value, list: List) -> Value {
+        let [_, document] = self.document(&self.shared);
+        let targets = [&self.private, &self.current];
+        let spec = BundleSpec {
+            signer: &self.alice,
+            epoch: 1,
+            key: &FIRST_KEY,
+            opening: &targets,
+            targets: &targets,
+        };
+        let bundle = content_key_bundle(&mut SplitMixRng(3), &document, &spec);
+        list.of(document_projection(
+            &document,
+            &[&self.private, state],
+            &targets,
+            &bundle,
+        ))
+    }
+
     /// The shared folder after Bob was added and removed `times` more.
     fn after_more_changes(&mut self, times: usize) -> Value {
         let mut state = self.current.clone();
@@ -177,6 +197,8 @@ enum Known {
     Loaded,
     /// It is new, and the signed history of the document says so.
     Cited,
+    /// It is new, and only the document's signed content-key bundle says so.
+    CitedByKey,
 }
 
 /// What a device does that gives the folders of a document a key.
@@ -207,7 +229,12 @@ fn recorded_hash(device: &mut Device, kind: &str, id: &str) -> Option<String> {
 
 #[test]
 fn no_key_is_made_for_a_folder_as_it_was_before_a_removal() {
-    for known in [Known::Recorded, Known::Loaded, Known::Cited] {
+    for known in [
+        Known::Recorded,
+        Known::Loaded,
+        Known::Cited,
+        Known::CitedByKey,
+    ] {
         for list in LISTS {
             for action in [Action::Edit, Action::Link, Action::Unlink, Action::Attach] {
                 let name = format!("{action:?} {list:?} {known:?}");
@@ -224,6 +251,7 @@ fn no_key_is_made_for_a_folder_as_it_was_before_a_removal() {
                         two.serve(older, list)
                     }
                     Known::Cited => two.serve_linked_later(older, list),
+                    Known::CitedByKey => two.serve_key_cited(older, list),
                 };
                 // Taken at its word, the answer has a key made for the one Bob has.
                 let access = build_attachment_access_material(&served, DOC).unwrap();
@@ -287,6 +315,7 @@ fn a_colleague_with_access_to_one_folder_edits_the_document() {
     let two = Two::new();
     let served = as_public(two.serve(&two.shared, List::Authorizing), PRIVATE);
     let mut device = Device::new(&two.folder.bob, &[&two.alice, &two.folder.bob]);
+    seed_founder(&mut device.storage, ORG, "alice");
     let pass = device.sync(&served, &[]);
     assert_sent("Bob", &mut device, &pass, &two.shared);
     let private = recorded_hash(&mut device, "container", PRIVATE);

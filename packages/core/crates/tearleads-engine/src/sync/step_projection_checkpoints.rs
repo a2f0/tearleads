@@ -10,14 +10,16 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
-use super::mutations::GroupPrincipalPolicyRef;
+use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use super::root_founders::{Founders, refused_root};
 use super::served_organization::{
-    hold_to_known_organization, incident_operation, settle_false_records,
+    hold_to_known_organization, incident_subject, settle_false_records,
 };
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
@@ -38,10 +40,7 @@ fn map_checkpoint_err(err: RepoError) -> SyncError {
     }
 }
 
-pub(super) fn collect_manifest_links(
-    bundles: &[Value],
-    out: &mut StringMap<(Option<String>, i64)>,
-) {
+fn collect_manifest_links(bundles: &[Value], out: &mut StringMap<(Option<String>, i64)>) {
     for bundle in bundles {
         let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) else {
             continue;
@@ -61,7 +60,7 @@ pub(super) fn collect_manifest_links(
     }
 }
 
-pub(super) fn collect_container_projection_links(
+fn collect_container_projection_links(
     projection: &Value,
     out: &mut StringMap<(Option<String>, i64)>,
 ) {
@@ -80,7 +79,7 @@ pub(super) fn collect_container_projection_links(
     }
 }
 
-pub(super) fn manifest_descends_from_checkpoint(
+fn manifest_descends_from_checkpoint(
     head_hash: &str,
     existing: &AccessManifestCheckpoint,
     links: &StringMap<(Option<String>, i64)>,
@@ -266,24 +265,29 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
 
 /// Verifies a container the server sent and refuses it if it names a group of
 /// another organization, or if this device knows any container on its path in
-/// another organization, or has already verified a newer state or another history
-/// of it.
+/// another organization, or its root is new here and not by the founder of its
+/// organization, or if this device has already verified a newer state or another
+/// history of it.
 ///
 /// Signatures alone do not show that: an older state is signed too, and still
 /// lists members who have left. Call this before any of the container's keys is
 /// opened, wrapped or rotated.
 ///
 /// # Errors
-/// Returns [`SyncError`] if verification or the checkpoint comparison fails.
+/// Returns [`SyncError::RecipientBehind`] if nothing tells who founded the
+/// organization of a new root. A sync pass over the folder finds out. Returns
+/// another [`SyncError`] if verification or a comparison fails.
 pub fn accept_container_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
+    author: &ContainerMutationAuthor,
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     super::vouched_users::accept_signed_container(
         storage,
+        &Founders::known_to(author, false),
         projection,
         signer_public_keys,
         group_policies,
@@ -418,6 +422,9 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
             KeyingRefusalKind::Verification(code) => Some(code.as_str()),
             _ => Some("invalid_shape"),
         },
+        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => {
+            Some(KeyingVerificationCode::Unauthorized.as_str())
+        }
         _ => None,
     }
 }
@@ -438,12 +445,22 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     let Some(code) = keying_incident_code(err) else {
         return;
     };
+    // Whatever is below a refused root adds to its one incident.
+    let (operation, object_kind, object_id, organization_id) = match refused_root(err) {
+        Some((organization_id, root_id)) => (
+            ROOT_REFUSED,
+            "container",
+            Some(root_id),
+            Some(organization_id),
+        ),
+        None => incident_subject(err, (operation, object_kind, object_id, organization_id)),
+    };
     let _ = append_security_incident(
         storage,
         &SecurityIncidentWrite {
             trust_domain: trust_domain.map(str::to_owned),
             code: code.to_owned(),
-            operation: incident_operation(err, operation).to_owned(),
+            operation: operation.to_owned(),
             object_kind: object_kind.to_owned(),
             object_id: object_id.map(str::to_owned),
             organization_id: organization_id.map(str::to_owned),
@@ -454,37 +471,6 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         },
     );
 }
-
-/// Records `err`, refused while verifying `target`, as a security incident.
-pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    target: &ProjectionTarget,
-    api_origin: &str,
-    err: &SyncError,
-    now_iso: &str,
-) {
-    let (operation, object_kind, object_id) = match target {
-        ProjectionTarget::Container(id)
-        | ProjectionTarget::ContainerBatch { primary_id: id, .. }
-        | ProjectionTarget::ContainerMetadata {
-            container_id: id, ..
-        } => ("container.destination.verify", "container", id),
-        ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
-            ("document.sync", "document", id)
-        }
-    };
-    record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        operation,
-        object_kind,
-        Some(object_id),
-        None,
-        err,
-        now_iso,
-    );
-}
-
 #[cfg(test)]
 #[path = "linked_folder_state_tests.rs"]
 mod linked_folder_state_tests;

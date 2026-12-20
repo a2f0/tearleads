@@ -4,6 +4,7 @@ import {
   getMostUrgentSecurityIncident,
   getSecurityIncidentGuidance,
   listSecurityIncidentRecoveries,
+  securityIncidentsStartOver,
 } from "./securityIncidentGuidance";
 
 const operation = "sync";
@@ -37,6 +38,13 @@ test("a false organization that was accepted is not called refused", () => {
   const guidance = getSecurityIncidentGuidance(undecided);
   expect(guidance.recovery).toBe("disclosed");
   expect(guidance.explanation).toContain("recovery key");
+  expect(securityIncidentsStartOver("disclosed", [accepted])).toBe(false);
+  expect(securityIncidentsStartOver("disclosed", [accepted, undecided])).toBe(
+    true,
+  );
+  expect(securityIncidentsStartOver("report", [refused, undecided])).toBe(
+    false,
+  );
   expect(
     getMostUrgentSecurityIncident([
       { code: "rollback", operation },
@@ -44,6 +52,15 @@ test("a false organization that was accepted is not called refused", () => {
       accepted,
     ]),
   ).toBe(accepted);
+});
+
+test("a folder that the founder did not make is named as that", () => {
+  const guidance = getSecurityIncidentGuidance({
+    code: "signer_mismatch",
+    operation: "organization.founder",
+  });
+  expect(guidance.recovery).toBe("report");
+  expect(guidance.title).toBe("Folder not from this organization");
 });
 
 test("a note tied to somebody else's document asks to be saved as a copy", () => {
@@ -69,6 +86,21 @@ test("a note tied to somebody else's document asks to be saved as a copy", () =>
       { code: "object_mismatch", operation: "organization.accepted" },
     ]),
   ).toEqual(["disclosed", "copy", "restore"]);
+});
+
+test("a false group says how to start over, and what would bring it back", () => {
+  const code = "unauthorized";
+  expect(getSecurityIncidentGuidance({ code, operation }).recovery).toBe(
+    "report",
+  );
+  const guidance = getSecurityIncidentGuidance({
+    code,
+    operation: "group.accepted",
+  });
+  expect(guidance.recovery).toBe("disclosed");
+  for (const step of ["copy", "Identity Manager", "recovery key", "backup"]) {
+    expect(guidance.explanation).toContain(step);
+  }
 });
 
 test("recoveries are listed once each, most urgent first", () => {

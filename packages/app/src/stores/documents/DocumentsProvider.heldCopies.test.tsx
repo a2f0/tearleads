@@ -9,7 +9,7 @@ import { DocumentsProvider } from "./DocumentsProvider";
 
 afterEach(cleanup);
 
-test("opening a document, a new connection, and another user check its held files", () => {
+test("opening a document, a new connection, and a new sign-in check its held files", () => {
   const client = createEngineRuntimeShell({
     blobStore: createMemoryBlobStore(),
   });
@@ -49,18 +49,32 @@ test("opening a document, a new connection, and another user check its held file
     view.rerender(open());
     expect(check).toHaveBeenCalledTimes(2);
 
-    client.session.setContext({
-      authToken: "token",
-      containerId: "folder",
-      defaultOrganizationId: "organization",
-      isAuthenticated: true,
-      isRoot: false,
-      organizationId: "organization",
-      userId: "another-user",
-    });
-    runtime.mockReturnValue({ ...offline });
-    view.rerender(open());
+    const setSession = (isAuthenticated: boolean, authToken: string | null) => {
+      client.session.setContext({
+        authToken,
+        containerId: "folder",
+        defaultOrganizationId: "organization",
+        isAuthenticated,
+        isRoot: false,
+        organizationId: "organization",
+        userId: "user",
+      });
+      runtime.mockReturnValue({ ...offline });
+      view.rerender(open());
+    };
+    // After a reload the user is known, but not signed in yet.
+    setSession(false, null);
+    const { domainScope } = client.runtime.input().state;
+    expect(check).toHaveBeenCalledTimes(2);
+
+    setSession(true, "first");
+    expect(client.runtime.input().state.domainScope).toBe(domainScope);
     expect(check).toHaveBeenCalledTimes(3);
+
+    // The same user signs in once more.
+    setSession(true, "second");
+    expect(client.runtime.input().state.domainScope).not.toBe(domainScope);
+    expect(check).toHaveBeenCalledTimes(4);
   } finally {
     resolve.mockRestore();
     check.mockRestore();

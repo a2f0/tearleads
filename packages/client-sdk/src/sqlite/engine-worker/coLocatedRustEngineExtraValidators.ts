@@ -1,4 +1,8 @@
-import { isEngineSliceId } from "@tearleads/core/engine-wasm";
+import {
+  isEngineLocalIntentLane,
+  isEngineLocalIntentStatus,
+  isEngineSliceId,
+} from "@tearleads/core/engine-wasm";
 import {
   DEVICE_FIRST_ENGINE_METHODS,
   hasValidMutationMethodPayload,
@@ -264,10 +268,16 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
   ],
   [
     "listLocalIntents",
-    (obj) =>
-      isOptStr(prop(obj, "lane")) &&
-      isOptStr(prop(obj, "status")) &&
-      isOptPosInt(prop(obj, "limit")),
+    (obj) => {
+      const lane = prop(obj, "lane");
+      const status = prop(obj, "status");
+      return (
+        isOptPosInt(prop(obj, "limit")) &&
+        (lane === undefined
+          ? status === undefined
+          : isEngineLocalIntentLane(lane) && isEngineLocalIntentStatus(status))
+      );
+    },
   ],
   ["listLocalSyncNotices", () => true],
   ["listOrgSyncPauses", () => true],

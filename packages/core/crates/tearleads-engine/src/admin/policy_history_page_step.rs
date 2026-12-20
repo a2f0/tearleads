@@ -17,7 +17,10 @@ use tearleads_client::repos::principal_policy::get_current_principal_policy_bund
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
-use super::policy_history_catch_up::{CaughtUpHistoryRead, Reach, contains_head, newer_checkpoint};
+use super::policy_history_catch_up::{
+    CaughtUpHistoryRead, Reach, contains_head, false_group_policy, newer_checkpoint,
+};
+use super::policy_history_directory::{GroupHistoryReadStep, founder_of, is_false_policy};
 use super::policy_history_org::{
     OrganizationGroupHeadDiff, PolicyHistorySource as HistoryGrant,
     organization_policy_history_path, parse_organization_policy_history_page,
@@ -27,24 +30,15 @@ use super::policy_history_proof::load_verified_principal_history_entry;
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
-use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep, take_read_response};
-
-/// A head of the group whose members may sign for a principal.
-#[derive(Debug, Clone)]
-pub struct PolicyAuthorityHead {
-    /// The Admins group.
-    pub group_id: String,
-    /// State hash of its newest known state.
-    pub state_hash: String,
-}
+use crate::sync::verified_read::{
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+};
 
 /// Owned parameters of one [`PolicyHistoryPageReadStep`].
 #[derive(Debug, Clone)]
 pub struct PolicyHistoryPageRead {
     /// The principal's history, pinned to the head the page belongs to.
     pub history: PolicyHistoryRead,
-    /// Admins, if the principal's states cite them. Their history is read first.
-    pub authority: Option<PolicyAuthorityHead>,
     /// Version after the newest one wanted, or `None` for the newest page.
     pub before_version: Option<u64>,
 }
@@ -68,17 +62,15 @@ struct GroupReads {
     queue: VecDeque<GroupRead>,
 }
 
-/// Whose history is being read before the page's versions are known.
-#[derive(Debug, Clone, Copy)]
-enum HistoryOf {
-    /// Admins, whom the principal's states cite.
-    Authority,
-    Principal,
+/// The history that the page shows versions of.
+enum HistoryRead {
+    Organization(CaughtUpHistoryRead),
+    Group(GroupHistoryReadStep),
 }
 
 enum Phase {
     Start,
-    History(HistoryOf, Box<CaughtUpHistoryRead>),
+    History(Box<HistoryRead>),
     AwaitDirectories(Box<PageWindow>),
     Groups(Box<GroupReads>, Box<CaughtUpHistoryRead>),
 }
@@ -86,6 +78,8 @@ enum Phase {
 /// Reads one page of a principal's policy history.
 pub struct PolicyHistoryPageReadStep {
     read: PolicyHistoryPageRead,
+    /// How often sync has overtaken the read.
+    restarts: u8,
     phase: Phase,
 }
 
@@ -106,22 +100,8 @@ impl PolicyHistoryPageReadStep {
     pub const fn new(read: PolicyHistoryPageRead) -> Self {
         Self {
             read,
+            restarts: 0,
             phase: Phase::Start,
-        }
-    }
-
-    /// Parameters for one of the organization's groups with the page's signers.
-    fn group_read(&self, group_id: &str, source: PolicyHistorySource) -> PolicyHistoryRead {
-        let history = &self.read.history;
-        PolicyHistoryRead {
-            organization_id: history.organization_id.clone(),
-            principal_type: "group".to_owned(),
-            principal_id: group_id.to_owned(),
-            source,
-            signers: history.signers.clone(),
-            external_authority: None,
-            expected_references: Vec::new(),
-            now_epoch_ms: history.now_epoch_ms,
         }
     }
 
@@ -136,32 +116,14 @@ impl PolicyHistoryPageReadStep {
         }
     }
 
-    /// The first history to read. One that is held whole needs no Admins.
-    fn first_history<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-    ) -> Result<(HistoryOf, CaughtUpHistoryRead), SyncError> {
-        let history = &self.read.history;
-        let pinned = self.pinned_hash()?;
-        if let Some(admins) = &self.read.authority
-            && try_load_cached_principal_history(
-                storage,
-                &history.principal_type,
-                &history.principal_id,
-                pinned,
-            )?
-            .is_none()
-        {
-            let source = PolicyHistorySource::Principal {
-                pinned_state_hash: Some(admins.state_hash.clone()),
-                stage_id: None,
-            };
-            let read = self.group_read(&admins.group_id, source);
-            let step = CaughtUpHistoryRead::new(read, admins.state_hash.clone(), Reach::Newest);
-            return Ok((HistoryOf::Authority, step));
-        }
-        let step = CaughtUpHistoryRead::new(history.clone(), pinned.to_owned(), Reach::Cited);
-        Ok((HistoryOf::Principal, step))
+    fn history(&self) -> Result<HistoryRead, SyncError> {
+        let history = self.read.history.clone();
+        let pinned = self.pinned_hash()?.to_owned();
+        Ok(if history.principal_type == "group" {
+            HistoryRead::Group(GroupHistoryReadStep::new(history))
+        } else {
+            HistoryRead::Organization(CaughtUpHistoryRead::new(history, pinned, Reach::Cited))
+        })
     }
 
     /// The page without what the server did not answer.
@@ -169,7 +131,7 @@ impl PolicyHistoryPageReadStep {
         let window = match phase {
             Phase::AwaitDirectories(window) => *window,
             Phase::Groups(reads, _) => reads.window,
-            Phase::Start | Phase::History(..) => {
+            Phase::Start | Phase::History(_) => {
                 let history = &self.read.history;
                 return Ok(VerifiedReadProgress::Done(encode_unavailable(
                     &history.principal_type,
@@ -220,9 +182,36 @@ impl PolicyHistoryPageReadStep {
             authority: None,
             queue: VecDeque::new(),
         };
+        let admins = reads.directories.admins.clone();
+        let admin_group_id = admins.principal_id.clone();
+        let founder = founder_of(storage, &page.organization_id)?;
+        let held_admins = held_history(storage, &admin_group_id)?;
+        if held_admins
+            .as_ref()
+            .is_some_and(|held| is_false_policy(held, &admins, &admin_group_id, founder.as_deref()))
+        {
+            return Err(false_group_policy(&page.organization_id, &admin_group_id));
+        }
         for (group_id, needed) in needed_group_heads(&reads.directories) {
-            if let Some(held) = held_entries(storage, &needed)? {
-                reads.states.extend(held);
+            let held = if group_id == admin_group_id {
+                held_admins.clone()
+            } else {
+                held_history(storage, &group_id)?
+            };
+            if let Some(held) = held {
+                if needed
+                    .iter()
+                    .any(|head| is_false_policy(&held, head, &admin_group_id, founder.as_deref()))
+                {
+                    return Err(false_group_policy(&page.organization_id, &group_id));
+                }
+                if let Some(entries) = entries_of(held, &needed) {
+                    reads.states.extend(entries);
+                    continue;
+                }
+            }
+            if let Some(entries) = held_index_entries(storage, &needed) {
+                reads.states.extend(entries);
                 continue;
             }
             reads.queue.push_back(GroupRead {
@@ -230,7 +219,6 @@ impl PolicyHistoryPageReadStep {
                 needed,
             });
         }
-        let admin_group_id = reads.directories.admin_group_id.clone();
         let is_admins = |read: &GroupRead| read.source.head.principal_id == admin_group_id;
         if let Some(index) = reads.queue.iter().position(is_admins) {
             if let Some(admins) = reads.queue.remove(index) {
@@ -238,16 +226,18 @@ impl PolicyHistoryPageReadStep {
             }
         } else if !reads.queue.is_empty() {
             let source = grant_for(&page.group_sources, &admin_group_id)?;
-            let held = held_history(storage, &admin_group_id)?;
             let newest = newer_checkpoint(storage, "group", &admin_group_id, source.head.version)?;
             let newest = newest.as_ref().unwrap_or(&source.head.state_hash);
-            match held {
-                Some(held) if contains_head(&held, newest) => {
+            match held_admins {
+                Some(held)
+                    if contains_head(&held, newest) && contains_head(&held, &admins.state_hash) =>
+                {
                     reads.authority = Some(held.external_authority());
                 }
                 _ => reads.queue.push_front(GroupRead {
                     source,
-                    needed: Vec::new(),
+                    // The server lists `source`, and only the directory is signed.
+                    needed: vec![admins],
                 }),
             }
         }
@@ -276,12 +266,12 @@ impl PolicyHistoryPageReadStep {
         let read = PolicyHistoryRead {
             external_authority: reads.authority.clone(),
             expected_references: next.needed.clone(),
-            ..self.group_read(&head.principal_id, source)
+            ..self.read.history.about("group", &head.principal_id, source)
         };
         let step = CaughtUpHistoryRead::new(
             read,
             head.state_hash.clone(),
-            if head.principal_id == reads.directories.admin_group_id {
+            if head.principal_id == reads.directories.admins.principal_id {
                 Reach::Newest
             } else {
                 Reach::Cited
@@ -290,34 +280,28 @@ impl PolicyHistoryPageReadStep {
         self.read_groups(storage, api_origin, now_iso, Box::new(reads), step, None)
     }
 
-    /// Reads the Admins history, if `of` is it, and then the principal's with it.
     fn read_history<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         api_origin: &str,
         now_iso: &str,
-        mut of: HistoryOf,
-        mut step: CaughtUpHistoryRead,
-        mut incoming: Option<Result<Value, SyncError>>,
+        mut read: Box<HistoryRead>,
+        incoming: Option<Result<Value, SyncError>>,
     ) -> Result<Progress, SyncError> {
-        loop {
-            let summary = match step.step(storage, api_origin, now_iso, incoming.take())? {
-                VerifiedReadProgress::Get(path) => {
-                    self.phase = Phase::History(of, Box::new(step));
-                    return Ok(VerifiedReadProgress::Get(path));
-                }
-                VerifiedReadProgress::Done(summary) => summary,
-            };
-            match of {
-                HistoryOf::Principal => return self.on_principal(&summary),
-                HistoryOf::Authority => {
-                    let mut history = self.read.history.clone();
-                    history.external_authority = Some(summary.external_authority());
-                    let pinned = self.pinned_hash()?.to_owned();
-                    of = HistoryOf::Principal;
-                    step = CaughtUpHistoryRead::new(history, pinned, Reach::Cited);
-                }
+        use VerifiedReadProgress::{Done, Get};
+        let progress = match read.as_mut() {
+            HistoryRead::Organization(step) => step.step(storage, api_origin, now_iso, incoming)?,
+            HistoryRead::Group(step) => match step.step(storage, api_origin, now_iso, incoming)? {
+                Get(path) => Get(path),
+                Done(group) => Done(group.summary),
+            },
+        };
+        match progress {
+            Get(path) => {
+                self.phase = Phase::History(read);
+                Ok(Get(path))
             }
+            Done(summary) => self.on_principal(&summary),
         }
     }
 
@@ -330,14 +314,22 @@ impl PolicyHistoryPageReadStep {
         mut step: CaughtUpHistoryRead,
         incoming: Option<Result<Value, SyncError>>,
     ) -> Result<Progress, SyncError> {
-        let summary = match step.step(storage, api_origin, now_iso, incoming)? {
-            VerifiedReadProgress::Get(path) => {
+        let summary = match step.step(storage, api_origin, now_iso, incoming) {
+            Ok(VerifiedReadProgress::Get(path)) => {
                 self.phase = Phase::Groups(reads, Box::new(step));
                 return Ok(VerifiedReadProgress::Get(path));
             }
-            VerifiedReadProgress::Done(summary) => summary,
+            Ok(VerifiedReadProgress::Done(summary)) => summary,
+            Err(_)
+                if self.restarts < MAX_VERIFIED_READ_RESTARTS && step.is_overtaken(storage)? =>
+            {
+                self.restarts += 1;
+                self.phase = Phase::Start;
+                return self.step(storage, api_origin, now_iso, None);
+            }
+            Err(err) => return Err(err),
         };
-        if summary.head.principal_id == reads.directories.admin_group_id {
+        if summary.head.principal_id == reads.directories.admins.principal_id {
             reads.authority = Some(summary.external_authority());
         }
         if let Some(read) = reads.queue.pop_front() {
@@ -380,12 +372,10 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
         };
         match phase {
             Phase::Start => {
-                let (of, step) = self.first_history(storage)?;
-                self.read_history(storage, api_origin, now_iso, of, step, None)
+                let read = Box::new(self.history()?);
+                self.read_history(storage, api_origin, now_iso, read, None)
             }
-            Phase::History(of, step) => {
-                self.read_history(storage, api_origin, now_iso, of, *step, incoming)
-            }
+            Phase::History(read) => self.read_history(storage, api_origin, now_iso, read, incoming),
             Phase::AwaitDirectories(window) => {
                 let body = take_read_response(incoming)?;
                 let reads = Self::on_directories(storage, *window, &body)?;
@@ -445,28 +435,21 @@ fn held_history<S: StoragePort + ?Sized>(
     }
 }
 
-/// Entries of `heads`, which belong to one group, if this device holds them all.
-fn held_entries<S: StoragePort + ?Sized>(
+/// Entries of `heads` from the verified-history index, if this device holds
+/// them all. A history read through a grant leaves only its index, which may be
+/// partial or damaged: whatever it cannot prove is read again.
+fn held_index_entries<S: StoragePort + ?Sized>(
     storage: &mut S,
     heads: &[PrincipalHeadRef],
-) -> Result<Option<EntriesByHash>, SyncError> {
-    let Some(first) = heads.first() else {
-        return Ok(Some(BTreeMap::new()));
-    };
-    if let Some(held) = held_history(storage, &first.principal_id)?
-        && let Some(entries) = entries_of(held, heads)
-    {
-        return Ok(Some(entries));
+) -> Option<EntriesByHash> {
+    let mut found = BTreeMap::new();
+    for head in heads {
+        let Ok(entry) = load_verified_principal_history_entry(storage, head, None, None) else {
+            return None;
+        };
+        let _ = found.insert(head.state_hash.clone(), entry);
     }
-    // A history read through a grant leaves only its index, which may be partial
-    // or damaged: whatever it cannot prove is read again.
-    Ok(heads
-        .iter()
-        .map(|head| {
-            let entry = load_verified_principal_history_entry(storage, head, None, None).ok()?;
-            Some((head.state_hash.clone(), entry))
-        })
-        .collect())
+    Some(found)
 }
 
 /// Entries of `heads` in `summary`, or `None` if it lacks one.
@@ -474,16 +457,16 @@ fn entries_of(
     summary: VerifiedPrincipalHistorySummary,
     heads: &[PrincipalHeadRef],
 ) -> Option<EntriesByHash> {
-    let mut entries: EntriesByHash = summary
-        .entries
-        .into_iter()
-        .filter_map(|entry| {
+    let mut entries: EntriesByHash = tearleads_core::canonical::collect_btree_map(
+        summary.entries.into_iter().filter_map(|entry| {
             let hash = entry.pointer("/state/stateHash")?.as_str()?.to_owned();
             Some((hash, entry))
-        })
-        .collect();
-    heads
-        .iter()
-        .map(|head| entries.remove_entry(&head.state_hash))
-        .collect()
+        }),
+    );
+    let mut found = BTreeMap::new();
+    for head in heads {
+        let (hash, entry) = entries.remove_entry(&head.state_hash)?;
+        let _ = found.insert(hash, entry);
+    }
+    Some(found)
 }

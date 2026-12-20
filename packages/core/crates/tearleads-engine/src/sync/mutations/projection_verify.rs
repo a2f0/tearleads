@@ -181,6 +181,15 @@ pub(super) fn verify_container_manifest_path(
     let mut prev_cid: Option<String> = None;
     for (idx, bundle) in path.iter().enumerate() {
         let mh = req_str(bundle, "manifestHash", "path bundle")?;
+        // Everything after this reads the copy on the path, so that one is verified.
+        if bundles_by_hash
+            .get(mh)
+            .is_some_and(|other| *other != bundle)
+        {
+            return Err(SyncError::Crypto(format!(
+                "conflicting container manifest bundle bytes for {mh}"
+            )));
+        }
         let verified = verify_container_bundle_memoized(
             mh,
             bundles_by_hash,

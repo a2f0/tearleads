@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { attachAndBind, readAttachmentText } from "../harness/attachments";
+import {
+  attachAndBind,
+  openNote,
+  readAttachmentText,
+} from "../harness/attachments";
 import type { Device } from "../harness/device";
-import { readDocument } from "../harness/documentReads";
 import {
   expectAccess,
   expectNoSecurityIncidents,
@@ -82,8 +85,7 @@ for (const opensBoth of [true, false]) {
     await world.editDocument(writer, document, "v2", device);
     expect(await servedWithKeys(device, document, second)).toBe(opensBoth);
 
-    const store = await readDocument(device, world.documentRef(document));
-    if (!store) throw device.failure("cannot open the document");
+    const store = await openNote(world, device, document);
     await device.idle();
     device.setOnline(false);
     store.updateRuntime(device.sdk.documents.workflowRuntime(first.id));
@@ -118,8 +120,7 @@ test("new devices edit, attach, and link right after somebody was removed", asyn
     await device.holdFolder(folder.id);
     await device.idle();
     await world.editDocument(user, document, `by ${device.label}`, device);
-    const store = await readDocument(device, world.documentRef(document));
-    if (!store) throw device.failure("cannot open the document");
+    const store = await openNote(world, device, document);
     await attachAndBind(
       device,
       store,
