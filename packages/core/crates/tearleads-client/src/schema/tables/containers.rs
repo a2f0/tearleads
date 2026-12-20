@@ -100,6 +100,38 @@ const CONTAINER_METADATA_REVALIDATIONS: TableDefinition = TableDefinition {
     required_columns: &["advertised_update_count"],
 };
 
+/// Removed folders that a listing has named again, until their signed state is read.
+///
+/// The listing is unsigned and can be old, so it only asks the question: a folder
+/// is shown again once its verified state gives this user access. The listing's
+/// position moves on at once, so the question is stored in the same transaction.
+///
+/// Columns:
+/// - `container_id`: Removed container that a listing named.
+/// - `generation`: Removal that the listing came after, from `container_hydration_tombstones`.
+///   A later removal deletes the row.
+/// - `listed_row`: The listed row as JSON. Its organization, parent and access level give way
+///   to the signed ones.
+/// - `listed_at`: The row's server time as observed in the latest listing.
+/// - `root_lane`: Whether the root lane listed it, so that it is shown without its parent.
+/// - `tries`: Reads in this session that settled nothing. At 5 the folder waits for a new
+///   listing or the next start.
+const CONTAINER_RESTORATIONS: TableDefinition = TableDefinition {
+    name: "container_restorations",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "container_restorations" (
+  "container_id" TEXT NOT NULL PRIMARY KEY,
+  "generation" INTEGER NOT NULL,
+  "listed_row" TEXT NOT NULL,
+  "listed_at" TEXT NOT NULL,
+  "root_lane" INTEGER NOT NULL DEFAULT 0,
+  "tries" INTEGER NOT NULL DEFAULT 0
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 /// Roles that a listing gives to folders whose signed head this device has not
 /// verified. A role decides where the app puts deleted notes and contacts, so
 /// `containers.system_slot` takes it only from a signed head. Until then the
@@ -306,6 +338,7 @@ pub(super) const TABLES: &[TableDefinition] = &[
     CONTAINER_DOCUMENT_TOMBSTONE_HOLDS,
     CONTAINER_HYDRATION_TOMBSTONES,
     CONTAINER_METADATA_REVALIDATIONS,
+    CONTAINER_RESTORATIONS,
     CONTAINER_ROLE_CLAIMS,
     CONTAINERS,
     DORMANT_CONTAINER_METADATA,

@@ -81,7 +81,8 @@ holds the current key. See the
 [`container-keying/ContainerTombstoneRecovery.tla`](./container-keying/ContainerTombstoneRecovery.tla)
 checks that an unsigned parent listing that withdraws a cached subtree after its
 child has moved elsewhere cannot authorize erasing local work or declaring every
-cached descendant terminally deleted. See the
+cached descendant terminally deleted, and that a listing alone never shows a
+removed container again. See the
 [mapping and boundaries](./container-keying/ContainerTombstoneRecovery.md).
 
 ### Manifest History Availability

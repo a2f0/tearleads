@@ -36,7 +36,7 @@ fn warm_fallback_skips_historical_ancestor_tombstone_preserving_direct_child_acr
     let (_dir, mut db, clock) = open_test_db("root-membership-historical-tomb", 0x56);
 
     // Bob previously lost `old-parent` (now fenced & absent), then gained a direct
-    // root grant on its child `child-c` (with no `restorationId`).
+    // root grant on its child `child-c`.
     let _ = record_container_tombstone(&mut db, "old-parent", TombstoneReason::AccessRevoked, T0)
         .unwrap();
     seed_ctr(&mut db, "child-c", Some("old-parent"), "write", true, None);
@@ -343,7 +343,7 @@ fn unclearable_access_revoked_fence_skips_repeat_fallback_on_next_warm_crawl() {
         false,
         &Value::Null,
     );
-    // Fallback returns `stuck-revoked` WITHOUT `restorationId` -> stays fenced.
+    // Fallback returns `stuck-revoked`, which stays fenced until its state is read.
     let fb = json!({
         "results": [{
             "laneId": ROOT_MEMBERSHIP_FULL_LANE_ID,

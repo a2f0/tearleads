@@ -39,7 +39,6 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim`, `is_blob_storage_key_referenced` | Entry 12, B14 |
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below |
-| Checking a restored folder before its fence is cleared | `verify_container_restoration_destination` | Entry 18, described below |
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
 | Restoring a store subscription | `remove_native_restore_provisioning_attempt` | Entry 20 |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13 |
@@ -60,22 +59,6 @@ certain, the effect is read.
 
 **Fix:** ask the record when a listed folder is checked against its signed head.
 Team B, after B17.
-
-### A folder comes back without proof
-
-A folder the user lost access to is fenced, so that an old answer cannot bring
-it back. The server lifts the fence with a `restorationId` in the listing. The
-engine accepts any new one
-([`containers_fence.rs:86`](../../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)).
-Before, the client read the folder's signed head first.
-`verify_container_restoration_destination`
-([`coordinator_exec.rs:150`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_exec.rs))
-does that, and nothing calls it.
-
-A dishonest server can make a lost folder show up again, under a parent of its
-choice. It gives no keys. A folder fenced as deleted stays away.
-
-**Fix:** the same check as in entry 14. Team B, after B17.
 
 ### A document that crashes the app is opened again and again
 
@@ -347,7 +330,7 @@ or when the function goes.
   the model `PrincipalRecoveryReuse`:
   `fetch_and_verify_projection_policy_history`.
 - The mapping tables of these models: `DiscoveryLaneResumption`, `VoidUpdateProgress`,
-  `ContainerTombstoneRecovery`, `DocumentListingConvergence`,
+  `DocumentListingConvergence`,
   `DocumentMovePlacement`, `DocumentCreateAdoption`, `ContainerCreateAdoption`,
   `PurgeRecovery`, `AttachmentReaddReconcile`, `AttachmentRemovedSlotDetach`,
   `PendingAttachmentDetach`, `SharedCopyReclaim`, `UnacknowledgedInput`,
