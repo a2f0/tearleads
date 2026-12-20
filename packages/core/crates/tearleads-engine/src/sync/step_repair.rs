@@ -15,7 +15,9 @@ use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
-use super::step_recipient_refresh::{OutdatedRecipients, RecipientReads, RecipientRefreshStep};
+use super::step_recipient_refresh::{
+    DeferredSignerRefreshStep, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
+};
 use super::step_repair_carried::build_primary_rekey_request;
 use super::verified_read::RollbackCheck;
 
@@ -61,7 +63,7 @@ pub(super) struct RekeyContext {
 /// What is read for the folders that a rekey carries, in this order.
 pub(super) enum CarriedReads {
     /// Whoever signed them, and the groups that they are shared with.
-    Signers(RecipientRefreshStep),
+    Signers(DeferredSignerRefreshStep),
     /// The people that they are shared with. The folders are verified by then, so they
     /// say which devices are whose.
     People(RecipientRefreshStep),

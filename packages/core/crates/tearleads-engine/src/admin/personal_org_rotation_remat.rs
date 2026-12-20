@@ -39,6 +39,7 @@ use crate::sync::mutations::{
     persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
@@ -119,6 +120,12 @@ where
             head: rotated_head,
             encapsulation_public_key: next_enc_pk,
             member_user_ids: &summary.member_user_ids,
+            member_identities: extract_member_identities(
+                summary
+                    .current_bundle
+                    .as_ref()
+                    .and_then(|it| it.get("currentProjection")),
+            ),
         });
         let policy = build_group_policy_ref(summary, next_override);
         file_group_keys(&snap, &policy, &mut caller_keys);
@@ -242,14 +249,6 @@ where
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let granted = collect_btree_set(ids.iter().cloned());
     let mut served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
-    report_returned_folders(
-        storage,
-        served.values(),
-        group_policies,
-        &[group_id],
-        client.as_sync_client().api_origin(),
-        now_iso,
-    );
     let mut before_policies = group_policies.clone();
     let _ = before_policies.insert(
         target_policy_before.principal_id.clone(),
@@ -270,6 +269,14 @@ where
         &mut temp_keks,
         &mut effects.evicted_container_ids,
     )?;
+    report_returned_folders(
+        storage,
+        served.values(),
+        group_policies,
+        &[group_id],
+        client.as_sync_client().api_origin(),
+        now_iso,
+    );
     let ids: Vec<String> = served.keys().cloned().collect();
     let mut plan_state = RekeyPlanState {
         projections_by_id: served,

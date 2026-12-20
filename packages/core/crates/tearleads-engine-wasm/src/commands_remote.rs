@@ -288,6 +288,7 @@ impl WasmSyncRuntime {
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
             initial_held_citations,
+            org_attempt_replay: None,
         };
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {

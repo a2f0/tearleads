@@ -12,6 +12,7 @@ use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::held_people_fixtures::two_danas;
 use crate::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, MovePlanOutcome, ancestor_projection,
     build_container_move_plan, rebase_container_writer_projection,
@@ -59,22 +60,24 @@ fn moved_by(person: &UserActor, folder: &Value, target: &Value) -> Value {
     }
 }
 
-/// Alice founded the organization. Erin is an admin of the folder and has moved it, which
+/// Alice founded the organization. Dana is an admin of the folder and has moved it, which
 /// this device learns from the path of the folder below. Only the root that Alice made is a
-/// reason to learn who Erin is, and only that one is kept.
+/// reason to learn who Dana is, and only that one is kept.
 #[test]
 fn a_folder_below_is_not_accepted_under_a_root_that_a_stranger_made() {
     for by_founder in [false, true] {
         let mut here = Here::new();
         let rng = &mut TestRng(53);
-        let [erin, eve] = ["erin", "eve"].map(|id| UserActor::new(rng, ORG, id, "root"));
-        let (above, below) = above_and_below_before(&erin.target, &here.alice);
+        let eve = UserActor::new(rng, ORG, "eve", "root");
+        let [person, _] = two_danas(ORG);
+        let dana = &person.actor;
+        let (above, below) = above_and_below_before(&dana.target, &here.alice);
         // Before it needed a new key. Nobody can share it since.
         let before = ancestor_projection(&below, 1).unwrap();
         let maker = if by_founder { &here.alice } else { &eve };
         let root = make_root_plan(rng, ORG, ELSEWHERE, maker).writer_projection;
-        let root = shared_with(&root, maker, &erin, 11);
-        let moved = moved_by(&erin, &shared_with(&before, &here.alice, &erin, 12), &root);
+        let root = shared_with(&root, maker, dana, 11);
+        let moved = moved_by(dana, &shared_with(&before, &here.alice, dana, 12), &root);
         let served = rebase_container_writer_projection(&below, &moved).unwrap();
         assert_eq!(served["path"][0]["state"]["containerId"], ELSEWHERE);
 
@@ -91,7 +94,7 @@ fn a_folder_below_is_not_accepted_under_a_root_that_a_stranger_made() {
             {
                 return Some(encode_container_query_response(&[&moved]));
             }
-            introduce_signer(&erin, request).or_else(|| introduce_signer(&eve, request))
+            introduce_signer(&eve, request).or_else(|| person.introduce(request))
         };
         let done = here.repair(&above, reads, needs_a_key_below);
         let storage = &mut here.org.storage;
@@ -100,7 +103,7 @@ fn a_folder_below_is_not_accepted_under_a_root_that_a_stranger_made() {
         // With the move, the folder has a new key already.
         assert_eq!(done.writes.len(), 1, "{:?}", done.result);
         if by_founder {
-            assert!(here.stored_key("erin").is_some(), "{:?}", done.result);
+            assert!(here.stored_key(person.id()).is_some(), "{:?}", done.result);
             assert!(here.incidents().is_empty(), "{:?}", done.result);
         } else {
             assert_refused(
@@ -108,8 +111,8 @@ fn a_folder_below_is_not_accepted_under_a_root_that_a_stranger_made() {
                 done.result,
                 KeyingVerificationCode::SignerMismatch,
             );
-            for person in ["erin", "eve"] {
-                here.assert_knows_nothing_of(person, "stranger");
+            for id in [person.id(), "eve"] {
+                here.assert_knows_nothing_of(id, "stranger");
             }
         }
     }

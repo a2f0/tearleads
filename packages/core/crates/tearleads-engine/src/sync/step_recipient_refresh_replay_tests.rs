@@ -2,32 +2,48 @@
 //! device has changed, and then cites the group as it is now.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::RefCell;
+
 use serde_json::Value;
-use tearleads_client::ports::{HttpPort, HttpRequest};
+use tearleads_client::ports::{
+    HttpPort, HttpRequest, PortError, SqlQuery, SqlQueryResult, StoragePort,
+};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CreateChildContainerInput, create_child_container, move_container};
 use crate::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response,
+    encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync_container_stale_projection_helpers::folder_in;
+use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, rekeyed};
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
+    DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, signer_keys_for,
+};
+use crate::sync_device_chain_tests::{
+    DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
+    pin_fixture_root_identity,
 };
 use crate::test_support::{FixedClock, TestRng, seed_container};
 
 use super::SyncError;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::http::SyncHttpClient;
-use super::mutations::{replay_container_create_intent, replay_container_move_intent};
+use super::mutations::{
+    ContainerShareRecipient, rebase_container_writer_projection, replay_container_create_intent,
+    replay_container_move_intent,
+};
 use super::projections_wire::HeldProjectionCitations;
+use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, CLOCK, Repaired, Team, cited_version, cites_an_older_group, policy_answer, stop,
 };
+use super::step_recipient_refresh_identity_tests::introduce;
+use super::step_recipient_refresh_user_tests::{opened, read_on_the_page, target_of};
 
 type Client<'c> = SyncHttpClient<'c, dyn HttpPort + 'c, FixedClock>;
 type Held = HeldProjectionCitations;
@@ -97,13 +113,11 @@ fn folders(team: &mut Team) -> Value {
     shared.needs_key
 }
 
-fn create(
-    team: &mut Team,
-    client: &mut Client<'_>,
+/// Queues a new folder in `ctr-team`.
+fn queue_a_folder(
+    storage: &mut NativeSqliteConnection,
     rng: &mut SplitMixRng,
-    held: &mut Held,
-) -> Result<(), SyncError> {
-    let storage = &mut team.here.storage;
+) -> LocalIntentRecord {
     let input = CreateChildContainerInput {
         parent_id: "ctr-team",
         organization_id: None,
@@ -118,7 +132,17 @@ fn create(
         now_iso: SIGNED_AT,
     };
     let _ = create_child_container(storage, rng, &input).unwrap();
-    let intent = queued(storage, LocalIntentLane::ContainerCreate, "ctr-new");
+    queued(storage, LocalIntentLane::ContainerCreate, "ctr-new")
+}
+
+fn create(
+    team: &mut Team,
+    client: &mut Client<'_>,
+    rng: &mut SplitMixRng,
+    held: &mut Held,
+) -> Result<(), SyncError> {
+    let storage = &mut team.here.storage;
+    let intent = queue_a_folder(storage, rng);
     let (lane, crypto) = (&mut team.lane, &PureRustBulkCrypto);
     replay_container_create_intent(
         lane, storage, client, crypto, rng, held, &intent, false, SIGNED_AT,
@@ -179,6 +203,100 @@ fn queued_work_cites_the_group_as_it_is_now() {
         assert_eq!(sent.cited(), [3, 4], "{name}: {:?}", sent.result);
         assert_eq!(sent.group_reads(), 1, "{name}: {:?}", sent.result);
     }
+}
+
+/// The storage of this device, which another tab uses as well.
+struct Shared<'s, 'd>(&'s RefCell<&'d mut NativeSqliteConnection>);
+
+impl StoragePort for Shared<'_, '_> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.0.borrow_mut().exec(query)
+    }
+}
+
+/// `ctr-team` is shared with `dana` and the group. Returns it as it is now, and once the
+/// folder above it has a new key.
+fn shared_with(dana: &DeviceChainFixture, team: &Team) -> [Value; 2] {
+    let (alice, rng) = (&team.alice, &mut SplitMixRng(6));
+    let root = make_root_plan(&mut TestRng(5), ORG, "ctr-root", alice).writer_projection;
+    let mut folder = folder_in(rng, &root, "ctr-team", alice);
+    let target = target_of(dana);
+    for recipient in [
+        ContainerShareRecipient::User {
+            target: &target,
+            access_level: "read",
+        },
+        ContainerShareRecipient::Group {
+            policy: &team.states[BEFORE],
+            access_level: "write",
+        },
+    ] {
+        folder = share_container_to(rng, &folder, alice, &recipient, SIGNED_AT).0;
+    }
+    let needs_key = rebase_container_writer_projection(&folder, &rekeyed(&root, alice)).unwrap();
+    [folder, needs_key]
+}
+
+/// This device stored a Dana whom the server made up, before it compared people. Its first
+/// request for a new folder cites an older group. Before it tries again, another tab reads
+/// that the folder above has a new key, so that `ctr-team` needs one too.
+#[test]
+fn a_folder_that_changes_between_two_tries_is_compared_again() {
+    let mut team = Team::new();
+    let invented = build_device_chain_fixture_of(0x50);
+    let [folder, needs_key] = shared_with(&build_device_chain_fixture(), &team);
+    let (signers, newer) = (signer_keys_for(&[&team.alice]), &team.states[AFTER]);
+    let groups = StringMap::from([(TEAM.to_owned(), team.states[BEFORE].clone())]);
+    let storage = &mut team.here.storage;
+    seed_container(storage, "ctr-root", ORG, None, true);
+    seed_container(storage, "ctr-team", ORG, Some("ctr-root"), false);
+    pin_fixture_root_identity(storage, &invented);
+    let devices = read_on_the_page(&invented, false, storage);
+    let (lane, rng) = (&mut team.lane, &mut SplitMixRng(0xF0DE));
+    lane.register_synced_user_chain(&invented.root_sign_pk, &devices)
+        .unwrap();
+    lane.prime_verified_container_projection("ctr-team".to_owned(), folder);
+    let intent = queue_a_folder(storage, rng);
+
+    let storage = RefCell::new(storage);
+    let mut tries = 0;
+    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        let known = policy_answer(&team.served[AFTER], request);
+        if let Some(found) = known.or_else(|| introduce(&invented, request)) {
+            return found;
+        }
+        if request
+            .url
+            .ends_with("/containers/writer-projections/query")
+        {
+            return encode_container_query_response(&[&needs_key]);
+        }
+        tries += 1;
+        if tries > 1 {
+            return stop(&Value::Null);
+        }
+        let mut tab = Shared(&storage);
+        let author = &team.alice.author;
+        accept_container_projection(&mut tab, &needs_key, author, &signers, &groups, SIGNED_AT)
+            .unwrap();
+        cites_an_older_group(newer)
+    });
+    let result = replay_container_create_intent(
+        lane,
+        &mut Shared(&storage),
+        &mut authed_mock_client(&mut http, &CLOCK),
+        &PureRustBulkCrypto,
+        rng,
+        &mut Held::default(),
+        &intent,
+        false,
+        SIGNED_AT,
+    );
+    let sent = Repaired::new(http.requests, result.map(drop));
+    assert_eq!(opened(&sent.writes, &invented.ep1_secret), 0);
+    assert_eq!(sent.writes.len(), 1, "{:?}", sent.result);
+    let expected = KeyingVerificationCode::HashMismatch;
+    assert_refused("changed", sent.result, expected);
 }
 
 /// The queue holds the ids of the two folders and no key. A move that has waited

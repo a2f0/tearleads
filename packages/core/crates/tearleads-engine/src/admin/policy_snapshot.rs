@@ -1,7 +1,7 @@
 //! Verified policy snapshots: parsed from a verified history, or read back from
 //! the local cache to author the next policy on top of.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
@@ -20,6 +20,7 @@ use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::{
     CallerUnwrapKeys, GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead,
 };
+use crate::sync::recipient_checkpoints::extract_member_identities;
 
 /// A principal's current policy read back from the local cache.
 pub(super) struct CachedPolicy {
@@ -91,11 +92,11 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
 }
 
 /// The policy a commit is about to make current for a group.
-#[derive(Clone, Copy)]
 pub(super) struct NextGroupPolicy<'a> {
     pub(super) head: &'a PrincipalHeadRef,
     pub(super) encapsulation_public_key: &'a str,
     pub(super) member_user_ids: &'a [String],
+    pub(super) member_identities: BTreeMap<String, String>,
 }
 
 pub(super) fn parse_snapshot_from_summary(
@@ -190,7 +191,9 @@ pub(super) fn build_group_policy_ref(
 ) -> GroupPrincipalPolicyRef {
     let mut historical_heads = Vec::new();
     let mut seen = BTreeSet::new();
-    let (head, enc_pk, member_user_ids) = if let Some(next) = next {
+    let bundle = summary.current_bundle.as_ref();
+    let named = extract_member_identities(bundle.and_then(|it| it.get("currentProjection")));
+    let (head, enc_pk, member_user_ids, member_identities) = if let Some(next) = next {
         let _ = seen.insert(next.head.state_hash.clone());
         let _ = seen.insert(summary.head.state_hash.clone());
         historical_heads.push(HistoricalGroupPrincipalHead {
@@ -199,11 +202,13 @@ pub(super) fn build_group_policy_ref(
             state_hash: summary.head.state_hash.clone(),
             key_fingerprint: summary.head.key_fingerprint.clone(),
             member_user_ids: summary.member_user_ids.clone(),
+            member_identities: named,
         });
         (
             next.head,
             next.encapsulation_public_key,
             next.member_user_ids,
+            next.member_identities,
         )
     } else {
         let _ = seen.insert(summary.head.state_hash.clone());
@@ -211,6 +216,7 @@ pub(super) fn build_group_policy_ref(
             &summary.head,
             summary.encapsulation_public_key.as_str(),
             summary.member_user_ids.as_slice(),
+            named,
         )
     };
     for entry in &summary.authority_states {
@@ -238,6 +244,7 @@ pub(super) fn build_group_policy_ref(
                 state_hash: sh.to_owned(),
                 key_fingerprint: fp.to_owned(),
                 member_user_ids,
+                member_identities: extract_member_identities(entry.get("projection")),
             });
         }
     }
@@ -249,6 +256,7 @@ pub(super) fn build_group_policy_ref(
         key_fingerprint: head.key_fingerprint.clone(),
         encapsulation_public_key_b64: enc_pk.to_owned(),
         member_user_ids: member_user_ids.to_vec(),
+        member_identities,
         historical_heads,
     }
 }

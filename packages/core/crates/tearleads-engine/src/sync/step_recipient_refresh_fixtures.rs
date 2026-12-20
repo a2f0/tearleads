@@ -362,7 +362,9 @@ pub(super) fn repair_document_while(
         {
             return encode_container_query_response(&[folder]);
         }
-        if request.url.ends_with("/documents/writer-projections/query") {
+        if request.url.ends_with("/documents/writer-projections/query")
+            && document.get("documentId").is_some()
+        {
             return encode_document_query_response(&document);
         }
         answer(&serde_json::from_slice(&request.body).unwrap())

@@ -19,6 +19,7 @@ use super::policy_snapshot::{
 };
 use crate::sync::SyncError;
 use crate::sync::mutations::{CallerUnwrapKeys, GroupPrincipalPolicyRef};
+use crate::sync::recipient_checkpoints::extract_member_identities;
 
 /// The Members enrolment that a commit carries beside its group.
 #[derive(Debug, Clone)]
@@ -107,6 +108,9 @@ impl GroupSuccessor {
                 head: &self.next.head,
                 encapsulation_public_key,
                 member_user_ids: &member_user_ids,
+                member_identities: extract_member_identities(
+                    self.next.request_json.get("projection"),
+                ),
             }),
         ))
     }

@@ -27,6 +27,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::SyncError;
 use super::containers_types::iso_timestamp_is_strictly_newer;
 use super::document_stale_heal_support::req_field;
+use super::mutations::projection_signers::Signatures;
 use super::step_projection_checkpoints::linked_folder_paths;
 
 /// The operation of an incident about a false organization that this device once
@@ -88,13 +89,32 @@ pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<BTreeSet<FalseRecord>, SyncError> {
+    hold_to_known_organization_for(storage, projection, None)
+}
+
+/// Like [`hold_to_known_organization`], but when `signatures` is supplied, any
+/// unreferenced folder on `linked_folder_paths` is still refused on
+/// cross-organization conflict without mutating local false records.
+pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    signatures: Option<&Signatures>,
+) -> Result<BTreeSet<FalseRecord>, SyncError> {
     let mut false_records = BTreeSet::new();
     let mut held = BTreeSet::new();
     if let Some(manifest) = projection.get("documentManifest") {
         let (_, id, organization_id) = served_identity(manifest, "documentId")?;
         false_records.extend(hold_document(storage, id, organization_id)?);
+        let mut outdated_held = BTreeSet::new();
         for folder in linked_folder_paths(projection) {
-            hold_path(storage, folder, &mut held, &mut false_records)?;
+            hold_path_filtered(
+                storage,
+                folder,
+                signatures,
+                &mut held,
+                &mut false_records,
+                &mut outdated_held,
+            )?;
         }
     } else {
         hold_path(storage, projection, &mut held, &mut false_records)?;
@@ -216,6 +236,31 @@ fn hold_path<'p, S: StoragePort + ?Sized>(
         let (state, id, organization_id) = served_identity(bundle, "containerId")?;
         if held.insert(id) {
             false_records.extend(hold_container(storage, state, id, organization_id)?);
+        }
+    }
+    Ok(())
+}
+
+fn hold_path_filtered<'p, S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: &'p Value,
+    signatures: Option<&Signatures>,
+    held: &mut BTreeSet<&'p str>,
+    false_records: &mut BTreeSet<FalseRecord>,
+    outdated_held: &mut BTreeSet<&'p str>,
+) -> Result<(), SyncError> {
+    let path = container.get("path").and_then(Value::as_array);
+    for bundle in path.into_iter().flatten() {
+        let (state, id, organization_id) = served_identity(bundle, "containerId")?;
+        let mh = bundle.get("manifestHash").and_then(Value::as_str);
+        let is_referenced =
+            signatures.is_none_or(|sigs| mh.is_some_and(|hash| sigs.contains_folder(hash)));
+        if is_referenced {
+            if held.insert(id) {
+                false_records.extend(hold_container(storage, state, id, organization_id)?);
+            }
+        } else if !held.contains(id) && outdated_held.insert(id) {
+            let _ = hold_container(storage, state, id, organization_id)?;
         }
     }
     Ok(())
