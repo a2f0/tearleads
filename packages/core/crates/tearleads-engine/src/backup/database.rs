@@ -350,7 +350,8 @@ fn insert_backup_table<S: StoragePort + ?Sized>(
 
 /// Atomically replaces all non-device-local SQLite tables with `tables`/`indexes`
 /// while preserving monotonic security anchors, migrating the schema up to the
-/// current build version, reconciling purged documents, and rebuilding FTS5.
+/// current build version, reconciling purged documents, giving every document a
+/// new writer number through `peer_salt`, and rebuilding FTS5.
 ///
 /// Returns the number of external-content FTS5 virtual tables rebuilt.
 ///
@@ -361,6 +362,7 @@ pub fn restore_backup_database<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[BackupTable],
     indexes: &[BackupIndex],
+    peer_salt: &str,
     now_ms: u64,
     now_iso: &str,
 ) -> Result<usize, EngineBackupError> {
@@ -377,7 +379,7 @@ pub fn restore_backup_database<S: StoragePort + ?Sized>(
         let _ = exec_plain(storage, "PRAGMA foreign_keys = OFF")?;
     }
 
-    let result = replace_database_in_tx(storage, tables, indexes, now_ms, now_iso);
+    let result = replace_database_in_tx(storage, tables, indexes, peer_salt, now_ms, now_iso);
     if fk_was_on {
         let _ = exec_plain(storage, "PRAGMA foreign_keys = ON");
     }
@@ -389,6 +391,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[BackupTable],
     indexes: &[BackupIndex],
+    peer_salt: &str,
     now_ms: u64,
     now_iso: &str,
 ) -> Result<usize, EngineBackupError> {
@@ -455,7 +458,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         let _ = migrate_local_schema(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
         // The restored rows are not the ones this device has corrected.
         let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"local_repairs\"")?;
-        reconcile_restored_backup_documents(storage, now_iso)?;
+        reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
         rebuild_all_fts5_tables(storage)
     })();
 

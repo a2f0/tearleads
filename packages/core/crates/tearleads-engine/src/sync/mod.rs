@@ -333,7 +333,7 @@ pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-pub use self::executor_doc_pull::derive_record_peer_id;
+pub use self::executor_doc_pull::{RecordWriter, derive_record_peer_id, resolve_record_writer};
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;

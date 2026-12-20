@@ -320,6 +320,7 @@ pub fn restore_local_backup_from_source<S, B, C, K, Src>(
     storage: &mut S,
     blob_store: &mut B,
     crypto: &C,
+    rng: &mut dyn RngPort,
     clock: &K,
     archive_source: &Src,
     options: &RestoreLocalBackupOptions<'_>,
@@ -357,6 +358,9 @@ where
     let reserved_keys: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
         decoded.blobs.iter().map(|blob| blob.storage_key.clone()),
     );
+    let mut salt_bytes = [0_u8; 16];
+    rng.fill_bytes(&mut salt_bytes)?;
+    let peer_salt = hex_lower(&salt_bytes);
     let mut undo = Vec::with_capacity(decoded.blobs.len());
     let restore_outcome: Result<usize, EngineBackupError> = (|| {
         for (idx, blob) in decoded.blobs.iter().enumerate() {
@@ -389,6 +393,7 @@ where
             storage,
             &decoded.tables,
             &decoded.indexes,
+            &peer_salt,
             now_ms,
             options.now_iso,
         )
@@ -441,6 +446,7 @@ pub fn restore_local_backup<S, B, C, K>(
     storage: &mut S,
     blob_store: &mut B,
     crypto: &C,
+    rng: &mut dyn RngPort,
     clock: &K,
     archive_bytes: &[u8],
     options: &RestoreLocalBackupOptions<'_>,
@@ -456,6 +462,7 @@ where
         storage,
         blob_store,
         crypto,
+        rng,
         clock,
         &source as &dyn BlobByteSource,
         options,
