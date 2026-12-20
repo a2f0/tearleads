@@ -25,6 +25,7 @@ use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use super::projections_citations::HeldProjectionCitations;
+use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
 const MAX_LINK_SET_ATTEMPTS: usize = 3;
@@ -406,6 +407,19 @@ where
             attempt == 1,
             now_iso,
         )?;
+        let target_proj = match op {
+            // Nothing is encrypted for the folder that the document leaves.
+            DocumentLinkSetOp::Unlink => target_proj,
+            DocumentLinkSetOp::Link => MutationPorts {
+                exec: &mut *exec,
+                storage: &mut *storage,
+                client: &mut *client,
+                crypto,
+                rng: &mut *rng,
+                held: &mut *held,
+            }
+            .folder_for_wrapping(target_proj, now_iso)?,
+        };
         let sub = prepare_link_set_submission(
             exec,
             storage,

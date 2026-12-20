@@ -5,6 +5,7 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use zeroize::Zeroizing;
 
 use crate::crdt::get_import_blob_metadata;
+use crate::sync::SyncError;
 use crate::sync::crypto_dek::derive_document_content_key_commitment;
 use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
@@ -17,7 +18,7 @@ use crate::sync::document_sync_wire::{
 use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_write_header};
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
-    sign_access_event,
+    first_stale_kek_level_id, sign_access_event,
 };
 use crate::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -107,6 +108,10 @@ fn extract_container_path_leaf(
                 "container writer projection missing positive containerKeyEpoch".to_owned(),
             )
         })?;
+
+    if let Some(container_id) = first_stale_kek_level_id(container_projection) {
+        return Err(SyncError::ContainerKekRepairRequired { container_id }.into());
+    }
 
     let (path_refs, dep_hashes) = extract_container_path_refs(container_projection)?;
     Ok(ExtractedContainerLeaf {

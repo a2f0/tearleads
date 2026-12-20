@@ -373,8 +373,9 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         .unwrap();
         let prev_b = full_by_cid.get(cid).unwrap();
         let prev_st = &prev_b["state"];
+        let epoch = prev_b["manifest"]["epoch"].as_u64().unwrap() + 1;
         let derived = derive_container_manifest_from_state(&json!({
-            "version": 1, "containerId": cid, "organizationId": org_id, "epoch": 2,
+            "version": 1, "containerId": cid, "organizationId": org_id, "epoch": epoch,
             "previousManifestHash": prev_b["manifestHash"], "eventHash": ev_hash,
             "parentContainerId": prev_st["parentContainerId"],
             "parentManifestHash": prev_st["parentManifestHash"],
@@ -400,7 +401,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             "organizationId": org_id,
             "parentId": prev_st["parentContainerId"],
             "systemSlot": Value::Null,
-            "manifestHead": { "epoch": 2, "manifestHash": body["expectedManifestHash"] },
+            "manifestHead": { "epoch": epoch, "manifestHash": body["expectedManifestHash"] },
             "eventHash": ev_hash,
             "createdAt": SEC_ENV.now_iso,
             "updatedAt": SEC_ENV.now_iso,

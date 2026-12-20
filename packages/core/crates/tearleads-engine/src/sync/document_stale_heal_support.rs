@@ -16,6 +16,7 @@ use super::crypto_dek::{
     unwrap_document_dek_from_targets,
 };
 use super::crypto_dek_seal::DocumentDekKeyringEntryInput;
+use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
 use super::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
 use super::projections::{fetch_document_dek_log, recover_document_dek_epochs};
@@ -26,10 +27,10 @@ pub(super) struct VerifiedDocWrapTarget {
     pub(super) manifest_hash: String,
     pub(super) key_epoch_id: String,
     pub(super) key_epoch: u32,
-    pub(super) key_public_key: String,
+    pub(super) public_key: FolderPublicKey,
 }
 
-type VerifiedHeadMap = StringMap<(String, String, u32, String)>;
+pub(super) type VerifiedHeadMap = StringMap<(String, String, u32, FolderPublicKey)>;
 
 pub(super) fn resolve_verified_wrap_targets(
     doc_projection: &Value,
@@ -82,7 +83,7 @@ pub(super) fn resolve_verified_wrap_targets(
             manifest_hash: mh.clone(),
             key_epoch_id: ep_id.clone(),
             key_epoch: *ep,
-            key_public_key: pk.clone(),
+            public_key: pk.clone(),
         });
     }
     if seen_ids != linked_ids {
@@ -96,7 +97,9 @@ pub(super) fn resolve_verified_wrap_targets(
     Ok(out)
 }
 
-fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHeadMap, SyncError> {
+pub(super) fn collect_verified_container_heads(
+    doc_projection: &Value,
+) -> Result<VerifiedHeadMap, SyncError> {
     let mut head_by_container: VerifiedHeadMap = StringMap::new();
     if let Some(paths) = doc_projection
         .get("authorizingContainerPaths")
@@ -113,17 +116,16 @@ fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHe
                 continue;
             };
             let st = leaf_m.get("state");
-            if let (Some(cid), Some(mh), Some(ep_id), Some(ep_u64), Some(pk)) = (
+            if let (Some(cid), Some(mh), Some(ep_id), Some(ep_u64)) = (
                 st.and_then(|s| s.get("containerId"))
                     .and_then(Value::as_str),
                 leaf_m.get("manifestHash").and_then(Value::as_str),
                 leaf_k.get("containerKeyEpochId").and_then(Value::as_str),
                 leaf_k.get("containerKeyEpoch").and_then(Value::as_u64),
-                st.and_then(|s| s.get("containerKeyPublicKey"))
-                    .and_then(Value::as_str),
             ) && let Ok(ep) = u32::try_from(ep_u64)
             {
-                let entry = (mh.to_owned(), ep_id.to_owned(), ep, pk.to_owned());
+                let public_key = FolderPublicKey::of_path(path_arr, keks_arr)?;
+                let entry = (mh.to_owned(), ep_id.to_owned(), ep, public_key);
                 if let Some(prev) = head_by_container.get(cid) {
                     if *prev != entry {
                         return Err(SyncError::Crypto(format!(
@@ -153,19 +155,19 @@ fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHe
                 })?;
             let ep = u32::try_from(ep_u64)
                 .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
-            let leaf_m = p
+            let path = p
                 .get("path")
                 .and_then(Value::as_array)
-                .and_then(|a| a.last())
-                .ok_or_else(|| {
-                    SyncError::protocol("linkedContainerPublicPaths missing path leaf")
-                })?;
+                .map_or(&[][..], Vec::as_slice);
+            let leaf_m = path.last().ok_or_else(|| {
+                SyncError::protocol("linkedContainerPublicPaths missing path leaf")
+            })?;
             let st = leaf_m
                 .get("state")
                 .ok_or_else(|| SyncError::protocol("public path leaf missing state"))?;
             let mh = req_field(leaf_m, "manifestHash", "public path leaf")?;
             let ep_id = req_field(st, "containerKeyEpochId", "public path leaf")?;
-            let pk = req_field(st, "containerKeyPublicKey", "public path leaf")?;
+            let public_key = FolderPublicKey::of_public_path(path, doc_projection)?;
             if head_by_container.contains_key(cid) {
                 return Err(SyncError::Crypto(format!(
                     "linkedContainerPublicPaths duplicates container {cid}"
@@ -173,7 +175,7 @@ fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHe
             }
             let _ = head_by_container.insert(
                 cid.to_owned(),
-                (mh.to_owned(), ep_id.to_owned(), ep, pk.to_owned()),
+                (mh.to_owned(), ep_id.to_owned(), ep, public_key),
             );
         }
     }

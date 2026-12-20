@@ -1,0 +1,217 @@
+//! A server for the folders of [`super::folder_key_currency_fixture`].
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::cell::RefCell;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
+use crate::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
+    status_resp,
+};
+use crate::sync_transport_tests::json_resp;
+use crate::test_support::FixedClock;
+
+use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
+use super::folder_key_currency_fixture::{DOCUMENT, Removed, served_in};
+use super::http::SyncHttpClient;
+use super::mutations::rebase_container_writer_projection;
+use super::projections_wire::HeldProjectionCitations;
+
+/// A server that keeps the folder keys it is sent, and answers queries with them.
+pub(super) struct Server {
+    folders: RefCell<Vec<Value>>,
+    /// A document that is in `SUB`, or in `HOME` before a link.
+    document: RefCell<Option<Value>>,
+    /// A folder that this user may not open.
+    closed: Option<&'static str>,
+}
+
+impl Server {
+    pub(super) fn of(folders: &[&Value], document: Option<&Value>) -> Self {
+        Self {
+            folders: RefCell::new(folders.iter().map(|&f| f.clone()).collect()),
+            document: RefCell::new(document.cloned()),
+            closed: None,
+        }
+    }
+
+    pub(super) fn closing(mut self, folder: &'static str) -> Self {
+        self.closed = Some(folder);
+        self
+    }
+
+    /// The folder `id` as this server has it now.
+    pub(super) fn folder(&self, id: &Value) -> Value {
+        let folders = self.folders.borrow();
+        folders
+            .iter()
+            .find(|f| f["containerId"] == *id)
+            .unwrap()
+            .clone()
+    }
+
+    /// The document as this server has it now.
+    pub(super) fn document(&self) -> Value {
+        self.document.borrow().clone().unwrap()
+    }
+
+    fn rekey(&self, id: &Value, body: &Value) -> HttpResponse {
+        let before = self.folder(id);
+        let path = before["path"].as_array().unwrap();
+        let above = path
+            .len()
+            .checked_sub(2)
+            .map(|i| &path[i]["state"]["containerId"]);
+        let state = &path.last().unwrap()["state"];
+        let above = above.and_then(Value::as_str);
+        let ack = ack_from_mutation_request(body, Some(state), None, above, None);
+        let next = build_updated_proj_from_req(&before, body, &ack);
+        for folder in self.folders.borrow_mut().iter_mut() {
+            if folder["containerId"] == *id {
+                *folder = next.clone();
+            } else if let Some(below) = rebase_container_writer_projection(folder, &next) {
+                *folder = below;
+            }
+        }
+        let mut document = self.document.borrow_mut();
+        if let Some(inside) = document.as_mut()
+            && inside["authorizingContainerPaths"][0]["containerId"] == *id
+        {
+            *inside = served_in(inside, &next);
+        }
+        json_resp(200, &ack)
+    }
+
+    /// Takes everything else it is sent with an error, and keeps it.
+    pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+        if req.url.ends_with("/containers/writer-projections/query") {
+            let asked = body["containerIds"].as_array().unwrap();
+            if asked.iter().any(|id| id.as_str() == self.closed) {
+                return status_resp(403, &json!({ "code": "forbidden", "error": "no access" }));
+            }
+            let found: Vec<Value> = asked.iter().map(|id| self.folder(id)).collect();
+            return encode_container_query_response(&found.iter().collect::<Vec<_>>());
+        }
+        if req.url.ends_with("/documents/writer-projections/query") {
+            return encode_document_query_response(self.document.borrow().as_ref().unwrap());
+        }
+        if let Some(url) = req.url.strip_suffix("/rekey") {
+            return self.rekey(&json!(url.rsplit('/').next()), &body);
+        }
+        if req.url.ends_with("/link") {
+            return json_resp(200, &json!({}));
+        }
+        if req.url.ends_with("/attachments") {
+            return json_resp(200, &json!([]));
+        }
+        if req.url.ends_with("/blobs/stages/multipart") {
+            return json_resp(
+                200,
+                &json!({
+                    "stageId": "stage-1", "uploadId": "upload-1", "completed": true,
+                    "organizationId": body["organizationId"], "byteLength": body["byteLength"],
+                    "sha256": body["sha256"], "expiresAt": "2026-04-02T00:00:00.000Z",
+                }),
+            );
+        }
+        if !req.url.ends_with("/sync") {
+            return status_resp(500, &json!({ "error": "kept what it was sent" }));
+        }
+        let updates = body["outgoingUpdates"].as_array().into_iter().flatten();
+        let ids: Vec<Value> = updates.map(|update| update["id"].clone()).collect();
+        json_resp(
+            200,
+            &json!({
+                "documentId": DOCUMENT, "acceptedOutgoingUpdateIds": ids,
+                "commitLsn": "0/16B3748", "commitLsnMode": "tracked", "contentKeyBundles": [],
+                "pullPage": { "hasMore": false, "nextCursor": null,
+                    "throughUpdateCount": 0, "throughUpdateId": null },
+                "updates": [],
+            }),
+        )
+    }
+}
+
+/// What was sent, and how it ended.
+pub(super) struct Sent {
+    pub(super) requests: Vec<RecordedRequest>,
+    pub(super) result: Result<(), SyncError>,
+}
+
+impl Sent {
+    /// The routes that were asked, in order.
+    pub(super) fn steps(&self) -> Vec<&str> {
+        let route = |url: &'_ str| url.find(".test/").map_or(0, |at| at + 5);
+        let urls = self.requests.iter().map(|req| req.url.as_str());
+        urls.map(|url| &url[route(url)..]).collect()
+    }
+
+    /// The bodies sent to routes that end with `route`.
+    pub(super) fn bodies(&self, route: &str) -> Vec<&Value> {
+        let sent = self.requests.iter().filter(|req| req.url.ends_with(route));
+        sent.filter_map(|req| req.body.as_ref()).collect()
+    }
+
+    /// Nothing was written, because the server's answer contradicts a signature.
+    pub(super) fn assert_refused_as_forged(&self, label: &str) {
+        let queries = ["/writer-projections/query", "/attachments"];
+        let writes: Vec<_> = self
+            .requests
+            .iter()
+            .filter(|req| !queries.iter().any(|route| req.url.ends_with(route)))
+            .map(|req| req.url.as_str())
+            .collect();
+        assert!(writes.is_empty(), "{label}: {writes:?}");
+        match &self.result {
+            Err(SyncError::Crypto(why)) => {
+                assert!(
+                    why.contains("disagrees with its signed parent"),
+                    "{label}: {why}"
+                );
+            }
+            other => panic!("{label}: {other:?}"),
+        }
+    }
+}
+
+impl Removed {
+    /// Runs `op` with the lane of `user` against `server`.
+    pub(super) fn run(
+        &mut self,
+        mut exec: DefaultSyncLaneExecutor,
+        server: &Server,
+        op: impl FnOnce(&mut Lane<'_, '_>) -> Result<(), SyncError>,
+    ) -> Sent {
+        let mut http = DynamicMockHttp::new(|req: &HttpRequest| server.answer(req));
+        let clock = FixedClock(2_000);
+        let result = op(&mut Lane {
+            exec: &mut exec,
+            db: &mut self.world.db,
+            client: &mut authed_mock_client(&mut http as &mut dyn HttpPort, &clock),
+            rng: &mut SplitMixRng(0xC0DE),
+            held: &mut HeldProjectionCitations::default(),
+        });
+        Sent {
+            requests: http.requests,
+            result,
+        }
+    }
+}
+
+/// What an operation of the lane is run with.
+pub(super) struct Lane<'a, 'c> {
+    pub(super) exec: &'a mut DefaultSyncLaneExecutor,
+    pub(super) db: &'a mut NativeSqliteConnection,
+    pub(super) client: &'a mut SyncHttpClient<'c, dyn HttpPort + 'c, FixedClock>,
+    pub(super) rng: &'a mut SplitMixRng,
+    pub(super) held: &'a mut HeldProjectionCitations,
+}

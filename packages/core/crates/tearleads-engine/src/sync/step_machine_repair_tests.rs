@@ -1,5 +1,5 @@
-//! Regression test for `DocumentSyncStepMachine` `InaccessiblePolicy::ServerDecides`
-//! ancestor-repair termination on both initial pass and `409 descendant_rekeys_required`.
+//! An edit below an outdated folder that its writer cannot open stays queued,
+//! whether this device or the server finds the folder outdated first.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates, list_queued_history_updates,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -24,6 +24,7 @@ use crate::crdt::{
 };
 use crate::test_support::TestRng;
 
+use super::SyncError;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
 use super::projections_citations::HeldProjectionCitations;
@@ -93,29 +94,41 @@ fn seed_queued_doc(
     .unwrap();
 }
 
-#[test]
-fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
+const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
+const USER_ID: &str = "44444444-5555-4666-8777-888888888888";
+const DEVICE_ID: &str = "55555555-6666-4777-8888-999999999999";
+const DOC_ID: &str = "33333333-4444-4555-8666-777777777777";
+const LOCAL_ID: &str = "local-stale-anc";
+
+/// Syncs a queued edit of a document in a folder that this user may write to,
+/// below one that is outdated and closed to them. Returns how often the edit was
+/// pushed, how often the closed folder was asked for, and how the pass ended.
+fn sync_below_a_closed_folder(
+    current_at_first: bool,
+    stale_content_key_bundle: bool,
+) -> (usize, usize, SyncError) {
     let mut storage = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut storage, 1_775_044_800_000).unwrap();
-    let org_id = "11111111-2222-4333-8444-555555555555";
-    let user_id = "44444444-5555-4666-8777-888888888888";
-    let dev_id = "55555555-6666-4777-8888-999999999999";
-    let doc_id = "33333333-4444-4555-8666-777777777777";
-    let actor = TestActor::new(41, org_id, user_id, dev_id);
+    let actor = TestActor::new(41, ORG_ID, USER_ID, DEVICE_ID);
     let mut rng = TestRng(11);
-    let seq = build_stale_ancestor_repair_sequence(&mut rng, &actor, org_id, doc_id, false);
-    let stale_mid_id = seq.stale_mid_id;
-    seed_queued_doc(
-        &mut storage,
-        "local-stale-anc",
-        doc_id,
-        "11111111-2222-4333-8444-555555555501",
+    let seq = build_stale_ancestor_repair_sequence(
+        &mut rng,
+        &actor,
+        ORG_ID,
+        DOC_ID,
+        stale_content_key_bundle,
     );
+    let update_id = "11111111-2222-4333-8444-555555555501";
+    seed_queued_doc(&mut storage, LOCAL_ID, DOC_ID, update_id);
+    let mut doc_batches = seq.doc_batches;
+    if current_at_first {
+        doc_batches.insert(0, seq.current_doc_batch);
+    }
 
     let mut exec =
         DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "documents", 77);
     exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(user_id, dev_id, &actor.signer_fp),
+        WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
         actor.author.signer_public_key.clone(),
     )
     .unwrap();
@@ -126,14 +139,10 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
         now_ms: 1_775_044_800_000,
         now_iso: "2026-04-07T00:00:05.000Z",
     };
-    let mut machine = DocumentSyncStepMachine::new("documents", "local-stale-anc", doc_id);
+    let mut machine = DocumentSyncStepMachine::new("documents", LOCAL_ID, DOC_ID);
     let mut incoming = None;
-    let mut push_count = 0_u32;
-    let mut stale_mid_fetches = 0_u32;
-    let mut doc_fetches = 0_usize;
-    let mut leaf_fetches = 0_usize;
-
-    for step_idx in 0..24 {
+    let (mut pushes, mut closed_fetches, mut doc_fetches) = (0_usize, 0_usize, 0_usize);
+    for _ in 0..24 {
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
         > {
@@ -145,151 +154,57 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
             held_citations: &mut held,
             env,
         };
-        match machine.step(&mut deps, incoming.take()).unwrap() {
-            SyncStepProgress::Done(()) => break,
-            SyncStepProgress::NeedHttp(req) => {
-                assert!(step_idx < 20, "ancestor repair looped unexpectedly");
-                if req.url.ends_with("/documents/writer-projections/query") {
-                    let batch = &seq.doc_batches[doc_fetches.min(seq.doc_batches.len() - 1)];
-                    doc_fetches += 1;
-                    incoming = Some(Ok(json_resp(200, batch)));
-                } else if req.url.ends_with("/containers/writer-projections/query") {
-                    let body: Value = serde_json::from_slice(&req.body).unwrap();
-                    if body["containerIds"][0].as_str().unwrap() == stale_mid_id {
-                        stale_mid_fetches += 1;
-                        incoming = Some(Ok(json_resp(
-                            403,
-                            &json!({ "code": "forbidden", "error": "no access to ancestor" }),
-                        )));
-                    } else {
-                        let batch = &seq.leaf_batches[leaf_fetches.min(seq.leaf_batches.len() - 1)];
-                        leaf_fetches += 1;
-                        incoming = Some(Ok(json_resp(200, batch)));
-                    }
-                } else if req.url.ends_with(&format!("/documents/{doc_id}/sync")) {
-                    push_count += 1;
-                    incoming = Some(Ok(if push_count == 1 {
-                        json_resp(
-                            409,
-                            &json!({ "code": "document_sync_descendant_rekeys_required", "error": "rekey" }),
-                        )
-                    } else {
-                        let body: Value = serde_json::from_slice(&req.body).unwrap();
-                        let ids: Vec<String> = body["outgoingUpdates"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|u| u["id"].as_str().unwrap().to_owned())
-                            .collect();
-                        json_resp(
-                            200,
-                            &json!({
-                                "documentId": doc_id, "commitLsn": "0/0", "commitLsnMode": "untracked",
-                                "acceptedOutgoingUpdateIds": ids, "contentKeyBundles": [], "updates": [],
-                                "pullPage": { "hasMore": false, "nextCursor": Value::Null, "throughUpdateCount": 0, "throughUpdateId": Value::Null },
-                            }),
-                        )
-                    }));
-                } else {
-                    panic!("unexpected HTTP request: {}", req.url);
-                }
+        let req = match machine.step(&mut deps, incoming.take()) {
+            Ok(SyncStepProgress::NeedHttp(req)) => req,
+            Ok(SyncStepProgress::Done(())) => panic!("the edit was sent for an outdated key"),
+            Err(err) => {
+                let queued = list_queued_history_updates(&mut storage, "documents", LOCAL_ID);
+                assert_eq!(queued.unwrap().len(), 1, "the edit was lost");
+                return (pushes, closed_fetches, err);
             }
-        }
+        };
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+        incoming = Some(Ok(
+            if req.url.ends_with("/documents/writer-projections/query") {
+                doc_fetches += 1;
+                json_resp(
+                    200,
+                    &doc_batches[(doc_fetches - 1).min(doc_batches.len() - 1)],
+                )
+            } else if req.url.ends_with("/containers/writer-projections/query") {
+                if body["containerIds"][0] == json!(seq.stale_mid_id) {
+                    closed_fetches += 1;
+                    json_resp(403, &json!({ "code": "forbidden", "error": "no access" }))
+                } else {
+                    json_resp(200, &seq.leaf_batches[0])
+                }
+            } else if req.url.ends_with(&format!("/documents/{DOC_ID}/sync")) {
+                pushes += 1;
+                let code = "document_sync_descendant_rekeys_required";
+                json_resp(409, &json!({ "code": code, "error": "rekey" }))
+            } else {
+                panic!("unexpected request: {}", req.url);
+            },
+        ));
     }
-    assert_eq!(
-        push_count, 2,
-        "must push once before 409 and once after 409 repair"
-    );
-    assert_eq!(
-        stale_mid_fetches, 2,
-        "must attempt inaccessible ancestor repair once per phase"
-    );
+    panic!("the repair did not end");
 }
 
 #[test]
-fn stale_content_key_bundle_refused_when_ancestor_remains_stale_after_server_decides() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_775_044_800_000).unwrap();
-    let org_id = "11111111-2222-4333-8444-555555555555";
-    let user_id = "44444444-5555-4666-8777-888888888888";
-    let dev_id = "55555555-6666-4777-8888-999999999999";
-    let doc_id = "33333333-4444-4555-8666-777777777777";
-    let actor = TestActor::new(42, org_id, user_id, dev_id);
-    let mut rng = TestRng(12);
-    let seq = build_stale_ancestor_repair_sequence(&mut rng, &actor, org_id, doc_id, true);
-    let stale_mid_id = seq.stale_mid_id;
-    seed_queued_doc(
-        &mut storage,
-        "local-stale-heal-refused",
-        doc_id,
-        "11111111-2222-4333-8444-555555555502",
-    );
-
-    let mut exec =
-        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "documents", 77);
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(user_id, dev_id, &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    )
-    .unwrap();
-    let mut held = HeldProjectionCitations::default();
-    let env = StepHttpEnv {
-        api_origin: "https://api.example",
-        bearer_token: Some("tok-1"),
-        now_ms: 1_775_044_800_000,
-        now_iso: "2026-04-07T00:00:05.000Z",
-    };
-    let mut machine = DocumentSyncStepMachine::new("documents", "local-stale-heal-refused", doc_id);
-    let mut incoming = None;
-    let mut err_msg = None;
-    let mut doc_fetches = 0_usize;
-
-    for _ in 0..16 {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        > {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            env,
-        };
-        match machine.step(&mut deps, incoming.take()) {
-            Ok(SyncStepProgress::Done(())) => panic!("must refuse healing onto stale ancestor KEK"),
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                if req.url.ends_with("/documents/writer-projections/query") {
-                    let batch = &seq.doc_batches[doc_fetches.min(seq.doc_batches.len() - 1)];
-                    doc_fetches += 1;
-                    incoming = Some(Ok(json_resp(200, batch)));
-                } else if req.url.ends_with("/containers/writer-projections/query") {
-                    let body: Value = serde_json::from_slice(&req.body).unwrap();
-                    if body["containerIds"][0].as_str().unwrap() == stale_mid_id {
-                        incoming = Some(Ok(json_resp(
-                            403,
-                            &json!({ "code": "forbidden", "error": "no access to ancestor" }),
-                        )));
-                    } else {
-                        incoming = Some(Ok(json_resp(200, &seq.leaf_batches[0])));
-                    }
-                } else {
-                    panic!(
-                        "unexpected HTTP request before stale-heal refusal: {}",
-                        req.url
-                    );
-                }
+fn an_edit_below_an_outdated_folder_that_is_closed_to_its_writer_stays_queued() {
+    for (current_at_first, stale_bundle, expected_pushes) in
+        [(false, false, 0), (false, true, 0), (true, false, 1)]
+    {
+        let label = format!("current at first {current_at_first}, old bundle {stale_bundle}");
+        let (pushes, closed_fetches, err) =
+            sync_below_a_closed_folder(current_at_first, stale_bundle);
+        assert_eq!(pushes, expected_pushes, "{label}");
+        assert_eq!(closed_fetches, 1, "{label}");
+        match err {
+            SyncError::ContainerKekRepairInaccessible { container_id } => {
+                assert_eq!(container_id, "ctr-mid", "{label}");
             }
-            Err(err) => {
-                err_msg = Some(err.to_string());
-                break;
-            }
+            other => panic!("{label}: {other:?}"),
         }
     }
-    let msg = err_msg.expect("expected stale-heal refusal error");
-    assert!(
-        msg.contains("cannot heal document content-key bundle while container")
-            && msg.contains("has a stale KEK path"),
-        "unexpected error: {msg}"
-    );
 }

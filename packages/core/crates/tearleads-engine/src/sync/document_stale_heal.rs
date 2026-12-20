@@ -24,6 +24,7 @@ use super::document_stale_heal_support::{
     resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
+use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::http::SyncHttpClient;
 use super::mutations::ancestor_repair::first_stale_document_container;
 use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
@@ -135,12 +136,7 @@ fn plan_stale_document_content_key_heal_verified<
     known_container_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
-    if let Some(stale) = first_stale_document_container(doc_projection) {
-        return Err(SyncError::Protocol(format!(
-            "cannot heal document content-key bundle while container {} has a stale KEK path",
-            stale.container_id
-        )));
-    }
+    assert_linked_folder_keys_current(doc_projection)?;
     let document_id = req_field(doc_projection, "documentId", "document projection")?.to_owned();
     let doc_state = doc_projection
         .get("documentManifest")
@@ -428,6 +424,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    assert_linked_folder_keys_current(doc_projection)?;
     if is_content_key_bundle_stale(doc_projection)? {
         // `doc_projection` was already verified by `push_queued_document_updates_with_heal`
         // (and on every refetch via `fetch_single_document_projection`); skip redundant replay.

@@ -17,6 +17,7 @@ use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
+use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::ancestor_repair::first_stale_document_container;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
@@ -216,12 +217,7 @@ impl DocumentSyncStepMachine {
         queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
         after_409_repair: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        if let Some(stale) = first_stale_document_container(&proj) {
-            return Err(SyncError::Protocol(format!(
-                "cannot heal document content-key bundle while container {} has a stale KEK path",
-                stale.container_id
-            )));
-        }
+        assert_linked_folder_keys_current(&proj)?;
         let state = init_stale_heal_state(
             deps,
             &self.document_id,

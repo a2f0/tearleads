@@ -25,8 +25,7 @@ use super::super::crypto_kek_wrap::{
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::plan_helpers::{
-    ProjectionLeaf, parent_kek_public_key, parent_kek_ref_from_level,
-    sort_container_wraps_canonically,
+    ParentTarget, ProjectionLeaf, parent_kek_ref_from_level, sort_container_wraps_canonically,
 };
 use super::wraps::{
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,
@@ -180,7 +179,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     container_key_epoch_id: &str,
     manifest_hash: &str,
     next_kek: &[u8; 32],
-    parent_target: Option<(&Value, &Value)>,
+    parent_target: Option<&ParentTarget<'_>>,
     unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     direct_grants: &[Value],
     user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
@@ -191,11 +190,12 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     let mut user_recipient_keys = Vec::new();
     let mut parent_kek_ref = None;
 
-    if let Some((parent_bundle, parent_kek)) = parent_target {
+    if let Some(target) = parent_target {
+        let parent_kek = target.kek;
         let parent_id = req_str(parent_kek, "containerId", "parent KEK")?;
         let parent_ep_id = req_str(parent_kek, "containerKeyEpochId", "parent KEK")?;
         let parent_ep_hash = req_str(parent_kek, "keyEpochHash", "parent KEK")?;
-        let parent_pk = parent_kek_public_key(parent_bundle, parent_kek)?;
+        let parent_pk = target.public_key.for_wrapping()?;
         assert_parent_public_key_matches_held_kek(
             parent_id,
             parent_ep_id,

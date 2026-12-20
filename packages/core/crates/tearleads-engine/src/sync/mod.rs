@@ -110,6 +110,7 @@ mod executor_doc_ops;
 mod executor_doc_promote;
 mod executor_doc_pull;
 mod executor_doc_purge;
+mod executor_doc_target;
 #[cfg(test)]
 mod executor_group_warmup_tests;
 mod executor_keys;
@@ -126,6 +127,19 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
+/// Whether anything new may be encrypted for a folder's key.
+pub mod folder_key_currency;
+#[cfg(test)]
+mod folder_key_currency_fixture;
+#[cfg(test)]
+mod folder_key_currency_tests;
+#[cfg(test)]
+mod folder_key_public_path_tests;
+mod folder_key_repair;
+#[cfg(test)]
+mod folder_key_repair_tests;
+#[cfg(test)]
+mod folder_key_server_fixture;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.

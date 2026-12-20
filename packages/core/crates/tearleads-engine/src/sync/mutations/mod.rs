@@ -55,11 +55,13 @@ pub use self::ack_verify::{
     parse_and_verify_container_create_ack, parse_and_verify_container_mutation_ack,
     parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
 };
-pub(crate) use self::ancestor_repair::fetch_single_container_projection;
 pub use self::ancestor_repair::{
     StaleDocumentContainer, carries_direct_grant, first_stale_document_container,
     first_stale_kek_level_id, projection_with_current_ancestors,
     repair_document_ancestors_standalone,
+};
+pub(crate) use self::ancestor_repair::{
+    fetch_single_container_projection, projection_for_wrapping,
 };
 pub use self::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
@@ -69,8 +71,9 @@ pub use self::author::{
     sign_access_event,
 };
 pub use self::carried_rekeys::{
-    SubmittedContainerRotation, plan_carried_descendant_rekeys, rebase_container_writer_projection,
-    rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
+    SubmittedContainerRotation, ancestor_projection, outdated_folder_above,
+    plan_carried_descendant_rekeys, rebase_container_writer_projection, rebase_on_deepest_ancestor,
+    submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{

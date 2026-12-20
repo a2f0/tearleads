@@ -18,7 +18,10 @@ use super::super::projections_wire::HeldProjectionCitations;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::persist_acknowledged_container_recite_atomically;
 use super::ack_verify::parse_and_verify_container_recite_ack;
-use super::ancestor_repair::fetch_single_container_projection;
+use super::ancestor_repair::{
+    fetch_single_container_projection, first_stale_kek_level_id, projection_for_wrapping,
+};
+use super::plan_helpers::read_projection_leaf;
 use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, build_container_move_plan, build_container_recite_plan,
 };
@@ -69,10 +72,30 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let mut dest_projection =
+        ctx.accept_held(storage, client, held, Cow::Borrowed(dest_projection))?;
+    let dest_id = read_projection_leaf(&dest_projection)?
+        .container_id
+        .to_owned();
+    let is_applied = adopt_applied_move
+        && read_projection_leaf(source_projection)?.parent_id == Some(dest_id.as_str());
+    if !is_applied && first_stale_kek_level_id(&dest_projection).is_some() {
+        dest_projection = Cow::Owned(projection_for_wrapping(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &dest_id,
+            dest_projection.into_owned(),
+            ctx,
+            known_keks,
+        )?);
+    }
+    let dest_projection = &*dest_projection;
+    // Accepted last, as the repair can change folders above the source too.
     let source_projection =
         &*ctx.accept_held(storage, client, held, Cow::Borrowed(source_projection))?;
-    let dest_projection =
-        &*ctx.accept_held(storage, client, held, Cow::Borrowed(dest_projection))?;
     let outcome = build_container_move_plan(
         crypto,
         rng,
