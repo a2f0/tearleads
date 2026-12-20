@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, PendingPersonalOrgRotation, get_user_device_enrollment,
     mark_pending_personal_org_rotation, read_pending_personal_org_rotation,
@@ -117,4 +118,31 @@ fn restore_precommitted_restores_prior_removed_scrubbed_and_prior_enrolled_and_r
         read_pending_personal_org_rotation(&mut db, DOMAIN, "user-1").unwrap(),
         None
     );
+
+    // Invalid prior chain_version invariants are refused before writing.
+    let mut db2 = open_db();
+    let pending3 = sample_enrollment("dev-check", DeviceEnrollmentStatus::Pending, 4, "hash-4");
+    let _ = save_user_device_enrollment(&mut db2, &pending3, false).unwrap();
+    let bad_neg = sample_enrollment("dev-bad", DeviceEnrollmentStatus::Pending, -1, "");
+    assert!(matches!(
+        restore_precommitted_user_device_enrollment(
+            &mut db2,
+            DOMAIN,
+            "user-1",
+            "dev-check",
+            Some(&bad_neg),
+        ),
+        Err(RepoError::InvalidInput(_))
+    ));
+    let bad_enrolled = sample_enrollment("dev-bad", DeviceEnrollmentStatus::Enrolled, 0, "");
+    assert!(matches!(
+        restore_precommitted_user_device_enrollment(
+            &mut db2,
+            DOMAIN,
+            "user-1",
+            "dev-check",
+            Some(&bad_enrolled),
+        ),
+        Err(RepoError::InvalidInput(_))
+    ));
 }

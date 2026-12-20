@@ -371,7 +371,7 @@ fn check_local_enrollment_replaceable(
     let Some(row) = stored else {
         return Ok(());
     };
-    if row.status == DeviceEnrollmentStatus::Removed {
+    if row.status != DeviceEnrollmentStatus::Enrolled {
         return Ok(());
     }
     let already_removed = snap.is_some_and(|s| {

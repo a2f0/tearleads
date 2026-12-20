@@ -10,6 +10,7 @@ use tearleads_client::repos::device_enrollments::{
     restore_pending_personal_org_rotation, restore_precommitted_user_device_enrollment,
     save_user_device_enrollment,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::sync::SyncError;
 use zeroize::Zeroize as _;
 
@@ -138,36 +139,40 @@ pub(crate) fn keep_pending_device_enrollment<S: StoragePort + ?Sized>(
     replay: &mut Option<Box<DeviceEnrollmentReplayState>>,
 ) -> Result<(), SyncError> {
     let user_id = &pre.enrollment.user_id;
-    let (prior_enrollment, prior_rotation_marker) = run_in_commit_savepoint(storage, |tx| {
-        let existing = get_user_device_enrollment(tx, api_origin, user_id)?;
-        let prior_rotation = read_pending_personal_org_rotation(tx, api_origin, user_id)?;
-        if let Some(prev) = &existing
-            && prev.status != DeviceEnrollmentStatus::Removed
-            && prev.device_id != pre.enrollment.device_id
-        {
-            let scrubbed = UserDeviceEnrollment {
-                identity_trust_domain: prev.identity_trust_domain.clone(),
-                user_id: prev.user_id.clone(),
-                status: DeviceEnrollmentStatus::Removed,
-                device_id: prev.device_id.clone(),
-                signing_public_key: String::new(),
-                signing_private_key: String::new(),
-                encapsulation_public_key: String::new(),
-                encapsulation_secret_key: String::new(),
-                key_epoch_secrets: "[]".to_owned(),
-                chain_version: prev.chain_version,
-                chain_state_hash: prev.chain_state_hash.clone(),
-                updated_at: now_iso.to_owned(),
-            };
-            let _ = save_user_device_enrollment(tx, &scrubbed, false)?;
-        }
-        let _ = save_user_device_enrollment(tx, &pre.enrollment, true)?;
-        if let Some(epoch) = pre.pending_rotation_epoch {
-            mark_pending_personal_org_rotation(tx, api_origin, user_id, epoch, now_iso)?;
-        }
-        Ok((existing, prior_rotation))
-    })?;
+    let (prior_enrollment, prior_rotation_marker) =
+        run_in_savepoint(storage, "precommit_device_enrollment", |tx| {
+            let existing = get_user_device_enrollment(tx, api_origin, user_id)?;
+            let prior_rotation = read_pending_personal_org_rotation(tx, api_origin, user_id)?;
+            if let Some(prev) = &existing
+                && prev.status != DeviceEnrollmentStatus::Removed
+                && prev.device_id != pre.enrollment.device_id
+            {
+                let scrubbed = UserDeviceEnrollment {
+                    identity_trust_domain: prev.identity_trust_domain.clone(),
+                    user_id: prev.user_id.clone(),
+                    status: DeviceEnrollmentStatus::Removed,
+                    device_id: prev.device_id.clone(),
+                    signing_public_key: String::new(),
+                    signing_private_key: String::new(),
+                    encapsulation_public_key: String::new(),
+                    encapsulation_secret_key: String::new(),
+                    key_epoch_secrets: "[]".to_owned(),
+                    chain_version: prev.chain_version,
+                    chain_state_hash: prev.chain_state_hash.clone(),
+                    updated_at: now_iso.to_owned(),
+                };
+                let _ = save_user_device_enrollment(tx, &scrubbed, false)?;
+            }
+            let _ = save_user_device_enrollment(tx, &pre.enrollment, true)?;
+            if let Some(epoch) = pre.pending_rotation_epoch {
+                mark_pending_personal_org_rotation(tx, api_origin, user_id, epoch, now_iso)?;
+            }
+            Ok::<_, RepoError>((existing, prior_rotation))
+        })?;
     if let Some(state) = replay.as_deref_mut() {
+        if let Some(mut prior) = prior_enrollment {
+            zeroize_enrollment_secrets(&mut prior);
+        }
         state
             .precommitted_device_id
             .clone_from(&pre.enrollment.device_id);
@@ -240,25 +245,27 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
     if !all_puts_clearly_refused {
         return Ok(false);
     }
-    // If the prior row was itself `Pending` (from an earlier interrupted run),
-    // this run proved it was not on the chain and the server clearly refused it,
-    // so delete the row rather than restoring refused candidate keys.
-    let refusal_target = match replay.prior_enrollment.as_ref() {
-        Some(prev) if prev.status == DeviceEnrollmentStatus::Pending => None,
-        other => other,
+    // When this PUT tried to add the pending device, delete any prior `Pending`
+    // row (from an earlier interrupted run) because this run proved it is absent
+    // from the chain and the server clearly refused it. When the pending device
+    // was already active on the chain (`!adds_pending_device`), restore the exact
+    // prior `Pending` row so any refused uncommitted epoch secret is reverted.
+    let refusal_target = if replay.adds_pending_device {
+        match replay.prior_enrollment.as_ref() {
+            Some(prev) if prev.status == DeviceEnrollmentStatus::Pending => None,
+            other => other,
+        }
+    } else {
+        replay.prior_enrollment.as_ref()
     };
     run_in_commit_savepoint(storage, |tx| {
-        let erased = if replay.adds_pending_device {
-            restore_precommitted_user_device_enrollment(
-                tx,
-                &replay.api_origin,
-                &replay.user_id,
-                &replay.precommitted_device_id,
-                refusal_target,
-            )?
-        } else {
-            false
-        };
+        let erased = restore_precommitted_user_device_enrollment(
+            tx,
+            &replay.api_origin,
+            &replay.user_id,
+            &replay.precommitted_device_id,
+            refusal_target,
+        )?;
         if replay.wrote_rotation_marker {
             restore_pending_personal_org_rotation(
                 tx,

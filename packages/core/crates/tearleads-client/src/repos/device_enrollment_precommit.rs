@@ -33,14 +33,25 @@ pub fn restore_precommitted_user_device_enrollment<S: StoragePort + ?Sized>(
             "precommitted enrollment restore requires non-empty trust domain, user_id, and device_id",
         ));
     }
-    if let Some(prev) = prior
-        && (prev.identity_trust_domain != identity_trust_domain
+    if let Some(prev) = prior {
+        if prev.identity_trust_domain != identity_trust_domain
             || prev.user_id != user_id
-            || prev.device_id.is_empty())
-    {
-        return Err(RepoError::invalid_input(
-            "prior device enrollment scope does not match target trust domain and user_id",
-        ));
+            || prev.device_id.is_empty()
+        {
+            return Err(RepoError::invalid_input(
+                "prior device enrollment scope does not match target trust domain and user_id",
+            ));
+        }
+        if prev.chain_version < 0 {
+            return Err(RepoError::invalid_input(
+                "device enrollment chain_version must be non-negative",
+            ));
+        }
+        if prev.status == DeviceEnrollmentStatus::Enrolled && prev.chain_version <= 0 {
+            return Err(RepoError::invalid_input(
+                "enrolled device enrollment requires positive chain_version",
+            ));
+        }
     }
     run_in_savepoint(storage, "restore_precommitted_device_enrollment", |tx| {
         let Some(current) = get_user_device_enrollment(tx, identity_trust_domain, user_id)? else {

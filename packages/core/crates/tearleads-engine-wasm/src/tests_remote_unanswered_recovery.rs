@@ -253,3 +253,99 @@ fn a_recovery_refused_on_put_restores_prior_enrolled_device() {
     assert_eq!(read_enrollment(&host), Some(prior_enrolled));
     assert_eq!(read_rotation_marker(&host), None);
 }
+
+#[test]
+fn a_recovery_retries_cleanly_after_pre_arrival_drop_503_and_409_conflict() {
+    let keys = phrase_root_keys();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let _phone = enroll_root(&mut server, &keys);
+    let (host, mut state) = setup_host(TEST_USER_ID, false);
+    host.start_rng_at(13_000_000);
+
+    // 1) Pre-arrival drop (app closed before PUT reaches server): restart reuses stored keys.
+    let started = start_recovery(&host, &mut state, false);
+    let _ = advance_to_device_state_put(&host, &mut state, &mut server, started, true);
+    let pending_id = read_enrollment(&host).unwrap().device_id;
+    assert_eq!(active_chain_device_ids(&server).len(), 1);
+
+    state = reopen_fresh(&host);
+    host.start_rng_at(88_000_000);
+
+    // 2) Next try hits 503 on PUT -> keeps Pending row with the same device_id.
+    let retry_503 = start_recovery(&host, &mut state, false);
+    let (_at_put, put_req) =
+        advance_to_device_state_put(&host, &mut state, &mut server, retry_503, false);
+    let failed_503 = deliver_json(
+        &host,
+        &mut state,
+        put_req.id,
+        503,
+        &json!({ "error": "unavailable" }),
+    );
+    let ended_503 = drive_workflow(&host, &mut state, &mut server, failed_503);
+    assert_eq!(ended_503["lastWorkflowResult"]["ok"], false, "{ended_503}");
+    assert_eq!(
+        read_enrollment(&host).map(|r| (r.status, r.device_id)),
+        Some((DeviceEnrollmentStatus::Pending, pending_id.clone()))
+    );
+
+    // 3) Next try hits 409 conflict on attempt 1, retries within the same run, and enrolls.
+    let retry_409 = start_recovery(&host, &mut state, false);
+    let (_at_put2, put_req2) =
+        advance_to_device_state_put(&host, &mut state, &mut server, retry_409, false);
+    let conflict = deliver_json(
+        &host,
+        &mut state,
+        put_req2.id,
+        409,
+        &json!({ "code": "user_device_state_conflict", "error": "conflict" }),
+    );
+    let done = drive_workflow(&host, &mut state, &mut server, conflict);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    assert_eq!(active_chain_device_ids(&server).len(), 2);
+    let enrolled = read_enrollment(&host).unwrap();
+    assert_eq!(enrolled.status, DeviceEnrollmentStatus::Enrolled);
+    assert_eq!(enrolled.device_id, pending_id);
+}
+
+#[test]
+fn a_refused_remove_others_on_an_already_active_pending_device_reverts_rejected_epoch_secret() {
+    let keys = phrase_root_keys();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let _phone = enroll_root(&mut server, &keys);
+    let (host, mut state) = setup_host(TEST_USER_ID, false);
+    host.start_rng_at(15_000_000);
+
+    // First recovery commits the new device to the chain, then loses the answer.
+    let started = start_recovery(&host, &mut state, false);
+    let (at_put, put_req) =
+        advance_to_device_state_put(&host, &mut state, &mut server, started, true);
+    let (code, _) = serve_request(&mut server, &at_put, put_req.id);
+    assert_eq!(code, 200);
+    let prior_pending = read_enrollment(&host).unwrap();
+    assert_eq!(prior_pending.status, DeviceEnrollmentStatus::Pending);
+
+    // Restart and retry with removeOtherDevices=true; PUT only removes the old
+    // device (adds_pending_device=false) and opens epoch 2, then gets 403.
+    state = reopen_fresh(&host);
+    let retry = start_recovery(&host, &mut state, true);
+    let (_at_put2, put_req2) =
+        advance_to_device_state_put(&host, &mut state, &mut server, retry, false);
+    assert_ne!(
+        read_enrollment(&host).unwrap().key_epoch_secrets,
+        prior_pending.key_epoch_secrets
+    );
+    assert_eq!(read_rotation_marker(&host), Some(2));
+
+    let refused = deliver_json(
+        &host,
+        &mut state,
+        put_req2.id,
+        403,
+        &json!({ "error": "forbidden" }),
+    );
+    let ended = drive_workflow(&host, &mut state, &mut server, refused);
+    assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
+    assert_eq!(read_enrollment(&host), Some(prior_pending));
+    assert_eq!(read_rotation_marker(&host), None);
+}

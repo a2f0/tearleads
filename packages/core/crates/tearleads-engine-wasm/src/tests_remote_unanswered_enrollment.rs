@@ -2,6 +2,8 @@
 //! or is clearly refused by the server.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::{Cell, RefCell};
+
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
@@ -13,9 +15,10 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::sync::hex_lower;
 
+use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{FaultySqlHost, NativeCallbackHost};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
@@ -398,4 +401,59 @@ fn a_refused_re_enrollment_restores_the_prior_removed_row_without_keys() {
     assert_eq!(restored, prior_removed);
     assert_eq!(restored.signing_private_key, "");
     assert_eq!(restored.encapsulation_secret_key, "");
+}
+
+#[test]
+fn storage_failure_during_precommit_refuses_to_send_device_state_put() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let _phone = enroll_root(&mut server, &keys);
+    let (inner, mut state) = fresh_second_install(&mut server);
+    let host = FaultySqlHost {
+        inner,
+        fail_matching: Cell::new(Some("SAVEPOINT precommit_device_enrollment")),
+        statements: RefCell::new(Vec::new()),
+        locks_per_statement: Cell::new(false),
+    };
+    let call = |state: &mut WasmEngineState, method: &str, params: &Value| -> Value {
+        let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
+        let resp = dispatch_engine_command_with_state(&host, state, &req);
+        let val: Value = serde_json::from_slice(&resp).unwrap();
+        assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
+        val["result"].clone()
+    };
+
+    let mut status = call(
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "enrollDevice",
+            "userId": TEST_USER_ID,
+            "signingPublicKeyBase64": keys.verify,
+            "signingSecretKeyBase64": keys.sign,
+            "recoveryPublicKeyBase64": keys.encap,
+            "recoverySecretKeyBase64": keys.decap,
+            "label": "Laptop",
+        }),
+    );
+    for _ in 0..8 {
+        let Some(req) = pending(&status) else {
+            break;
+        };
+        assert_ne!(
+            req.method, "PUT",
+            "PUT /auth/device-state must not leave after precommit storage failure"
+        );
+        let (code, body) = serve_request(&mut server, &status, req.id);
+        let encoded = serde_json::to_string(&body).unwrap();
+        status = call(
+            &mut state,
+            "syncDeliverHttpResponse",
+            &json!({ "requestId": req.id, "status": code, "headers": [], "body": encoded }),
+        );
+    }
+    assert!(pending(&status).is_none(), "{status}");
+    assert_eq!(status["lastWorkflowResult"]["ok"], false, "{status}");
+    assert_eq!(read_enrollment(&host.inner), None);
+    assert_eq!(active_chain_device_ids(&server).len(), 1);
 }
