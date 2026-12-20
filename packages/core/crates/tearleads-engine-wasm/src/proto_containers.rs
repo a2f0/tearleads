@@ -1,39 +1,28 @@
 //! Stateful Protobuf handlers for `EngineContainerService` (CRUD, tree queries,
-//! FTS5 hybrid search, hydration tombstones, primary document, recovery
-//! folders, and delegation to device-first mutations / delete / purge / Trash).
+//! primary document, recovery folders, and delegation to device-first mutations /
+//! delete / purge / Trash).
 
-use std::collections::BTreeSet;
-
-use tearleads_client::repos::containers::{
-    ContainerRecord, TombstoneReason, get_container, list_all_containers, list_child_containers,
-    record_container_tombstone,
-};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::refused_roots::without_refused_roots;
-use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
     CancelContainerMoveRequest, CancelContainerMoveResponse, ContainerSummary, ContainerSyncState,
-    ContainerTombstoneReason, CreateChildContainerRequest, CreateChildContainerResponse,
-    DeleteContainerRequest, DeleteContainerResponse, DeleteContainersRequest,
-    DeleteContainersResponse, DiscardBlockedContainerCreateRequest,
+    CreateChildContainerRequest, CreateChildContainerResponse, DeleteContainerRequest,
+    DeleteContainerResponse, DiscardBlockedContainerCreateRequest,
     DiscardBlockedContainerCreateResponse, DiscardRecoveryFolderRequest,
     DiscardRecoveryFolderResponse, EmptyTrashRequest, EmptyTrashResponse,
     EngineContainerServiceHandler, EnsureSystemContainerRequest, EnsureSystemContainerResponse,
-    GetContainerRequest, GetContainerResponse, ListChildContainersRequest,
-    ListChildContainersResponse, ListContainersRequest, ListContainersResponse,
+    GetContainerRequest, GetContainerResponse, ListContainersRequest, ListContainersResponse,
     ListRecoveryFoldersRequest, ListRecoveryFoldersResponse, MoveContainerRequest,
-    MoveContainerResponse, PurgeContainerRequest, PurgeContainerResponse,
-    RecordContainerTombstoneRequest, RecordContainerTombstoneResponse, RenameContainerRequest,
-    RenameContainerResponse, SearchContainersRequest, SearchContainersResponse,
-    SetContainerIconRequest, SetContainerIconResponse, SetContainerPrimaryDocumentRequest,
-    SetContainerPrimaryDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
+    MoveContainerResponse, PurgeContainerRequest, PurgeContainerResponse, RenameContainerRequest,
+    RenameContainerResponse, SetContainerIconRequest, SetContainerIconResponse,
+    SetContainerPrimaryDocumentRequest, SetContainerPrimaryDocumentResponse,
+    UpsertContainerRequest, UpsertContainerResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_bootstrap::bootstrap_local_root_container_core;
-use crate::commands_containers::{
-    delete_containers_core, shown_container_ids, upsert_container_core,
-};
+use crate::commands_containers::upsert_container_core;
 use crate::commands_containers_summary::{
     ContainerSyncStateKind, EnrichedContainerSummary, build_container_summaries,
 };
@@ -46,11 +35,10 @@ use crate::proto_containers_mutations::{
 };
 use crate::proto_containers_recovery::{
     handle_discard_recovery_folder, handle_list_recovery_folders,
-    handle_set_container_primary_document, usize_to_u64,
+    handle_set_container_primary_document,
 };
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
-    validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::read_transaction::ReadTransaction;
 use crate::sync_root_refresh_runtime::is_group_names_slot;
@@ -59,16 +47,6 @@ const CONTAINER_CRUD_SLICES: &[SliceId] = &[
     SliceId::Explorer,
     SliceId::Favorites,
     SliceId::OrgManager,
-    SliceId::SystemMonitor,
-];
-
-const DELETE_CONTAINERS_SLICES: &[SliceId] = &[
-    SliceId::Explorer,
-    SliceId::DocumentSession,
-    SliceId::Favorites,
-    SliceId::Contacts,
-    SliceId::OrgManager,
-    SliceId::SyncQueues,
     SliceId::SystemMonitor,
 ];
 
@@ -184,25 +162,6 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
         Ok(ListContainersResponse { containers })
     }
 
-    fn list_child_containers(
-        &mut self,
-        request: ListChildContainersRequest,
-    ) -> Result<ListChildContainersResponse, Self::Error> {
-        let parent_id = require_non_empty(&request.parent_id, "parentId")?;
-        let mut storage = HostStoragePort::new(self.host);
-        let mut children = list_child_containers(&mut storage, parent_id)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        let shown = shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
-        children.retain(|it| shown.contains(&it.id));
-        let containers =
-            build_container_summaries(&mut storage, &children, &mut self.state.primary_doc_cache)
-                .map_err(EngineProtoError::from_cmd_err)?
-                .into_iter()
-                .map(encode_container_summary)
-                .collect();
-        Ok(ListChildContainersResponse { containers })
-    }
-
     fn upsert_container(
         &mut self,
         request: UpsertContainerRequest,
@@ -261,77 +220,6 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
         upsert_container_core(self.host, &record).map_err(EngineProtoError::from_cmd_err)?;
         self.state.bump_slices(CONTAINER_CRUD_SLICES);
         Ok(UpsertContainerResponse { id })
-    }
-
-    fn delete_containers(
-        &mut self,
-        request: DeleteContainersRequest,
-    ) -> Result<DeleteContainersResponse, Self::Error> {
-        let mut seed_ids = BTreeSet::new();
-        for id in request.ids {
-            if id.is_empty() {
-                return Err(EngineProtoError::invalid_argument(
-                    "every entry in 'ids' must be a non-empty string",
-                ));
-            }
-            seed_ids.insert(id);
-        }
-        let (present, retained_session_ids) =
-            delete_containers_core(self.host, self.state, seed_ids, request.force)
-                .map_err(EngineProtoError::from_cmd_err)?;
-        self.state.bump_slices(DELETE_CONTAINERS_SLICES);
-        Ok(DeleteContainersResponse {
-            deleted_count: usize_to_u64(present),
-            retained_session_ids,
-        })
-    }
-
-    fn search_containers(
-        &mut self,
-        request: SearchContainersRequest,
-    ) -> Result<SearchContainersResponse, Self::Error> {
-        let limit = validate_opt_limit(request.limit, "limit", 50, 500)?;
-        let mut storage = HostStoragePort::new(self.host);
-        let mut container_ids = search_containers_hybrid(&mut storage, &request.query, limit)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        let shown = shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
-        container_ids.retain(|id| shown.contains(id));
-        Ok(SearchContainersResponse { container_ids })
-    }
-
-    fn record_container_tombstone(
-        &mut self,
-        request: RecordContainerTombstoneRequest,
-    ) -> Result<RecordContainerTombstoneResponse, Self::Error> {
-        let container_id = require_non_empty(&request.container_id, "containerId")?;
-        let reason = match ContainerTombstoneReason::try_from(request.reason) {
-            Ok(ContainerTombstoneReason::Deleted) => TombstoneReason::Deleted,
-            Ok(ContainerTombstoneReason::AccessRevoked) => TombstoneReason::AccessRevoked,
-            _ => {
-                return Err(EngineProtoError::invalid_argument(format!(
-                    "unsupported tombstone reason '{}'",
-                    request.reason
-                )));
-            }
-        };
-        let now_iso = format_epoch_ms_iso(self.host.now_ms());
-        let updated_at =
-            validate_opt_non_empty(request.updated_at.as_deref(), "updatedAt")?.unwrap_or(&now_iso);
-        let mut storage = HostStoragePort::new(self.host);
-        let tombstone = record_container_tombstone(&mut storage, container_id, reason, updated_at)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        self.state.bump_slices(CONTAINER_CRUD_SLICES);
-        let encoded_reason = match tombstone.reason {
-            TombstoneReason::Deleted => ContainerTombstoneReason::Deleted,
-            TombstoneReason::AccessRevoked => ContainerTombstoneReason::AccessRevoked,
-        };
-        Ok(RecordContainerTombstoneResponse {
-            container_id: tombstone.container_id,
-            reason: encoded_reason.into(),
-            generation: tombstone.generation,
-            cleared: tombstone.cleared,
-            updated_at: tombstone.updated_at,
-        })
     }
 
     fn set_container_primary_document(

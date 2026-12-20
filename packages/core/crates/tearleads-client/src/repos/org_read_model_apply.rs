@@ -454,24 +454,24 @@ pub fn load_org_read_model_requester<S: StoragePort + ?Sized>(
     requester_user_id: &str,
 ) -> Result<Option<OrgReadModelRequesterRow>, RepoError> {
     let table = "organization_read_model_requesters";
+    let params = [organization_id, requester_user_id].map(|v| SqlValue::Text(v.to_owned()));
     let res = exec_sql(
         storage,
-        r#"SELECT organization_id, user_id, is_org_admin, applied_cursor, updated_at
+        r#"SELECT is_org_admin, applied_cursor, updated_at
            FROM "organization_read_model_requesters"
            WHERE organization_id = ?1 AND user_id = ?2"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(requester_user_id.to_owned()),
-        ],
+        params.into(),
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(OrgReadModelRequesterRow {
-        organization_id: req_text(row, table, "organization_id")?,
-        user_id: req_text(row, table, "user_id")?,
-        is_org_admin: req_bool(row, table, "is_org_admin")?,
-        applied_cursor: req_text(row, table, "applied_cursor")?,
-        updated_at: req_text(row, table, "updated_at")?,
-    }))
+    res.rows
+        .first()
+        .map(|row| {
+            Ok(OrgReadModelRequesterRow {
+                organization_id: organization_id.to_owned(),
+                user_id: requester_user_id.to_owned(),
+                is_org_admin: req_bool(row, table, "is_org_admin")?,
+                applied_cursor: req_text(row, table, "applied_cursor")?,
+                updated_at: req_text(row, table, "updated_at")?,
+            })
+        })
+        .transpose()
 }

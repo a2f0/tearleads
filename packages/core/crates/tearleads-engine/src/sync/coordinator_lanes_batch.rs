@@ -146,6 +146,7 @@ impl SyncLaneScheduler {
                 } => (true, container_id, document_id),
                 SyncLaneKind::ContainerParent { .. }
                 | SyncLaneKind::ContainerDocuments { .. }
+                | SyncLaneKind::ContainerRestorations
                 | SyncLaneKind::LocalIntents
                 | SyncLaneKind::AttachmentSync { .. } => continue,
             };

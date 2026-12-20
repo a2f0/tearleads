@@ -21,13 +21,6 @@ pub struct OrganizationKeyLook {
 
 const TABLE: &str = "organization_key_looks";
 
-fn key_bindings(organization_id: &str, user_id: &str) -> Vec<SqlValue> {
-    vec![
-        SqlValue::Text(organization_id.to_owned()),
-        SqlValue::Text(user_id.to_owned()),
-    ]
-}
-
 /// Reads the last finished look of `user_id` at `organization_id`.
 ///
 /// # Errors
@@ -37,12 +30,13 @@ pub fn get_organization_key_look<S: StoragePort + ?Sized>(
     organization_id: &str,
     user_id: &str,
 ) -> Result<Option<OrganizationKeyLook>, RepoError> {
+    let params = [organization_id, user_id].map(|v| SqlValue::Text(v.to_owned()));
     let res = exec_sql(
         storage,
         r#"SELECT looked_at_ms, feed_cursor, reasons_json, refusals_json, refused_times
            FROM "organization_key_looks"
            WHERE organization_id = ?1 AND user_id = ?2"#,
-        key_bindings(organization_id, user_id),
+        params.into(),
     )?;
     res.rows
         .first()
@@ -68,14 +62,15 @@ pub fn save_organization_key_look<S: StoragePort + ?Sized>(
     user_id: &str,
     look: &OrganizationKeyLook,
 ) -> Result<(), RepoError> {
-    let mut bindings = key_bindings(organization_id, user_id);
-    bindings.extend([
+    let bindings = vec![
+        SqlValue::Text(organization_id.to_owned()),
+        SqlValue::Text(user_id.to_owned()),
         SqlValue::Integer(look.looked_at_ms),
         SqlValue::Text(look.feed_cursor.clone()),
         SqlValue::Text(look.reasons_json.clone()),
         SqlValue::Text(look.refusals_json.clone()),
         SqlValue::Integer(look.refused_times),
-    ]);
+    ];
     let _ = exec_sql(
         storage,
         r#"INSERT INTO "organization_key_looks"

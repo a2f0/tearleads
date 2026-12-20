@@ -118,7 +118,11 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 .to_owned(),
             bindings: vec![SqlValue::Text(cid.clone())],
         })?;
-        for table in ["container_hydration_tombstones", "container_role_claims"] {
+        for table in [
+            "container_hydration_tombstones",
+            "container_restorations",
+            "container_role_claims",
+        ] {
             tx.exec(&SqlQuery {
                 sql: format!(r#"DELETE FROM "{table}" WHERE "container_id" = ?1"#),
                 bindings: vec![SqlValue::Text(cid.clone())],

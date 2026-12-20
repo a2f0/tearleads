@@ -164,7 +164,7 @@ fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
         || 99,
         RemoteResultMeta {
             kind: "remoteContainerMutation",
-            operation: "create",
+            operation: "revoke",
             workflow_id: Some(42),
             claim_token_digest: Some(kek_digest),
         },

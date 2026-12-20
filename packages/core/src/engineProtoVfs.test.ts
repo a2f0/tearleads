@@ -113,16 +113,25 @@ function assertVfsProtoRoundTrip(
 }
 
 describe("EngineVfsService binary Protobuf parity and WASM ABI", () => {
-  test("EngineVfsService works identically over WASM, native, and CoreAsyncTransport", async () => {
-    const { close, host: wasmHost } = await openMemoryEngineWasmHost();
+  test("the engine file that the app downloads has no EngineVfsService", async () => {
+    const { close, host } = await openMemoryEngineWasmHost();
     try {
-      assertVfsProtoRoundTrip(wasmHost.protoTransport(), () =>
-        seedServerBoundNote(wasmHost),
-      );
+      host.migrateSchema();
+      const { vfs } = createEngineProtoClients(host.protoTransport());
+      const calls = [
+        () => vfs.vfsStat({ path: "/" }),
+        () => vfs.vfsReadDir({ path: "/" }),
+        () => vfs.vfsReadFile({ path: "/Notes/VFS Welcome.md" }),
+        () => vfs.vfsUpdateNote({ fileName: "a.md", folderPath: "/Notes" }),
+      ];
+      for (const call of calls)
+        expect(captureCoreErrorCode(call)).toBe(ErrorCode.UNIMPLEMENTED);
     } finally {
       close();
     }
+  });
 
+  test("EngineVfsService works over native and CoreAsyncTransport", async () => {
     const nativeHost = openNativeMemoryEngine({
       runtimePeerSeed: "native-vfs-proto-seed",
     });

@@ -10,7 +10,6 @@ export type {
 export { createAsyncEngineHost } from "./engineAsyncMethods";
 export type {
   EngineContactSummary,
-  EngineContainerTombstoneResult,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
   EngineDocumentHistoryItem,
@@ -71,7 +70,6 @@ export {
   BlobInfoSortKey,
   BlobThumbnailStatus,
   ContainerSyncState,
-  ContainerTombstoneReason,
   createAsyncEngineProtoClients,
   createEngineProtoClients,
   DocumentSessionAction,

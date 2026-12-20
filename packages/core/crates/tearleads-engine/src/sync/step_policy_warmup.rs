@@ -110,6 +110,8 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) long_reads: BTreeSet<String>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
+    /// Whether the server's answer is wanted even if a stored policy would do.
+    pub(super) skips_stored: bool,
     pub(super) sub: PolicyWarmupSubPhase,
 }
 
@@ -185,6 +187,7 @@ impl GroupPolicyWarmupStep {
             long_reads: BTreeSet::new(),
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
+            skips_stored: false,
             sub: PolicyWarmupSubPhase::NextTarget,
         }
     }
@@ -422,12 +425,12 @@ impl GroupPolicyWarmupStep {
         if usable {
             return Ok(None);
         }
-        let pid = target.head.principal_id.clone();
-        let org_id = target.organization_id.clone();
-        if let Some(local_bundle) =
-            Self::try_load_local_group_bundle(deps, &pid, &target.head.state_hash)?
+        let (pid, hash) = (&target.head.principal_id, &target.head.state_hash);
+        let org_id = &target.organization_id;
+        if !self.skips_stored
+            && let Some(local_bundle) = Self::try_load_local_group_bundle(deps, pid, hash)?
         {
-            let existing_cp = Self::load_checkpoint(deps, "group", &pid, &org_id)?;
+            let existing_cp = Self::load_checkpoint(deps, "group", pid, org_id)?;
             if let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
                 &local_bundle,
                 deps.exec,
@@ -443,13 +446,9 @@ impl GroupPolicyWarmupStep {
                 || self
                     .working_caller
                     .group_secret_keys_by_epoch_id
-                    .contains_key(&group_epoch_id(
-                        &pid,
-                        target.head.key_epoch,
-                        &target.head.state_hash,
-                    )))
+                    .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
             {
-                self.record_staged_group(&pid, &org_id, ver_i64, head_state_hash, policy_ref)?;
+                self.record_staged_group(pid, org_id, ver_i64, head_state_hash, policy_ref)?;
                 return Ok(None);
             }
         }

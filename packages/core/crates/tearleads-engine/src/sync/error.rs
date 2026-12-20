@@ -121,6 +121,10 @@ pub enum SyncError {
     /// A key was about to be wrapped for a state this device has moved past.
     #[error("the state held for {0} is stale")]
     RecipientBehind(Recipient),
+    /// The signed state of a folder that a listing has named again could not be
+    /// read or used yet. The user has not seen the folder, so it is no refusal.
+    #[error("a listed folder is read again later: {0}")]
+    RestorationDeferred(String),
     /// Container path exceeds `MAX_CONTAINER_PATH_LENGTH` (`container_path_too_deep`).
     #[error("container path exceeds maximum depth")]
     ContainerPathTooDeep,
@@ -171,8 +175,8 @@ impl SyncError {
     }
 
     /// Returns `true` when the failure is temporary (no answer, rate limit, `5xx`,
-    /// `202` preparation pending, expired session, a recipient to read again, or a
-    /// folder to rekey first), so the engine retries it without raising a
+    /// `202` preparation pending, expired session, a recipient or a listed folder to
+    /// read again, or a folder to rekey first), so the engine retries it without a
     /// user-facing refusal code.
     #[must_use]
     pub const fn is_transient_failure(&self) -> bool {
@@ -182,6 +186,7 @@ impl SyncError {
                 | Self::PreparationExhausted { .. }
                 | Self::AmbiguousPreparationOutcome(_)
                 | Self::RecipientBehind(_)
+                | Self::RestorationDeferred(_)
                 | Self::ContainerKekRepairRequired { .. }
                 | Self::HttpStatus {
                     status: 401 | 408 | 429 | 500..=599,

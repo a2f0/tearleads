@@ -285,28 +285,19 @@ fn nothing_is_found_in_a_refused_root_folder() {
                 "items",
             ),
             ("searchDocuments", json!({ "query": "Home" }), "items"),
-            (
-                "searchContainers",
-                json!({ "query": "Home" }),
-                "containerIds",
-            ),
-            (
-                "listChildContainers",
-                json!({ "parentId": "f-root" }),
-                "containers",
-            ),
+            ("listContainers", json!({}), "containers"),
         ]
         .map(|(command, params, list)| {
             let found = call_ok(&host, &mut state, command, &params);
             found[list].as_array().unwrap().len()
         })
     };
-    assert_eq!(found(), [1, 1, 2, 1]);
+    assert_eq!(found(), [1, 1, 2]);
     let mut refused = WasmEngineState::new();
     let incident = json!({
         "code": "signer_mismatch", "operation": "organization.founder",
         "objectKind": "container", "objectId": "f-root", "organizationId": "org-a",
     });
     let _ = call_ok(&host, &mut refused, "recordSecurityIncident", &incident);
-    assert_eq!(found(), [0; 4]);
+    assert_eq!(found(), [0; 3]);
 }

@@ -26,7 +26,7 @@ serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine", default-features = false }
-tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false }
+tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false, features = ["dev-services"] }
 tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 zeroize.workspace = true

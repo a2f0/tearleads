@@ -94,40 +94,26 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    let raw_prov = req_text(row, "trusted_user_identity_pins", "provenance")?;
+    let table = "trusted_user_identity_pins";
+    let text = |col| req_text(row, table, col);
+    let raw_prov = text("provenance")?;
     let provenance =
         IdentityPinProvenance::parse(&raw_prov).ok_or_else(|| RepoError::CorruptRow {
-            table: "trusted_user_identity_pins",
+            table,
             column: "provenance",
             detail: format!("unknown provenance {raw_prov}"),
         })?;
     Ok(Some(TrustedUserIdentityPin {
-        identity_trust_domain: req_text(
-            row,
-            "trusted_user_identity_pins",
-            "identity_trust_domain",
-        )?,
-        user_id: req_text(row, "trusted_user_identity_pins", "user_id")?,
-        format_version: req_i64(row, "trusted_user_identity_pins", "format_version")?,
-        signing_suite: req_text(row, "trusted_user_identity_pins", "signing_suite")?,
-        signing_public_key: req_text(row, "trusted_user_identity_pins", "signing_public_key")?,
-        signing_key_fingerprint: req_text(
-            row,
-            "trusted_user_identity_pins",
-            "signing_key_fingerprint",
-        )?,
-        encapsulation_suite: req_text(row, "trusted_user_identity_pins", "encapsulation_suite")?,
-        encapsulation_public_key: req_text(
-            row,
-            "trusted_user_identity_pins",
-            "encapsulation_public_key",
-        )?,
-        encapsulation_key_fingerprint: req_text(
-            row,
-            "trusted_user_identity_pins",
-            "encapsulation_key_fingerprint",
-        )?,
-        first_seen_at: req_text(row, "trusted_user_identity_pins", "first_seen_at")?,
+        identity_trust_domain: text("identity_trust_domain")?,
+        user_id: text("user_id")?,
+        format_version: req_i64(row, table, "format_version")?,
+        signing_suite: text("signing_suite")?,
+        signing_public_key: text("signing_public_key")?,
+        signing_key_fingerprint: text("signing_key_fingerprint")?,
+        encapsulation_suite: text("encapsulation_suite")?,
+        encapsulation_public_key: text("encapsulation_public_key")?,
+        encapsulation_key_fingerprint: text("encapsulation_key_fingerprint")?,
+        first_seen_at: text("first_seen_at")?,
         provenance,
     }))
 }

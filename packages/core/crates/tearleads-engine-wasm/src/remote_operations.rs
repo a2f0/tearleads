@@ -143,10 +143,7 @@ remote_operations! {
 
 remote_operations! {
     ContainerOperation("remoteContainerMutation") {
-        Create = "create" => EXCLUSIVE,
         Share = "share" => EXCLUSIVE,
-        Move = "move" => EXCLUSIVE,
-        Rekey = "rekey" => EXCLUSIVE,
         Revoke = "revoke" => EXCLUSIVE,
         VerifyDocumentHistory = "verifyDocumentHistory" => READ_AND_STORE,
         // Queues files for upload as it goes, which attachment sync may be doing.
@@ -269,10 +266,7 @@ impl OrgWorkflowSpec {
 impl ContainerMutationSpec {
     pub(crate) const fn operation(&self) -> ContainerOperation {
         match &self.op {
-            ContainerMutationOp::Create { .. } => ContainerOperation::Create,
             ContainerMutationOp::Share { .. } => ContainerOperation::Share,
-            ContainerMutationOp::Move { .. } => ContainerOperation::Move,
-            ContainerMutationOp::Rekey { .. } => ContainerOperation::Rekey,
             ContainerMutationOp::Revoke { .. } => ContainerOperation::Revoke,
         }
     }

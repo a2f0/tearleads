@@ -11,8 +11,9 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_proto::engine::v1::{
-    FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse,
-    get_slice_snapshot_request, get_slice_snapshot_response,
+    ExplorerSliceParams, FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse,
+    ListContainersRequest, ListContainersResponse, get_slice_snapshot_request,
+    get_slice_snapshot_response,
 };
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -143,20 +144,60 @@ fn a_restart_reads_folders_that_were_never_verified() {
     assert_eq!(shown(&host, &mut restarted), json!([]));
 }
 
+fn slice(
+    page: &mut ProtoHarness,
+    params: get_slice_snapshot_request::Params,
+) -> get_slice_snapshot_response::State {
+    let request = GetSliceSnapshotRequest {
+        params: Some(params),
+    };
+    let method = "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot";
+    let answer: GetSliceSnapshotResponse = page.call(method, &request).unwrap();
+    answer.state.unwrap()
+}
+
 fn favorites(page: &mut ProtoHarness) -> Vec<String> {
     let params = FavoritesSliceParams {
         container_ids: vec![ABOVE.to_owned()],
         document_local_ids: Vec::new(),
     };
-    let request = GetSliceSnapshotRequest {
-        params: Some(get_slice_snapshot_request::Params::Favorites(params)),
-    };
-    let method = "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot";
-    let answer: GetSliceSnapshotResponse = page.call(method, &request).unwrap();
-    let Some(get_slice_snapshot_response::State::Favorites(found)) = answer.state else {
+    let params = get_slice_snapshot_request::Params::Favorites(params);
+    let get_slice_snapshot_response::State::Favorites(found) = slice(page, params) else {
         panic!("not the favorites")
     };
     found.containers.into_iter().map(|it| it.id).collect()
+}
+
+/// The folders that the page lists, and those that the explorer's search finds.
+fn listed_and_found(page: &mut ProtoHarness) -> [Vec<String>; 2] {
+    let method = "tearleads.engine.v1.EngineContainerService/ListContainers";
+    let answer: ListContainersResponse = page
+        .call(method, &ListContainersRequest::default())
+        .unwrap();
+    let mut params = ExplorerSliceParams::default();
+    params.search_query = Some("ctr".to_owned());
+    let params = get_slice_snapshot_request::Params::Explorer(params);
+    let get_slice_snapshot_response::State::Explorer(explorer) = slice(page, params) else {
+        panic!("not the explorer")
+    };
+    let listed = answer.containers.into_iter().map(|it| it.id).collect();
+    [listed, explorer.search_container_ids].map(|mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    })
+}
+
+fn verify(host: &NativeCallbackHost, id: &str) {
+    let checkpoint = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: "org-1".to_owned(),
+        object_id: id.to_owned(),
+        epoch: 1,
+        manifest_hash: "hash".to_owned(),
+        updated_at: T1.to_owned(),
+    };
+    let mut storage = HostStoragePort::new(host);
+    let _ = advance_access_manifest_checkpoint(&mut storage, &checkpoint).unwrap();
 }
 
 /// Favorites name a folder by its ID, and no list of folders is asked for it.
@@ -176,17 +217,28 @@ fn a_hidden_folder_is_no_favorite_until_it_is_verified() {
     refuse_a_root(&page.host, &mut page.state);
     assert_eq!(favorites(&mut page), Vec::<String>::new());
 
-    let checkpoint = AccessManifestCheckpoint {
-        object_kind: "container".to_owned(),
-        organization_id: "org-1".to_owned(),
-        object_id: ABOVE.to_owned(),
-        epoch: 1,
-        manifest_hash: "hash".to_owned(),
-        updated_at: T1.to_owned(),
-    };
-    let mut storage = HostStoragePort::new(&page.host);
-    let _ = advance_access_manifest_checkpoint(&mut storage, &checkpoint).unwrap();
+    verify(&page.host, ABOVE);
     assert_eq!(favorites(&mut page), [ABOVE]);
+}
+
+/// Neither the list of folders nor the search names a folder of a refused root, nor
+/// what is in it.
+#[test]
+fn a_hidden_folder_is_not_listed_or_found_until_it_is_verified() {
+    let mut page = ProtoHarness::open_migrated().unwrap();
+    for (id, parent) in [(ABOVE, None), (BELOW, Some(ABOVE))] {
+        seed_synced_ctr(&page.host, &mut page.state, id, parent, "write", true, None);
+    }
+    let both = [[ABOVE, BELOW]; 2];
+    assert_eq!(listed_and_found(&mut page), both);
+    refuse_a_root(&page.host, &mut page.state);
+    let nothing: [Vec<String>; 2] = Default::default();
+    assert_eq!(listed_and_found(&mut page), nothing);
+
+    for id in [ABOVE, BELOW] {
+        verify(&page.host, id);
+    }
+    assert_eq!(listed_and_found(&mut page), both);
 }
 
 fn has_incident(host: &NativeCallbackHost, state: &mut WasmEngineState) -> bool {

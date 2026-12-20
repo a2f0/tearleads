@@ -170,6 +170,22 @@ impl RollbackCheck {
         self.seen_epoch = epoch;
     }
 
+    /// Starts to judge an answer that came for a step with others, whose own
+    /// commits do not count. `is_overtaken` is for those of other operations.
+    pub(super) const fn judge_from(&mut self, epoch: u64, is_overtaken: bool) {
+        self.seen_epoch = epoch;
+        self.excuse = if is_overtaken {
+            RollbackExcuse::Overtaken
+        } else {
+            RollbackExcuse::None
+        };
+    }
+
+    /// Whether the query is sent again because another operation overtook it.
+    pub(super) const fn was_overtaken(&self) -> bool {
+        matches!(self.excuse, RollbackExcuse::Spent)
+    }
+
     /// What was read is in use or given up, so a later query repeats none of it.
     pub(super) const fn settle(&mut self) {
         self.excuse = RollbackExcuse::None;

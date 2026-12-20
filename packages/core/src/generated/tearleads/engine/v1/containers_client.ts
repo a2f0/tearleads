@@ -3,14 +3,13 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { BootstrapLocalRootContainerResponse, CancelContainerMoveResponse, CreateChildContainerResponse, DeleteContainerResponse, DeleteContainersResponse, DiscardBlockedContainerCreateResponse, DiscardRecoveryFolderResponse, EmptyTrashResponse, EnsureSystemContainerResponse, GetContainerResponse, ListChildContainersResponse, ListContainersResponse, ListRecoveryFoldersResponse, MoveContainerResponse, PurgeContainerResponse, RecordContainerTombstoneResponse, RenameContainerResponse, SearchContainersResponse, SetContainerIconResponse, SetContainerPrimaryDocumentResponse, UpsertContainerResponse } from "./containers_pb";
-import { BootstrapLocalRootContainerRequestSchema, BootstrapLocalRootContainerResponseSchema, CancelContainerMoveRequestSchema, CancelContainerMoveResponseSchema, CreateChildContainerRequestSchema, CreateChildContainerResponseSchema, DeleteContainerRequestSchema, DeleteContainerResponseSchema, DeleteContainersRequestSchema, DeleteContainersResponseSchema, DiscardBlockedContainerCreateRequestSchema, DiscardBlockedContainerCreateResponseSchema, DiscardRecoveryFolderRequestSchema, DiscardRecoveryFolderResponseSchema, EmptyTrashRequestSchema, EmptyTrashResponseSchema, EnsureSystemContainerRequestSchema, EnsureSystemContainerResponseSchema, GetContainerRequestSchema, GetContainerResponseSchema, ListChildContainersRequestSchema, ListChildContainersResponseSchema, ListContainersRequestSchema, ListContainersResponseSchema, ListRecoveryFoldersRequestSchema, ListRecoveryFoldersResponseSchema, MoveContainerRequestSchema, MoveContainerResponseSchema, PurgeContainerRequestSchema, PurgeContainerResponseSchema, RecordContainerTombstoneRequestSchema, RecordContainerTombstoneResponseSchema, RenameContainerRequestSchema, RenameContainerResponseSchema, SearchContainersRequestSchema, SearchContainersResponseSchema, SetContainerIconRequestSchema, SetContainerIconResponseSchema, SetContainerPrimaryDocumentRequestSchema, SetContainerPrimaryDocumentResponseSchema, UpsertContainerRequestSchema, UpsertContainerResponseSchema } from "./containers_pb";
+import type { BootstrapLocalRootContainerResponse, CancelContainerMoveResponse, CreateChildContainerResponse, DeleteContainerResponse, DiscardBlockedContainerCreateResponse, DiscardRecoveryFolderResponse, EmptyTrashResponse, EnsureSystemContainerResponse, GetContainerResponse, ListContainersResponse, ListRecoveryFoldersResponse, MoveContainerResponse, PurgeContainerResponse, RenameContainerResponse, SetContainerIconResponse, SetContainerPrimaryDocumentResponse, UpsertContainerResponse } from "./containers_pb";
+import { BootstrapLocalRootContainerRequestSchema, BootstrapLocalRootContainerResponseSchema, CancelContainerMoveRequestSchema, CancelContainerMoveResponseSchema, CreateChildContainerRequestSchema, CreateChildContainerResponseSchema, DeleteContainerRequestSchema, DeleteContainerResponseSchema, DiscardBlockedContainerCreateRequestSchema, DiscardBlockedContainerCreateResponseSchema, DiscardRecoveryFolderRequestSchema, DiscardRecoveryFolderResponseSchema, EmptyTrashRequestSchema, EmptyTrashResponseSchema, EnsureSystemContainerRequestSchema, EnsureSystemContainerResponseSchema, GetContainerRequestSchema, GetContainerResponseSchema, ListContainersRequestSchema, ListContainersResponseSchema, ListRecoveryFoldersRequestSchema, ListRecoveryFoldersResponseSchema, MoveContainerRequestSchema, MoveContainerResponseSchema, PurgeContainerRequestSchema, PurgeContainerResponseSchema, RenameContainerRequestSchema, RenameContainerResponseSchema, SetContainerIconRequestSchema, SetContainerIconResponseSchema, SetContainerPrimaryDocumentRequestSchema, SetContainerPrimaryDocumentResponseSchema, UpsertContainerRequestSchema, UpsertContainerResponseSchema } from "./containers_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
- * Stateful container CRUD, tree queries, FTS5 hybrid search, recovery folders,
- * device-first structural mutations, and local/remote delete, purge, and Trash
+ * Stateful container CRUD, recovery folders, device-first structural mutations, and local/remote delete, purge, and Trash
  * emptying over SQLite, Loro CRDT metadata documents, and the Sans-I/O sync
  * runtime.
  *
@@ -20,11 +19,7 @@ export interface EngineContainerServiceClient {
   readonly bootstrapLocalRootContainer: (request?: MessageInitShape<typeof BootstrapLocalRootContainerRequestSchema>) => BootstrapLocalRootContainerResponse;
   readonly getContainer: (request?: MessageInitShape<typeof GetContainerRequestSchema>) => GetContainerResponse;
   readonly listContainers: (request?: MessageInitShape<typeof ListContainersRequestSchema>) => ListContainersResponse;
-  readonly listChildContainers: (request?: MessageInitShape<typeof ListChildContainersRequestSchema>) => ListChildContainersResponse;
   readonly upsertContainer: (request?: MessageInitShape<typeof UpsertContainerRequestSchema>) => UpsertContainerResponse;
-  readonly deleteContainers: (request?: MessageInitShape<typeof DeleteContainersRequestSchema>) => DeleteContainersResponse;
-  readonly searchContainers: (request?: MessageInitShape<typeof SearchContainersRequestSchema>) => SearchContainersResponse;
-  readonly recordContainerTombstone: (request?: MessageInitShape<typeof RecordContainerTombstoneRequestSchema>) => RecordContainerTombstoneResponse;
   readonly setContainerPrimaryDocument: (request?: MessageInitShape<typeof SetContainerPrimaryDocumentRequestSchema>) => SetContainerPrimaryDocumentResponse;
   readonly listRecoveryFolders: (request?: MessageInitShape<typeof ListRecoveryFoldersRequestSchema>) => ListRecoveryFoldersResponse;
   readonly discardRecoveryFolder: (request?: MessageInitShape<typeof DiscardRecoveryFolderRequestSchema>) => DiscardRecoveryFolderResponse;
@@ -57,10 +52,6 @@ export function createEngineContainerServiceClient(transport: CoreWasmTransport)
       assertWellFormedString("organization id", request?.organizationId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/ListContainers", ListContainersRequestSchema, ListContainersResponseSchema, request);
     },
-    listChildContainers(request) {
-      assertWellFormedString("parent id", request?.parentId);
-      return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/ListChildContainers", ListChildContainersRequestSchema, ListChildContainersResponseSchema, request);
-    },
     upsertContainer(request) {
       assertWellFormedString("id", request?.id);
       assertWellFormedString("organization id", request?.organizationId);
@@ -75,21 +66,6 @@ export function createEngineContainerServiceClient(transport: CoreWasmTransport)
       assertWellFormedString("server created at", request?.serverCreatedAt);
       assertWellFormedString("server updated at", request?.serverUpdatedAt);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/UpsertContainer", UpsertContainerRequestSchema, UpsertContainerResponseSchema, request);
-    },
-    deleteContainers(request) {
-      for (const item of request?.ids ?? []) {
-        assertWellFormedString("ids", item);
-      }
-      return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/DeleteContainers", DeleteContainersRequestSchema, DeleteContainersResponseSchema, request);
-    },
-    searchContainers(request) {
-      assertWellFormedString("query", request?.query);
-      return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/SearchContainers", SearchContainersRequestSchema, SearchContainersResponseSchema, request);
-    },
-    recordContainerTombstone(request) {
-      assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("updated at", request?.updatedAt);
-      return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/RecordContainerTombstone", RecordContainerTombstoneRequestSchema, RecordContainerTombstoneResponseSchema, request);
     },
     setContainerPrimaryDocument(request) {
       assertWellFormedString("container id", request?.containerId);
@@ -178,8 +154,7 @@ export function createEngineContainerServiceClient(transport: CoreWasmTransport)
 }
 
 /**
- * Stateful container CRUD, tree queries, FTS5 hybrid search, recovery folders,
- * device-first structural mutations, and local/remote delete, purge, and Trash
+ * Stateful container CRUD, recovery folders, device-first structural mutations, and local/remote delete, purge, and Trash
  * emptying over SQLite, Loro CRDT metadata documents, and the Sans-I/O sync
  * runtime.
  *
@@ -189,11 +164,7 @@ export interface AsyncEngineContainerServiceClient {
   readonly bootstrapLocalRootContainer: (request?: MessageInitShape<typeof BootstrapLocalRootContainerRequestSchema>) => Promise<BootstrapLocalRootContainerResponse>;
   readonly getContainer: (request?: MessageInitShape<typeof GetContainerRequestSchema>) => Promise<GetContainerResponse>;
   readonly listContainers: (request?: MessageInitShape<typeof ListContainersRequestSchema>) => Promise<ListContainersResponse>;
-  readonly listChildContainers: (request?: MessageInitShape<typeof ListChildContainersRequestSchema>) => Promise<ListChildContainersResponse>;
   readonly upsertContainer: (request?: MessageInitShape<typeof UpsertContainerRequestSchema>) => Promise<UpsertContainerResponse>;
-  readonly deleteContainers: (request?: MessageInitShape<typeof DeleteContainersRequestSchema>) => Promise<DeleteContainersResponse>;
-  readonly searchContainers: (request?: MessageInitShape<typeof SearchContainersRequestSchema>) => Promise<SearchContainersResponse>;
-  readonly recordContainerTombstone: (request?: MessageInitShape<typeof RecordContainerTombstoneRequestSchema>) => Promise<RecordContainerTombstoneResponse>;
   readonly setContainerPrimaryDocument: (request?: MessageInitShape<typeof SetContainerPrimaryDocumentRequestSchema>) => Promise<SetContainerPrimaryDocumentResponse>;
   readonly listRecoveryFolders: (request?: MessageInitShape<typeof ListRecoveryFoldersRequestSchema>) => Promise<ListRecoveryFoldersResponse>;
   readonly discardRecoveryFolder: (request?: MessageInitShape<typeof DiscardRecoveryFolderRequestSchema>) => Promise<DiscardRecoveryFolderResponse>;
@@ -226,10 +197,6 @@ export function createAsyncEngineContainerServiceClient(transport: CoreAsyncTran
       assertWellFormedString("organization id", request?.organizationId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/ListContainers", ListContainersRequestSchema, ListContainersResponseSchema, request);
     },
-    async listChildContainers(request) {
-      assertWellFormedString("parent id", request?.parentId);
-      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/ListChildContainers", ListChildContainersRequestSchema, ListChildContainersResponseSchema, request);
-    },
     async upsertContainer(request) {
       assertWellFormedString("id", request?.id);
       assertWellFormedString("organization id", request?.organizationId);
@@ -244,21 +211,6 @@ export function createAsyncEngineContainerServiceClient(transport: CoreAsyncTran
       assertWellFormedString("server created at", request?.serverCreatedAt);
       assertWellFormedString("server updated at", request?.serverUpdatedAt);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/UpsertContainer", UpsertContainerRequestSchema, UpsertContainerResponseSchema, request);
-    },
-    async deleteContainers(request) {
-      for (const item of request?.ids ?? []) {
-        assertWellFormedString("ids", item);
-      }
-      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/DeleteContainers", DeleteContainersRequestSchema, DeleteContainersResponseSchema, request);
-    },
-    async searchContainers(request) {
-      assertWellFormedString("query", request?.query);
-      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/SearchContainers", SearchContainersRequestSchema, SearchContainersResponseSchema, request);
-    },
-    async recordContainerTombstone(request) {
-      assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("updated at", request?.updatedAt);
-      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/RecordContainerTombstone", RecordContainerTombstoneRequestSchema, RecordContainerTombstoneResponseSchema, request);
     },
     async setContainerPrimaryDocument(request) {
       assertWellFormedString("container id", request?.containerId);

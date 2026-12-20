@@ -6,22 +6,23 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
-use tearleads_client::repos::container_roles::{
-    find_container_role_claim, is_container_role_claimed, list_claimed_child_roles,
-    save_container_role_claim,
+use tearleads_client::repos::{
+    container_roles::{
+        find_container_role_claim, is_container_role_claimed, list_claimed_child_roles,
+        save_container_role_claim,
+    },
+    containers::{ContainerRecord, delete_containers_cascade, get_container, upsert_container},
+    documents::{get_document, upsert_document},
+    watermarks::ContainerSyncLane,
 };
-use tearleads_client::repos::containers::{
-    ContainerRecord, delete_containers_cascade, get_container, upsert_container,
-};
-use tearleads_client::repos::documents::{get_document, upsert_document};
-use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::{confirm_signed_container, is_listed_role_known};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::{
-    containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page},
+    container_restorations::containers_batch_entry::LatePages,
+    containers_apply::{PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page},
     containers_types::ParentLaneCrawlOutcome,
     containers_wire::ContainerSummaryWire,
     document_sync_types::WriterKeyIdentity,
@@ -57,7 +58,6 @@ pub(super) fn listed(slot: Option<&str>, document_id: &str) -> ContainerSummaryW
         effective_access_level: "admin".to_owned(),
         metadata_document_id: document_id.to_owned(),
         system_slot: slot.map(str::to_owned),
-        restoration_id: None,
         has_child_containers: false,
         metadata_update_count: 0,
         created_at: NOW.to_owned(),
@@ -80,8 +80,10 @@ pub(super) fn list_under(
     mut item: ContainerSummaryWire,
 ) -> Vec<(String, String)> {
     item.parent_id = Some(parent_id.to_owned());
-    let lane = ContainerSyncLane::Parent(item.parent_id.clone());
-    let none = BTreeSet::new();
+    let (lane, none) = (
+        ContainerSyncLane::Parent(item.parent_id.clone()),
+        BTreeSet::new(),
+    );
     let opts = ParentLanePageApplyOptions {
         lane_key: &lane,
         expected_parent_id: Some(parent_id),
@@ -91,11 +93,13 @@ pub(super) fn list_under(
         skip_watermark_write: false,
         paused_org_ids: &none,
         extra_preserved_root_ids: &none,
+        removals_at_request: None,
+        late_pages: LatePages::AskAgain(0),
     };
-    let mut outcome = ParentLaneCrawlOutcome::default();
-    let items = [item];
-    assert!(apply_parent_lane_page(db, &opts, &items, &[], &mut outcome, &mut Vec::new()).unwrap());
-    outcome.metadata_sync_container_ids
+    let mut out = ParentLaneCrawlOutcome::default();
+    let res = apply_parent_lane_page(db, &opts, &[item], &[], &mut out, &mut Vec::new()).unwrap();
+    assert_eq!(res, PageApplication::Applied);
+    out.metadata_sync_container_ids
 }
 
 pub(super) fn signed_state(parent_id: &str, slot: Option<&str>) -> Value {
