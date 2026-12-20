@@ -5,6 +5,8 @@ import {
   CoLocatedRustRetryScheduler,
   CoLocatedRustRoleWaiters,
   executeCoordinatorEffect,
+  leaderScopeConflict,
+  otherEngineAnnounced,
   recordAndEmitLeaderChange,
   runCoordinatorDeleteDatabase,
 } from "./coLocatedRustCoordinatorHelpers";
@@ -25,6 +27,7 @@ import {
   resolveDefaultRustChannel,
   validateRustCoordinatorOpenOptions,
 } from "./coLocatedRustCrossTab";
+import type { CoLocatedRustLeaderAnnouncement } from "./coLocatedRustCrossTabMessages";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import {
   CoLocatedRustPushEventHub,
@@ -37,11 +40,13 @@ import {
   CoLocatedRustWorkerClient,
   type CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
+import { coordinatorFailed, noEngineError } from "./engineLostError";
 import {
   type EngineWorkerLeaderEffect,
   type EngineWorkerLeaderEvent,
   type EngineWorkerLeaderState,
   INITIAL_ENGINE_WORKER_LEADER_STATE,
+  isAwaitingLeaderLock,
   transitionEngineWorkerLeader,
 } from "./engineWorkerLeaderMachine";
 import { type CoLocatedLockManager, resolveDefaultLocks } from "./protocol";
@@ -51,10 +56,6 @@ export type {
   CoLocatedRustLeaderChangeEvent,
   CreateCoLocatedRustEngineCoordinatorOptions,
 } from "./coLocatedRustCoordinatorTypes";
-export type {
-  CoLocatedRustBroadcastChannel,
-  CoLocatedRustCrossTabMessage,
-} from "./coLocatedRustCrossTab";
 export type {
   CoLocatedRustDedicatedWorker,
   CoLocatedRustEngineCommand,
@@ -129,6 +130,7 @@ class CoLocatedRustEngineCoordinatorImpl
     return new CoLocatedRustCrossTabChannel(
       this.tabId,
       channelName,
+      this.options.engineId,
       this.commandTimeoutMs,
       this.options.createBroadcastChannel ?? resolveDefaultRustChannel,
       {
@@ -150,17 +152,18 @@ class CoLocatedRustEngineCoordinatorImpl
           }
         },
         onInvalidateSlices: (_leaderId, epoch, sliceKeys) => {
-          if (!this.isStaleFollowerEpoch(epoch)) {
+          if (!this.ignoresLeader(epoch)) {
             this.pushHub.emitInvalidation(sliceKeys);
           }
         },
         onLeaderClosing: (leaderId, epoch) =>
           this.onLeaderClosing(leaderId, epoch),
         onLeaderPing: () => this.onLeaderPing(),
-        onLeaderReady: (leaderId, epoch, scopeKey) =>
-          this.onLeaderReady(leaderId, epoch, scopeKey),
+        onLeaderReady: (leader) => this.onLeaderReady(leader),
+        onOtherEngineLeader: (leader) =>
+          this.dispatchEvent(otherEngineAnnounced(this.options, leader)),
         onSyncStatus: (_leaderId, epoch, status) => {
-          if (!this.isStaleFollowerEpoch(epoch)) {
+          if (!this.ignoresLeader(epoch)) {
             this.pushHub.emitSyncStatus(status);
           }
         },
@@ -218,11 +221,7 @@ class CoLocatedRustEngineCoordinatorImpl
       );
     }
     if (this.state.status === "failed") {
-      return Promise.reject(
-        new Error(
-          `Co-located Rust engine coordinator failed: ${this.state.reason}`,
-        ),
-      );
+      return Promise.reject(coordinatorFailed(this.state));
     }
     if (this.state.status === "idle") this.start();
     if (this.state.status === "leader" && this.workerClient.isReady()) {
@@ -328,26 +327,25 @@ class CoLocatedRustEngineCoordinatorImpl
 
   private onLeaderPing(): void {
     if (this.state.status !== "leader" || !this.workerClient.isReady()) return;
+    this.announceLeader(this.state.epoch);
+  }
+
+  private announceLeader(epoch: number): void {
     this.crossTab.post({
-      epoch: this.state.epoch,
+      epoch,
       leaderId: this.tabId,
       scopeKey: this.options.openOptions.scopeKey,
       type: "leader-ready",
     });
   }
 
-  private onLeaderReady(
-    leaderId: string,
-    leaderEpoch: number,
-    scopeKey: string,
-  ): void {
-    if (scopeKey !== this.options.openOptions.scopeKey) {
-      this.dispatchEvent({
-        reason: `Database "${this.options.openOptions.dbName}" is already open under a different scopeKey.`,
-        type: "SCOPE_CONFLICT",
-      });
+  private onLeaderReady(leader: CoLocatedRustLeaderAnnouncement): void {
+    const conflict = leaderScopeConflict(this.options, leader.scopeKey);
+    if (conflict) {
+      this.dispatchEvent(conflict);
       return;
     }
+    const { epoch: leaderEpoch, leaderId } = leader;
     const previousLeader = this.lastKnownLeader;
     this.dispatchEvent({
       latestRevision: 0,
@@ -376,12 +374,15 @@ class CoLocatedRustEngineCoordinatorImpl
     }
   }
 
-  private isStaleFollowerEpoch(epoch: number): boolean {
-    return this.state.status === "follower" && epoch < this.state.leaderEpoch;
+  private ignoresLeader(epoch: number): boolean {
+    return (
+      this.state.status === "other-engine" ||
+      (this.state.status === "follower" && epoch < this.state.leaderEpoch)
+    );
   }
 
   private onDatabaseDeleted(epoch: number): void {
-    if (this.isStaleFollowerEpoch(epoch)) return;
+    if (this.ignoresLeader(epoch)) return;
     this.lastKnownLeader = null;
     this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
   }
@@ -398,7 +399,7 @@ class CoLocatedRustEngineCoordinatorImpl
       failForwarded: (reason) => this.crossTab.failAll(reason),
       failPending: (reason) => {
         this.crossTab.failAll(reason);
-        this.queue.failAll(reason);
+        this.queue.failAll(noEngineError(this.state, reason));
         this.roleWaiters.failAll(reason);
       },
       pingLeader: () =>
@@ -425,9 +426,7 @@ class CoLocatedRustEngineCoordinatorImpl
   private requestLeaderLock(requestEpoch: number): void {
     void this.locks.request(this.lockName, async () => {
       const canPromote =
-        (this.state.status === "electing" ||
-          this.state.status === "follower") &&
-        this.state.epoch === requestEpoch;
+        isAwaitingLeaderLock(this.state) && this.state.epoch === requestEpoch;
       if (!canPromote) return;
       await new Promise<void>((resolve) => {
         this.releaseLock = resolve;
@@ -442,12 +441,10 @@ class CoLocatedRustEngineCoordinatorImpl
         if (this.state.status !== "leader" || this.state.epoch !== epoch) {
           return;
         }
-        this.crossTab.post({
-          epoch,
-          leaderId: this.tabId,
-          scopeKey: this.options.openOptions.scopeKey,
-          type: "leader-ready",
-        });
+        this.retryScheduler.scheduleSettled(() =>
+          this.dispatchEvent({ epoch, type: "WORKER_SETTLED" }),
+        );
+        this.announceLeader(epoch);
         this.emitLeaderChange("leader", epoch, this.tabId);
         this.flushQueued();
       });
@@ -467,10 +464,12 @@ class CoLocatedRustEngineCoordinatorImpl
   ): void {
     this.lastKnownLeader = recordAndEmitLeaderChange(
       this.lastKnownLeader,
-      role,
-      epoch,
-      leaderId,
+      { epoch, leaderId, role },
       this.options.onLeaderChange,
+      () => {
+        this.queue.failSessionCommands();
+        this.pushHub.emitEngineRestart();
+      },
     );
   }
 
@@ -479,6 +478,7 @@ class CoLocatedRustEngineCoordinatorImpl
     const transition = transitionEngineWorkerLeader(this.state, event);
     this.state = transition.state;
     if (this.state !== previous) {
+      this.queue.setHeld(this.state.status === "other-engine");
       this.options.onStateChange?.(this.state);
       this.roleWaiters.notify(this.state);
     }

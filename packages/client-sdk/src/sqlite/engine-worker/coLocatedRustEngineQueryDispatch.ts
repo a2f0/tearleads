@@ -53,9 +53,14 @@ type IdentityOrQueryCommand = Extract<
   }
 >;
 
+type DocumentDigestCommand = Extract<
+  LocalQueryCommand,
+  { readonly method: "digestDocumentFolders" | "digestDocuments" }
+>;
+
 type QueueOrThumbnailCommand = Exclude<
   LocalQueryCommand,
-  IdentityOrQueryCommand
+  DocumentDigestCommand | IdentityOrQueryCommand
 >;
 
 type QueryAndSyncMethods = EngineQueryMethods & EngineWasmSyncMethods;
@@ -166,6 +171,25 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
   }
 }
 
+function dispatchDocumentDigest<M extends DispatchMode>(
+  engine: EngineForMode<M>,
+  request: DocumentDigestCommand,
+  finish: QueryFinisher<M>,
+): ModeValue<M, QueryOrSyncDispatchResult> {
+  switch (request.method) {
+    case "digestDocuments":
+      return finish(engine.digestDocuments(request.options), (shards) => ({
+        kind: "documentDigests",
+        shards,
+      }));
+    case "digestDocumentFolders":
+      return finish(engine.digestDocumentFolders(), (folders) => ({
+        folders,
+        kind: "documentFolderDigests",
+      }));
+  }
+}
+
 function dispatchQueueOrThumbnail<M extends DispatchMode>(
   engine: EngineForMode<M>,
   request: QueueOrThumbnailCommand,
@@ -240,6 +264,9 @@ function dispatchLocalQuery<M extends DispatchMode>(
     case "listBlobsNeedingThumbnails":
     case "listContactIdentityCandidates":
       return dispatchQueueOrThumbnail(engine, request, finish);
+    case "digestDocuments":
+    case "digestDocumentFolders":
+      return dispatchDocumentDigest(engine, request, finish);
     default:
       return dispatchIdentityOrQuery(engine, request, finish);
   }

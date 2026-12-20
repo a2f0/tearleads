@@ -438,6 +438,12 @@ export function useRustEngineDatabaseBridge(
     [engineHost, localIdentityNamespace, logActions],
   );
 
+  // An open database is not held up by a tab that merely takes over.
+  const engineWait =
+    engineHost.engineWait === "busy" && status !== "idle"
+      ? null
+      : engineHost.engineWait;
+
   return useMemo<DatabaseContextValue>(
     () => ({
       clearWorker,
@@ -448,12 +454,11 @@ export function useRustEngineDatabaseBridge(
       purgeWorker,
       rustEngineBacked: true,
       status,
-      waitingForAnotherTab:
-        engineHost.waitingForAnotherTab && status === "idle",
+      engineWait,
     }),
     [
       clearWorker,
-      engineHost.waitingForAnotherTab,
+      engineWait,
       ensureIdentityReady,
       id,
       purgeIdentityDatabase,

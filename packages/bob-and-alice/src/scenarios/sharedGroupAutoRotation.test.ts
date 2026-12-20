@@ -116,9 +116,9 @@ test("member continues reading/writing after device removal before admin rotatio
 
   const bobPhoneId = await currentDeviceId(bobPhone);
   if (!bobPhoneId) throw new Error("expected bobPhone deviceId");
-  const bobPhoneKeys =
-    bobPhone.sdk.runtime.input().crypto.userEncryptionSecretKeys;
-  const bobEpoch1SecretKey = bobPhoneKeys?.at(-1);
+  const bobEpoch1SecretKey = bobPhone
+    .heldSecrets()
+    .userEncryptionSecretKeys.at(-1);
   if (!bobEpoch1SecretKey) throw new Error("expected bob epoch-1 secret key");
 
   const sharedOrg = await aliceDevice.sdk.session.createOrganization({
@@ -294,7 +294,7 @@ test("member continues reading/writing after device removal before admin rotatio
   ).rejects.toThrow();
 
   const bobLaptopEpoch2Key =
-    bobLaptop.sdk.runtime.input().crypto.userEncryptionSecretKeys?.[0];
+    bobLaptop.heldSecrets().userEncryptionSecretKeys[0];
   if (!bobLaptopEpoch2Key) {
     throw new Error("expected bobLaptop epoch-2 secret key");
   }

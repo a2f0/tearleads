@@ -62,10 +62,17 @@ export function applyDocumentSessionEngineSlice(
     doc.documentKind.trim().length > 0
       ? doc.documentKind
       : snapshot.documentKind;
-  const structuredFields = extractStringFields(doc.fields);
+  // What was typed before the document opened, and could not be stored, is only
+  // in the store's snapshot.
+  const typed = snapshot.unsaved === undefined ? null : snapshot;
+  const text = typed?.text || doc.text;
+  const structuredFields = {
+    ...extractStringFields(doc.fields),
+    ...typed?.structuredFields,
+  };
   const title =
     documentKind === DEFAULT_DOCUMENT_KIND
-      ? deriveNoteTitleFromText(doc.text, snapshot.title)
+      ? deriveNoteTitleFromText(text, snapshot.title)
       : snapshot.title;
 
   return {
@@ -91,7 +98,7 @@ export function applyDocumentSessionEngineSlice(
       updatedByPeer: null,
     })),
     structuredFields,
-    text: doc.text,
+    text,
     title,
     versionVector: doc.versionVector,
   };

@@ -35,8 +35,19 @@ export interface EngineRemoteContainerMutationAuthorInput {
   readonly signerSecretKeyBase64: string;
 }
 
+/** This install's enrolled device, whose key only the engine holds. */
+export interface EngineRemoteEnrolledAuthorInput {
+  readonly organizationId: string;
+  readonly signerUserId: string;
+  /** The device that is meant. The engine refuses if it is another one. */
+  readonly signerDeviceId?: string;
+  readonly useEnrolledDeviceSigner: true;
+}
+
 export interface EngineRemoteContainerMutationBaseInput {
-  readonly author: EngineRemoteContainerMutationAuthorInput;
+  readonly author:
+    | EngineRemoteContainerMutationAuthorInput
+    | EngineRemoteEnrolledAuthorInput;
   readonly callerKeys?: {
     readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
     readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;

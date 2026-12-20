@@ -1,6 +1,6 @@
 # Co-Located Rust Engine Dedicated Worker
 
-Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 77-table schema, 26 document
+Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 78-table schema, 26 document
 projectors, FTS5, step-driven sync, encrypted v2 blobs, and `.tbu` v19 backup /
 restore), `sqlite3.wasm` (`opfs-sahpool` + ChaCha20), and synchronous OPFS
 `FileSystemSyncAccessHandle` encrypted dual-pack blob storage inside one browser
@@ -88,7 +88,12 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   explicit `status`-tagged multi-tab Web Locks + `BroadcastChannel` coordinator
   serialized by `dbName` (matching `opfs-sahpool` SQLite isolation) with
   cross-scope conflict rejection, leader-failover notifications (`onLeaderChange`),
-  and channel-boundary rejection of forged lifecycle commands.
+  and channel-boundary rejection of forged lifecycle commands. A tab does not use
+  a leader whose engine differs from the one it would start itself.
+- [`engineLobby.ts`](engineLobby.ts): the one channel that tabs of all releases
+  share. It carries only who leads, and with which engine.
+- [`engineWaitNotice.ts`](engineWaitNotice.ts): tells the host why a tab has no
+  engine (`busy`, `other-version`, `stopped`).
 - [`browserRustEngineCoordinator.ts`](browserRustEngineCoordinator.ts),
   [`coLocatedRustBlobStore.ts`](../../data/blobs/coLocatedRustBlobStore.ts), &
   [`engineClient.ts`](../../engine/engineClient.ts): browser entrypoint

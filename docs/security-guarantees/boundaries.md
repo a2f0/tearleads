@@ -57,13 +57,21 @@ transparency log.
   group compare that state with
   [`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs),
   and a policy is signed only on top of the newest state that this device has
-  verified. Nothing is sent for a recipient that is behind. The client reads it
-  again, at most twice for one operation, also when the server refuses a request
-  because it cites an older group. A server that goes on serving the older state
-  is refused, and the app records a security incident. The same happens if the
+  verified. Adding a member to a group keeps the group's key only if every
+  member still has the key that it was wrapped for; otherwise the group gets a
+  new one. A removed device of a member can open the group's key until then,
+  also while this device has not heard of the removal. Sharing a folder with the
+  group does not look at the members' keys yet, and keeps the group's key.
+  Nothing is sent for a recipient that is behind. The client reads it again, at
+  most twice for one operation, also when the server refuses a request because
+  it cites an older group. A server that goes on serving the older state is
+  refused, and the app records a security incident. The same happens if the
   organization's directory names a group older than its checkpoint, since both
-  change in one commit. Not compared yet is the user's own device key when the
-  client creates an organization.
+  change in one commit. A new organization is wrapped for the user's own newest
+  key in the same way, and a device that finds out that it was itself removed
+  creates and rotates nothing. A rotation does not save what it found out, so a
+  server that then takes the removal back is believed until the device reads its
+  own devices elsewhere.
 - **Containers a device has not seen:** With no checkpoint there is nothing to
   compare. The server can then serve an older state of a container, or a
   different root with the same id signed by anyone whose identity the device has
@@ -225,9 +233,12 @@ availability boundaries are documented below:
 - **Poisoned DEK wraps, bridges, or keyrings:** The API cannot read a document
   content-key wrap, predecessor bridge, or sealed DEK keyring. Every document
   content-key epoch is signed by the opening device
-  (`SignedDocumentContentKeyBundle`), blocking a dishonest server from planting
-  a server-chosen DEK with a matching commitment and attributing each epoch's
-  commitment, bridge hash, and keyring hash to its signer. A compromised
+  (`SignedDocumentContentKeyBundle`), and clients use a key only if its signer
+  could write to the document at the container states the bundle cites. This
+  blocks a dishonest server from planting a server-chosen DEK with a matching
+  commitment and attributes each epoch's commitment, bridge hash, and keyring
+  hash to its signer. Signers of older epochs read from the DEK log are not
+  checked; such keys only open history and never encrypt an edit. A compromised
   authorized writer can still wrap a non-matching key or sign an undecryptable
   bridge/keyring: readers check every unwrapped DEK and keyring entry against
   its [content-key commitment](../glossary/keys.md#content-key-commitment),

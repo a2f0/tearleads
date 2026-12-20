@@ -16,19 +16,32 @@ commit, so attempts do not expire automatically. Generic 400/409 failures,
 disabled or removed membership, missing billing and scheduled deletion retain
 the attempt: those states do not prove irreversible loss.
 
-Only a validated `410 organization_creation_purged` or a post-replay
-`409 user_key_epoch_stale` releases the exact pending attempt. For `410`, the
-server first verifies the current signer and the stored user and full-request
-hash, then certifies irreversible purge; the SDK returns failure without sending
-another POST so the next deliberate create can start a fresh operation. For
-`409 user_key_epoch_stale`, replay checks run first so an already-committed
-create still replays; when no replay exists, the server certifies non-commit
-and the SDK refreshes its device chain and rebuilds the request with the new
-user key epoch. Purge discards the retained bootstrap response, keeping its
-binding metadata for that refusal. See the API
-[terminal-binding regression](../../../packages/api/src/routes/organizations/createOrganization.terminalBinding.test.ts)
-and Rust engine
-[org-create retry tests](../../../packages/core/crates/tearleads-engine/src/admin_org_create_tests.rs).
+Of the server's answers, only a validated `410 organization_creation_purged` or
+a post-replay `409 user_key_epoch_stale` releases the exact pending attempt. For
+`410`, the server first verifies the current signer and the stored user and
+full-request hash, then certifies irreversible purge; the SDK returns failure
+without sending another POST so the next deliberate create can start a fresh
+operation. For `409 user_key_epoch_stale`, replay checks run first so an
+already-committed create still replays; when no replay exists, the server
+certifies non-commit and the SDK refreshes its device chain and rebuilds the
+request with the new user key epoch. Purge discards the retained bootstrap
+response, keeping its binding metadata for that refusal. See the API
+[terminal-binding
+regression](../../../packages/api/src/routes/organizations/createOrganization.terminalBinding.test.ts)
+and Rust engine [org-create retry
+tests](../../../packages/core/crates/tearleads-engine/src/admin_org_create_tests.rs).
+
+The client also drops an attempt by itself when the user's key has changed since
+the request was stored, as it does when a device is removed. The request is
+wrapped for the key that the removed device still holds, so once the client has
+read the removal it sends a new request with the new key instead. It remembers
+the removal even if the server then withholds the new key, and sends nothing
+until it has that key. If an ordinary create had been committed and its answer
+lost, the user keeps it as a second, empty organization. For a replacement the
+server returns the one it has linked.
+A native subscription restore keeps its attempt until the subscription is
+claimed. No client starts one through the engine today. One that does has to
+claim the organization of the newest attempt, because the same rule applies.
 
 The intent includes identity keys, names and system-container specifications.
 Changed inputs start a different intent, not a retry; a host upgrade changing

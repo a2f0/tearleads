@@ -5,6 +5,7 @@
 //! (`GET /auth/two-factor`, `POST /auth/two-factor/*`), and active session
 //! listing/revocation (`GET /auth/sessions`, `DELETE /auth/sessions/{sessionId}`).
 
+pub(crate) mod current_enrollment;
 mod device_chain_pins;
 mod device_chain_read;
 mod device_chain_read_step;
@@ -31,12 +32,14 @@ pub mod device_recovery;
 mod device_recovery_enroll;
 mod device_state_author;
 mod device_state_envelopes;
+/// The enrolled device of an install as the signer of its user's changes.
+pub mod enrolled_signer;
 /// User registration and personal organization bootstrap (`POST /auth/register`).
 pub mod register;
 mod register_bundle;
 mod register_containers;
 mod register_documents;
-mod register_org_create;
+pub(crate) mod register_org_create;
 mod register_persist;
 mod register_policies;
 mod register_priming;

@@ -94,11 +94,10 @@ impl RecipientCheckpoints {
     ///
     /// The state carries no version here, so any state but the recorded one counts
     /// as older. Reading the chain again settles it.
-    pub(crate) fn check_user(
-        &self,
-        user_id: &str,
-        device_state_hash: &str,
-    ) -> Result<(), SyncError> {
+    ///
+    /// # Errors
+    /// Returns [`SyncError::RecipientBehind`] if there is a newer one.
+    pub fn check_user(&self, user_id: &str, device_state_hash: &str) -> Result<(), SyncError> {
         match self.users.get(user_id) {
             Some(heads) if heads.iter().all(|head| head != device_state_hash) => Err(
                 SyncError::RecipientBehind(Recipient::User(user_id.to_owned())),

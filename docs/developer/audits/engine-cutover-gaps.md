@@ -234,7 +234,9 @@ has none: `artifactSigner` is always `null`
 Screens that look at it also hide their controls, for example
 [`deriveOrgManagerState.ts:22`](../../../packages/app/src/mini-apps/org-manager/deriveOrgManagerState.ts).
 
-**Fix:** under way with Team A.
+**Fixed** since: the page names the device, and the engine signs with its key
+([how](../user-device-pairing.md#changing-organizations-and-shares)). The
+harness and the app's test helpers no longer fill in a signer.
 
 ### 7. A refused move is never sent again
 
@@ -341,8 +343,7 @@ name it are deleted.
 
 ### 14. The listing says which folder is Trash
 
-**Fixed.** A listed role or name document counts only when the folder's signed
-head confirms it
+**Fixed.** A listed role or name counts only if the folder's signed head has it
 ([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs)).
 A false role stored before the fix stays until the folder is next verified; B17's
 second part covers that. The rest describes `3bc45ccf7`.

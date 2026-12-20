@@ -76,8 +76,9 @@ build_app_web() {
 
 # Stage one build for Wrangler. Builds recreate dist/, so each variant is
 # copied aside before the next build. Source maps stay out of the upload, and
-# the header file sets the cache policy: the entry document and the runtime
-# workers revalidate on every load, while hashed chunks are immutable. Staging
+# the header file sets the cache policy: the entry document and the service
+# worker revalidate on every load, while the hashed chunks, page core and engine
+# are immutable. Staging
 # also sends noindex with every response. The build's tier tags must match the
 # tier being published: a robots tag and no canonical URL on staging, and the
 # reverse on production.
@@ -110,13 +111,7 @@ stage_assets() {
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
-/engine-worker.js
-  Cache-Control: no-cache
 /sw.js
-  Cache-Control: no-cache
-/sqlite3.wasm
-  Cache-Control: no-cache
-/tearleads_engine_wasm.wasm
   Cache-Control: no-cache
 /pdfjs/*
   Cache-Control: no-cache
@@ -125,6 +120,8 @@ stage_assets() {
 /chunk-*
   Cache-Control: public, max-age=31536000, immutable
 /bundled-icons-*.json
+  Cache-Control: public, max-age=31536000, immutable
+/engine/*
   Cache-Control: public, max-age=31536000, immutable
 /tearleads-core-*.wasm
   Cache-Control: public, max-age=31536000, immutable
@@ -145,31 +142,35 @@ HEADERS
 }
 
 # A page that loaded just before this deploy, or from an old service worker, can
-# still ask for the live release's page core. Publish that file again beside the
-# new one. A failure only means that such a page must reload, so it does not stop
-# the deploy; the first deploy of a tier has no live release at all.
-keep_live_page_core() {
+# still ask for the live release's page core and engine. Publish those files again
+# beside the new ones. A failure only means that such a page must reload, so it
+# does not stop the deploy; the first deploy of a tier has no live release at all.
+keep_live_wasm() {
   local variant="$1"
   local hostname="$2"
   local assets_dir="$APP_WEB_DIR/dist-$variant"
-  local live_worker name kept
+  local live_worker names name kept
+  local engine_files='engine-worker\.js|sqlite3\.wasm|tearleads_engine_wasm\.wasm'
 
   if ! live_worker="$(curl -fsS --max-time 30 "https://$hostname/sw.js")"; then
-    echo "WARNING: Could not read the live release of $hostname; not keeping its page core." >&2
+    echo "WARNING: Could not read the live release of $hostname; not keeping its page core and engine." >&2
     return
   fi
-  name="$(grep -oE 'tearleads-core-[a-z0-9]+\.wasm' <<<"$live_worker" | head -n 1 || true)"
-  if [[ -z "$name" || -e "$assets_dir/$name" ]]; then
-    return
-  fi
-  kept="$assets_dir/$name"
-  if ! curl -fsS --max-time 120 -o "$kept" "https://$hostname/$name" ||
-    [[ "$(head -c 4 "$kept" | od -An -tx1 | tr -d ' \n')" != 0061736d ]]; then
-    rm -f "$kept"
-    echo "WARNING: Could not download $name from $hostname; not keeping it." >&2
-    return
-  fi
-  echo "Keeping $name from the live release of $hostname."
+  names="$(grep -oE "\"/(tearleads-core-[a-z0-9]+\.wasm|(engine/[a-z0-9]+/)?($engine_files))\"" <<<"$live_worker" | tr -d '"' | sort -u || true)"
+  for name in $names; do
+    kept="$assets_dir$name"
+    if [[ -e "$kept" ]]; then
+      continue
+    fi
+    mkdir -p "$(dirname "$kept")"
+    if ! curl -fsS --max-time 120 -o "$kept" "https://$hostname$name" || [[ ! -s "$kept" ]] ||
+      { [[ "$name" == *.wasm ]] && [[ "$(head -c 4 "$kept" | od -An -tx1 | tr -d ' \n')" != 0061736d ]]; }; then
+      rm -f "$kept"
+      echo "WARNING: Could not download $name from $hostname; not keeping it." >&2
+      continue
+    fi
+    echo "Keeping $name from the live release of $hostname."
+  done
 }
 
 publish_assets() {
@@ -182,10 +183,10 @@ publish_assets() {
 
 build_app_web "app" "app-web"
 stage_assets "app"
-keep_live_page_core "app" "$APP_HOSTNAME"
+keep_live_wasm "app" "$APP_HOSTNAME"
 build_app_web "demo" "app-demo"
 stage_assets "demo"
-keep_live_page_core "demo" "$DEMO_HOSTNAME"
+keep_live_wasm "demo" "$DEMO_HOSTNAME"
 
 publish_assets "app" "app-web"
 publish_assets "demo" "app-demo"

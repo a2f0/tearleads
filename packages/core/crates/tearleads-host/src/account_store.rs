@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 
 use tearleads_client::ports::RngPort;
-use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};
 use tearleads_engine::blobs::{
     BlobByteSource, BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore,
     MemoryBlobStore, PureRustBulkCrypto,
@@ -184,6 +184,7 @@ impl NativeAccountStore {
             Some(&write_guard),
         )?;
         ensure_full_database_schema(&mut db, now_ms)?;
+        run_local_repairs(&mut db, now_ms);
 
         // Scope the encrypted disk blob store under the identity's signing
         // fingerprint namespace so per-identity blobs stay isolated on disk.

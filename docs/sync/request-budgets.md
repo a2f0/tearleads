@@ -255,6 +255,22 @@ Each canary also rejects data mutations and non-200 responses, checks for
 delayed follow-up traffic before other UI actions, and tears down the pane.
 These are baselines, not claimed optimizations or outage/retry limits.
 
+## Checks for stale keys
+
+After somebody removes a device, an install that knows of their new key
+[looks for groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+in the personal organization that are still wrapped to the old one, once per
+start. An install that knows of none sends nothing, so the restarts above
+include none of this. A look that finds nothing costs
+two reads: the user's own `GET /auth/device-states/:userId`, and
+`GET /principals/organization/:organizationId/policy`. The groups come from
+local state as long as that policy names the versions held there.
+[`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts)
+pins this.
+
+A check that sends requests is an exclusive workflow, so a write that the user
+makes meanwhile waits for it.
+
 ## Explorer refresh and rebuild
 
 Explorer's Refresh lists the folders and their documents, and reads none when

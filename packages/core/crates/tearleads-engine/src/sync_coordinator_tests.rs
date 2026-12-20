@@ -87,6 +87,29 @@ where
     }
 }
 
+fn test_engine() -> SyncEngine {
+    SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "user-test".to_owned(),
+        device_id: "dev-test".to_owned(),
+    })
+}
+
+fn sign_in(engine: &mut SyncEngine, clock: &FixedClock) {
+    engine
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-secret".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "ws-tkt-coord".to_owned(),
+                issued_at_ms: clock.0,
+            }),
+        })
+        .unwrap();
+}
+
 /// A listing named the wrong document for a folder's name, and reading it brought
 /// the signed head, which names another one.
 #[test]
@@ -99,23 +122,8 @@ fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
     folder.metadata_document_id = Some("meta-signed".to_owned());
     upsert_container(&mut db, &folder).unwrap();
 
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-test".to_owned(),
-    });
-    engine
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-secret".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: Some(LoginWsTicket {
-                ticket: "ws-tkt-coord".to_owned(),
-                issued_at_ms: clock.0,
-            }),
-        })
-        .unwrap();
+    let mut engine = test_engine();
+    sign_in(&mut engine, &clock);
     engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
     engine.request_metadata_document_sync("ctr".to_owned(), "meta-listed".to_owned());
 
@@ -171,12 +179,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         .unwrap();
     seed_document_stub(&mut db, "notes", "loc-a", "doc-a");
 
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-test".to_owned(),
-    });
+    let mut engine = test_engine();
     // Reject mismatched initial session actor against config.user_id.
     let wrong_actor = engine
         .set_session(SessionContext {
@@ -188,17 +191,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         .unwrap_err();
     assert!(matches!(wrong_actor, SyncError::SessionActorChanged { .. }));
 
-    engine
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-secret".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: Some(LoginWsTicket {
-                ticket: "ws-tkt-coord".to_owned(),
-                issued_at_ms: clock.0,
-            }),
-        })
-        .unwrap();
+    sign_in(&mut engine, &clock);
 
     // 1. Pauses are fail-closed BEFORE the first read (Unread) AND after a failed read!
     assert!(engine.is_organization_sync_blocked("org-active"));

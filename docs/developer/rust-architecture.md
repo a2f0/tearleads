@@ -17,7 +17,7 @@ options, and 7-effect host runtime specification, see
 | --- | --- | --- | --- |
 | Contracts & core | [`tearleads-proto`](../../packages/core/crates/tearleads-proto/) | `forbid` | Generated Protobuf types, handler traits, RPC dispatchers, and `Drop` zeroization |
 | Contracts & core | [`tearleads-core`](../../packages/core/crates/tearleads-core/) | `forbid` | Pure Sans-I/O crypto and protocol trust kernel (ML-KEM-1024, ML-DSA-87, canonical JSON, keying verifiers, BIP39) |
-| Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, 77-table SQLite schema & v1–v25 migrations, repositories, `.tbu` v19 header framing, and domain state machines |
+| Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, 78-table SQLite schema & v1–v25 migrations, repositories, `.tbu` v19 header framing, and domain state machines |
 | Contracts & core | [`tearleads-viewmodels`](../../packages/core/crates/tearleads-viewmodels/) | `forbid` | Headless slice-scoped ViewModels (`documents`, `runtime`, `slice`, `slices`, `store`) backed by 5 `viewmodels/v1/*.proto` schemas |
 | Runtime engines | [`tearleads-engine`](../../packages/core/crates/tearleads-engine/) | `forbid` | Native + `wasm32` client runtime: Loro CRDT, 26 document projectors, FTS5 materializer, encrypted blob store v2, `.tbu` v19 backup/restore, VFS projection/note updates, and `SyncEngine` |
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 207.1, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
@@ -43,12 +43,12 @@ options, and 7-effect host runtime specification, see
    `tearleads-client`, and `tearleads-viewmodels`.
 2. **Co-located Engine WASM (`tearleads-engine-wasm` —
    `@tearleads/core/engine-wasm`)**: browser Dedicated Worker runtime
-   (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) co-locating
+   (`engine-worker.js` + `tearleads_engine_wasm.wasm`) co-locating
    `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), all 10 live
    SQLite-backed ViewModel slices, and a `TLB2` dual-pack OPFS blob store.
-   Wired into `app-web` (precached in the service worker and served with
-   `Cache-Control: no-cache`) and Capacitor's non-native browser dev shell via
-   `AppHostConfig.createEngineClient`. See
+   Wired into `app-web` (precached in the service worker and served from a
+   directory named by its content) and Capacitor's non-native browser dev shell
+   via `AppHostConfig.createEngineClient`. See
    [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
 3. **Native C ABI v6 (`tearleads-native` — `@tearleads/core/native`)**: built
    from one manifest ([`native-abi.json`](../../packages/core/native-abi.json))

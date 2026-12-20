@@ -10,6 +10,7 @@ import {
 } from "../../../test/helpers/fakeEngineClient";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import {
   EngineProvider,
@@ -87,19 +88,19 @@ function renderRustEngineDatabaseHarness(
   return { captured, view };
 }
 
-test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityReady, purgeWorker, purgeIdentityDatabase, waitingForAnotherTab, and pagehide/pageshow", async () => {
+test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityReady, purgeWorker, purgeIdentityDatabase, engineWait, and pagehide/pageshow", async () => {
   let releaseMigrate!: () => void;
   const deferMigrate = new Promise<void>((resolve) => {
     releaseMigrate = resolve;
   });
-  let emitWaiting: ((waiting: boolean) => void) | undefined;
+  let emitWaiting: CreateEngineClientOptions["onEngineWait"];
   let releaseOpen!: (client: EngineClient) => void;
   const unopenedDeletes: string[] = [];
   const fake = makeTestEngineClient({ deferMigrate });
 
   const { captured, view } = renderRustEngineDatabaseHarness({
     createEngineClient: (options) => {
-      emitWaiting = options.onWaitingForAnotherTab;
+      emitWaiting = options.onEngineWait;
       return new Promise<EngineClient>((resolve) => {
         releaseOpen = resolve;
       });
@@ -124,9 +125,9 @@ test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityRea
   // Waiting behind another tab surfaces while status is still idle.
   await waitFor(() => expect(emitWaiting).toBeDefined());
   act(() => {
-    emitWaiting?.(true);
+    emitWaiting?.("busy");
   });
-  expect(captured.db?.waitingForAnotherTab).toBe(true);
+  expect(captured.db?.engineWait).toBe("busy");
 
   // ensureIdentityReady stays pending until migrateSchema settles.
   let readyResolved = false;
@@ -146,7 +147,19 @@ test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityRea
   });
   await waitFor(() => expect(captured.db?.status).toBe("ready"));
   expect(readyResolved).toBe(true);
-  expect(captured.db?.waitingForAnotherTab).toBe(false);
+  expect(captured.db?.engineWait).toBeNull();
+  // An open database keeps working while another tab takes over, but not when
+  // that tab has another version or this tab's engine is gone.
+  for (const [reason, reported] of [
+    ["busy", null],
+    ["other-version", "other-version"],
+    ["stopped", "stopped"],
+    [null, null],
+  ] as const) {
+    act(() => emitWaiting?.(reason));
+    expect(captured.db?.engineWait ?? null).toBe(reported);
+    expect(captured.db?.status).toBe("ready");
+  }
   expect(captured.db?.id).toBe(sqliteDbNameForSigningFingerprint(activeFp));
   expect(captured.db?.client).toBeNull();
   // Local-only seeding is unblocked from the DB gate once the Rust engine

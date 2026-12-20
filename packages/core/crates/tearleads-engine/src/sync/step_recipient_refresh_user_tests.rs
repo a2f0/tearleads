@@ -1,6 +1,8 @@
 //! A device that was removed from an account keeps the account's key from before.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::Cell;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::hash::sha256_bytes;
@@ -10,8 +12,11 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::admin_group_commit_fixtures::{Organization, SIGNED_AT};
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
-use crate::sync_container_stale_projection_helpers::{assert_refused, opened_with};
-use crate::sync_container_test_helpers::{DynamicMockHttp, RecordedRequest, authed_mock_client};
+use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, opened_with};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
+};
 use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
@@ -19,7 +24,8 @@ use crate::sync_transport_tests::json_resp;
 
 use super::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
 use super::mutations::{ContainerShareRecipient, UserEncryptionTarget};
-use super::step_recipient_refresh_fixtures::{CLOCK, Folder, repair, stop};
+use super::step_recipient_refresh_fixtures::{CLOCK, Folder, repair, repair_while, stop};
+use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_repair_stale_tests::lane_of;
 
 /// What the server says of Dana's devices before and after one was removed.
@@ -63,18 +69,11 @@ fn opened(writes: &[RecordedRequest], secret: &[u8; 32]) -> usize {
     opened_with(writes, &[(&key.secret_key, &fingerprint)])
 }
 
-#[test]
-fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
-    let dana = build_device_chain_fixture();
+/// A folder that Alice shared with Dana before Dana removed a device.
+fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Value {
     let first_key = derive_user_encryption_key_pair(&dana.ep1_secret)
         .unwrap()
         .public_key;
-    let mut org = Organization::new();
-    let alice = org.alice.actor();
-    let storage = &mut org.storage;
-    let mut lane = lane_of(&alice);
-    lane.register_user_target(alice.target.clone());
-    pin_fixture_root_identity(storage, &dana);
     let target = UserEncryptionTarget {
         user_id: dana.user_id.to_owned(),
         user_device_state_hash: dana.hash1.clone(),
@@ -86,7 +85,19 @@ fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
         target: &target,
         access_level: "write",
     };
-    let folder = Folder::new(&alice, &recipient, "ctr-dana").needs_key;
+    Folder::new(alice, &recipient, "ctr-dana").needs_key
+}
+
+#[test]
+fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
+    let dana = build_device_chain_fixture();
+    let mut org = Organization::new();
+    let alice = org.alice.actor();
+    let storage = &mut org.storage;
+    let mut lane = lane_of(&alice);
+    lane.register_user_target(alice.target.clone());
+    pin_fixture_root_identity(storage, &dana);
+    let folder = shared_with(&dana, &alice);
 
     // The lane meets Dana for the first time.
     let before = |request: &HttpRequest| answer(&dana, false, request);
@@ -139,4 +150,51 @@ fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
 
     let again = repair(&mut lane, storage, &folder, after, stop);
     assert_eq!((again.reads.len(), again.writes.len()), (0, 1));
+}
+
+/// The server asks for a key of the folder below Dana's as well. Returns how many
+/// reads of Dana and how many writes that took, and how many keys in the last write
+/// open with her key from before and with the one from after.
+fn repair_with_a_folder_below(dana_changes: bool) -> (usize, usize, usize, usize) {
+    let dana = build_device_chain_fixture();
+    let mut org = Organization::new();
+    let alice = org.alice.actor();
+    let mut lane = lane_of(&alice);
+    lane.register_user_target(alice.target.clone());
+    pin_fixture_root_identity(&mut org.storage, &dana);
+    let above = shared_with(&dana, &alice);
+    let below = folder_in(&mut SplitMixRng(9), &above, "ctr-below", &alice);
+
+    let changed = Cell::new(false);
+    let reads = |request: &HttpRequest| {
+        if asks_below(request) {
+            changed.set(dana_changes);
+            return Some(encode_container_query_response(&[&below]));
+        }
+        answer(&dana, changed.get(), request)
+    };
+    let storage = &mut org.storage;
+    let done = repair_while(
+        &mut lane,
+        storage,
+        &above,
+        reads,
+        needs_a_key_below,
+        |db, _| {
+            if changed.get() {
+                read_on_the_page(&dana, db);
+            }
+        },
+    );
+    let last = std::slice::from_ref(done.writes.last().unwrap());
+    let carried = &last[0].body.as_ref().unwrap()["containerRekeys"];
+    assert_eq!(carried.as_array().unwrap().len(), 1, "{:?}", done.result);
+    let [before, after] = [&dana.ep1_secret, &dana.ep2_secret].map(|key| opened(last, key));
+    (done.reads.len(), done.writes.len(), before, after)
+}
+
+#[test]
+fn a_user_is_read_again_if_their_devices_change_during_a_repair() {
+    assert_eq!(repair_with_a_folder_below(false), (1, 2, 1, 0));
+    assert_eq!(repair_with_a_folder_below(true), (2, 3, 0, 1));
 }

@@ -5,6 +5,7 @@ import {
   type OrgMutationEnv,
   resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
+import { callerDeviceSignerOf } from "./engineOrgSigner";
 import {
   canonicalGroupNameKey,
   collectEnginePolicySigners,
@@ -30,16 +31,9 @@ export interface LoadedOrgAndAdminsBundles {
 async function collectSignersForEnv(
   env: OrgMutationEnv,
 ): Promise<ReadonlyArray<EngineRemotePolicyHistorySignerInput>> {
-  const callerDeviceSigner = env.journalScope.deviceSigner
-    ? {
-        fingerprint: env.journalScope.signingFingerprint,
-        publicKeyBase64: env.credentials.author.signerPublicKeyBase64,
-        userId: env.userId,
-      }
-    : null;
   return collectEnginePolicySigners({
     apiBaseUrl: env.apiBaseUrl,
-    callerDeviceSigner,
+    callerDeviceSigner: callerDeviceSignerOf(env.signer, env.userId),
     callerRootSigner: {
       signingKeyFingerprint: env.rootSigningFingerprint,
       signingPublicKeyBase64: env.rootSigningPublicKeyBase64,

@@ -1,7 +1,5 @@
-import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustBroadcastChannel } from "./coLocatedRustCrossTab";
+import type { CoLocatedRustBroadcastChannel } from "./coLocatedRustCrossTabMessages";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
-import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 import type {
   CoLocatedRustDedicatedWorker,
   CoLocatedRustEngineCommand,
@@ -63,9 +61,15 @@ export interface CoLocatedRustLeaderChangeEvent {
   readonly isFailover: boolean;
 }
 
-export interface CreateCoLocatedRustEngineCoordinatorOptions {
+export interface CreateCoLocatedRustEngineCoordinatorOptions
+  extends CoLocatedRustWorkerPushHandlers {
   readonly openOptions: CoLocatedEngineOpenOptions;
   readonly createWorker: () => CoLocatedRustDedicatedWorker;
+  /**
+   * Names the engine that `createWorker` starts. A tab neither uses nor serves
+   * another one. Without it, every tab counts as having the same engine.
+   */
+  readonly engineId?: string;
   readonly tabId?: string;
   readonly channelName?: string;
   readonly lockName?: string;
@@ -78,11 +82,6 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions {
   ) => CoLocatedRustBroadcastChannel;
   readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
   readonly onLeaderChange?: (event: CoLocatedRustLeaderChangeEvent) => void;
-  readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
-  readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
-  readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
-  readonly onSyncError?: (message: string) => void;
-  readonly onSyncTrace?: (message: string) => void;
 }
 
 export interface CoLocatedRustEngineCoordinator {

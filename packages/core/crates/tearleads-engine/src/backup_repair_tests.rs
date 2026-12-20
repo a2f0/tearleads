@@ -1,0 +1,101 @@
+#![allow(clippy::unwrap_used)]
+
+//! A backup from before a repair is repaired when it is restored.
+
+use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
+use tearleads_client::schema::run_local_repairs;
+
+use crate::backup::decoder::decode_backup_archive;
+use crate::backup::pipeline::{export_local_backup, restore_local_backup};
+use crate::backup::{BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions};
+use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+
+#[test]
+fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
+    let dir = TempTestDir::new("backup-before-repair");
+    let query = |sql: &str| SqlQuery {
+        sql: sql.to_owned(),
+        bindings: Vec::new(),
+    };
+    let hash = "a".repeat(64);
+    let mut src = open_chacha_db(&dir, "src.db", 0x64);
+    run_local_repairs(&mut src, 1_000);
+    // As an earlier build leaves a repaired database that it wrote to again: the
+    // epoch is the key's, 3, and not the manifest's.
+    for sql in [
+        r#"INSERT INTO "containers" (id, organization_id, metadata_document_id,
+             local_created_at, local_updated_at, server_created_at)
+           VALUES ('folder', 'org', 'm-folder', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z')"#,
+        &format!(
+            r#"INSERT INTO "documents"
+             (app_kind, local_id, document_id, access_epoch, access_state_hash, updated_at)
+           VALUES ('documents', 'note', 'd-note', 3, '{hash}', '2026-06-01T00:00:00.000Z')"#
+        ),
+        &format!(
+            r#"INSERT INTO "access_manifest_checkpoints"
+             (object_kind, organization_id, object_id, epoch, manifest_hash, updated_at)
+           VALUES ('document', 'org', 'd-note', 1, '{hash}', '2026-06-01T00:00:00.000Z')"#
+        ),
+        r#"INSERT INTO "document_container_projection" (document_id, container_id, updated_at)
+           VALUES ('d-note', 'folder', '2026-06-01T00:00:00.000Z')"#,
+        // That build was also older than two tables which the repair uses.
+        r#"DROP TABLE "document_lane_revalidations""#,
+        r#"DROP TABLE "container_hydration_tombstones""#,
+    ] {
+        let _ = src.exec(&query(sql)).unwrap();
+    }
+    let mut blobs = MemoryBlobStore::new();
+    let exported = export_local_backup(
+        &mut src,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &mut TestRng(13),
+        &ExportLocalBackupOptions {
+            password: None,
+            kdf_iterations: None,
+            include_blobs: false,
+            created_at: "2026-06-15T10:00:00.000Z",
+            source: BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+        },
+    )
+    .unwrap();
+
+    let archive = decode_backup_archive(&PureRustBulkCrypto, &exported.bytes, None).unwrap();
+    assert!(
+        archive
+            .tables
+            .iter()
+            .all(|table| table.name != "local_repairs")
+    );
+
+    let mut dst = open_chacha_db(&dir, "dst.db", 0x65);
+    run_local_repairs(&mut dst, 1_000);
+    let _ = restore_local_backup(
+        &mut dst,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &FixedClock(1_781_518_830_000),
+        &exported.bytes,
+        &RestoreLocalBackupOptions {
+            password: None,
+            trust_domain: None,
+            now_iso: "2026-06-15T10:00:00.000Z",
+        },
+    )
+    .unwrap();
+    let note = get_document(&mut dst, "documents", "note")
+        .unwrap()
+        .unwrap();
+    assert_eq!(note.access_epoch, 1);
+    assert_eq!(
+        list_owed_document_lane_containers(&mut dst).unwrap(),
+        ["folder"]
+    );
+}

@@ -15,6 +15,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 
 use super::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
+use super::group_owners::check_stored_group_owners;
 use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
@@ -260,7 +261,7 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
 
 /// Verifies a container the server sent and refuses it if this device has
 /// already verified a newer state, or another history, of any container on its
-/// path.
+/// path, or if it names a group of another organization.
 ///
 /// Signatures alone do not show that: an older state is signed too, and still
 /// lists members who have left. Call this before any of the container's keys is
@@ -276,6 +277,7 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     verify_container_writer_projection(projection, &[], signer_public_keys, group_policies)?;
+    check_stored_group_owners(storage, projection, group_policies)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)
 }
 

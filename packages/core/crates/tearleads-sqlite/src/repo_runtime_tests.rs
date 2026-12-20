@@ -213,6 +213,8 @@ fn blob_thumbnails_record_replace_read_and_delete() {
 const EXPECTED_COVERED_TABLES: &[&str] = &[
     // schema/migrations.rs (1)
     "local_schema_migrations",
+    // schema/repairs.rs (1)
+    "local_repairs",
     // repos/attachments.rs (2)
     "document_attachment_blob_projection",
     "document_pending_attachments",
@@ -346,7 +348,7 @@ fn all_77_canonical_sqlite_tables_have_rust_repository_coverage() {
         "every canonical SQLite table must be owned by a Rust repository"
     );
 
-    // Also verify every non-migration-ledger canonical table appears in a SQL
+    // Also verify every canonical table but the two that the schema owns appears in a SQL
     // `FROM`/`INTO`/`UPDATE`/`JOIN` clause inside `tearleads-client/src/repos/*.rs`.
     let repos_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tearleads-client/src/repos");
@@ -361,7 +363,7 @@ fn all_77_canonical_sqlite_tables_have_rust_repository_coverage() {
         .iter()
         .copied()
         .filter(|table| {
-            *table != "local_schema_migrations"
+            !["local_schema_migrations", "local_repairs"].contains(table)
                 && !repo_files
                     .iter()
                     .any(|src| file_references_table_in_sql(src, table))

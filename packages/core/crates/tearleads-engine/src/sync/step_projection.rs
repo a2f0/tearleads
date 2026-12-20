@@ -271,16 +271,17 @@ impl FetchVerifiedProjectionStep {
                                 self.phase = ProjectionStepPhase::StartQuery;
                             }
                             Err(err) => {
-                                if let Err(err) = self.refetch_if_overtaken(err, warmed_users) {
-                                    record_projection_incident(
-                                        deps.storage,
-                                        &self.target.answered_by(&projection),
-                                        deps.env.api_origin,
-                                        &err,
-                                        deps.env.now_iso,
-                                    );
-                                    return Err(err);
-                                }
+                                self.refetch_if_overtaken(err, warmed_users).inspect_err(
+                                    |err| {
+                                        record_projection_incident(
+                                            deps.storage,
+                                            &self.target.answered_by(&projection),
+                                            deps.env.api_origin,
+                                            err,
+                                            deps.env.now_iso,
+                                        );
+                                    },
+                                )?;
                             }
                         }
                     }
@@ -289,7 +290,9 @@ impl FetchVerifiedProjectionStep {
                         self.attempt = 1;
                         self.phase = ProjectionStepPhase::StartQuery;
                     }
-                    Err(err) => self.refetch_if_overtaken(err, warmed_users)?,
+                    Err(err) => self
+                        .refetch_if_overtaken(err, warmed_users)
+                        .inspect_err(|err| sub.record_refusal(deps, err))?,
                 },
             }
         }
@@ -445,8 +448,10 @@ impl FetchVerifiedProjectionStep {
         mut staged: StagedGroupPolicyWarmup,
     ) -> Result<(), SyncError> {
         let target = self.target.answered_by(projection);
+        let now = deps.env.now_iso;
         let (_, signers, _, groups, caller_keys) = deps.exec.split_trust_mut();
         let verified_extras = verify_and_filter_staged_batch(
+            deps.storage,
             &target,
             projection,
             extras,
@@ -454,16 +459,10 @@ impl FetchVerifiedProjectionStep {
             signers,
             groups,
         )?;
-        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
+        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, now)?;
         deps.exec.note_trust_commit();
-        enforce_and_advance_projection_checkpoints(
-            deps.storage,
-            &target,
-            projection,
-            deps.env.now_iso,
-        )?;
-        let verified_extras =
-            accept_extra_projections(deps.storage, verified_extras, deps.env.now_iso)?;
+        enforce_and_advance_projection_checkpoints(deps.storage, &target, projection, now)?;
+        let verified_extras = accept_extra_projections(deps.storage, verified_extras, now)?;
         match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);

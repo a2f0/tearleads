@@ -2,9 +2,11 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createEngineRuntimeShell,
   type EngineClient,
+  type EngineClientCommand,
+  type EngineClientCommandResult,
   type EngineWasmSyncStatus,
 } from "@tearleads/client-sdk";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import * as DatabaseProvider from "../db/DatabaseProvider";
 import * as EngineProvider from "../engine/EngineProvider";
@@ -22,10 +24,23 @@ afterEach(() => {
   for (const restore of restores.splice(0)) restore();
 });
 
-test("the app follows the engine's session renewals while its engine is ready", async () => {
+/** Mounts the provider over a ready engine whose status the test decides. */
+function mountOverEngine() {
   const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
+  const dispatched: EngineClientCommand[] = [];
   const client: EngineClient = {
-    ...createFakeEngineClient().client,
+    ...createFakeEngineClient({
+      async dispatch(command) {
+        dispatched.push(command);
+        if (command.method === "getDeviceEnrollment") {
+          return {
+            enrollment: { keyEpochCount: 2, status: "enrolled" },
+            kind: "deviceEnrollment",
+          } as EngineClientCommandResult;
+        }
+        throw new Error(`unexpected command: ${command.method}`);
+      },
+    }).client,
     onSyncStatus(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -72,20 +87,54 @@ test("the app follows the engine's session renewals while its engine is ready", 
   for (const spy of spies) restores.push(() => spy.mockRestore());
 
   const view = render(<CryptoSessionProvider>{null}</CryptoSessionProvider>);
-  expect(listeners.size).toBe(1);
-  await act(async () => {
-    // Without a local identity, mounting the provider clears the session.
-    tearleads.session.setContext({
-      authToken: "stale-token",
-      isAuthenticated: true,
-      userId: "user-1",
-    });
-    for (const listener of listeners) {
-      listener({ sessionStanding: "sign_in_required" } as EngineWasmSyncStatus);
-    }
-  });
-  expect(renewExpired).toHaveBeenCalledTimes(1);
+  return {
+    dispatched,
+    /** Signs in and lets the engine report `status`. */
+    async report(status: Partial<EngineWasmSyncStatus>) {
+      await act(async () => {
+        // Without a local identity, mounting the provider clears the session.
+        tearleads.session.setContext({
+          authToken: "token",
+          defaultOrganizationId: "org-own",
+          isAuthenticated: true,
+          userId: "user-1",
+        });
+        for (const listener of [...listeners])
+          listener(status as EngineWasmSyncStatus);
+      });
+    },
+    listeners,
+    renewExpired,
+    view,
+  };
+}
 
-  view.unmount();
-  expect(listeners.size).toBe(0);
+test("the app follows the engine's session renewals while its engine is ready", async () => {
+  const app = mountOverEngine();
+  await app.report({ sessionStanding: "sign_in_required" });
+  expect(app.renewExpired).toHaveBeenCalledTimes(1);
+
+  app.view.unmount();
+  expect(app.listeners.size).toBe(0);
+});
+
+test("the app finishes a removed device's key rotation once it connects", async () => {
+  const app = mountOverEngine();
+  await app.report({
+    authenticated: true,
+    lifecycle: "active",
+    pendingAttachmentSyncs: [],
+    pendingDocumentSyncs: [],
+    pendingHttpRequestId: null,
+    realtimeState: "acknowledged",
+  });
+  // The install looks up whether its user was given a new key; the rest of the
+  // check is covered beside the SDK's binding.
+  await waitFor(() =>
+    expect(app.dispatched).toContainEqual({
+      identityTrustDomain: "https://api.example.test",
+      method: "getDeviceEnrollment",
+      userId: "user-1",
+    }),
+  );
 });

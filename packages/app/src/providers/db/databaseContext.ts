@@ -1,4 +1,5 @@
 import type { DatabaseSnapshot, DatabaseStatus } from "@tearleads/client-sdk";
+import type { EngineWaitReason } from "@tearleads/client-sdk/sqlite";
 import { createContext } from "react";
 
 export interface DatabaseContextValue
@@ -9,7 +10,7 @@ export interface DatabaseContextValue
   readonly purgeWorker: (current?: () => boolean) => Promise<void>;
   readonly rustEngineBacked?: boolean | undefined;
   readonly status: DatabaseStatus | "disabled";
-  readonly waitingForAnotherTab?: boolean | undefined;
+  readonly engineWait?: EngineWaitReason | null | undefined;
 }
 
 export const DatabaseContext = createContext<DatabaseContextValue | null>(null);

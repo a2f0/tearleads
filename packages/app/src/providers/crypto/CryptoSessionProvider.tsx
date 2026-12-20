@@ -36,6 +36,7 @@ import {
   SignInDatabaseUnavailableError,
   useCryptoAuthActions,
 } from "./useCryptoAuthActions";
+import { useEngineKeyRotation } from "./useEngineKeyRotation";
 import { useEngineSessionRenewal } from "./useEngineSessionRenewal";
 import { useEnsureDatabaseForIdentity } from "./useEnsureDatabaseForIdentity";
 import { usePersistCryptoSession } from "./usePersistCryptoSession";
@@ -401,6 +402,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     signingFingerprint,
   );
   useEngineSessionRenewal(activeEngineClient, hostConfig.apiBaseUrl);
+  useEngineKeyRotation(activeEngineClient, hostConfig.apiBaseUrl);
 
   const sessionRestoreSettled = useCryptoSessionPersistenceAndBootstrap({
     dbClient,

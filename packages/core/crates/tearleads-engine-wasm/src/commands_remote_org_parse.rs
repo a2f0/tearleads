@@ -37,6 +37,10 @@ pub(crate) enum LeaveOrgPayload {
         members_head: OrganizationLeaveMembersHead,
         signer: OwnedPrincipalSigner,
     },
+    SignWithEnrolledDevice {
+        members_head: OrganizationLeaveMembersHead,
+        user_id: String,
+    },
 }
 
 #[cfg(test)]
@@ -215,15 +219,23 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
         LeaveOrgPayload::PreSigned(req_val.clone())
     } else {
         let mh = req_obj_field(params, "membersHead")?;
-        LeaveOrgPayload::Sign {
-            members_head: OrganizationLeaveMembersHead {
-                principal_id: req_str(mh, "principalId")?.to_owned(),
-                version: req_u64_field(mh, "version")?,
-                key_epoch: req_u64_field(mh, "keyEpoch")?,
-                state_hash: req_str(mh, "stateHash")?.to_owned(),
-                key_fingerprint: req_str(mh, "keyFingerprint")?.to_owned(),
-            },
-            signer: parse_owned_signer(params)?,
+        let members_head = OrganizationLeaveMembersHead {
+            principal_id: req_str(mh, "principalId")?.to_owned(),
+            version: req_u64_field(mh, "version")?,
+            key_epoch: req_u64_field(mh, "keyEpoch")?,
+            state_hash: req_str(mh, "stateHash")?.to_owned(),
+            key_fingerprint: req_str(mh, "keyFingerprint")?.to_owned(),
+        };
+        if params.get("actor").is_some() {
+            LeaveOrgPayload::SignWithEnrolledDevice {
+                members_head,
+                user_id: req_str(params, "userId")?.to_owned(),
+            }
+        } else {
+            LeaveOrgPayload::Sign {
+                members_head,
+                signer: parse_owned_signer(params)?,
+            }
         }
     };
     Ok(OrgWorkflowSpec::LeaveOrganization {

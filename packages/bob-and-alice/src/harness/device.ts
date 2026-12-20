@@ -3,7 +3,6 @@ import {
   createEngineRuntimeShell,
   type DeviceFirstContainerContents,
   type EngineClient,
-  LEGAL_TERMS_VERSION,
   type SessionContext,
   type Tearleads,
 } from "@tearleads/client-sdk";
@@ -17,13 +16,14 @@ import {
   createDeviceStorage,
   createEngineBackedBlobStore,
   type EngineDeviceStorage,
+  type EnrolledDeviceCrypto,
   exportDeviceBackupBytes,
   forgeQueuedUpdateSpansInDb,
   openDeviceEngineClient,
+  readEnrolledDeviceCryptoFromDb,
   readFailedDocumentLanesFromDb,
   readRetiredGroupGrantsFromDb,
   readSecurityIncidentsFromDb,
-  readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,
   restoreDeviceBackupBytes,
   shellByClient,
@@ -32,6 +32,7 @@ import {
 } from "./engineDeviceHost";
 import { assembleEngineSdk } from "./engineDeviceSdk";
 import type { LoggedError } from "./engineDeviceTypes";
+import { registerHeldIdentity } from "./registration";
 import {
   type QueuedDocumentUpdate,
   queueRelayedDocumentUpdate,
@@ -87,15 +88,7 @@ export class Device {
       signingKeyPair: generateSigningSeedAndKeyPair(),
     };
     const device = await Device.open(origin, label, keys);
-    await device.sdk.session.bootstrapLocalRootContainer();
-    const registered = await device.sdk.session.registerIdentity({
-      acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-    });
-    if (
-      !registered ||
-      "status" in registered ||
-      !(await device.sdk.session.login(registered.challenge))
-    ) {
+    if (!(await registerHeldIdentity(device.sdk))) {
       throw device.failure("could not register");
     }
     return { device, keys };
@@ -127,7 +120,7 @@ export class Device {
       createDeviceStorage(
         origin,
         label,
-        (upstream) => new DeviceTransport(upstream),
+        (upstream) => new DeviceTransport(upstream, label),
       );
     let engine!: EngineClient;
     let shell!: Tearleads;
@@ -183,6 +176,18 @@ export class Device {
       ...this.storage.incidents,
       ...readSecurityIncidentsFromDb(this.storage.sql),
     ];
+  }
+
+  /**
+   * The signing key and the user's encryption keys, newest first, as a thief of
+   * this device's database would read them. The app never sees them.
+   */
+  heldSecrets(): EnrolledDeviceCrypto {
+    return readEnrolledDeviceCryptoFromDb(
+      this.storage.sql,
+      this.sdk.session.userId,
+      this.origin,
+    );
   }
 
   get retiredGroupGrants(): readonly string[] {
@@ -250,12 +255,7 @@ export class Device {
         throw new Error(`${this.label} could not log in after restart`);
       }
       next.enterOrganization(organizationId);
-      await syncLiveEngineCredentials(
-        next.engine,
-        next.sdk,
-        next.origin,
-        next.storage,
-      );
+      await syncLiveEngineCredentials(next.engine, next.sdk, next.origin);
       return next;
     } catch (error) {
       next?.sdk.dispose();
@@ -278,11 +278,7 @@ export class Device {
         ? await this.sdk.identity.exportKeyPackage()
         : null;
     const hadEncryptionKeys =
-      readUserEncryptionSecretKeysFromDb(
-        this.storage.sql,
-        snapshot.userId,
-        this.origin,
-      ).length > 0;
+      this.heldSecrets().userEncryptionSecretKeys.length > 0;
     const restored: SessionContext = {
       authToken: snapshot.authToken,
       containerId: snapshot.containerId,
@@ -311,18 +307,11 @@ export class Device {
         await next.sdk.identity.importKeyPackage(savedKeyPackage);
       }
       next.sdk.session.setContext(restored);
-      await syncLiveEngineCredentials(
-        next.engine,
-        next.sdk,
-        next.origin,
-        next.storage,
-      );
+      await syncLiveEngineCredentials(next.engine, next.sdk, next.origin);
       if (hadEncryptionKeys && restored.userId) {
         const reloaded = next;
         await until(
-          () =>
-            (reloaded.sdk.runtime.input().crypto.userEncryptionSecretKeys
-              ?.length ?? 0) > 0,
+          () => reloaded.heldSecrets().userEncryptionSecretKeys.length > 0,
           `${this.label} user encryption keys`,
         );
       }

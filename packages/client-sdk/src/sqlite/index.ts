@@ -27,9 +27,11 @@ export {
   type DeleteBrowserRustEngineDatabaseOptions,
   deleteBrowserRustEngineDatabase,
 } from "./engine-worker/browserRustEngineCoordinator";
+export type {
+  CoLocatedRustBroadcastChannel,
+  CoLocatedRustCrossTabMessage,
+} from "./engine-worker/coLocatedRustCrossTabMessages";
 export {
-  type CoLocatedRustBroadcastChannel,
-  type CoLocatedRustCrossTabMessage,
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustEngineCommand,
   type CoLocatedRustEngineCoordinator,
@@ -72,6 +74,7 @@ export {
   type CoLocatedRustWorkerResultPayload,
   isCoLocatedRustWorkerRequest,
 } from "./engine-worker/coLocatedRustWorkerProtocol";
+export type { EngineWaitReason } from "./engine-worker/engineWaitNotice";
 export {
   type EngineWorkerLeaderEffect,
   type EngineWorkerLeaderEvent,
