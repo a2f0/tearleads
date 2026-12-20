@@ -15,7 +15,7 @@ use super::step_repair::{
     RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use super::step_repair_carried::{
-    InaccessiblePolicy, decode_descendant_batch_response, handle_rekey_error,
+    InaccessiblePolicy, decode_descendant_batch_response, handle_rekey_error, people_of_descendants,
 };
 
 impl RepairDocumentAncestorsStep {
@@ -147,9 +147,22 @@ impl RepairDocumentAncestorsStep {
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
         mut refresh: RecipientRefreshStep,
-        incoming: Option<Result<HttpResponse, PortError>>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match refresh.step(deps, incoming) {
+        let progress = loop {
+            let progress = refresh.step(deps, incoming.take());
+            if !matches!(progress, Ok(SyncStepProgress::Done(()))) {
+                break progress;
+            }
+            let goes_on =
+                people_of_descendants(deps, &served_by_id).map(|people| refresh.go_on_with(people));
+            match goes_on {
+                Ok(true) => {}
+                Ok(false) => break progress,
+                Err(err) => break Err(err),
+            }
+        };
+        match progress {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshCarriedRecipients {
                     ctx,

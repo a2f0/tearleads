@@ -188,7 +188,7 @@ pub(super) fn build_descendant_batch_request<P: StepPorts>(
     )
 }
 
-/// The folders the server sent, and who has to be read before they are rekeyed.
+/// The folders the server sent, and who has to be read to verify them.
 pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     unique_ids: &[String],
@@ -213,7 +213,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                         &projection,
                         deps.exec.signer_public_keys(),
                     ));
-                outdated.add_direct_grants(&projection, deps.exec, &checkpoints);
+                outdated.add_groups(&projection, deps.exec, &checkpoints);
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
@@ -228,6 +228,27 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
         }
     }
     Ok((served_by_id, outdated))
+}
+
+/// Whom else to read before the served folders get a new key. A folder says which
+/// devices are a person's, so it is verified before anyone is read for it.
+pub(super) fn people_of_descendants<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    served_by_id: &BTreeMap<String, Value>,
+) -> Result<OutdatedRecipients, SyncError> {
+    let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+    let mut outdated = OutdatedRecipients::default();
+    for projection in served_by_id.values() {
+        outdated.add_people(projection, deps.exec, &checkpoints);
+    }
+    if !outdated.is_empty() {
+        let ctx = deps.exec.mutation_context(deps.env.now_iso);
+        for projection in served_by_id.values() {
+            ctx.accept(deps.storage, projection)?;
+        }
+        deps.exec.note_trust_commit();
+    }
+    Ok(outdated)
 }
 
 impl RepairDocumentAncestorsStep {

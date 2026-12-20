@@ -19,6 +19,7 @@ use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::commit_warmed_group_policies;
 use super::http::SyncHttpClient;
 use super::mutations::GroupPrincipalPolicyRef;
+use super::named_identity::named_devices;
 use super::principal_sync::ExpectedPrincipalHead;
 use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
@@ -45,6 +46,8 @@ impl RecipientReads {
 #[derive(Debug, Default)]
 pub(super) struct OutdatedRecipients {
     pub(super) users: Vec<String>,
+    /// The states of their devices that verified folders name, if any do.
+    named_states: BTreeMap<String, Vec<String>>,
     pub(super) groups: Vec<ReferencedGroupTarget>,
 }
 
@@ -53,49 +56,54 @@ impl OutdatedRecipients {
         self.users.is_empty() && self.groups.is_empty()
     }
 
-    /// Whom to read before the folder of `projection` gets a new key.
+    /// Whom to read before the verified folder of `projection` gets a new key.
     pub(super) fn of_folder<P: StepPorts>(
         deps: &mut StepRuntimeDeps<'_, P>,
         projection: &Value,
     ) -> Result<Self, SyncError> {
         let checkpoints = RecipientCheckpoints::load(deps.storage)?;
         let mut outdated = Self::default();
-        outdated.add_direct_grants(projection, deps.exec, &checkpoints);
+        outdated.add_groups(projection, deps.exec, &checkpoints);
+        outdated.add_people(projection, deps.exec, &checkpoints);
         Ok(outdated)
     }
 
-    /// Adds whoever the container of `projection` is shared with directly and the
-    /// executor holds no state of, or an older one than it has verified.
-    pub(super) fn add_direct_grants(
+    /// Adds the people whom the container of `projection` is shared with directly and
+    /// the executor holds no state of, or an older one than it has verified. The
+    /// container has to be verified already, as it says which devices are theirs.
+    pub(super) fn add_people(
         &mut self,
         projection: &Value,
         exec: &DefaultSyncLaneExecutor,
         checkpoints: &RecipientCheckpoints,
     ) {
-        let grants = projection
-            .get("path")
-            .and_then(Value::as_array)
-            .and_then(|path| path.last())
-            .and_then(|bundle| bundle.pointer("/state/directGrants"))
-            .and_then(Value::as_array);
-        for grant in grants.into_iter().flatten() {
-            let field = |name| grant.get(name).and_then(Value::as_str);
-            match (field("subjectType"), field("subjectId")) {
-                (Some("user"), Some(id)) if !id.is_empty() => {
-                    let held = exec.user_targets().get(id);
-                    if held.is_none_or(|target| checkpoints.check_target(target).is_err()) {
-                        self.users.push(id.to_owned());
-                    }
-                }
-                (Some("group"), Some(id)) => {
-                    if let Some(held) = exec.group_policies().get(id)
-                        && checkpoints.check_group(held).is_err()
-                        && let Some(org) = projection.get("organizationId").and_then(Value::as_str)
-                    {
-                        self.groups.push(held_group(held, org));
-                    }
-                }
-                _ => {}
+        for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
+            let held = exec.user_targets().get(id);
+            if held.is_none_or(|target| checkpoints.check_target(target).is_err()) {
+                self.users.push(id.to_owned());
+                let named = named_devices(projection, id).map(str::to_owned);
+                self.named_states
+                    .entry(id.to_owned())
+                    .or_default()
+                    .extend(named);
+            }
+        }
+    }
+
+    /// Adds the groups whom the container of `projection` is shared with and the
+    /// executor holds an older state of than it has verified.
+    pub(super) fn add_groups(
+        &mut self,
+        projection: &Value,
+        exec: &DefaultSyncLaneExecutor,
+        checkpoints: &RecipientCheckpoints,
+    ) {
+        for id in direct_grants(projection, "group") {
+            if let Some(held) = exec.group_policies().get(id)
+                && checkpoints.check_group(held).is_err()
+                && let Some(org) = projection.get("organizationId").and_then(Value::as_str)
+            {
+                self.groups.push(held_group(held, org));
             }
         }
     }
@@ -146,17 +154,17 @@ impl OutdatedRecipients {
         let mut named = match err {
             SyncError::RecipientBehind(Recipient::User(id)) => Self {
                 users: vec![id.clone()],
-                groups: Vec::new(),
+                ..Self::default()
             },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
                 let known = get_principal_policy_checkpoint(storage, "group", id)?;
                 let group = held.get(id).zip(known);
                 Self {
-                    users: Vec::new(),
                     groups: group
                         .map(|(policy, known)| held_group(policy, &known.organization_id))
                         .into_iter()
                         .collect(),
+                    ..Self::default()
                 }
             }
             other => Self::cited_by_refusal(storage, other)?,
@@ -169,6 +177,20 @@ impl OutdatedRecipients {
             .retain(|group| reads.allow(Recipient::Group(group.head.principal_id.clone())));
         Ok(named)
     }
+}
+
+/// Whom of `subject_type` the container of `projection` is shared with directly.
+fn direct_grants<'p>(projection: &'p Value, subject_type: &str) -> impl Iterator<Item = &'p str> {
+    let grants = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|path| path.last())
+        .and_then(|bundle| bundle.pointer("/state/directGrants"))
+        .and_then(Value::as_array);
+    grants.into_iter().flatten().filter_map(move |grant| {
+        let field = |name| grant.get(name).and_then(Value::as_str);
+        (field("subjectType") == Some(subject_type)).then(|| field("subjectId"))?
+    })
 }
 
 fn held_group(held: &GroupPrincipalPolicyRef, organization_id: &str) -> ReferencedGroupTarget {
@@ -214,11 +236,24 @@ pub(super) struct RecipientRefreshStep {
 impl RecipientRefreshStep {
     pub(super) fn new(outdated: OutdatedRecipients) -> Self {
         let attempted_users = BTreeSet::new();
-        let users = PeerChainWarmupStep::new(outdated.users, &attempted_users);
+        let users = PeerChainWarmupStep::new(outdated.users, &attempted_users)
+            .with_named_states(outdated.named_states);
         Self {
             phase: RefreshPhase::Users(users, outdated.groups),
             attempted_users,
         }
+    }
+
+    /// Goes on with the people in `outdated` whom this read has not asked for yet.
+    /// Returns whether there are any.
+    pub(super) fn go_on_with(&mut self, outdated: OutdatedRecipients) -> bool {
+        let users = PeerChainWarmupStep::new(outdated.users, &self.attempted_users)
+            .with_named_states(outdated.named_states);
+        let goes_on = !users.is_empty();
+        if goes_on {
+            self.phase = RefreshPhase::Users(users, outdated.groups);
+        }
+        goes_on
     }
 
     pub(super) fn step<P: StepPorts>(

@@ -160,6 +160,7 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod named_identity;
 mod organization_admins;
 #[cfg(test)]
 mod organization_admins_directory_tests;
@@ -268,6 +269,8 @@ mod step_projection_race_tests;
 pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
 mod step_recipient_refresh_fixtures;
+#[cfg(test)]
+mod step_recipient_refresh_identity_tests;
 #[cfg(test)]
 mod step_recipient_refresh_replay_tests;
 #[cfg(test)]

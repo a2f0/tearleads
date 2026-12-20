@@ -29,7 +29,11 @@ use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_repair_stale_tests::lane_of;
 
 /// What the server says of Dana's devices before and after one was removed.
-fn answer(dana: &DeviceChainFixture, removed: bool, request: &HttpRequest) -> Option<HttpResponse> {
+pub(super) fn answer(
+    dana: &DeviceChainFixture,
+    removed: bool,
+    request: &HttpRequest,
+) -> Option<HttpResponse> {
     let (_, after) = request.url.split_once("/auth/device-states/")?;
     let known = usize::from(after.ends_with("afterVersion=1"));
     let (version, hash, links) = if removed {
@@ -63,24 +67,29 @@ fn read_on_the_page(dana: &DeviceChainFixture, storage: &mut NativeSqliteConnect
 }
 
 /// How many container keys in `writes` open with the key that is made from `secret`.
-fn opened(writes: &[RecordedRequest], secret: &[u8; 32]) -> usize {
+pub(super) fn opened(writes: &[RecordedRequest], secret: &[u8; 32]) -> usize {
     let key = derive_user_encryption_key_pair(secret).unwrap();
     let fingerprint = hex_lower(&sha256_bytes(&key.public_key));
     opened_with(writes, &[(&key.secret_key, &fingerprint)])
 }
 
-/// A folder that Alice shared with Dana before Dana removed a device.
-fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Value {
+/// Dana with the key and the devices from before she removed one.
+pub(super) fn target_of(dana: &DeviceChainFixture) -> UserEncryptionTarget {
     let first_key = derive_user_encryption_key_pair(&dana.ep1_secret)
         .unwrap()
         .public_key;
-    let target = UserEncryptionTarget {
+    UserEncryptionTarget {
         user_id: dana.user_id.to_owned(),
         user_device_state_hash: dana.hash1.clone(),
         user_key_epoch: 1,
         key_fingerprint: hex_lower(&sha256_bytes(&first_key)),
         public_key: first_key,
-    };
+    }
+}
+
+/// A folder that Alice shared with Dana before Dana removed a device.
+pub(super) fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Value {
+    let target = target_of(dana);
     let recipient = ContainerShareRecipient::User {
         target: &target,
         access_level: "write",

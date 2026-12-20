@@ -2,7 +2,7 @@
 //! (`GET /auth/user-identity/{userId}` + `GET /auth/device-states/{userId}`)
 //! for [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
@@ -13,14 +13,19 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
-use super::auth::verify_and_pin_user_identity_response;
+use super::auth::{
+    ExpectedUserIdentityFingerprints, verify_and_pin_user_identity_response,
+    verify_user_identity_response_unpinned,
+};
 use super::device_chain_step::{ChainSyncProgress, DeviceChainSyncStep, DeviceChainTarget};
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
+use super::named_identity::UnstoredIdentity;
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
+use super::step_projection_checkpoints::record_keying_security_incident;
 use super::{SyncError, hex_lower, validate_path_segment};
 
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
@@ -34,8 +39,12 @@ struct DeviceChainFetchState {
 
 enum PeerWarmupPhase {
     NextUser,
-    AwaitIdentity { user_id: String },
+    AwaitIdentity {
+        user_id: String,
+    },
     SyncDeviceChain(Box<DeviceChainFetchState>),
+    /// Reads the devices of an identity that is not stored yet.
+    AwaitDevices(Box<UnstoredIdentity>),
 }
 
 /// Resumable step sub-machine warming peer user identity pins and verified
@@ -43,6 +52,7 @@ enum PeerWarmupPhase {
 pub(super) struct PeerChainWarmupStep {
     remaining: VecDeque<String>,
     device_chain_users: Option<BTreeSet<String>>,
+    named_states: BTreeMap<String, Vec<String>>,
     phase: PeerWarmupPhase,
 }
 
@@ -73,6 +83,7 @@ impl PeerChainWarmupStep {
         Self {
             remaining,
             device_chain_users: None,
+            named_states: BTreeMap::new(),
             phase: PeerWarmupPhase::NextUser,
         }
     }
@@ -80,6 +91,14 @@ impl PeerChainWarmupStep {
     #[must_use]
     pub(super) fn with_device_chain_filter(mut self, users: BTreeSet<String>) -> Self {
         self.device_chain_users = Some(users);
+        self
+    }
+
+    /// The states of people's devices that verified folders name. Such a person's
+    /// identity is stored only if its devices have them.
+    #[must_use]
+    pub(super) fn with_named_states(mut self, states: BTreeMap<String, Vec<String>>) -> Self {
+        self.named_states = states;
         self
     }
 
@@ -127,6 +146,19 @@ impl PeerChainWarmupStep {
                         Err(SyncError::HttpStatus { status: 404, .. }) => continue,
                         Err(err) => return Err(err),
                     };
+                    if let Some(named_states) = self.named_states.remove(&user_id) {
+                        let pin = verify_user_identity_response_unpinned(
+                            deps.env.api_origin,
+                            &user_id,
+                            &resp,
+                            IdentityPinProvenance::Observed,
+                            deps.env.now_iso,
+                            ExpectedUserIdentityFingerprints::default(),
+                        )?;
+                        let keys = decode_pin_public_keys(&pin)?;
+                        let read = UnstoredIdentity::new(pin, keys, named_states);
+                        return self.read_devices(deps, Box::new(read));
+                    }
                     let pin = verify_and_pin_user_identity_response(
                         deps.storage,
                         deps.env.api_origin,
@@ -161,9 +193,70 @@ impl PeerChainWarmupStep {
                         ChainSyncProgress::Synced(_) => {}
                     }
                 }
+                PeerWarmupPhase::AwaitDevices(mut read) => {
+                    let raw = require_incoming_response(incoming.take(), "peer_warmup_devices")?;
+                    let page = match decode_step_json_response(raw) {
+                        Ok(page) => page,
+                        Err(SyncError::HttpStatus { status: 404, .. }) => continue,
+                        Err(err) => return Err(err),
+                    };
+                    if !read.devices.add_page(&page)? {
+                        return self.read_devices(deps, read);
+                    }
+                    let user_id = read.user_id().to_owned();
+                    // The app can have stored an identity meanwhile. That one stays.
+                    if get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, &user_id)?
+                        .is_some()
+                    {
+                        let _ = attempted_users.remove(&user_id);
+                        self.remaining.push_front(user_id);
+                        continue;
+                    }
+                    if !read.devices.fetched.links.is_empty() {
+                        store_named_identity(deps, *read)?;
+                    }
+                }
             }
         }
     }
+
+    fn read_devices<P: StepPorts>(
+        &mut self,
+        deps: &StepRuntimeDeps<'_, P>,
+        read: Box<UnstoredIdentity>,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        let path = read.devices.path();
+        self.phase = PeerWarmupPhase::AwaitDevices(read);
+        deps.env
+            .build_json_request(HttpMethod::Get, &path, None, true)
+            .map(SyncStepProgress::NeedHttp)
+    }
+}
+
+/// Stores `read` and hands it to the executor, or records why it was refused.
+fn store_named_identity<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    read: UnstoredIdentity,
+) -> Result<(), SyncError> {
+    let user_id = read.user_id().to_owned();
+    let root_signing_pk = read.root_signing_pk.clone();
+    let synced = read
+        .store(deps.storage, deps.env.now_iso)
+        .inspect_err(|err| {
+            record_keying_security_incident(
+                deps.storage,
+                Some(deps.env.api_origin),
+                "container.recipient.verify",
+                "user",
+                Some(&user_id),
+                None,
+                err,
+                deps.env.now_iso,
+            );
+        })?;
+    deps.exec.note_trust_commit();
+    deps.exec
+        .register_synced_user_chain(&root_signing_pk, &synced)
 }
 
 fn sync_device_chain(
