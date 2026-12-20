@@ -85,7 +85,12 @@ function createEngine() {
           ...(refused
             ? { error: "conflict", ok: false, status: 409 }
             : lost
-              ? { error: "unavailable", ok: false, status: 503 }
+              ? {
+                  error: "unavailable",
+                  ok: false,
+                  serverMayHaveCommitted: true,
+                  status: 503,
+                }
               : { data: { status: local.rotationStatus }, ok: true }),
         };
         return {
@@ -253,21 +258,39 @@ describe("bindEngineKeyRotation", () => {
     expect(engine.rotations()).toHaveLength(2);
   });
 
+  const signInAs = ({ session }: Tearleads, userId: string) =>
+    session.setContext({
+      authToken: "another token",
+      defaultOrganizationId: PERSONAL,
+      isAuthenticated: true,
+      organizationId: PERSONAL,
+      userId,
+    });
+
+  test("a check that a new sign-in of its user interrupts runs again", async () => {
+    const { engine, tearleads } = follow();
+    const read = Promise.withResolvers<void>();
+    engine.local.keyEpochCount = 2;
+    engine.local.read = read.promise;
+    engine.emit(CONNECTED);
+    await until(() => engine.reads() === 1);
+    // No sign-out comes first, and the engine reports no lost connection.
+    signInAs(tearleads, ALICE);
+    read.resolve();
+    await until(() => engine.rotations().length === 1);
+    await settle();
+    expect(engine.rotations()).toHaveLength(1);
+    expect(engine.reads()).toBeGreaterThan(2);
+  });
+
   for (const [change, signIn] of [
     ["the user signs out", null],
     ["the same user signs in again", ALICE],
     ["another user signs in", "bob"],
   ] as const) {
-    const changeSignIn = ({ session }: Tearleads) => {
-      session.logout();
-      if (signIn === null) return;
-      session.setContext({
-        authToken: "another token",
-        defaultOrganizationId: PERSONAL,
-        isAuthenticated: true,
-        organizationId: PERSONAL,
-        userId: signIn,
-      });
+    const changeSignIn = (tearleads: Tearleads) => {
+      tearleads.session.logout();
+      if (signIn !== null) signInAs(tearleads, signIn);
     };
 
     test(`a check sends nothing if ${change} while it reads`, async () => {
@@ -345,7 +368,10 @@ describe("bindEngineKeyRotation", () => {
       "phone",
       API_BASE_URL,
     );
-    expect(outcome.status).toBe("unavailable");
+    expect(outcome).toMatchObject({
+      mayBeRemoved: true,
+      status: "unavailable",
+    });
     await until(() => engine.rotations().length === 1);
   });
 
@@ -409,6 +435,37 @@ describe("bindEngineKeyRotation", () => {
       }),
     );
     await until(() => engine.rotations().length === 1);
+  });
+
+  test("a check sends nothing if the host lets go while it reads", async () => {
+    const { engine, tearleads, unbind } = follow();
+    const errors: unknown[] = [];
+    tearleads.logError = (message) => void errors.push(message);
+    const read = Promise.withResolvers<void>();
+    engine.local.keyEpochCount = 2;
+    engine.local.read = read.promise;
+    engine.emit(CONNECTED);
+    await until(() => engine.reads() === 1);
+    unbind();
+    read.resolve();
+    await settle();
+    expect(engine.rotations()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test("a queued request is not sent once the host has let go", async () => {
+    const { engine, unbind } = follow();
+    const earlier = Promise.withResolvers<void>();
+    const ahead = enqueueClientWorkflow(engine.client, () => earlier.promise);
+    engine.local.keyEpochCount = 2;
+    engine.emit(CONNECTED);
+    await until(() => engine.reads() === 2);
+    await settle();
+    unbind();
+    earlier.resolve();
+    await ahead;
+    await settle();
+    expect(engine.rotations()).toEqual([]);
   });
 
   test("nothing runs after the host has let go", async () => {

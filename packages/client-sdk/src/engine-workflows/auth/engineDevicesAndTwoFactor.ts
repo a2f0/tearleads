@@ -133,7 +133,11 @@ async function runDeviceMutation<TSuccess>(
 ): Promise<
   | TSuccess
   | { readonly status: "not_active" }
-  | { readonly reason: string; readonly status: "unavailable" }
+  | {
+      readonly reason: string;
+      readonly serverMayHaveCommitted?: boolean;
+      readonly status: "unavailable";
+    }
 > {
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
@@ -160,10 +164,13 @@ async function runDeviceMutation<TSuccess>(
     );
     return onSuccess(data);
   } catch (error: unknown) {
-    if (error instanceof EngineRemoteWorkflowError && error.status === 404) {
-      return { status: "not_active" };
-    }
-    return { reason: unknownErrorMessage(error), status: "unavailable" };
+    const refusal = error instanceof EngineRemoteWorkflowError ? error : null;
+    if (refusal?.status === 404) return { status: "not_active" };
+    return {
+      reason: unknownErrorMessage(error),
+      serverMayHaveCommitted: refusal?.serverMayHaveCommitted ?? false,
+      status: "unavailable",
+    };
   }
 }
 
@@ -304,7 +311,9 @@ export async function removeEngineDevice(
     if (!personalOrgRotated) reportUnfinishedRemoval(client);
     return { ...outcome, personalOrgRotated };
   }
+  if (outcome.status !== "unavailable") return outcome;
   // The server may have removed the device without this install hearing of it.
-  if (outcome.status === "unavailable") reportUnfinishedRemoval(client);
-  return outcome;
+  reportUnfinishedRemoval(client);
+  const { reason, serverMayHaveCommitted: mayBeRemoved, status } = outcome;
+  return { mayBeRemoved, reason, status };
 }

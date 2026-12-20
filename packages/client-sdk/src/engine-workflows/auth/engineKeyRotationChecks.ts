@@ -11,6 +11,8 @@ import type {
 interface KeyRotationCheckContext {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
+  /** Aborts once the host has let go. */
+  readonly released: AbortSignal;
   readonly tearleads: Tearleads;
 }
 
@@ -44,25 +46,30 @@ async function readOwnKeys(
 }
 
 /**
- * Runs `work` while `userId` stays signed in, with a signal that aborts once
- * that ends. Returns null if it ended, or was over before.
+ * Runs `work` while `userId` stays signed in and the host is there, with a
+ * signal that aborts once that ends. Returns null if it ended, or was over
+ * before.
  */
 async function whileSignedIn<T>(
-  { session }: Tearleads,
+  { released, tearleads: { session } }: KeyRotationCheckContext,
   userId: string,
   work: (signal: AbortSignal) => Promise<T>,
 ): Promise<T | null> {
   const ended = new AbortController();
+  const signal = AbortSignal.any([ended.signal, released]);
+  // The same user can sign in again without a sign-out in between.
+  const sameSignIn = session.captureSignIn();
   const endIfChanged = () => {
     // Signing out keeps the user's ID, and a check can start after it.
-    if (!session.isAuthenticated || session.userId !== userId) ended.abort();
+    if (!session.isAuthenticated || session.userId !== userId || !sameSignIn())
+      ended.abort();
   };
   const unsubscribe = session.subscribe(endIfChanged);
   try {
     endIfChanged();
-    return ended.signal.aborted ? null : await work(ended.signal);
+    return signal.aborted ? null : await work(signal);
   } catch (error) {
-    if (ended.signal.aborted) return null;
+    if (signal.aborted) return null;
     throw error;
   } finally {
     unsubscribe();
@@ -84,7 +91,7 @@ export function createKeyRotationChecker(
   const { apiBaseUrl, client, tearleads } = context;
   let lastChecked: string | null = null;
   return async ({ organizationId, userId }) => {
-    const outcome = await whileSignedIn(tearleads, userId, async (signal) => {
+    const outcome = await whileSignedIn(context, userId, async (signal) => {
       const { keyEpochCount, rotationMarked } = await readOwnKeys(
         context,
         userId,
@@ -108,6 +115,6 @@ export function createKeyRotationChecker(
       lastChecked = basis;
       return "checked";
     });
-    return outcome ?? "skipped";
+    return outcome ?? "interrupted";
   };
 }

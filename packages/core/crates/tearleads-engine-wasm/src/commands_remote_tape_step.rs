@@ -28,6 +28,15 @@ use crate::remote_tape::{
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
 
+/// The body of the newest answer that arrived.
+fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
+    let answers = completed.iter().rev();
+    answers
+        .filter_map(|step| step.response.as_ref().ok())
+        .map(|response| Zeroizing::new(response.body.clone()))
+        .next()
+}
+
 impl WasmSyncRuntime {
     pub(crate) fn deliver_tape_workflow<H: EngineHostCallbacks>(
         &mut self,
@@ -135,12 +144,7 @@ impl WasmSyncRuntime {
             )),
             _ => None,
         };
-        let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|step| {
-            step.response
-                .as_ref()
-                .ok()
-                .map(|r| Zeroizing::new(r.body.clone()))
-        });
+        let last_ok_body = last_ok_body(completed);
 
         let mut executor_scratch = self.executor.clone();
         let mut captured_keying_err: Option<SyncError> = None;

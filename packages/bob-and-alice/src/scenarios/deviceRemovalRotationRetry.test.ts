@@ -32,7 +32,8 @@ async function addPhone(current: World, user: User): Promise<string> {
 /**
  * Has `remover` remove a new phone of `user`. The removal is committed, and
  * then the server fails every request that the rotation of the user's own groups
- * needs. Ends the outage, and returns the groups left on the old key.
+ * needs. Takes `remover` offline before the outage ends, so only its next start
+ * can finish, and returns the groups left on the old key.
  */
 async function removePhoneWithoutRotation(
   current: World,
@@ -56,6 +57,7 @@ async function removePhoneWithoutRotation(
   });
   for (const groupId of groupIds)
     expect(await readMemberKeyEpoch(remover, groupId, user.userId)).toBe(1);
+  remover.setOnline(false);
   outage = false;
   return groupIds;
 }
@@ -194,8 +196,11 @@ test("a removal whose answer is lost is followed up without a restart", async ()
     "after-response",
   );
   held.drop();
-  // The user is told that it failed, and the list says that it did not.
-  expect(await removal).toMatchObject({ status: "unavailable" });
+  // The user is told that it may be done, and the list says that it is.
+  expect(await removal).toMatchObject({
+    mayBeRemoved: true,
+    status: "unavailable",
+  });
   expect(await listsDevice(laptop, phoneId)).toBe(false);
   await untilRotated(laptop, alice, groupIds);
   expect(await laptop.sdk.devices.remove(phoneId)).toMatchObject({

@@ -181,6 +181,44 @@ test("removes once per confirm and rereads a device already removed", async () =
   expect(removals).toHaveLength(1);
 });
 
+for (const [name, canList] of [
+  ["and the list is read again", true],
+  ["also while the list cannot be read", false],
+] as const) {
+  test(`a removal without an answer says what happens next, ${name}`, async () => {
+    let listed = () => [laptop];
+    const { view } = renderSection(
+      () => listed(),
+      (sdk) => {
+        spyOn(sdk.devices, "remove").mockImplementation(async () => {
+          listed = () => {
+            if (!canList) throw new Error("offline");
+            return [];
+          };
+          return {
+            mayBeRemoved: true,
+            reason: "the connection was lost",
+            status: "unavailable",
+          };
+        });
+      },
+    );
+    await waitFor(() => {
+      expect(view.getByText("Old laptop")).toBeTruthy();
+    });
+    fireEvent.click(view.getByRole("button", { name: "Remove" }));
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Remove Device" }));
+    });
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toContain(
+        "this device may already be removed. Keep the app open and connected",
+      );
+    });
+    expect(view.queryByText("Old laptop") === null).toBe(canList);
+  });
+}
+
 test("a platform save that finds the device gone reads the list again", async () => {
   let devices = [laptop];
   const { reads, view } = renderSection(
