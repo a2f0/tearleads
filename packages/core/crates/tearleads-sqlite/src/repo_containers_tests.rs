@@ -295,21 +295,8 @@ fn delete_containers_cascade_clears_container_tables_and_intents() {
     )
     .unwrap();
 
-    owe_container_restoration(
-        &mut conn,
-        &ContainerRestoration {
-            container_id: "child-1".to_owned(),
-            generation: 1,
-            listed_row: "{}".to_owned(),
-            listed_at: "2026-01-06".to_owned(),
-            root_lane: false,
-        },
-    )
-    .unwrap();
-
     delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
     assert!(get_container(&mut conn, "child-1").unwrap().is_none());
-    assert_eq!(list_owed_container_restorations(&mut conn).unwrap(), []);
     assert!(
         !save_container_sync_watermark(
             &mut conn,
@@ -359,6 +346,26 @@ fn delete_containers_cascade_clears_container_tables_and_intents() {
         })
         .unwrap();
     assert_eq!(remaining_links.rows.len(), 0);
+}
+
+#[test]
+fn a_folder_that_is_removed_is_no_longer_asked_for() {
+    let mut conn = open_migrated_db();
+    seed_root_and_child_containers(&mut conn);
+    let asked = ContainerRestoration {
+        container_id: "child-1".to_owned(),
+        generation: 1,
+        listed_row: "{}".to_owned(),
+        listed_at: "2026-01-06".to_owned(),
+        root_lane: false,
+    };
+    owe_container_restoration(&mut conn, &asked).unwrap();
+    let owed = list_owed_container_restorations(&mut conn).unwrap();
+    assert_eq!(owed.len(), 1);
+
+    delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
+
+    assert_eq!(list_owed_container_restorations(&mut conn).unwrap(), []);
 }
 
 #[test]
