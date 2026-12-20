@@ -3,13 +3,12 @@ import type { DocumentStore } from "@tearleads/client-sdk";
 import { attachAndBind } from "../harness/attachments";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { World } from "../harness/world";
-import { originalDevice } from "../harness/worldTypes";
 import {
   expectFile,
   hashOf,
   NAME,
   namedHash,
-  openNote,
+  noteOnFirstDevice,
   replaceAndBind,
   uploadsSince,
 } from "./overtakenAttachment.testUtils";
@@ -25,18 +24,10 @@ const NEW = "the label that replaced it";
 
 /** A note whose file was replaced, with the entries of both versions. */
 async function noteWithReplacedFile() {
-  const current = await World.create();
-  world = current;
-  const alice = await current.register("alice");
-  const folder = await current.createFolder(
-    alice,
-    current.root(alice),
-    "Labels",
-  );
-  const document = await current.createDocument(alice, folder, "v1");
-  const device = originalDevice(alice);
-  const store = await openNote(current, device, document);
-  const { documentId } = document;
+  world = await World.create();
+  const note = await noteOnFirstDevice(world);
+  const { device, store } = note;
+  const { documentId } = note.document;
   const slotId = await attachAndBind(device, store, documentId, NAME, OLD);
   const before = store.getSnapshot();
   const [oldEntry] = before.attachments;
@@ -45,16 +36,7 @@ async function noteWithReplacedFile() {
   const [newEntry] = store.getSnapshot().attachments;
   if (!oldEntry || !newEntry) throw device.failure("no attachment");
   expect(newEntry.slotId).toBe(oldEntry.slotId);
-  return {
-    alice,
-    current,
-    device,
-    document,
-    newEntry,
-    oldEntry,
-    oldStorageKey,
-    store,
-  };
+  return { ...note, newEntry, oldEntry, oldStorageKey };
 }
 
 /** Restores a version that differs from the current one only in its file. */

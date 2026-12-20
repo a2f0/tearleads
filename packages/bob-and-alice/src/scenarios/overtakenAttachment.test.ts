@@ -1,10 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { attachAndBind } from "../harness/attachments";
+import { attachAndBind, openNote } from "../harness/attachments";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { documentWrite } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
-import { originalDevice } from "../harness/worldTypes";
 import {
   expectFile,
   fileOf,
@@ -12,7 +11,7 @@ import {
   isBind,
   NAME,
   namedHash,
-  openNote,
+  noteOnFirstDevice,
   replaceAndBind,
   setOnline,
   uploadsSince,
@@ -34,20 +33,17 @@ const PHONE = "the card from the phone";
 const MORE_CHANGES = "v1, and many more changes than one replacement makes";
 
 async function twoDevices() {
-  const current = await World.create();
-  world = current;
-  const alice = await current.register("alice");
-  const folder = await current.createFolder(
-    alice,
-    current.root(alice),
-    "Cards",
-  );
-  const document = await current.createDocument(alice, folder, "v1");
-  const laptop = originalDevice(alice);
-  const laptopStore = await openNote(current, laptop, document);
-  const phone = await current.newDevice(alice);
-  const phoneStore = await openNote(current, phone, document);
-  return { alice, current, document, laptop, laptopStore, phone, phoneStore };
+  world = await World.create();
+  const first = await noteOnFirstDevice(world);
+  const phone = await world.newDevice(first.alice);
+  const phoneStore = await openNote(world, phone, first.document);
+  return {
+    ...first,
+    laptop: first.device,
+    laptopStore: first.store,
+    phone,
+    phoneStore,
+  };
 }
 
 async function twoDevicesWithOneFile() {

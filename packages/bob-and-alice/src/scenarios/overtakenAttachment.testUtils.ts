@@ -1,11 +1,11 @@
 import type { DocumentStore } from "@tearleads/client-sdk";
 import { sha256Hex } from "@tearleads/crypto";
-import { bytesOf, readAttachmentText } from "../harness/attachments";
+import { bytesOf, openNote, readAttachmentText } from "../harness/attachments";
 import type { Device } from "../harness/device";
-import { readDocument } from "../harness/documentReads";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import type { SharedDocument, World } from "../harness/world";
+import { originalDevice } from "../harness/worldTypes";
 
 export const NAME = "card.txt";
 
@@ -19,6 +19,20 @@ export const hashOf = (content: string): string => sha256Hex(bytesOf(content));
 /** The hash of the only file that the note names. */
 export const namedHash = (store: DocumentStore): string | undefined =>
   store.getSnapshot().attachments[0]?.contentSha256;
+
+/** Alice's note, open on the device that made it. */
+export async function noteOnFirstDevice(current: World) {
+  const alice = await current.register("alice");
+  const folder = await current.createFolder(
+    alice,
+    current.root(alice),
+    "Cards",
+  );
+  const document = await current.createDocument(alice, folder, "v1");
+  const device = originalDevice(alice);
+  const store = await openNote(current, device, document);
+  return { alice, current, device, document, store };
+}
 
 export const isBind = ({ method, path }: ObservedRequest): boolean =>
   method === "POST" && path.endsWith("/attachment-bindings");
@@ -34,16 +48,6 @@ export const uploadsSince = (device: Device, start: number): string[] =>
           request.path === "/blobs/stages/multipart"),
     )
     .map(({ method, path }) => `${method} ${path}`);
-
-export async function openNote(
-  world: World,
-  device: Device,
-  document: SharedDocument,
-): Promise<DocumentStore> {
-  const store = await readDocument(device, world.documentRef(document));
-  if (!store) throw device.failure("cannot open the document");
-  return store;
-}
 
 /** Changes the connection of `device`, and of the note it has open, as the app does. */
 export function setOnline(
