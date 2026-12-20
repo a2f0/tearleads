@@ -22,7 +22,7 @@ use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 
 const API: &str = "https://api.example";
-const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
+pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 
 /// The cached policy of a group, as the server answers a request for it.
 fn served_group(host: &NativeCallbackHost, group_id: &str) -> Value {
@@ -51,7 +51,7 @@ fn served_group(host: &NativeCallbackHost, group_id: &str) -> Value {
 }
 
 /// The root keys that this device knows a user by.
-fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &TestKeys) {
+pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &TestKeys) {
     let pin = TrustedUserIdentityPin {
         identity_trust_domain: API.to_owned(),
         user_id: user_id.to_owned(),
@@ -66,6 +66,22 @@ fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &TestKeys) {
         provenance: IdentityPinProvenance::Link,
     };
     let _ = upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin).unwrap();
+}
+
+/// The container that `projection` describes, as the server answers a request for it.
+pub(super) fn served(projection: &Value) -> Value {
+    let mut answer = encode_projection_query_body(projection);
+    answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+    let level = &projection["containerKeks"][0];
+    let history = level["containerManifestHistory"].as_array().unwrap();
+    let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
+    answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
+        hashes.collect();
+    for bundle in history {
+        let hash = bundle["manifestHash"].as_str().unwrap();
+        answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
+    }
+    answer
 }
 
 /// A group that a container is shared with. Another device has added Bob to it.
@@ -107,22 +123,6 @@ impl Shared {
         }
     }
 
-    /// The container, as the server answers a request for it.
-    fn served_container(&self) -> Value {
-        let mut answer = encode_projection_query_body(&self.projection);
-        answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
-        let level = &self.projection["containerKeks"][0];
-        let history = level["containerManifestHistory"].as_array().unwrap();
-        let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
-        answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
-            hashes.collect();
-        for bundle in history {
-            let hash = bundle["manifestHash"].as_str().unwrap();
-            answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
-        }
-        answer
-    }
-
     /// Refuses the request `id`, as it cites the group without Bob, and answers
     /// the engine's reads of policies. Returns what the engine does next.
     fn refuse(&mut self, id: u64) -> Value {
@@ -158,7 +158,7 @@ impl Groups {
         groups
     }
 
-    /// The metadata container, shared with `group`.
+    /// Alice's container, shared with `group`.
     fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
         let projection = create(&[&self.container])["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
@@ -315,7 +315,7 @@ fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state(
 
 fn grant_refused_over_another_group(enrolled: bool) {
     let mut shared = Shared::new();
-    let container = shared.served_container();
+    let container = served(&shared.projection);
     let mut grant = json!({
         "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
     });

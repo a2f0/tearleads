@@ -126,6 +126,8 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
+/// Whether a folder has the current key of every group it is shared with.
+pub mod folder_group_keys;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
