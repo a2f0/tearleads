@@ -407,6 +407,7 @@ fn what_a_former_admin_signed_stays_valid() {
         &mut rng,
         &alice.root_signer(),
         &RemoveGroupMemberInput {
+            admin_group_id: ADMIN_GRP,
             context: GroupPolicyUpdateContext {
                 current: &snapshot_from_output(&with_eve, projection, Vec::new()),
                 external_authority: None,
