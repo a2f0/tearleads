@@ -152,6 +152,18 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
     prep: PreparedDeviceChainSync,
     pages: FetchedDeviceChainPages,
 ) -> Result<SyncedUserDeviceChain, SyncError> {
+    let mut synced = verify_device_chain_pages(api_origin, params, prep, pages)?;
+    synced.checkpoint = advance_user_device_chain_checkpoint(storage, &synced.checkpoint)?;
+    Ok(synced)
+}
+
+/// Verifies the pages of a device chain. The checkpoint in the result is not stored yet.
+pub(super) fn verify_device_chain_pages(
+    api_origin: &str,
+    params: SyncUserDeviceChainParams<'_>,
+    prep: PreparedDeviceChainSync,
+    pages: FetchedDeviceChainPages,
+) -> Result<SyncedUserDeviceChain, SyncError> {
     let advance = verify_chain_links(&params, &pages.links)?;
 
     let final_chain = apply_advance_to_chain(
@@ -196,9 +208,10 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
         )?;
     }
 
-    let checkpoint = advance_user_device_chain_checkpoint(
-        storage,
-        &UserDeviceChainCheckpoint {
+    Ok(SyncedUserDeviceChain {
+        chain: final_chain,
+        advance,
+        checkpoint: UserDeviceChainCheckpoint {
             identity_trust_domain: api_origin.to_owned(),
             user_id: params.user_id.to_owned(),
             root_signing_key_fingerprint: prep.root_signing_fp,
@@ -207,12 +220,6 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
             state_hash: head_hash,
             updated_at: params.now_iso.to_owned(),
         },
-    )?;
-
-    Ok(SyncedUserDeviceChain {
-        chain: final_chain,
-        advance,
-        checkpoint,
     })
 }
 

@@ -33,6 +33,7 @@ mod plan_revoke;
 mod plan_share;
 mod projection_citations;
 mod projection_replay;
+pub(in crate::sync) mod projection_signers;
 /// Cryptographic verification of container and document writer projections.
 pub(super) mod projection_verify;
 pub(in crate::sync) mod projection_verify_doc;
@@ -66,7 +67,7 @@ pub use self::ancestor_repair::{
     repair_document_ancestors_standalone,
 };
 pub(crate) use self::ancestor_repair::{
-    fetch_single_container_projection, projection_for_wrapping, query_single_container_projection,
+    fetch_single_container_projection, query_single_container_projection,
 };
 pub use self::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
@@ -115,8 +116,6 @@ pub use self::purge_limits::purge_request_limit;
 // `step_projection_checkpoints::accept_container_projection` instead.
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
-#[cfg(not(test))]
-pub(super) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::verify_document_writer_projection;
 pub use self::stale_document_folders::{StaleDocumentContainer, first_stale_document_container};
 pub use self::wire_types::{

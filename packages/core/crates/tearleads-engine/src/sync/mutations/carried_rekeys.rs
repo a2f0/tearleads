@@ -201,6 +201,37 @@ pub(in crate::sync) fn validate_descendant_ids(
     Ok(unique)
 }
 
+/// `served` on the new keys of `speculative_paths`, if it is the folder `container_id` of that
+/// organization and sits below the first of them.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if the server sent another folder.
+pub(in crate::sync) fn place_served_descendant(
+    served: &Value,
+    container_id: &str,
+    organization_id: &str,
+    speculative_paths: &[Value],
+) -> Result<Value, SyncError> {
+    let leaf = read_projection_leaf(served)?;
+    if leaf.container_id != container_id {
+        return Err(SyncError::Protocol(format!(
+            "served descendant projection containerId {} disagreed with requested {container_id}",
+            leaf.container_id
+        )));
+    }
+    if leaf.organization_id != organization_id {
+        return Err(SyncError::Protocol(format!(
+            "descendant {container_id} belongs to organization {}, expected {organization_id}",
+            leaf.organization_id
+        )));
+    }
+    rebase_on_deepest_ancestor(served, speculative_paths).ok_or_else(|| {
+        SyncError::Protocol(format!(
+            "required descendant {container_id} does not sit below the rotated container"
+        ))
+    })
+}
+
 /// Plans the rekeys of `unique_ids`, which `primary_plan` carries, from what
 /// the server sent for them.
 #[allow(clippy::too_many_arguments)]
@@ -236,24 +267,8 @@ where
             ))
         })?;
         ctx.accept(storage, served)?;
-        let served_leaf = read_projection_leaf(served)?;
-        if served_leaf.container_id != container_id {
-            return Err(SyncError::Protocol(format!(
-                "served descendant projection containerId {} disagreed with requested {container_id}",
-                served_leaf.container_id
-            )));
-        }
-        if served_leaf.organization_id != primary_org_id {
-            return Err(SyncError::Protocol(format!(
-                "descendant {container_id} belongs to organization {}, expected {primary_org_id}",
-                served_leaf.organization_id
-            )));
-        }
-        let rebased = rebase_on_deepest_ancestor(served, &speculative_paths).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "required descendant {container_id} does not sit below the rotated container"
-            ))
-        })?;
+        let rebased =
+            place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
         let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);
         let rekey_plan = build_container_rekey_plan(crypto, rng, &input)?;
         let _ = known_keks.insert(

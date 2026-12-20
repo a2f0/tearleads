@@ -23,6 +23,9 @@ mod fixture;
 #[path = "folder_key_foreign_document_tests.rs"]
 mod foreign_document_tests;
 #[cfg(test)]
+#[path = "folder_key_identity_tests.rs"]
+mod identity_tests;
+#[cfg(test)]
 #[path = "folder_key_link_access_tests.rs"]
 mod link_access_tests;
 #[cfg(test)]

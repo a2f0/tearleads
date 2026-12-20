@@ -429,6 +429,7 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Runs `work`, and undoes all its writes if it fails.
 pub(super) fn run_sync_savepoint<S, T, F>(
     storage: &mut S,
     name: &str,

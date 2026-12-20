@@ -14,8 +14,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::document_stale_heal_support::req_field;
-use super::group_owners::check_stored_group_owners;
-use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};
+use super::mutations::GroupPrincipalPolicyRef;
 use super::served_organization::{
     hold_to_known_organization, incident_operation, settle_false_records,
 };
@@ -38,7 +37,10 @@ fn map_checkpoint_err(err: RepoError) -> SyncError {
     }
 }
 
-fn collect_manifest_links(bundles: &[Value], out: &mut StringMap<(Option<String>, i64)>) {
+pub(super) fn collect_manifest_links(
+    bundles: &[Value],
+    out: &mut StringMap<(Option<String>, i64)>,
+) {
     for bundle in bundles {
         let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) else {
             continue;
@@ -58,7 +60,7 @@ fn collect_manifest_links(bundles: &[Value], out: &mut StringMap<(Option<String>
     }
 }
 
-fn collect_container_projection_links(
+pub(super) fn collect_container_projection_links(
     projection: &Value,
     out: &mut StringMap<(Option<String>, i64)>,
 ) {
@@ -77,7 +79,7 @@ fn collect_container_projection_links(
     }
 }
 
-fn manifest_descends_from_checkpoint(
+pub(super) fn manifest_descends_from_checkpoint(
     head_hash: &str,
     existing: &AccessManifestCheckpoint,
     links: &StringMap<(Option<String>, i64)>,
@@ -279,9 +281,14 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    verify_container_writer_projection(projection, &[], signer_public_keys, group_policies)?;
-    check_stored_group_owners(storage, projection, group_policies)?;
-    enforce_container_projection_checkpoint(storage, projection, now_iso)
+    super::vouched_users::accept_signed_container(
+        storage,
+        projection,
+        signer_public_keys,
+        group_policies,
+        now_iso,
+    )
+    .map(drop)
 }
 
 /// Whether a verified projection is still no older than what this device has
@@ -364,7 +371,7 @@ pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
 
 /// Enforces monotonic `access_manifest_checkpoints` for a single cryptographically
 /// verified container writer projection.
-fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
+pub(super) fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
     now_iso: &str,
