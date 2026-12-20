@@ -191,6 +191,38 @@ pub(crate) fn maybe_damage_blob_bytes(
     bytes
 }
 
+pub(crate) fn mock_parent_lane_item(
+    id: &str,
+    org_id: &str,
+    parent_id: Option<&str>,
+    meta_doc_id: &str,
+) -> Value {
+    json!({
+        "id": id, "organizationId": org_id, "parentId": parent_id,
+        "systemSlot": Value::Null, "metadataDocumentId": meta_doc_id,
+        "effectiveAccessLevel": "admin", "restorationId": Value::Null,
+        "createdAt": NOW, "updatedAt": NOW,
+    })
+}
+
+pub(crate) fn mock_lane_page_result(lane_id: &str, items: &[Value], with_watermark: bool) -> Value {
+    let next_watermark = if with_watermark {
+        items
+            .last()
+            .and_then(|item| item.get("id").and_then(Value::as_str))
+            .map_or(Value::Null, |id| json!({ "id": id, "updatedAt": NOW }))
+    } else {
+        Value::Null
+    };
+    json!({
+        "laneId": lane_id,
+        "page": {
+            "items": items, "tombstones": [], "hasMore": false,
+            "nextWatermark": next_watermark,
+        }
+    })
+}
+
 pub(crate) fn handle_parent_lanes(
     body: &Value,
     ds: &crate::online_sync_mock_docs::MockSyncDataset,
@@ -232,25 +264,10 @@ pub(crate) fn handle_parent_lanes(
                 .values()
                 .filter(|c| c.parent_id.as_deref() == parent_id)
                 .map(|c| {
-                    json!({
-                        "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                        "systemSlot": Value::Null, "metadataDocumentId": c.meta_doc_id,
-                        "effectiveAccessLevel": "admin", "restorationId": Value::Null,
-                        "createdAt": NOW, "updatedAt": NOW,
-                    })
+                    mock_parent_lane_item(&c.id, &c.org_id, c.parent_id.as_deref(), &c.meta_doc_id)
                 })
                 .collect();
-            let next_watermark = items
-                .last()
-                .and_then(|item| item.get("id").and_then(Value::as_str))
-                .map_or(Value::Null, |id| json!({ "id": id, "updatedAt": NOW }));
-            json!({
-                "laneId": lane_id,
-                "page": {
-                    "items": items, "tombstones": [], "hasMore": false,
-                    "nextWatermark": next_watermark,
-                }
-            })
+            mock_lane_page_result(lane_id, &items, true)
         })
         .collect();
     json!({ "results": results })
@@ -313,17 +330,7 @@ pub(crate) fn handle_doc_lanes(
                     })
                 })
                 .collect();
-            let next_watermark = items
-                .last()
-                .and_then(|item| item.get("id").and_then(Value::as_str))
-                .map_or(Value::Null, |id| json!({ "id": id, "updatedAt": NOW }));
-            json!({
-                "laneId": lane_id,
-                "page": {
-                    "items": items, "tombstones": [], "hasMore": false,
-                    "nextWatermark": next_watermark,
-                }
-            })
+            mock_lane_page_result(lane_id, &items, true)
         })
         .collect();
     json!({ "results": results })

@@ -19,7 +19,7 @@ use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
-use crate::online_sync_containers::crawl_target_container_tree;
+use crate::online_sync_containers::crawl_target_container_tree_with_refusals;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::online_sync_orgs::{
@@ -315,13 +315,14 @@ where
     }
     check_deadline(input.deadline, "syncing container tree")?;
     let target_containers = tracer.span("sync container tree", || {
-        crawl_target_container_tree(
+        crawl_target_container_tree_with_refusals(
             store.db_mut(),
             client,
             rng,
             &target_org_ids,
             input.skipped_paused_org_ids,
             input.params.now_iso,
+            input.continue_on_refusal.then_some(&mut refused_items),
         )
     })?;
     check_deadline(input.deadline, "syncing container metadata")?;

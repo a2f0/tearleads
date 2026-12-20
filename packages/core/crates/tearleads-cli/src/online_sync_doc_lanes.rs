@@ -48,6 +48,7 @@ impl CliSyncSession {
         let had_extras = !prefetch.extra_prefetch_doc_ids.is_empty()
             || !prefetch.extra_prefetch_meta_containers.is_empty();
         let pull_only = prefetch.pull_only;
+        let trust_epoch_before = self.executor.trust_commit_epoch();
         match self.executor.sync_document_with_prefetch(
             storage,
             client,
@@ -60,7 +61,15 @@ impl CliSyncSession {
             prefetch,
             now_iso,
         ) {
-            Err(err) if isolate_on_refusal && had_extras && is_item_verification_refusal(&err) => {
+            // Only isolate and retry when the refusal happened before the
+            // primary projection committed (never after projection succeeded
+            // and moved into `DrainPull`).
+            Err(err)
+                if isolate_on_refusal
+                    && had_extras
+                    && self.executor.trust_commit_epoch() == trust_epoch_before
+                    && is_item_verification_refusal(&err) =>
+            {
                 self.executor.sync_document_with_prefetch(
                     storage,
                     client,

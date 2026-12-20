@@ -21,7 +21,6 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
-use tearleads_engine::blobs::BlobError;
 use tearleads_engine::sync::SyncError;
 
 use crate::error::CliError;
@@ -95,14 +94,21 @@ fn is_crypto_port_item_refusal(msg: &str) -> bool {
     !lower.contains("canary") && !lower.contains("seal") && !lower.contains("rng")
 }
 
+fn is_crypto_item_refusal(msg: &str) -> bool {
+    !msg.starts_with("failed to persist hydrated blob:")
+        && !msg.starts_with("failed to persist recovered blob:")
+        && !msg.starts_with("failed to read local attachment blob:")
+        && !msg.starts_with("blob source read failed:")
+        && !msg.starts_with("blob source hash read failed:")
+}
+
 /// Returns `true` when `err` is a cryptographic, keying, protocol, or integrity
 /// refusal for a single synced item rather than an account-wide, HTTP, network,
-/// timeout, local crypto canary/seal, or local-storage fault.
+/// timeout, local crypto canary/seal, or local-storage/blob-store fault.
 #[must_use]
 pub(crate) fn is_item_verification_refusal(err: &SyncError) -> bool {
     match err {
         SyncError::Keying(_)
-        | SyncError::Crypto(_)
         | SyncError::Core(_)
         | SyncError::Protocol(_)
         | SyncError::MissingPurgeProof
@@ -110,13 +116,13 @@ pub(crate) fn is_item_verification_refusal(err: &SyncError) -> bool {
         | SyncError::ContainerKekTargetUnreachable { .. }
         | SyncError::ContainerPathTooDeep
         | SyncError::BlobExceedsHydrationLimit { .. }
-        | SyncError::Blob(BlobError::Integrity(_) | BlobError::Crypto(_))
         | SyncError::Crdt(_)
         | SyncError::Repo(
             RepoError::RollbackDetected { .. }
             | RepoError::EquivocationDetected { .. }
             | RepoError::OwnershipMismatch { .. },
         ) => true,
+        SyncError::Crypto(msg) => is_crypto_item_refusal(msg),
         SyncError::Port(PortError::CryptoFailed(msg)) => is_crypto_port_item_refusal(msg),
         _ => false,
     }
@@ -246,6 +252,7 @@ pub(crate) fn prune_unverified_refused_containers<S: StoragePort + ?Sized>(
     }
     let ids: Vec<&str> = to_delete.iter().map(|c| c.id.as_str()).collect();
     delete_containers_cascade(storage, &ids)?;
+    clear_unverified_container_organizations(storage, &ids)?;
     let _ = forget_unheld_container_metadata_revalidations(storage)?;
 
     let mut parent_lanes: BTreeSet<Option<String>> = BTreeSet::new();
@@ -257,6 +264,30 @@ pub(crate) fn prune_unverified_refused_containers<S: StoragePort + ?Sized>(
     }
     for parent_id in parent_lanes {
         let _ = delete_container_sync_watermark(storage, &ContainerSyncLane::Parent(parent_id))?;
+    }
+    Ok(())
+}
+
+/// Drops `'container_organization'` watermarks written by
+/// `delete_containers_cascade` for containers that have no verified access
+/// manifest checkpoint, so unverified or refused listings never pin a spoofed
+/// organization in the store or exported `.tbu` archive.
+pub(crate) fn clear_unverified_container_organizations<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_ids: &[&str],
+) -> Result<(), CliError> {
+    for id in container_ids {
+        if !list_access_manifest_checkpoints_of_object(storage, "container", id)?.is_empty() {
+            continue;
+        }
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: r#"DELETE FROM "container_sync_watermarks"
+                        WHERE lane_kind = 'container_organization' AND lane_id = ?1"#
+                    .to_owned(),
+                bindings: vec![SqlValue::Text((*id).to_owned())],
+            })
+            .map_err(RepoError::Storage)?;
     }
     Ok(())
 }

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
+use tearleads_client::repos::container_organization::get_listed_container_organization;
 use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::incidents::list_security_incidents;
@@ -33,7 +34,8 @@ struct Ran {
     text: String,
 }
 
-/// What a store holds: its folders, notes, documents, checkpoints, and incidents.
+/// What a store holds: its folders, notes, documents, checkpoints, incidents,
+/// and any remembered `container_organization` watermarks for pruned folders.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Held {
     folders: Vec<String>,
@@ -41,6 +43,7 @@ struct Held {
     documents: Vec<String>,
     checkpoints: Vec<String>,
     incident_objects: Vec<String>,
+    remembered_pruned_orgs: Vec<String>,
 }
 
 fn run(server: &OnlineSyncMockServer, data_dir: &Path, args: &[&str]) -> Result<Ran, CliError> {
@@ -90,6 +93,12 @@ fn held_in(server: &OnlineSyncMockServer, data_dir: &Path) -> Result<Held, CliEr
             && find_document_by_server_id(store.db_mut(), DOCUMENTS_APP_KIND, object)?.is_some()
         {
             held.documents.push(object.to_owned());
+        }
+        if kind == "container"
+            && !held.folders.iter().any(|id| id == object)
+            && get_listed_container_organization(store.db_mut(), object)?.is_some()
+        {
+            held.remembered_pruned_orgs.push(object.to_owned());
         }
     }
     for incident in list_security_incidents(store.db_mut(), 32)? {
@@ -223,6 +232,7 @@ impl Held {
             documents: to_vec(documents),
             checkpoints: to_vec(checkpoints),
             incident_objects: to_vec(incident_objects),
+            remembered_pruned_orgs: Vec::new(),
         }
     }
 }
@@ -356,6 +366,7 @@ fn all_damaged_folders_abort_without_writing_empty_archive() -> Result<(), CliEr
     }
     assert_eq!(out.store_held.folders, Vec::<String>::new());
     assert_eq!(out.store_held.documents, Vec::<String>::new());
+    assert_eq!(out.store_held.remembered_pruned_orgs, Vec::<String>::new());
     assert_eq!(
         out.store_held.incident_objects,
         [CTR_CHILD, CTR_ROOT, CTR_TEAM]
