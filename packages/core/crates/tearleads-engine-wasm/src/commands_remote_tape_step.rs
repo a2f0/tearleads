@@ -182,25 +182,12 @@ impl WasmSyncRuntime {
                         Err(err) => refuse_unmarked_request(&err, completed),
                     }
                 }
-                TapePhase::Replaying { cursor } if cursor >= completed_len => match exec_res {
-                    Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
-                        ok: true,
-                        payload,
-                        invalidate_slices,
-                    },
-                    Err(err) => {
-                        let payload = encode_sync_error_payload(&err, may_have_committed);
-                        let invalidate_slices = refused_folder_slices(input.spec, &err);
-                        if matches!(err, SyncError::Keying(_)) {
-                            captured_keying_err = Some(err);
-                        }
-                        RemoteStepOutcome::Finished {
-                            ok: false,
-                            payload,
-                            invalidate_slices,
-                        }
-                    }
-                },
+                TapePhase::Replaying { cursor } if cursor >= completed_len => finish_tape_step(
+                    exec_res,
+                    input.spec,
+                    may_have_committed,
+                    &mut captured_keying_err,
+                ),
                 TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
                     message:
                         "remote workflow aborted because local state changed between HTTP steps"
@@ -319,6 +306,35 @@ impl WasmSyncRuntime {
                 *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
             }
             _ => {}
+        }
+    }
+}
+
+/// Turns a completed replay result into a [`RemoteStepOutcome`], capturing any
+/// keying refusal for incident recording outside the rolled-back savepoint.
+fn finish_tape_step(
+    exec_res: Result<(Value, Vec<&'static str>), SyncError>,
+    spec: &RemoteTapeSpec,
+    may_have_committed: bool,
+    captured_keying_err: &mut Option<SyncError>,
+) -> RemoteStepOutcome {
+    match exec_res {
+        Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
+            ok: true,
+            payload,
+            invalidate_slices,
+        },
+        Err(err) => {
+            let payload = encode_sync_error_payload(&err, may_have_committed);
+            let invalidate_slices = refused_folder_slices(spec, &err);
+            if matches!(err, SyncError::Keying(_)) {
+                *captured_keying_err = Some(err);
+            }
+            RemoteStepOutcome::Finished {
+                ok: false,
+                payload,
+                invalidate_slices,
+            }
         }
     }
 }

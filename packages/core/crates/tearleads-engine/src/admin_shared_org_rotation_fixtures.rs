@@ -412,7 +412,7 @@ impl SharedOrg {
         rng: &mut TestRng,
     ) -> (Vec<String>, Vec<KeyRefusal>) {
         let mut rotated = Vec::new();
-        loop {
+        for _ in 0..64 {
             let outcome = self.rotate(rng).unwrap();
             rotated.extend(outcome.rotated_group_ids);
             match outcome.state {
@@ -421,6 +421,7 @@ impl SharedOrg {
                 KeyLookState::Refused(refusals) => return (rotated, refusals),
             }
         }
+        panic!("rotation did not settle after 64 runs");
     }
 
     /// One run of Bob's install. A run that fails leaves the look as it was.

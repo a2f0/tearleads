@@ -23,11 +23,12 @@ pub(super) struct ReadMemberChain {
     pub(super) read_at_ms: u64,
 }
 
-/// The key epoch of a member that a group's key is wrapped for.
+/// The key epoch and fingerprint of a member that a group's key is wrapped for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WrappedMember {
     pub(super) user_id: String,
     pub(super) user_key_epoch: u64,
+    pub(super) member_key_fingerprint: String,
 }
 
 /// The state of the `Members` group that a look belongs to.

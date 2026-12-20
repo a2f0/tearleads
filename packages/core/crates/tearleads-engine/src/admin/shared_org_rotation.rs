@@ -75,10 +75,11 @@ pub(super) struct RotationRun<'a> {
 /// Whether the group's key is wrapped for a key that a member has replaced.
 pub(super) fn has_outdated_member(wraps: &[WrappedMember], trust: &ResolvedRotationTrust) -> bool {
     wraps.iter().any(|wrap| {
-        trust
-            .member_targets
-            .get(&wrap.user_id)
-            .is_some_and(|target| wrap.user_key_epoch < target.user_key_epoch)
+        trust.user_targets.get(&wrap.user_id).is_some_and(|target| {
+            wrap.user_key_epoch < u64::from(target.user_key_epoch)
+                || (wrap.user_key_epoch == u64::from(target.user_key_epoch)
+                    && wrap.member_key_fingerprint != target.key_fingerprint)
+        })
     })
 }
 
@@ -169,6 +170,7 @@ where
             wraps.push(WrappedMember {
                 user_id: envelope.user_id,
                 user_key_epoch: envelope.user_key_epoch,
+                member_key_fingerprint: envelope.member_key_fingerprint,
             });
         }
         let _ = look

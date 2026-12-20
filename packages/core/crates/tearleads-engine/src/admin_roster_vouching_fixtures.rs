@@ -72,7 +72,7 @@ pub(crate) struct RosterDevice {
     chain: StatefulDeviceChainHttp,
 }
 
-fn authed_session(user_id: &str, token: &str, issued_at_ms: i64) -> SessionContext {
+fn authed_session(user_id: &str, token: &str, issued_at_ms: u64) -> SessionContext {
     SessionContext {
         user_id: user_id.to_owned(),
         token: token.to_owned(),
@@ -102,7 +102,7 @@ impl RosterUser {
         rng: &mut R,
         user_id: &'static str,
     ) -> (Self, RosterDevice) {
-        Self::enroll(rng, user_id, gen_root_keys(rng), 1)
+        Self::enroll(rng, user_id, None, 1)
     }
 
     /// A user whose devices have changed their encryption key since the first one.
@@ -111,24 +111,23 @@ impl RosterUser {
         user_id: &'static str,
         key_epoch: u32,
     ) -> Self {
-        Self::enroll(rng, user_id, gen_root_keys(rng), key_epoch).0
+        Self::enroll(rng, user_id, None, key_epoch).0
     }
 
     pub(crate) fn with_another_list(&self, rng: &mut TestRng) -> Self {
-        Self::enroll(rng, self.user_id, self.root.clone(), 1).0
+        Self::enroll(rng, self.user_id, Some(self.root.clone()), 1).0
     }
 
     fn enroll<R: RngPort>(
         rng: &mut R,
         user_id: &'static str,
-        root: RootKeyMaterial,
+        root: Option<RootKeyMaterial>,
         key_epoch: u32,
     ) -> (Self, RosterDevice) {
+        let root = root.unwrap_or_else(|| gen_root_keys(rng));
         let dir = TempTestDir::new("roster-user");
-        let (mut db, mut chain_http) = (
-            open_chacha_db(&dir, "roster.db", 0x11),
-            StatefulDeviceChainHttp::new(),
-        );
+        let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+        let mut chain_http = StatefulDeviceChainHttp::new();
         let clock = FixedClock(1_775_000_000_000);
         let mut client = authed_chain_client(&mut chain_http, &clock, user_id);
         let DeviceEnrollmentOutcome::Enrolled {
