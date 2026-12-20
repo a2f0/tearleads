@@ -3,6 +3,7 @@ import type {
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
 } from "@tearleads/client-sdk";
+import { DESCRIBED, SETTLED } from "./syncStatus.testFixtures";
 import {
   countPendingWrites,
   describeSyncStatus,
@@ -64,15 +65,7 @@ test("countPendingWrites sums operation counts across items", () => {
 test("resolveSyncStatus is synced when ready with an empty queue", () => {
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
-      billingNeedsAttention: false,
-      otherOrganizationBillingBlocked: false,
-      ready: true,
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      queueReadError: null,
-      failedLaneCount: 0,
-      syncActive: false,
+      ...SETTLED,
     }),
   ).toBe("synced");
 });
@@ -80,15 +73,8 @@ test("resolveSyncStatus is synced when ready with an empty queue", () => {
 test("resolveSyncStatus is pending when ready with unflushed data", () => {
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
-      billingNeedsAttention: false,
-      otherOrganizationBillingBlocked: false,
-      ready: true,
+      ...SETTLED,
       pendingWriteCount: 4,
-      failedWriteCount: 0,
-      queueReadError: null,
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("pending");
 });
@@ -96,15 +82,8 @@ test("resolveSyncStatus is pending when ready with unflushed data", () => {
 test("resolveSyncStatus is loading before the first read resolves", () => {
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
-      billingNeedsAttention: false,
-      otherOrganizationBillingBlocked: false,
+      ...SETTLED,
       ready: false,
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      queueReadError: null,
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("loading");
 });
@@ -112,15 +91,10 @@ test("resolveSyncStatus is loading before the first read resolves", () => {
 test("resolveSyncStatus surfaces billing over a pending queue", () => {
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
+      ...SETTLED,
       billingNeedsAttention: true,
-      otherOrganizationBillingBlocked: false,
-      ready: true,
       pendingWriteCount: 9,
       failedWriteCount: 2,
-      queueReadError: null,
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("billing");
 });
@@ -128,15 +102,9 @@ test("resolveSyncStatus surfaces billing over a pending queue", () => {
 test("resolveSyncStatus surfaces billing even before the queue is read", () => {
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
+      ...SETTLED,
       billingNeedsAttention: true,
-      otherOrganizationBillingBlocked: false,
       ready: false,
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      queueReadError: null,
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("billing");
 });
@@ -146,15 +114,9 @@ test("resolveSyncStatus surfaces billing for a non-active organization", () => {
   // too — surface the reason instead of an unexplained red "pending" dot.
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
-      billingNeedsAttention: false,
+      ...SETTLED,
       otherOrganizationBillingBlocked: true,
-      ready: true,
       pendingWriteCount: 5,
-      failedWriteCount: 0,
-      queueReadError: null,
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("billing");
 });
@@ -164,19 +126,8 @@ test("describeSyncStatus names another organization as the billing reason", () =
   // no status to name — the active org's own status must not be borrowed.
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "billing",
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
       billingStatus: "active",
       billingBlockScope: "other",
     }),
@@ -186,40 +137,14 @@ test("describeSyncStatus names another organization as the billing reason", () =
 test("describeSyncStatus labels the settled states", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "loading",
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
-      billingStatus: null,
-      billingBlockScope: "active",
     }),
   ).toBe("Checking sync status…");
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "synced",
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
-      billingStatus: null,
-      billingBlockScope: "active",
     }),
   ).toBe("All changes synced");
 });
@@ -227,21 +152,9 @@ test("describeSyncStatus labels the settled states", () => {
 test("describeSyncStatus uses the singular for one pending change", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "pending",
       pendingWriteCount: 1,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
-      billingStatus: null,
-      billingBlockScope: "active",
     }),
   ).toBe("1 change not yet synced");
 });
@@ -249,21 +162,10 @@ test("describeSyncStatus uses the singular for one pending change", () => {
 test("describeSyncStatus pluralizes and notes offline for pending changes", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "pending",
       pendingWriteCount: 3,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
       online: false,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
-      billingStatus: null,
-      billingBlockScope: "active",
     }),
   ).toBe("3 changes not yet synced (offline)");
 });
@@ -271,21 +173,9 @@ test("describeSyncStatus pluralizes and notes offline for pending changes", () =
 test("describeSyncStatus names an expired trial as the billing reason", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "billing",
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
       billingStatus: "trialing",
-      billingBlockScope: "active",
     }),
   ).toContain("Free trial ended");
 });
@@ -293,21 +183,9 @@ test("describeSyncStatus names an expired trial as the billing reason", () => {
 test("describeSyncStatus explains disabled billing", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "billing",
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
       billingStatus: "disabled",
-      billingBlockScope: "active",
     }),
   ).toContain("Subscription disabled");
 });
@@ -315,21 +193,9 @@ test("describeSyncStatus explains disabled billing", () => {
 test("describeSyncStatus falls back to a generic billing message", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "billing",
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
       billingStatus: "deleting",
-      billingBlockScope: "active",
     }),
   ).toBe("Sync paused — billing needs attention.");
 });
@@ -353,15 +219,9 @@ test("summarizePendingWrites counts failed items and captures the first error", 
 test("resolveSyncStatus surfaces error over a merely pending queue", () => {
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
-      billingNeedsAttention: false,
-      otherOrganizationBillingBlocked: false,
-      ready: true,
+      ...SETTLED,
       pendingWriteCount: 4,
       failedWriteCount: 1,
-      queueReadError: null,
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("error");
 });
@@ -369,40 +229,19 @@ test("resolveSyncStatus surfaces error over a merely pending queue", () => {
 test("describeSyncStatus appends the recorded failure to the error label", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "error",
       pendingWriteCount: 4,
       failedWriteCount: 1,
       firstWriteError: "Write access denied by the server (403)",
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
-      billingStatus: null,
-      billingBlockScope: "active",
     }),
   ).toBe("1 change failed to sync — Write access denied by the server (403)");
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "error",
       pendingWriteCount: 4,
       failedWriteCount: 2,
-      firstWriteError: null,
-      queueReadError: null,
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
-      billingStatus: null,
-      billingBlockScope: "active",
     }),
   ).toBe("2 changes failed to sync");
 });
@@ -412,15 +251,9 @@ test("resolveSyncStatus surfaces a failed queue read as error, not loading", () 
   // a read that keeps failing must not leave the indicator checking forever.
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
-      billingNeedsAttention: false,
-      otherOrganizationBillingBlocked: false,
+      ...SETTLED,
       ready: false,
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
       queueReadError: "Local database schema is obsolete",
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("error");
 });
@@ -428,15 +261,10 @@ test("resolveSyncStatus surfaces a failed queue read as error, not loading", () 
 test("resolveSyncStatus keeps billing over a failed queue read", () => {
   expect(
     resolveSyncStatus({
-      unavailableReason: null,
+      ...SETTLED,
       billingNeedsAttention: true,
-      otherOrganizationBillingBlocked: false,
       ready: false,
-      pendingWriteCount: 0,
-      failedWriteCount: 0,
       queueReadError: "Local database schema is obsolete",
-      failedLaneCount: 0,
-      syncActive: false,
     }),
   ).toBe("billing");
 });
@@ -444,39 +272,21 @@ test("resolveSyncStatus keeps billing over a failed queue read", () => {
 test("describeSyncStatus names the queue read failure over stale failed writes", () => {
   expect(
     describeSyncStatus({
-      unavailableReason: null,
+      ...DESCRIBED,
       status: "error",
       pendingWriteCount: 4,
       failedWriteCount: 1,
       firstWriteError: "Write access denied by the server (403)",
       queueReadError: "Local database schema is obsolete",
-      failedLaneCount: 0,
-      firstLaneError: null,
-      syncActive: false,
-      online: true,
-      syncPaused: false,
-      writesPaused: false,
-      blockedWriteCount: 0,
-      billingStatus: null,
-      billingBlockScope: "active",
     }),
   ).toBe("Unable to check sync status — Local database schema is obsolete");
 });
 
 test("describeSyncStatus names a sync pause as why changes are waiting", () => {
   const pending = {
-    unavailableReason: null,
+    ...DESCRIBED,
     status: "pending",
     pendingWriteCount: 2,
-    failedWriteCount: 0,
-    firstWriteError: null,
-    queueReadError: null,
-    failedLaneCount: 0,
-    firstLaneError: null,
-    syncActive: false,
-    billingStatus: null,
-    billingBlockScope: "active",
-    blockedWriteCount: 0,
   } as const;
   const paused = { syncPaused: true, writesPaused: true } as const;
 
