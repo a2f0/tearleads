@@ -155,18 +155,36 @@ test("an attach that fails twice reports its error and names no file", async () 
 });
 
 test("an attach that the document does not take reports it", async () => {
-  const refusing = withDispatch((command, send) =>
-    send(
+  let searches = 0;
+  const refusing = withDispatch((command, send) => {
+    if (command.method === "readBlob") searches += 1;
+    return send(
       command.method === "applyDocumentSessionEdit"
         ? { method: "listContainers" }
         : command,
-    ),
-  );
+    );
+  });
   const note = await openNote(refusing, "note-refusing");
 
   await expect(note.attachFiles([UPLOAD])).rejects.toThrow("did not take");
 
   expect(note.getSnapshot().attachments).toEqual([]);
+  expect(searches).toBe(0);
+});
+
+test("a failed attach reports its own error, not that of the search for lost files", async () => {
+  const failing = withDispatch((command, send) => {
+    if (command.method === "applyDocumentSessionEdit") {
+      return Promise.reject(new Error("the edit failed"));
+    }
+    if (command.method === "readBlob") {
+      return Promise.reject(new Error("the search failed"));
+    }
+    return send(command);
+  });
+  const note = await openNote(failing, "note-failing");
+
+  await expect(note.attachFiles([UPLOAD])).rejects.toThrow("the edit failed");
 });
 
 test("a replacement that fails twice leaves the slot with its file, across restarts", async () => {

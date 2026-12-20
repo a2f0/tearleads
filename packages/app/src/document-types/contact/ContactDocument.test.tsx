@@ -84,7 +84,7 @@ function documentTree(store: DocumentStore, readOnly = false, viewing = false) {
           <DocumentReadOnlyContext.Provider value={readOnly}>
             <LogProvider>
               {viewing ? <ToolbarProbe /> : null}
-              <ContactDocument initialEditing={!viewing} />
+              <ContactDocument initialEditing={!viewing} localId="contact" />
             </LogProvider>
           </DocumentReadOnlyContext.Provider>
         </DocumentContext.Provider>

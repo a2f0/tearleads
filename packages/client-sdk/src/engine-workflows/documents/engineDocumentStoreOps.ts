@@ -97,6 +97,21 @@ async function attachmentFileIsStored(
   );
 }
 
+/** Stores lost files again. False: none was lost, or one cannot be kept. */
+async function storeLostFiles(
+  client: EngineClient,
+  files: ReadonlyArray<PreparedAttachment>,
+): Promise<boolean> {
+  let lostFile = false;
+  for (const file of files) {
+    if (await attachmentFileIsStored(client, file)) continue;
+    lostFile = true;
+    await writeAttachmentFile(client, file);
+    if (!(await attachmentFileIsStored(client, file))) return false;
+  }
+  return lostFile;
+}
+
 /**
  * Stores `files` and applies the edit that names them. The slots get their new
  * storage keys with the edit, so a refused one leaves them with their old files.
@@ -125,25 +140,16 @@ async function storeFilesAndApplyEdit(
         ctx.getStatusBySlot(),
       ),
   };
-  const apply = async () => {
-    if (!(await ctx.applyEdit(edit, options))) {
-      throw new Error("The document did not take the attached files.");
-    }
-  };
   for (const file of files) await writeAttachmentFile(ctx.client, file);
+  let taken: boolean;
   try {
-    await apply();
+    taken = await ctx.applyEdit(edit, options);
   } catch (error) {
-    let lostFile = false;
-    for (const file of files) {
-      if (await attachmentFileIsStored(ctx.client, file)) continue;
-      lostFile = true;
-      await writeAttachmentFile(ctx.client, file);
-      if (!(await attachmentFileIsStored(ctx.client, file))) throw error;
-    }
-    if (!lostFile) throw error;
-    await apply();
+    const restored = await storeLostFiles(ctx.client, files).catch(() => false);
+    if (!restored) throw error;
+    taken = await ctx.applyEdit(edit, options);
   }
+  if (!taken) throw new Error("The document did not take the attached files.");
 }
 
 export async function runEngineAttachFiles(

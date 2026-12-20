@@ -108,7 +108,7 @@ export function useStructuredDocumentAttachments(
     attach: replaceAttachment,
     attachFailed,
     reportAttachFailed,
-  } = useWatchedAttach(replaceStoredAttachment);
+  } = useWatchedAttach(options.localId, replaceStoredAttachment);
   const { isEditing, slots } = options;
   const imageUrlBySlotId = useAttachmentImageUrls(
     attachments,

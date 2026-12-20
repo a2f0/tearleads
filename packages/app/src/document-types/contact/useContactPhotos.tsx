@@ -24,9 +24,11 @@ const slots = [photoCollectionSlot(CONTACT_PHOTOS.slotId)];
 export function useContactPhotos({
   displayName,
   isEditing,
+  localId,
 }: {
   displayName: string;
   isEditing: boolean;
+  localId: string;
 }) {
   const store = useContext(DocumentContext);
   const document = useDocument();
@@ -38,6 +40,7 @@ export function useContactPhotos({
     infra.blobStore,
   );
   const { attach, attachFailed, reportAttachFailed } = useWatchedAttach(
+    localId,
     document.replaceAttachment,
   );
   const onSelectedAttachment = useDocumentAttachmentSelection({

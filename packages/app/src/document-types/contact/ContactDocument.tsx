@@ -69,6 +69,7 @@ export function ContactDocumentFields({
 
 export function ContactDocument(params: {
   initialEditing?: boolean | undefined;
+  localId: string;
 }) {
   const document = useDocument();
   const addressActions = useContactDocumentAddresses();
@@ -85,7 +86,11 @@ export function ContactDocument(params: {
   const displayName =
     values.nickname.trim() || `${values.firstName} ${values.lastName}`.trim();
 
-  const photos = useContactPhotos({ displayName, isEditing });
+  const photos = useContactPhotos({
+    displayName,
+    isEditing,
+    localId: params.localId,
+  });
   return (
     <StructuredDocument
       attachments={

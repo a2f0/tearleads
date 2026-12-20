@@ -306,7 +306,7 @@ export function useNoteEditorFields(
     attach: attachFiles,
     attachFailed,
     reportAttachFailed,
-  } = useWatchedAttach(attachStoredFiles);
+  } = useWatchedAttach(localId, attachStoredFiles);
   const previewNotice = useMemo(
     () => ({ attachFailed, blobStore, engineClient }),
     [attachFailed, blobStore, engineClient],

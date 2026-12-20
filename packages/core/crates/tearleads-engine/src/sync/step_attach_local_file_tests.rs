@@ -1,6 +1,5 @@
 //! Local attachment files are named after their content, so two notes with the
-//! same file share one. These tests cover what a download may delete and when a
-//! file that is gone is fetched again.
+//! same file share one. These tests cover what a download may delete.
 
 #![allow(
     clippy::unwrap_used,
