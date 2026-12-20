@@ -88,6 +88,8 @@ mod keepass_map_tests;
 #[cfg(test)]
 mod keepass_tests;
 #[cfg(test)]
+mod online_sync_doc_lanes_tests;
+#[cfg(test)]
 mod online_sync_keys_tests;
 #[cfg(test)]
 mod online_sync_lanes_tests;

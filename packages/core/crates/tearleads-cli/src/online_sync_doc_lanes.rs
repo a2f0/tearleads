@@ -3,9 +3,13 @@
 
 use std::time::Instant;
 
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::checkpoints::{
+    get_document_purge_checkpoint, list_access_manifest_checkpoints_of_object,
+};
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 use tearleads_host::account_store::NativeAccountStore;
 
@@ -20,10 +24,30 @@ use crate::trace::Tracer;
 
 const DOCUMENT_PROJECTION_BATCH_SIZE: usize = 32;
 
+fn held_citations_has_object(held: &HeldProjectionCitations, object_id: &str) -> bool {
+    held.bundles.values().any(|bundle| {
+        bundle.pointer("/manifest/objectId").and_then(Value::as_str) == Some(object_id)
+    })
+}
+
+fn doc_checkpoint_fingerprint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+) -> Option<Vec<(i64, String)>> {
+    list_access_manifest_checkpoints_of_object(storage, "document", document_id)
+        .ok()
+        .map(|cps| {
+            cps.into_iter()
+                .map(|cp| (cp.epoch, cp.manifest_hash))
+                .collect()
+        })
+}
+
 impl CliSyncSession {
     /// Runs `sync_document_with_prefetch` and, when `isolate_on_refusal` is set
-    /// and a prefetched sibling batch fails with an item verification refusal,
-    /// retries the primary item alone so a poisoned sibling cannot refuse it.
+    /// and a prefetched sibling batch fails with an item verification refusal
+    /// before the primary projection commits, retries the primary item alone so
+    /// a poisoned sibling cannot refuse it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_doc_with_optional_isolation<S, H, K, C, R>(
         &mut self,
@@ -45,11 +69,22 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let had_extras = !prefetch.extra_prefetch_doc_ids.is_empty()
-            || !prefetch.extra_prefetch_meta_containers.is_empty();
+        let is_meta_batch = !prefetch.extra_prefetch_meta_containers.is_empty();
+        let had_extras = is_meta_batch || !prefetch.extra_prefetch_doc_ids.is_empty();
         let pull_only = prefetch.pull_only;
-        let trust_epoch_before = self.executor.trust_commit_epoch();
-        match self.executor.sync_document_with_prefetch(
+        let had_primary_before = if is_meta_batch {
+            self.executor
+                .cached_verified_container_projection(local_id)
+                .is_some()
+        } else if had_extras {
+            held_citations_has_object(&self.held_citations, document_id)
+        } else {
+            false
+        };
+        let doc_cp_before = (had_extras && !is_meta_batch)
+            .then(|| doc_checkpoint_fingerprint(storage, document_id))
+            .flatten();
+        let res = self.executor.sync_document_with_prefetch(
             storage,
             client,
             crypto,
@@ -60,16 +95,30 @@ impl CliSyncSession {
             document_id,
             prefetch,
             now_iso,
-        ) {
-            // Only isolate and retry when the refusal happened before the
-            // primary projection committed (never after projection succeeded
-            // and moved into `DrainPull`).
-            Err(err)
-                if isolate_on_refusal
-                    && had_extras
-                    && self.executor.trust_commit_epoch() == trust_epoch_before
-                    && is_item_verification_refusal(&err) =>
-            {
+        );
+        match res {
+            Err(err) if isolate_on_refusal && had_extras && is_item_verification_refusal(&err) => {
+                // Only skip isolated retry when the primary projection itself
+                // already committed (not merely because a peer chain or vouched
+                // policy signer committed earlier during batch warmup).
+                let primary_projection_committed = if is_meta_batch {
+                    !had_primary_before
+                        && self
+                            .executor
+                            .cached_verified_container_projection(local_id)
+                            .is_some()
+                } else {
+                    let gained_bundle = !had_primary_before
+                        && held_citations_has_object(&self.held_citations, document_id);
+                    let advanced_cp = doc_cp_before.is_some_and(|before| {
+                        doc_checkpoint_fingerprint(storage, document_id)
+                            .is_some_and(|after| after != before)
+                    });
+                    gained_bundle || advanced_cp
+                };
+                if primary_projection_committed {
+                    return Err(err);
+                }
                 self.executor.sync_document_with_prefetch(
                     storage,
                     client,

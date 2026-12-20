@@ -7,6 +7,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, delete_containers_cascade, get_container, list_all_containers,
 };
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
@@ -94,9 +95,12 @@ where
         .collect();
     if !out_of_scope_roots.is_empty() {
         let refs: Vec<&str> = out_of_scope_roots.iter().map(String::as_str).collect();
-        delete_containers_cascade(storage, &refs)?;
-        clear_unverified_container_organizations(storage, &refs)?;
-        let _ = delete_container_sync_watermark(storage, &ContainerSyncLane::Parent(None))?;
+        run_in_savepoint(storage, "prune_out_of_scope_roots", |tx| {
+            delete_containers_cascade(tx, &refs)?;
+            clear_unverified_container_organizations(tx, &refs)?;
+            let _ = delete_container_sync_watermark(tx, &ContainerSyncLane::Parent(None))?;
+            Ok(())
+        })?;
     }
 
     let root_outcome = root_res?;

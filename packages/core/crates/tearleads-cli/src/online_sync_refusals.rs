@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
 use tearleads_client::repos::container_reconcile::forget_unheld_container_metadata_revalidations;
@@ -21,6 +20,7 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::sync::SyncError;
 
 use crate::error::CliError;
@@ -251,10 +251,6 @@ pub(crate) fn prune_unverified_refused_containers<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let ids: Vec<&str> = to_delete.iter().map(|c| c.id.as_str()).collect();
-    delete_containers_cascade(storage, &ids)?;
-    clear_unverified_container_organizations(storage, &ids)?;
-    let _ = forget_unheld_container_metadata_revalidations(storage)?;
-
     let mut parent_lanes: BTreeSet<Option<String>> = BTreeSet::new();
     for ctr in &to_delete {
         let _ = parent_lanes.insert(ctr.parent_id.clone());
@@ -262,9 +258,16 @@ pub(crate) fn prune_unverified_refused_containers<S: StoragePort + ?Sized>(
             let _ = parent_lanes.insert(None);
         }
     }
-    for parent_id in parent_lanes {
-        let _ = delete_container_sync_watermark(storage, &ContainerSyncLane::Parent(parent_id))?;
-    }
+    run_in_savepoint(storage, "prune_refused_ctrs", |tx| {
+        delete_containers_cascade(tx, &ids)?;
+        clear_unverified_container_organizations(tx, &ids)?;
+        let _ = forget_unheld_container_metadata_revalidations(tx)?;
+        for parent_id in &parent_lanes {
+            let _ =
+                delete_container_sync_watermark(tx, &ContainerSyncLane::Parent(parent_id.clone()))?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -275,7 +278,7 @@ pub(crate) fn prune_unverified_refused_containers<S: StoragePort + ?Sized>(
 pub(crate) fn clear_unverified_container_organizations<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_ids: &[&str],
-) -> Result<(), CliError> {
+) -> Result<(), RepoError> {
     for id in container_ids {
         if !list_access_manifest_checkpoints_of_object(storage, "container", id)?.is_empty() {
             continue;
