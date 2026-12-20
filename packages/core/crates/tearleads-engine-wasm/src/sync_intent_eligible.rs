@@ -162,13 +162,13 @@ fn select_move_intent<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        if has_unsynced_container_create_intent(storage, &intent.subject_id)?
-            || container_takes_nothing_yet(storage, &intent.target_container_id)?
-        {
+        if has_unsynced_container_create_intent(storage, &intent.subject_id)? {
             continue;
         }
-        if get_container(storage, &intent.target_container_id)?
-            .is_some_and(|dst| dst.server_created_at.is_none())
+        if !tearleads_engine::editing::is_cancelled(&intent)
+            && (container_takes_nothing_yet(storage, &intent.target_container_id)?
+                || get_container(storage, &intent.target_container_id)?
+                    .is_some_and(|dst| dst.server_created_at.is_none()))
         {
             continue;
         }
@@ -192,36 +192,11 @@ fn select_placement_intent<S: StoragePort + ?Sized>(
         MAX_INTENT_SCAN,
     )? {
         if let Some(dst) = get_container(storage, &intent.target_container_id)?
-            && (engine.is_organization_sync_blocked(&dst.organization_id)
-                || dst.server_created_at.is_none())
+            && engine.is_organization_sync_blocked(&dst.organization_id)
         {
             continue;
         }
-        if has_unsynced_container_create_intent(storage, &intent.target_container_id)? {
-            continue;
-        }
-        let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
-            .remove(&intent.id)
-            .unwrap_or_default();
-        // Without a list, the entry moves the note into the folder that it names.
-        let mut blocked_local =
-            targets.is_empty() && container_waits_for_move(storage, &intent.target_container_id)?;
-        for t in &targets {
-            // A folder that the note stays in gets nothing new, so its move is no reason.
-            let folder = &t.container_id;
-            let waits = match t.operation {
-                IntentLinkOperation::Link => container_takes_nothing_yet(storage, folder)?,
-                IntentLinkOperation::Keep => has_unsynced_container_create_intent(storage, folder)?,
-                IntentLinkOperation::Unlink => continue,
-            };
-            if waits
-                || get_container(storage, folder)?.is_some_and(|c| c.server_created_at.is_none())
-            {
-                blocked_local = true;
-                break;
-            }
-        }
-        if blocked_local {
+        if is_placement_intent_blocked(storage, &intent)? {
             continue;
         }
         if let Some(intent) = runtime.unless_refused_before(intent, later) {
@@ -229,6 +204,42 @@ fn select_placement_intent<S: StoragePort + ?Sized>(
         }
     }
     Ok(None)
+}
+
+fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+) -> Result<bool, SyncError> {
+    if tearleads_engine::editing::is_cancelled(intent) {
+        return Ok(false);
+    }
+    if get_container(storage, &intent.target_container_id)?
+        .is_some_and(|dst| dst.server_created_at.is_none())
+        || has_unsynced_container_create_intent(storage, &intent.target_container_id)?
+    {
+        return Ok(true);
+    }
+    let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
+        .remove(&intent.id)
+        .unwrap_or_default();
+    // Without a list, the entry moves the note into the folder that it names.
+    if targets.is_empty() && container_waits_for_move(storage, &intent.target_container_id)? {
+        return Ok(true);
+    }
+    for t in &targets {
+        // `Keep` can be a taken-back `Unlink` that may still re-link into the folder.
+        let folder = &t.container_id;
+        let waits = match t.operation {
+            IntentLinkOperation::Link | IntentLinkOperation::Keep => {
+                container_takes_nothing_yet(storage, folder)?
+            }
+            IntentLinkOperation::Unlink | IntentLinkOperation::Undo => continue,
+        };
+        if waits || get_container(storage, folder)?.is_some_and(|c| c.server_created_at.is_none()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(

@@ -322,7 +322,7 @@ impl WasmSyncRuntime {
             effects,
         )?;
         self.requeue_interrupted_op(host, op, effects)
-            .and_then(|op| encode_cancelled_workflow(op, CancelReason::SessionRefused))
+            .and_then(|op| encode_cancelled_workflow(host, op, CancelReason::SessionRefused))
     }
 
     fn finish_http_op<H: EngineHostCallbacks>(
@@ -342,12 +342,12 @@ impl WasmSyncRuntime {
             op
         };
         if op.reads_for_another_user(self.engine.session().map(|s| s.user_id.as_str())) {
-            return encode_cancelled_workflow(op, CancelReason::UserChanged);
+            return encode_cancelled_workflow(host, op, CancelReason::UserChanged);
         }
         // Its result has no error code, so it ends the way a read cut short for
         // the renewal does, which its caller can tell from any other failure.
         if session_refused && op.reports_refused_session_by_message() {
-            return encode_cancelled_workflow(op, CancelReason::SessionRefused);
+            return encode_cancelled_workflow(host, op, CancelReason::SessionRefused);
         }
         match op {
             PendingHttpOp::MintWsTicket { .. } => {

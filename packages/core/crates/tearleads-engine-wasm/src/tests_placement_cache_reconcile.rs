@@ -120,8 +120,8 @@ fn stale_cache_evicts_before_403_and_unreconciled_park_survives_noop_relink() {
 }
 
 #[test]
-fn canceling_pending_placement_move_wakes_owed_document_lane_revalidation() {
-    let (host, mut state, _, _) = setup_placement_doc_and_folders(
+fn moving_back_pending_placement_wakes_owed_doc_revalidation() {
+    let (host, mut state, doc, _) = setup_placement_doc_and_folders(
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")],
         MOVE_DOC_ID,
         MOVE_F1,
@@ -142,23 +142,20 @@ fn canceling_pending_placement_move_wakes_owed_document_lane_revalidation() {
         .unwrap();
     }
 
-    // Cancel the pending F1 -> F2 move before replay; no intent remains, and the owed
-    // document-lane revalidation for F3 must be queued immediately.
-    let cancel = relink_move(&host, &mut state, MOVE_F2, MOVE_F1);
-    assert_eq!(cancel["changed"], json!(true));
-    assert_eq!(cancel["intentEnqueued"], json!(false));
+    // Take back F1 -> F2; one read settles it and wakes owed F3 revalidation.
+    let back = relink_move(&host, &mut state, MOVE_F2, MOVE_F1);
+    assert_eq!(back["changed"], json!(true));
+    assert_eq!(back["intentEnqueued"], json!(true));
 
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let (_, _, url1, _) = find_http_effect(&s1).expect("owed document lane crawl");
-    assert!(
-        url1.contains("/containers/documents/query"),
-        "expected owed document lane crawl after move cancel, got {url1}"
-    );
+    let read = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (head, _, url, _) = find_http_effect(&read).expect("doc head");
+    assert!(url.contains("/documents/writer-projections/query"), "{url}");
+    let s1 = deliver_http_json(&host, &mut state, head, 200, &doc.projection);
+    assert_no_placement_intent(&host, MOVE_DOC_ID);
+    let (_, _, url1, _) = find_http_effect(&s1).expect("owed crawl");
+    assert!(url1.contains("/containers/documents/query"), "{url1}");
     let body = first_http_body_utf8(&s1);
-    assert!(
-        body.contains(MOVE_F3),
-        "expected owed container {MOVE_F3} in query body, got {body}"
-    );
+    assert!(body.contains(MOVE_F3), "{body}");
 }
 
 fn assert_mid_flight_document_link_eviction_skips_reconcile(

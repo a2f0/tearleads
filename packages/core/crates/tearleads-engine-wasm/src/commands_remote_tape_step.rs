@@ -14,8 +14,8 @@ use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_rotation_marker::{
-    OrgAttemptReplayState, YieldPrecommit, keep_yield_precommit, read_yield_precommit,
-    refuse_unmarked_request, restore_org_attempt_for_replay,
+    TapePrecommitReplay, YieldPrecommit, cleanup_refused_precommit, keep_yield_precommit,
+    read_yield_precommit, refuse_unmarked_request, restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{
@@ -55,6 +55,12 @@ impl WasmSyncRuntime {
             response,
         });
         if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
+            let mut storage = HostStoragePort::new(host);
+            let _ = cleanup_refused_precommit(
+                &mut storage,
+                &st.run.precommit_replay,
+                &st.run.completed,
+            );
             let committed = st
                 .run
                 .completed
@@ -69,6 +75,12 @@ impl WasmSyncRuntime {
             ));
         }
         if st.run.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
+            let mut storage = HostStoragePort::new(host);
+            let _ = cleanup_refused_precommit(
+                &mut storage,
+                &st.run.precommit_replay,
+                &st.run.completed,
+            );
             return Some(encode_step_limit_result(
                 kind,
                 operation,
@@ -79,6 +91,12 @@ impl WasmSyncRuntime {
         match self.run_workflow_step(host, &mut st.run) {
             RemoteStepOutcome::Yield(next_request) => {
                 if st.run.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
+                    let mut storage = HostStoragePort::new(host);
+                    let _ = cleanup_refused_precommit(
+                        &mut storage,
+                        &st.run.precommit_replay,
+                        &st.run.completed,
+                    );
                     return Some(encode_step_limit_result(
                         kind,
                         operation,
@@ -133,7 +151,7 @@ impl WasmSyncRuntime {
         input: &TapeStepInput<'_>,
         completed: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
-        org_attempt_replay: &mut Option<Box<OrgAttemptReplayState>>,
+        precommit_replay: &mut TapePrecommitReplay,
     ) -> RemoteStepOutcome {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(input.now_ms);
@@ -153,9 +171,7 @@ impl WasmSyncRuntime {
         let mut captured_keying_err: Option<SyncError> = None;
         let mut precommit = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
-            if let Some(replay) = org_attempt_replay.as_deref()
-                && let Err(err) = restore_org_attempt_for_replay(tx, replay)
-            {
+            if let Err(err) = restore_precommit_for_replay(tx, precommit_replay) {
                 return refuse_unmarked_request(&err, completed);
             }
             let mut http = StepHttpPort::tape(std::mem::take(completed));
@@ -187,15 +203,23 @@ impl WasmSyncRuntime {
             )
         });
         if let Some(precommit) = &precommit
+            && completed.len() < MAX_REMOTE_WORKFLOW_STEPS
             && let Err(err) = keep_yield_precommit(
                 &mut storage,
                 &api_origin,
                 precommit,
+                completed.len(),
                 input.now_iso,
-                org_attempt_replay,
+                precommit_replay,
             )
         {
             step_result = refuse_unmarked_request(&err, completed);
+        }
+        if matches!(
+            step_result,
+            RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
+        ) {
+            let _ = cleanup_refused_precommit(&mut storage, precommit_replay, completed);
         }
         if let Some(ref err) = captured_keying_err {
             record_workflow_keying_incident(

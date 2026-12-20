@@ -347,18 +347,14 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
         "container_move_in_flight",
         "move",
     )?;
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let mut storage = HostStoragePort::new(host);
-    let mut rng = HostRng::new(host);
-    let res = move_container(
-        &mut storage,
-        &mut rng,
-        container_id,
-        target_parent_id,
-        &now_iso,
-    )
-    .map_err(|e| map_editing_error(&e))?;
-    // Moved back by hand, the folder has no entry any more, but what waited for it has.
+    let (now, mut storage, mut rng) = (
+        format_epoch_ms_iso(host.now_ms()),
+        HostStoragePort::new(host),
+        HostRng::new(host),
+    );
+    let res = move_container(&mut storage, &mut rng, container_id, target_parent_id, &now)
+        .map_err(|e| map_editing_error(&e))?;
+    // Moving or re-targeting the folder clears any prior refusal backoff and wakes replay.
     if res.moved || res.intent_enqueued {
         clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);
         auto_enqueue_local_intents(state);
@@ -386,9 +382,12 @@ pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
         "container_move_in_flight",
         "cancel move for",
     )?;
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let mut storage = HostStoragePort::new(host);
-    let res = cancel_container_move(&mut storage, container_id, &now_iso)
+    let (now, mut storage, mut rng) = (
+        format_epoch_ms_iso(host.now_ms()),
+        HostStoragePort::new(host),
+        HostRng::new(host),
+    );
+    let res = cancel_container_move(&mut storage, &mut rng, container_id, &now)
         .map_err(|e| map_editing_error(&e))?;
     if res.cancelled {
         clear_refused_move_for_state(state, LocalIntentLane::ContainerMove, container_id);

@@ -230,7 +230,7 @@ impl WasmSyncRuntime {
             &input,
             &mut run.completed,
             &mut run.rng_tape,
-            &mut run.org_attempt_replay,
+            &mut run.precommit_replay,
         )
     }
 
