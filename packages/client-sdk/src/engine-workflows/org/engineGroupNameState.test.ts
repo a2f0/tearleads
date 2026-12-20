@@ -127,6 +127,22 @@ describe("readGroupNames", () => {
     expect(keySources).toHaveLength(1);
   });
 
+  test("a refused source of keys is not a refused group", async () => {
+    const asked: string[] = [];
+    const refusedSource = async () => {
+      asked.push("refused");
+      throw refusal({ status: 403 });
+    };
+    const missed = await read(new Map(), [noKey, noKey], [refusedSource]);
+    expect(isGroupNameDue(missed, KEY_STATES, Number.MAX_VALUE)).toBe(true);
+
+    const next = async () => asked.push("next");
+    const outcomes = [noKey, noKey, "Family"];
+    const opened = await read(new Map(), outcomes, [refusedSource, next]);
+    expect(opened).toEqual({ name: "Family", status: "opened" });
+    expect(asked).toEqual(["refused", "refused", "next"]);
+  });
+
   test("twenty groups that fail cost a server little more than one", async () => {
     const groups = Array.from({ length: 20 }, (_, index) => `group-${index}`);
     const one = await readsDuring(60, ["group-0"], groups);

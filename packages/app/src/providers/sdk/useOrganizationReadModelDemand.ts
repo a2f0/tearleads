@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
+import { createGroupNameRetry } from "./groupNameRetryMachine";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import { useTearleads } from "./TearleadsProvider";
 
@@ -99,9 +100,8 @@ function subscribeEngineOrgReadModelDemand(
   let active = true;
   let requestSeq = 0;
   let initialSyncTriggered = false;
-  let retryAt = Number.POSITIVE_INFINITY;
-  const loadFromEngine = () => {
-    retryAt = Number.POSITIVE_INFINITY;
+  const loadFromEngine = (retry: boolean) => {
+    nameRetry.send({ retry, type: "read-started" });
     const seq = ++requestSeq;
     const isCurrent = () => active && seq === requestSeq;
     void loadEngineOrgReadModelProjection({
@@ -114,7 +114,9 @@ function subscribeEngineOrgReadModelDemand(
         initialSyncTriggered = true;
       },
       onNamesMissed: (delayMs) => {
-        if (isCurrent()) retryAt = Date.now() + delayMs;
+        if (!isCurrent()) return;
+        const retryAt = Date.now() + delayMs;
+        nameRetry.send({ retryAt, type: "names-missed" });
       },
       onProjection,
       tearleads,
@@ -128,17 +130,21 @@ function subscribeEngineOrgReadModelDemand(
         );
     });
   };
-  const unsubscribe = engineClient.subscribe("org-manager", loadFromEngine);
+  const nameRetry = createGroupNameRetry(() => loadFromEngine(true));
+  const unsubscribe = engineClient.subscribe("org-manager", () =>
+    loadFromEngine(false),
+  );
   // A finished sync may have brought what a group name was missing.
-  const unsubscribeSync = engineClient.subscribe("explorer", () => {
-    if (!document.hidden && Date.now() >= retryAt) loadFromEngine();
-  });
-  loadFromEngine();
+  const unsubscribeSync = engineClient.subscribe("explorer", () =>
+    nameRetry.send({ type: "sync-finished" }),
+  );
+  loadFromEngine(false);
   return () => {
     active = false;
     requestSeq += 1;
     unsubscribe();
     unsubscribeSync();
+    nameRetry.stop();
   };
 }
 

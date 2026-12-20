@@ -150,7 +150,8 @@ async function openWithKeySources(
     } catch (error: unknown) {
       const bringKey = isUnreadable(error) ? undefined : keySources.shift();
       if (!bringKey) throw error;
-      await bringKey();
+      // Its failure is not the group's: the next attempt to open says what is missing.
+      await bringKey().catch(() => undefined);
     }
   }
 }

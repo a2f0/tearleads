@@ -9,6 +9,7 @@ import * as TearleadsProvider from "./TearleadsProvider";
 import { useOrganizationReadModelDemand } from "./useOrganizationReadModelDemand";
 
 const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
+const OTHER_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000002";
 const ME = "00000000-0000-4000-8000-00000000000a";
 const GROUP = "00000000-0000-4000-8000-00000000000c";
 const STATE = "a".repeat(64);
@@ -101,8 +102,13 @@ function install() {
     infra: { dbStatus: "ready" },
     state: { domainScope: createDomainScope(), online: true },
   } as unknown as RuntimeSnapshot;
-  const view = renderHook(() =>
-    useOrganizationReadModelDemand({ appData, enabled: true }),
+  const view = renderHook(
+    (auth) =>
+      useOrganizationReadModelDemand({
+        appData: { ...appData, auth: { ...appData.auth, ...auth } },
+        enabled: true,
+      }),
+    { initialProps: {} as Partial<RuntimeSnapshot["auth"]> },
   );
   const shownName = () => view.result.current.projection?.groups[0]?.name;
   return { client, dispatch, listeners, shownName, syncAfter, view };
@@ -123,16 +129,72 @@ test("a missed group name is read again after a sync, but not at once", async ()
   expect(dispatch).toHaveBeenCalledTimes(2);
 });
 
-test("a page that is hidden or gone does not ask again", async () => {
+test("a sync that finishes during the pause is not forgotten", async () => {
+  const { client, dispatch, listeners, shownName, syncAfter } = install();
+  await waitFor(() => expect(shownName()).toBe(""));
+  // No other sync follows. The same one may have changed the organization, too.
+  await syncAfter(9.9);
+  await act(async () => listeners.get("org-manager")?.());
+  expect(dispatch).toHaveBeenCalledTimes(2);
+  expect(shownName()).toBe("");
+
+  cacheEngineCustomGroupName(client, GROUP, STATE, "Family");
+  setSystemTime(START + 10_000);
+  await waitFor(() => expect(shownName()).toBe("Family"));
+  expect(dispatch).toHaveBeenCalledTimes(3);
+});
+
+test("a sync that finishes while the names are read is not forgotten", async () => {
+  const { client, dispatch, listeners, shownName } = install();
+  listeners.get("explorer")?.();
+  await waitFor(() => expect(shownName()).toBe(""));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+
+  cacheEngineCustomGroupName(client, GROUP, STATE, "Family");
+  setSystemTime(START + 10_000);
+  hideDocument();
+  document.dispatchEvent(new Event("visibilitychange"));
+  showDocument();
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(shownName()).toBe("Family"));
+  expect(dispatch).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["another organization", { organizationId: OTHER_ORGANIZATION_ID }, 2],
+  ["nobody", { isAuthenticated: false }, 1],
+] as const)(
+  "a sync is forgotten when the page turns to %s",
+  async (_, auth, reads) => {
+    const { dispatch, shownName, syncAfter, view } = install();
+    await waitFor(() => expect(shownName()).toBe(""));
+    await syncAfter(9.9);
+    await act(async () => view.rerender(auth));
+    expect(dispatch).toHaveBeenCalledTimes(reads);
+    setSystemTime(START + 600_000);
+    await act(async () => Bun.sleep(150));
+    expect(dispatch).toHaveBeenCalledTimes(reads);
+  },
+);
+
+test("a hidden page asks again once it is shown, and a closed one never", async () => {
   const { dispatch, listeners, shownName, syncAfter, view } = install();
   await waitFor(() => expect(shownName()).toBe(""));
   hideDocument();
   await syncAfter(60);
   expect(dispatch).toHaveBeenCalledTimes(1);
   showDocument();
-  await syncAfter(61);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
   expect(dispatch).toHaveBeenCalledTimes(2);
 
+  // The second miss costs 20 seconds. The page is closed while it waits for them.
+  await syncAfter(79.9);
   view.unmount();
   expect(listeners.size).toBe(0);
+  setSystemTime(START + 80_000);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await Bun.sleep(150);
+  expect(dispatch).toHaveBeenCalledTimes(2);
 });
