@@ -1,5 +1,12 @@
 //! Repositories for `user_device_enrollments` and `pending_personal_org_rotations`.
 
+#[path = "device_enrollment_precommit.rs"]
+mod precommit;
+
+pub use precommit::{
+    restore_pending_personal_org_rotation, restore_precommitted_user_device_enrollment,
+};
+
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
@@ -229,6 +236,68 @@ fn validate_enrollment_transition(
     }
 }
 
+fn scrubbed_removed_row(
+    next: &UserDeviceEnrollment,
+    chain_version: i64,
+    chain_state_hash: String,
+) -> UserDeviceEnrollment {
+    UserDeviceEnrollment {
+        identity_trust_domain: next.identity_trust_domain.clone(),
+        user_id: next.user_id.clone(),
+        status: DeviceEnrollmentStatus::Removed,
+        device_id: next.device_id.clone(),
+        signing_public_key: String::new(),
+        signing_private_key: String::new(),
+        encapsulation_public_key: String::new(),
+        encapsulation_secret_key: String::new(),
+        key_epoch_secrets: "[]".to_owned(),
+        chain_version,
+        chain_state_hash,
+        updated_at: next.updated_at.clone(),
+    }
+}
+
+fn write_enrollment_row<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    persisted: &UserDeviceEnrollment,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        tx,
+        r#"INSERT INTO "user_device_enrollments"
+             (identity_trust_domain, user_id, status, device_id,
+              signing_public_key, signing_private_key,
+              encapsulation_public_key, encapsulation_secret_key,
+              key_epoch_secrets, chain_version, chain_state_hash, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+           ON CONFLICT (identity_trust_domain, user_id) DO UPDATE SET
+             status = excluded.status,
+             device_id = excluded.device_id,
+             signing_public_key = excluded.signing_public_key,
+             signing_private_key = excluded.signing_private_key,
+             encapsulation_public_key = excluded.encapsulation_public_key,
+             encapsulation_secret_key = excluded.encapsulation_secret_key,
+             key_epoch_secrets = excluded.key_epoch_secrets,
+             chain_version = excluded.chain_version,
+             chain_state_hash = excluded.chain_state_hash,
+             updated_at = excluded.updated_at"#,
+        vec![
+            SqlValue::Text(persisted.identity_trust_domain.clone()),
+            SqlValue::Text(persisted.user_id.clone()),
+            SqlValue::Text(persisted.status.as_str().to_owned()),
+            SqlValue::Text(persisted.device_id.clone()),
+            SqlValue::Text(persisted.signing_public_key.clone()),
+            SqlValue::Text(persisted.signing_private_key.clone()),
+            SqlValue::Text(persisted.encapsulation_public_key.clone()),
+            SqlValue::Text(persisted.encapsulation_secret_key.clone()),
+            SqlValue::Text(persisted.key_epoch_secrets.clone()),
+            SqlValue::Integer(persisted.chain_version),
+            SqlValue::Text(persisted.chain_state_hash.clone()),
+            SqlValue::Text(persisted.updated_at.clone()),
+        ],
+    )?;
+    Ok(())
+}
+
 /// Saves or transitions a `user_device_enrollments` row inside a `SAVEPOINT`,
 /// enforcing the monotonic device-chain and removal-scrubbing invariants.
 ///
@@ -256,20 +325,7 @@ pub fn save_user_device_enrollment<S: StoragePort + ?Sized>(
         let (final_version, final_hash) =
             validate_enrollment_transition(existing.as_ref(), next, allow_recovery_replacement)?;
         let persisted = if next.status == DeviceEnrollmentStatus::Removed {
-            UserDeviceEnrollment {
-                identity_trust_domain: next.identity_trust_domain.clone(),
-                user_id: next.user_id.clone(),
-                status: DeviceEnrollmentStatus::Removed,
-                device_id: next.device_id.clone(),
-                signing_public_key: String::new(),
-                signing_private_key: String::new(),
-                encapsulation_public_key: String::new(),
-                encapsulation_secret_key: String::new(),
-                key_epoch_secrets: "[]".to_owned(),
-                chain_version: final_version,
-                chain_state_hash: final_hash,
-                updated_at: next.updated_at.clone(),
-            }
+            scrubbed_removed_row(next, final_version, final_hash)
         } else {
             UserDeviceEnrollment {
                 chain_version: final_version,
@@ -277,40 +333,7 @@ pub fn save_user_device_enrollment<S: StoragePort + ?Sized>(
                 ..next.clone()
             }
         };
-        let _ = exec_sql(
-            tx,
-            r#"INSERT INTO "user_device_enrollments"
-                 (identity_trust_domain, user_id, status, device_id,
-                  signing_public_key, signing_private_key,
-                  encapsulation_public_key, encapsulation_secret_key,
-                  key_epoch_secrets, chain_version, chain_state_hash, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-               ON CONFLICT (identity_trust_domain, user_id) DO UPDATE SET
-                 status = excluded.status,
-                 device_id = excluded.device_id,
-                 signing_public_key = excluded.signing_public_key,
-                 signing_private_key = excluded.signing_private_key,
-                 encapsulation_public_key = excluded.encapsulation_public_key,
-                 encapsulation_secret_key = excluded.encapsulation_secret_key,
-                 key_epoch_secrets = excluded.key_epoch_secrets,
-                 chain_version = excluded.chain_version,
-                 chain_state_hash = excluded.chain_state_hash,
-                 updated_at = excluded.updated_at"#,
-            vec![
-                SqlValue::Text(persisted.identity_trust_domain.clone()),
-                SqlValue::Text(persisted.user_id.clone()),
-                SqlValue::Text(persisted.status.as_str().to_owned()),
-                SqlValue::Text(persisted.device_id.clone()),
-                SqlValue::Text(persisted.signing_public_key.clone()),
-                SqlValue::Text(persisted.signing_private_key.clone()),
-                SqlValue::Text(persisted.encapsulation_public_key.clone()),
-                SqlValue::Text(persisted.encapsulation_secret_key.clone()),
-                SqlValue::Text(persisted.key_epoch_secrets.clone()),
-                SqlValue::Integer(persisted.chain_version),
-                SqlValue::Text(persisted.chain_state_hash.clone()),
-                SqlValue::Text(persisted.updated_at.clone()),
-            ],
-        )?;
+        write_enrollment_row(tx, &persisted)?;
         Ok(persisted)
     })
 }

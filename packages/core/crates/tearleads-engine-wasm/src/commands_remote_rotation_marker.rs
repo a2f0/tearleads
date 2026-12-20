@@ -8,16 +8,14 @@
 //!   `CreateOrganization`), so an app that closes while `POST /organizations`
 //!   is in flight replays the same signed request instead of creating a second
 //!   organization.
+//! - A pending device enrollment (`EnrollDevice` / `RecoverWithSeedPhrase`),
+//!   so an app that closes while `PUT /auth/device-state` is in flight reuses
+//!   the stored keys instead of enrolling a second device, while a clear `4xx`
+//!   server refusal erases those pending keys.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
-use tearleads_client::repos::device_enrollments::{
-    get_pending_personal_org_rotation, mark_pending_personal_org_rotation,
-};
-use tearleads_client::repos::org_ops::{
-    OrganizationProvisioningAttempt, delete_org_provisioning_attempt,
-    get_org_provisioning_attempt_by_organization_id, upsert_org_provisioning_attempt,
-};
+use tearleads_client::repos::{device_enrollments as enroll_repo, org_ops};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::auth::unanswered_rotation::{UnansweredRotation, settle_unanswered_rotation};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -26,6 +24,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
+use crate::commands_remote_enrollment_precommit as enroll_precommit;
 use crate::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, exec_flush_personal_org_rotation,
 };
@@ -44,7 +43,7 @@ use crate::sync_effects::StepHttpPort;
 pub(crate) struct OrgAttemptReplayState {
     user_id: String,
     last_replaced_organization_id: String,
-    prior: Option<OrganizationProvisioningAttempt>,
+    prior: Option<org_ops::OrganizationProvisioningAttempt>,
 }
 
 /// Restores `organization_provisioning_attempts` inside a tape-replay savepoint
@@ -53,16 +52,55 @@ pub(crate) fn restore_org_attempt_for_replay<S: StoragePort + ?Sized>(
     tx: &mut S,
     replay: &OrgAttemptReplayState,
 ) -> Result<(), SyncError> {
-    let _ = delete_org_provisioning_attempt(
+    let _ = org_ops::delete_org_provisioning_attempt(
         tx,
         &replay.last_replaced_organization_id,
         &replay.user_id,
         None,
     )?;
     if let Some(prior) = &replay.prior {
-        let _ = upsert_org_provisioning_attempt(tx, prior)?;
+        let _ = org_ops::upsert_org_provisioning_attempt(tx, prior)?;
     }
     Ok(())
+}
+
+/// Pre-workflow snapshots held on [`crate::remote_tape::TapeRun`] so tape
+/// replays observe the exact pre-workflow SQLite rows and refused pre-commits
+/// can be cleaned up cleanly.
+#[derive(Default)]
+pub(crate) struct TapePrecommitReplay {
+    pub(crate) org_attempt: Option<Box<OrgAttemptReplayState>>,
+    pub(crate) device_enrollment: Option<Box<enroll_precommit::DeviceEnrollmentReplayState>>,
+}
+
+/// Restores all pre-committed tables inside a tape-replay savepoint to the
+/// state that existed before this tape run first pre-committed any row.
+pub(crate) fn restore_precommit_for_replay<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    replay: &TapePrecommitReplay,
+) -> Result<(), SyncError> {
+    if let Some(org) = replay.org_attempt.as_deref() {
+        restore_org_attempt_for_replay(tx, org)?;
+    }
+    if let Some(enrollment) = replay.device_enrollment.as_deref() {
+        enroll_precommit::restore_enrollment_for_replay(tx, enrollment)?;
+    }
+    Ok(())
+}
+
+/// Cleans up pre-committed candidate keys when a workflow ends without
+/// succeeding and every mutating commit step received a clear `4xx` refusal.
+pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    replay: &TapePrecommitReplay,
+    completed: &[RecordedHttpStep],
+) -> Result<bool, SyncError> {
+    if let Some(enrollment) = replay.device_enrollment.as_deref() {
+        return enroll_precommit::erase_refused_pending_enrollment_if_clear(
+            storage, enrollment, completed,
+        );
+    }
+    Ok(false)
 }
 
 /// Durable row a step has written inside its savepoint, to be kept when its
@@ -72,7 +110,8 @@ pub(crate) enum YieldPrecommit {
         user_id: String,
         target_key_epoch: i64,
     },
-    OrgProvisioningAttempt(Box<OrganizationProvisioningAttempt>),
+    OrgProvisioningAttempt(Box<org_ops::OrganizationProvisioningAttempt>),
+    PendingDeviceEnrollment(Box<enroll_precommit::PendingDeviceEnrollmentPrecommit>),
 }
 
 fn is_org_create_request(request: &HttpRequest) -> bool {
@@ -103,13 +142,14 @@ fn read_org_provisioning_attempt<S: StoragePort + ?Sized>(
         .ok_or_else(|| {
             SyncError::protocol("organization creation request is missing organizationId")
         })?;
-    let attempt =
-        get_org_provisioning_attempt_by_organization_id(storage, user_id, organization_id)?
-            .ok_or_else(|| {
-                SyncError::protocol(
-                    "missing organization provisioning attempt before POST /organizations",
-                )
-            })?;
+    let attempt = org_ops::get_org_provisioning_attempt_by_organization_id(
+        storage,
+        user_id,
+        organization_id,
+    )?
+    .ok_or_else(|| {
+        SyncError::protocol("missing organization provisioning attempt before POST /organizations")
+    })?;
     Ok(Some(YieldPrecommit::OrgProvisioningAttempt(Box::new(
         attempt,
     ))))
@@ -124,23 +164,44 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
     request: &HttpRequest,
 ) -> Result<Option<YieldPrecommit>, SyncError> {
     match spec {
-        RemoteTapeSpec::AuthWorkflow(auth) => {
-            let (AuthWorkflowSpec::RemoveDevice { user_id, .. }
-            | AuthWorkflowSpec::RotateDeviceKeyEpoch { user_id, .. }) = &**auth
-            else {
-                return Ok(None);
-            };
-            if !is_mutating_http_request(request) {
-                return Ok(None);
+        RemoteTapeSpec::AuthWorkflow(auth) => match &**auth {
+            AuthWorkflowSpec::RemoveDevice { user_id, .. }
+            | AuthWorkflowSpec::RotateDeviceKeyEpoch { user_id, .. } => {
+                if !is_mutating_http_request(request) {
+                    return Ok(None);
+                }
+                let epoch =
+                    enroll_repo::get_pending_personal_org_rotation(storage, api_origin, user_id)?;
+                Ok(
+                    epoch.map(|target_key_epoch| YieldPrecommit::RotationMarker {
+                        user_id: user_id.clone(),
+                        target_key_epoch,
+                    }),
+                )
             }
-            let epoch = get_pending_personal_org_rotation(storage, api_origin, user_id)?;
-            Ok(
-                epoch.map(|target_key_epoch| YieldPrecommit::RotationMarker {
-                    user_id: user_id.clone(),
-                    target_key_epoch,
-                }),
-            )
-        }
+            AuthWorkflowSpec::EnrollDevice { user_id, .. } => {
+                Ok(enroll_precommit::read_pending_device_enrollment(
+                    storage,
+                    api_origin,
+                    Some(user_id),
+                    false,
+                    request,
+                )?
+                .map(|pre| YieldPrecommit::PendingDeviceEnrollment(Box::new(pre))))
+            }
+            AuthWorkflowSpec::RecoverWithSeedPhrase {
+                remove_other_devices,
+                ..
+            } => Ok(enroll_precommit::read_pending_device_enrollment(
+                storage,
+                api_origin,
+                None,
+                *remove_other_devices,
+                request,
+            )?
+            .map(|pre| YieldPrecommit::PendingDeviceEnrollment(Box::new(pre)))),
+            _ => Ok(None),
+        },
         RemoteTapeSpec::OrgWorkflow(org) => {
             let (OrgWorkflowSpec::ProvisionOrganization { user_id, .. }
             | OrgWorkflowSpec::CreateOrganization { user_id, .. }) = &**org
@@ -158,15 +219,16 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     precommit: &YieldPrecommit,
+    step_index: usize,
     now_iso: &str,
-    org_attempt_replay: &mut Option<Box<OrgAttemptReplayState>>,
+    replay: &mut TapePrecommitReplay,
 ) -> Result<(), SyncError> {
     match precommit {
         YieldPrecommit::RotationMarker {
             user_id,
             target_key_epoch,
         } => run_in_commit_savepoint(storage, |tx| {
-            Ok(mark_pending_personal_org_rotation(
+            Ok(enroll_repo::mark_pending_personal_org_rotation(
                 tx,
                 api_origin,
                 user_id,
@@ -176,20 +238,30 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
         }),
         YieldPrecommit::OrgProvisioningAttempt(attempt) => {
             let prior = run_in_commit_savepoint(storage, |tx| {
-                Ok(upsert_org_provisioning_attempt(tx, attempt)?)
+                Ok(org_ops::upsert_org_provisioning_attempt(tx, attempt)?)
             })?;
-            if let Some(state) = org_attempt_replay.as_deref_mut() {
+            if let Some(state) = replay.org_attempt.as_deref_mut() {
                 state
                     .last_replaced_organization_id
                     .clone_from(&attempt.replaced_organization_id);
             } else {
-                *org_attempt_replay = Some(Box::new(OrgAttemptReplayState {
+                replay.org_attempt = Some(Box::new(OrgAttemptReplayState {
                     user_id: attempt.user_id.clone(),
                     last_replaced_organization_id: attempt.replaced_organization_id.clone(),
                     prior,
                 }));
             }
             Ok(())
+        }
+        YieldPrecommit::PendingDeviceEnrollment(pre) => {
+            enroll_precommit::keep_pending_device_enrollment(
+                storage,
+                api_origin,
+                pre,
+                step_index,
+                now_iso,
+                &mut replay.device_enrollment,
+            )
         }
     }
 }

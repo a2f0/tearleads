@@ -25,13 +25,13 @@ use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
 
-fn open_db() -> NativeSqliteConnection {
+pub(super) fn open_db() -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
     conn
 }
 
-fn sample_enrollment(
+pub(super) fn sample_enrollment(
     device_id: &str,
     status: DeviceEnrollmentStatus,
     chain_version: i64,
