@@ -75,7 +75,7 @@ pub(crate) fn setup_authed_engine(
     (host, state, actor)
 }
 
-fn build_remote_signed_update(
+pub(crate) fn build_remote_signed_update(
     host: &NativeCallbackHost,
     org_id: &str,
     document_id: &str,
@@ -143,7 +143,7 @@ fn build_remote_signed_update(
     })
 }
 
-fn seed_synced_note(
+pub(crate) fn seed_synced_note(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     local_id: &str,
@@ -236,7 +236,7 @@ fn assert_expected_doc_sync_slices(step: &Value) {
     }
 }
 
-fn empty_sync_ok_response(committed: &[String]) -> Value {
+pub(crate) fn empty_sync_ok_response(committed: &[String]) -> Value {
     json!({
         "documentId": DOC_ID,
         "commitLsn": "0/0",
