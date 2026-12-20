@@ -378,6 +378,7 @@ impl GroupPolicyWarmupStep {
         }
     }
 
+    /// Uses and stages a verified group, unless this pass has a newer state of it.
     pub(super) fn record_staged_group(
         &mut self,
         principal_id: &str,
@@ -392,13 +393,16 @@ impl GroupPolicyWarmupStep {
                 "group {principal_id} is claimed for organization {organization_id} and for another"
             )));
         }
-        self.staged.stage_checkpoint(StagedPolicyCheckpoint {
+        let is_newest = self.staged.stage_checkpoint(StagedPolicyCheckpoint {
             principal_type: "group",
             principal_id: principal_id.to_owned(),
             organization_id: organization_id.to_owned(),
             version: ver_i64,
             state_hash: head_state_hash,
         });
+        if !is_newest {
+            return Ok(());
+        }
         let _ = self
             .working_policies
             .insert(policy_ref.principal_id.clone(), policy_ref.clone());

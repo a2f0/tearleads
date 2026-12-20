@@ -379,7 +379,7 @@ fn a_rejected_second_folder_does_not_undo_the_directory() {
             ("group", MEMBER_GRP),
             ("group", FOREIGN),
         ] {
-            staged.stage_checkpoint(checkpoint_of(principal_type, id, 1, 'a'));
+            let _ = staged.stage_checkpoint(checkpoint_of(principal_type, id, 1, 'a'));
         }
         let of = if needed { MEMBER_GRP } else { FOREIGN };
         let parent = (of.to_owned(), ADMIN_GRP.to_owned());
@@ -421,8 +421,15 @@ fn checkpoint_of(
 #[test]
 fn only_the_newest_state_of_a_policy_is_staged() {
     let mut staged = StagedGroupPolicyWarmup::default();
-    for (version, hash) in [(1, 'a'), (3, 'b'), (2, 'c'), (3, 'd')] {
-        staged.stage_checkpoint(checkpoint_of("group", MEMBER_GRP, version, hash));
+    for (version, hash, is_newest) in [
+        (1, 'a', true),
+        (3, 'b', true),
+        (3, 'b', true),
+        (2, 'c', false),
+        (3, 'd', true),
+    ] {
+        let state = checkpoint_of("group", MEMBER_GRP, version, hash);
+        assert_eq!(staged.stage_checkpoint(state), is_newest, "{hash}");
     }
     let kept = staged
         .checkpoints

@@ -153,7 +153,7 @@ impl GroupPolicyWarmupStep {
             Ok(directory) => {
                 self.keep_if_long(bundle, deps.env.now_iso);
                 let head = directory.head();
-                self.staged.stage_checkpoint(StagedPolicyCheckpoint {
+                let _ = self.staged.stage_checkpoint(StagedPolicyCheckpoint {
                     principal_type: "organization",
                     principal_id: organization_id.clone(),
                     organization_id: organization_id.clone(),

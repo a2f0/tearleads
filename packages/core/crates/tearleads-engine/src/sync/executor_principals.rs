@@ -57,21 +57,24 @@ impl StagedGroupPolicyWarmup {
             .map(|it| it.organization_id.as_str())
     }
 
-    /// Stages only the newest state of each policy. One pass can read a policy
-    /// twice, and the second answer can be the older one.
-    pub(super) fn stage_checkpoint(&mut self, checkpoint: StagedPolicyCheckpoint) {
+    /// Stages only the newest state of each policy, and returns whether this is it.
+    /// One pass can read a policy twice, and the second answer can be the older one.
+    pub(super) fn stage_checkpoint(&mut self, checkpoint: StagedPolicyCheckpoint) -> bool {
         let same = |staged: &StagedPolicyCheckpoint| {
             staged.principal_type == checkpoint.principal_type
                 && staged.principal_id == checkpoint.principal_id
         };
         let mut staged = self.checkpoints.iter().filter(|it| same(it));
         if staged.any(|it| it.version > checkpoint.version) {
-            return;
+            return false;
         }
         // Two states of one version both stay, so that the commit refuses them.
-        self.checkpoints
-            .retain(|it| !same(it) || it.version == checkpoint.version);
+        self.checkpoints.retain(|it| {
+            !same(it)
+                || (it.version == checkpoint.version && it.state_hash != checkpoint.state_hash)
+        });
         self.checkpoints.push(checkpoint);
+        true
     }
 }
 

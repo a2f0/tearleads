@@ -29,7 +29,7 @@ use super::mutations::{
 use super::organization_admins_directory_tests::OTHER_ORG;
 use super::organization_admins_folder_fixtures::served;
 use super::organization_admins_tests::{
-    FOREIGN, Install, actor, founded_by, group_ref, opens, signed_from_outside,
+    FOLDER, FOREIGN, Install, actor, founded_by, group_ref, opens, signed_from_outside,
 };
 use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
@@ -115,17 +115,31 @@ fn read_together(
         .server
         .register_policy("group", MEMBER_GRP, &[&held]);
     let real = install.server.policies[&path].clone();
-    let server = &mut install.server;
     let mut asked = 0;
+    let result = read_together_while(install, folders, |server, url| {
+        if url.ends_with(&path) {
+            let answer = if asked < honest { &real } else { &forged };
+            let _ = server.policies.insert(path.clone(), answer.clone());
+            asked += 1;
+        }
+    });
+    let _ = install.server.policies.insert(path, forged);
+    result
+}
+
+/// The lane reads `folders` in one request. `meanwhile` runs before the server
+/// answers any other request, and gets its path.
+fn read_together_while(
+    install: &mut Install,
+    folders: &[&Value],
+    mut meanwhile: impl FnMut(&mut MockRosterHttp, &str),
+) -> Result<(), SyncError> {
+    let server = &mut install.server;
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if request.method != HttpMethod::Get {
             return encode_container_query_response(folders);
         }
-        if request.url.ends_with(&path) {
-            let served = if asked < honest { &real } else { &forged };
-            let _ = server.policies.insert(path.clone(), served.clone());
-            asked += 1;
-        }
+        meanwhile(server, &request.url);
         server.send(request).unwrap()
     });
     let mut ids = folders
@@ -133,7 +147,7 @@ fn read_together(
         .map(|it| it["containerId"].as_str().unwrap().to_owned());
     let mut step = FetchVerifiedProjectionStep::container_batch(ids.next().unwrap(), ids.collect());
     let mut warmed = BTreeSet::new();
-    let read = run_step_machine_blocking(
+    run_step_machine_blocking(
         &mut install.lane,
         &mut install.db,
         &mut authed_mock_client(&mut http, &CLOCK),
@@ -142,10 +156,18 @@ fn read_together(
         &mut HeldProjectionCitations::default(),
         SIGNED_AT,
         |deps, incoming| step.step(deps, incoming, &mut warmed),
-    );
-    drop(http);
-    let _ = install.server.policies.insert(path, forged);
-    read.map(drop)
+    )
+    .map(drop)
+}
+
+/// The folder that `folder` is in. It is shared with no group.
+fn parent_of(folder: &Value) -> Value {
+    let mut parent = folder.clone();
+    for levels in ["path", "containerKeks"] {
+        parent[levels].as_array_mut().unwrap().truncate(1);
+    }
+    parent["containerId"] = parent["path"][0]["state"]["containerId"].clone();
+    parent
 }
 
 /// Whether the server can open a document in Alice's folder after the folder got
@@ -217,6 +239,19 @@ fn a_group_stays_with_the_organization_that_it_was_verified_for() {
     assert!(!the_server_gets_in(&mut install));
 }
 
+/// Both folders name the same state of the group, and Eve's comes first.
+#[test]
+fn a_refused_claim_does_not_hide_the_real_one() {
+    let (mut install, _) = two_organizations("other-org-hidden");
+    let folder = install.folder.current.clone();
+    read_together(&mut install, &[&folder], 1).unwrap();
+    let eves = eves_folder(&install, &[&states_of_members(&install.held)]);
+    install.restart();
+    let folders = [&parent_of(&folder), &eves, &folder];
+    read_together(&mut install, &folders, usize::MAX).unwrap();
+    assert!(taken(&mut install, FOLDER) && !taken(&mut install, EVES));
+}
+
 /// The app holds the folder as it was before its parent got a new key, so the
 /// engine asks the server again. The device knows the group in the answer as one
 /// of Eve's organization.
@@ -225,13 +260,8 @@ fn a_folder_that_is_read_again_names_no_group_of_another_organization() {
     let (mut install, eves) = two_organizations("other-org-again");
     read_together(&mut install, &[&eves], 0).unwrap();
     let newer = install.folder.needs_key.clone();
-    let mut parent = newer.clone();
-    for levels in ["path", "containerKeks"] {
-        parent[levels].as_array_mut().unwrap().truncate(1);
-    }
-    parent["containerId"] = parent["path"][0]["state"]["containerId"].clone();
     let ctx = install.lane.mutation_context(SIGNED_AT);
-    ctx.accept(&mut install.db, &parent).unwrap();
+    ctx.accept(&mut install.db, &parent_of(&newer)).unwrap();
 
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if request.url.ends_with("/query") {
@@ -315,7 +345,7 @@ fn a_held_policy_is_read_again_if_its_organization_is_not_known() {
     let (mut install, _) = two_organizations("other-org-held");
     let folder = install.folder.current.clone();
     let path = format!("/principals/group/{MEMBER_GRP}/policy");
-    let mut read = |install: &mut Install| {
+    let read = |install: &mut Install| {
         install.server.requests.clear();
         read_together(install, &[&folder], usize::MAX).unwrap();
         install.server.requests.contains(&path)
@@ -353,10 +383,15 @@ fn custom_group(
     let (alice, eve) = (&install.founder, &install.eve);
     let first = init_group(&mut TestRng(81), &alice.root_signer(), group, alice);
     let second = signed_from_outside(&first, alice, eve, admins, eve);
-    let mut signer = actor(alice);
     install
         .server
         .register_policy("group", group, &[&first, &second]);
+    shared_with(install, organization_id, group, folder)
+}
+
+/// A folder of Alice's, shared with `group` as the server has it now.
+fn shared_with(install: &Install, organization_id: &str, group: &str, folder: &str) -> Value {
+    let mut signer = actor(&install.founder);
     signer.author.organization_id = organization_id.to_owned();
     let policy = group_ref(&install.server, group);
     let recipient = ContainerShareRecipient::Group {
@@ -366,6 +401,34 @@ fn custom_group(
     let root = make_root_plan(&mut TestRng(82), organization_id, folder, &signer);
     let folder = &root.writer_projection;
     share_container_to(&mut SplitMixRng(83), folder, &signer, &recipient, SIGNED_AT).0
+}
+
+/// Alice needs the group's key of both states, so her device asks for it twice.
+/// The replica that answers second is behind.
+#[test]
+fn an_older_answer_does_not_replace_the_group_that_was_read_before() {
+    let mut install = Install::new("other-org-older", MEMBER_GRP);
+    install.on_a_new_device();
+    install.server.register_user(&install.eve);
+    let [first, second] = admins_with_eve(&install, FOREIGN);
+    install.server.register_policy("group", FOREIGN, &[&first]);
+    let older = shared_with(&install, ORG_ID, FOREIGN, "ctr-older");
+    let states = [&first, &second];
+    install.server.register_policy("group", FOREIGN, &states);
+    let newer = shared_with(&install, ORG_ID, FOREIGN, "ctr-newer");
+    let mut asked = 0;
+    let read = read_together_while(&mut install, &[&newer, &older], |server, url| {
+        if url.ends_with(&format!("/principals/group/{FOREIGN}/policy")) {
+            asked += 1;
+            server.register_policy("group", FOREIGN, &states[..3 - asked]);
+        }
+    });
+    assert_eq!(asked, 2);
+    read.unwrap();
+    let held = install.lane.group_policies().get(FOREIGN);
+    assert_eq!(held.map(|it| it.version), Some(2));
+    assert_eq!(install.checkpoint(FOREIGN), Some(2));
+    assert!(taken(&mut install, "ctr-older"));
 }
 
 /// Alice founded both, Eve is an administrator of both, and each has a group of
