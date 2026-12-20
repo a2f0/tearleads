@@ -1,11 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
 import { until } from "../harness/until";
-import { type Folder, heldSummary, World } from "../harness/world";
+import { type Folder, heldSummary } from "../harness/world";
 import { moveDocument } from "./createRetryAfterPeerChange.testUtils";
 import {
-  createTrashWorld,
   FOLDER_LISTINGS,
   HEAD_READ,
   listDocumentIn,
@@ -14,21 +13,11 @@ import {
   refused,
   requestsOf,
   shownFolder,
-  type TrashWorld,
+  trashWorlds,
   withholdMoves,
 } from "./trashPurgePlacement.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
-
-/** A world that is disposed of after the test, even if its setup fails. */
-async function setUpTrash(): Promise<TrashWorld> {
-  world = await World.create();
-  return createTrashWorld(world);
-}
+const setUpTrash = trashWorlds();
 
 test("a server that lists a document in Trash cannot have it purged", async () => {
   const setup = await setUpTrash();

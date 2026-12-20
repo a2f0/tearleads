@@ -1,35 +1,24 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
-import { heldSummary, World } from "../harness/world";
+import { heldSummary } from "../harness/world";
 import {
   committedLinks,
   moveDocument,
 } from "./createRetryAfterPeerChange.testUtils";
 import {
-  createTrashWorld,
   expectGone,
   HEAD_READ,
   openPhone,
   purged,
   requestsOf,
   shownFolder,
-  type TrashWorld,
+  trashWorlds,
   withholdMoves,
 } from "./trashPurgePlacement.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
-
-/** A world that is disposed of after the test, even if its setup fails. */
-async function setUpTrash(): Promise<TrashWorld> {
-  world = await World.create();
-  return createTrashWorld(world);
-}
+const setUpTrash = trashWorlds();
 
 test("emptying Trash purges what is still in it and keeps what another device took out", async () => {
   const setup = await setUpTrash();

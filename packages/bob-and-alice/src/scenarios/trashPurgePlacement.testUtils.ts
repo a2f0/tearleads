@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { afterEach, expect } from "bun:test";
 import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
 import { until } from "../harness/until";
@@ -7,7 +7,7 @@ import {
   heldSummary,
   type SharedDocument,
   type User,
-  type World,
+  World,
 } from "../harness/world";
 import { createTrash } from "./createRetryAfterPeerChange.testUtils";
 
@@ -24,13 +24,26 @@ export interface TrashWorld {
 }
 
 /** Alice's laptop, with a Home folder and a Trash. */
-export async function createTrashWorld(world: World): Promise<TrashWorld> {
+async function createTrashWorld(world: World): Promise<TrashWorld> {
   const alice = await world.register("alice");
   const [laptop] = alice.devices;
   if (!laptop) throw new Error("Expected Alice's laptop");
   const home = await world.createFolder(alice, world.root(alice), "Home");
   const trash = await createTrash(world, alice, laptop);
   return { alice, home, laptop, trash, world };
+}
+
+/** Sets up a world per test of a file and disposes of it, even if the setup fails. */
+export function trashWorlds(): () => Promise<TrashWorld> {
+  let world: World | null = null;
+  afterEach(() => {
+    world?.dispose();
+    world = null;
+  });
+  return async () => {
+    world = await World.create();
+    return createTrashWorld(world);
+  };
 }
 
 /** A second device that has read `documents`. */
