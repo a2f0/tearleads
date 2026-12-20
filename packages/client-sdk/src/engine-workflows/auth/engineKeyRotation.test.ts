@@ -92,12 +92,10 @@ async function queueRotation(engine: ReturnType<typeof createEngine>) {
 /** The page waits for half a minute for a workflow, which a test cannot. */
 function cutLongWaitsShort(): void {
   const wait = setTimeout;
-  const clock = spyOn(globalThis, "setTimeout").mockImplementation(
-    Object.assign(
-      (run: () => void, ms = 0) => wait(run, ms > 25_000 ? 1 : ms),
-      { __promisify__: wait.__promisify__ },
-    ),
-  );
+  const clock = spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: TimerHandler,
+    ms = 0,
+  ) => wait(run, ms > 25_000 ? 1 : ms)) as typeof setTimeout);
   cleanups.push(() => clock.mockRestore());
 }
 
