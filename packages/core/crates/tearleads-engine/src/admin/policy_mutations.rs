@@ -42,12 +42,19 @@ const ML_KEM1024_PK_OFFSET_IN_SK: usize = 1536;
 
 /// Wraps a principal's ML-KEM-1024 secret key for all target members, sorted by `userId`.
 ///
+/// `members` are the entries of the policy that carries the key. They may name more
+/// users than `targets`.
+///
 /// # Errors
 /// Returns [`SyncError::RecipientBehind`] for a target that `checkpoints` is past,
-/// and [`SyncError::Crypto`] or [`SyncError::Port`] if wrapping or RNG fails.
+/// [`SyncError::Protocol`] for one that this device has not verified,
+/// [`SyncError::Keying`] for one whose devices belong to another identity than its
+/// entry commits to, and [`SyncError::Crypto`] or [`SyncError::Port`] if wrapping
+/// or RNG fails.
 pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
     rng: &mut R,
     principal_secret_key: &[u8],
+    members: &[PrincipalProjectionEntry],
     targets: &[MemberEncryptionTarget],
     checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<PrincipalMemberEnvelope>, SyncError> {
@@ -77,7 +84,13 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
                 "invalid member encryption target epoch or device state hash",
             ));
         }
-        checkpoints.check_user(&target.user_id, &target.user_device_state_hash)?;
+        let member = members
+            .iter()
+            .find(|member| member.user_id == target.user_id)
+            .ok_or_else(|| {
+                SyncError::protocol("a key can only be wrapped for a member of the policy")
+            })?;
+        checkpoints.check_member(member, &target.user_device_state_hash)?;
         let mut seed = Zeroizing::new([0_u8; 32]);
         rng.fill_bytes(&mut *seed)?;
         seeds.push(seed);

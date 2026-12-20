@@ -291,6 +291,8 @@ mod tests_remote_org_groups;
 #[cfg(test)]
 mod tests_remote_org_history_page;
 #[cfg(test)]
+mod tests_remote_org_identities;
+#[cfg(test)]
 mod tests_remote_org_mutations;
 #[cfg(test)]
 mod tests_remote_org_ops;
