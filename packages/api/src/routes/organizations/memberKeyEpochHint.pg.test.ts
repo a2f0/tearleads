@@ -22,8 +22,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       signedAt: "2026-04-08T00:00:00.000Z",
     });
     const logged = spyOn(console, "error").mockImplementation(() => undefined);
-    let goOn = (): void => undefined;
-    const removalWaits = new Promise<void>((resolve) => {
+    let goOn = (_lockChain: boolean): void => undefined;
+    const removalWaits = new Promise<boolean>((resolve) => {
       goOn = resolve;
     });
     let chainLocked: Promise<void> = Promise.resolve();
@@ -33,24 +33,26 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         tx,
         organizationId,
       );
-      chainLocked = removalWaits.then(() =>
-        lockUserDeviceChainsShared(tx, [user.userId]),
-      );
+      chainLocked = removalWaits.then(async (lockChain) => {
+        if (lockChain) await lockUserDeviceChainsShared(tx, [user.userId]);
+      });
     });
+    const commit = commitUserDeviceState(bundle, user.token);
     try {
-      const commit = commitUserDeviceState(bundle, user.token);
       await waitForPostgresLockWait({
         blockerPid: change.backendPid,
         queryFragment: "organization_read_model_heads",
       });
-      goOn();
+      goOn(true);
       await chainLocked;
       // The change still holds the head: the removal answers without it.
       expect((await commit).status).toBe(200);
       expect(logged).toHaveBeenCalledTimes(1);
     } finally {
-      goOn();
+      // Without effect after the call above; a failed wait takes no more locks.
+      goOn(false);
       await change.release();
+      await Promise.allSettled([commit]);
       logged.mockRestore();
     }
     const { lanes } = await loadOrganizationReadModelSnapshot(
