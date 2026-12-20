@@ -6,7 +6,8 @@
 use std::cell::Cell;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, StoragePort};
+use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::identity_pins::{
     get_trusted_user_identity_pin, list_user_device_chain_heads,
 };
@@ -104,6 +105,30 @@ impl Here {
         assert!(!self.lane.user_targets().contains_key(user_id), "{case}");
     }
 
+    /// Runs `sql` in the database of this device.
+    fn run(&mut self, sql: String) {
+        let query = SqlQuery {
+            sql,
+            bindings: Vec::new(),
+        };
+        let _ = self.org.storage.exec(&query).unwrap();
+    }
+
+    /// Lets no new row into `table` while `work` runs, which has to fail because of that.
+    fn without_room_in(
+        &mut self,
+        table: &str,
+        work: impl FnOnce(&mut Self) -> Result<(), SyncError>,
+    ) {
+        self.run(format!(
+            r#"CREATE TRIGGER "full" BEFORE INSERT ON "{table}"
+               BEGIN SELECT RAISE(ABORT, 'no room'); END"#
+        ));
+        let stopped = format!("{:?}", work(self).unwrap_err());
+        assert!(stopped.contains("no room"), "{stopped}");
+        self.run(r#"DROP TRIGGER "full""#.to_owned());
+    }
+
     /// Code, person and count of each security incident.
     pub(super) fn incidents(&mut self) -> Vec<(String, Option<String>, i64)> {
         let found = list_security_incidents(&mut self.org.storage, 10).unwrap();
@@ -195,6 +220,55 @@ fn an_identity_is_not_stored_without_its_devices() {
             "{case}"
         );
     }
+}
+
+/// An identity that stayed without its devices would never be replaced.
+#[test]
+fn an_identity_whose_devices_cannot_be_stored_is_not_stored() {
+    let dana = build_device_chain_fixture();
+    let mut here = Here::new();
+    let folder = shared_with(&dana, &here.alice).needs_key;
+    here.without_room_in("user_device_chain_checkpoints", |here| {
+        let stopped = here.repair(&folder, |request| introduce(&dana, request), stop);
+        assert_eq!((stopped.reads.len(), stopped.writes.len()), (2, 0));
+        stopped.result
+    });
+    here.assert_knows_nothing_of(dana.user_id, "no room");
+    assert_eq!(here.incidents(), []);
+
+    let next = here.repair(&folder, |request| introduce(&dana, request), stop);
+    assert_eq!((next.reads.len(), next.writes.len()), (2, 1));
+    assert_eq!(opened(&next.writes, &dana.ep1_secret), 1);
+    assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
+}
+
+/// Erin made the folder and shared it with Alice, whose device does not know her.
+#[test]
+fn a_folder_whose_signer_cannot_be_stored_is_not_accepted() {
+    let erin = UserActor::new(&mut TestRng(51), ORG, "erin", "root");
+    let mut here = Here::new();
+    let root = make_root_plan(&mut TestRng(5), ORG, "ctr-folder", &erin).writer_projection;
+    let recipient = ContainerShareRecipient::User {
+        target: &here.alice.target,
+        access_level: "write",
+    };
+    let rng = &mut SplitMixRng(9);
+    let (folder, _) = share_container_to(rng, &root, &erin, &recipient, SIGNED_AT);
+    let accepted = |here: &mut Here| {
+        get_access_manifest_checkpoint(&mut here.org.storage, "container", ORG, "ctr-folder")
+            .unwrap()
+            .is_some()
+    };
+
+    here.without_room_in("trusted_user_identity_pins", |here| {
+        here.read(&folder, &erin)
+    });
+    here.assert_knows_nothing_of("erin", "no room");
+    assert!(!accepted(&mut here));
+
+    here.read(&folder, &erin).unwrap();
+    assert!(here.stored_key("erin").is_some());
+    assert!(accepted(&mut here));
 }
 
 /// The app stores Dana's identity between the two reads of the sync.

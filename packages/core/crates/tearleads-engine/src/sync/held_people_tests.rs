@@ -120,7 +120,7 @@ impl Here {
     }
 
     /// Reads `folder` from a server that introduces `erin`.
-    fn read(&mut self, folder: &Value, erin: &UserActor) -> Result<(), SyncError> {
+    pub(super) fn read(&mut self, folder: &Value, erin: &UserActor) -> Result<(), SyncError> {
         let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
             introduce_signer(erin, request)
                 .unwrap_or_else(|| encode_container_query_response(&[folder]))

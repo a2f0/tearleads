@@ -143,9 +143,15 @@ fn devices_from_before_the_ones_that_the_folder_names_get_no_key() {
     };
     let folder = Folder::new(&here.alice, &recipient, "ctr-dana").needs_key;
 
-    let withheld = here.repair(&folder, |request| answer(&dana, false, request), stop);
-    assert_eq!(withheld.writes.len(), 0, "{:?}", withheld.result);
-    assert!(matches!(withheld.result, Err(SyncError::Keying(_))));
+    // The first try reads the devices from the start, and the next one goes on from there.
+    for start in ["", "?afterVersion=1"] {
+        let withheld = here.repair(&folder, |request| answer(&dana, false, request), stop);
+        assert_eq!(withheld.writes.len(), 0, "{start}: {:?}", withheld.result);
+        assert!(matches!(withheld.result, Err(SyncError::Keying(_))));
+        let path = format!("/auth/device-states/{}{start}", dana.user_id);
+        assert_eq!(withheld.reads.len(), 1, "{:?}", withheld.reads);
+        assert!(withheld.reads[0].ends_with(&path), "{:?}", withheld.reads);
+    }
 
     let honest = here.repair(&folder, |request| answer(&dana, true, request), stop);
     assert_eq!(honest.writes.len(), 1, "{:?}", honest.result);

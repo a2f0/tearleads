@@ -18,7 +18,7 @@ use super::device_chain_step::{
 };
 use super::executor::DefaultSyncLaneExecutor;
 use super::held_people::HeldPeople;
-use super::named_identity::{UnstoredIdentity, have_had, root_signers};
+use super::named_identity::{UnstoredIdentity, root_signers};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -153,7 +153,7 @@ impl PeerChainWarmupStep {
                         get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, &user_id)?
                     {
                         let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
-                        self.phase = self.sync_devices(deps.exec, user_id, root_sig, root_rec);
+                        self.phase = sync_device_chain(deps.exec, user_id, root_sig, root_rec);
                         continue;
                     }
                     let req = deps.env.build_json_request(
@@ -197,7 +197,7 @@ impl PeerChainWarmupStep {
                         let _ = attempted_users.remove(&user_id);
                         continue;
                     }
-                    self.phase = self.sync_devices(deps.exec, user_id, root_sig, root_rec);
+                    self.phase = sync_device_chain(deps.exec, user_id, root_sig, root_rec);
                 }
                 PeerWarmupPhase::SyncDeviceChain(state) => {
                     if let Some(req) = self.step_known_devices(deps, state, incoming.take())? {
@@ -299,32 +299,6 @@ impl PeerChainWarmupStep {
         Ok(())
     }
 
-    /// Reads the devices of someone whose identity is stored, from the last state that
-    /// the executor holds, or from the first if it lacks one that a folder names.
-    fn sync_devices(
-        &self,
-        exec: &DefaultSyncLaneExecutor,
-        user_id: String,
-        root_signing_pk: Vec<u8>,
-        root_recovery_pk: Vec<u8>,
-    ) -> PeerWarmupPhase {
-        let histories = exec.trusted_chain_histories();
-        let named = self.named_states.get(&user_id);
-        let goes_on = named.is_none_or(|named| have_had(histories, &user_id, named));
-        let held = exec.trusted_user_chain(&user_id).filter(|_| goes_on);
-        let chain = DeviceChainSyncStep::new(DeviceChainTarget {
-            user_id: user_id.clone(),
-            root_signing_public_key: root_signing_pk.clone(),
-            root_recovery_public_key: root_recovery_pk,
-            starting_chain: held.cloned(),
-        });
-        PeerWarmupPhase::SyncDeviceChain(Box::new(DeviceChainFetchState {
-            user_id,
-            root_signing_pk,
-            chain,
-        }))
-    }
-
     fn read_devices<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
@@ -336,6 +310,25 @@ impl PeerChainWarmupStep {
             .build_json_request(HttpMethod::Get, &path, None, true)
             .map(SyncStepProgress::NeedHttp)
     }
+}
+
+fn sync_device_chain(
+    exec: &DefaultSyncLaneExecutor,
+    user_id: String,
+    root_signing_pk: Vec<u8>,
+    root_recovery_pk: Vec<u8>,
+) -> PeerWarmupPhase {
+    let chain = DeviceChainSyncStep::new(DeviceChainTarget {
+        user_id: user_id.clone(),
+        root_signing_public_key: root_signing_pk.clone(),
+        root_recovery_public_key: root_recovery_pk,
+        starting_chain: exec.trusted_user_chain(&user_id).cloned(),
+    });
+    PeerWarmupPhase::SyncDeviceChain(Box::new(DeviceChainFetchState {
+        user_id,
+        root_signing_pk,
+        chain,
+    }))
 }
 
 /// Records why the devices that the server gave for `user_id` were refused.
