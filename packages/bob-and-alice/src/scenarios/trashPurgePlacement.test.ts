@@ -114,6 +114,7 @@ test("a document moved to where the user may not read it does not stop the rest"
   for (const device of [phone, laptop]) await expectGone(device, doomed);
   expect(kept).not.toBeNull();
   expect(await readText(laptop, world.documentRef(hidden))).toBe(kept);
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a folder that another device restored keeps its documents", async () => {
@@ -166,6 +167,7 @@ test("an empty folder that another device restored is not deleted", async () => 
   expect(nodes.find(({ id }) => id === folder.id)?.parentId).toBe(home.id);
   // The API would delete Inner: it is still below the folder selected here.
   expect(nodes.find(({ id }) => id === inner.id)?.parentId).toBe(folder.id);
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a document taken out of a folder that is gone does not stop the rest", async () => {
@@ -239,6 +241,7 @@ test("a document kept while it has an unsent edit still sends it", async () => {
     "the laptop to receive the kept edit",
   );
   expect(await shownFolder(phone, document)).toBe(home.id);
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a document purged along with its folder leaves a device that only syncs", async () => {

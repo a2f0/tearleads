@@ -160,6 +160,7 @@ test("a folder that a document was taken out of goes although its links keep cha
   );
   expect(result).toBe(false);
   expect(requests).toContain(deleted(first));
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a folder goes that another device has just taken the document out of", async () => {
