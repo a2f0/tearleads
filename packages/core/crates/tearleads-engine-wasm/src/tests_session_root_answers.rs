@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::containers::upsert_verified_session_root;
+use tearleads_client::repos::containers::{upsert_container, upsert_verified_session_root};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
@@ -19,7 +19,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_reset::enroll_test_device;
-use crate::tests_session_root::verified_root;
+use crate::tests_session_root::{remote_root_row, verified_root};
 
 const ORIGIN: &str = "https://api.example";
 const USER: &str = "u-1";
@@ -127,6 +127,11 @@ fn a_sign_in_names_no_root_before_it_is_verified_and_then_only_that_one() {
     let first = sign_in(&host, &mut state, ROOT);
     assert!(first["rootContainerId"].is_null(), "{first}");
     assert_eq!(bound_root(&state), Some(ROOT), "kept for verification");
+    let lanes = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
+    assert!(
+        lanes.contains("LocalIntents"),
+        "nothing would verify it: {lanes}"
+    );
 
     verify_root_of(&host, ORG, ROOT);
     let later = sign_in(&host, &mut state, SHARED);
@@ -139,6 +144,24 @@ fn a_sign_in_names_no_root_before_it_is_verified_and_then_only_that_one() {
         .collect();
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].object_id.as_deref(), Some(SHARED));
+}
+
+#[test]
+fn a_page_without_a_session_gets_no_root_when_the_user_founded_several() {
+    let (host, _state) = setup_sync(false);
+    pin_user(&host);
+    let mut without_session = |organization_id: &str, root_id: &str| {
+        verify_root_of(&host, organization_id, root_id);
+        let row = remote_root_row(root_id, organization_id);
+        upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
+        ask_root(&host, "").local_root_container_id
+    };
+    assert_eq!(without_session(ORG, ROOT).as_deref(), Some(ROOT));
+    assert_eq!(
+        without_session(NEW_ORG, NEW_ROOT),
+        None,
+        "one may be shared"
+    );
 }
 
 #[test]

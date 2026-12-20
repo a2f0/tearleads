@@ -338,6 +338,34 @@ describe("bindEngineSessionRoot", () => {
     expect(engine.incidents).toHaveLength(1);
   });
 
+  test("a root restored after the first answer is confirmed too", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT);
+    const tab = signedInTab();
+    const { signingFingerprint } = tab.identity;
+    if (!signingFingerprint) throw new Error("expected an identity");
+    follow(engine, tab);
+    await settle();
+    const stored = {
+      organizationId: "org-1",
+      rootContainerId: OWN_ROOT,
+      signingFingerprint,
+      userId: "alice",
+    };
+    tab.session.setContext({ rootAcknowledgments: [stored] });
+    expect(tab.session.documentContainerId).toBeNull();
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+
+    // An engine without that root is asked once more, not for ever.
+    engine.verified.clear();
+    const asked = engine.asked.length;
+    tab.session.setContext({ rootAcknowledgments: [stored] });
+    await settle();
+    expect(tab.session.documentContainerId).toBeNull();
+    expect(engine.asked.length - asked).toBeLessThanOrEqual(2);
+  });
+
   test("a session without stored roots raises no alarm", async () => {
     const engine = createRootEngine();
     engine.verified.set("org-1", OWN_ROOT);

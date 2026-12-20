@@ -408,7 +408,10 @@ pub(crate) fn build_signed_attachment_summary_json(
 }
 
 /// Registration has just signed the root, so this device trusts it at once.
-pub fn assert_own_root<S: StoragePort + ?Sized>(db: &mut S, registered: &RegisteredIdentity) {
+pub(crate) fn assert_own_root<S: StoragePort + ?Sized>(
+    db: &mut S,
+    registered: &RegisteredIdentity,
+) {
     let (organization, user) = (&registered.organization_id, &registered.user_id);
     let root = get_verified_organization_root(db, organization, Some(user)).unwrap();
     assert_eq!(root.unwrap(), registered.root_container_id);

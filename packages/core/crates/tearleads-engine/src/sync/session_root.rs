@@ -117,9 +117,10 @@ pub fn known_organization_root<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
-/// The root of an organization that this install's own user founded, for a page
+/// The root of the organization that this install's own user founded, for a page
 /// without a session. A returning user finds their documents again before the
-/// next sign-in.
+/// next sign-in. `None` when the user founded several: nothing on record says
+/// which one is personal, and the others may be shared.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read.
@@ -127,6 +128,7 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
     storage: &mut S,
     trust_domain: &str,
 ) -> Result<Option<String>, SyncError> {
+    let mut own_root = None;
     for container in list_all_containers(storage)? {
         if container.organization_id.is_empty()
             || container.parent_id.is_some()
@@ -141,11 +143,12 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
             };
         if let Some(creator) = creator
             && own_identity_is_pinned(storage, trust_domain, &creator)?
+            && own_root.replace(container.id).is_some()
         {
-            return Ok(Some(container.id));
+            return Ok(None);
         }
     }
-    Ok(None)
+    Ok(own_root)
 }
 
 /// Who created a root that this install verified in earlier work, read from its

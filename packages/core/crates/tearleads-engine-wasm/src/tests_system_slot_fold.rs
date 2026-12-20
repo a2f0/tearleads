@@ -5,6 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::VecDeque;
+
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
@@ -15,7 +17,11 @@ use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_engine::seed::deterministic::derive_organization_system_slot;
-use tearleads_engine::sync::local_root_reconcile::verify_system_reconciliation_target;
+use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::local_root_reconcile::{
+    reconcile_local_root_container, reconcile_local_system_container,
+    verify_system_reconciliation_target,
+};
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
@@ -23,9 +29,9 @@ use tearleads_engine::sync::projections_wire::{
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 
 use crate::WasmEngineState;
-use crate::host_bridge::HostStoragePort;
+use crate::host_bridge::{FixedClock, HostStoragePort};
 use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
-use crate::sync_intent_reconcile::tests::seed_create_intent_only;
+use crate::sync_intent_reconcile::tests::{QueueHttp, seed_create_intent_only};
 use crate::sync_intent_roots::ReplayWorkItem;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::build_system_child_projection_batch;
@@ -391,6 +397,63 @@ fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
         ORG_ID,
         REMOTE_CONTACTS_ID
     ));
+}
+
+#[test]
+fn nothing_is_folded_before_this_install_has_pinned_the_users_identity() {
+    const LOCAL_ROOT_ID: &str = "40000000-0000-4000-8000-0000000000e1";
+    let (host, mut state, actor) = setup_authed_engine(true);
+    pin_identity(&host, &actor, IdentityPinProvenance::Observed);
+    let mut storage = HostStoragePort::new(&host);
+    upsert_container(&mut storage, &ctr_row(ROOT_ID, None, ORG_ID, None, true)).unwrap();
+    upsert_container(&mut storage, &ctr_row(LOCAL_ROOT_ID, None, "", None, false)).unwrap();
+    state.sync.as_mut().unwrap().session_root_binding = Some((
+        actor.author.signer_user_id.clone(),
+        ORG_ID.to_owned(),
+        ROOT_ID.to_owned(),
+    ));
+    let is_folding = |state: &WasmEngineState| {
+        let selected = select_next_eligible_intent(state.sync.as_ref().unwrap(), &host).unwrap();
+        matches!(selected, SelectedIntent::Run(work)
+            if matches!(*work, ReplayWorkItem::ReconcileLocalRoot { .. }))
+    };
+    assert!(!is_folding(&state), "only the server said who the user is");
+
+    // The folds themselves refuse too, before they ask the server.
+    let mut http = QueueHttp(VecDeque::new());
+    let clock = FixedClock(1_765_000_000_000);
+    let mut client = SyncHttpClient::new("https://api.example", &mut http, &clock).unwrap();
+    let mut held = HeldProjectionCitations::default();
+    let exec = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
+    let root = reconcile_local_root_container(
+        exec,
+        &mut storage,
+        &mut client,
+        &mut held,
+        LOCAL_ROOT_ID,
+        ROOT_ID,
+        ORG_ID,
+        NOW,
+    );
+    let system = reconcile_local_system_container(
+        exec,
+        &mut storage,
+        &mut client,
+        &mut held,
+        LOCAL_CONTACTS_ID,
+        REMOTE_CONTACTS_ID,
+        ROOT_ID,
+        ORG_ID,
+        "contacts",
+        NOW,
+    );
+    for refused in [root, system] {
+        let err = refused.unwrap_err().to_string();
+        assert!(err.contains("identity is not pinned"), "{err}");
+    }
+
+    pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
+    assert!(is_folding(&state));
 }
 
 #[test]

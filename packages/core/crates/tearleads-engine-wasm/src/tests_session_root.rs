@@ -18,7 +18,7 @@ use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_i
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
-use tearleads_engine::sync::projections_citations::HeldProjectionCitations;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::session_root::accept_served_root;
 use tearleads_proto::engine::v1::{GetOrganizationRootRequest, GetOrganizationRootResponse};
 
@@ -26,6 +26,7 @@ use crate::WasmEngineState;
 use crate::commands_session_root::get_organization_root_core;
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
+use crate::sync_intent_reconcile::tests::{QueueHttp, json_http};
 use crate::sync_intent_roots::ReplayWorkItem;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{
@@ -73,7 +74,7 @@ fn name_root(state: &mut WasmEngineState, root_id: &str) {
         Some((USER_ID.to_owned(), ORG_ID.to_owned(), root_id.to_owned()));
 }
 
-fn remote_root_row(id: &str, organization_id: &str) -> ContainerRecord {
+pub(crate) fn remote_root_row(id: &str, organization_id: &str) -> ContainerRecord {
     ContainerRecord {
         id: id.to_owned(),
         parent_id: None,
@@ -412,6 +413,16 @@ fn the_history_of_a_strangers_root_does_not_make_it_the_users() {
         Some(ROOT_ID),
         "the history is there, only its signer is wrong"
     );
+    // Nor does a row that was changed to name the user.
+    HostStoragePort::new(&host)
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "verified_access_manifest_bundles"
+                    SET bundle_json = replace(bundle_json, 'user-stranger', ?1)"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(USER_ID.to_owned())],
+        })
+        .unwrap();
+    assert_eq!(own_root(&host), None);
 }
 
 #[test]

@@ -99,6 +99,23 @@ export function acknowledgedSessionRoot(
   );
 }
 
+/**
+ * Whether the engine still has to be asked: it has not answered for this
+ * identity, or a stored root of the selected organization is not confirmed.
+ */
+export function sessionRootsAreUnanswered(
+  snapshot: SessionSnapshot,
+  signingFingerprint: string,
+): boolean {
+  return (
+    snapshot.localRoot?.signingFingerprint !== signingFingerprint ||
+    snapshot.rootAcknowledgments.some(
+      (entry) =>
+        entry.organizationId === snapshot.organizationId && !entry.confirmed,
+    )
+  );
+}
+
 /** Whether what is made on this device before a sign-in belongs here. */
 function ownsSelectedOrganization(snapshot: SessionSnapshot): boolean {
   return (

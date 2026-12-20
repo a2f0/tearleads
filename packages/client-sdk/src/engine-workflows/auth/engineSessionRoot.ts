@@ -2,6 +2,7 @@ import { CONTAINER_TREE_ENGINE_SLICE_ID } from "@tearleads/core/engine-wasm";
 import {
   acknowledgeSessionRoot,
   localSessionRoot,
+  sessionRootsAreUnanswered,
   sessionRootsContext,
 } from "../../client/session/sessionRootAuthority";
 import type { EngineClient } from "../../engine";
@@ -198,8 +199,10 @@ export function bindEngineSessionRoot(
     const unanswered =
       question !== null &&
       state.status === "idle" &&
-      tearleads.session.snapshot.localRoot?.signingFingerprint !==
-        question.signingFingerprint;
+      sessionRootsAreUnanswered(
+        tearleads.session.snapshot,
+        question.signingFingerprint,
+      );
     if (
       !unanswered &&
       (asked ? sameQuestion(asked, question) : question === null)
