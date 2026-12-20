@@ -5,15 +5,14 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::list_document_attachments;
 
 use super::attachments::{
-    BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent,
-    parse_document_attachments_list, parse_download_descriptor, rejected_binding_key,
-    should_hydrate_slot,
+    BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent, HeldSlots,
+    holds_every_attachment, list_held_slots, parse_document_attachments_list,
+    parse_download_descriptor, rejected_binding_key, slots_to_hydrate,
 };
 use super::document_stale_heal_support::req_field;
 use super::executor_authz::build_attachment_document_authorization;
@@ -35,7 +34,7 @@ use super::{SyncError, validate_path_segment};
 struct HydrateWorkState {
     organization_id: String,
     slots: Vec<DocumentAttachmentSlotIntent>,
-    held_slots: StringMap<(String, Option<String>)>,
+    held: HeldSlots,
     pending_slots: VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)>,
 }
 
@@ -78,6 +77,8 @@ pub(super) struct HydrateAttachmentsStep {
     limits: HydrateDownloadLimits,
     slot_names: StringMap<String>,
     completed_downloads: Vec<HydratedAttachmentDownload>,
+    /// Set while a lost file is fetched again: the key that stops a repeat.
+    fetching_lost: Option<String>,
     phase: HydratePhase,
 }
 
@@ -105,6 +106,7 @@ impl HydrateAttachmentsStep {
             limits,
             slot_names: StringMap::new(),
             completed_downloads: Vec::new(),
+            fetching_lost: None,
             phase: HydratePhase::Init,
         }
     }
@@ -115,6 +117,26 @@ impl HydrateAttachmentsStep {
 
     #[inline(never)]
     pub(super) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        let result = self.advance(deps, incoming, warmed_users);
+        if result.as_ref().is_err_and(|e| !e.is_transient_failure()) {
+            self.remember_lost_file(deps);
+        }
+        result
+    }
+
+    /// The lost file was served or refused for good: this session asks only once.
+    fn remember_lost_file<P: StepPorts>(&mut self, deps: &mut StepRuntimeDeps<'_, P>) {
+        if let Some(key) = self.fetching_lost.take() {
+            let _ = deps.exec.rejected_served_bindings_mut().insert(key);
+        }
+    }
+
+    fn advance<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
@@ -264,6 +286,7 @@ impl HydrateAttachmentsStep {
                 Ok(Some(req))
             }
             BlobDownloadStep::Done(ciphertext) => {
+                self.remember_lost_file(deps);
                 let binding_doc_auth = build_attachment_document_authorization(
                     &self.doc_projection,
                     &binding.document_manifest_hash,
@@ -276,13 +299,13 @@ impl HydrateAttachmentsStep {
                         document_id: &self.document_id,
                         organization_id: &state.organization_id,
                         slots: &state.slots,
-                        held_slots: &state.held_slots,
+                        held_slots: &state.held.by_slot_id,
                         doc_auth: &binding_doc_auth,
                     },
                     &slot,
                     &binding,
                     &ciphertext,
-                )? && !state.held_slots.contains_key(&slot.slot_id)
+                )? && !state.held.by_slot_id.contains_key(&slot.slot_id)
                 {
                     let file_name = self
                         .slot_names
@@ -311,6 +334,7 @@ impl HydrateAttachmentsStep {
         let Some((slot, binding)) = state.pending_slots.pop_front() else {
             return Ok(Some(SyncStepProgress::Done(())));
         };
+        self.fetching_lost = state.held.lost.get(&slot.slot_id).cloned();
         let mut missing =
             collect_missing_attachment_signer_users(&binding, deps.exec.signer_public_keys());
         if !missing.is_empty() {
@@ -355,32 +379,12 @@ impl HydrateAttachmentsStep {
         if doc_attachments.is_empty() {
             return Ok(false);
         }
-        let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
-        let mut all_held = deps.blob_store.is_some();
-        if all_held {
-            let blob_store = deps
-                .blob_store
-                .as_deref_mut()
-                .ok_or_else(|| SyncError::protocol("attachment sync missing blob store"))?;
-            for att in &doc_attachments {
-                let held = projections.iter().find(|p| {
-                    p.slot_id == att.slot_id
-                        && p.detached_at.is_none()
-                        && !p.storage_key.is_empty()
-                        && p.blob_id.as_deref().is_some_and(|b| !b.is_empty())
-                        && p.content_sha256 == att.content_sha256
-                });
-                let Some(proj) = held else {
-                    all_held = false;
-                    break;
-                };
-                if !matches!(blob_store.open_byte_source(&proj.storage_key), Ok(Some(_))) {
-                    all_held = false;
-                    break;
-                }
-            }
-        }
-        if all_held {
+        if holds_every_attachment(
+            deps.storage,
+            deps.blob_store.as_deref_mut(),
+            &self.local_id,
+            &doc_attachments,
+        )? {
             return Ok(false);
         }
         self.slot_names = StringMap::from_pairs(
@@ -416,10 +420,12 @@ impl HydrateAttachmentsStep {
     ) -> Result<(), SyncError> {
         let resp = decode_step_json_response(raw)?;
         let bindings = parse_document_attachments_list(&resp)?;
-        let mut held_slots: StringMap<(String, Option<String>)> = StringMap::new();
-        for p in list_attachment_blob_projections(deps.storage, &self.local_id)? {
-            let _ = held_slots.insert(p.slot_id, (p.storage_key, p.blob_id));
-        }
+        let held = list_held_slots(
+            deps.storage,
+            deps.blob_store.as_deref_mut(),
+            &self.local_id,
+            deps.exec.rejected_served_bindings_mut(),
+        )?;
         let state_obj = self
             .doc_projection
             .get("documentManifest")
@@ -427,23 +433,16 @@ impl HydrateAttachmentsStep {
             .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
         let organization_id =
             req_field(state_obj, "organizationId", "documentManifest.state")?.to_owned();
-        let mut pending_slots = VecDeque::new();
-        for slot in &slots {
-            if let Some(binding) = bindings.iter().find(|b| b.slot_id == slot.slot_id)
-                && should_hydrate_slot(
-                    slot,
-                    binding,
-                    &held_slots,
-                    deps.exec.rejected_served_bindings_mut(),
-                )
-            {
-                pending_slots.push_back((slot.clone(), binding.clone()));
-            }
-        }
+        let pending_slots = slots_to_hydrate(
+            &slots,
+            &bindings,
+            &held.by_slot_id,
+            deps.exec.rejected_served_bindings_mut(),
+        );
         self.phase = HydratePhase::DriveSlots(Box::new(HydrateWorkState {
             organization_id,
             slots,
-            held_slots,
+            held,
             pending_slots,
         }));
         Ok(())
@@ -466,6 +465,7 @@ impl HydrateAttachmentsStep {
                 let key =
                     rejected_binding_key(&slot.slot_id, &binding.binding_id, &slot.content_sha256);
                 let _ = deps.exec.rejected_served_bindings_mut().insert(key);
+                self.remember_lost_file(deps);
                 self.phase = HydratePhase::DriveSlots(state);
                 return Ok(None);
             }

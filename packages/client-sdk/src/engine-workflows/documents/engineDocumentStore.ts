@@ -5,6 +5,7 @@ import {
   registerEngineDocumentWriteProbe,
   unregisterEngineDocumentWriteProbe,
 } from "../engineDocumentWritesRegistry";
+import { recheckLostFiles } from "./engineDocumentHeldFiles";
 import {
   createDocumentStoreLifecycle,
   createInitialStoreState,
@@ -16,7 +17,10 @@ import {
   createEngineDocumentStoreMethods,
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
-import { unsavedReasonOf } from "./engineDocumentStoreState";
+import {
+  recordedStorageKey,
+  unsavedReasonOf,
+} from "./engineDocumentStoreState";
 import {
   type EngineDocumentTypedFieldsEvent,
   transitionEngineDocumentTypedFields,
@@ -80,11 +84,13 @@ function createOpsContext(
     },
     getContainerId: () => state.config.containerId,
     getDocumentId: () => state.config.documentId,
+    getRecordedStorageKey: (slotId) => recordedStorageKey(state, slotId),
     getSnapshot: () => state.snapshot,
     getStatusBySlot: () => state.statusBySlot,
     getStorageKeysBySlot: () => state.storageKeysBySlot,
     getUserId: () => state.runtime.auth.userId,
     isDeferredBirth: () => state.config.deferInitialUpdate,
+    isOnline: () => state.runtime.state.online,
     localId,
     async openForWriting(isCurrent) {
       const isOpen = await writer.openForWriting(isCurrent);
@@ -215,11 +221,14 @@ export function getOrCreateEngineDocumentStore(
 
   const state = createInitialStoreState(initialRuntime, options);
   let storeRef: EngineDocumentStore | null = null;
-  const lifecycle = createDocumentStoreLifecycle(client, localId, state, () => {
-    if (storeRef && byId.get(localId) === storeRef) {
-      byId.delete(localId);
-      unregisterEngineDocumentWriteProbe(client, localId);
-    }
+  const lifecycle = createDocumentStoreLifecycle(client, localId, state, {
+    onIdleUnused() {
+      if (storeRef && byId.get(localId) === storeRef) {
+        byId.delete(localId);
+        unregisterEngineDocumentWriteProbe(client, localId);
+      }
+    },
+    onSynced: () => void recheckLostFiles(opsCtx),
   });
   const opsCtx = createOpsContext(client, localId, state, lifecycle);
 

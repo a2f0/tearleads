@@ -8,9 +8,15 @@ export function attachEngineDocumentSubscriptions(
   client: EngineClient,
   localId: string,
   state: EngineDocumentStoreState,
-  emit: () => void,
-  applySessionSnapshot: (session: EngineDocumentSessionSnapshot) => void,
+  on: {
+    readonly applySessionSnapshot: (
+      session: EngineDocumentSessionSnapshot,
+    ) => void;
+    readonly emit: () => void;
+    readonly onSynced: () => void;
+  },
 ): void {
+  const { applySessionSnapshot, emit, onSynced } = on;
   if (!state.unsubscribeSyncStatus) {
     let active = true;
     const applySyncStatus = (status: {
@@ -36,6 +42,7 @@ export function attachEngineDocumentSubscriptions(
         state.syncing = nextSyncing;
         state.snapshot = { ...state.snapshot, syncing: nextSyncing };
         emit();
+        if (!nextSyncing) onSynced();
       }
     };
     const unsubscribe = client.onSyncStatus(applySyncStatus);

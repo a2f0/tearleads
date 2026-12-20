@@ -1,107 +1,26 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import {
-  createEngineRuntimeShell,
-  type EngineClient,
-  type Tearleads,
-} from "@tearleads/client-sdk";
-import {
-  createEngineDocumentLinks,
-  localAttachmentStorageKey,
-} from "@tearleads/client-sdk/engine-workflows";
+import { localAttachmentStorageKey } from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
 import {
-  clearInMemoryTestEngineVaults,
-  createInMemoryEngineClientFactory,
-} from "../../../test/helpers/inMemoryEngineClientFactory";
+  createNoteVault,
+  engineWithDispatch,
+  type NoteVault,
+} from "../../../test/helpers/noteVault";
 
-type Dispatch = EngineClient["dispatch"];
-
-const FOLDER_ID = "folder-shared-file";
 const BYTES = new TextEncoder().encode("one file in two notes");
 const STORAGE_KEY = localAttachmentStorageKey(sha256Hex(BYTES));
 const UPLOAD = { bytes: BYTES, mimeType: "text/plain", name: "one.txt" };
 
-const vaults = createInMemoryEngineClientFactory({ reopenable: true });
-
-let client: EngineClient;
-let tearleads: Tearleads;
-
-async function openVault(): Promise<EngineClient> {
-  const opened = await vaults.createEngineClient({
-    dbName: "/shared-attachment-file.db",
-    key: "k-test",
-    persistence: "memory",
-    scopeKey: "scope-test",
-  });
-  await opened.dispatch({ method: "migrateSchema" });
-  return opened;
-}
-
-/** Closes the app and opens it again with the same database and files. */
-async function restart(): Promise<void> {
-  await client.close();
-  client = await openVault();
-}
+let vault: NoteVault;
 
 beforeEach(async () => {
-  client = await openVault();
-  tearleads = createEngineRuntimeShell({
-    apiBaseUrl: "http://localhost:3001",
-    identityProvisioning: "manual",
-  });
-  await client.dispatch({
-    method: "upsertContainer",
-    params: {
-      displayName: "Folder",
-      id: FOLDER_ID,
-      organizationId: "org-shared-file",
-    },
-  });
+  vault = await createNoteVault();
 });
 
-afterEach(async () => {
-  tearleads.dispose();
-  await client.close();
-  clearInMemoryTestEngineVaults();
-});
-
-/** The same engine behind a `dispatch` that a test can watch or extend. */
-function withDispatch(
-  wrap: (
-    command: Parameters<Dispatch>[0],
-    send: Dispatch,
-  ) => ReturnType<Dispatch>,
-): EngineClient {
-  return new Proxy(client, {
-    get(target, key) {
-      if (key === "dispatch") {
-        return (command: Parameters<Dispatch>[0]) =>
-          wrap(command, (inner) => target.dispatch(inner));
-      }
-      const value = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-}
-
-async function openNote(engine: EngineClient, localId: string) {
-  const note = createEngineDocumentLinks(engine, tearleads, {
-    dbStatus: "ready",
-    execSql: async () => [],
-  }).openDocument({
-    containerId: FOLDER_ID,
-    createIfMissing: true,
-    documentId: null,
-    initialDocumentKind: "note",
-    initialText: localId,
-    localId,
-  });
-  expect(await note.ensureInitialized()).toBe(true);
-  return note;
-}
+afterEach(() => vault.close());
 
 async function readFile(): Promise<Uint8Array | null> {
-  const read = await client.dispatch({
+  const read = await vault.client.dispatch({
     method: "readBlob",
     storageKey: STORAGE_KEY,
   });
@@ -109,11 +28,11 @@ async function readFile(): Promise<Uint8Array | null> {
 }
 
 test("a file is attached although the last other note that named it goes in between", async () => {
-  const first = await openNote(client, "note-first");
+  const first = await vault.openNote(vault.client, "note-first");
   await first.attachFiles([UPLOAD]);
 
   let goneInBetween = false;
-  const racing = withDispatch(async (command, send) => {
+  const racing = engineWithDispatch(vault.client, async (command, send) => {
     const result = await send(command);
     if (command.method === "writeBlob" && !goneInBetween) {
       await send({
@@ -126,7 +45,7 @@ test("a file is attached although the last other note that named it goes in betw
     }
     return result;
   });
-  const second = await openNote(racing, "note-second");
+  const second = await vault.openNote(racing, "note-second");
   await second.attachFiles([UPLOAD]);
 
   expect(goneInBetween).toBe(true);
@@ -138,14 +57,14 @@ test("a file is attached although the last other note that named it goes in betw
 
 test("an attach that fails twice reports its error and names no file", async () => {
   let stored = 0;
-  const losing = withDispatch(async (command, send) => {
+  const losing = engineWithDispatch(vault.client, async (command, send) => {
     if (command.method === "writeBlob") stored += 1;
     if (command.method === "applyDocumentSessionEdit") {
       await send({ method: "deleteBlob", storageKey: STORAGE_KEY });
     }
     return send(command);
   });
-  const note = await openNote(losing, "note-losing");
+  const note = await vault.openNote(losing, "note-losing");
 
   await expect(note.attachFiles([UPLOAD])).rejects.toThrow("writeBlob");
 
@@ -157,7 +76,7 @@ test("an attach that fails twice reports its error and names no file", async () 
 
 test("an attach that the document does not take reports it", async () => {
   let searches = 0;
-  const refusing = withDispatch((command, send) => {
+  const refusing = engineWithDispatch(vault.client, (command, send) => {
     if (command.method === "readBlob") searches += 1;
     return send(
       command.method === "applyDocumentSessionEdit"
@@ -165,7 +84,7 @@ test("an attach that the document does not take reports it", async () => {
         : command,
     );
   });
-  const note = await openNote(refusing, "note-refusing");
+  const note = await vault.openNote(refusing, "note-refusing");
 
   await expect(note.attachFiles([UPLOAD])).rejects.toThrow("did not take");
 
@@ -173,8 +92,32 @@ test("an attach that the document does not take reports it", async () => {
   expect(searches).toBe(0);
 });
 
+test("an attach to a note that can only be read reports it and stores no file", async () => {
+  await vault.client.dispatch({
+    method: "saveDocument",
+    params: {
+      containerId: vault.folderId,
+      documentKind: "note",
+      effectiveAccessLevel: "read",
+      localId: "note-read-only",
+      organizationId: "org-note-vault",
+      text: "Locked",
+    },
+  });
+  const note = await vault.openNote(vault.client, "note-read-only");
+  expect(note.getSnapshot().canWrite).toBe(false);
+
+  await expect(note.attachFiles([UPLOAD])).rejects.toThrow("did not take");
+  await expect(note.replaceAttachment("slot", UPLOAD)).rejects.toThrow(
+    "did not take",
+  );
+  // Nothing to attach is no failure.
+  await note.attachFiles([]);
+  expect(await readFile()).toBeNull();
+});
+
 test("a failed attach reports its own error, not that of the search for lost files", async () => {
-  const failing = withDispatch((command, send) => {
+  const failing = engineWithDispatch(vault.client, (command, send) => {
     if (command.method === "applyDocumentSessionEdit") {
       return Promise.reject(new Error("the edit failed"));
     }
@@ -183,27 +126,27 @@ test("a failed attach reports its own error, not that of the search for lost fil
     }
     return send(command);
   });
-  const note = await openNote(failing, "note-failing");
+  const note = await vault.openNote(failing, "note-failing");
 
   await expect(note.attachFiles([UPLOAD])).rejects.toThrow("the edit failed");
 });
 
 test("a replacement that fails twice leaves the slot with its file, across restarts", async () => {
-  const written = await openNote(client, "note-replacing");
+  const written = await vault.openNote(vault.client, "note-replacing");
   await written.attachFiles([UPLOAD]);
   const { attachments } = written.getSnapshot();
   const slotId = attachments[0]?.slotId ?? "";
-  await restart();
+  await vault.restart();
 
   const bytes = new TextEncoder().encode("a newer file");
   const storageKey = localAttachmentStorageKey(sha256Hex(bytes));
-  const losing = withDispatch(async (command, send) => {
+  const losing = engineWithDispatch(vault.client, async (command, send) => {
     if (command.method === "applyDocumentSessionEdit") {
       await send({ method: "deleteBlob", storageKey });
     }
     return send(command);
   });
-  const note = await openNote(losing, "note-replacing");
+  const note = await vault.openNote(losing, "note-replacing");
 
   await expect(
     note.replaceAttachment(slotId, { ...UPLOAD, bytes }),
@@ -214,11 +157,43 @@ test("a replacement that fails twice leaves the slot with its file, across resta
     [slotId]: STORAGE_KEY,
   });
 
-  await restart();
-  const reopened = await openNote(client, "note-replacing");
+  await vault.restart();
+  const reopened = await vault.openNote(vault.client, "note-replacing");
   expect(reopened.getSnapshot().attachments).toEqual(attachments);
   expect(reopened.getSnapshot().attachmentStorageKeyBySlotId).toEqual({
     [slotId]: STORAGE_KEY,
   });
   expect(await readFile()).toEqual(BYTES);
+});
+
+test("a lost file is asked for while online, and only once", async () => {
+  const written = await vault.openNote(vault.client, "note-lost-file");
+  await written.attachFiles([UPLOAD]);
+  await vault.restart();
+
+  const requests: string[] = [];
+  const watched = engineWithDispatch(vault.client, (command, send) => {
+    requests.push(command.method);
+    return send(command);
+  });
+  const note = await vault.openNote(watched, "note-lost-file", "remote-note");
+  const asks = async (online: boolean) => {
+    vault.tearleads.network.setOnline(online);
+    note.updateRuntime(
+      vault.tearleads.documents.workflowRuntime(vault.folderId),
+    );
+    requests.length = 0;
+    await note.checkHeldAttachments();
+    return requests.filter((method) => method === "syncRequestAttachmentSync")
+      .length;
+  };
+
+  expect(await asks(true)).toBe(0);
+  await vault.client.dispatch({
+    method: "deleteBlob",
+    storageKey: STORAGE_KEY,
+  });
+  expect(await asks(false)).toBe(0);
+  expect(await asks(true)).toBe(1);
+  expect(await asks(true)).toBe(0);
 });

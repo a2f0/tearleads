@@ -15,6 +15,7 @@ import {
   type EngineDocumentOpenOutcome,
   type EngineDocumentStoreOptions,
   type EngineDocumentStoreState,
+  recordedStorageKey,
   unsavedReasonOf,
 } from "./engineDocumentStoreState";
 
@@ -50,11 +51,31 @@ function flushCloseWaiters(state: EngineDocumentStoreState): void {
   for (const resolve of waiters) resolve();
 }
 
+/**
+ * The slots whose file was found lost and is still the recorded one. Another
+ * recorded file is a new copy, so its slot is no longer lost.
+ */
+function stillLostFiles(
+  state: EngineDocumentStoreState,
+  session: EngineDocumentSessionSnapshot,
+): ReadonlySet<string> {
+  return new Set(
+    session.attachments
+      .filter(
+        ({ slotId, storageKey }) =>
+          state.statusBySlot[slotId] === "unavailable" &&
+          recordedStorageKey(state, slotId) === storageKey,
+      )
+      .map(({ slotId }) => slotId),
+  );
+}
+
 function applyEngineSessionSnapshotToState(
   state: EngineDocumentStoreState,
   session: EngineDocumentSessionSnapshot,
   emit: () => void,
 ): void {
+  const lostFiles = stillLostFiles(state, session);
   state.engineSession = session;
   state.unsavedLocalEdits = session.unsavedLocalEdits;
   state.config.deferInitialUpdate = session.deferInitialUpdate;
@@ -68,13 +89,18 @@ function applyEngineSessionSnapshotToState(
     }
   }
   for (const att of session.attachments) {
+    if (lostFiles.has(att.slotId)) continue;
     if (typeof att.storageKey === "string" && att.storageKey.length > 0) {
       nextStorageKeys[att.slotId] = att.storageKey;
     }
   }
   state.storageKeysBySlot = nextStorageKeys;
   state.statusBySlot = Object.fromEntries(
-    Object.entries(state.statusBySlot).filter(([k]) => activeSlots.has(k)),
+    Object.entries(state.statusBySlot).filter(
+      ([slotId, status]) =>
+        activeSlots.has(slotId) &&
+        (status !== "unavailable" || lostFiles.has(slotId)),
+    ),
   );
   const mapped = mapEngineSessionToDocumentSnapshot(session, state.snapshot, {
     attachmentStatusBySlotId: { ...state.statusBySlot },
@@ -305,7 +331,11 @@ export function createDocumentStoreLifecycle(
   client: EngineClient,
   localId: string,
   state: EngineDocumentStoreState,
-  onIdleUnused: () => void,
+  on: {
+    readonly onIdleUnused: () => void;
+    /** No sync of the document is waiting or under way any more. */
+    readonly onSynced: () => void;
+  },
 ) {
   const emit = () => {
     for (const listener of Array.from(state.listeners)) listener();
@@ -323,7 +353,7 @@ export function createDocumentStoreLifecycle(
     applySessionSnapshot,
     client,
     localId,
-    onIdleUnused,
+    onIdleUnused: on.onIdleUnused,
     state,
   });
 
@@ -359,13 +389,11 @@ export function createDocumentStoreLifecycle(
     ensureInitialized,
     ensureSubscriptions: () => {
       subscribeToEngineRestart(client, driver);
-      attachEngineDocumentSubscriptions(
-        client,
-        localId,
-        state,
-        emit,
+      attachEngineDocumentSubscriptions(client, localId, state, {
         applySessionSnapshot,
-      );
+        emit,
+        onSynced: on.onSynced,
+      });
     },
     isRetained: () => state.retainCount > 0,
     isSessionOpen: () => state.sessionState.status === "open",

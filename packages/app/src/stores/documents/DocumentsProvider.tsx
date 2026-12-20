@@ -287,10 +287,11 @@ function DocumentsProviderSession({
     return engineStore.retainSession();
   }, [engineStore]);
 
-  // Opening the document is the first access that checks its held files.
+  // Opening the document is the first access that checks its held files. A lost
+  // one can only be fetched while online, so a new connection checks again.
   useEffect(() => {
     void store.checkHeldAttachments();
-  }, [store]);
+  }, [runtime.state.online, store]);
 
   useEffect(() => {
     store.requestSync();

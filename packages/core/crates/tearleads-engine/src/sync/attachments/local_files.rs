@@ -1,13 +1,18 @@
 //! Local attachment files. They are named after their content, so the rows of
 //! several notes can name one file.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
+    AttachmentBlobProjectionRecord, list_attachment_blob_projections,
+    upsert_attachment_blob_projection,
 };
 use tearleads_client::repos::documents::is_storage_key_referenced_by_any_attachment;
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::BlobStorePort;
+use crate::crdt::document_shape::DocumentAttachment;
 use crate::sync::SyncError;
 
 /// Deletes the local file `storage_key` unless an attachment row, settled or
@@ -30,6 +35,96 @@ pub(crate) fn delete_unnamed_local_file<S, B>(
     ) {
         let _ = blob_store.delete_blob(storage_key);
     }
+}
+
+/// Whether this device holds the recorded version of every attachment in
+/// `attachments`, with a file that opens.
+///
+/// # Errors
+/// Returns [`SyncError`] when the rows cannot be read.
+pub(crate) fn holds_every_attachment<S, B>(
+    storage: &mut S,
+    blob_store: Option<&mut B>,
+    local_id: &str,
+    attachments: &[DocumentAttachment],
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+{
+    let rows = list_attachment_blob_projections(storage, local_id)?;
+    let Some(blob_store) = blob_store else {
+        return Ok(false);
+    };
+    Ok(attachments.iter().all(|attachment| {
+        rows.iter()
+            .find(|row| {
+                row.slot_id == attachment.slot_id
+                    && row.detached_at.is_none()
+                    && !row.storage_key.is_empty()
+                    && row.blob_id.as_deref().is_some_and(|b| !b.is_empty())
+                    && row.content_sha256 == attachment.content_sha256
+            })
+            .is_some_and(|row| matches!(blob_store.open_byte_source(&row.storage_key), Ok(Some(_))))
+    }))
+}
+
+/// The attachments of one document that this device holds.
+#[derive(Debug, Default)]
+pub(crate) struct HeldSlots {
+    /// Storage key and server blob of each slot, by slot ID.
+    pub(crate) by_slot_id: StringMap<(String, Option<String>)>,
+    /// Slots whose uploaded file is gone from this device, with the key under
+    /// which a pass remembers that it fetched the file again. They are missing
+    /// in `by_slot_id`, so they are downloaded like an empty slot.
+    pub(crate) lost: StringMap<String>,
+}
+
+/// What the keys of one note's lost files start with.
+fn lost_file_prefix(local_id: &str) -> String {
+    format!("lost\0{local_id}\0")
+}
+
+/// Lets the next pass fetch the lost files of one note once more.
+pub(crate) fn forget_fetched_again(fetched_again: &mut BTreeSet<String>, local_id: &str) {
+    let prefix = lost_file_prefix(local_id);
+    fetched_again.retain(|key| !key.starts_with(&prefix));
+}
+
+/// Lists the attachments that this device holds. A row counts only if its file is
+/// there. A row in `fetched_again` counts anyway: a file that the server does
+/// not have or this device cannot keep is fetched once per session.
+///
+/// # Errors
+/// Returns [`SyncError`] when the rows cannot be read.
+pub(crate) fn list_held_slots<S, B>(
+    storage: &mut S,
+    mut blob_store: Option<&mut B>,
+    local_id: &str,
+    fetched_again: &BTreeSet<String>,
+) -> Result<HeldSlots, SyncError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+{
+    let mut held = HeldSlots::default();
+    let prefix = lost_file_prefix(local_id);
+    for row in list_attachment_blob_projections(storage, local_id)? {
+        let key = format!("{prefix}{}\0{}", row.slot_id, row.storage_key);
+        let lost = row.blob_id.is_some()
+            && !fetched_again.contains(&key)
+            && blob_store
+                .as_deref_mut()
+                .is_some_and(|store| matches!(store.open_byte_source(&row.storage_key), Ok(None)));
+        if lost {
+            let _ = held.lost.insert(row.slot_id, key);
+        } else {
+            let _ = held
+                .by_slot_id
+                .insert(row.slot_id, (row.storage_key, row.blob_id));
+        }
+    }
+    Ok(held)
 }
 
 /// Stores a downloaded file and the `row` that names it, then gives up the file

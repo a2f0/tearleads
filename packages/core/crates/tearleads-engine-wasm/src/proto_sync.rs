@@ -170,7 +170,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let local_id = require_non_empty(&request.local_id, "localId")?.to_owned();
         let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
         let rt = require_sync(self.state)?;
-        rt.request_attachment_sync(local_id, document_id);
+        rt.retry_attachment_sync(local_id, document_id);
         let status = Some(encode_sync_status_proto(rt, &[], None));
         self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
         Ok(SyncRequestAttachmentSyncResponse { status })
