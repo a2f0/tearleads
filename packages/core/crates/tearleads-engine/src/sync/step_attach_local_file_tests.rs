@@ -8,6 +8,9 @@
     clippy::similar_names
 )]
 
+#[path = "step_attach_lost_file_tests.rs"]
+mod lost_file_tests;
+
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
@@ -50,22 +53,22 @@ use super::step_machine_attach_security_tests::{
     SEC_ENV, fixture_exec, sec_deps, sec_json_resp, seed_loro_doc,
 };
 
-const SHARED: &[u8] = b"the same file in two notes";
+pub(super) const SHARED: &[u8] = b"the same file in two notes";
 const NEWER: &[u8] = b"the file that replaced it in note a";
 const NEWER_BLOB: &str = "44444444-4444-4444-8444-4444444444aa";
-const SHARED_BLOB: &str = "44444444-4444-4444-8444-4444444444bb";
+pub(super) const SHARED_BLOB: &str = "44444444-4444-4444-8444-4444444444bb";
 
 fn sha(bytes: &[u8]) -> String {
     hex_lower(&sha256_bytes(bytes))
 }
 
-fn local_key(bytes: &[u8]) -> String {
+pub(super) fn local_key(bytes: &[u8]) -> String {
     format!("blob-local-{}", sha(bytes))
 }
 
-struct World {
-    db: NativeSqliteConnection,
-    blobs: MemoryBlobStore,
+pub(super) struct World {
+    pub(super) db: NativeSqliteConnection,
+    pub(super) blobs: MemoryBlobStore,
     rng: TestRng,
     fx: AttachmentTestFixture,
     exec: DefaultSyncLaneExecutor,
@@ -73,7 +76,7 @@ struct World {
 }
 
 impl World {
-    fn new(seed: u8) -> Self {
+    pub(super) fn new(seed: u8) -> Self {
         let mut db = NativeSqliteConnection::open_memory().unwrap();
         ensure_full_database_schema(&mut db, SEC_ENV.now_ms.try_into().unwrap()).unwrap();
         let mut rng = TestRng(seed);
@@ -94,7 +97,7 @@ impl World {
     }
 
     /// A note whose document records one attachment with `recorded` as content.
-    fn note(&mut self, name: &str, recorded: &[u8]) {
+    pub(super) fn note(&mut self, name: &str, recorded: &[u8]) {
         seed_loro_doc(
             &mut self.db,
             &format!("loc-{name}"),
@@ -110,7 +113,13 @@ impl World {
     }
 
     /// The row that names the local file of a note's attachment.
-    fn row(&mut self, name: &str, held: &[u8], blob_id: Option<&str>, storage_key: &str) {
+    pub(super) fn row(
+        &mut self,
+        name: &str,
+        held: &[u8],
+        blob_id: Option<&str>,
+        storage_key: &str,
+    ) {
         upsert_attachment_blob_projection(
             &mut self.db,
             &AttachmentBlobProjectionRecord {
@@ -181,7 +190,7 @@ impl World {
 
     /// Answers of a server that holds `bytes` as the note's attachment, in the
     /// order in which a download asks for them.
-    fn served(&mut self, name: &str, blob_id: &str, bytes: &[u8]) -> Vec<HttpResponse> {
+    pub(super) fn served(&mut self, name: &str, blob_id: &str, bytes: &[u8]) -> Vec<HttpResponse> {
         let (content_key, nonce_seed) = ([0x61_u8; 32], [0x42_u8; 12]);
         let source = SliceBlobSource(bytes);
         let plan = prepare_blob_encryption(
@@ -222,8 +231,18 @@ impl World {
         ]
     }
 
-    /// Runs one download pass and returns the paths that it asked for.
-    fn download_pass(&mut self, name: &str, served: &[HttpResponse]) -> Vec<String> {
+    /// Runs one download pass that works and returns the paths that it asked for.
+    pub(super) fn download_pass(&mut self, name: &str, served: &[HttpResponse]) -> Vec<String> {
+        let (asked, result) = self.try_download_pass(name, served);
+        result.unwrap();
+        asked
+    }
+
+    pub(super) fn try_download_pass(
+        &mut self,
+        name: &str,
+        served: &[HttpResponse],
+    ) -> (Vec<String>, Result<(), super::SyncError>) {
         let mut step = HydrateAttachmentsStep::new(
             format!("loc-{name}"),
             format!("doc-{name}"),
@@ -240,9 +259,10 @@ impl World {
         );
         let (mut warmed, mut incoming, mut asked) = (BTreeSet::new(), None, Vec::new());
         loop {
-            match step.step(&mut deps, incoming.take(), &mut warmed).unwrap() {
-                SyncStepProgress::Done(()) => return asked,
-                SyncStepProgress::NeedHttp(req) => {
+            match step.step(&mut deps, incoming.take(), &mut warmed) {
+                Err(err) => return (asked, Err(err)),
+                Ok(SyncStepProgress::Done(())) => return (asked, Ok(())),
+                Ok(SyncStepProgress::NeedHttp(req)) => {
                     let answer = served
                         .get(asked.len())
                         .unwrap_or_else(|| panic!("unexpected request: {}", req.url));

@@ -1,5 +1,12 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 
+/** Whether sync runs for a signed-in user, so that it works on requests. */
+export function isEngineSyncReady(
+  status: Pick<EngineWasmSyncStatus, "authenticated" | "lifecycle">,
+): boolean {
+  return status.lifecycle === "active" && status.authenticated;
+}
+
 /**
  * Whether sync is failing with nothing for the user to act on: the server could
  * not be reached, returned a transient error, or the session is renewing, and
@@ -7,8 +14,7 @@ import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
  */
 export function isEngineSyncRetrying(status: EngineWasmSyncStatus): boolean {
   return (
-    status.lifecycle === "active" &&
-    status.authenticated &&
+    isEngineSyncReady(status) &&
     status.primaryAttention === null &&
     status.sessionStanding !== "sign_in_required" &&
     (Object.keys(status.lastLaneErrors ?? {}).length > 0 ||
@@ -26,7 +32,7 @@ export function isEngineDocumentSyncSettled(
   localId: string,
   documentId: string | null,
 ): boolean {
-  if (status.lifecycle !== "active" || !status.authenticated) {
+  if (!isEngineSyncReady(status)) {
     return true;
   }
   if (
