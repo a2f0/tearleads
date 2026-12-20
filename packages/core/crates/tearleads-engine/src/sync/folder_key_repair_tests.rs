@@ -274,7 +274,8 @@ pub(super) fn moved_to(case: &Removed, folder: &Value, target: &Value) -> Value 
         signed_at: NOW,
         checkpoints: &RecipientCheckpoints::none(),
     };
-    let rng = &mut SplitMixRng(0x30);
+    let key_epoch = last_kek(folder)["containerKeyEpoch"].as_u64().unwrap();
+    let rng = &mut SplitMixRng(0x30 + key_epoch);
     match build_container_move_plan(&PureRustBulkCrypto, rng, &input, target, false).unwrap() {
         MovePlanOutcome::Plan(plan) => plan.writer_projection,
         MovePlanOutcome::AlreadyApplied(_) => panic!("already there"),

@@ -323,9 +323,9 @@ impl Removed {
         append_history_updates(db, &[update]).unwrap();
     }
 
-    /// The edit of [`Self::write_note`] is no longer waiting.
+    /// The edit of [`Self::write_note`] has been sent.
     pub(super) fn nothing_queued(&mut self) {
-        let sql = "DELETE FROM document_history_updates".to_owned();
+        let sql = "UPDATE document_history_updates SET update_id = NULL".to_owned();
         let bindings = Vec::new();
         let _ = self.world.db.exec(&SqlQuery { sql, bindings }).unwrap();
     }

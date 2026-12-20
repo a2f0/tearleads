@@ -121,6 +121,16 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
         wrap_targets: Vec::new(),
         container_public_keys_by_epoch_id: StringMap::new(),
     };
+    let folder = json!({
+        "containerId": "ctr-1", "containerKeyEpochId": "key-1", "containerKeyPublicKey": "pk",
+    });
+    let document = json!({
+        "documentManifest": { "state": { "linkedContainerIds": ["ctr-1"] } },
+        "authorizingContainerPaths": [{
+            "path": [{ "manifestHash": "b".repeat(64), "state": folder }],
+            "containerKeks": [{ "containerKeyEpochId": "key-1", "containerKeyEpoch": 1 }],
+        }],
+    });
     let actor = TestActor::new(94, "org-1", "alice", "dev-1");
     let mut exec = DefaultSyncLaneExecutor::new(actor.author, actor.caller_keys, "note", 21);
     let mut rng = TestRng(0x94);
@@ -132,7 +142,7 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     let mut fresh_step = UploadPendingAttachmentsStep::new(
         "loc-up".to_owned(),
         "doc-up".to_owned(),
-        json!({}),
+        document.clone(),
         access.clone(),
     );
     let SyncStepProgress::NeedHttp(req_fresh) =
@@ -153,7 +163,7 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     let mut requeued_step = UploadPendingAttachmentsStep::new(
         "loc-up".to_owned(),
         "doc-up".to_owned(),
-        json!({}),
+        document.clone(),
         access,
     );
     let SyncStepProgress::NeedHttp(req_list) =
