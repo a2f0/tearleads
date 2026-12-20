@@ -5,6 +5,7 @@ use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
+use tearleads_engine::sync::mutations::purge_request_limit;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::commands_container_delete_purge::execute_container_delete_purge;
@@ -40,6 +41,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
     input: &TapeStepInput<'_>,
     last_ok_body: Option<&[u8]>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let answered = http.answered_count();
     let mut sync_client = SyncHttpClient::new(api_origin, http, &clock)?;
     sync_client.set_preparation_wait_hook(|_| {});
     if let Some(s) = session_snapshot {
@@ -56,6 +58,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
             held,
             executor,
             s,
+            purge_request_limit(answered, tx.now_ms().saturating_sub(input.now_ms)),
             input.now_iso,
         ),
         RemoteTapeSpec::AuthWorkflow(s) => {

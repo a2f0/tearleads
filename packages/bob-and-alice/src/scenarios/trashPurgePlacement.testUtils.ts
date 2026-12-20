@@ -33,6 +33,20 @@ export async function createTrashWorld(world: World): Promise<TrashWorld> {
   return { alice, home, laptop, trash, world };
 }
 
+/** A folder that Bob administers through a group, and his first device. */
+export async function shareThroughGroup({ alice, world }: TrashWorld) {
+  const bob = await world.register("bob");
+  const [device] = bob.devices;
+  if (!device) throw new Error("Expected Bob's device");
+  await world.addToOrganization(alice, bob);
+  const group = await world.createGroup(alice, "Admins of Shared");
+  await world.addToGroup(alice, group, bob);
+  const shared = await world.createFolder(alice, world.root(alice), "Shared");
+  const folder = await world.createFolder(alice, shared, "Folder");
+  await world.shareWithGroup(alice, shared, group, "admin");
+  return { bob, device, folder, group };
+}
+
 /** A second device that has read `documents`. */
 export async function openPhone(
   { alice, trash, world }: TrashWorld,

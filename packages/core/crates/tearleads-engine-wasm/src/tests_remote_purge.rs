@@ -59,6 +59,20 @@ pub(crate) struct PurgeMock<'a> {
     pub(crate) trash_ctr_batch: &'a Value,
     pub(crate) fail_delete_contains: Option<&'a str>,
     pub(crate) gone_delete_contains: Option<&'a str>,
+    pub(crate) keep_ctr_batch: &'a Value,
+    /// The answers for further documents, by id.
+    pub(crate) others: &'a Value,
+    /// Answers unlinks and deletions with this id in the address with 403.
+    pub(crate) forbidden_contains: Option<&'a str>,
+    /// What the user does on this device while the server answers at this address.
+    pub(crate) meanwhile: Option<&'a Meanwhile<'a>>,
+}
+
+pub(crate) type Meanwhile<'a> = dyn Fn(&NativeCallbackHost, &mut WasmEngineState, &str) + 'a;
+
+fn other_in<'a>(mock: &PurgeMock<'a>, text: &str) -> Option<(&'a str, &'a Value)> {
+    let mut others = mock.others.as_object()?.iter();
+    others.find_map(|(id, answer)| text.contains(id).then_some((id.as_str(), answer)))
 }
 
 pub(crate) fn drive_purge_tape(
@@ -75,17 +89,24 @@ pub(crate) fn drive_purge_tape(
         let Some((req_id, method, url, _)) = find_http_effect(&cur) else {
             break;
         };
+        if let Some(edit) = mock.meanwhile {
+            edit(host, state, &url);
+        }
         if method == "POST" && url.contains("/documents/writer-projections/query") {
             let body = decode_send_http_body(&cur);
-            let proj = if body.to_string().contains(mock.doc_shared) {
+            let proj = if let Some((_, other)) = other_in(mock, &body.to_string()) {
+                other
+            } else if body.to_string().contains(mock.doc_shared) {
                 mock.shared_proj
             } else {
                 mock.only_proj
             };
             cur = deliver_http_json(host, state, req_id, 200, proj);
         } else if method == "POST" && url.contains("/containers/writer-projections/query") {
-            let of_trash = decode_send_http_body(&cur).to_string().contains(TRASH);
-            let batch = if of_trash {
+            let asked = decode_send_http_body(&cur).to_string();
+            let batch = if asked.contains(KEEP) {
+                mock.keep_ctr_batch
+            } else if asked.contains(TRASH) {
                 mutating_order.push("READ:trash".to_owned());
                 mock.trash_ctr_batch
             } else {
@@ -96,13 +117,17 @@ pub(crate) fn drive_purge_tape(
             cur = deliver_http_json(host, state, req_id, 200, &json!([]));
         } else if method == "POST" && url.contains("/unlink") {
             mutating_order.push(format!("UNLINK:{url}"));
-            cur = deliver_http_json(host, state, req_id, 200, &json!({ "ok": true }));
+            let refused = mock.forbidden_contains.is_some_and(|s| url.contains(s));
+            let status = if refused { 403 } else { 200 };
+            cur = deliver_http_json(host, state, req_id, status, &json!({ "ok": !refused }));
         } else if method == "POST" && url.contains("/purge") {
             mutating_order.push(format!("PURGE:{url}"));
             let req_body = decode_send_http_body(&cur);
+            let (document_id, proj) =
+                other_in(mock, &url).unwrap_or((mock.doc_only, mock.only_proj));
             let batch = decode_document_writer_projections_batch(
-                mock.only_proj,
-                &[mock.doc_only.to_owned()],
+                proj,
+                &[document_id.to_owned()],
                 &HeldProjectionCitations::default(),
             )
             .unwrap();
@@ -113,12 +138,14 @@ pub(crate) fn drive_purge_tape(
                 panic!("missing decoded projection");
             };
             let proof = json!({
-                "documentId": mock.doc_only, "purgedAt": "2026-04-07T00:05:00.000Z",
+                "documentId": document_id, "purgedAt": "2026-04-07T00:05:00.000Z",
                 "purgeEvent": { "event": req_body["event"], "body": req_body["body"] },
                 "documentManifest": dec["documentManifest"],
             });
             cur = deliver_http_json(host, state, req_id, 200, &proof);
-            let _ = mock.proof.replace(Some(proof));
+            if document_id == mock.doc_only {
+                let _ = mock.proof.replace(Some(proof));
+            }
         } else if method == "GET" && url.contains("/purge") {
             cur = match mock.proof.borrow().as_ref() {
                 Some(proof) => deliver_http_json(host, state, req_id, 200, proof),
@@ -134,6 +161,8 @@ pub(crate) fn drive_purge_tape(
             mutating_order.push(format!("DELETE:{url}"));
             let (st, resp) = if mock.fail_delete_contains.is_some_and(|s| url.contains(s)) {
                 (500, json!({ "error": "crash" }))
+            } else if mock.forbidden_contains.is_some_and(|s| url.contains(s)) {
+                (403, json!({ "error": "Forbidden" }))
             } else if mock.gone_delete_contains.is_some_and(|s| url.contains(s)) {
                 (
                     404,
@@ -219,8 +248,8 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         &host,
         ORG_ID,
         [ROOT_ID, trash_id, parent_f, child_f, keep_f],
-        (doc_shared, doc_only),
-        Some(&derive_organization_trash_system_slot(ORG_ID)),
+        (doc_shared, doc_only, &[]),
+        (Some(&derive_organization_trash_system_slot(ORG_ID)), false),
         &actor,
     );
     let proof = RefCell::new(None);
@@ -242,10 +271,14 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
             doc_only,
             shared_proj: &projs.shared_proj,
             only_proj: &projs.only_proj,
+            others: &Value::Null,
             child_ctr_batch: &projs.child_ctr_batch,
             trash_ctr_batch: &projs.trash_ctr_batch,
+            keep_ctr_batch: &projs.keep_ctr_batch,
             fail_delete_contains: Some(parent_f),
             gone_delete_contains: None,
+            forbidden_contains: None,
+            meanwhile: None,
         },
     );
     assert_eq!(fail_end["lastWorkflowResult"]["ok"], false);
@@ -272,10 +305,14 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         doc_only,
         shared_proj: &projs.shared_after,
         only_proj: &gone_only,
+        others: &Value::Null,
         child_ctr_batch: &projs.child_ctr_batch,
         trash_ctr_batch: &projs.trash_ctr_batch,
+        keep_ctr_batch: &projs.keep_ctr_batch,
         fail_delete_contains: None,
         gone_delete_contains: Some(child_f),
+        forbidden_contains: None,
+        meanwhile: None,
     };
     let _ = call_ok(
         &host,
