@@ -64,6 +64,16 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
         )?;
         return Ok(MoveReplayPrep::Outcome(ContainerMoveReplayOutcome::Settled));
     };
+    if container.server_created_at.is_none() {
+        return Ok(MoveReplayPrep::Outcome(
+            ContainerMoveReplayOutcome::Deferred,
+        ));
+    }
+    if is_cancelled(intent) {
+        return Ok(MoveReplayPrep::Ready {
+            organization_id: container.organization_id,
+        });
+    }
     let Some(target_parent) = get_container(storage, &intent.target_container_id)? else {
         let _ = record_local_intent_error_cas(
             storage,
@@ -81,7 +91,7 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
         )?;
         return Ok(MoveReplayPrep::Outcome(ContainerMoveReplayOutcome::Parked));
     };
-    if target_parent.server_created_at.is_none() || container.server_created_at.is_none() {
+    if target_parent.server_created_at.is_none() {
         return Ok(MoveReplayPrep::Outcome(
             ContainerMoveReplayOutcome::Deferred,
         ));

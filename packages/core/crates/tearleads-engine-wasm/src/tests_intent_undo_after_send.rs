@@ -299,3 +299,32 @@ fn a_cancelled_folder_move_shows_the_folder_where_the_server_has_it() {
     let shown = get_container(&mut HostStoragePort::new(&host), MOVED).unwrap();
     assert_eq!(shown.unwrap().parent_id.as_deref(), Some(TEAM));
 }
+
+#[test]
+fn a_cancelled_folder_move_checks_the_server_even_if_its_target_is_missing() {
+    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+    let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
+    let cancel = json!({ "containerId": MOVED });
+    let _ = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
+    // Simulate a cancelled move whose local target was removed or never synced.
+    let mut storage = HostStoragePort::new(&host);
+    let _ = storage
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "local_intents" SET target_container_id = ?1 WHERE subject_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text("missing-parent".to_owned()),
+                SqlValue::Text(MOVED.to_owned()),
+            ],
+        })
+        .unwrap();
+    batch["results"].as_array_mut().unwrap().truncate(1);
+    let next = answer_the_read(&host, &mut state, &batch);
+    assert!(
+        !next.is_some_and(|(_, url)| url.ends_with("/move")),
+        "a cancelled move was sent"
+    );
+    assert_eq!(move_intent(&host), None);
+    let shown = get_container(&mut HostStoragePort::new(&host), MOVED).unwrap();
+    assert_eq!(shown.unwrap().parent_id.as_deref(), Some(TEAM));
+}

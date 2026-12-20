@@ -93,7 +93,7 @@ pub enum LocalIntentHold {
     /// No hold active (`hold_kind` and `hold_since` are both `NULL`).
     None,
     /// Held with both `kind` (`awaiting_parent_listing`, `slot_taken`,
-    /// `path_too_deep`) and ISO-8601 `since` timestamp populated.
+    /// `path_too_deep`, `placement_reconciled`, `cancelled`) and ISO-8601 `since`.
     Held {
         /// Hold reason kind.
         kind: String,

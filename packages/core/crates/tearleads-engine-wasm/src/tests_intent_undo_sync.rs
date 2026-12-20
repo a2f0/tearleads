@@ -190,6 +190,24 @@ fn a_cancelled_move_that_cannot_be_checked_stays_and_is_checked_again() {
 }
 
 #[test]
+fn edits_wait_after_a_cancelled_link_until_the_read_settles() {
+    use tearleads_client::repos::waiting_moves::document_waits_for_move;
+    let (host, mut state, signed) = private_note();
+    relink(&host, &mut state, &[TEAM], &[]);
+    let cancel = json!({ "localId": "l-shared" });
+    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    let mut storage = HostStoragePort::new(&host);
+    assert!(
+        document_waits_for_move(&mut storage, "l-shared", NOTE).unwrap(),
+        "edits must wait while a cancelled link still checks the server"
+    );
+    let asked = sync(&host, &mut state, (&signed.shared_proj, &signed), "");
+    assert_eq!(asked, [HEAD_READ]);
+    assert_eq!(queued(&host), None);
+    assert!(!document_waits_for_move(&mut storage, "l-shared", NOTE).unwrap());
+}
+
+#[test]
 fn what_is_left_to_ask_keeps_what_the_server_may_have() {
     use IntentLinkOperation::{Keep, Link, Undo, Unlink};
     let steps = [

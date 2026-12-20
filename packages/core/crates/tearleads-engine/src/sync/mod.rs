@@ -8,8 +8,8 @@ pub mod adopt_decisions;
 pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
-/// Cited container-path reconstruction from signed `dependencyManifestHashes`.
 mod cancelled_moves;
+/// Cited container-path reconstruction from signed `dependencyManifestHashes`.
 pub mod cited_paths;
 mod cited_paths_floors;
 #[cfg(test)]

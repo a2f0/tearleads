@@ -234,12 +234,12 @@ pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
     waits_for_move(storage, "SELECT ?2", own, container_id, container_id)
 }
 
-/// A `document.link` holds nothing, whether it waits or was refused. It only gives the
-/// document a further folder; one that also takes it out of a folder is a `document.move`.
-/// The document keeps its readers, so nothing is written for others than it has. The app
-/// offers no way to end a refused one, so its text would wait for ever.
+/// An active `document.link` holds nothing, whether it waits or was refused. It only gives
+/// the document a further folder; one that also takes it out of a folder is a `document.move`.
+/// The document keeps its readers, so nothing is written for others than it has. A cancelled
+/// placement still holds writes until a fresh read confirms whether the server accepted it.
 const OWN_PLACEMENT: &str = "i.lane = 'document.placement' AND i.subject_id = ?1
-         AND i.intent_type <> 'document.link'";
+         AND (i.intent_type <> 'document.link' OR i.hold_kind = 'cancelled')";
 
 /// `UNION` drops folders that were seen before, so a cycle ends the walk.
 fn waits_for_move<S: StoragePort + ?Sized>(

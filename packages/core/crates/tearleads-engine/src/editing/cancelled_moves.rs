@@ -196,7 +196,13 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
             now_iso,
         )?;
         replace_intent_link_targets(tx, &prev.id, &prev.id, &targets)?;
+        let intent_type = if targets.iter().any(|(op, _)| !op.is_wanted()) {
+            "document.move".to_owned()
+        } else {
+            prev.intent_type.clone()
+        };
         let cancelled = LocalIntentRecord {
+            intent_type,
             target_container_id: primary.clone(),
             source_container_id: None,
             ..prev
