@@ -60,9 +60,10 @@ fn a_replaced_file_is_fetched_and_the_rows_of_the_newer_one_stay() {
         list_attachment_blob_projections(&mut h.db, "local-1").unwrap(),
         [newer]
     );
-    assert!(
+    assert_eq!(
         list_pending_attachments(&mut h.db, "local-1")
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
 }

@@ -60,12 +60,12 @@ pub(super) enum PreparedStageStart {
     },
 }
 
-/// Reads the file of a waiting upload and its hash. A damaged file is given up: it
-/// must not go up under the entry of the intact one.
+/// Reads the file of a waiting upload. A damaged file is given up: it must not go
+/// up under the entry of the intact one.
 fn read_waiting_file<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     pending: &PendingAttachmentRecord,
-) -> Result<Option<(Zeroizing<Vec<u8>>, String)>, SyncError> {
+) -> Result<Option<Zeroizing<Vec<u8>>>, SyncError> {
     let blob_store = deps
         .blob_store
         .as_deref_mut()
@@ -76,12 +76,11 @@ fn read_waiting_file<P: StepPorts>(
             .map_err(|e| SyncError::Crypto(format!("failed to read local attachment blob: {e}")))?
             .ok_or_else(|| SyncError::protocol("local pending attachment blob missing"))?,
     );
-    let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
-    if plaintext_sha256 != pending.content_sha256 {
+    if hex_lower(&sha256_bytes(&raw_plain)) != pending.content_sha256 {
         let _ = give_up_pending_attachment(deps.storage, pending)?;
         return Ok(None);
     }
-    Ok(Some((raw_plain, plaintext_sha256)))
+    Ok(Some(raw_plain))
 }
 
 pub(super) fn prepare_pending_upload_start<P: StepPorts>(
@@ -121,9 +120,10 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
         document_version_vector: initial_vv,
         processed_through_update_id: initial_cursor,
     };
-    let Some((raw_plain, plaintext_sha256)) = read_waiting_file(deps, &pending)? else {
+    let Some(raw_plain) = read_waiting_file(deps, &pending)? else {
         return Ok(PreparedStageStart::SkipSlot);
     };
+    let plaintext_sha256 = pending.content_sha256.clone();
     let Some(identity) =
         ensure_persisted_upload_identity(deps.storage, deps.rng, &mut pending, &plaintext_sha256)?
     else {

@@ -139,10 +139,6 @@ fn the_newer_file_stays_unless_the_old_one_is_at_hand() {
         assert_eq!(named_file(&mut db), entry(NEW));
         let rows = list_attachment_blob_projections(&mut db, "loc-1").unwrap();
         assert_eq!(rows[0].content_sha256, entry(NEW).content_sha256);
-        assert!(
-            list_pending_attachments(&mut db, "loc-1")
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(list_pending_attachments(&mut db, "loc-1").unwrap().len(), 0);
     }
 }
