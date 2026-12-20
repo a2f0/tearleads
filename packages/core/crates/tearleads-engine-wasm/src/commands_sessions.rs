@@ -9,20 +9,18 @@ use serde_json::Value;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
 };
-use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
     DocumentSessionSnapshot, OpenDocumentSessionOptions,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
-use tearleads_engine::sync::document_write::random_uuid_v4;
 #[cfg(test)]
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_doc_mutations::verify_attachment_blobs_raw;
 use crate::commands_documents::{
-    auto_enqueue_document_sync, derive_record_peer_id, has_durable_attachment_work,
+    auto_enqueue_document_sync, has_durable_attachment_work, resolve_record_writer,
 };
 #[cfg(test)]
 pub(crate) use crate::commands_sessions_history::{
@@ -119,24 +117,18 @@ pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let existing = get_document(&mut storage, input.app_kind, input.local_id)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let existed_before = existing.is_some();
-    let peer_salt = match existing {
-        Some(doc) => doc.peer_salt,
-        // Some notes always get the same name, such as the user's own contact card.
-        // An earlier database may have had this one, and the server its changes.
-        None => Some(random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?),
-    };
-    let peer_id = derive_record_peer_id(
+    let writer = resolve_record_writer(
+        &mut storage,
+        &mut rng,
+        input.app_kind,
+        input.local_id,
         input.runtime_seed,
         user_id,
-        input.local_id,
-        peer_salt.as_deref(),
     )?;
+    let existed_before = writer.new_row_salt.is_none();
 
-    let mut options = OpenDocumentSessionOptions::new(input.local_id, peer_id, now_iso);
-    options.peer_salt = peer_salt;
+    let mut options = OpenDocumentSessionOptions::new(input.local_id, writer.peer_id, now_iso);
+    options.peer_salt = writer.new_row_salt;
     input.app_kind.clone_into(&mut options.app_kind);
     options.document_id = input.document_id;
     options.container_id = input.container_id;

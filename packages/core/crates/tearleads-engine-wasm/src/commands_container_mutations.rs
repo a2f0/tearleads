@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 
 #[cfg(test)]
 use serde_json::{Value, json};
-use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 #[cfg(test)]
 use tearleads_engine::editing::{
@@ -16,6 +15,7 @@ use tearleads_engine::editing::{
     cancel_container_move, create_child_container, discard_blocked_container_create,
     ensure_system_container, move_container, rename_container, set_container_icon,
 };
+use tearleads_engine::sync::RecordWriter;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 #[cfg(test)]
 use tearleads_engine::sync::document_write::random_uuid_v4;
@@ -29,7 +29,9 @@ use crate::commands_container_delete_purge::{
 };
 #[cfg(test)]
 use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
+#[cfg(test)]
 use crate::commands_documents::derive_record_peer_id;
+use crate::commands_documents::resolve_record_writer;
 #[cfg(test)]
 use crate::commands_projection::encode_projection_container_node;
 #[cfg(test)]
@@ -38,9 +40,9 @@ use crate::commands_seed::{
 };
 #[cfg(test)]
 use crate::commands_sessions_parse::map_editing_error;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 #[cfg(test)]
-use crate::host_bridge::{HostRng, format_epoch_ms_iso};
+use crate::host_bridge::format_epoch_ms_iso;
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
 /// Dispatches device-first container/document mutation and local seed commands,
@@ -103,16 +105,21 @@ pub(crate) fn auto_enqueue_local_intents(state: &mut WasmEngineState) {
     }
 }
 
-pub(crate) fn resolve_metadata_peer_id<H: EngineHostCallbacks>(
+pub(crate) fn resolve_metadata_writer<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
+    rng: &mut HostRng<'_, H>,
     runtime_seed: &str,
     user_id: Option<&str>,
     container_id: &str,
-) -> Result<u64, (&'static str, String)> {
-    let existing = get_document(storage, CONTAINER_METADATA_APP_KIND, container_id)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
-    derive_record_peer_id(runtime_seed, user_id, container_id, peer_salt)
+) -> Result<RecordWriter, (&'static str, String)> {
+    resolve_record_writer(
+        storage,
+        rng,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        runtime_seed,
+        user_id,
+    )
 }
 
 #[cfg(test)]
@@ -252,13 +259,14 @@ pub(crate) fn cmd_rename_container<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let peer_id = resolve_metadata_peer_id(&mut storage, runtime_seed, user_id, container_id)?;
+    let writer =
+        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)?;
     let node = rename_container(
         &mut storage,
         &mut rng,
         container_id,
         name,
-        peer_id,
+        &writer,
         &now_iso,
     )
     .map_err(|e| map_editing_error(&e))?;
@@ -281,13 +289,14 @@ pub(crate) fn cmd_set_container_icon<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let peer_id = resolve_metadata_peer_id(&mut storage, runtime_seed, user_id, container_id)?;
+    let writer =
+        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)?;
     let node = set_container_icon(
         &mut storage,
         &mut rng,
         container_id,
         icon,
-        peer_id,
+        &writer,
         &now_iso,
     )
     .map_err(|e| map_editing_error(&e))?;

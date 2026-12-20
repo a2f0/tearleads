@@ -25,10 +25,11 @@ the second one, since both belong to the same user, and every other device then
 voids the later operations. The seed outlives the database, so the record adds a
 random salt (`documents.peer_salt`) whenever its history may start again below
 what the device has sent: when a listing creates the record, when a backup is
-restored (every record, in the restore's transaction), and when a record with a
-fixed local id, such as the user's own contact card, is created. A record that
-is only listed again keeps its salt. Queued updates are sent as they were
-written, under the peer id they carry.
+restored (every record, in the restore's transaction), and when an edit creates
+the record. The last case covers the user's own contact card, whose local id is
+the same in every database, and a folder that is renamed before its metadata was
+read. A record that exists keeps its salt, or goes on without one. Queued updates
+are sent as they were written, under the peer id they carry.
 
 This page covers the dependency rule, what a device does when the server
 refuses it under either rule, and what remains open. The rules and the

@@ -23,6 +23,7 @@ use crate::crdt::{
     create_document_with_peer_id, empty_version_vector, encode_base64, encode_version_vector,
     export_all_updates,
 };
+use crate::sync::RecordWriter;
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
@@ -390,7 +391,11 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized, R: RngPort + ?Siz
         rng,
         &MetadataEditSpec {
             container: found,
-            peer_id: input.peer_id,
+            // A folder of the server without a row was turned away above.
+            writer: &RecordWriter {
+                peer_id: input.peer_id,
+                new_row_salt: None,
+            },
             now_iso: input.now_iso,
             savepoint_name: "ensure_system_container_meta",
             sync_projection_fields: true,

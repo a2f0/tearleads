@@ -21,9 +21,10 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroize as _;
 
 use crate::crdt::{
-    derive_peer_id, encode_base64, encode_version_vector, export_all_updates, export_updates_since,
+    encode_base64, encode_version_vector, export_all_updates, export_updates_since,
     get_import_blob_metadata,
 };
+use crate::sync::RecordWriter;
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
@@ -119,7 +120,7 @@ pub(super) fn export_updated_meta_doc(
 
 pub(super) struct MetadataEditSpec<'a> {
     pub(super) container: &'a ContainerRecord,
-    pub(super) peer_id: PeerID,
+    pub(super) writer: &'a RecordWriter,
     pub(super) now_iso: &'a str,
     pub(super) savepoint_name: &'a str,
     pub(super) sync_projection_fields: bool,
@@ -219,22 +220,11 @@ where
 {
     let container = spec.container;
     let now_iso = spec.now_iso;
-    let existing_doc_row = get_document(storage, CONTAINER_METADATA_APP_KIND, &container.id)?;
-    // The server has this folder's name and this database does not, so an earlier one
-    // may have written it. The first change then goes under a number from the new salt.
-    let new_row_salt = if existing_doc_row.is_none() && container.metadata_document_id.is_some() {
-        Some(random_uuid_v4(rng)?)
-    } else {
-        None
-    };
-    let peer_id = new_row_salt
-        .as_ref()
-        .map_or(spec.peer_id, |salt| derive_peer_id(salt.as_bytes()));
     let reconstructed = reconstruct_document_from_storage(
         storage,
         CONTAINER_METADATA_APP_KIND,
         &container.id,
-        peer_id,
+        spec.writer.peer_id,
     )?;
     let before_vv = encode_version_vector(&reconstructed.doc);
     let map = reconstructed.doc.get_map(CONTAINER_METADATA_MAP_KEY);
@@ -267,11 +257,12 @@ where
         })?;
         return Ok(true);
     }
+    let existing_doc_row = get_document(storage, CONTAINER_METADATA_APP_KIND, &container.id)?;
     let outbox_id = random_uuid_v4(rng)?;
     let rows = build_persisted_meta_rows(
         existing_doc_row,
         container,
-        new_row_salt,
+        spec.writer.new_row_salt.clone(),
         updated_meta,
         outbox_id,
         now_iso,
@@ -385,7 +376,7 @@ pub fn rename_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     rng: &mut R,
     container_id: &str,
     name: &str,
-    peer_id: PeerID,
+    writer: &RecordWriter,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
     let trimmed = name.trim();
@@ -422,7 +413,7 @@ pub fn rename_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         rng,
         &MetadataEditSpec {
             container: &container,
-            peer_id,
+            writer,
             now_iso,
             savepoint_name: "rename_container",
             sync_projection_fields: true,
@@ -444,7 +435,7 @@ pub fn set_container_icon<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     rng: &mut R,
     container_id: &str,
     icon: Option<&str>,
-    peer_id: PeerID,
+    writer: &RecordWriter,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
     let container = get_container(storage, container_id)?
@@ -483,7 +474,7 @@ pub fn set_container_icon<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         rng,
         &MetadataEditSpec {
             container: &container,
-            peer_id,
+            writer,
             now_iso,
             savepoint_name: "set_container_icon",
             sync_projection_fields: true,

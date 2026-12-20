@@ -1,78 +1,196 @@
-//! The user's own contact card has the same local name in every database of an
-//! account. A card that is created again must not go on under the writer number of
-//! the one before, whose changes the server already has.
+//! A record that an edit creates may have had an earlier local copy, whose changes
+//! the server already has: the user's own contact card has the same local name in
+//! every database, and a folder can be renamed before its name was read. The edit
+//! must not go on under the writer number of that copy.
 
 #![allow(clippy::unwrap_used)]
 
-use serde_json::json;
+use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::crdt::decode_version_vector;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::derive_record_peer_id;
 
 use crate::host_bridge::HostStoragePort;
-use crate::tests_live_sync::{RUNTIME_SEED, USER_ID};
+use crate::session_state::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::tests_live_sync_fixtures::call_ok;
-use crate::tests_mutations::{ROOT_ID, setup_local_root};
+use crate::tests_mutations::{ROOT_ID, mark_container_synced, setup_local_root};
 
 const CARD: &str = "self_contact_v1_card";
+const FOLDER: &str = "folder-1";
 
-/// Creates the card in a new database, changes it, and returns its writer numbers.
-fn card_in_a_new_database(random: u64) -> Vec<u64> {
-    let (host, mut state) = setup_local_root();
+struct Device {
+    host: NativeCallbackHost,
+    state: WasmEngineState,
+}
+
+/// A device with an empty database. The seed is the same on each of them.
+fn device(random: u64) -> Device {
+    let (host, state) = setup_local_root();
     host.start_rng_at(random);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "openDocumentSession",
-        &json!({
-            "localId": CARD,
-            "containerId": ROOT_ID,
-            "documentKind": "contact",
-            "createIfMissing": true,
-            "initialFields": { "isSelf": "true" },
-            "runtimePeerSeed": RUNTIME_SEED,
-            "userId": USER_ID,
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "closeDocumentSession",
-        &json!({ "localId": CARD }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "openDocumentSession",
-        &json!({
-            "localId": CARD,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "userId": USER_ID,
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": CARD, "edit": { "kind": "setText", "text": "A nickname" } }),
-    );
-    let mut storage = HostStoragePort::new(&host);
-    let row = get_document(&mut storage, "documents", CARD)
-        .unwrap()
-        .unwrap();
-    let version = decode_version_vector(Some(&row.snapshot_end_version)).unwrap();
-    version.keys().copied().collect()
+    Device { host, state }
+}
+
+impl Device {
+    fn call(&mut self, command: &str, mut params: Value) -> Value {
+        let fields = params.as_object_mut().unwrap();
+        fields.insert("runtimePeerSeed".to_owned(), RUNTIME_SEED.into());
+        fields.insert("userId".to_owned(), USER_ID.into());
+        call_ok(&self.host, &mut self.state, command, &params)
+    }
+
+    /// The writer numbers in the record's history, and the salt in its row.
+    fn writers(&self, app_kind: &str, local_id: &str) -> (Vec<u64>, Option<String>) {
+        let mut storage = HostStoragePort::new(&self.host);
+        let row = get_document(&mut storage, app_kind, local_id)
+            .unwrap()
+            .unwrap();
+        let version = decode_version_vector(Some(&row.snapshot_end_version)).unwrap();
+        (version.keys().copied().collect(), row.peer_salt)
+    }
+
+    /// Creates the card, closes it, and changes it.
+    fn write_card(&mut self) {
+        let _ = self.call(
+            "openDocumentSession",
+            json!({
+                "localId": CARD,
+                "containerId": ROOT_ID,
+                "documentKind": "contact",
+                "createIfMissing": true,
+                "initialFields": { "isSelf": "true" },
+            }),
+        );
+        self.change_card("A nickname");
+    }
+
+    fn change_card(&mut self, text: &str) {
+        let _ = self.call("closeDocumentSession", json!({ "localId": CARD }));
+        let _ = self.call("openDocumentSession", json!({ "localId": CARD }));
+        let _ = self.call(
+            "applyDocumentSessionEdit",
+            json!({ "localId": CARD, "edit": { "kind": "setText", "text": text } }),
+        );
+    }
+
+    fn save_card(&mut self, text: &str) {
+        let _ = self.call(
+            "saveDocument",
+            json!({
+                "localId": CARD,
+                "containerId": ROOT_ID,
+                "organizationId": ORG_ID,
+                "text": text,
+            }),
+        );
+    }
+
+    /// A folder whose name this database does not have yet.
+    fn list_folder(&mut self) {
+        let _ = call_ok(
+            &self.host,
+            &mut self.state,
+            "upsertContainer",
+            &json!({
+                "id": FOLDER,
+                "organizationId": ORG_ID,
+                "parentId": ROOT_ID,
+                "effectiveAccessLevel": "admin",
+            }),
+        );
+        mark_container_synced(&self.host, FOLDER, "meta-folder-1");
+    }
+
+    fn rename(&mut self, folder: &str, name: &str) {
+        let _ = self.call(
+            "renameContainer",
+            json!({ "containerId": folder, "name": name }),
+        );
+    }
+}
+
+fn number(local_id: &str, salt: Option<&str>) -> u64 {
+    derive_record_peer_id(RUNTIME_SEED, Some(USER_ID), local_id, salt).unwrap()
+}
+
+/// Two databases one after the other write the record under two numbers, neither of
+/// them the one that an earlier version gave it.
+fn assert_new_number_each_time(app_kind: &str, local_id: &str, write: fn(&mut Device)) {
+    let [first, second] = [11, 12].map(|random| {
+        let mut device = device(random);
+        write(&mut device);
+        let (writers, salt) = device.writers(app_kind, local_id);
+        // Every later edit goes on under the number of the first one.
+        assert_eq!(writers, [number(local_id, salt.as_deref())]);
+        writers
+    });
+    assert_ne!(first, second);
+    assert!(!first.contains(&number(local_id, None)));
 }
 
 #[test]
 fn a_contact_card_that_is_created_again_gets_another_number() {
-    let before = card_in_a_new_database(11);
-    let after = card_in_a_new_database(12);
+    assert_new_number_each_time("documents", CARD, Device::write_card);
+}
 
-    let unsalted = derive_record_peer_id(RUNTIME_SEED, Some(USER_ID), CARD, None).unwrap();
-    assert!(!before.contains(&unsalted));
-    // The edit after the creation goes on under the number of the creation.
-    assert_eq!(before.len(), 1);
-    assert_eq!(after.len(), 1);
-    assert_ne!(before, after);
+#[test]
+fn a_saved_note_that_is_created_again_gets_another_number() {
+    assert_new_number_each_time("documents", CARD, |device| {
+        device.save_card("Saved");
+        device.save_card("Saved twice");
+    });
+}
+
+#[test]
+fn a_folder_renamed_before_its_name_was_read_gets_one_new_number() {
+    assert_new_number_each_time(CONTAINER_METADATA_APP_KIND, FOLDER, |device| {
+        device.list_folder();
+        device.rename(FOLDER, "Renamed");
+        device.rename(FOLDER, "Renamed twice");
+        let _ = device.call(
+            "setContainerIcon",
+            json!({ "containerId": FOLDER, "icon": "lucide:star" }),
+        );
+    });
+}
+
+#[test]
+fn a_note_from_an_earlier_version_keeps_its_number() {
+    let mut device = device(11);
+    device.save_card("Written before");
+    let mut storage = HostStoragePort::new(&device.host);
+    let _ = storage
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "documents" SET peer_salt = NULL"#.to_owned(),
+            bindings: vec![],
+        })
+        .unwrap();
+    let (before, _) = device.writers("documents", CARD);
+
+    device.change_card("Changed now");
+    device.save_card("Saved now");
+
+    let (after, salt) = device.writers("documents", CARD);
+    assert_eq!(salt, None);
+    assert!(after.contains(&number(CARD, None)));
+    assert!(after.len() <= before.len() + 1);
+}
+
+#[test]
+fn a_folder_from_an_earlier_version_keeps_its_number() {
+    let mut device = device(11);
+    let created = device.call(
+        "createChildContainer",
+        json!({ "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Created" }),
+    );
+    let folder = created["container"]["id"].as_str().unwrap().to_owned();
+    let before = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
+    assert_eq!(before, (vec![number(&folder, None)], None));
+
+    device.rename(&folder, "Renamed");
+
+    assert_eq!(device.writers(CONTAINER_METADATA_APP_KIND, &folder), before);
 }

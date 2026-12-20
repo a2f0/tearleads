@@ -15,16 +15,14 @@ use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::resolve_document_peer_id_with_seed;
+use super::{resolve_document_peer_id_with_seed, resolve_record_writer};
 use crate::backup::pipeline::{export_local_backup, restore_local_backup};
 use crate::backup::{
     BackupSourceMetadata, EngineBackupError, ExportLocalBackupOptions, RestoreLocalBackupOptions,
 };
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::crdt::document_shape::read_document_text;
-use crate::crdt::{
-    create_document_with_peer_id, decode_base64, decode_version_vector, import_update_slice,
-};
+use crate::crdt::{create_document_with_peer_id, decode_base64, import_update_slice};
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
     DocumentSessionManager, OpenDocumentSessionOptions, rename_container,
@@ -279,7 +277,10 @@ fn a_restore_without_random_bytes_changes_nothing() {
 }
 
 fn rename_folder(conn: &mut NativeSqliteConnection, random: u8) {
-    let _ = rename_container(conn, &mut TestRng(random), "folder", "Renamed", 77, NOW).unwrap();
+    let mut rng = TestRng(random);
+    let kind = CONTAINER_METADATA_APP_KIND;
+    let writer = resolve_record_writer(conn, &mut rng, kind, "folder", SEED, None).unwrap();
+    let _ = rename_container(conn, &mut rng, "folder", "Renamed", &writer, NOW).unwrap();
 }
 
 fn folder_salt(conn: &mut NativeSqliteConnection) -> Option<String> {
@@ -287,25 +288,4 @@ fn folder_salt(conn: &mut NativeSqliteConnection) -> Option<String> {
         .unwrap()
         .unwrap()
         .peer_salt
-}
-
-#[test]
-fn a_folder_renamed_before_its_name_was_read_is_written_under_a_new_number() {
-    let mut numbers = Vec::new();
-    for random in [1, 2] {
-        let mut conn = empty_database();
-        seed_container(&mut conn, "folder", "org-1", Some("root"), false);
-        rename_folder(&mut conn, random);
-        let row = get_document(&mut conn, CONTAINER_METADATA_APP_KIND, "folder")
-            .unwrap()
-            .unwrap();
-        let version = decode_version_vector(Some(&row.snapshot_end_version)).unwrap();
-        let writers: Vec<u64> = version.keys().copied().collect();
-        assert_eq!(writers.len(), 1);
-        numbers.extend(writers);
-        // Later changes of the name go under a number from the same new salt.
-        assert!(row.peer_salt.is_some());
-    }
-    assert!(!numbers.contains(&77));
-    assert_ne!(numbers.first(), numbers.last());
 }

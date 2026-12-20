@@ -152,10 +152,12 @@ test("text typed after a restored device has caught up reaches the others", asyn
 function holdText(device: Device, { documentId }: SharedDocument): () => void {
   let held = true;
   device.transport.overrideResponses(
-    ({ method, path }) =>
+    ({ body, method, path }) =>
       held &&
       method === "POST" &&
-      path.endsWith(`/documents/${documentId}/sync`),
+      (path.endsWith(`/documents/${documentId}/sync`) ||
+        (path.endsWith("/documents/pulls/query") &&
+          JSON.stringify(body).includes(documentId))),
     () => new Response(null, { status: 503 }),
   );
   return () => {
