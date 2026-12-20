@@ -18,7 +18,8 @@ pub use super::validation::validate_backup_schema;
 const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
 
 /// Tables belonging strictly to this install (never exported, never dropped or
-/// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`.
+/// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`. Only `local_repairs`
+/// is emptied by a restore, which repairs the restored rows again.
 pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "blob_thumbnails",
     "local_repairs",

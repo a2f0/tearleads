@@ -189,6 +189,39 @@ fn the_repair_finds_the_new_folder_of_a_note_that_the_old_one_still_holds() {
     assert!(relisted_after_repair(&mut conn).contains(&"folder-b".to_owned()));
 }
 
+/// An older backup brings such a record to a device that has verified more since.
+#[test]
+fn the_repair_leaves_a_note_alone_that_is_behind_its_verified_manifest() {
+    let mut conn = unrepaired();
+    let verified = ("org", 5, "h5");
+    store(
+        &mut conn,
+        (NOTES, "behind"),
+        (1, "h1"),
+        Some("folder-a"),
+        verified,
+    );
+    assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
+    assert_eq!(head(&mut conn, NOTES, "behind"), (1, "h1".to_owned()));
+}
+
+/// The device verified a newer manifest, but the read that came with it was not finished.
+#[test]
+fn the_repair_does_not_claim_a_state_that_the_note_has_not_read() {
+    let mut conn = unrepaired();
+    let verified = ("org", 2, "h2");
+    store(
+        &mut conn,
+        (NOTES, "unfinished"),
+        (5, "h1"),
+        Some("folder-a"),
+        verified,
+    );
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
+    // A listing that names h2 then finds another state here, and owes the read.
+    assert_eq!(head(&mut conn, NOTES, "unfinished"), (2, "h1".to_owned()));
+}
+
 #[test]
 fn the_repair_lists_nothing_for_a_note_that_was_purged() {
     let mut conn = unrepaired();
@@ -217,8 +250,7 @@ fn the_repair_keeps_the_read_owed_for_a_newer_manifest_that_a_listing_named() {
            VALUES ('unread', 'd-unread', 7, 4, '4:7', 'then')"#,
     );
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
-    // The listing then names a state that the record no longer claims to hold.
-    assert_eq!(head(&mut conn, NOTES, "unread"), (1, "h1".to_owned()));
+    assert_eq!(head(&mut conn, NOTES, "unread"), (1, "h4".to_owned()));
     let owed = list_owed_document_listing_revalidations(&mut conn).unwrap();
     assert_eq!(owed.len(), 1);
     assert_eq!(

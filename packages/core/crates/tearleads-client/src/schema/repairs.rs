@@ -21,8 +21,9 @@ use super::tables::LOCAL_REPAIRS;
 /// the build after it has to repeat this repair under a new name.
 const MANIFEST_EPOCHS: &str = "manifest_epochs_1";
 
-/// Records that disagree with the manifest this device verified last, which are
-/// the only ones that can have had a listing passed over.
+/// Records above the manifest epoch that this device verified last, which are the
+/// only ones that can have had a listing passed over. No listing looks older than
+/// a record below it, such as one from an older backup.
 ///
 /// A record is in the organization of the folders that hold it, or else in the
 /// one its projection names. Only a pin of that organization is its `own`: a
@@ -31,7 +32,7 @@ const MANIFEST_EPOCHS: &str = "manifest_epochs_1";
 /// still to be sent. `CROSS JOIN` and `MATERIALIZED` keep the work at one index
 /// lookup per pin: without them the update below walks every record per pin.
 const WRONG: &str = r#"WITH placed AS MATERIALIZED (
-  SELECT d.app_kind, d.local_id, d.document_id, c.epoch, c.manifest_hash, c.organization_id AS pinned,
+  SELECT d.app_kind, d.local_id, d.document_id, c.epoch, c.organization_id AS pinned,
          coalesce(
            (SELECT min(f.organization_id) FROM "document_container_projection" AS l
               JOIN "containers" AS f ON f.id = l.container_id
@@ -48,11 +49,10 @@ const WRONG: &str = r#"WITH placed AS MATERIALIZED (
       ON d.document_id = c.object_id
      AND d.app_kind IN ('documents', 'container-metadata')
    WHERE c.object_kind = 'document'
-     AND d.access_state_hash IS NOT NULL
      AND d.sync_failure_code IS NOT 'remotely_purged'
-     AND (d.access_epoch <> c.epoch OR d.access_state_hash <> c.manifest_hash)
+     AND d.access_epoch > c.epoch
 ), wrong AS MATERIALIZED (
-  SELECT app_kind, local_id, epoch, manifest_hash,
+  SELECT app_kind, local_id, epoch,
          placed_in IS pinned AS own,
          placed_in IS NULL AS unplaced,
          EXISTS (
@@ -103,7 +103,8 @@ fn note_outcome<S: StoragePort + ?Sized>(
     let _ = storage.exec(&SqlQuery {
         sql: r#"INSERT INTO "local_repairs" (name, repaired_at, last_error) VALUES (?1, ?2, ?3)
                 ON CONFLICT (name) DO UPDATE SET
-                  repaired_at = excluded.repaired_at, last_error = excluded.last_error"#
+                  repaired_at = excluded.repaired_at, last_error = excluded.last_error
+                WHERE "local_repairs".repaired_at IS NULL"#
             .to_owned(),
         bindings: vec![
             SqlValue::Text(MANIFEST_EPOCHS.to_owned()),
@@ -120,6 +121,10 @@ fn note_outcome<S: StoragePort + ?Sized>(
 /// The record cannot tell which listing was passed over. A note may have been
 /// moved to a folder whose listing is past, while the folder it left still has
 /// to say so: listing only the folders that hold it would then leave it in none.
+///
+/// Only the number is corrected. The hash still names the state that the record
+/// holds: taking the verified one, or none, would hide from the next listing that
+/// a read is due.
 fn correct_manifest_epochs<S: StoragePort + ?Sized>(storage: &mut S) -> Result<(), SchemaError> {
     exec_plain(
         storage,
@@ -143,7 +148,7 @@ SELECT f.id, '{FULL_RESCAN_REVALIDATION_PREFIX}manifest-epochs', f.local_updated
         &format!(
             r#"{WRONG}
 UPDATE "documents"
-   SET access_epoch = wrong.epoch, access_state_hash = wrong.manifest_hash
+   SET access_epoch = wrong.epoch
   FROM wrong
  WHERE wrong.own AND "documents".app_kind = wrong.app_kind AND "documents".local_id = wrong.local_id"#
         ),
