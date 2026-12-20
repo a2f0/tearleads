@@ -232,7 +232,7 @@ where
         author: &author,
         caller_keys,
         user_targets: &trust.user_targets,
-        user_chain_histories: None,
+        user_chain_histories: Some(&trust.user_chain_histories),
         group_policies,
         signer_public_keys: &trust.writer_signers,
         now_iso,

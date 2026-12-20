@@ -85,9 +85,9 @@ impl TrustedUserChainHistory {
             .any(|(_, h)| h.as_str() == state_hash)
     }
 
-    /// Iterates every verified chain head hash recorded in this history.
-    pub(super) fn state_hashes(&self) -> impl Iterator<Item = &str> {
-        self.state_hashes_by_version.iter().map(|(_, h)| h.as_str())
+    /// Returns every verified `(version, state_hash)` pair recorded in this history.
+    pub(super) fn versioned_state_hashes(&self) -> &[(u64, String)] {
+        &self.state_hashes_by_version
     }
 
     /// Resolves a cited `device:<device_id>:<state_hash>` signer against this

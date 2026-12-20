@@ -319,7 +319,7 @@ mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
 #[cfg(test)]
-mod unread_people_tests;
+pub(crate) mod unread_people_tests;
 /// Resumable verified fetch and pin of a user's root identity.
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.

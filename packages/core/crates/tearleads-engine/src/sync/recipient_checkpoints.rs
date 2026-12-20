@@ -57,7 +57,7 @@ pub struct RecipientCheckpoints {
     users: StringMap<Vec<String>>,
     principals: StringMap<(u64, String)>,
     identities: Identities,
-    user_histories: Option<StringMap<Vec<String>>>,
+    user_histories: Option<StringMap<Vec<(u64, String)>>>,
 }
 
 /// What is known of the identities behind the users' devices.
@@ -123,21 +123,20 @@ impl RecipientCheckpoints {
     }
 
     /// Attaches the executor's verified device-chain histories so rotation planners can
-    /// check that a folder's cited `userDeviceStateHash` lies on the held target's chain.
+    /// check that a folder's cited `userDeviceStateHash` lies on the held target's chain
+    /// at or before the target's verified version.
     #[must_use]
     pub fn with_user_histories(mut self, histories: &StringMap<TrustedUserChainHistory>) -> Self {
         let mut map = StringMap::new();
         for (uid, history) in histories {
-            let states = history.state_hashes().map(str::to_owned).collect();
-            let _ = map.insert(uid.clone(), states);
+            let _ = map.insert(uid.clone(), history.versioned_state_hashes().to_vec());
         }
         self.user_histories = Some(map);
         self
     }
 
     /// Whether `target` for `user_id` is at or past the folder's cited `named_epoch` and
-    /// proven to include `named_hash` (either directly, as the caller's own target, or in
-    /// the verified device-chain history).
+    /// proven to include `named_hash` at or before `target`'s own verified chain version.
     #[must_use]
     pub(crate) fn target_has_named_state(
         &self,
@@ -157,10 +156,20 @@ impl RecipientCheckpoints {
             return true;
         }
         match &self.user_histories {
-            Some(histories) => histories
-                .get(user_id)
-                .is_some_and(|states| states.iter().any(|state| state == hash)),
-            None => named_epoch < Some(target.user_key_epoch.into()),
+            Some(histories) => histories.get(user_id).is_some_and(|states| {
+                let version_of = |wanted: &str| {
+                    states
+                        .iter()
+                        .find(|(_, state)| state == wanted)
+                        .map(|(ver, _)| *ver)
+                };
+                let Some(named_ver) = version_of(hash) else {
+                    return false;
+                };
+                version_of(&target.user_device_state_hash)
+                    .is_some_and(|target_ver| target_ver >= named_ver)
+            }),
+            None => named_epoch.is_some_and(|ep| ep < u64::from(target.user_key_epoch)),
         }
     }
 

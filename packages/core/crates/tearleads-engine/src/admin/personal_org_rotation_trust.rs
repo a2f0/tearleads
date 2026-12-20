@@ -28,13 +28,17 @@ use crate::sync::device_chain::{
 use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
-use crate::sync::{SyncError, WriterKeyMap, f64_to_u64, hex_lower};
+use crate::sync::{
+    SyncError, TrustedUserChainHistory, WriterKeyMap, f64_to_u64, hex_lower,
+    register_synced_chain_signers,
+};
 
 pub(super) struct ResolvedRotationTrust {
     pub(super) policy_signers: Vec<PrincipalPolicySignerKey>,
     pub(super) writer_signers: WriterKeyMap,
     pub(super) member_targets: BTreeMap<String, MemberEncryptionTarget>,
     pub(super) user_targets: StringMap<UserEncryptionTarget>,
+    pub(super) user_chain_histories: StringMap<TrustedUserChainHistory>,
 }
 
 impl ResolvedRotationTrust {
@@ -44,6 +48,7 @@ impl ResolvedRotationTrust {
             writer_signers: WriterKeyMap::new(),
             member_targets: BTreeMap::new(),
             user_targets: StringMap::new(),
+            user_chain_histories: StringMap::new(),
         }
     }
 
@@ -84,6 +89,12 @@ impl ResolvedRotationTrust {
             root_signing_pk.to_vec(),
         );
         self.register_chain_device_signers(user_id, synced);
+        register_synced_chain_signers(
+            &mut self.user_chain_histories,
+            &mut self.writer_signers,
+            root_signing_pk,
+            synced,
+        )?;
         self.register_chain_head_target(user_id, synced)
     }
 

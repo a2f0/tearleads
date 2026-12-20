@@ -8,17 +8,36 @@ use tearleads_core::hash::sha256_bytes;
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::SplitMixRng;
 use crate::sync_device_chain_tests::{
-    build_device_chain_fixture, build_device_chain_fixture_of, pin_fixture_root_identity,
-    sign_device_state,
+    DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
+    pin_fixture_root_identity, sign_device_state,
 };
 use crate::sync_transport_tests::json_resp;
 
 use super::super::mutations::UserEncryptionTarget;
-use super::super::step_recipient_refresh_fixtures::stop;
+use super::super::step_recipient_refresh_fixtures::{CLOCK, stop};
 use super::super::step_recipient_refresh_identity_tests::{Here, introduce};
 use super::super::step_recipient_refresh_user_tests::{answer, read_on_the_page, target_of};
-use super::super::{SyncError, hex_lower};
+use super::super::{SyncError, WriterKeyMap, hex_lower};
 use super::{needs_keys_for, private_folder, shared};
+
+/// Builds a valid v2 device-state link for `dana` that keeps `keyEpoch = 1` (e.g. enrolling
+/// a second device) and returns `(link2_json, state_hash_v2)`.
+pub(crate) fn same_epoch_v2_link(dana: &DeviceChainFixture) -> (Value, String) {
+    let mut u2 = dana.link2["state"].clone();
+    u2["keyEpoch"] = json!(1);
+    u2["userEncryptionKeyFingerprint"] =
+        dana.link1["state"]["userEncryptionKeyFingerprint"].clone();
+    u2["keyEnvelopesHash"] = dana.link1["state"]["keyEnvelopesHash"].clone();
+    u2["sealedUserKeyringHash"] = Value::Null;
+    let _ = u2.as_object_mut().unwrap().remove("signature");
+    let (s2, h2) = sign_device_state(&u2, &dana.dev_sign_priv);
+    let l2 = json!({
+        "state": s2,
+        "addedDeviceKeys": [],
+        "userEncryptionPublicKey": Value::Null,
+    });
+    (l2, h2)
+}
 
 /// An identity already held in the executor at the same or a higher key epoch does not match
 /// a folder that names another identity's device state.
@@ -71,19 +90,7 @@ fn an_already_held_mismatched_identity_gets_no_key() {
 #[test]
 fn a_move_reads_a_newer_same_epoch_device_state() {
     let dana = build_device_chain_fixture();
-    let mut u2 = dana.link2["state"].clone();
-    u2["keyEpoch"] = json!(1);
-    u2["userEncryptionKeyFingerprint"] =
-        dana.link1["state"]["userEncryptionKeyFingerprint"].clone();
-    u2["keyEnvelopesHash"] = dana.link1["state"]["keyEnvelopesHash"].clone();
-    u2["sealedUserKeyringHash"] = Value::Null;
-    let _ = u2.as_object_mut().unwrap().remove("signature");
-    let (s2, h2) = sign_device_state(&u2, &dana.dev_sign_priv);
-    let l2 = json!({
-        "state": s2,
-        "addedDeviceKeys": [],
-        "userEncryptionPublicKey": Value::Null,
-    });
+    let (l2, h2) = same_epoch_v2_link(&dana);
     let mut here = Here::new();
     pin_fixture_root_identity(&mut here.org.storage, &dana);
     let v1 = read_on_the_page(&dana, false, &mut here.org.storage);
@@ -156,4 +163,82 @@ fn a_bad_signature_with_a_stray_signer_reads_nobody() {
         refused.result
     );
     here.assert_knows_nothing_of(dana.user_id, "stray");
+}
+
+/// `target_has_named_state` requires the target's own hash to be verified in the history at
+/// `version >= named_version` and never treats a missing `named_epoch` as older than the target.
+#[test]
+fn target_has_named_state_checks_chain_version_order_and_missing_epoch() {
+    use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
+    use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use tearleads_core::canonical::StringMap;
+
+    let dana = build_device_chain_fixture();
+    let (l2, h2) = same_epoch_v2_link(&dana);
+    let mut here = Here::new();
+    pin_fixture_root_identity(&mut here.org.storage, &dana);
+    let body = json!({
+        "head": { "userId": dana.user_id, "version": 2, "stateHash": h2 },
+        "links": [dana.link1, l2],
+    });
+    let mut http = DynamicMockHttp::new(move |_: &HttpRequest| json_resp(200, &body));
+    let synced = sync_user_device_chain(
+        &mut here.org.storage,
+        &mut authed_mock_client(&mut http, &CLOCK),
+        SyncUserDeviceChainParams {
+            user_id: dana.user_id,
+            root_signing_public_key: &dana.root_sign_pk,
+            root_recovery_public_key: &dana.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-02T00:00:00.000Z",
+        },
+    )
+    .unwrap();
+    let mut histories = StringMap::new();
+    let mut signers = WriterKeyMap::new();
+    crate::sync::register_synced_chain_signers(
+        &mut histories,
+        &mut signers,
+        &dana.root_sign_pk,
+        &synced,
+    )
+    .unwrap();
+    let cp = RecipientCheckpoints::none().with_user_histories(&histories);
+    let v1_target = target_of(&dana);
+    let v2_target = UserEncryptionTarget {
+        user_device_state_hash: h2.clone(),
+        ..v1_target.clone()
+    };
+    let unverified_target = UserEncryptionTarget {
+        user_device_state_hash: "0".repeat(64),
+        ..v1_target.clone()
+    };
+
+    // v2 target includes v1 ancestor (ver 2 >= ver 1) -> accepted.
+    assert!(cp.target_has_named_state(
+        dana.user_id,
+        "alice",
+        &v2_target,
+        Some(1),
+        Some(&dana.hash1)
+    ));
+    // Stale v1 target does NOT satisfy v2 named hash (ver 1 < ver 2) -> rejected.
+    assert!(!cp.target_has_named_state(dana.user_id, "alice", &v1_target, Some(1), Some(&h2)));
+    // Unverified target hash absent from history -> rejected.
+    assert!(!cp.target_has_named_state(
+        dana.user_id,
+        "alice",
+        &unverified_target,
+        Some(1),
+        Some(&dana.hash1)
+    ));
+    // Without histories, missing named_epoch (None) must NOT pass via None < Some(_).
+    assert!(!RecipientCheckpoints::none().target_has_named_state(
+        dana.user_id,
+        "alice",
+        &v2_target,
+        None,
+        Some(&dana.hash1)
+    ));
 }

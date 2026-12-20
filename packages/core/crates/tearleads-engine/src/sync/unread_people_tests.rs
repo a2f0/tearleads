@@ -37,7 +37,7 @@ use super::step_recipient_refresh_user_tests::{answer, opened, read_on_the_page,
 use super::{SyncError, hex_lower};
 
 #[path = "unread_people_guard_tests.rs"]
-mod guards;
+pub(crate) mod guards;
 
 const MOVED: &str = "ctr-moved";
 const SHELF: &str = "ctr-shelf";
