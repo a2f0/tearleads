@@ -133,7 +133,9 @@ pub(super) fn show_where_still_linked<S: StoragePort + ?Sized>(
     }
     if let Some(next) = links.shown_first(storage)? {
         let mut left = run.selection().expected.folders().clone();
-        left.retain(|folder| links.all().all(|linked| linked != folder));
+        for linked in links.all() {
+            let _ = left.remove(linked);
+        }
         repoint_unlinked_doc_primary(storage, local_id, &left, next, now_iso)?;
     }
     // Another device can have taken it out of the next folder as well.
