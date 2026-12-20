@@ -9,23 +9,27 @@ import { DocumentsProvider } from "./DocumentsProvider";
 
 afterEach(cleanup);
 
-test("opening a document checks its held attachment files", () => {
+test("opening a document and a new connection check its held attachment files", () => {
   const client = createEngineRuntimeShell({
     blobStore: createMemoryBlobStore(),
   });
   client.network.setOnline(false);
   const sdk = spyOn(SdkProvider, "useTearleads").mockReturnValue(client);
   const input = client.runtime.input();
-  const runtime = spyOn(SdkProvider, "useTearleadsRuntime").mockReturnValue({
+  const offline = {
     ...input,
     auth: { ...input.auth, authToken: null },
     infra: { ...input.infra, dbId: null },
-  });
+  };
+  const runtime = spyOn(SdkProvider, "useTearleadsRuntime").mockReturnValue(
+    offline,
+  );
   const store = client.documents.open({
     documentId: "remote-note",
     localId: "held-note",
   });
   const check = spyOn(store, "checkHeldAttachments");
+  const sync = spyOn(store, "requestSync").mockImplementation(() => {});
   const resolve = spyOn(client.documents, "open").mockReturnValue(store);
   const open = () => (
     <DocumentsProvider localId="held-note" documentId="remote-note">
@@ -37,9 +41,18 @@ test("opening a document checks its held attachment files", () => {
     view.rerender(open());
     // First access, not every render: the store checks each copy once.
     expect(check).toHaveBeenCalledTimes(1);
+
+    // A lost file can only be fetched while online.
+    runtime.mockReturnValue({
+      ...offline,
+      state: { ...offline.state, online: true },
+    });
+    view.rerender(open());
+    expect(check).toHaveBeenCalledTimes(2);
   } finally {
     resolve.mockRestore();
     check.mockRestore();
+    sync.mockRestore();
     runtime.mockRestore();
     sdk.mockRestore();
   }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
 import { localAttachmentStorageKey } from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
+import { makeBaseSyncStatus } from "../../../test/helpers/engineIntegrationHarness";
 import {
   createNoteVault,
   engineWith,
@@ -132,14 +133,12 @@ test("the end of a sync looks again for a lost file", async () => {
   const note = await openWithLostFile(engine);
   let notify = () => {};
   const unsubscribe = note.subscribe(() => notify());
-  const answer = await vault.client.dispatch({ method: "syncStatus" });
-  if (answer.kind !== "syncStatus") throw new Error("no sync status");
   const report = (syncing: boolean) => {
     const pendingAttachmentSyncs = syncing
       ? [{ documentId: DOCUMENT_ID, localId: LOCAL_ID }]
       : [];
     for (const listener of listeners) {
-      listener({ ...answer.status, pendingAttachmentSyncs });
+      listener(makeBaseSyncStatus({ pendingAttachmentSyncs }));
     }
   };
 
@@ -149,7 +148,10 @@ test("the end of a sync looks again for a lost file", async () => {
   expect(reads).toEqual([]);
   report(false);
   expect(reads).toEqual([STORAGE_KEY]);
-  await vault.client.dispatch({ method: "syncStatus" });
+  await vault.client.dispatch({
+    method: "readBlob",
+    storageKey: STORAGE_KEY,
+  });
   expect(shownFile(note).status).toBe("unavailable");
 
   const back = new Promise<void>((resolve) => {

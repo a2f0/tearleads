@@ -98,12 +98,22 @@ test("a lost attachment file comes back when its note is opened", async () => {
   leave();
   expect(await readAttachmentText(device, world, document, NAME)).toBe(CONTENT);
 
-  // Lost again later: opening the note is enough.
+  // Lost again, and found out offline. The app hands its notes the new
+  // connection and checks again, which brings the file.
   const later = await world.restartDevice(alice, device);
   const reopened = await openNote(world, later, document);
-  await loseFile(later, reopened);
+  await later.idle();
+  const connect = (online: boolean) => {
+    later.setOnline(online);
+    reopened.updateRuntime(later.sdk.documents.workflowRuntime(folder.id));
+  };
   const beforeReopen = downloads(later);
+  connect(false);
+  await loseFile(later, reopened);
   const leaveReopened = await showNote(reopened);
+  expect(shownFile(reopened).status).toBe("unavailable");
+  connect(true);
+  await reopened.checkHeldAttachments();
   await until(
     () => shownFile(reopened).storageKey !== undefined,
     "the file to come back",

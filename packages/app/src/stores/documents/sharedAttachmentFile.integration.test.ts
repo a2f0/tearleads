@@ -176,12 +176,9 @@ test("a lost file is asked for while online, and only once", async () => {
     requests.push(command.method);
     return send(command);
   });
-  const note = await vault.openNote(watched, "note-lost-file", "remote-note");
   const asks = async (online: boolean) => {
     vault.tearleads.network.setOnline(online);
-    note.updateRuntime(
-      vault.tearleads.documents.workflowRuntime(vault.folderId),
-    );
+    const note = await vault.openNote(watched, "note-lost-file", "remote-note");
     requests.length = 0;
     await note.checkHeldAttachments();
     return requests.filter((method) => method === "syncRequestAttachmentSync")
