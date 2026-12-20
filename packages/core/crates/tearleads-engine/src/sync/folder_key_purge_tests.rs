@@ -11,19 +11,20 @@ use tearleads_client::repos::documents::{
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
-    PurgeContainerOutcome, purge_container_tree_remote, rebase_container_writer_projection,
-    selection_for_remote_purge,
+    MAX_ROTATION_CONTAINER_REKEYS, PurgeContainerOutcome, purge_container_tree_remote,
+    rebase_container_writer_projection, selection_for_remote_purge,
 };
 use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
+use crate::sync_container_stale_projection_helpers::{NOW, folder_in, rekeyed};
 use crate::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::{TestRng, seed_container};
 
+use super::super::SyncError;
 use super::super::document_link_set::DocumentLinkSetOp;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::purge_run::PurgeRun;
-use super::fixture::{DOCUMENT, HOME, NOTE, Removed, SUB, device_from_before};
-use super::public_path_tests::relinked;
+use super::fixture::{DOCUMENT, HOME, NOTE, Removed, SUB, device_from_before, relabel};
+use super::public_path_tests::{relinked, states_of};
 use super::server_fixture::{Sent, Server};
 
 const BIN: &str = "ctr-bin";
@@ -63,9 +64,14 @@ impl TwoFolders {
     }
 
     /// The folder above `DEEP` has not followed the new key of `ROOT` yet.
-    fn outdated(mut self) -> Self {
-        self.deep = rebase_container_writer_projection(&self.deep, &self.case.stale).unwrap();
-        self.document["authorizingContainerPaths"] = json!([self.bin, self.deep]);
+    fn outdated(self) -> Self {
+        let deep = rebase_container_writer_projection(&self.deep, &self.case.stale).unwrap();
+        self.with_deep(deep)
+    }
+
+    fn with_deep(mut self, deep: Value) -> Self {
+        self.document["authorizingContainerPaths"] = json!([self.bin, deep]);
+        self.deep = deep;
         self
     }
 
@@ -175,7 +181,10 @@ fn a_note_is_kept_if_its_other_folder_needs_a_key_that_this_user_cannot_make() {
 fn a_note_is_kept_if_too_many_folders_would_need_a_new_key() {
     let mut two = TwoFolders::new("write").outdated();
     let folders = [&two.bin, &two.deep, &two.case.stale];
-    let server = Server::of(&folders, Some(&two.document)).crowded();
+    let below = vec!["ctr-below"; MAX_ROTATION_CONTAINER_REKEYS + 1];
+    let code = "container_descendant_rekeys_required";
+    let refusal = json!({ "code": code, "error": "renew", "requiredContainerIds": below });
+    let server = Server::of(&folders, Some(&two.document)).refusing_rekeys(409, refusal);
     let lane = two.case.lane();
     let done = two.delete_bin(lane, &server);
     assert_only_the_note_is_kept("more than one change may renew", &mut two, done);
@@ -206,15 +215,17 @@ fn a_note_leaves_the_deleted_folder_if_its_other_folder_is_current() {
     assert_eq!(outcome.deleted_container_ids, [BIN]);
 }
 
-/// This device still holds the note as it was in `DEEP`. The note was taken out of
-/// there before `DEEP` was deleted, so the server's head says that it can go.
+/// This device still shows the note in `DEEP` too, so the note stays this time. The
+/// device has read it again and knows then that it is in no other folder.
 #[test]
-fn a_note_is_read_again_if_its_other_folder_was_deleted_meanwhile() {
+fn a_note_whose_other_folder_was_deleted_meanwhile_goes_with_the_next_deletion() {
     let mut two = TwoFolders::new("write");
     let folders = [two.bin.clone(), two.deep.clone()];
     let unlink = (DocumentLinkSetOp::Unlink, DEEP);
     let held = two.document.clone();
-    let left = relinked(&mut two.case, held, &[&folders[0], &folders[1]], unlink);
+    let mut left = relinked(&mut two.case, held, &[&folders[0], &folders[1]], unlink);
+    // The signed states of a folder outlive it, and the note's history cites them.
+    left["documentContainerManifestHistory"] = states_of(&[&folders[0], &folders[1]]);
     let mut two = two.outdated();
     let server = Server::of(&[&two.bin], Some(&left));
     let mut lane = two.case.lane();
@@ -222,12 +233,76 @@ fn a_note_is_read_again_if_its_other_folder_was_deleted_meanwhile() {
     let (sent, outcome) = two.delete_bin(lane, &server);
     sent.result.as_ref().unwrap();
     let outcome = outcome.unwrap();
-    assert_eq!(outcome.purged_document_count, 2, "{:?}", sent.steps());
-    assert_eq!(outcome.kept_document_count, 0);
-    assert_eq!(outcome.deleted_container_ids, [BIN]);
-    let purge = format!("/documents/{DOCUMENT}/purge");
-    assert_eq!(writes(&sent)[0], purge);
+    assert_eq!(outcome.purged_document_count, 1, "{:?}", sent.steps());
+    assert_eq!(outcome.kept_document_count, 1);
+    assert!(outcome.not_reached.is_none(), "it would go on by itself");
+    assert!(two.shows(NOTE) && !two.shows(AFTER));
     assert_read_once("DEEP was deleted", &sent);
+    let links = list_document_container_links(&mut two.case.world.db, DOCUMENT).unwrap();
+    assert_eq!(links, [BIN]);
+
+    let lane = two.case.lane();
+    let (sent, outcome) = delete_for_good(&mut two.case, lane, &server, BIN);
+    sent.result.as_ref().unwrap();
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.purged_document_count, 1, "{:?}", sent.steps());
+    assert_eq!(outcome.deleted_container_ids, [BIN]);
+    assert_eq!(writes(&sent)[0], format!("/documents/{DOCUMENT}/purge"));
+    assert!(!two.shows(NOTE));
+}
+
+/// The run ended with an error, and what comes after the note is still there.
+fn assert_ended(
+    label: &str,
+    two: &mut TwoFolders,
+    (sent, outcome): (Sent, Option<PurgeContainerOutcome>),
+) -> SyncError {
+    assert!(outcome.is_none(), "{label}: {outcome:?}");
+    assert!(two.shows(NOTE) && two.shows(AFTER), "{label}");
+    sent.result.unwrap_err()
+}
+
+/// An organization that wants a second factor refuses everything alike. The person
+/// has to hear of it, also if it comes up only when a folder needs a new key.
+#[test]
+fn a_missing_second_factor_ends_the_deletion_also_while_a_folder_is_renewed() {
+    let code = "organization_two_factor_required";
+    for label in ["the folder is asked for", "its new key is sent"] {
+        let mut two = TwoFolders::new("write").outdated();
+        let folders = [&two.bin, &two.deep, &two.case.stale];
+        let server = Server::of(&folders, Some(&two.document));
+        let server = if label == "its new key is sent" {
+            server.refusing_rekeys(403, json!({ "code": code, "error": "Turn it on" }))
+        } else {
+            server.closing_with(SUB, code)
+        };
+        let lane = two.case.lane();
+        let done = two.delete_bin(lane, &server);
+        match assert_ended(label, &mut two, done) {
+            SyncError::HttpStatus {
+                status: 403,
+                code: Some(shown),
+                ..
+            } => assert_eq!(shown, code, "{label}"),
+            other => panic!("{label}: {other:?}"),
+        }
+    }
+}
+
+/// The server says that `DEEP` follows the key of `SUB`, which its signature denies.
+#[test]
+fn a_folder_that_contradicts_its_signature_ends_the_deletion() {
+    let two = TwoFolders::new("write");
+    let sub = rekeyed(&two.case.stale, &two.case.world.alice);
+    let outdated = rebase_container_writer_projection(&two.deep, &sub).unwrap();
+    let mut two = two.with_deep(relabel(&outdated, None));
+    let server = Server::of(&[&two.bin, &two.deep, &sub], Some(&two.document));
+    let lane = two.case.lane();
+    let done = two.delete_bin(lane, &server);
+    match assert_ended("DEEP is relabelled", &mut two, done) {
+        SyncError::Crypto(why) => assert!(why.contains("disagrees with its signed parent")),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Deleting a folder encrypts nothing, so it needs no key.

@@ -58,7 +58,7 @@ fn linked_into_sub(case: &mut Removed, home: &Value) -> Value {
 }
 
 /// Every signed state in `folders`, the older ones too.
-fn states_of(folders: &[&Value]) -> Value {
+pub(super) fn states_of(folders: &[&Value]) -> Value {
     let list = |value: &Value| value.as_array().unwrap().clone();
     let mut states: Vec<Value> = Vec::new();
     for folder in folders {

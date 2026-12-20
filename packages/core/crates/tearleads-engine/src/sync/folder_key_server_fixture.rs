@@ -25,7 +25,7 @@ use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_attach::execute_attachment_sync;
 use super::super::http::SyncHttpClient;
-use super::super::mutations::{MAX_ROTATION_CONTAINER_REKEYS, rebase_container_writer_projection};
+use super::super::mutations::rebase_container_writer_projection;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 
@@ -34,10 +34,10 @@ pub(super) struct Server {
     folders: RefCell<Vec<Value>>,
     /// A document that is in `SUB`, or in `HOME` before a link.
     document: RefCell<Option<Value>>,
-    /// A folder that this user may not open.
-    closed: Option<&'static str>,
-    /// More folders than one change may renew hang on each folder here.
-    is_crowded: bool,
+    /// A folder that this user may not open, and the code of the refusal.
+    closed: Option<(&'static str, &'static str)>,
+    /// The status and the body that refuse each new folder key.
+    refused_rekey: Option<(u16, Value)>,
     /// What the document has become when a file is first bound to it.
     next_document: Option<Value>,
 }
@@ -48,7 +48,7 @@ impl Server {
             folders: RefCell::new(folders.iter().map(|&f| f.clone()).collect()),
             document: RefCell::new(document.cloned()),
             closed: None,
-            is_crowded: false,
+            refused_rekey: None,
             next_document: None,
         }
     }
@@ -58,13 +58,17 @@ impl Server {
         self
     }
 
-    pub(super) fn closing(mut self, folder: &'static str) -> Self {
-        self.closed = Some(folder);
+    pub(super) fn closing(self, folder: &'static str) -> Self {
+        self.closing_with(folder, "forbidden")
+    }
+
+    pub(super) fn closing_with(mut self, folder: &'static str, code: &'static str) -> Self {
+        self.closed = Some((folder, code));
         self
     }
 
-    pub(super) const fn crowded(mut self) -> Self {
-        self.is_crowded = true;
+    pub(super) fn refusing_rekeys(mut self, status: u16, body: Value) -> Self {
+        self.refused_rekey = Some((status, body));
         self
     }
 
@@ -130,8 +134,10 @@ impl Server {
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {
             let asked = body["containerIds"].as_array().unwrap();
-            if asked.iter().any(|id| id.as_str() == self.closed) {
-                return status_resp(403, &json!({ "code": "forbidden", "error": "no access" }));
+            if let Some((folder, code)) = self.closed
+                && asked.iter().any(|id| id == folder)
+            {
+                return status_resp(403, &json!({ "code": code, "error": "no access" }));
             }
             let is_here = |id: &&Value| {
                 let folders = self.folders.borrow();
@@ -146,11 +152,10 @@ impl Server {
         if req.url.ends_with("/documents/writer-projections/query") {
             return encode_document_query_response(self.document.borrow().as_ref().unwrap());
         }
-        if req.url.ends_with("/rekey") && self.is_crowded {
-            let below = vec!["ctr-below"; MAX_ROTATION_CONTAINER_REKEYS + 1];
-            let code = "container_descendant_rekeys_required";
-            let body = json!({ "code": code, "error": "renew", "requiredContainerIds": below });
-            return status_resp(409, &body);
+        if req.url.ends_with("/rekey")
+            && let Some((status, body)) = &self.refused_rekey
+        {
+            return status_resp(*status, body);
         }
         if let Some(url) = req.url.strip_suffix("/rekey") {
             return self.rekey(&json!(url.rsplit('/').next()), &body);
