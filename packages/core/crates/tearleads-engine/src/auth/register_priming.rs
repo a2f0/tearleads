@@ -5,6 +5,7 @@
 //! `POST /containers/writer-projections/query` or
 //! `POST /documents/writer-projections/query` round trips.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -111,6 +112,8 @@ fn push_primed_group_policy(
         key_fingerprint: policy.key_fingerprint.clone(),
         encapsulation_public_key_b64: policy.encapsulation_public_key_b64.clone(),
         member_user_ids: vec![user_id.to_owned()],
+        // The only member is the own user, whom nobody has to name.
+        member_identities: BTreeMap::new(),
         historical_heads: Vec::new(),
     });
     let epoch_id = derive_principal_recipient_key_epoch_id(

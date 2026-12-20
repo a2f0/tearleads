@@ -300,6 +300,7 @@ pub(crate) fn folder_below_a_group(
         key_fingerprint: hex_lower(&sha256_bytes(&group_key)),
         encapsulation_public_key_b64: encode_canonical_base64(&group_key),
         member_user_ids: vec!["alice".to_owned()],
+        member_identities: std::collections::BTreeMap::new(),
         historical_heads: Vec::new(),
     };
     let readers = [Reader::Admin(&alice.target), Reader::Group(&group, "write")];

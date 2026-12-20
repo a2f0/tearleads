@@ -9,6 +9,7 @@ use tearleads_core::CoreError;
 use tearleads_core::keying::KeyingRefusal;
 use thiserror::Error;
 
+use super::http::json_body::parse_json_body;
 use super::recipient_checkpoints::Recipient;
 use crate::blobs::BlobError;
 use crate::crdt::EngineCrdtError;
@@ -284,11 +285,6 @@ pub(super) fn parse_retry_after_ms(headers: &[HttpHeader]) -> Option<u64> {
     find_header(headers, "retry-after")
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .map(|secs| secs.saturating_mul(1_000))
-}
-
-pub(super) fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {
-    serde_json::from_slice(body)
-        .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")))
 }
 
 fn non_json_content_type(headers: &[HttpHeader]) -> Option<&str> {

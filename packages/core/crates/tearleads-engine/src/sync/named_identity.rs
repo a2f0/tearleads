@@ -18,6 +18,7 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
 
 use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned};
 use super::device_chain::{
@@ -28,6 +29,7 @@ use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
 use super::executor_peer_warmup::decode_pin_public_keys;
+use super::mutations::projection_signers::Named;
 use super::vouched_users::VouchedUsers;
 use super::{SyncError, WriterKeyMap, hex_lower};
 
@@ -75,6 +77,25 @@ impl UnstoredIdentity {
 
     pub(super) fn user_id(&self) -> &str {
         &self.pin.user_id
+    }
+
+    /// Whether `named` is this identity.
+    pub(super) fn matches(&self, named: Named<'_>) -> bool {
+        match named {
+            Named::Devices(state) => {
+                let history = self.histories.get(self.user_id());
+                history.is_some_and(|history| history.has_state_hash(state))
+            }
+            Named::Identity(fingerprint) => {
+                let own = user_identity_bundle_fingerprint(
+                    &self.pin.identity_trust_domain,
+                    self.user_id(),
+                    &self.root_signing_pk,
+                    &self.root_recovery_pk,
+                );
+                own == fingerprint
+            }
+        }
     }
 
     /// Takes the devices in `pages`, if there are any and the identity has signed them.

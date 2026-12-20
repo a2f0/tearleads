@@ -105,12 +105,25 @@ transparency log.
 
 - **Observed vs. anchored pins:** Access-event and document-writer signer
   lookups, and members of verified policies, pin on first sight (`observed`),
-  which cannot authenticate a stranger's keys. Policy signers are resolved
-  before signatures are checked, so a refused policy pins none of them. The
-  sync also pins the signers of a folder or document projection only once it has
-  accepted the projection, and only those whose signatures that took. An
-  exception remains: if the projection cites a group whose policy the sync has to
-  read first, it pins that policy's signers before it verifies the policy.
+  which cannot authenticate a stranger's keys. Policy signers are held in
+  memory until their policy is verified and retained alongside an accepted
+  projection or recipient refresh, so a refused or unreferenced policy pins
+  none of them. Unpinned policy signers are compared against the
+  `identityBundleFingerprint` committed in the authorizing prior policy state
+  or cited `Admins` projection before the policy is accepted. The sync also
+  pins the signers of a folder or document projection only once it has accepted
+  the projection, and only those whose signatures that took.
+- **No invented signer under a known name:** Before the sync pins a signer of a
+  folder or document projection, it compares the identity with everything that
+  others have signed about that user in the folder states that the projection
+  rests on: the state of their devices if a folder is shared with them, and the
+  `identityBundleFingerprint` of their member entry if it is shared with their
+  group
+  ([`vouched_users.rs`](../../packages/core/crates/tearleads-engine/src/sync/vouched_users.rs)).
+  If something differs, or nobody names the signer, the projection is refused, no
+  identity is pinned, and no key or text is sent. Nobody can have named whoever
+  made a root folder before that. The sync accepts that identity on first sight,
+  unless a later state of somebody else contradicts it.
 - **Identity links & roster vouching:** An independently exchanged
   [identity link](../developer/client-sdk/trusted-user-identity.md#identity-links)
   binds the service, user ID, algorithms, and both keys. Adding a contact,
@@ -354,9 +367,12 @@ this guarantee.
 
 If the client has never pinned or independently verified a user's signing key,
 a compromised server can return a fake signing key and a fake policy chain that
-is internally consistent with that fake key.
+is internally consistent with that fake key. For the signers of folders and
+documents, the sync detects this if an authentic folder state that somebody else
+signed names the user.
 
-Result: not reliably detected without prior trust in the identity key binding.
+Result: otherwise not reliably detected without prior trust in the identity key
+binding.
 
 ### Co-Linked Container Public Manifests
 

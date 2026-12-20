@@ -11,7 +11,7 @@ use tearleads_client::ports::{HttpMethod, HttpResponse, PortError, StoragePort};
 
 use super::SyncError;
 use super::executor_peer_warmup::PeerChainWarmupStep;
-use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
+use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
     used_citations_non_empty,
@@ -28,9 +28,10 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::step_projection_checkpoints::record_keying_security_incident;
 use super::step_projection_codec::{
-    build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
+    build_projection_query_body, decode_projection_query_result,
+    verify_and_filter_staged_batch_with_signatures,
 };
-use super::step_projection_signers::{accept_and_store_signers, read_missing_signers};
+use super::step_projection_signers::{accept_and_commit_projection, read_missing_signers};
 use super::verified_read::RollbackCheck;
 
 /// Target of [`FetchVerifiedProjectionStep`].
@@ -92,7 +93,7 @@ impl fmt::Debug for FetchVerifiedProjectionStep {
     }
 }
 
-fn is_checkpoint_conflict(err: &SyncError) -> bool {
+pub(super) fn is_checkpoint_conflict(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::Keying(KeyingRefusal {
@@ -105,7 +106,7 @@ fn is_checkpoint_conflict(err: &SyncError) -> bool {
 }
 
 /// Records `err`, refused while verifying `target`, as a security incident.
-fn record_projection_incident<S: StoragePort + ?Sized>(
+pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
     target: &ProjectionTarget,
     api_origin: &str,
@@ -194,13 +195,17 @@ impl FetchVerifiedProjectionStep {
         })
     }
 
-    /// Queries again if another operation overtook the answer that `err` refuses.
-    fn refetch_if_overtaken(
+    /// Queries again if another operation overtook the answer that `err` refuses, or without
+    /// the extras if it `may_be_of_extra`.
+    fn refetch_unless_final(
         &mut self,
         err: SyncError,
+        may_be_of_extra: bool,
         warmed_users: &mut BTreeSet<String>,
     ) -> Result<(), SyncError> {
-        if !self.rollback.excuses(&err) {
+        let is_excused = self.rollback.excuses(&err);
+        let starts_over = is_excused || (may_be_of_extra && self.target.drop_extras(&err));
+        if !starts_over {
             return Err(err);
         }
         self.phase = ProjectionStepPhase::StartQuery;
@@ -257,7 +262,7 @@ impl FetchVerifiedProjectionStep {
                     used_citations,
                     mut warmup,
                 } => match warmup.step(deps, incoming.take(), warmed_users) {
-                    Err(err) => self.refetch_if_overtaken(err, warmed_users)?,
+                    Err(err) => self.refetch_unless_final(err, true, warmed_users)?,
                     Ok(SyncStepProgress::NeedHttp(req)) => {
                         self.phase = ProjectionStepPhase::WarmProjectionPeers {
                             projection,
@@ -297,12 +302,14 @@ impl FetchVerifiedProjectionStep {
                                     && !is_checkpoint_conflict(&err) =>
                             {
                                 deps.held_citations.evict_used(&used_citations);
+                                // Whoever could not be read is asked for again as well.
+                                warmed_users.clear();
                                 self.attempt = 1;
                                 self.phase = ProjectionStepPhase::StartQuery;
                             }
                             Err(err) => {
-                                self.refetch_if_overtaken(err, warmed_users).inspect_err(
-                                    |err| {
+                                self.refetch_unless_final(err, false, warmed_users)
+                                    .inspect_err(|err| {
                                         record_projection_incident(
                                             deps.storage,
                                             &self.target.answered_by(&projection),
@@ -310,18 +317,19 @@ impl FetchVerifiedProjectionStep {
                                             err,
                                             deps.env.now_iso,
                                         );
-                                    },
-                                )?;
+                                    })?;
                             }
                         }
                     }
                     Err(_) if self.attempt == 0 && used_citations_non_empty(&used_citations) => {
                         deps.held_citations.evict_used(&used_citations);
+                        // Whoever could not be read is asked for again as well.
+                        warmed_users.clear();
                         self.attempt = 1;
                         self.phase = ProjectionStepPhase::StartQuery;
                     }
                     Err(err) => self
-                        .refetch_if_overtaken(err, warmed_users)
+                        .refetch_unless_final(err, true, warmed_users)
                         .inspect_err(|err| sub.record_refusal(deps, err))?,
                 },
             }
@@ -403,12 +411,10 @@ impl FetchVerifiedProjectionStep {
                 };
                 Ok(Some(req))
             }
-            Err(_) if matches!(self.target, ProjectionTarget::DocumentBatch { .. }) => {
-                if let ProjectionTarget::DocumentBatch { primary_id, .. } =
-                    std::mem::replace(&mut self.target, ProjectionTarget::Document(String::new()))
-                {
-                    self.target = ProjectionTarget::Document(primary_id);
-                }
+            Err(err)
+                if !matches!(err, SyncError::HttpStatus { .. })
+                    && self.target.drop_extras(&err) =>
+            {
                 Ok(Some(self.start_query_request(deps)?))
             }
             Err(err) => Err(err),
@@ -447,21 +453,19 @@ impl FetchVerifiedProjectionStep {
         held: HeldPeople,
     ) -> Result<(), SyncError> {
         let target = self.target.answered_by(projection);
-        let now = deps.env.now_iso;
-        let (_, known, _, groups, caller_keys) = deps.exec.split_trust_mut();
-        let verified_extras = verify_and_filter_staged_batch(
+        let mut merged_groups = deps.exec.group_policies().clone();
+        merged_groups.extend(staged.policies.clone());
+        let verified = verify_and_filter_staged_batch_with_signatures(
             deps.storage,
             &target,
             projection,
             extras,
             &mut staged,
-            &held.signers(known),
-            groups,
+            &held.signers(deps.exec.signer_public_keys()),
+            &merged_groups,
         )?;
-        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, now)?;
-        deps.exec.note_trust_commit();
         let verified_extras =
-            accept_and_store_signers(deps, &target, projection, verified_extras, held)?;
+            accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
         self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
         match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {

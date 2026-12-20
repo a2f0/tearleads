@@ -1,7 +1,7 @@
 //! In-memory staged identity-pin and verified device-chain cache for
 //! [`super::roster_vouching`]. Never writes to SQLite until vouching succeeds.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
@@ -9,6 +9,7 @@ use tearleads_client::repos::identity_pins::{
     upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
@@ -23,12 +24,13 @@ use crate::sync::device_chain_history::{
 
 /// In-memory staged pin and verified device-chain cache. Never writes to SQLite
 /// until [`Self::commit_staged_pins`] is explicitly called after vouching succeeds.
+#[derive(Debug, Clone)]
 pub(super) struct StagedAdmissionCache {
     api_origin: String,
     now_iso: String,
-    durable_pins: BTreeMap<String, Option<TrustedUserIdentityPin>>,
-    staged_pins: BTreeMap<String, TrustedUserIdentityPin>,
-    chains: BTreeMap<String, Option<StagedVerifiedDeviceChain>>,
+    durable_pins: StringMap<Option<TrustedUserIdentityPin>>,
+    staged_pins: StringMap<TrustedUserIdentityPin>,
+    chains: StringMap<Option<Arc<StagedVerifiedDeviceChain>>>,
 }
 
 impl StagedAdmissionCache {
@@ -36,9 +38,9 @@ impl StagedAdmissionCache {
         Self {
             api_origin,
             now_iso,
-            durable_pins: BTreeMap::new(),
-            staged_pins: BTreeMap::new(),
-            chains: BTreeMap::new(),
+            durable_pins: StringMap::new(),
+            staged_pins: StringMap::new(),
+            chains: StringMap::new(),
         }
     }
 
@@ -112,14 +114,31 @@ impl StagedAdmissionCache {
                 &root_rec,
                 &self.now_iso,
             )?;
-            let _ = self.chains.insert(user_id.to_owned(), fetched);
+            let _ = self
+                .chains
+                .insert(user_id.to_owned(), fetched.map(Arc::new));
         }
-        Ok(self.chains.get(user_id).and_then(Option::as_ref))
+        Ok(self.chains.get(user_id).and_then(Option::as_deref))
+    }
+
+    /// Spares the read of a chain that the caller verified against the durable pin.
+    pub(super) fn know_chain(&mut self, user_id: &str, chain: StagedVerifiedDeviceChain) {
+        let _ = self
+            .chains
+            .insert(user_id.to_owned(), Some(Arc::new(chain)));
+    }
+
+    /// Forgets identities that nobody vouched for, so that a later recipient's
+    /// success does not pin them.
+    pub(super) fn forget_staged(&mut self) {
+        for user_id in std::mem::take(&mut self.staged_pins).keys() {
+            let _ = self.chains.remove(user_id);
+        }
     }
 
     /// Persists all staged `Observed` pins atomically after vouching succeeds.
     pub(super) fn commit_staged_pins<S: StoragePort + ?Sized>(
-        &self,
+        &mut self,
         storage: &mut S,
     ) -> Result<(), SyncError> {
         if self.staged_pins.is_empty() {
@@ -131,6 +150,9 @@ impl StagedAdmissionCache {
             }
             Ok(())
         })?;
+        for (user_id, pin) in std::mem::take(&mut self.staged_pins) {
+            let _ = self.durable_pins.insert(user_id, Some(pin));
+        }
         Ok(())
     }
 }

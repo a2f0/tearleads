@@ -51,7 +51,6 @@ enum PeerWarmupPhase {
 /// device chains on demand into [`DefaultSyncLaneExecutor`].
 pub(super) struct PeerChainWarmupStep {
     remaining: VecDeque<String>,
-    device_chain_users: Option<BTreeSet<String>>,
     named_states: BTreeMap<String, Vec<String>>,
     /// Whom this device did not know, unless they are stored right away.
     held: Option<HeldPeople>,
@@ -95,7 +94,6 @@ impl PeerChainWarmupStep {
         }
         Self {
             remaining,
-            device_chain_users: None,
             named_states: BTreeMap::new(),
             held: None,
             phase: PeerWarmupPhase::NextUser,
@@ -112,12 +110,6 @@ impl PeerChainWarmupStep {
     /// Whom this device did not know. A later read asks for those who are not stored.
     pub(super) fn take_held(&mut self) -> HeldPeople {
         self.held.take().unwrap_or_default()
-    }
-
-    #[must_use]
-    pub(super) fn with_device_chain_filter(mut self, users: BTreeSet<String>) -> Self {
-        self.device_chain_users = Some(users);
-        self
     }
 
     /// The states of people's devices that verified folders name. The devices that the
@@ -176,12 +168,9 @@ impl PeerChainWarmupStep {
                     if is_named || self.held.is_some() {
                         let (origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
                         let person = UnstoredIdentity::served(origin, &user_id, &resp, now_iso)?;
+                        // Their devices are compared too, also if their root key signed.
                         let pages = DeviceChainPager::new(&user_id, 0);
-                        if is_named || self.needs_devices(&user_id) {
-                            return self.read_devices(deps, Box::new((person, pages)));
-                        }
-                        self.finish_newcomer(deps, person, pages, attempted_users)?;
-                        continue;
+                        return self.read_devices(deps, Box::new((person, pages)));
                     }
                     let pin = verify_and_pin_user_identity_response(
                         deps.storage,
@@ -193,10 +182,6 @@ impl PeerChainWarmupStep {
                     )?;
                     let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
                     register_root_signer_keys(deps.exec, &user_id, &root_sig)?;
-                    if !self.needs_devices(&user_id) {
-                        let _ = attempted_users.remove(&user_id);
-                        continue;
-                    }
                     self.phase = sync_device_chain(deps.exec, user_id, root_sig, root_rec);
                 }
                 PeerWarmupPhase::SyncDeviceChain(state) => {
@@ -269,11 +254,6 @@ impl PeerChainWarmupStep {
                 .inspect_err(|err| record_refusal(deps, user_id, err))?;
         }
         Ok(None)
-    }
-
-    fn needs_devices(&self, user_id: &str) -> bool {
-        let needed = self.device_chain_users.as_ref();
-        needed.is_none_or(|needed| needed.contains(user_id))
     }
 
     /// Stores `person` if their devices are the ones that folders name, or holds them

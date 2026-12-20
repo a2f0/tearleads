@@ -11,14 +11,13 @@ use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
-use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
-use super::super::root_founders::{Founders, check_organization};
+use super::super::root_founders::Founders;
 use super::super::step_projection_checkpoints::{
-    accept_container_projection, advance_document_manifest_checkpoint,
-    container_projection_is_current,
+    accept_container_projection, container_projection_is_current,
 };
+use super::super::vouched_users::accept_signed_document;
 use super::super::ws_codec::percent_encode_query_value;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::{
@@ -36,7 +35,6 @@ use super::plan_rekey::{
 };
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
-use super::projection_verify::verify_document_writer_projection;
 use super::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerRotationAck, classify_container_mutation_http_error,
@@ -125,14 +123,14 @@ impl ContainerMutationContext<'_> {
         storage: &mut S,
         projection: &Value,
     ) -> Result<(), SyncError> {
-        verify_document_writer_projection(
+        accept_signed_document(
+            storage,
+            &Founders::known_to(self.author, false),
             projection,
             self.signer_public_keys,
             self.group_policies,
-        )?;
-        check_stored_group_owners(storage, projection, self.group_policies)?;
-        check_organization(storage, &Founders::known_to(self.author, false), projection)?;
-        advance_document_manifest_checkpoint(storage, projection, self.now_iso)
+            self.now_iso,
+        )
     }
 
     /// Accepts a projection the caller already held. If this device has moved

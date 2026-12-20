@@ -27,18 +27,17 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
-use super::SyncError;
-use super::false_deletions::DoubtfulCheckTarget;
-use super::hex_digest::hex_lower;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::coordinator::{
     SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor, SyncLaneKind,
 };
 use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::false_deletions::DoubtfulCheckTarget;
 use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::{SyncError, hex_lower};
 use crate::sync_realtime_tests::MockWs;
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};

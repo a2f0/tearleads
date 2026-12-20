@@ -24,6 +24,7 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "blob_thumbnails",
     "local_repairs",
     "local_sync_notices",
+    "organization_key_looks",
     "pending_personal_org_rotations",
     "user_device_chain_checkpoints",
     "user_device_enrollments",

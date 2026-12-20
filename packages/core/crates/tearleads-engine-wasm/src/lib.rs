@@ -79,6 +79,7 @@ mod commands_remote_tape_step;
 mod commands_remote_test_json;
 mod commands_remote_verify_history;
 mod commands_search;
+#[cfg(feature = "dev-services")]
 mod commands_seed;
 mod commands_sessions;
 #[cfg(test)]
@@ -122,6 +123,8 @@ mod proto_remote_org;
 mod proto_remote_org_groups;
 mod proto_remote_org_shared;
 mod proto_remote_root;
+#[cfg_attr(not(feature = "dev-services"), path = "proto_remote_seed_off.rs")]
+mod proto_remote_seed;
 mod proto_sessions;
 mod proto_slices;
 mod proto_sync;
@@ -330,6 +333,8 @@ mod tests_remote_mutations_fixtures;
 #[cfg(test)]
 mod tests_remote_operations;
 #[cfg(test)]
+mod tests_remote_org_creation_tape;
+#[cfg(test)]
 mod tests_remote_org_groups;
 #[cfg(test)]
 mod tests_remote_org_history_page;
@@ -383,8 +388,10 @@ mod tests_root_membership_sweep;
 mod tests_root_refresh_roles;
 #[cfg(test)]
 mod tests_security;
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-services"))]
 mod tests_seed_contacts_slot;
+#[cfg(all(test, feature = "dev-services"))]
+mod tests_seed_local;
 #[cfg(test)]
 mod tests_session_renewal;
 #[cfg(test)]

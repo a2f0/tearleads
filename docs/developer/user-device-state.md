@@ -43,8 +43,8 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
 - Removing a device ends its sessions, advances the user encryption key epoch,
   and rotates personal organization `Admins`/`Members` keys immediately, or
   [as soon as it can](client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device).
-  The engine can also rotate stale shared groups, `Admins -> Members -> custom`,
-  but [nothing starts that](audits/sign-in-workflows.md#1-removed-devices-keep-their-access).
+  Administrators' installs rotate stale shared groups, `Admins -> custom ->
+  Members`, after a [daily look](client-sdk/runtime-behavior.md#shared-organizations).
 - Verified peer device-chain checkpoints, and the chain each pins, persist in
   SQLite (`user_device_chain_checkpoints`) with a bounded in-memory LRU cache
   and head-version-keyed negative cache: rollbacks and equivocations are caught
@@ -58,7 +58,7 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
 | Device-signed access events, write headers, policy states, leave requests, and replacement authorizations (see [Device signers](#device-signers)) | Shipped |
 | Wraps targeting the recipient's active user encryption key epoch | Shipped |
 | Public-key pairing rendezvous, `pair-device` tray app, Devices UI, and device removal (see [Managing devices](#managing-devices)) | Shipped |
-| Automatic admin-side shared-group rotation after member device removal | Engine only; [the app does not start it yet](audits/sign-in-workflows.md#1-removed-devices-keep-their-access) |
+| Automatic admin-side shared-group rotation after member device removal, found by a [daily look](client-sdk/runtime-behavior.md#shared-organizations) | Shipped |
 | Persisted peer device-chain checkpoints and verified chains, bounded LRU cache, and negative cache | Shipped |
 | Protocol model ([`UserDeviceChain`](../../formal/tla/local-trust/UserDeviceChain.md)) and multi-device scenarios in [`packages/bob-and-alice`](../../packages/bob-and-alice/) | Shipped |
 
@@ -177,9 +177,9 @@ never holds the recovery phrase.
 
 Rotating the user encryption key stops a removed device from unwrapping
 anything wrapped afterwards. Personal organization `Admins`/`Members` keys
-rotate immediately on removal (with durable pending retry), and online admins
-of shared organizations automatically rotate stale shared groups when they sync
-so removed devices lose access to subsequent container KEK epochs as well.
+rotate immediately on removal (with durable pending retry). Stale shared groups
+rotate once an administrator's install looks at the members' keys, which can
+take a day, so removed devices lose access to subsequent container KEK epochs.
 
 ## Verifying a chain
 
@@ -391,7 +391,7 @@ The enrolled device also signs
 
 ## Managing devices
 
-![Removing a device, in three lanes. The remaining install signs the next state dropping the device and opening a new key epoch, then rotates personal Admins/Members keys immediately; separately, online admins of shared organizations rotate stale shared groups on sync. The API stores the state, ends the removed device's sessions, and refuses its key. The removed install fails sign-in closed without root fallback, keeps local SQLite intact, and requires explicit recovery or re-pairing.](../diagrams/device-removal.svg)
+![Removing a device, in three lanes. The remaining install signs the next state dropping the device and opening a new key epoch, then rotates personal Admins/Members keys immediately; separately, admins' installs look at the members' keys of shared organizations once a day and rotate stale shared groups. The API stores the state, ends the removed device's sessions, and refuses its key. The removed install fails sign-in closed without root fallback, keeps local SQLite intact, and requires explicit recovery or re-pairing.](../diagrams/device-removal.svg)
 
 `tearleads.devices`
 ([`installDevice.ts`](../../packages/client-sdk/src/client/session/installDevice.ts),
