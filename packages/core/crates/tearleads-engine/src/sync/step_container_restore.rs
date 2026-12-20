@@ -6,7 +6,7 @@
 //! reads the folder, verifies it like every other read, and shows it only if the
 //! state gives the user access.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -86,6 +86,14 @@ struct VerifiedFolder {
     projection: Value,
 }
 
+/// Why a folder stays owed.
+#[derive(Debug, Clone)]
+struct Failure {
+    why: String,
+    /// Not for what may pass by itself.
+    uses_try: bool,
+}
+
 /// Reads the folders that are owed a read and shows those the user can reach.
 pub struct ContainerRestorationStep {
     paused_org_ids: BTreeSet<String>,
@@ -94,6 +102,12 @@ pub struct ContainerRestorationStep {
     /// Folders to verify, each with its own part of the answer.
     answered: VecDeque<(AskedFolder, HttpResponse)>,
     warmed_users: BTreeSet<String>,
+    /// What the last request for a group or a signer reads.
+    asking: Option<String>,
+    /// What the server did not hand out in this run.
+    unread: BTreeMap<String, Failure>,
+    /// The groups whose current state this run has read.
+    current_groups: BTreeSet<String>,
     outcome: ContainerRestorationOutcome,
 }
 
@@ -116,6 +130,9 @@ impl ContainerRestorationStep {
             phase: RestorationPhase::Start,
             answered: VecDeque::new(),
             warmed_users: BTreeSet::new(),
+            asking: None,
+            unread: BTreeMap::new(),
+            current_groups: BTreeSet::new(),
             outcome: ContainerRestorationOutcome::default(),
         }
     }
@@ -168,8 +185,12 @@ impl ContainerRestorationStep {
                             self.fail(deps, &folder.owed, &err)?;
                         }
                         Ok(SyncStepProgress::NeedHttp(request)) => {
-                            self.phase = RestorationPhase::Verify(folder);
-                            return Ok(SyncStepProgress::NeedHttp(request));
+                            if let Some(failure) = self.known_failure(&request) {
+                                self.leave_owed(deps, &folder.owed, failure)?;
+                            } else {
+                                self.phase = RestorationPhase::Verify(folder);
+                                return Ok(SyncStepProgress::NeedHttp(request));
+                            }
                         }
                         Ok(SyncStepProgress::Done(projection)) => {
                             let owed = folder.owed;
@@ -177,7 +198,7 @@ impl ContainerRestorationStep {
                                 owed.container_id.clone(),
                                 projection.clone(),
                             );
-                            self.judge(deps, VerifiedFolder { owed, projection }, false)?;
+                            self.judge(deps, VerifiedFolder { owed, projection })?;
                         }
                         Err(err) => self.fail(deps, &folder.owed, &err)?,
                     }
@@ -185,10 +206,19 @@ impl ContainerRestorationStep {
                 RestorationPhase::ReadGroups { folder, mut read } => {
                     match read.step(deps, incoming.take()) {
                         Ok(SyncStepProgress::NeedHttp(request)) => {
-                            self.phase = RestorationPhase::ReadGroups { folder, read };
-                            return Ok(SyncStepProgress::NeedHttp(request));
+                            if let Some(failure) = self.known_failure(&request) {
+                                self.leave_owed(deps, &folder.owed, failure)?;
+                            } else {
+                                self.phase = RestorationPhase::ReadGroups { folder, read };
+                                return Ok(SyncStepProgress::NeedHttp(request));
+                            }
                         }
-                        Ok(SyncStepProgress::Done(())) => self.judge(deps, *folder, true)?,
+                        Ok(SyncStepProgress::Done(())) => {
+                            let groups = groups_on_path(&folder.projection).into_iter();
+                            self.current_groups
+                                .extend(groups.map(|group| group.head.principal_id));
+                            self.judge(deps, *folder)?;
+                        }
                         Err(err) => self.fail(deps, &folder.owed, &err)?,
                     }
                 }
@@ -280,23 +310,52 @@ impl ContainerRestorationStep {
         Ok(())
     }
 
-    /// Notes that a folder could not be read or verified. It stays owed, and what
-    /// may pass by itself uses up no try.
+    /// The failure if this run could not read what `request` asks for. Each group
+    /// and each signer is asked for once, however many folders need it.
+    fn known_failure(&mut self, request: &HttpRequest) -> Option<Failure> {
+        let subject = subject_of(&request.url);
+        let failure = self.unread.get(subject).cloned();
+        if failure.is_some() {
+            self.warmed_users.clear();
+        } else {
+            self.asking = Some(subject.to_owned());
+        }
+        failure
+    }
+
+    /// Notes that a folder could not be read or verified.
     fn fail<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         owed: &ContainerRestoration,
         err: &SyncError,
     ) -> Result<(), SyncError> {
-        if err.is_transient_failure() {
-            // A signer whose keys did not arrive is asked for again, or the next
-            // folder would look as if nobody had signed it.
+        let failure = Failure {
+            why: err.to_string(),
+            uses_try: !err.is_transient_failure(),
+        };
+        // Any other error is about this folder, and not about the last answer.
+        let is_answer = !failure.uses_try || matches!(err, SyncError::HttpStatus { .. });
+        if is_answer && let Some(subject) = self.asking.take() {
+            let _ = self.unread.insert(subject, failure.clone());
+            // A signer whose keys did not arrive is not known, or the next folder
+            // would look as if nobody had signed it.
             self.warmed_users.clear();
-        } else {
+        }
+        self.leave_owed(deps, owed, failure)
+    }
+
+    fn leave_owed<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        owed: &ContainerRestoration,
+        failure: Failure,
+    ) -> Result<(), SyncError> {
+        if failure.uses_try {
             count_container_restoration_try(deps.storage, owed)?;
             self.note(RestorationResult::TurnedDown);
         }
-        self.outcome.retry = Some(err.to_string());
+        self.outcome.retry = Some(failure.why);
         Ok(())
     }
 
@@ -304,7 +363,6 @@ impl ContainerRestorationStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         folder: VerifiedFolder,
-        groups_are_current: bool,
     ) -> Result<(), SyncError> {
         let VerifiedFolder { owed, projection } = folder;
         let listed = listed_container(&owed)?;
@@ -326,11 +384,8 @@ impl ContainerRestorationStep {
             }
             Ok(RestorationVerdict::NoAccess) => {
                 // A group cited by the folder may have taken the user in since.
-                let groups = if groups_are_current {
-                    Vec::new()
-                } else {
-                    groups_on_path(&projection)
-                };
+                let mut groups = groups_on_path(&projection);
+                groups.retain(|group| !self.current_groups.contains(&group.head.principal_id));
                 if groups.is_empty() {
                     self.note(RestorationResult::TurnedDown);
                     let _ = settle_container_restoration(deps.storage, &owed)?;
@@ -359,4 +414,10 @@ impl ContainerRestorationStep {
     fn note(&mut self, result: RestorationResult) {
         self.outcome.result = self.outcome.result.max(result);
     }
+}
+
+/// What a request to `url` reads, whichever page or earlier key of it.
+fn subject_of(url: &str) -> &str {
+    let path = url.split_once('?').map_or(url, |(path, _)| path);
+    path.trim_end_matches("/member-envelopes")
 }

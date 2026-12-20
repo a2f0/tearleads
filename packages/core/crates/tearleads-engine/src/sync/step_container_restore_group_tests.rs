@@ -130,14 +130,32 @@ impl Rejoined {
     /// Lists `ctr-team` again and runs the lane against a server that answers
     /// with `group` for the group.
     fn run(&mut self, cites: usize, group: impl Fn(&HttpRequest) -> HttpResponse) -> Run {
-        let folder = self.folder("ctr-team", cites);
-        let folders = BTreeMap::from([("ctr-team".to_owned(), Answer::Ok(folder))]);
-        self.device.remove(&["ctr-team"]);
-        let row = self.device.row("ctr-team", "ctr-team-parent");
-        let _ = self.device.list(&[row]);
+        let folders = self.listed(&["ctr-team"], cites);
+        self.run_folders(&folders, group)
+    }
+
+    /// Removes each of `ids` and lists it again. Returns what the server says
+    /// about them.
+    fn listed(&mut self, ids: &[&str], cites: usize) -> BTreeMap<String, Answer> {
+        self.device.remove(ids);
+        let rows: Vec<_> = ids
+            .iter()
+            .map(|id| self.device.row(id, &format!("{id}-parent")))
+            .collect();
+        let _ = self.device.list(&rows);
+        ids.iter()
+            .map(|id| ((*id).to_owned(), Answer::Ok(self.folder(id, cites))))
+            .collect()
+    }
+
+    fn run_folders(
+        &mut self,
+        folders: &BTreeMap<String, Answer>,
+        group: impl Fn(&HttpRequest) -> HttpResponse,
+    ) -> Run {
         self.device.run(|request| {
             if request.url.ends_with(FOLDER_QUERY) {
-                folder_answer(&folders, request)
+                folder_answer(folders, request)
             } else {
                 group(request)
             }
@@ -195,15 +213,49 @@ fn a_folder_comes_back_through_a_group_that_took_the_user_in_again() {
     }
 }
 
+/// The group is read once for all the folders that it could open.
 #[test]
-fn a_group_without_the_user_keeps_the_folder_hidden() {
+fn a_group_without_the_user_keeps_its_folders_hidden() {
     let mut it = Rejoined::new();
-    let run = it.run_with(REMOVED, REMOVED);
+    let ids = ["ctr-a", "ctr-b", "ctr-c"];
+    let folders = it.listed(&ids, REMOVED);
+    let groups = it.groups_at(REMOVED);
+    let run = it.run_folders(&folders, |request| groups(request).unwrap());
     assert_eq!(group_reads(&run, TEAM), 1);
     assert!(run.turned_down() && !run.shown());
-    assert!(!it.device.shows("ctr-team"));
-    // It is settled, and a later listing asks again.
+    assert!(!ids.iter().any(|id| it.device.shows(id)));
+    // They are settled, and a later listing asks again.
     assert_eq!(it.device.tries(), []);
+}
+
+/// Most folders of a person share the same few groups. While one of them cannot be
+/// read, each run asks for it once, and all the folders wait without losing a try.
+#[test]
+fn a_group_that_32_folders_share_is_asked_for_once_while_it_cannot_be_read() {
+    let ids: Vec<String> = (0..32).map(|n| format!("ctr-{n:02}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let untouched: Vec<(String, i64)> = ids.iter().map(|id| ((*id).to_owned(), 0)).collect();
+    for cites in [JOINED, REMOVED] {
+        let mut it = Rejoined::new();
+        let folders = it.listed(&ids, cites);
+        for _ in 0..6 {
+            let run = it.run_folders(&folders, |_| json_resp(503, &json!({ "error": "later" })));
+            assert_eq!(run.folders_asked(), [ids.clone()], "{cites}");
+            assert_eq!(group_reads(&run, TEAM), 1, "{cites}");
+            assert_eq!(run.requests.len(), 2, "{cites}");
+            assert!(!run.shown() && !run.turned_down(), "{cites}");
+            assert_eq!(it.device.tries(), untouched, "{cites}");
+        }
+        let groups = it.groups_at(REJOINED);
+        let run = it.run_folders(&folders, |request| groups(request).unwrap());
+        let retry = &run.outcome.retry;
+        let hidden: Vec<&str> = ids
+            .iter()
+            .copied()
+            .filter(|id| !it.device.shows(id))
+            .collect();
+        assert!(hidden.is_empty(), "{cites}: {hidden:?} {retry:?}");
+    }
 }
 
 /// The forced read skips the stored copy of the group, but not what this device

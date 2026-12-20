@@ -120,7 +120,9 @@ hidden. Each container gets its own answer:
   hold): tried five times per session, and once more for each new listing.
   Containers that were tried less often come first.
 - **Not answered** (offline, `5xx` or `429` for the whole request, a group policy
-  that cannot be read now): the row stays for the next run and no incident is recorded.
+  that cannot be read now): the row stays for the next run and no incident is
+  recorded. A run asks for such a group or signer once, and every container that
+  needs it waits.
 
 A run that the server answered without showing any container doubles the pause
 before the next one, from 2 seconds up to 60, however many listings arrive.

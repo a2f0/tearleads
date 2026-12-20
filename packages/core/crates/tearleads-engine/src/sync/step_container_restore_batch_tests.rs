@@ -195,19 +195,20 @@ fn folders_that_are_never_served_do_not_hold_up_the_one_behind_them() {
     assert!(run.shown() && device.shows(last));
 }
 
-/// Both folders are signed by somebody this device has not met. The second must
-/// not look as if nobody had signed it because the first already asked.
+/// All three folders are signed by somebody this device has not met. None must
+/// look as if nobody had signed it because another one already asked.
 #[test]
-fn a_signer_who_cannot_be_read_now_costs_no_folder_a_try() {
+fn a_signer_who_cannot_be_read_now_is_asked_for_once_and_costs_no_folder_a_try() {
+    let ids = ["ctr-a", "ctr-b", "ctr-c"];
     let mut shared = Shared::new();
-    let found = ["ctr-a", "ctr-b"].map(|id| {
+    let found = ids.map(|id| {
         (
             id.to_owned(),
             Ok(shared.share(&shared.private(id), "write")),
         )
     });
     let found = BTreeMap::from(found);
-    shared.remove_and_list(&["ctr-a", "ctr-b"]);
+    shared.remove_and_list(&ids);
     shared.device.lane = lane_of(&shared.world.bob);
     let run = shared.device.run(|request| {
         if request.url.ends_with(FOLDER_QUERY) {
@@ -217,11 +218,10 @@ fn a_signer_who_cannot_be_read_now_costs_no_folder_a_try() {
         }
     });
     assert!(run.outcome.retry.is_some() && !run.turned_down());
-    assert_eq!(run.folders_asked().len(), 1);
-    let waiting = [("ctr-a".to_owned(), 0), ("ctr-b".to_owned(), 0)];
+    let waiting = ids.map(|id| (id.to_owned(), 0));
     assert_eq!(shared.device.tries(), waiting, "{:?}", run.outcome.retry);
-    assert_eq!(run.requests.len(), 3);
-    for request in &run.requests[1..] {
-        assert!(request.url.ends_with("/auth/user-identity/alice"));
-    }
+    assert_eq!(run.folders_asked().len(), 1);
+    assert_eq!(run.requests.len(), 2);
+    let signer = &run.requests[1].url;
+    assert!(signer.ends_with("/auth/user-identity/alice"), "{signer}");
 }
