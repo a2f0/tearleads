@@ -251,7 +251,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             validate_opt_non_empty(request.last_detected_at.as_deref(), "lastDetectedAt")?
                 .map(str::to_owned);
         let evidence_hashes: BTreeMap<String, String> =
-            tearleads_core::canonical::collect_btree_map(request.evidence_hashes.into_iter());
+            tearleads_core::canonical::collect_btree_map(request.evidence_hashes);
         let occurrence_count = request.occurrence_count.unwrap_or(1);
         let persisted = record_security_incident_core(
             self.host,
