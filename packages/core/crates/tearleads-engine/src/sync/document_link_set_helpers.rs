@@ -6,9 +6,6 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::attachments::{
-    list_attachment_blob_projections, list_pending_attachments,
-};
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
@@ -27,7 +24,8 @@ use crate::editing::document_relink_intent::{
 };
 
 use super::SyncError;
-use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
+use super::attachments::BlobAttachmentSummaryWire;
+use super::document_link_set::attachments::LinkedAttachments;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
@@ -135,44 +133,30 @@ pub(super) fn target_wrap_from_container_projection(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prepare_blob_rewraps<S, H, K, C, R>(
-    storage: &mut S,
+pub(super) fn prepare_blob_rewraps<H, K, C, R>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     caller_keys: &super::mutations::wraps::CallerUnwrapKeys,
     doc_proj: &Value,
     document_id: &str,
+    organization_id: &str,
     next_targets: &[VerifiedDocWrapTarget],
     collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    force_list_attachments: bool,
+    attachments: &mut LinkedAttachments,
 ) -> Result<Vec<Value>, SyncError>
 where
-    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: tearleads_client::ports::BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if !force_list_attachments
-        && let Some(row) = find_document_by_server_id(storage, "documents", document_id)?
-        && !row.snapshot_end_version.is_empty()
-        && list_attachment_blob_projections(storage, &row.local_id)?.is_empty()
-        && list_pending_attachments(storage, &row.local_id)?.is_empty()
-        && (row.local_id == document_id
-            || (list_attachment_blob_projections(storage, document_id)?.is_empty()
-                && list_pending_attachments(storage, document_id)?.is_empty()))
-    {
-        return Ok(Vec::new());
-    }
-    let bindings = list_document_attachments(client, document_id)?;
-    if bindings.is_empty() {
-        return Ok(Vec::new());
-    }
+    let LinkedAttachments { bound, proven } = attachments;
     let mut by_blob: tearleads_core::canonical::StringMap<(u32, Vec<Value>)> =
         tearleads_core::canonical::StringMap::new();
     let mut hydrated_history = false;
-    for binding in &bindings {
+    for attachment in &*bound {
+        let binding = attachment.listed();
         let mut target_envelopes = Vec::with_capacity(next_targets.len());
         let mut missing_targets = Vec::new();
         for t in next_targets {
@@ -190,7 +174,9 @@ where
                 caller_keys,
                 doc_proj,
                 document_id,
-                binding,
+                organization_id,
+                attachment,
+                proven,
                 &missing_targets,
                 collected_keks,
                 &mut hydrated_history,

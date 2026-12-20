@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::compare_canonical_strings;
 
+#[path = "document_link_set_attachments.rs"]
+pub(super) mod attachments;
+
+use self::attachments::LinkedAttachments;
 use super::SyncError;
 use super::document_link_set_authority::{Evidence, assert_link_set_author_access};
 use super::document_link_set_bundle::{
@@ -199,9 +203,8 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare_link_set_submission<S, H, K, C, R>(
+fn prepare_link_set_submission<H, K, C, R>(
     exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -211,11 +214,10 @@ fn prepare_link_set_submission<S, H, K, C, R>(
     doc_proj: &Value,
     target_proj: &Value,
     parsed: &ParsedDocLinkState<'_>,
-    force_list_attachments: bool,
+    attachments: &mut LinkedAttachments,
     now_iso: &str,
 ) -> Result<PreparedLinkSetSubmission, SyncError>
 where
-    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -238,16 +240,16 @@ where
     let next_linked_ids: Vec<String> = next_targets.iter().map(|t| t.id.clone()).collect();
     let mut collected_keks = collect_keks_for_link_set(exec, crypto, doc_proj, target_proj)?;
     let blob_rewraps = prepare_blob_rewraps(
-        storage,
         client,
         crypto,
         rng,
         exec.caller_keys(),
         doc_proj,
         document_id,
+        &parsed.org_id,
         &next_targets,
         &mut collected_keks,
-        force_list_attachments,
+        attachments,
     )?;
     let (auth_path_refs, auth_hashes) =
         authorizing_path_refs_for_link_set(doc_proj, op, target_container_id)?;
@@ -374,6 +376,7 @@ where
     let path = format!("/documents/{document_id}/{}", op.route());
     let mut conflicts = 0_usize;
     let mut evidence = Evidence::Cached;
+    let mut attachments = LinkedAttachments::default();
     loop {
         let may_use_cache = evidence == Evidence::Cached;
         let checked = evidence.held(exec, document_id, target_container_id);
@@ -437,9 +440,16 @@ where
             DocumentLinkSetOp::Unlink => target_proj,
             DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
         };
+        attachments.read(
+            &mut ports,
+            document_id,
+            &parsed.org_id,
+            &doc_proj,
+            !may_use_cache,
+            now_iso,
+        )?;
         let sub = prepare_link_set_submission(
             exec,
-            storage,
             client,
             crypto,
             rng,
@@ -449,7 +459,7 @@ where
             &doc_proj,
             &target_proj,
             &parsed,
-            !may_use_cache,
+            &mut attachments,
             now_iso,
         )?;
         match client.post_json(&path, Some(&sub.req_body), true) {

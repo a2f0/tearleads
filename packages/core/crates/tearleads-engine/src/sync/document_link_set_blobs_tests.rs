@@ -1,0 +1,203 @@
+//! What the server may list as attachments of a document that is linked into another
+//! folder. Whoever reads that folder gets the key of everything in the list.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::base64::decode_canonical_base64;
+
+use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
+use crate::sync::SyncError;
+use crate::sync::attachments::{
+    AttachmentEventSigner, BlobContentKeyTargetRef, prepare_blob_encryption,
+    unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
+};
+use crate::sync::mutations::ContainerCreatePlan;
+use crate::sync::served_organization_link_tests::Link;
+use crate::sync::served_organization_tests::{DOCUMENT, FOLDER, HOME, World};
+use crate::sync_container_test_helpers::make_root_plan;
+use crate::test_support::{AttachmentPlace, TestRng, build_signed_attachment_listing};
+
+const TARGET: &str = "ctr-target";
+const PRIVATE: &str = "doc-private";
+const BLOB: &str = "66666666-6666-4666-8666-666666666666";
+const BINDING: &str = "binding-x";
+const KEY: [u8; 32] = [0x5C; 32];
+const BYTES: &[u8] = b"a photo that only the people in this folder may see";
+
+/// Alice links `DOCUMENT` from `FOLDER` into her other folder, which is the second.
+fn case() -> (Link, ContainerCreatePlan) {
+    let target = make_root_plan(&mut TestRng(53), HOME, TARGET, &World::new().alice);
+    (Link::new(target.writer_projection.clone()), target)
+}
+
+fn public_key(folder: &ContainerCreatePlan) -> Vec<u8> {
+    decode_canonical_base64(&folder.container_key_public_key).unwrap()
+}
+
+/// The list of one attachment that Alice bound to `document_id` in `FOLDER`. The
+/// server has its file.
+fn attached_to(case: &mut Link, document_id: &str, manifest_hash: &str) -> Value {
+    let author = &case.world.alice.author;
+    let folder = &case.home.writer_projection["path"];
+    let folder_hash = folder.as_array().unwrap().last().unwrap()["manifestHash"].clone();
+    let (aes, source) = (&PureRustBulkCrypto, &SliceBlobSource(BYTES));
+    let plan = prepare_blob_encryption(aes, HOME, BLOB, 1, &KEY, &[7; 12], source).unwrap();
+    let chunk = plan.encrypt_chunk(aes, source, 0).unwrap();
+    case.file = Ok([plan.layout.header_bytes.clone(), chunk].concat());
+    let place = AttachmentPlace {
+        signer: AttachmentEventSigner {
+            signer_user_id: &author.signer_user_id,
+            signer_device_id: &author.signer_device_id,
+            signer_public_key: &author.signer_public_key,
+            signer_secret_key: &author.signer_secret_key,
+        },
+        organization_id: HOME,
+        container_id: FOLDER,
+        container_key_epoch_id: &case.home.container_key_epoch_id,
+        container_public_key: &public_key(&case.home),
+    };
+    build_signed_attachment_listing(
+        &place,
+        &mut TestRng(71),
+        BLOB,
+        BINDING,
+        document_id,
+        "slot-1",
+        manifest_hash,
+        folder_hash.as_str().unwrap(),
+        &KEY,
+        &plan,
+    )
+}
+
+fn manifest_hash(case: &Link) -> String {
+    let hash = &case.document["documentManifest"]["manifestHash"];
+    hash.as_str().unwrap().to_owned()
+}
+
+/// The attachment keys that whoever reads `folder` got from what was sent.
+fn keys_for(case: &Link, folder: &ContainerCreatePlan) -> Vec<[u8; 32]> {
+    let keks = StringMap::from([(
+        folder.container_key_epoch_id.clone(),
+        folder.container_kek.clone(),
+    )]);
+    let rewraps = case
+        .sent
+        .iter()
+        .flat_map(|sent| sent["body"]["blobRewraps"].as_array().unwrap());
+    rewraps
+        .filter_map(|rewrap| {
+            let targets = rewrap["targets"].as_array().unwrap();
+            unwrap_blob_content_key_from_targets(BLOB, 1, BINDING, DOCUMENT, targets, &keks).ok()
+        })
+        .map(|key| *key)
+        .collect()
+}
+
+fn refused(result: &Result<bool, SyncError>) -> bool {
+    result.is_err()
+}
+
+/// The harness itself: the key of the document's own attachment goes along.
+#[test]
+fn control_a_link_takes_the_documents_own_attachment_along() {
+    let (mut case, target) = case();
+    let manifest = manifest_hash(&case);
+    case.listed = attached_to(&mut case, DOCUMENT, &manifest);
+    let result = case.link();
+    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
+    assert_eq!(keys_for(&case, &target), [KEY]);
+}
+
+/// An envelope names the blob and the folder under its signature, but no document. So
+/// the server can list it under any document of that folder.
+#[test]
+fn a_link_gives_away_no_key_of_another_documents_attachment() {
+    let (mut case, target) = case();
+    let mut listed = attached_to(&mut case, PRIVATE, &"ab".repeat(32));
+    listed[0]["contentKeyBundle"]["targets"][0]["documentId"] = json!(DOCUMENT);
+    case.listed = listed;
+    let result = case.link();
+    assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0], "the key is out");
+    assert_eq!(case.sent.len(), 0);
+    assert!(refused(&result), "{result:?}");
+}
+
+/// Anybody can seal an envelope to the folder's public key. The user would sign a key
+/// that opens nothing, and the attachment would be lost in the new folder.
+#[test]
+fn a_link_signs_no_attachment_key_that_the_server_made_up() {
+    let (mut case, target) = case();
+    let manifest = manifest_hash(&case);
+    let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
+    let epoch_id = case.home.container_key_epoch_id.clone();
+    let envelope = &listed[0]["contentKeyBundle"]["targets"][0];
+    let named = BlobContentKeyTargetRef {
+        binding_id: BINDING.to_owned(),
+        document_id: DOCUMENT.to_owned(),
+        container_id: FOLDER.to_owned(),
+        container_manifest_hash: envelope["containerManifestHash"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        container_key_epoch_id: epoch_id.clone(),
+        container_key_epoch: 1,
+    };
+    let keys = StringMap::from([(epoch_id, public_key(&case.home))]);
+    let made_up =
+        wrap_blob_content_key_targets(&mut TestRng(72), BLOB, 1, &[0xEE; 32], &[named], &keys);
+    listed[0]["contentKeyBundle"]["targets"] = Value::Array(made_up.unwrap());
+    case.listed = listed;
+    let result = case.link();
+    assert_eq!(
+        keys_for(&case, &target),
+        [[0_u8; 32]; 0],
+        "a false key is signed"
+    );
+    assert_eq!(case.sent.len(), 0);
+    assert!(refused(&result), "{result:?}");
+}
+
+/// What the server answers for the file says nothing about the right to link the
+/// document. So the link waits, and the user does not lose the change.
+#[test]
+fn a_link_waits_while_the_file_cannot_be_read() {
+    for status in [403, 404, 503] {
+        let (mut case, _) = case();
+        let manifest = manifest_hash(&case);
+        case.listed = attached_to(&mut case, DOCUMENT, &manifest);
+        case.file = Err(status);
+        let result = case.link();
+        let waits = matches!(&result, Err(error) if error.is_transient_failure());
+        assert!(waits, "{status}: {result:?}");
+        assert_eq!(case.sent.len(), 0, "{status}");
+    }
+}
+
+/// The server may send other bytes than those whose hash the author signed.
+#[test]
+fn a_link_relies_on_no_file_that_its_author_did_not_sign() {
+    let (mut case, _) = case();
+    let manifest = manifest_hash(&case);
+    case.listed = attached_to(&mut case, DOCUMENT, &manifest);
+    if let Ok(bytes) = &mut case.file {
+        *bytes.last_mut().unwrap() ^= 1;
+    }
+    let result = case.link();
+    assert_eq!((case.downloads, case.sent.len()), (1, 0));
+    assert!(refused(&result), "{result:?}");
+}
+
+/// The key that opened the file once still does when the link is signed again.
+#[test]
+fn a_link_that_is_sent_again_reads_the_file_once() {
+    let (mut case, target) = case();
+    let manifest = manifest_hash(&case);
+    case.listed = attached_to(&mut case, DOCUMENT, &manifest);
+    case.refuses_first = true;
+    let result = case.link();
+    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
+    assert_eq!((case.downloads, case.sent.len()), (1, 2));
+    assert_eq!(keys_for(&case, &target), [KEY, KEY]);
+}

@@ -14,6 +14,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
@@ -22,6 +23,7 @@ use super::document_link_set::{
     DocumentLinkSetOp, mutate_document_link_set, replay_document_placement_intent,
 };
 use super::executor::DefaultSyncLaneExecutor;
+use super::hex_lower;
 use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_rule_tests::forget_removed_folders;
 use super::served_organization_tests::{DOCUMENT, FOLDER, FOREIGN, HOME, NOW, World, document_in};
@@ -35,7 +37,7 @@ use crate::sync_container_test_helpers::{
     signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, TestRng, seed_container};
+use crate::test_support::{FixedClock, TestRng, raw_resp, seed_container};
 
 const TARGET: &str = "ctr-target";
 
@@ -43,21 +45,30 @@ const TARGET: &str = "ctr-target";
 pub(super) const NOWHERE: [String; 0] = [];
 
 /// Alice has `DOCUMENT` in `FOLDER` and wants it in `TARGET` too.
-struct Link {
-    world: World,
-    exec: DefaultSyncLaneExecutor,
-    document: Value,
+pub(super) struct Link {
+    pub(super) world: World,
+    pub(super) exec: DefaultSyncLaneExecutor,
+    pub(super) document: Value,
     /// What the server sends for `TARGET`.
     served: Value,
     /// Whether the server refuses the first change it is sent.
-    refuses_first: bool,
-    sent: Vec<Value>,
+    pub(super) refuses_first: bool,
+    pub(super) sent: Vec<Value>,
     /// How often it asked for the document or the folder.
     reads: usize,
+    /// The folder that the document is in.
+    pub(super) home: ContainerCreatePlan,
+    /// The server's answer to every other request, such as for attachments.
+    pub(super) listed: Value,
+    /// The encrypted bytes of the attachment that the server lists, or the status
+    /// that it answers with.
+    pub(super) file: Result<Vec<u8>, u16>,
+    /// How often it was asked for them.
+    pub(super) downloads: usize,
 }
 
 impl Link {
-    fn new(served: Value) -> Self {
+    pub(super) fn new(served: Value) -> Self {
         let mut world = World::new();
         seed_container(&mut world.db, TARGET, HOME, None, true);
         // Not what the stranger's folder of this id names.
@@ -71,6 +82,10 @@ impl Link {
             world,
             exec,
             document,
+            home,
+            listed: json!([]),
+            file: Err(404),
+            downloads: 0,
             served,
             refuses_first: false,
             sent: Vec::new(),
@@ -79,7 +94,7 @@ impl Link {
     }
 
     /// Links the document.
-    fn link(&mut self) -> Result<bool, SyncError> {
+    pub(super) fn link(&mut self) -> Result<bool, SyncError> {
         self.run(None)
     }
 
@@ -98,8 +113,23 @@ impl Link {
                 encode_container_query_response(&[&self.served])
             } else if req.url.ends_with("/link") && refuse.replace(false) {
                 status_resp(409, &json!({ "error": "Document manifest is stale" }))
+            } else if req.url.ends_with("/download") {
+                match &self.file {
+                    Ok(bytes) => json_resp(
+                        200,
+                        &json!({
+                            "blobId": self.listed[0]["blobId"],
+                            "byteLength": bytes.len(),
+                            "sha256": hex_lower(&sha256_bytes(bytes)),
+                            "source": { "kind": "api" },
+                        }),
+                    ),
+                    Err(status) => status_resp(*status, &json!({ "error": "no file" })),
+                }
+            } else if req.url.ends_with("/bytes") {
+                raw_resp(200, self.file.clone().unwrap())
             } else {
-                status_resp(200, &json!([]))
+                status_resp(200, &self.listed)
             }
         });
         let clock = FixedClock(2_000);
@@ -120,6 +150,8 @@ impl Link {
         };
         let is_read = |req: &&RecordedRequest| req.url.ends_with("/writer-projections/query");
         self.reads = http.requests.iter().filter(is_read).count();
+        let is_download = |req: &&RecordedRequest| req.url.ends_with("/bytes");
+        self.downloads = http.requests.iter().filter(is_download).count();
         let links = http
             .requests
             .iter()
