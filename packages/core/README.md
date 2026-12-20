@@ -355,13 +355,6 @@ reports crate/function attribution), and `fuzz` (`opt-level = 2`, `debug = 1`,
 `debug-assertions = true`, `overflow-checks = true`) builds `tearleads-fuzz`
 for `cargo-bolero` / `libFuzzer`.
 
-Taking the indentation out of the engine's SQL texts was measured in December
-2026: it saves about 3,300 bytes gzip (36,000 raw), but not safely in one place,
-because addresses are fixed after linking and SQLite stores the text of each
-`CREATE` statement. Only moving the spaces to the end of each text keeps the
-addresses, and that saves about 1,800 bytes gzip and nothing raw, so the texts
-stay as they are.
-
 See [Rust core architecture](../../docs/developer/rust-architecture.md) for the
 workspace topology,
 [Rust repository standards](../../docs/developer/rust-standards.md) for the lint

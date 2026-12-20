@@ -171,6 +171,16 @@ pub(super) fn linked_folder_paths(document: &Value) -> impl Iterator<Item = &Val
         .flatten()
 }
 
+/// The verified leaf `containerId` of a linked-folder path entry.
+pub(super) fn linked_folder_leaf_id(folder: &Value) -> Option<&str> {
+    folder
+        .get("path")
+        .and_then(Value::as_array)?
+        .last()?
+        .pointer("/state/containerId")?
+        .as_str()
+}
+
 fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],

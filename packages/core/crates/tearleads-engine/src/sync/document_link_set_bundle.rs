@@ -26,6 +26,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
+use super::step_projection_checkpoints::linked_folder_leaf_id;
 
 /// Whether a change is still called for by this device's rows, once so many
 /// requests were sent, and by a verified head.
@@ -421,7 +422,8 @@ pub(super) fn build_updated_doc_projection(
         folders.cloned().unwrap_or_default()
     };
     let is_target = |folder: &Value| {
-        folder.get("containerId").and_then(Value::as_str) == Some(target_container_id)
+        linked_folder_leaf_id(folder).or_else(|| folder.get("containerId").and_then(Value::as_str))
+            == Some(target_container_id)
     };
     let mut auth_paths: Vec<Value> = folders("authorizingContainerPaths");
     // The target may be among these if this user could not open it before.

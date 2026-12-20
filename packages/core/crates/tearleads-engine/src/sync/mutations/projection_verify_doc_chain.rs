@@ -20,7 +20,7 @@ use super::super::cited_paths::{
     record_document_chain_floors, select_target_container_path,
 };
 use super::super::cited_paths_floors::assert_container_heads_descend_from_floors;
-use super::super::step_projection_checkpoints::linked_folder_paths;
+use super::super::step_projection_checkpoints::{linked_folder_leaf_id, linked_folder_paths};
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
@@ -118,9 +118,7 @@ pub(super) fn assert_served_folders_are_linked(
 ) -> Result<(), SyncError> {
     let linked = linked_folders(document)?;
     for folder in linked_folder_paths(doc_projection) {
-        let path = folder.get("path").and_then(Value::as_array);
-        let leaf = path.and_then(|path| path.last()?.pointer("/state/containerId")?.as_str());
-        if !leaf.is_some_and(|id| linked.contains(&id)) {
+        if !linked_folder_leaf_id(folder).is_some_and(|id| linked.contains(&id)) {
             return Err(SyncError::crypto(
                 "document projection names a container that the document is not linked to",
             ));

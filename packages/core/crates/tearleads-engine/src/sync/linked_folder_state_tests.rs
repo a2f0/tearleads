@@ -456,7 +456,13 @@ fn a_changed_document_is_kept_with_the_folders_it_is_in() {
     const OTHER: &str = "ctr-other";
     for list in LISTS {
         let two = Two::new();
-        let served = two.serve(&two.current, list);
+        let mut served = two.serve(&two.current, list);
+        if matches!(list, List::Authorizing) {
+            let _ = served["authorizingContainerPaths"][1]
+                .as_object_mut()
+                .unwrap()
+                .remove("containerId");
+        }
         let other = make_root_plan(&mut TestRng(8), ORG, OTHER, &two.alice).writer_projection;
         let link = (DocumentLinkSetOp::Link, &other);
         let unlink = (DocumentLinkSetOp::Unlink, &two.current);
