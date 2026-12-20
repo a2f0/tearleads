@@ -449,7 +449,9 @@ pub(super) fn verify_signed_access_bundle_event<'a>(
 
 const MISSING_TRUSTED_SIGNER_PREFIX: &str = "missing trusted ML-DSA-87 public key for signer ";
 
-pub(super) fn is_missing_projection_signer(err: &SyncError) -> bool {
+/// Whether `err` indicates that a projection event signer's trusted public key is missing.
+#[must_use]
+pub fn is_missing_projection_signer(err: &SyncError) -> bool {
     matches!(err, SyncError::Crypto(msg) if msg.starts_with(MISSING_TRUSTED_SIGNER_PREFIX))
 }
 

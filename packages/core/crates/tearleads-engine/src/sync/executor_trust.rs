@@ -101,6 +101,13 @@ pub(super) fn fetch_and_verify_container_projections_batch<
             now_iso,
             |deps, incoming| step.step(deps, incoming, &mut warmed_users),
         )?;
+        for eid in extra_ids {
+            if exec.cached_container_projection(storage, eid)?.is_none() {
+                let _ = fetch_and_verify_container_projection(
+                    exec, storage, client, held, eid, now_iso,
+                )?;
+            }
+        }
     }
     Ok(())
 }

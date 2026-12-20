@@ -15,7 +15,8 @@ use tearleads_engine::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
     MAX_ROTATION_CONTAINER_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
     build_container_revoke_plan, build_container_share_plan, check_unread_people_of_folders,
-    rebase_on_deepest_ancestor, speculative_projection_from_rotation_plan,
+    is_missing_projection_signer, rebase_on_deepest_ancestor,
+    speculative_projection_from_rotation_plan,
 };
 use tearleads_engine::sync::projections::query_container_writer_projections;
 use tearleads_engine::sync::projections_wire::{
@@ -24,7 +25,8 @@ use tearleads_engine::sync::projections_wire::{
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{
-    SyncError, TrustedUserChainHistory, WriterKeyMap, warm_missing_projection_device_signers,
+    SyncError, TrustedUserChainHistory, WriterKeyMap, check_known_organization,
+    warm_missing_projection_device_signers,
 };
 use zeroize::Zeroizing;
 
@@ -85,6 +87,92 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
+fn fetch_raw_projections_batch(
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    held: &mut HeldProjectionCitations,
+    ids: &[String],
+) -> Result<BTreeMap<String, Value>, SyncError> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let batch = query_container_writer_projections(client.as_sync_client_mut(), ids, false, held)?;
+    let mut out = BTreeMap::new();
+    for item in batch.results {
+        match item {
+            DecodedContainerProjectionItem::Projection {
+                container_id,
+                projection,
+                ..
+            } => {
+                let _ = out.insert(container_id, projection);
+            }
+            DecodedContainerProjectionItem::Failure { failure, .. } => {
+                return Err(SyncError::HttpStatus {
+                    status: failure.status,
+                    code: failure.code,
+                    message: failure.error,
+                    retry_after_ms: None,
+                    body: None,
+                });
+            }
+        }
+    }
+    for id in ids {
+        if !out.contains_key(id) {
+            return Err(SyncError::Protocol(format!(
+                "container writer projection query omitted {id}"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_projections_batch<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    ids: &[String],
+    raw: &BTreeMap<String, Value>,
+    signers: &mut WriterKeyMap,
+    warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
+    author: &ContainerMutationAuthor,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let proj_refs: Vec<&Value> = ids.iter().filter_map(|id| raw.get(id)).collect();
+    warm_missing_projection_device_signers(
+        storage,
+        client.as_sync_client_mut(),
+        &proj_refs,
+        None,
+        signers,
+        warmed_chains,
+        now_iso,
+    )?;
+    let mut unread_signers = Vec::new();
+    for id in ids {
+        let projection = raw.get(id).ok_or_else(|| {
+            SyncError::Protocol(format!("container writer projection query omitted {id}"))
+        })?;
+        match accept_container_projection(
+            storage,
+            projection,
+            author,
+            signers,
+            group_policies,
+            now_iso,
+        ) {
+            Ok(()) => {}
+            Err(err) if is_missing_projection_signer(&err) => unread_signers.push(id.clone()),
+            Err(err) => return Err(err),
+        }
+    }
+    if !unread_signers.is_empty() {
+        return Err(SyncError::SignersUnread(unread_signers));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
@@ -98,53 +186,19 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
-    if ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let batch = query_container_writer_projections(client.as_sync_client_mut(), ids, false, held)?;
-    let mut raw_projs = Vec::new();
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } => raw_projs.push((container_id, projection)),
-            DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
-            }
-        }
-    }
-    let proj_refs: Vec<&Value> = raw_projs.iter().map(|(_, p)| p).collect();
-    warm_missing_projection_device_signers(
+    let raw = fetch_raw_projections_batch(client, held, ids)?;
+    verify_projections_batch(
         storage,
-        client.as_sync_client_mut(),
-        &proj_refs,
-        None,
+        client,
+        ids,
+        &raw,
         signers,
         warmed_chains,
+        author,
+        group_policies,
         now_iso,
     )?;
-    let mut out = BTreeMap::new();
-    for (container_id, projection) in raw_projs {
-        let known = (signers as &WriterKeyMap, group_policies);
-        accept_container_projection(storage, &projection, author, known.0, known.1, now_iso)?;
-        let _ = out.insert(container_id, projection);
-    }
-    for id in ids {
-        if !out.contains_key(id) {
-            return Err(SyncError::Protocol(format!(
-                "container writer projection query omitted {id}"
-            )));
-        }
-    }
-    Ok(out)
+    Ok(raw)
 }
 
 pub(crate) fn speculative_share_projection(
@@ -355,11 +409,27 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             "server requested carried descendant rekeys that are already present".to_owned(),
         ));
     }
-    let fetched = fetch_verified_projections_batch(
+    // Fetch raw projections and validate known cross-org conflicts and placement under
+    // planned rotations before warming signers, verifying signatures, or emitting SignersUnread.
+    let fetched = fetch_raw_projections_batch(ports.client, ports.held, &to_fetch)?;
+    let mut served_list = Vec::with_capacity(to_fetch.len());
+    for cid in &to_fetch {
+        let served = fetched.get(cid).ok_or_else(|| {
+            SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
+        })?;
+        check_known_organization(ports.storage, served)?;
+        let _ = rebase_on_deepest_ancestor(served, &state.authored_paths).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "carried descendant '{cid}' does not sit below any planned rotation"
+            ))
+        })?;
+        served_list.push((cid, served));
+    }
+    verify_projections_batch(
         ports.storage,
         ports.client,
-        ports.held,
         &to_fetch,
+        &fetched,
         ports.signers,
         ports.warmed_chains,
         inputs.author,
@@ -370,18 +440,6 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     let checkpoints = inputs
         .as_ctx(ports.signers)
         .load_checkpoints(ports.storage)?;
-    let mut served_list = Vec::with_capacity(to_fetch.len());
-    for cid in &to_fetch {
-        let served = fetched.get(cid).ok_or_else(|| {
-            SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
-        })?;
-        let _ = rebase_on_deepest_ancestor(served, &state.authored_paths).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "carried descendant '{cid}' does not sit below any planned rotation"
-            ))
-        })?;
-        served_list.push((cid, served));
-    }
     check_unread_people_of_folders(
         served_list.iter().map(|(_, served)| *served),
         &inputs.author.signer_user_id,

@@ -87,6 +87,7 @@ for (const shared of ["plans", "inside"] as const) {
     expect(await queuedChanges(laptop)).toBe(0);
     await expectAccess(world, document);
     await expectAccess(world, note);
+    if (shared === "inside") await expectAccess(world, it.lowest);
     expectNoSecurityIncidents(world);
   }, 240_000);
 }
@@ -169,6 +170,17 @@ test("a member leaves a group although the list of shares lacks somebody", async
   await world.addToOrganization(alice, carol, phone);
   await world.shareWithUser(alice, inside, carol, phone);
   await world.shareWithUser(alice, deeper, carol, phone);
+  // Carol (unpinned on Alice's laptop) also creates a child folder below Inside
+  // (signed by Carol), exercising SignersUnread + PeopleUnread in append_carried_descendants.
+  await laptopOf(carol).holdFolder(inside.id);
+  const carolsFolder = await world.createFolder(carol, inside, "Carols");
+  const carolsNote = await world.createDocument(
+    carol,
+    carolsFolder,
+    "by Carol",
+  );
+  await phone.holdFolder(carolsFolder.id);
+  await world.shareWithUser(alice, carolsFolder, carol, phone);
   laptopOf(alice).transport.rewriteResponses(
     ({ path }) => path.includes("/read-model"),
     (body) => withoutSharesOf(body, carol.userId),
@@ -178,6 +190,7 @@ test("a member leaves a group although the list of shares lacks somebody", async
 
   expect(await world.keyEpoch(alice, inside)).toBe(before + 1);
   await writeWithoutBob(it);
+  await expectAccess(world, carolsNote);
 }, 240_000);
 
 interface DeviceStates {
