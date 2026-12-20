@@ -107,7 +107,7 @@ pub(super) struct Device {
     pub(super) lane: DefaultSyncLaneExecutor,
     pub(super) organization_id: String,
     /// What it has verified, which it keeps from run to run as a host does.
-    held: HeldProjectionCitations,
+    pub(super) held: HeldProjectionCitations,
 }
 
 impl Device {

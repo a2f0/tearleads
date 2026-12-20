@@ -94,6 +94,7 @@ fn only_the_bad_folder_stays_hidden(count: usize, faults: &[Fault]) {
             let case = format!("{bad} of {count}: {fault:?}");
             shared.remove_and_list(&ids);
             let device = &mut shared.device;
+            let known = device.held.bundles.clone();
             let run = device.run(|request| fault.answer(&good, bad, request));
             let case = format!("{case}, {:?}", run.outcome.retry);
             // One query, which asks for nothing to be left out of the answer.
@@ -113,6 +114,9 @@ fn only_the_bad_folder_stays_hidden(count: usize, faults: &[Fault]) {
                 .into_iter()
                 .collect();
             assert_eq!(device.tries(), waiting, "{case}");
+            // What it had verified before is still there.
+            let held = &device.held.bundles;
+            assert!(known.keys().all(|hash| held.contains_key(hash)), "{case}");
 
             // It comes back once the server gets it right.
             let row = device.row(bad, PARENT);

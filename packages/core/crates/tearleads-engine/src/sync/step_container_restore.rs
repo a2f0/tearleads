@@ -269,15 +269,14 @@ impl ContainerRestorationStep {
         if batch.is_empty() {
             return Ok(None);
         }
-        let ids: Vec<&str> = batch
-            .iter()
-            .map(|owed| owed.container_id.as_str())
-            .collect();
+        let ids = Vec::from_iter(batch.iter().map(|owed| owed.container_id.as_str()));
         let body = json!({ "containerIds": ids });
         let request =
             deps.env
                 .build_json_request(HttpMethod::Post, FOLDER_QUERY, Some(&body), true)?;
         let mut asked = Vec::with_capacity(batch.len());
+        // The query names no held bundle, so a broken answer makes none of them wrong.
+        let held = std::mem::take(deps.held_citations);
         for owed in batch {
             // What was read before the removal says nothing about the time after it.
             deps.exec
@@ -291,6 +290,7 @@ impl ContainerRestorationStep {
                 read,
             });
         }
+        *deps.held_citations = held;
         self.is_overtaken = false;
         self.phase = RestorationPhase::AwaitFolders(asked);
         Ok(Some(request))
@@ -344,11 +344,7 @@ impl ContainerRestorationStep {
             self.overtaken.push(folder.owed);
             return Ok(());
         }
-        let failure = Failure {
-            why: "the folder changed twice while it was read".to_owned(),
-            kind: FailureKind::Temporary,
-        };
-        self.leave_owed(deps, &folder.owed, failure)
+        self.leave_owed(deps, &folder.owed, Failure::overtaken())
     }
 
     /// The failure if this run could not read what `request` asks for. Each group

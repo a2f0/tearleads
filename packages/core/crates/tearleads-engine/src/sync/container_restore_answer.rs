@@ -73,6 +73,14 @@ pub(in crate::sync) enum FailureKind {
 }
 
 impl Failure {
+    /// Another operation overtook the read twice.
+    pub(in crate::sync) fn overtaken() -> Self {
+        Self {
+            why: "the folder changed twice while it was read".to_owned(),
+            kind: FailureKind::Temporary,
+        }
+    }
+
     pub(in crate::sync) fn of(err: &SyncError) -> Self {
         let kind = match err {
             SyncError::HttpStatus {
