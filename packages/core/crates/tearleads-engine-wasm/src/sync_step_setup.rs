@@ -2,6 +2,7 @@
 //! prefetch selection for live step-driven sync lanes on [`WasmSyncRuntime`].
 
 use tearleads_client::execution::HostEffect;
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -13,6 +14,7 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
 use crate::sync_effects::{CancelledLiveSync, EffectWebSocketPort, StepHttpPort};
+use crate::sync_false_deletions::DoubtfulAdmission;
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -182,6 +184,28 @@ impl WasmSyncRuntime {
             self.on_container_name_synced(host, container_id, document_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
+        let doubtful_orgs = if get_document_purge_checkpoint(&mut storage, document_id)
+            .map_err(crate::cmd_errors::repo_err)?
+            .is_some()
+        {
+            match self.resolve_doubtful_deletion_orgs(&mut storage, document_id, false)? {
+                DoubtfulAdmission::NotDoubtful => {
+                    self.engine.settle_lane(&admitted.key, admitted.token);
+                    self.on_container_name_synced(host, container_id, document_id, now_ms);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                DoubtfulAdmission::AllPaused => {
+                    self.engine
+                        .park_lane(admitted.key.clone(), admitted.kind.clone());
+                    self.engine.settle_lane(&admitted.key, admitted.token);
+                    self.on_container_name_synced(host, container_id, document_id, now_ms);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                DoubtfulAdmission::Check(orgs) => Some(orgs),
+            }
+        } else {
+            None
+        };
         if self.executor.is_some() {
             return Ok(self.start_live_document_sync(
                 host,
@@ -190,7 +214,7 @@ impl WasmSyncRuntime {
                 tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
                 container_id,
                 document_id,
-                None,
+                doubtful_orgs,
                 effects,
             ));
         }

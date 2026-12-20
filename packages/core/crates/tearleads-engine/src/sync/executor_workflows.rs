@@ -26,7 +26,7 @@ use super::executor_doc_purge::{
 };
 use super::executor_keys::verify_and_unwrap_container_impl;
 use super::executor_trust::fetch_and_verify_document_projection;
-use super::false_deletions::DeletionCheckOutcome;
+use super::false_deletions::{DeletionCheckOutcome, DoubtfulCheckTarget, run_doubtful_check};
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
@@ -429,6 +429,18 @@ where
             document_id,
             now_iso,
         )
+    }
+
+    fn check_doubtful_deletions(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        target: DoubtfulCheckTarget<'_>,
+    ) -> Result<(), SyncError> {
+        run_doubtful_check(self, storage, client, crypto, rng, held_citations, target)
     }
 
     fn restore_containers(

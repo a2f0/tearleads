@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::false_deletions::list_contradicted_deletions;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_engine::sync::false_deletions::{
     DeletionCheckOutcome, doubtful_deletion_organizations,
@@ -101,13 +102,18 @@ impl WasmSyncRuntime {
                             && self.engine.is_organization_sync_blocked(&org)
                     });
                 if has_paused {
-                    self.engine.park_lane(
-                        doc_op.admitted_key.clone(),
+                    let kind = if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
+                        SyncLaneKind::MetadataDocumentSync {
+                            container_id: doc_op.local_id.clone(),
+                            document_id: doc_op.document_id.clone(),
+                        }
+                    } else {
                         SyncLaneKind::DocumentSync {
                             local_id: doc_op.local_id.clone(),
                             document_id: doc_op.document_id.clone(),
-                        },
-                    );
+                        }
+                    };
+                    self.engine.park_lane(doc_op.admitted_key.clone(), kind);
                 }
             }
         }

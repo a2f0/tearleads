@@ -7,7 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
+    WebSocketPort,
+};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::false_deletions::{
     list_contradicted_deletions, settle_contradicted_deletions,
 };
@@ -18,11 +22,18 @@ use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::KeyingVerificationCode;
 
+use crate::blobs::BlobStorePort;
+
 use super::SyncError;
+use super::coordinator::SyncEngine;
+use super::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
+use super::executor::DefaultSyncLaneExecutor;
+use super::http::SyncHttpClient;
+use super::projections_citations::HeldProjectionCitations;
 use super::root_founders::{Founder, NEEDS_TWO_FACTORS};
 use super::served_organization::{FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED};
 use super::step_doc::DocumentSyncStepMachine;
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 
 /// Distinct organizations where this device knows `document_id`, while a record
@@ -45,18 +56,158 @@ pub fn doubtful_deletion_organizations<S: StoragePort + ?Sized>(
     Ok(orgs)
 }
 
+/// Input filter and post-run unsettled list for contradicted-deletion checks.
+#[derive(Debug, Default)]
+pub(super) struct DoubtfulDeletionState {
+    pub(super) candidate_orgs: Option<Vec<String>>,
+    pub(super) unsettled_orgs: Vec<String>,
+}
+
+impl DoubtfulDeletionState {
+    pub(super) fn resolve<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        document_id: &str,
+    ) -> Result<Vec<String>, SyncError> {
+        match self.candidate_orgs.take() {
+            Some(orgs) => Ok(orgs),
+            None => doubtful_deletion_organizations(storage, document_id),
+        }
+    }
+}
+
+/// Runs one blocking contradicted-deletion check across `target.organizations`.
+pub(super) fn run_doubtful_check<S, H, C, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    target: DoubtfulCheckTarget<'_>,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut machine =
+        DocumentSyncStepMachine::new(target.app_kind, target.local_id, target.document_id)
+            .with_doubtful_deletion_orgs(target.organizations);
+    run_step_machine_blocking(
+        exec,
+        storage,
+        client,
+        crypto,
+        rng,
+        held_citations,
+        target.now_iso,
+        |deps, incoming| machine.step(deps, incoming),
+    )
+}
+
+/// Parameters for checking contradicted deletion records across unblocked orgs.
+#[derive(Debug)]
+pub struct DoubtfulCheckTarget<'a> {
+    /// Document app kind (`"documents"` or `"container-metadata"`).
+    pub app_kind: &'a str,
+    /// Local document or container identifier.
+    pub local_id: &'a str,
+    /// Server document identifier.
+    pub document_id: &'a str,
+    /// Unblocked candidate organizations to verify.
+    pub organizations: Vec<String>,
+    /// Current ISO-8601 wall-clock timestamp.
+    pub now_iso: &'a str,
+}
+
+impl SyncEngine {
+    /// Executes a document or metadata-document lane, filtering contradicted
+    /// deletion checks to unblocked organizations so paused orgs are never queried.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_document_or_doubtful<S, H, W, B, C, K, R, E>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        executor: &mut E,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+        check_doc_keys_pause: bool,
+        now_iso: &str,
+    ) -> Result<bool, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+    {
+        if get_document_purge_checkpoint(deps.storage, document_id)?.is_some() {
+            let orgs = doubtful_deletion_organizations(deps.storage, document_id)?;
+            if !orgs.is_empty() {
+                let unblocked: Vec<String> = orgs
+                    .into_iter()
+                    .filter(|org_id| !self.is_organization_sync_blocked(org_id))
+                    .collect();
+                if unblocked.is_empty() {
+                    return Ok(false);
+                }
+                let mut client = self.http_client(deps.http, deps.clock)?;
+                executor.check_doubtful_deletions(
+                    deps.storage,
+                    &mut client,
+                    deps.crypto,
+                    deps.rng,
+                    self.held_citations_mut(),
+                    DoubtfulCheckTarget {
+                        app_kind,
+                        local_id,
+                        document_id,
+                        organizations: unblocked,
+                        now_iso,
+                    },
+                )?;
+                return Ok(true);
+            }
+        }
+        if check_doc_keys_pause
+            && self.is_document_keys_org_blocked(deps.storage, local_id, document_id)?
+        {
+            return Ok(false);
+        }
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        executor.sync_document(
+            deps.storage,
+            &mut client,
+            deps.crypto,
+            deps.rng,
+            self.held_citations_mut(),
+            app_kind,
+            local_id,
+            document_id,
+            now_iso,
+        )?;
+        Ok(true)
+    }
+}
+
 impl DocumentSyncStepMachine {
     /// Constrains doubtful-deletion checks in this pass to the given unblocked
     /// organizations (e.g. skipping paused or session-unsettled organizations).
     #[must_use]
     pub fn with_doubtful_deletion_orgs(mut self, orgs: Vec<String>) -> Self {
-        self.doubtful_orgs = Some(orgs);
+        self.doubtful_deletions.candidate_orgs = Some(orgs);
         self
     }
 
     /// Drains organizations whose deletion check ended unsettled in this pass.
     pub fn take_unsettled_deletion_orgs(&mut self) -> Vec<String> {
-        self.doubtful_orgs.take().unwrap_or_default()
+        std::mem::take(&mut self.doubtful_deletions.unsettled_orgs)
     }
 }
 

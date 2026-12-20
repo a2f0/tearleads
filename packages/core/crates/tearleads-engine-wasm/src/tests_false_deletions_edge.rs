@@ -114,3 +114,127 @@ fn a_tampered_signer_device_chain_during_founder_read_records_an_incident() {
     );
     assert_eq!(device.incidents(), [expected]);
 }
+
+/// If a third server-planted organization holds a lower-rowid checkpoint than the
+/// user's real organization, taking back the false deletion clears that third
+/// checkpoint too so `hold_document` does not permanently refuse syncing the note.
+#[test]
+fn a_lower_rowid_planted_third_org_checkpoint_is_cleared_on_reversal() {
+    let mut device = Device::with_synced_note();
+    let verified = device.checkpoint(ORG_ID).unwrap();
+    device.edit_offline();
+    delete_access_manifest_checkpoint(&mut device.storage(), "document", ORG_ID, DOC_ID).unwrap();
+    // Insert the planted third org FIRST so it gets a strictly lower rowid than ORG_ID.
+    plant_earlier_org_head(&device);
+    let _ = advance_access_manifest_checkpoint(&mut device.storage(), &verified).unwrap();
+    device.record_deletion(FOREIGN_ORG, true);
+    let _ = device.extra_policies.insert(
+        EARLIER_ORG.to_owned(),
+        (404, json!({ "error": "no policy" })),
+    );
+
+    device.start_and_serve();
+    assert_eq!(device.deleted_in(), None, "{:?}", device.paths());
+    assert_eq!(device.checkpoint(EARLIER_ORG), None);
+    assert_eq!(device.checkpoint(FOREIGN_ORG), None);
+    assert_eq!(device.checkpoint(ORG_ID), Some(verified));
+    assert_eq!(device.shown_in().as_deref(), Some(CTR_ID));
+    assert_eq!(device.queued(), 0, "{:?}", device.paths());
+    assert_eq!(device.sent_updates().len(), 1, "{:?}", device.paths());
+}
+
+/// A contradicted purge on a folder's metadata document skips paused candidate orgs
+/// and, if an unpaused candidate ends unsettled while another is paused, parks the
+/// lane as `MetadataDocumentSync` so unpausing replays it cleanly.
+#[test]
+fn a_metadata_document_sync_respects_paused_and_unsettled_orgs() {
+    let meta_doc = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+    let mut device = Device::with_synced_note();
+    let _ = device.call(
+        "upsertContainer",
+        &json!({
+            "id": CTR_ID, "organizationId": ORG_ID, "parentId": null, "displayName": "Folder",
+            "effectiveAccessLevel": "admin", "serverCreatedAt": NOW,
+            "metadataDocumentId": meta_doc,
+        }),
+    );
+    let mut storage = device.storage();
+    for (org_id, hash) in [
+        (
+            EARLIER_ORG,
+            "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        ),
+        (
+            ORG_ID,
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        ),
+        (FOREIGN_ORG, FORGED_HEAD),
+    ] {
+        let cp = AccessManifestCheckpoint {
+            object_kind: "document".to_owned(),
+            organization_id: org_id.to_owned(),
+            object_id: meta_doc.to_owned(),
+            epoch: 1,
+            manifest_hash: hash.to_owned(),
+            updated_at: NOW.to_owned(),
+        };
+        let _ = advance_access_manifest_checkpoint(&mut storage, &cp).unwrap();
+    }
+    let deletion = DocumentPurgeCheckpoint {
+        document_id: meta_doc.to_owned(),
+        organization_id: FOREIGN_ORG.to_owned(),
+        document_manifest_hash: FORGED_HEAD.to_owned(),
+        purge_event_hash: FORGED_EVENT.to_owned(),
+        updated_at: NOW.to_owned(),
+    };
+    let _ = record_document_purge_checkpoint(&mut storage, &deletion).unwrap();
+    let paused = BTreeSet::from([EARLIER_ORG.to_owned()]);
+    write_org_sync_pause_change(&mut storage, &paused, &[EARLIER_ORG.to_owned()], &[]).unwrap();
+
+    // Unpaused ORG_ID returns 404 (Unsettled) while EARLIER_ORG is paused.
+    device.policy = (404, json!({ "error": "no policy" }));
+    let _ = device.extra_policies.insert(
+        EARLIER_ORG.to_owned(),
+        (200, policy_of(EARLIER_ORG, &device.actor)),
+    );
+    device.start();
+    // Request only the metadata lane (drop the separate doc-sync lane) and serve.
+    let sync = device.state.sync.as_mut().unwrap();
+    sync.engine.drop_document_lanes(meta_doc, Some(meta_doc));
+    sync.engine
+        .request_metadata_document_sync(CTR_ID.to_owned(), meta_doc.to_owned());
+    device.serve();
+    assert_eq!(device.checks(), 1, "{:?}", device.paths());
+    assert!(
+        !device.paths().iter().any(|p| p.contains(EARLIER_ORG)),
+        "paused org must not be queried: {:?}",
+        device.paths()
+    );
+    assert!(
+        get_document_purge_checkpoint(&mut device.storage(), meta_doc)
+            .unwrap()
+            .is_some()
+    );
+
+    // Unpausing EARLIER_ORG must replay the parked MetadataDocumentSync lane (not DocumentSync)
+    // and skip ORG_ID (already unsettled this session).
+    device.asked.clear();
+    device
+        .state
+        .sync
+        .as_mut()
+        .unwrap()
+        .engine
+        .load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    device.serve();
+    assert_eq!(device.checks(), 1, "{:?}", device.paths());
+    assert!(
+        device.paths().iter().any(|p| p.contains(EARLIER_ORG)),
+        "unpausing must replay the parked metadata lane for EARLIER_ORG: {:?}",
+        device.paths()
+    );
+    assert_eq!(
+        get_document_purge_checkpoint(&mut device.storage(), meta_doc).unwrap(),
+        None
+    );
+}

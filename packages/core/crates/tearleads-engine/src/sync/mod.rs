@@ -144,6 +144,8 @@ mod executor_types;
 mod executor_workflows;
 /// Looks into deletion records that contradict what this device verified.
 pub mod false_deletions;
+#[cfg(test)]
+mod false_deletions_tests;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
 pub mod folder_key_currency;

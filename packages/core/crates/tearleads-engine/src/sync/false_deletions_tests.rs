@@ -1,0 +1,150 @@
+//! Blocking coordinator tests for contradicted-deletion checks with paused orgs.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::json;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
+    record_document_purge_checkpoint,
+};
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::pqc::ml_dsa87_keygen;
+use zeroize::Zeroizing;
+
+use super::hex_digest::hex_lower;
+use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::http::{LoginWsTicket, SessionContext};
+use crate::sync::mutations::author::ContainerMutationAuthor;
+use crate::sync::mutations::wraps::CallerUnwrapKeys;
+use crate::sync_realtime_tests::MockWs;
+use crate::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+
+const PAUSED_ORG: &str = "00000000-1111-4222-8333-444444444444";
+const ACTIVE_ORG: &str = "11111111-2222-4333-8444-555555555555";
+const FOREIGN_ORG: &str = "99999999-2222-4333-8444-555555555555";
+const DOC_ID: &str = "33333333-4444-4555-8666-777777777777";
+const NOW: &str = "2026-04-01T00:00:00.000Z";
+
+fn seed_contradicted_doc<S: StoragePort + ?Sized>(storage: &mut S, pk: &[u8]) {
+    let fp = hex_lower(&sha256_bytes(pk));
+    let _ = upsert_trusted_user_identity_pin(
+        storage,
+        &TrustedUserIdentityPin {
+            identity_trust_domain: "https://api.tearleads.test".to_owned(),
+            user_id: "user-test".to_owned(),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: encode_canonical_base64(pk),
+            signing_key_fingerprint: fp.clone(),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: encode_canonical_base64(&[1; 32]),
+            encapsulation_key_fingerprint: fp,
+            first_seen_at: NOW.to_owned(),
+            provenance: IdentityPinProvenance::SelfPin,
+        },
+    )
+    .unwrap();
+    for (org_id, hash) in [
+        (PAUSED_ORG, "a".repeat(64)),
+        (ACTIVE_ORG, "b".repeat(64)),
+        (FOREIGN_ORG, "c".repeat(64)),
+    ] {
+        let _ = advance_access_manifest_checkpoint(
+            storage,
+            &AccessManifestCheckpoint {
+                object_kind: "document".to_owned(),
+                organization_id: org_id.to_owned(),
+                object_id: DOC_ID.to_owned(),
+                epoch: 1,
+                manifest_hash: hash,
+                updated_at: NOW.to_owned(),
+            },
+        )
+        .unwrap();
+    }
+    let _ = record_document_purge_checkpoint(
+        storage,
+        &DocumentPurgeCheckpoint {
+            document_id: DOC_ID.to_owned(),
+            organization_id: FOREIGN_ORG.to_owned(),
+            document_manifest_hash: "c".repeat(64),
+            purge_event_hash: "e".repeat(64),
+            updated_at: NOW.to_owned(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
+    let dir = TempTestDir::new("coord-doubtful-paused");
+    let mut storage = open_chacha_db(&dir, "coord-doubtful.db", 7);
+    let (pk, sk) = ml_dsa87_keygen(&[9; 32]).unwrap();
+    seed_contradicted_doc(&mut storage, &pk);
+
+    let mut engine = SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "user-test".to_owned(),
+        device_id: "dev-test".to_owned(),
+    });
+    let mut http = ScriptedHttp::new(vec![json_resp(404, &json!({ "error": "no policy" }))]);
+    let mut ws = MockWs::new();
+    let mut blobs = MemoryBlobStore::default();
+    let clock = FixedClock(1_000);
+    let mut rng = TestRng(7);
+    let mut exec = DefaultSyncLaneExecutor::new(
+        ContainerMutationAuthor {
+            organization_id: ACTIVE_ORG.to_owned(),
+            signer_user_id: "user-test".to_owned(),
+            signer_device_id: "dev-test".to_owned(),
+            signer_public_key: pk,
+            signer_secret_key: Zeroizing::new(sk),
+        },
+        CallerUnwrapKeys::default(),
+        "notes",
+        7,
+    );
+    engine
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-1".to_owned(),
+            issued_at_ms: 1_000,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "ws-1".to_owned(),
+                issued_at_ms: 1_000,
+            }),
+        })
+        .unwrap();
+    engine.load_organization_pauses(BTreeSet::from([PAUSED_ORG.to_owned()]), BTreeMap::new());
+    engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
+
+    let mut deps = SyncEngineDeps {
+        storage: &mut storage,
+        http: &mut http,
+        ws: &mut ws,
+        blob_store: &mut blobs,
+        crypto: &PureRustBulkCrypto,
+        clock: &clock,
+        rng: &mut rng,
+    };
+    let report = engine.step(&mut deps, &mut exec, NOW).unwrap();
+    assert_eq!(report.lane_succeeded, Some(true));
+    assert_eq!(http.seen.len(), 1, "{:?}", http.seen);
+    assert!(http.seen[0].url.contains(ACTIVE_ORG), "{:?}", http.seen);
+    assert!(
+        !http.seen.iter().any(|req| req.url.contains(PAUSED_ORG)),
+        "paused org must not be queried over HTTP: {:?}",
+        http.seen
+    );
+}

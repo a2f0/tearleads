@@ -4,7 +4,6 @@
 //! one than a head of the document that this device verified, one of the two is
 //! false. The rows alone do not tell which, since a server can have planted either.
 
-use super::checkpoints::delete_access_manifest_checkpoint;
 use super::watermarks::FULL_RESCAN_REVALIDATION_PREFIX;
 use super::{RepoError, exec_sql, req_text};
 use crate::ports::{SqlValue, StoragePort};
@@ -106,8 +105,19 @@ pub fn settle_contradicted_deletions<S: StoragePort + ?Sized>(
             ] {
                 let _ = exec_sql(storage, sql, document())?;
             }
-            let named = &it.named_organization_id;
-            delete_access_manifest_checkpoint(storage, "document", named, &it.document_id)?;
+            // Drop every foreign document checkpoint (named or third-party planted)
+            // while keeping the verified checkpoint in `known_organization_id`.
+            let _ = exec_sql(
+                storage,
+                r#"DELETE FROM "access_manifest_checkpoints"
+                   WHERE object_kind = 'document'
+                     AND object_id = ?1
+                     AND organization_id <> ?2"#,
+                vec![
+                    SqlValue::Text(it.document_id.clone()),
+                    SqlValue::Text(known_organization_id.to_owned()),
+                ],
+            )?;
         }
         let _ = exec_sql(
             storage,
