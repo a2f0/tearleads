@@ -17,90 +17,87 @@ afterEach(() => {
 
 const CONTENT = "bytes somebody restored";
 
-// Every writer that sees an attachment removed detaches it on the API. Here the
-// API refuses Bob's detach because Alice edited the note meanwhile, and Alice
-// restores the file before Bob tries again. Bob's device still remembers the
-// refused detach. It must drop it: the file is wanted again, and the API
-// deletes a detached file's bytes after a day.
+// Every device of a writer that sees an attachment removed detaches it on the API.
+// Here the API refuses the phone's detach because the note was edited meanwhile,
+// and the laptop restores the file before the phone tries again. The phone still
+// remembers the refused detach. It must drop it: the file is wanted again, and
+// the API deletes a detached file's bytes after a day.
 test("a refused detach is dropped once the attachment is restored", async () => {
   world = await World.create();
   const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const folder = await world.createFolder(alice, world.root(alice), "Files");
   const document = await world.createDocument(alice, folder, "v1");
-  await world.shareWithUser(alice, folder, bob);
-  const [aliceDevice] = alice.devices;
-  const [bobDevice] = bob.devices;
-  if (!aliceDevice || !bobDevice) throw new Error("Expected original devices");
+  const [laptop] = alice.devices;
+  if (!laptop) throw new Error("Expected the original device");
+  const phone = await world.newDevice(alice);
   const { documentId } = document;
   const note = world.documentRef(document);
 
-  const aliceStore = await readDocument(aliceDevice, note);
-  if (!aliceStore) throw aliceDevice.failure("cannot open the document");
+  const laptopStore = await readDocument(laptop, note);
+  if (!laptopStore) throw laptop.failure("cannot open the document");
   const slotId = await attachAndBind(
-    aliceDevice,
-    aliceStore,
+    laptop,
+    laptopStore,
     documentId,
     "wanted.txt",
     CONTENT,
   );
-  const [attachment] = aliceStore.getSnapshot().attachments;
-  if (!attachment) throw aliceDevice.failure("no attachment");
-  expect(
-    await readAttachmentText(bobDevice, world, document, "wanted.txt"),
-  ).toBe(CONTENT);
+  const [attachment] = laptopStore.getSnapshot().attachments;
+  if (!attachment) throw laptop.failure("no attachment");
+  expect(await readAttachmentText(phone, world, document, "wanted.txt")).toBe(
+    CONTENT,
+  );
 
   const isDetach = (request: { method: string; path: string }) =>
     request.method === "POST" && request.path.endsWith("/detach");
 
-  // Alice removes the file. Her own detach stays at the network, so Bob's is
-  // the first the API judges.
-  const aliceDetach = aliceDevice.transport.hold("before-request", isDetach);
-  aliceStore.removeAttachment(slotId);
-  await aliceDetach.wait();
+  // The laptop removes the file. Its own detach stays at the network, so the
+  // phone's is the first the API judges.
+  const laptopDetach = laptop.transport.hold("before-request", isDetach);
+  laptopStore.removeAttachment(slotId);
+  await laptopDetach.wait();
 
-  const beforeDetach = bobDevice.transport.history.length;
-  const bobDetach = bobDevice.transport.hold("before-request", isDetach);
-  const bobReads = readDocument(bobDevice, note);
-  await bobDetach.wait();
-  // Alice restores the file while Bob's detach is on its way.
-  const before = aliceStore.getSnapshot();
+  const beforeDetach = phone.transport.history.length;
+  const phoneDetach = phone.transport.hold("before-request", isDetach);
+  const phoneReads = readDocument(phone, note);
+  await phoneDetach.wait();
+  // The laptop restores the file while the phone's detach is on its way.
+  const before = laptopStore.getSnapshot();
   expect(
-    await aliceStore.restoreContent({
+    await laptopStore.restoreContent({
       attachments: [attachment],
       rows: [],
       structuredFields: before.structuredFields,
       text: before.text,
     }),
   ).toBe(true);
-  aliceDetach.drop();
-  bobDetach.release();
-  await bobReads;
+  laptopDetach.drop();
+  phoneDetach.release();
+  await phoneReads;
 
   const detaches = () =>
-    bobDevice.transport.history
+    phone.transport.history
       .slice(beforeDetach)
       .filter(isDetach)
       .map(({ status, errorCode }) => ({ status, errorCode }));
-  await until(() => detaches().length > 0, "Bob's detach to be judged");
+  await until(() => detaches().length > 0, "the phone's detach to be judged");
   expect(detaches()[0]).toEqual({
     status: 409,
     errorCode: "attachment_document_changed",
   });
 
-  // Bob reads the restore and syncs again. His version now covers it, so the API
-  // would accept the detach that his device still remembers.
+  // The phone reads the restore and syncs again. Its version now covers it, so
+  // the API would accept the detach that it still remembers.
   await until(async () => {
-    const store = await readDocument(bobDevice, note);
+    const store = await readDocument(phone, note);
     return (
       store?.getSnapshot().attachments.some((a) => a.slotId === slotId) ?? false
     );
-  }, "Bob to read the restored attachment");
-  await readDocument(bobDevice, note);
+  }, "the phone to read the restored attachment");
+  await readDocument(phone, note);
   expect(detaches()).toHaveLength(1);
 
-  expect(await listServerAttachmentSlotIds(aliceDevice, documentId)).toContain(
+  expect(await listServerAttachmentSlotIds(laptop, documentId)).toContain(
     slotId,
   );
   const fresh = await world.newDevice(alice);
