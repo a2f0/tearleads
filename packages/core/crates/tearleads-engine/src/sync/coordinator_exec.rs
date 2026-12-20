@@ -6,6 +6,7 @@ use tearleads_client::ports::{
 };
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, list_owed_document_lane_containers,
 };
@@ -114,6 +115,8 @@ impl SyncEngine {
         } else {
             Ok(())
         };
+        // Logging out does not fail because of this.
+        let _ = forget_kept_folder_names(deps.storage);
         self.enter_logged_out();
         res
     }

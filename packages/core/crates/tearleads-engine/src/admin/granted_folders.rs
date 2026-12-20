@@ -15,9 +15,12 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::list_synced_containers_below;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
+use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::mutations::stale_levels::report_older_group_keys;
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations, ProjectionBatchFailure,
@@ -107,6 +110,30 @@ fn assert_not_inside(projection: &Value, deleted: &BTreeSet<String>) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Records a security incident for every folder of `served` that is back with a key from
+/// before an earlier key change, which left it out. The change under way gives it a new
+/// key, and then it can be used again.
+///
+/// `groups` holds every group as the change leaves it, and `rotated` names those that it
+/// gives a new key.
+pub fn report_returned_folders<'f, S: StoragePort + ?Sized>(
+    storage: &mut S,
+    served: impl IntoIterator<Item = &'f Value>,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+    rotated: &[&str],
+    api_origin: &str,
+    now_iso: &str,
+) {
+    let epoch_before = |(id, group): (&String, &GroupPrincipalPolicyRef)| {
+        let added = u64::from(rotated.contains(&id.as_str()));
+        (id.clone(), group.key_epoch.saturating_sub(added))
+    };
+    let known = groups.iter().map(epoch_before).collect();
+    for folder in served {
+        report_older_group_keys(storage, folder, &known, api_origin, now_iso);
+    }
 }
 
 /// Records the folders that a committed group policy left out of its key change, so

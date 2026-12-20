@@ -225,6 +225,9 @@ impl WasmSyncRuntime {
             input.spec,
             RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
         );
+        if is_logout && matches!(step_result, RemoteStepOutcome::Finished { .. }) {
+            crate::sync_runtime_events::forget_names_on_logout(host);
+        }
         match step_result {
             RemoteStepOutcome::Finished {
                 ok: true, payload, ..

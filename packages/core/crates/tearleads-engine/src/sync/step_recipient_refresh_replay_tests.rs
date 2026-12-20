@@ -2,7 +2,7 @@
 //! device has changed, and then cites the group as it is now.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpPort, HttpRequest};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
@@ -11,7 +11,9 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CreateChildContainerInput, create_child_container, move_container};
-use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
@@ -39,6 +41,7 @@ fn sent_by(
 ) -> Repaired {
     let newer = team.states[AFTER].clone();
     let groups = team.served[AFTER].clone();
+    let (_, document) = team.document_in(folder);
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if let Some(policy) = policy_answer(&groups, request) {
             return policy;
@@ -48,6 +51,9 @@ fn sent_by(
             .ends_with("/containers/writer-projections/query")
         {
             return encode_container_query_response(&[folder]);
+        }
+        if request.url.ends_with("/documents/writer-projections/query") {
+            return encode_document_query_response(&document);
         }
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         if cited_version(&body) == Some(newer.version) {
@@ -150,7 +156,7 @@ fn link(
     rng: &mut SplitMixRng,
     held: &mut Held,
 ) -> Result<(), SyncError> {
-    let (id, op) = ("doc-1", DocumentLinkSetOp::Link);
+    let (id, op) = ("meta-ctr-team", DocumentLinkSetOp::Link);
     let (lane, storage, crypto) = (&mut team.lane, &mut team.here.storage, &PureRustBulkCrypto);
     mutate_document_link_set(
         lane, storage, client, crypto, rng, held, id, "ctr-mine", op, SIGNED_AT,
@@ -166,13 +172,8 @@ fn queued_work_cites_the_group_as_it_is_now() {
     for (name, work) in all {
         let mut team = Team::new();
         let needs_key = folders(&mut team);
-        let document = json!({
-            "documentId": "doc-1",
-            "organizationId": ORG,
-            "authorizingContainerPaths": [&needs_key],
-        });
-        team.lane
-            .prime_verified_doc_projection("doc-1".to_owned(), document);
+        let (id, document) = team.document_in(&needs_key);
+        team.lane.prime_verified_doc_projection(id, document);
         let sent = sent_by(&mut team, &needs_key, work);
         assert_eq!(sent.cited(), [3, 4], "{name}: {:?}", sent.result);
         assert_eq!(sent.group_reads(), 1, "{name}: {:?}", sent.result);

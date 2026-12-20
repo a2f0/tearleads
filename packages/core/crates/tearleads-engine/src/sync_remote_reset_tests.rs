@@ -3,6 +3,7 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::is_container_binding_superseded;
+use tearleads_client::repos::local_sync_notices::record_folders_left_out;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
@@ -307,6 +308,9 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     let dir = TempTestDir::new("remote-reset-replace");
     let mut db = open_chacha_db(&dir, "reset.db", 0x11);
     seed_org_data(&mut db);
+    for (folder, org) in [("gone", OLD_ORG), ("gone-elsewhere", NEW_ORG)] {
+        record_folders_left_out(&mut db, org, &[folder], NOW_ISO).unwrap();
+    }
     let mut rng = TestRng(81);
     let secret = Zeroizing::new([0x55_u8; 32]);
 
@@ -350,6 +354,15 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
             "cnt"
         ),
         SqlValue::Integer(0)
+    );
+    assert_eq!(
+        query_val(
+            &mut db,
+            r#"SELECT group_concat("container_id") AS ids FROM "folders_left_out""#,
+            Vec::new(),
+            "ids"
+        ),
+        SqlValue::Text("gone-elsewhere".to_owned())
     );
     assert_derived_containers_and_self_contact(&mut db, &secret);
     assert_eq!(

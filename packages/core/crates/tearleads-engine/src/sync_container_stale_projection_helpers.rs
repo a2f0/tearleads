@@ -15,9 +15,10 @@ use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
-    ContainerShareRecipient, build_child_container_create_plan, build_container_rekey_plan,
-    create_container, move_container, rebase_container_writer_projection, rekey_container,
-    repair_document_ancestors_standalone, replay_move_container, revoke_container, share_container,
+    ContainerShareRecipient, GroupPrincipalPolicyRef, build_child_container_create_plan,
+    build_container_rekey_plan, create_container, move_container,
+    rebase_container_writer_projection, rekey_container, repair_document_ancestors_standalone,
+    replay_move_container, revoke_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -61,6 +62,15 @@ pub(crate) fn folder_in(
     id: &str,
     alice: &UserActor,
 ) -> Value {
+    folder_plan_in(rng, parent, id, alice).writer_projection
+}
+
+pub(crate) fn folder_plan_in(
+    rng: &mut impl RngPort,
+    parent: &Value,
+    id: &str,
+    alice: &UserActor,
+) -> ContainerCreatePlan {
     build_child_container_create_plan(
         &PureRustBulkCrypto,
         rng,
@@ -79,11 +89,19 @@ pub(crate) fn folder_in(
         },
     )
     .unwrap()
-    .writer_projection
 }
 
 /// `projection` once `user`, the only one with access, gave it a new key.
 pub(crate) fn rekeyed(projection: &Value, user: &UserActor) -> Value {
+    rekeyed_for(projection, user, &StringMap::new())
+}
+
+/// [`rekeyed`] for a container that is shared with `groups`.
+pub(crate) fn rekeyed_for(
+    projection: &Value,
+    user: &UserActor,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Value {
     let user_id = user.author.signer_user_id.clone();
     build_container_rekey_plan(
         &PureRustBulkCrypto,
@@ -94,7 +112,7 @@ pub(crate) fn rekeyed(projection: &Value, user: &UserActor) -> Value {
             author: &user.author,
             caller_keys: &user.caller_keys(),
             user_targets: &StringMap::from([(user_id, user.target.clone())]),
-            group_policies: &StringMap::new(),
+            group_policies: groups,
             known_keks: &StringMap::new(),
             signed_at: NOW,
             checkpoints: &RecipientCheckpoints::none(),

@@ -9,12 +9,13 @@ use tearleads_core::verification::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
+use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
     build_child_container_create_plan, build_container_rekey_plan, build_container_share_plan,
     build_metadata_document_create_plan, derive_container_manifest_from_state,
-    first_stale_kek_level_id, projection_with_current_ancestors,
-    rebase_container_writer_projection, share_container, verify_document_writer_projection,
+    projection_with_current_ancestors, rebase_container_writer_projection, share_container,
+    verify_document_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -210,14 +211,10 @@ fn build_stale_three_level_tree(
     let leaf_stale =
         rebase_container_writer_projection(&leaf.writer_projection, &root_v2.writer_projection)
             .unwrap();
-    assert_eq!(
-        first_stale_kek_level_id(&mid_stale).as_deref(),
-        Some("ctr-mid")
-    );
-    assert_eq!(
-        first_stale_kek_level_id(&leaf_stale).as_deref(),
-        Some("ctr-mid")
-    );
+    for folder in [&mid_stale, &leaf_stale] {
+        let stale = StaleLevels::compared_with(folder, ctx.group_policies).unwrap();
+        assert_eq!(stale.container_ids, ["ctr-mid"]);
+    }
     (mid_stale, leaf_stale)
 }
 
@@ -335,7 +332,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     assert_eq!(fallback_proj["containerId"], "ctr-leaf");
 }
 
-fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &Value) -> Value {
+pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &Value) -> Value {
     let prev_path = prev_proj["path"].as_array().unwrap();
     let prev_keks = prev_proj["containerKeks"].as_array().unwrap();
     let prev_leaf = prev_path.last().unwrap();

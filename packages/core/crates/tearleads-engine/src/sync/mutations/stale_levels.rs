@@ -1,6 +1,6 @@
 //! Which folders of a path need a new key before anything is sealed below them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
@@ -22,7 +22,7 @@ pub struct StaleLevels {
     /// Groups with a newer key than one of the folders was given, and that key's epoch.
     /// Whoever left such a group can open the folder and everything below it, so
     /// nothing is written there until the folder has a new key.
-    pub newer_group_keys: BTreeMap<String, u64>,
+    pub newer_group_keys: StringMap<u64>,
 }
 
 impl StaleLevels {
@@ -38,13 +38,14 @@ impl StaleLevels {
         projection: &Value,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut cited = StringMap::new();
+        let mut cited: Vec<&GroupPrincipalPolicyRef> = Vec::new();
         for (id, _) in path_states(projection).flat_map(cited_keys) {
-            if let Some(group) = groups.get(id) {
-                let _ = cited.insert(id.to_owned(), group);
+            if let Some(group) = groups.get(id)
+                && !cited.iter().any(|seen| seen.principal_id == id)
+            {
+                cited.push(group);
             }
         }
-        let cited: Vec<&GroupPrincipalPolicyRef> = cited.values().copied().collect();
         let verified = RecipientCheckpoints::of_groups(storage, &cited)?;
         for group in cited {
             verified.check_group(group)?;
@@ -59,7 +60,7 @@ impl StaleLevels {
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
         let mut stale = BTreeSet::new();
-        let mut newer_group_keys = BTreeMap::new();
+        let mut newer_group_keys = StringMap::new();
         for state in path_states(projection) {
             let outdated = groups_with_a_newer_key(state, groups)?.outdated;
             if !outdated.is_empty() {
@@ -118,7 +119,7 @@ fn cited_keys(state: &Value) -> impl Iterator<Item = (&str, Option<u64>)> {
 pub(crate) fn report_older_group_keys<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
-    known: &BTreeMap<String, u64>,
+    known: &StringMap<u64>,
     api_origin: &str,
     now_iso: &str,
 ) {
@@ -155,9 +156,18 @@ pub(crate) fn stale_document_levels<S: StoragePort + ?Sized>(
     doc_projection: &Value,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<StaleLevels, SyncError> {
+    levels_of_paths(doc_projection, &mut |path| {
+        StaleLevels::of(storage, path, groups)
+    })
+}
+
+fn levels_of_paths(
+    doc_projection: &Value,
+    levels_of: &mut dyn FnMut(&Value) -> Result<StaleLevels, SyncError>,
+) -> Result<StaleLevels, SyncError> {
     let mut all = StaleLevels::default();
     for path in linked_paths(doc_projection) {
-        let stale = StaleLevels::of(storage, path, groups)?;
+        let stale = levels_of(path)?;
         for id in stale.container_ids {
             if !all.container_ids.contains(&id) {
                 all.container_ids.push(id);
@@ -173,16 +183,15 @@ pub(crate) fn assert_no_stale_document_level(
     doc_projection: &Value,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    for path in linked_paths(doc_projection) {
-        let stale = StaleLevels::compared_with(path, groups)?;
-        if let Some(container_id) = stale.container_ids.first() {
-            return Err(SyncError::Protocol(format!(
-                "cannot heal document content-key bundle while container {container_id} has a \
-                 stale KEK path"
-            )));
-        }
-    }
-    Ok(())
+    let stale = levels_of_paths(doc_projection, &mut |path| {
+        StaleLevels::compared_with(path, groups)
+    })?;
+    let Some(container_id) = stale.container_ids.first() else {
+        return Ok(());
+    };
+    Err(SyncError::Protocol(format!(
+        "cannot heal document content-key bundle while container {container_id} has a stale KEK path"
+    )))
 }
 
 pub(crate) fn linked_paths(doc_projection: &Value) -> impl Iterator<Item = &Value> {

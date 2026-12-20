@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_engine::admin::granted_folders::report_returned_folders;
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -111,6 +112,20 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         inputs.group_policies,
         inputs.now_iso,
     )?;
+    let member = containers.member.as_ref();
+    let rotated = [
+        containers.key_rotated.then_some(group_id),
+        member.and_then(|m| m.key_rotated.then_some(m.group_id.as_str())),
+    ];
+    let rotated: Vec<&str> = rotated.into_iter().flatten().collect();
+    report_returned_folders(
+        ports.storage,
+        projections_by_id.values(),
+        inputs.group_policies,
+        &rotated,
+        ports.client.as_sync_client().api_origin(),
+        inputs.now_iso,
+    );
     let still_there = |grants: &[PrincipalGrantEntry]| -> Vec<PrincipalGrantEntry> {
         let served =
             |grant: &&PrincipalGrantEntry| projections_by_id.contains_key(&grant.container_id);

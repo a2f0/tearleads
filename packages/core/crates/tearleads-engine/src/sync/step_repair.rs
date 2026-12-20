@@ -42,7 +42,7 @@ pub(super) enum RepairPhase {
         refetched: bool,
     },
     RefetchDocument {
-        known: BTreeMap<String, u64>,
+        known: tearleads_core::canonical::StringMap<u64>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
     /// This device has verified a newer state of a group than the executor holds.
@@ -263,6 +263,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(refreshed) => {
+                self.rollback.settle();
                 target.projection = refreshed;
                 self.phase = RepairPhase::InspectTarget(target);
                 Ok(None)
@@ -307,6 +308,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(proj)) => {
+                self.rollback.settle();
                 self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState {
                     container_id,
                     projection: proj,
@@ -379,7 +381,6 @@ impl RepairDocumentAncestorsStep {
         let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
             return Ok(None);
         };
-        self.rollback.settle();
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"

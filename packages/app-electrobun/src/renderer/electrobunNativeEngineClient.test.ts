@@ -11,7 +11,7 @@ import {
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 // Encoded RpcResponse { payload: GetVersionResponse { version: "0.1.0",
-// schema_version: 27, table_count: 76, registered_kinds: ["note"] } }.
+// schema_version: 27, table_count: 77, registered_kinds: ["note"] } }.
 const STUB_VERSION_RPC_RESPONSE = new Uint8Array([
   0x0a, 0x11, 0x0a, 0x05, 0x30, 0x2e, 0x31, 0x2e, 0x30, 0x10, 27, 0x18, 76,
   0x22, 0x04, 0x6e, 0x6f, 0x74, 0x65,
@@ -133,7 +133,7 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       version: {
         registeredKinds: ["note"],
         schemaVersion: 27,
-        tableCount: 76,
+        tableCount: 77,
         version: "0.1.0",
       },
     });

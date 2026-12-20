@@ -109,7 +109,7 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
       version: {
         registeredKinds: ["note"],
         schemaVersion: 1,
-        tableCount: 76,
+        tableCount: 77,
         version: "0.1.0",
       },
     });

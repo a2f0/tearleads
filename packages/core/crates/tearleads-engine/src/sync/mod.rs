@@ -58,6 +58,8 @@ pub mod device_chain_history;
 pub(crate) mod device_chain_step;
 mod device_chain_warmup;
 pub use device_chain_warmup::warm_missing_projection_device_signers;
+#[cfg(test)]
+mod deleted_folder_names_tests;
 pub(crate) mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
@@ -206,6 +208,10 @@ pub mod step_doc_verify;
 /// Target-neutral HTTP builders and progress types for resumable sync step machines.
 pub mod step_http;
 mod step_key_logs;
+#[cfg(test)]
+mod step_left_out_folder_attach_tests;
+#[cfg(test)]
+mod step_left_out_folder_tests;
 #[cfg(test)]
 mod step_machine_attach_security_tests;
 #[cfg(test)]

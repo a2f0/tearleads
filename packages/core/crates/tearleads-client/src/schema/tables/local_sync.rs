@@ -196,13 +196,22 @@ const LOCAL_SYNC_NOTICES: TableDefinition = TableDefinition {
 /// deleted. A group that loses a member or a device gets a new key, and so does every
 /// folder it can open, except these. Device-local, like `local_sync_notices`.
 ///
+/// A folder that the server lists as deleted is put here before any key change, only to
+/// keep its name: its row in `containers` goes at once, and the notice needs the name
+/// later. A folder that this device merely lost access to is not put here.
+///
 /// Columns:
 /// - `container_id`: The folder. Its row goes once it has a new key after all.
 /// - `organization_id`: Organization of the folder. One notice names all of them.
-/// - `name`: Name this device knew the folder by when it was left out, or null.
-/// - `left_out_at`: When it was first left out, as ISO-8601 text.
-/// - `dismissed`: `1` once the user has dismissed the notice. The row stays, so a later key
-///   change does not report the folder again.
+/// - `name`: Name this device last knew the folder by, or null.
+/// - `state`: `name_kept`, `left_out` or `dismissed`. `name_kept`: no key change has left
+///   the folder out, and no notice names it. The row goes with the next key change after
+///   which no group has a grant to the folder, when the user logs out, and with a remote
+///   reset. `left_out`: a key change left it out, and the notice names it. `dismissed`:
+///   the user has dismissed that notice. The row stays, so a later key change does not
+///   report the folder again.
+/// - `recorded_at`: When the name was kept, or when the folder was first left out, as
+///   ISO-8601 text.
 const FOLDERS_LEFT_OUT: TableDefinition = TableDefinition {
     name: "folders_left_out",
     kind: TableKind::Table,
@@ -211,8 +220,8 @@ const FOLDERS_LEFT_OUT: TableDefinition = TableDefinition {
   "container_id" TEXT NOT NULL PRIMARY KEY,
   "organization_id" TEXT NOT NULL,
   "name" TEXT,
-  "left_out_at" TEXT NOT NULL,
-  "dismissed" INTEGER NOT NULL DEFAULT 0
+  "state" TEXT NOT NULL,
+  "recorded_at" TEXT NOT NULL
 )"#,
     indexes: &[],
     required_columns: &[],

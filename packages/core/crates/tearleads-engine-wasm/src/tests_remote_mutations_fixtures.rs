@@ -10,7 +10,8 @@ use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
 use tearleads_engine::sync::crypto_kek_wrap::{
-    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+    compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
+    compute_container_key_epoch_hash,
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
@@ -149,35 +150,51 @@ pub(crate) fn build_root_projection(
     (proj, root_kek, derived.state)
 }
 
+/// The entries `name` of a container's state after `body`. A rekey names all of them
+/// anew, and a share puts `added` in the place of the one with the same `id`.
+fn entries_after(body: &Value, state: &Value, name: &str, added: &str, id: &str) -> Vec<Value> {
+    if let Some(all) = body[name].as_array() {
+        return all.clone();
+    }
+    let mut entries = state[name].as_array().unwrap().clone();
+    if !body[added].is_null() {
+        entries.retain(|entry| entry[id] != body[added][id]);
+        entries.push(body[added].clone());
+    }
+    entries
+}
+
+/// The server's acknowledgement of a share or a rekey of a container in `prev_state`,
+/// which has no parent and no earlier keys.
 pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     let (body, event, key_epoch) = (&req["body"], &req["event"], &req["keyEpoch"]);
     let ev_hash = hex_lower(&keying_domain_hash(
         KeyingHashDomain::AccessEvent,
         &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
     ));
-    let mut grants = prev_state["directGrants"].as_array().unwrap().clone();
-    grants.push(body["grant"].clone());
-    let mut ph = prev_state["referencedPrincipalHeads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    if !body["referencedPrincipalHead"].is_null() {
-        ph.push(body["referencedPrincipalHead"].clone());
-    }
-    let mut uh = prev_state["referencedUserDeviceHeads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    if !body["referencedUserDeviceHead"].is_null() {
-        uh.push(body["referencedUserDeviceHead"].clone());
-    }
+    let next = |name, added, id| entries_after(body, prev_state, name, added, id);
+    let grants = next("directGrants", "grant", "subjectId");
+    let ph = next(
+        "referencedPrincipalHeads",
+        "referencedPrincipalHead",
+        "principalId",
+    );
+    let uh = next(
+        "referencedUserDeviceHeads",
+        "referencedUserDeviceHead",
+        "userId",
+    );
+    let epoch = prev_state["epoch"].as_u64().unwrap() + 1;
+    let keyring = &req["keyring"];
+    let keyring_hash =
+        (!keyring.is_null()).then(|| compute_container_kek_keyring_hash(keyring).unwrap());
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1, "containerId": event["objectId"], "organizationId": event["organizationId"],
-        "epoch": 2, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
+        "epoch": epoch, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
         "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
         "metadataDocumentId": prev_state["metadataDocumentId"], "systemSlot": prev_state["systemSlot"],
-        "containerKeyEpochId": prev_state["containerKeyEpochId"],
-        "containerKeyPublicKey": prev_state["containerKeyPublicKey"],
+        "containerKeyEpochId": body["containerKeyEpochId"],
+        "containerKeyPublicKey": body["containerKeyPublicKey"],
         "directGrants": grants, "referencedPrincipalHeads": ph,
         "referencedUserDeviceHeads": uh,
     }))
@@ -202,12 +219,12 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
         "bundleDigest": compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap()).unwrap(),
         "containerId": event["objectId"], "organizationId": event["organizationId"],
         "parentId": Value::Null, "systemSlot": prev_state["systemSlot"],
-        "manifestHead": { "epoch": 2, "manifestHash": derived.manifest_hash },
+        "manifestHead": { "epoch": epoch, "manifestHash": derived.manifest_hash },
         "eventHash": ev_hash, "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
         "containerKek": {
             "containerKeyEpoch": key_epoch["keyEpoch"], "containerKeyEpochId": key_epoch["id"],
             "keyEpochHash": compute_container_key_epoch_hash(key_epoch).unwrap(),
-            "keyringHash": Value::Null,
+            "keyringHash": keyring_hash,
             "keyTargetHash": compute_container_kek_recipient_target_hash(&Value::Array(targets)).unwrap(),
             "parentContainerKeyEpochId": Value::Null,
         },

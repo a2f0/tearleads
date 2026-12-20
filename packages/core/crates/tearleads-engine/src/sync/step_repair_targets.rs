@@ -1,10 +1,11 @@
 //! Which folders [`RepairDocumentAncestorsStep`] gives a new key, and whether it has to
 //! run at all. Folders are compared with groups as this device last verified them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::mutations::stale_levels::{
@@ -67,7 +68,7 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn step_refetch_document<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        known: BTreeMap<String, u64>,
+        known: StringMap<u64>,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
@@ -78,6 +79,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(projection) => {
+                self.rollback.settle();
                 for path in linked_paths(&projection) {
                     report_older_group_keys(
                         deps.storage,

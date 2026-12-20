@@ -18,7 +18,9 @@ use crate::admin::policy_mutations::{
 };
 use crate::admin_group_commit_fixtures::{CAROL, CONTAINER, ORG, SIGNED_AT, TEAM, request_of};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response, share_container_to,
+};
 use crate::sync_container_stale_projection_helpers::{
     assert_refused, folder_in, opened_with, rekeyed,
 };
@@ -39,7 +41,7 @@ use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh::MutationPorts;
 use super::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, CLOCK, Repaired, Team, cited_version, cites_an_older_group, policy_answer,
-    remove, repair, repair_while, stop,
+    remove, repair, repair_document_while, repair_while, stop,
 };
 use super::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 
@@ -195,11 +197,16 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
         team.read_history_on_the_page();
     }
 
+    let (document, (_, changed_document)) = (team.document_in(&older), team.document_in(&newer));
     let groups = &team.served[AFTER];
     let changed = Cell::new(false);
     let reads = |request: &HttpRequest| {
         if changed.get() && request.url.ends_with("/query") {
-            return Some(encode_container_query_response(&[&newer]));
+            return Some(if request.url.contains("/documents/") {
+                encode_document_query_response(&changed_document)
+            } else {
+                encode_container_query_response(&[&newer])
+            });
         }
         let read = policy_answer(groups, request);
         read.or_else(|| asks_below(request).then(|| encode_container_query_response(&[&below])))
@@ -220,7 +227,8 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
         }
     };
     let storage = &mut team.here.storage;
-    let repaired = repair_while(&mut team.lane, storage, &older, reads, answer, meanwhile);
+    let lane = &mut team.lane;
+    let repaired = repair_document_while(lane, storage, document, &older, reads, answer, meanwhile);
     let writes = repaired.writes.as_slice();
     let counts = (writes.len(), usize::from(below_asked) + 1);
     assert_eq!(counts.0, counts.1, "{:?}", repaired.result);
@@ -353,9 +361,13 @@ fn rekey_while_a_member_is_removed(group_below: bool) -> (Team, Vec<RecordedRequ
 fn sharing_again_with_a_group_reads_the_state_it_has_now() {
     let mut team = Team::new();
     let folder = team.folder_shared_with(BEFORE, "ctr-team").current;
+    let renewed = team.renewed(&folder);
     team.read_history_on_the_page();
     let groups = &team.served[AFTER];
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        if request.url.ends_with("/query") {
+            return encode_container_query_response(&[&renewed]);
+        }
         policy_answer(groups, request).unwrap_or_else(|| stop(&Value::Null))
     });
     let mut ports = MutationPorts {

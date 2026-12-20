@@ -33,6 +33,8 @@ use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 
 #[path = "tests_remote_org_group_checkpoints.rs"]
 mod checkpoints;
+#[path = "tests_remote_org_group_deleted_folders.rs"]
+mod deleted_folders;
 #[path = "tests_remote_org_group_names.rs"]
 mod names;
 #[path = "tests_remote_org_group_names_readers.rs"]

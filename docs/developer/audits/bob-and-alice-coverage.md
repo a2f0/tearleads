@@ -20,8 +20,8 @@ so they are not elapsed time.
 | `speed up` | 5 | 291.6 |
 | `needs sim feature` | 1 | 7.6 |
 | `retire` | 1 | 0.2 |
-| `after Phase 4` | 25 | 848.0 |
-| Total | 62 | 1,704.2 |
+| `after Phase 4` | 29 | 848.0 |
+| Total | 66 | 1,704.2 |
 
 - Almost nothing can be retired today. The one `retire` row saves 0.2 seconds.
 - Half of the time waits for Phase 4 of
@@ -32,10 +32,11 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 63 test files: 57 scenarios, 5 harness tests, and
+The map covers 66 test files: 60 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
 The timings table has 61. The missing ones are `staleDirectory`, added by #4099
-a day after #4092 last refreshed the table, and `deviceRemovalRotationRetry`.
+a day after #4092 last refreshed the table, `deviceRemovalRotationRetry`,
+`deletedFolderRemoval`, `deletedFolderRotation`, and `hiddenFolderKey`.
 
 ## How the verdicts were given
 
@@ -219,6 +220,9 @@ No single test matches the whole file. Each assertion has its own:
 | [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. The test injects that refusal. | Accepting the combined commit. | None. |
 | [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a member from a group without knowing that they are now an admin. | Accepting the commits. | None. |
 | [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart, also without root keys, and after a reload. Later starts look once, with two reads. | Accepting the late commit. | The unit tests of the trigger, which use a fake engine. |
+| [`deletedFolderRemoval`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRemoval.test.ts) | not timed | A group with a deleted folder takes a member, gets another folder, and loses a member. The folder is named once, also after a restart. | Accepting a commit without the deleted folder. | None. |
+| [`deletedFolderRotation`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRotation.test.ts) | not timed | After a lost phone is removed, the groups of its user get new keys although one of their folders was deleted. | Accepting a commit without the deleted folder. | None. |
+| [`hiddenFolderKey`](../../../packages/bob-and-alice/src/scenarios/hiddenFolderKey.test.ts) | not timed | A folder that the server hid while a member was removed gets a new key before anything is written to it or it is shared. The test hides its row. | Accepting the late key. | None. |
 
 ## Simulator features that would help
 

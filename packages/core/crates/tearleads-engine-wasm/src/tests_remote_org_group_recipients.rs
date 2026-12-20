@@ -11,14 +11,10 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_group_policy};
-use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, build_container_share_plan,
-};
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
+use super::names::cached_group;
 use super::*;
-use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 
 const API: &str = "https://api.example";
@@ -93,6 +89,8 @@ struct Shared {
     served: StringMap<Value>,
     /// The group with Bob.
     newer: PrincipalHeadRef,
+    /// The container, which got a new key together with the group.
+    renewed: Value,
 }
 
 impl Shared {
@@ -115,7 +113,9 @@ impl Shared {
         let mut storage = HostStoragePort::new(&groups.host);
         let older = load_cached_group_policy(&mut storage, GROUP_ID, &older).unwrap();
         let projection = groups.shared_with(&group_policy_ref(&older), &actor);
+        let with_bob = cached_group(&elsewhere, GROUP_ID);
         Self {
+            renewed: groups.rekeyed(&projection, with_bob, &actor),
             groups,
             projection,
             served: StringMap::from_pairs(served),
@@ -156,35 +156,6 @@ impl Groups {
             &credentials,
         );
         groups
-    }
-
-    /// Alice's container, shared with `group`.
-    fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
-        let recipient = ContainerShareRecipient::Group {
-            policy: group,
-            access_level: "write",
-        };
-        let plan = build_container_share_plan(
-            &PureRustBulkCrypto,
-            &mut HostRng::new(&self.host),
-            &projection,
-            &recipient,
-            &actor.author,
-            &CallerUnwrapKeys {
-                user_secret_keys_by_fingerprint: StringMap::from([(
-                    actor.target.key_fingerprint.clone(),
-                    actor.kem_sk.clone(),
-                )]),
-                group_secret_keys_by_epoch_id: StringMap::new(),
-            },
-            &StringMap::new(),
-            &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host)).unwrap(),
-            &StringMap::new(),
-            NOW_ISO,
-        )
-        .unwrap();
-        speculative_share_projection(&projection, &plan.head).unwrap()
     }
 
     /// Asks for a change of the container that `projection` describes.
@@ -300,7 +271,15 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
         assert!(url.ends_with(&format!("/{operation}")), "{url}");
         assert_eq!(cited(&first), 1);
 
-        let (_, _, again, second) = first_http(&shared.refuse(id));
+        let mut next = shared.refuse(id);
+        if operation == "share" {
+            // Nobody else is let in under the key from before the group's change.
+            let (id, _, read, _) = first_http(&next);
+            assert!(read.ends_with("/writer-projections/query"), "{read}");
+            let (renewed, groups) = (served(&shared.renewed), &mut shared.groups);
+            next = deliver_json(&groups.host, &mut groups.state, id, 200, &renewed);
+        }
+        let (_, _, again, second) = first_http(&next);
         assert_eq!((again, cited(&second)), (url, &json!(2)));
     }
 }
