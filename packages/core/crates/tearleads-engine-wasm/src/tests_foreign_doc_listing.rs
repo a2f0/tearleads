@@ -2,6 +2,7 @@
 //! the server has not acknowledged: text typed for one folder never leaves under a key
 //! that somebody chose for another.
 
+use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::crypto_records::{
     DocumentUpdateRecordMeta, decrypt_document_loro_update,
@@ -224,6 +225,8 @@ fn attack(listed_updates: u64, next_edit: bool) {
         server.urls
     );
     assert_parked_foreign_doc(&host, LOCAL_ID);
+    let owed = list_owed_document_lane_containers(&mut HostStoragePort::new(&host)).unwrap();
+    assert_eq!(owed, Vec::<String>::new(), "the folder waits for nothing");
 }
 
 pub(super) fn already_exists() -> (u16, Value) {

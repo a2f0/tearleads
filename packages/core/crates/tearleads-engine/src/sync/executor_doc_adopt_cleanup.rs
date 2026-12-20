@@ -155,11 +155,8 @@ pub(super) fn leave_foreign_document<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     run_in_savepoint(storage, "leave_foreign_document", |tx| {
-        free_note_from_document(tx, app_kind, local_id, document_id, now_iso)
-    })?;
-    let _ = append_security_incident(
-        storage,
-        &SecurityIncidentWrite {
+        free_note_from_document(tx, app_kind, local_id, document_id, now_iso)?;
+        let incident = SecurityIncidentWrite {
             trust_domain: Some(api_origin.to_owned()),
             code: "signer_mismatch".to_owned(),
             operation: DOCUMENT_ADOPTION_OPERATION.to_owned(),
@@ -170,8 +167,9 @@ pub(super) fn leave_foreign_document<S: StoragePort + ?Sized>(
             detected_at: now_iso.to_owned(),
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,
-        },
-    )?;
+        };
+        append_security_incident(tx, &incident).map(drop)
+    })?;
     Ok(true)
 }
 
@@ -230,7 +228,8 @@ pub(super) fn free_note_from_document<S: StoragePort + ?Sized>(
     let text = |value: &str| SqlValue::Text(value.to_owned());
     let _ = tx.exec(&SqlQuery {
         sql: format!(
-            r#"UPDATE "documents" SET {RESET_DOC_COMMON_COLS}
+            r#"UPDATE "documents"
+               SET {RESET_DOC_COMMON_COLS}, effective_access_level = 'admin'
                WHERE app_kind = ?1 AND local_id = ?2"#
         ),
         bindings: vec![text(app_kind), text(local_id)],

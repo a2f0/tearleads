@@ -204,6 +204,27 @@ fn a_note_held_for_a_strangers_document_is_freed_with_its_text() {
 }
 
 #[test]
+fn a_note_held_for_a_strangers_document_by_an_id_from_a_purge_is_freed_too() {
+    // After a purge the id comes from a secret of the user, not from the note.
+    let doc_id = "30000000-0000-4000-8000-0000000000f9";
+    let (host, mut state, actor, _) = setup_foreign_collision_engine();
+    bind_note(&host, &mut state, LOCAL_ID, doc_id);
+    let given = HostStoragePort::new(&host).exec(&SqlQuery {
+        sql: r#"UPDATE "documents" SET recovery_document_id = ?1 WHERE local_id = ?2"#.to_owned(),
+        bindings: [doc_id, LOCAL_ID]
+            .map(|id| SqlValue::Text(id.to_owned()))
+            .to_vec(),
+    });
+    assert_eq!(given.unwrap().rows_affected, 1);
+    let (folder, document) = private_document(&host, &actor, doc_id, &stranger());
+    let mut server = Server::new(doc_id, vec![folder], document);
+    server.serve(&host, &mut state);
+    assert_eq!(server.read_sent(), Vec::<String>::new());
+    assert_parked_foreign_doc(&host, LOCAL_ID);
+    assert_eq!(incidents(&host).len(), 1);
+}
+
+#[test]
 fn a_note_created_with_another_key_of_its_user_syncs() {
     // Another device of the user, or the key that a renewal replaced, has created it.
     let doc_id = derive_stable_document_id(LOCAL_ID);
@@ -415,17 +436,14 @@ fn an_adopted_note_is_read_once_also_without_text_to_send() {
     seed_local_doc(&host, &mut state, LOCAL_ID, TEXT);
     let (folder, document) = private_document(&host, &actor, &doc_id, &actor);
     let mut server = Server::new(&doc_id, vec![folder], document);
-    server.serve(&host, &mut state);
-    assert_eq!(server.creates, 1);
-
-    // The create had carried all of its text, so nothing is queued behind it.
+    // An earlier create had carried all of its text, so nothing is queued behind it.
     forget_unsent_text(&host);
     server.create_status = already_exists();
-    server.urls.clear();
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
     server.serve(&host, &mut state);
+    assert_eq!(server.creates, 1);
     assert_adopted(&host, LOCAL_ID, &doc_id);
+    let lists = |url: &String| url.ends_with("/containers/documents/query");
+    assert!(!server.urls.iter().any(lists), "{:?}", server.urls);
     let reads = |url: &&String| url.ends_with("/sync") || url.ends_with("/pulls/query");
     assert_eq!(
         server.urls.iter().filter(reads).count(),

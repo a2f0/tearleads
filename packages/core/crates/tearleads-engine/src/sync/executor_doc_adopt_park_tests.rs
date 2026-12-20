@@ -468,6 +468,9 @@ fn discovery_does_not_adopt_local_doc_parked_as_foreign_document_create() {
 #[test]
 fn a_freed_note_keeps_nothing_of_the_document_it_was_held_for() {
     let mut conn = setup_adopted_move("local-freed", "doc-theirs", "intent-freed");
+    let sql = r#"UPDATE "documents" SET effective_access_level = 'read'"#.to_owned();
+    let bindings = vec![];
+    conn.exec(&SqlQuery { sql, bindings }).unwrap();
     owe_first_document_read(&mut conn, "local-freed", "doc-theirs", 1, NOW).unwrap();
     free_note_from_document(&mut conn, "documents", "local-freed", "doc-theirs", NOW).unwrap();
     let move_left =
@@ -481,14 +484,13 @@ fn a_freed_note_keeps_nothing_of_the_document_it_was_held_for() {
         list_document_container_links(&mut conn, "doc-theirs").unwrap(),
         Vec::<String>::new()
     );
-    let shown = get_document_projection(&mut conn, "local-freed")
-        .unwrap()
-        .unwrap();
+    let shown = get_document_projection(&mut conn, "local-freed").unwrap();
+    let shown = shown.unwrap();
     assert_eq!(shown.document_id, None);
     assert_eq!(shown.container_id.as_deref(), Some("archive"));
-    let note = get_document(&mut conn, "documents", "local-freed")
-        .unwrap()
-        .unwrap();
+    let note = get_document(&mut conn, "documents", "local-freed").unwrap();
+    let note = note.unwrap();
+    assert_eq!(note.effective_access_level, "admin", "it can be edited");
     assert_eq!(note.document_id, None);
     assert_eq!(note.access_state_hash, None);
     assert!(is_foreign_document_create_failure(&note.sync_failure));
