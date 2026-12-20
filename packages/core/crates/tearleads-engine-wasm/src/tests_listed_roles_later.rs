@@ -20,8 +20,8 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_synced_ctr};
 use crate::tests_listed_roles::{
-    FOLDER_ID, LISTED_NAME, SLOT, ask_for_listing, is_create_held, listed_folders, read_listing,
-    seed_held_create,
+    FOLDER_ID, LISTED_NAME, NOW, SLOT, ask_for_listing, is_create_held, listed_folders,
+    read_listing, seed_held_create,
 };
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
@@ -113,6 +113,32 @@ fn a_role_that_was_claimed_among_the_roots_holds_no_create_for_good() {
     assert_eq!(claim.as_deref(), Some(SLOT));
     seed_held_create(&mut storage);
 
+    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    let sync = state.sync.as_mut().unwrap();
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    assert!(!is_create_held(&mut storage));
+}
+
+/// The first page of a listing is stored even if a later one fails, so the role
+/// that it claims holds a create back. Settling that role has to release it.
+#[test]
+fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let asked = ask_for_listing(&host, &mut state);
+    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let mut page = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
+    page["results"][1]["page"]["hasMore"] = json!(true);
+    page["results"][1]["page"]["nextWatermark"] = json!({ "id": FOLDER_ID, "updatedAt": NOW });
+    let more = deliver_http_json(&host, &mut state, request, 200, &page);
+    let (request, _, url, _) = find_http_effect(&more).unwrap();
+    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+    let _ = deliver_http_json(&host, &mut state, request, 503, &json!({}));
+
+    let mut storage = HostStoragePort::new(&host);
+    let claim = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
+    assert_eq!(claim.as_deref(), Some(SLOT));
+    seed_held_create(&mut storage);
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();
     sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());

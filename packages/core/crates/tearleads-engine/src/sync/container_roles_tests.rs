@@ -5,8 +5,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_roles::{
-    find_container_role_claim, list_claimed_child_roles, save_container_role_claim,
+    find_container_role_claim, is_container_role_claimed, list_claimed_child_roles,
+    save_container_role_claim,
 };
 use tearleads_client::repos::containers::{
     ContainerRecord, delete_containers_cascade, get_container, upsert_container,
@@ -168,6 +170,43 @@ fn a_signed_head_replaces_a_role_that_an_older_version_took_from_a_listing() {
     assert_eq!(held.metadata_document_id.as_deref(), Some("meta-signed"));
 }
 
+/// The signed document can have the same key epoch as the listed one.
+#[test]
+fn a_corrected_folder_keeps_no_key_of_the_listed_document() {
+    let mut db = open_db();
+    let _ = list(&mut db, None, "meta-listed");
+    for (read_from, is_kept) in [("meta-signed", true), ("meta-listed", false)] {
+        read_name(&mut db, read_from);
+        let store = |sql: &str| SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        };
+        let write = r#"UPDATE "documents" SET content_key_bundle = '{"contentKeyEpoch":1}'"#;
+        let _ = db.exec(&store(write)).unwrap();
+        confirm_signed_container(&mut db, &signed_state("root", None)).unwrap();
+        let read = r#"SELECT document_id FROM "documents" WHERE content_key_bundle IS NOT NULL"#;
+        let kept = db.exec(&store(read)).unwrap().rows.len();
+        assert_eq!(kept, usize::from(is_kept), "{read_from}");
+    }
+}
+
+/// No refresh waits for a claim elsewhere, so nothing would end the refusal.
+#[test]
+fn a_role_claimed_in_another_folder_holds_no_folder_up() {
+    let mut db = open_db();
+    seed_container(&mut db, "shared", "org-1", Some("root"), true);
+    let _ = list(&mut db, Some(TRASH), "meta-signed");
+    let is_claimed =
+        |db: &mut _, parent: &str| is_container_role_claimed(db, "org-1", parent, TRASH).unwrap();
+    assert!(is_claimed(&mut db, "root"));
+    assert!(!is_claimed(&mut db, "shared"));
+
+    let mut among_roots = folder(&mut db);
+    among_roots.parent_id = None;
+    upsert_container(&mut db, &among_roots).unwrap();
+    assert!(is_claimed(&mut db, "shared"));
+}
+
 #[test]
 fn a_listing_neither_takes_nor_changes_a_role_that_is_held() {
     let mut db = open_db();
@@ -237,8 +276,7 @@ fn a_later_listing_replaces_what_an_unproven_one_said() {
     );
 }
 
-/// The id of a system folder can be predicted, so a listing can use the id of
-/// one that exists only on this device.
+/// A listing can predict the id of a system folder that exists only here.
 #[test]
 fn a_listed_folder_with_the_id_of_a_local_system_folder_is_unproven() {
     for listed_slot in [Some(TRASH), None] {

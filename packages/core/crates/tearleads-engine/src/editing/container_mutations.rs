@@ -431,7 +431,7 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         slot,
         &derived_id,
     ) else {
-        if is_container_role_claimed(storage, input.organization_id, slot)? {
+        if is_container_role_claimed(storage, input.organization_id, input.parent_id, slot)? {
             return Err(EditingError::InvalidInput(
                 "the listed folder for this role is not verified yet".to_owned(),
             ));

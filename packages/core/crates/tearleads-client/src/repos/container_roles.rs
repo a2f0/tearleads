@@ -4,7 +4,7 @@
 use super::container_access::CONTAINER_METADATA_APP_KIND;
 use super::containers::ContainerRecord;
 use super::documents::get_document;
-use super::{RepoError, exec_sql, opt_text_bind, req_text};
+use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
 use crate::ports::{SqlValue, StoragePort};
 
 /// What a folder's verified signed head says about its identity.
@@ -137,25 +137,32 @@ pub fn list_claimed_child_roles<S: StoragePort + ?Sized>(
         .collect()
 }
 
-/// Whether a listing gives `system_slot` to any folder of `organization_id` and
-/// no signed head confirms it yet. The organization's metadata folder is a root,
-/// so a claim can stand outside the parent that a role is looked up under.
+/// Whether a listing gives `system_slot` to a folder of `organization_id` under
+/// `parent_id`, or to one of its roots, and no signed head confirms it yet. The
+/// organization's metadata folder is a root, so a claim can stand outside the
+/// parent that a role is looked up under.
+///
+/// A claim anywhere else does not count. Confirming it could not give the role to
+/// a folder under `parent_id`, and a refresh does not wait for it.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn is_container_role_claimed<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
+    parent_id: &str,
     system_slot: &str,
 ) -> Result<bool, RepoError> {
     let res = exec_sql(
         storage,
         r#"SELECT 1 FROM "container_role_claims" r
            INNER JOIN "containers" c ON c.id = r.container_id
-           WHERE r.system_slot = ?1 AND c.organization_id = ?2 LIMIT 1"#,
+           WHERE r.system_slot = ?1 AND c.organization_id = ?2
+             AND (c.parent_id IS NULL OR c.parent_id = ?3) LIMIT 1"#,
         vec![
             SqlValue::Text(system_slot.to_owned()),
             SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(parent_id.to_owned()),
         ],
     )?;
     Ok(!res.rows.is_empty())
@@ -190,6 +197,7 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
 ///
 /// A folder can be renamed before its head was read. The row of its name then
 /// has the listed document, and everything from the signed one would be refused.
+/// What was read for the listed document goes, its content key included.
 ///
 /// The role counts only where the head puts the folder: someone else can sign
 /// any role for a folder of their own, and a listing could then show that
@@ -198,6 +206,15 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn confirm_container_identity<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    signed: &SignedContainerIdentity<'_>,
+) -> Result<(), RepoError> {
+    run_in_savepoint(storage, "confirm_container_identity", |tx| {
+        store_signed_identity(tx, signed)
+    })
+}
+
+fn store_signed_identity<S: StoragePort + ?Sized>(
     storage: &mut S,
     signed: &SignedContainerIdentity<'_>,
 ) -> Result<(), RepoError> {
@@ -221,7 +238,8 @@ pub fn confirm_container_identity<S: StoragePort + ?Sized>(
     let _ = exec_sql(
         storage,
         r#"UPDATE "documents" SET document_id = ?3, access_state_hash = NULL,
-             last_commit_lsn = NULL, pull_continuation = NULL, committed_version = NULL, sync_failure_code = NULL,
+             last_commit_lsn = NULL, pull_continuation = NULL, committed_version = NULL,
+             content_key_bundle = NULL, sync_failure_code = NULL,
              sync_failure_message = NULL, sync_failure_attempted_at = NULL
            WHERE app_kind = ?2 AND local_id = ?1 AND document_id IS NOT ?3
              AND EXISTS (SELECT 1 FROM "containers" c
