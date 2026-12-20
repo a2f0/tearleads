@@ -17,6 +17,8 @@ use tearleads_proto::engine::v1::{ListContainersRequest, ListContainersResponse}
 
 use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
+use crate::sync_intent_lanes::ReplayWorkItem;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_synced_ctr};
 use crate::tests_listed_roles::{
@@ -182,6 +184,86 @@ fn a_refresh_waits_for_a_role_that_is_claimed_among_the_roots() {
     let sync = state.sync.as_mut().unwrap();
     sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
     assert!(sync.root_listing_refresh.is_confirmed());
+}
+
+/// A folder that was shared by itself is listed among the roots, under its parent.
+/// It can arrive there once the listing of that parent has ended without it.
+#[test]
+fn a_refresh_waits_for_a_role_that_arrives_after_its_parents_listing() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let asked = ask_for_listing(&host, &mut state);
+    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let listed = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
+    let mut first = empty_parent_pages_for_request(&asked);
+    for result in first["results"].as_array_mut().unwrap() {
+        if result["laneId"] == "root" {
+            result["page"]["hasMore"] = json!(true);
+            result["page"]["nextWatermark"] = json!({ "id": ROOT_ID, "updatedAt": NOW });
+        }
+    }
+    let mut status = deliver_http_json(&host, &mut state, request, 200, &first);
+    let mut is_listed = false;
+    while let Some((request, _, url, _)) = find_http_effect(&status)
+        && url.ends_with("/containers/parent-lanes/query")
+    {
+        let mut answer = empty_parent_pages_for_request(&status);
+        for result in answer["results"].as_array_mut().unwrap() {
+            if result["laneId"] == "root" && !is_listed {
+                result["page"]["items"] = listed["results"][1]["page"]["items"].clone();
+                is_listed = true;
+            }
+        }
+        status = deliver_http_json(&host, &mut state, request, 200, &answer);
+    }
+    assert!(is_listed, "{status}");
+    assert_eq!(status["rootRefreshInProgress"], true, "{status}");
+
+    let mut storage = HostStoragePort::new(&host);
+    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    let sync = state.sync.as_mut().unwrap();
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    assert!(sync.root_listing_refresh.is_confirmed());
+}
+
+/// A device can have notes from before its sign-in, and may never be able to read
+/// the group names. Those notes still go to the account's own root.
+#[test]
+fn the_folder_of_group_names_is_not_taken_for_the_accounts_root() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let mut storage = HostStoragePort::new(&host);
+    let mut root = get_container(&mut storage, ROOT_ID).unwrap().unwrap();
+    root.metadata_document_id = Some("name-of-the-root".to_owned());
+    upsert_container(&mut storage, &root).unwrap();
+    let mut names = root.clone();
+    FOLDER_ID.clone_into(&mut names.id);
+    names.metadata_document_id = Some(LISTED_NAME.to_owned());
+    upsert_container(&mut storage, &names).unwrap();
+    let mut local = root;
+    "local-root".clone_into(&mut local.id);
+    local.organization_id.clear();
+    local.metadata_document_id = None;
+    local.server_created_at = None;
+    local.server_updated_at = None;
+    upsert_container(&mut storage, &local).unwrap();
+    let sync = state.sync.as_mut().unwrap();
+    sync.session_root_binding = None;
+
+    // Any other role says nothing about which of the two roots is the account's.
+    let names_slot = derive_organization_metadata_container_system_slot(ORG_ID).unwrap();
+    for (slot, is_adopted) in [(SLOT, false), (names_slot.as_str(), true)] {
+        save_container_role_claim(&mut storage, FOLDER_ID, Some(slot)).unwrap();
+        let selected = select_next_eligible_intent(sync, &host).unwrap();
+        let is_own_root = matches!(
+            selected,
+            SelectedIntent::Run(ref work) if matches!(
+                work.as_ref(),
+                ReplayWorkItem::ReconcileLocalRoot { remote_root_id, .. } if remote_root_id == ROOT_ID
+            )
+        );
+        assert_eq!(is_own_root, is_adopted, "{slot}");
+    }
 }
 
 /// That folder is a root with an honest server too, and it takes no other role.

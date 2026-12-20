@@ -19,7 +19,7 @@ use crate::sync_runtime::WasmSyncRuntime;
 /// Whether `claim` gives a root the role that it has by design: an organization
 /// keeps its group names in a root. Nothing is created in place of that folder,
 /// and a device that cannot read it must still get its own system folders.
-fn is_group_names_folder(claim: &ClaimedContainerRole) -> bool {
+pub(crate) fn is_group_names_folder(claim: &ClaimedContainerRole) -> bool {
     derive_organization_metadata_container_system_slot(&claim.organization_id)
         .is_ok_and(|slot| slot == claim.system_slot)
 }
@@ -187,6 +187,9 @@ impl WasmSyncRuntime {
     /// whose listed role is still unproven: the answer carries the signed head
     /// that settles it.
     ///
+    /// The roots' listing also holds folders that were shared by themselves. One of
+    /// them can arrive there after the listing of the root that it is in.
+    ///
     /// Roles that cannot be read are an error, since the listing must not count
     /// as confirmed while one of them may be open.
     fn request_unproven_roles<H: crate::host_bridge::EngineHostCallbacks>(
@@ -196,13 +199,20 @@ impl WasmSyncRuntime {
         root_ids: &BTreeSet<String>,
     ) -> Result<BTreeSet<String>, RepoError> {
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        let mut ids = BTreeSet::new();
-        for claim in list_claimed_child_roles(&mut storage, parent_id)? {
-            if parent_id.is_none()
-                && (!root_ids.contains(&claim.container_id) || is_group_names_folder(&claim))
-            {
-                continue;
+        let mut claims = list_claimed_child_roles(&mut storage, parent_id)?;
+        if parent_id.is_none() {
+            claims.retain(|c| root_ids.contains(&c.container_id) && !is_group_names_folder(c));
+            let refresh = &self.root_listing_refresh;
+            for root_id in root_ids.iter().filter(|id| refresh.has_listed_root(id)) {
+                let held = list_claimed_child_roles(&mut storage, Some(root_id))?;
+                claims.extend(held.into_iter().filter(|claim| {
+                    let mut awaited = refresh.unproven_role_ids();
+                    awaited.all(|id| *id != claim.container_id)
+                }));
             }
+        }
+        let mut ids = BTreeSet::new();
+        for claim in claims {
             self.engine.request_metadata_document_sync(
                 claim.container_id.clone(),
                 claim.metadata_document_id,
@@ -261,18 +271,27 @@ impl WasmSyncRuntime {
             Ok(None)
         );
         let was_claim_settled = is_settled && self.claimed_role_ids.remove(container_id);
-        self.transition_root_refresh(RootListingRefreshEvent::RoleChecked {
-            container_id: container_id.to_owned(),
-            is_settled,
-            confirmed_at: now_iso.clone(),
-        });
-        let Ok(Some(folder)) = get_container(&mut storage, container_id) else {
+        let folder = get_container(&mut storage, container_id).ok().flatten();
+        let next_name = folder
+            .as_ref()
+            .and_then(|folder| folder.metadata_document_id.clone())
+            .filter(|id| id != document_id);
+        // The folder has another name document by now, and reading that one is
+        // what tells whether the role can be proven.
+        if is_settled || next_name.is_none() {
+            self.transition_root_refresh(RootListingRefreshEvent::RoleChecked {
+                container_id: container_id.to_owned(),
+                is_settled,
+                confirmed_at: now_iso.clone(),
+            });
+        }
+        if let Some(next_name) = next_name {
+            self.engine
+                .request_metadata_document_sync(container_id.to_owned(), next_name);
+        }
+        let Some(folder) = folder else {
             return;
         };
-        if let Some(signed_id) = folder.metadata_document_id.filter(|id| id != document_id) {
-            self.engine
-                .request_metadata_document_sync(container_id.to_owned(), signed_id);
-        }
         let Some(parent_id) = folder
             .parent_id
             .filter(|_| was_claim_settled || folder.system_slot.is_some())

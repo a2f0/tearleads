@@ -3,9 +3,11 @@
 #![allow(clippy::unwrap_used)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
 use crate::WasmEngineState;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_listed_roles::{
@@ -58,6 +60,27 @@ fn a_refresh_ends_once_both_roles_are_checked() {
     }
     let refresh = &state.sync.as_ref().unwrap().root_listing_refresh;
     assert!(refresh.is_confirmed(), "{refresh:?}");
+}
+
+/// Two listings can give a folder different name documents. The request for the
+/// first one then ends without an answer, and says nothing about the role.
+#[test]
+fn a_refresh_waits_for_the_name_that_replaced_another() {
+    let (host, mut state, status) = read_listing(&[(FOLDER_ID, Some(SLOT))]);
+    assert_eq!(status["rootRefreshInProgress"], true, "{status}");
+    let mut storage = HostStoragePort::new(&host);
+    let mut folder = get_container(&mut storage, FOLDER_ID).unwrap().unwrap();
+    folder.metadata_document_id = Some("name-of-a-later-listing".to_owned());
+    upsert_container(&mut storage, &folder).unwrap();
+
+    let sync = state.sync.as_mut().unwrap();
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    assert!(sync.root_listing_refresh.is_refresh_in_progress());
+
+    // That one cannot be read either.
+    sync.on_container_name_synced(&host, FOLDER_ID, "name-of-a-later-listing", host.now_ms());
+    assert!(!sync.root_listing_refresh.is_refresh_in_progress());
+    assert!(!sync.root_listing_refresh.is_confirmed());
 }
 
 /// The server refuses a request that names a folder twice.

@@ -16,6 +16,20 @@ use tearleads_client::repos::intents::{
 };
 
 use crate::sync_intent_select::MAX_INTENT_SCAN;
+use crate::sync_root_refresh_runtime::is_group_names_folder;
+
+/// Roots that are listed as the folder of an organization's group names, and whose
+/// signed head was not read yet. None of them is the account's own root.
+pub(crate) fn listed_group_names_roots<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<BTreeSet<String>, RepoError> {
+    let claims = list_claimed_child_roles(storage, None)?;
+    Ok(claims
+        .into_iter()
+        .filter(is_group_names_folder)
+        .map(|claim| claim.container_id)
+        .collect())
+}
 
 /// Whether a listed folder under `parent_id` claims the role of `folder`, which
 /// this device has not uploaded yet, and no signed head settled that claim.

@@ -20,7 +20,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_intent_lanes::ReplayWorkItem;
-use crate::sync_intent_reconcile::waits_for_listed_role;
+use crate::sync_intent_reconcile::{listed_group_names_roots, waits_for_listed_role};
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -188,21 +188,22 @@ fn select_local_container_reconciliation<S: StoragePort + ?Sized>(
         })
     } else {
         let org_id = &exec.author().organization_id;
+        let names_roots = listed_group_names_roots(storage)?;
         let matching: Vec<_> = all
             .iter()
             .filter(|c| {
                 !org_id.is_empty()
                     && c.organization_id == *org_id
                     && is_remote_root(c)
+                    && !names_roots.contains(&c.id)
                     && !runtime
                         .engine
                         .is_organization_sync_blocked(&c.organization_id)
             })
             .collect();
-        if matching.len() == 1 {
-            matching.first().copied()
-        } else {
-            None
+        match matching[..] {
+            [root] => Some(root),
+            _ => None,
         }
     };
     let Some(remote_root) = candidate_remote_root else {
