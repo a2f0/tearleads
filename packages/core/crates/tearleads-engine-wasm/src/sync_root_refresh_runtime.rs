@@ -64,9 +64,12 @@ impl WasmSyncRuntime {
 
     /// Remembers the folders with an unproven role, so that settling one of them
     /// later continues what waited for it. Also after a page that came before a
-    /// failed one, and for a folder that was shared by itself and is listed among
-    /// the roots.
-    fn note_claimed_roles<H: crate::host_bridge::EngineHostCallbacks>(&mut self, host: &H) {
+    /// failed one, for a folder that was shared by itself and is listed among the
+    /// roots, and for what the last session left open.
+    pub(crate) fn note_claimed_roles<H: crate::host_bridge::EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+    ) {
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
         let claims = list_container_role_claims(&mut storage).unwrap_or_default();
         self.claimed_role_ids

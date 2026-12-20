@@ -37,7 +37,7 @@ use crate::tests_proto_dispatch::ProtoHarness;
 /// would ask for that head.
 #[test]
 fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
+    let (host, mut state, actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     upsert_synced_ctr(&host, &mut state, FOLDER_ID, Some(ROOT_ID), "Shared", None);
     let mut storage = HostStoragePort::new(&host);
@@ -63,8 +63,14 @@ fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
         assert_eq!(queued.contains(&lane.key()), is_asked, "{queued}");
     }
 
-    // The signed head says that it is an ordinary folder.
+    // The signed head says that it is an ordinary folder. That can arrive before
+    // the server has confirmed the connection.
+    let credentials = actor.credentials_json(RUNTIME_SEED);
+    let _ = call_ok(&host, &mut state, "syncInstallCredentials", &credentials);
+    assert!(is_create_held(&mut storage));
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    let sync = state.sync.as_mut().unwrap();
+    assert!(sync.pending_ack_discovery_recovery);
     sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
     assert!(!is_create_held(&mut storage));
 }

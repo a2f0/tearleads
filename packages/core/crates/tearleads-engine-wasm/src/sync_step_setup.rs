@@ -83,6 +83,9 @@ impl WasmSyncRuntime {
             effects.extend(ws_effects);
         }
         self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
+        // Before any request: a name that waits to be sent is synced before the
+        // connection is confirmed, and settles a role as well.
+        self.note_claimed_roles(host);
         for (local_id, document_id) in
             std::mem::take(&mut self.pending_document_syncs).into_values_vec()
         {

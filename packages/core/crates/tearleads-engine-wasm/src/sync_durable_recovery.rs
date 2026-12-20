@@ -345,7 +345,7 @@ impl WasmSyncRuntime {
     /// the account gets no folder for it.
     fn enqueue_unhydrated_container_metadata<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
         let Ok(meta_res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT c.id, c.metadata_document_id, r.container_id AS claimed_id
+            sql: r#"SELECT c.id, c.metadata_document_id
                     FROM "containers" c
                     LEFT JOIN "documents" d
                       ON d.app_kind = ?1 AND d.local_id = c.id
@@ -373,9 +373,6 @@ impl WasmSyncRuntime {
             ) {
                 self.engine
                     .request_metadata_document_sync(cid.clone(), meta_id.clone());
-                if matches!(row.columns.get("claimed_id"), Some(SqlValue::Text(_))) {
-                    self.claimed_role_ids.insert(cid.clone());
-                }
             }
         }
     }
