@@ -23,7 +23,7 @@ use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use crate::sync::SyncError;
 use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::executor_doc_ops::build_document_create_plan_with_id;
+use crate::sync::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
 use crate::sync::folder_key_currency::new_document::extract_target_container;
 use crate::sync::mutations::ContainerShareRecipient;
 use crate::sync::organization_admins_directory_tests::OTHER_ORG;
@@ -303,21 +303,25 @@ fn a_folder_below_a_made_up_root_is_refused() {
     assert!(!device.knows(ORG_ID, NOTES) && !device.knows(ORG_ID, PLANS));
 }
 
+/// A document that Alice made in [`WORK`].
+fn document_in(device: &Device, work: &Value) -> SignedDocumentCreatePlan {
+    build_document_create_plan_with_id(
+        &mut SplitMixRng(97),
+        &device.alice.author,
+        WORK,
+        &extract_target_container(work).unwrap(),
+        None,
+        SIGNED_AT,
+    )
+    .unwrap()
+}
+
 /// Alice's document in Carol's [`WORK`], which Alice's device knows. The server
 /// says that it is in `other` as well, which this user need not be able to open.
 fn document_linked_to(device: &mut Device, other: &Value) -> Value {
     let work = device.root_by(&device.carol, ORG_ID, WORK);
     device.read(&[&work], Policies::Served).unwrap();
-    let plan = build_document_create_plan_with_id(
-        &mut SplitMixRng(97),
-        &device.alice.author,
-        WORK,
-        &extract_target_container(&work).unwrap(),
-        None,
-        SIGNED_AT,
-    )
-    .unwrap();
-    let mut document = served(&plan, &work);
+    let mut document = served(&document_in(device, &work), &work);
     document["linkedContainerPublicPaths"] = json!([{
         "containerId": other["containerId"], "containerKeyEpoch": 1, "path": other["path"],
     }]);
@@ -472,6 +476,9 @@ mod root_founders_account_tests;
 
 #[path = "root_founders_copies_tests.rs"]
 mod root_founders_copies_tests;
+
+#[path = "root_founders_push_tests.rs"]
+mod root_founders_push_tests;
 
 #[path = "root_founders_shown_tests.rs"]
 mod root_founders_shown_tests;
