@@ -436,7 +436,6 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
         } else {
             PageApplication::LeftOut
         };
-        buf.fenced.extend(late);
 
         let holds_position =
             application == PageApplication::LeftOut || opts.late_pages == LatePages::LeftOut;

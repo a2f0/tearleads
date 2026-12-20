@@ -89,7 +89,7 @@ impl Failure {
 /// What a request to `url` reads, whichever page or earlier key of it.
 pub(in crate::sync) fn subject_of(url: &str) -> &str {
     let path = url.split_once('?').map_or(url, |(path, _)| path);
-    path.trim_end_matches("/member-envelopes")
+    path.strip_suffix("/member-envelopes").unwrap_or(path)
 }
 
 /// `answer` with `item` as its only result and only the bundles that it names.

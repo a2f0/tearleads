@@ -163,8 +163,9 @@ fn after_three_repeats_the_crawl_goes_on_without_the_removed_folder() {
     for shown in ["ctr-b", "ctr-c"] {
         assert!(get_container(&mut db, shown).unwrap().is_some(), "{shown}");
     }
-    // Nothing is noted about the removed one, and the next crawl starts before it.
-    assert_eq!(entry.outcome.fenced_container_ids, ["ctr-a"]);
+    // Nothing is noted about the removed one, and the next crawl starts before it. A
+    // full root listing has no position, so the folder must not count as asked for.
+    assert_eq!(entry.outcome.fenced_container_ids, Vec::<String>::new());
     assert!(!entry.outcome.owes_restoration);
     assert!(get_container(&mut db, "ctr-a").unwrap().is_none());
     assert_eq!(asked_for(&mut db), []);

@@ -4,7 +4,7 @@
 //! A listing is unsigned, so it never shows a removed folder again by itself. It
 //! asks for the folder's signed state, which `step_container_restore` reads.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::{
@@ -113,18 +113,26 @@ fn owe_listed_container<S: StoragePort + ?Sized>(
 }
 
 fn container_summary_to_json(item: &ContainerSummaryWire) -> Value {
-    json!({
-        "id": item.id,
-        "organizationId": item.organization_id,
-        "parentId": item.parent_id,
-        "effectiveAccessLevel": item.effective_access_level,
-        "metadataDocumentId": item.metadata_document_id,
-        "systemSlot": item.system_slot,
-        "hasChildContainers": item.has_child_containers,
-        "metadataUpdateCount": item.metadata_update_count,
-        "createdAt": item.created_at,
-        "updatedAt": item.updated_at,
-    })
+    let mut row = Map::new();
+    for (name, text) in [
+        ("id", Some(&item.id)),
+        ("organizationId", Some(&item.organization_id)),
+        ("parentId", item.parent_id.as_ref()),
+        ("effectiveAccessLevel", Some(&item.effective_access_level)),
+        ("metadataDocumentId", Some(&item.metadata_document_id)),
+        ("systemSlot", item.system_slot.as_ref()),
+        ("createdAt", Some(&item.created_at)),
+        ("updatedAt", Some(&item.updated_at)),
+    ] {
+        let _ = row.insert(name.to_owned(), text.cloned().into());
+    }
+    for (name, value) in [
+        ("hasChildContainers", item.has_child_containers.into()),
+        ("metadataUpdateCount", item.metadata_update_count.into()),
+    ] {
+        let _ = row.insert(name.to_owned(), value);
+    }
+    Value::Object(row)
 }
 
 /// Reads back the row that [`take_listed_container`] stored.

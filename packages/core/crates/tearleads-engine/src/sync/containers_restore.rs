@@ -11,7 +11,7 @@ use tearleads_client::repos::container_restorations::{
 use tearleads_client::repos::containers::clear_container_tombstone_if_generation;
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::{StringMap, sort_stable_by};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use super::containers_batch_entry::LatePages;
@@ -113,11 +113,21 @@ pub(in crate::sync) fn groups_on_path(projection: &Value) -> Vec<ReferencedGroup
     {
         collect_bundle_group_refs(bundle, &mut cited);
     }
-    sort_stable_by(&mut cited, |a, b| {
-        (&a.head.principal_id, b.head.version).cmp(&(&b.head.principal_id, a.head.version))
-    });
-    cited.dedup_by(|later, kept| later.head.principal_id == kept.head.principal_id);
-    cited
+    // Of two states with one number always the same is taken, whichever comes first.
+    let mut newest: Vec<ReferencedGroupTarget> = Vec::new();
+    for group in cited {
+        match newest
+            .iter_mut()
+            .find(|kept| kept.head.principal_id == group.head.principal_id)
+        {
+            Some(kept)
+                if (kept.head.version, &kept.head.state_hash)
+                    >= (group.head.version, &group.head.state_hash) => {}
+            Some(kept) => *kept = group,
+            None => newest.push(group),
+        }
+    }
+    newest
 }
 
 /// Shows a folder whose state was verified for the removal in `owed`.
@@ -195,5 +205,40 @@ fn show_stored_name<S: StoragePort + ?Sized>(
         ) => Err(failed),
         // A name that cannot be read does not keep the folder hidden.
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::groups_on_path;
+
+    /// The states that are read for a path whose folders cite the group `team` in
+    /// `cited`, from the root down.
+    fn read(cited: &[(u64, &str)]) -> Vec<(u64, String)> {
+        let folders: Vec<Value> = cited
+            .iter()
+            .map(|(version, hash)| {
+                let head = json!({
+                    "principalType": "group", "principalId": "team", "version": version,
+                    "keyEpoch": 1, "keyFingerprint": "key", "stateHash": hash,
+                });
+                json!({
+                    "state": { "organizationId": "org-1", "referencedPrincipalHeads": [head] },
+                })
+            })
+            .collect();
+        groups_on_path(&json!({ "path": folders }))
+            .into_iter()
+            .map(|group| (group.head.version, group.head.state_hash))
+            .collect()
+    }
+
+    #[test]
+    fn a_group_is_read_once_and_in_the_same_state_whatever_comes_first() {
+        let newest = [(3, "b".to_owned())];
+        assert_eq!(read(&[(1, "c"), (3, "a"), (3, "b"), (2, "d")]), newest);
+        assert_eq!(read(&[(2, "d"), (3, "b"), (3, "a"), (1, "c")]), newest);
     }
 }
