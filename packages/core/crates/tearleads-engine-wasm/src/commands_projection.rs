@@ -6,13 +6,6 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 #[cfg(test)]
-use tearleads_client::repos::documents::get_document;
-#[cfg(test)]
-use tearleads_engine::editing::{
-    CONTAINER_METADATA_APP_KIND, ProjectionContainerNode, RecoveryFolder, discard_recovery_folder,
-    list_recovery_folders, set_container_primary_document,
-};
-#[cfg(test)]
 use tearleads_engine::editing::{DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT};
 use tearleads_engine::editing::{
     DocumentAttributionInterval, DocumentBlameReport, DocumentHistoryViewer,
@@ -24,14 +17,17 @@ use tearleads_engine::editing::{
     list_pending_downloads,
 };
 #[cfg(test)]
+use tearleads_engine::editing::{
+    ProjectionContainerNode, RecoveryFolder, discard_recovery_folder, list_recovery_folders,
+    set_container_primary_document,
+};
+#[cfg(test)]
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
 use crate::commands::{opt_limit, opt_str, req_str};
 #[cfg(test)]
-use crate::commands_container_mutations::auto_enqueue_metadata_sync;
-#[cfg(test)]
-use crate::commands_documents::derive_record_peer_id;
+use crate::commands_container_mutations::{auto_enqueue_metadata_sync, resolve_metadata_writer};
 #[cfg(test)]
 use crate::commands_sessions_encode::encode_blame_report;
 use crate::commands_sessions_parse::map_editing_error;
@@ -133,17 +129,15 @@ pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let existing = get_document(&mut storage, CONTAINER_METADATA_APP_KIND, container_id)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let peer_salt = existing.as_ref().and_then(|doc| doc.peer_salt.as_deref());
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, container_id, peer_salt)?;
+    let writer =
+        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)?;
 
     let node = set_container_primary_document(
         &mut storage,
         &mut rng,
         container_id,
         document_id,
-        peer_id,
+        &writer,
         &now_iso,
     )
     .map_err(|err| map_editing_error(&err))?;

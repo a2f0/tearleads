@@ -166,10 +166,12 @@ export function createEngineContainerServiceClient(transport: CoreWasmTransport)
     },
     purgeContainer(request) {
       assertWellFormedString("container id", request?.containerId);
+      assertWellFormedString("continuation", request?.continuation);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/PurgeContainer", PurgeContainerRequestSchema, PurgeContainerResponseSchema, request);
     },
     emptyTrash(request) {
       assertWellFormedString("trash container id", request?.trashContainerId);
+      assertWellFormedString("continuation", request?.continuation);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/EmptyTrash", EmptyTrashRequestSchema, EmptyTrashResponseSchema, request);
     },
   };
@@ -333,10 +335,12 @@ export function createAsyncEngineContainerServiceClient(transport: CoreAsyncTran
     },
     async purgeContainer(request) {
       assertWellFormedString("container id", request?.containerId);
+      assertWellFormedString("continuation", request?.continuation);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/PurgeContainer", PurgeContainerRequestSchema, PurgeContainerResponseSchema, request);
     },
     async emptyTrash(request) {
       assertWellFormedString("trash container id", request?.trashContainerId);
+      assertWellFormedString("continuation", request?.continuation);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/EmptyTrash", EmptyTrashRequestSchema, EmptyTrashResponseSchema, request);
     },
   };

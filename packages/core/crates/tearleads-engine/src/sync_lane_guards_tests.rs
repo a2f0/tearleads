@@ -21,7 +21,7 @@ use crate::sync::containers::{
 use crate::sync::document_pull::query_document_pulls;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 #[test]
 fn container_lane_wire_refuses_ids_only_and_heads_only_shape_mismatches() {
@@ -105,6 +105,7 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
     assert!(matches!(
         crawl_container_document_lane(
             &mut db,
+            &mut TestRng(7),
             &mut client,
             "ctr-1",
             "notes",
@@ -139,6 +140,7 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
     .unwrap();
     let clash_out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-1",
         "notes",
@@ -199,6 +201,7 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
     // Epoch 5 links to ["ctr-1", "ctr-2"]; stale epoch 2 MUST NOT drop "ctr-2"!
     let _ = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-1",
         "notes",
@@ -208,6 +211,7 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
     .unwrap();
     let _ = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-1",
         "notes",
@@ -299,6 +303,7 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
     assert!(matches!(
         crawl_container_document_lane(
             &mut db,
+            &mut TestRng(7),
             &mut client,
             "ctr-1",
             "notes",

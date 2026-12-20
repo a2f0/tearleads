@@ -203,6 +203,12 @@ pub mod projections_wire;
 pub mod purge;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
+#[cfg(test)]
+mod purge_placement_tests;
+/// One run of a confirmed permanent deletion.
+pub mod purge_run;
+/// What a confirmed permanent deletion covers, across all of its runs.
+pub mod purge_selection;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;
@@ -337,7 +343,7 @@ pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-pub use self::executor_doc_pull::derive_record_peer_id;
+pub use self::executor_doc_pull::{RecordWriter, derive_record_peer_id, resolve_record_writer};
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;

@@ -29,6 +29,7 @@ mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_doc_relink_restore;
 mod commands_document_digests;
+mod commands_document_purge;
 mod commands_document_summaries;
 mod commands_documents;
 mod commands_enrolled_signer;
@@ -187,6 +188,8 @@ mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_create_adoption_recovery;
 #[cfg(test)]
+mod tests_created_note_number;
+#[cfg(test)]
 mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_document_summaries;
@@ -210,6 +213,8 @@ mod tests_live_sync;
 mod tests_live_sync_attach;
 #[cfg(test)]
 mod tests_live_sync_fixtures;
+#[cfg(test)]
+mod tests_moved_note_place;
 #[cfg(test)]
 mod tests_mutations;
 #[cfg(test)]
@@ -317,9 +322,19 @@ mod tests_remote_pairing_recovery;
 #[cfg(test)]
 mod tests_remote_purge;
 #[cfg(test)]
+mod tests_remote_purge_continuation;
+#[cfg(test)]
 mod tests_remote_purge_fixtures;
 #[cfg(test)]
+mod tests_remote_purge_meanwhile;
+#[cfg(test)]
 mod tests_remote_purge_placement;
+#[cfg(test)]
+mod tests_remote_purge_time;
+#[cfg(test)]
+mod tests_remote_purge_unlinks;
+#[cfg(test)]
+mod tests_remote_purge_unsent;
 #[cfg(test)]
 mod tests_remote_reset;
 #[cfg(test)]

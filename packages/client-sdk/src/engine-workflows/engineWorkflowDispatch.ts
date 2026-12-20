@@ -9,6 +9,7 @@ import { workflowPolicyOf } from "../engine";
 import { trackForegroundWork } from "./engineForegroundWork";
 import {
   isEngineSyncHttpBusyError,
+  WorkflowNotStartedError,
   workflowDroppedError,
   workflowLostError,
 } from "./engineRemoteWorkflowError";
@@ -62,6 +63,11 @@ export interface WorkflowDispatch<
     response: EngineResponse,
   ) => WorkflowStart<TLocal> | null;
   readonly signal?: AbortSignal | undefined;
+  /**
+   * Keeps a workflow from starting once it aborts. Unlike `signal`, it leaves
+   * one that has started alone, and its caller still gets the result.
+   */
+  readonly stopBeforeStart?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
 }
 
@@ -101,6 +107,10 @@ async function runWorkflowAttempt<
   timeoutMs: number,
 ): Promise<WorkflowOutcome<TResult, TLocal>> {
   const { claimToken, client, command, match, operationLabel, signal } = input;
+  // Asked again for each attempt, since the workflow may have waited for its turn.
+  if (input.stopBeforeStart?.aborted) {
+    throw new WorkflowNotStartedError(operationLabel);
+  }
   const consumed = consumedRequestIdsOf(client);
   const bufferedStatuses: EngineWasmSyncStatus[] = [];
   let workflowId: number | null = null;

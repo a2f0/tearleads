@@ -47,6 +47,10 @@ function isOptStr(value: unknown): boolean {
   return value === undefined || isNonEmptyString(value);
 }
 
+/** A permanent deletion of the folder in `idField`, or its next run. */
+const isPurgeOf = (idField: string) => (obj: Record<string, unknown>) =>
+  isNonEmptyString(prop(obj, idField)) && isOptStr(prop(obj, "continuation"));
+
 function isOptNullableStr(value: unknown): boolean {
   return value === undefined || value === null || isNonEmptyString(value);
 }
@@ -264,8 +268,8 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
       isNonEmptyString(prop(obj, "containerId")) &&
       isOptStr(prop(obj, "requiredAncestorId")),
   ],
-  ["purgeContainer", (obj) => isNonEmptyString(prop(obj, "containerId"))],
-  ["emptyTrash", (obj) => isNonEmptyString(prop(obj, "trashContainerId"))],
+  ["purgeContainer", isPurgeOf("containerId")],
+  ["emptyTrash", isPurgeOf("trashContainerId")],
   [
     "purgeDocument",
     (obj) =>

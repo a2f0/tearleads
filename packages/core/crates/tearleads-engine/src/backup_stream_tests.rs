@@ -274,6 +274,7 @@ fn multi_chunk_encrypted_stream_export_inspect_restore_and_zero_byte_blob_roundt
         &mut dst_conn,
         &mut dst_blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &SliceBlobSource(&archive_bytes),
         &RestoreLocalBackupOptions {
@@ -380,6 +381,7 @@ fn streaming_ts_parity_pass2_tamper_and_multi_chunk_staged_rollback() {
         &mut failing,
         &mut blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &SliceBlobSource(&archive),
         &RestoreLocalBackupOptions {

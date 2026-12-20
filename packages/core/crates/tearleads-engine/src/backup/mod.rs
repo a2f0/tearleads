@@ -15,6 +15,7 @@ pub mod database;
 pub mod decoder;
 mod decoder_chunks;
 mod decoder_stream;
+mod gzip;
 /// End-to-end streaming `export_local_backup_to_sink` and
 /// `restore_local_backup_from_source` orchestrators (with slice wrappers).
 pub mod pipeline;

@@ -78,7 +78,8 @@ fn shared_with(dana: &DeviceChainFixture) -> Removed {
         container_id: Some(NEW_FOLDER),
         defer_remote_sync: false,
         await_parent_listing: false,
-        peer_id: 7,
+        runtime_seed: "seed",
+        user_id: None,
         now_iso: NOW,
     };
     let rng = &mut SplitMixRng(0xF01D);

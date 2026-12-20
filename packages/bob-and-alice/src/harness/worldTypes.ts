@@ -8,6 +8,13 @@ export interface User {
   readonly devices: Device[];
 }
 
+/** The install that registered `user`. */
+export function originalDevice(user: User): Device {
+  const [device] = user.devices;
+  if (!device) throw new Error(`${user.name} has no device`);
+  return device;
+}
+
 export interface Folder {
   readonly id: string;
   readonly name: string;

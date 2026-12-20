@@ -163,13 +163,13 @@ function dispatchContainerMutation<M extends "sync" | "async">(
     case "purgeContainer":
       return mapWithRemoteStatus(
         ops,
-        engine.purgeContainer(request.containerId),
+        engine.purgeContainer(request.containerId, request.continuation),
         (result) => ({ kind: "containerPurged", result }),
       );
     case "emptyTrash":
       return mapWithRemoteStatus(
         ops,
-        engine.emptyTrash(request.trashContainerId),
+        engine.emptyTrash(request.trashContainerId, request.continuation),
         (result) => ({ kind: "containerPurged", result }),
       );
     case "purgeDocument":

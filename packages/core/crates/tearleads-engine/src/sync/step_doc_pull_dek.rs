@@ -14,6 +14,7 @@ use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{collect_document_container_keks, req_field};
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_authz::build_document_write_authorizations_for_updates;
+use super::executor_doc_adopt_move::folder_shown_after_read;
 use super::executor_keys::open_bundle_sealed_dek_keyring;
 use super::projections::recover_document_dek_epochs;
 use super::projections_logs::RecoveredDocumentDeks;
@@ -371,14 +372,13 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     recovered_deks: &RecoveredDocumentDeks,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
     let organization_id = extract_doc_org_id(doc_projection)?;
-    let primary_container = doc_projection
-        .get("documentManifest")
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("linkedContainerIds"))
+    let signed_folders: Vec<&str> = doc_projection
+        .pointer("/documentManifest/state/linkedContainerIds")
         .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(|folders| folders.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let shown_folder =
+        folder_shown_after_read(deps.storage, local_id, document_id, &signed_folders)?;
     let doc_peer_id = deps
         .exec
         .peer_id_for_document(deps.storage, app_kind, local_id)?;
@@ -391,7 +391,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     let proj_meta = DocumentMaterializationInput {
         local_id,
         document_id: Some(document_id),
-        container_id: primary_container.as_deref(),
+        container_id: shown_folder.as_deref(),
         organization_id: Some(organization_id.as_str()),
         icon: None,
         updated_at: deps.env.now_iso,

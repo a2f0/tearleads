@@ -4,12 +4,12 @@ import type {
   DocumentMutationOptions,
   DocumentStructuredFieldPatch,
 } from "../../stores/documents/types";
+import { runEngineCheckHeldAttachments } from "./engineDocumentHeldFiles";
 import {
   type EngineDocumentOpsContext,
   requestEngineDocumentSync,
   requestEngineDocumentSyncAndWait,
   runEngineAttachFiles,
-  runEngineCheckHeldAttachments,
   runEngineRelinkDocument,
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
