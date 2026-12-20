@@ -411,16 +411,16 @@ where
             may_use_cache,
             now_iso,
         )?;
-        match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
+        let mut ports = MutationPorts {
+            exec: &mut *exec,
+            storage: &mut *storage,
+            client: &mut *client,
+            crypto,
+            rng: &mut *rng,
+            held: &mut *held,
+        };
+        match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
             Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
-                let mut ports = MutationPorts {
-                    exec: &mut *exec,
-                    storage: &mut *storage,
-                    client: &mut *client,
-                    crypto,
-                    rng: &mut *rng,
-                    held: &mut *held,
-                };
                 let folders = [&doc_proj, &target_proj];
                 match checked.next(&mut ports, folders, &parsed.org_id, now_iso)? {
                     Some(next) => evidence = next,
@@ -435,15 +435,7 @@ where
         let target_proj = match op {
             // Nothing is encrypted for the folder that the document leaves.
             DocumentLinkSetOp::Unlink => target_proj,
-            DocumentLinkSetOp::Link => MutationPorts {
-                exec: &mut *exec,
-                storage: &mut *storage,
-                client: &mut *client,
-                crypto,
-                rng: &mut *rng,
-                held: &mut *held,
-            }
-            .folder_for_wrapping(target_proj, now_iso)?,
+            DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
         };
         let sub = prepare_link_set_submission(
             exec,

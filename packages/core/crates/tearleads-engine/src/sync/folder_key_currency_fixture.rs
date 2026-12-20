@@ -332,11 +332,11 @@ impl Removed {
 
     /// `DOCUMENT` as Alice made it in `folder`.
     pub(super) fn document_in(&self, folder: &Value) -> Value {
-        self.document_by(&self.world.alice, folder)
+        Self::document_by(&self.world.alice, folder)
     }
 
     /// `DOCUMENT` as `user` made it in `folder`.
-    pub(super) fn document_by(&self, user: &UserActor, folder: &Value) -> Value {
+    pub(super) fn document_by(user: &UserActor, folder: &Value) -> Value {
         let id = folder["containerId"].as_str().unwrap();
         let folder = FolderForNewDocument::of(folder.clone(), "write").unwrap();
         let rng = &mut SplitMixRng(0xD0C5);

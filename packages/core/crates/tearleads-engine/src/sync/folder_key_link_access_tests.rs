@@ -51,7 +51,7 @@ fn a_link_that_is_refused_renews_no_folder() {
     let (alice, carol) = (&case.world.alice, &case.world.carol);
     let home = &case.world.other.writer_projection;
     let (home, _) = share_container_at(rng, home, alice, carol, "write", NOW);
-    let document = case.document_by(alice, &home);
+    let document = Removed::document_by(alice, &home);
     let lane = case.lane_for(carol);
     assert_refused_at_a_look(
         "Carol has no access to SUB",
@@ -67,7 +67,7 @@ fn a_link_that_is_refused_renews_no_folder() {
     let (alice, carol) = (&case.world.alice, &case.world.carol);
     let home = make_root_plan(&mut TestRng(71), "org-1", CAROLS, carol).writer_projection;
     let (home, _) = share_container_at(rng, &home, carol, alice, "read", NOW);
-    let document = case.document_by(carol, &home);
+    let document = Removed::document_by(carol, &home);
     let lane = case.lane();
     assert_refused_at_a_look("Alice may only read it", &mut case, lane, &document, &home);
 }
