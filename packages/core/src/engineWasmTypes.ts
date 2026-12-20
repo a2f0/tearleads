@@ -39,15 +39,42 @@ export interface CreateEngineWasmHostOptions {
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
 }
 
+/** The lanes of waiting changes, as the engine's `LocalIntentLane` names them. */
+export type EngineLocalIntentLane =
+  | "container.create"
+  | "container.move"
+  | "document.placement";
+
+/** Their states, as the engine's `LocalIntentSyncStatus` names them. */
+export type EngineLocalIntentStatus =
+  | "blocked"
+  | "denied"
+  | "pending"
+  | "synced"
+  | "unavailable";
+
+/**
+ * Asks for waiting changes: all of them, or those of one lane in one status.
+ * The engine refuses a lane without a status. It lists 200 changes unless
+ * `limit` asks for more, and never more than 1,000.
+ */
+export type EngineListLocalIntentsOptions = { readonly limit?: number } & (
+  | { readonly lane?: undefined; readonly status?: undefined }
+  | {
+      readonly lane: EngineLocalIntentLane;
+      readonly status: EngineLocalIntentStatus;
+    }
+);
+
 export interface EngineLocalIntentSummary {
   readonly id: string;
-  readonly lane: string;
+  readonly lane: EngineLocalIntentLane;
   readonly intentType: string;
   readonly subjectId: string;
   readonly localId: string | null;
   readonly targetContainerId: string;
   readonly sourceContainerId: string | null;
-  readonly syncStatus: string;
+  readonly syncStatus: EngineLocalIntentStatus;
   readonly holdKind: string | null;
   readonly holdSince: string | null;
   readonly failureCode: string | null;

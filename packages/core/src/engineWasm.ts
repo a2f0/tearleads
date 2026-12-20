@@ -15,6 +15,7 @@ export type {
   EngineDeviceEnrollmentSummary,
   EngineDocumentHistoryItem,
   EngineDomainMethods,
+  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOrgContainerGrantSummary,

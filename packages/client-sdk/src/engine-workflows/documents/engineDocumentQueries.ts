@@ -17,7 +17,6 @@ import {
   listEngineContainerItemWindow,
 } from "./engineContainerItemWindow";
 import {
-  isEngineFolderMoveIntent,
   mapEngineDocumentSummary,
   mapEngineLocalSyncNotice,
   mapEnginePendingDownload,
@@ -131,11 +130,35 @@ export function countOrgScopedItems(
   return { active, detached };
 }
 
+/**
+ * The folders whose move still waits or was refused. Asks by lane, so that
+ * other waiting changes do not use up what the engine lists for one question.
+ */
+async function listEngineFolderMoveIds(
+  client: EngineClient,
+): Promise<ReadonlyArray<string>> {
+  const responses = await Promise.all(
+    (["pending", "blocked"] as const).map((status) =>
+      client.dispatch({
+        lane: "container.move",
+        limit: 1_000,
+        method: "listLocalIntents",
+        status,
+      }),
+    ),
+  );
+  return responses.flatMap((response) =>
+    response.kind === "localIntents"
+      ? response.intents.map((intent) => intent.subjectId)
+      : [],
+  );
+}
+
 export async function loadEngineRecoverySummary(
   client: EngineClient,
   input: RecoveryOrganizationQueryInput,
 ): Promise<RecoverySummary | null> {
-  const [pendingRes, foldersRes, noticesRes, intentsRes] = await Promise.all([
+  const [pendingRes, foldersRes, noticesRes, moveIds] = await Promise.all([
     client.dispatch({ method: "listPendingWrites" }),
     client.dispatch({
       ...(input.accessibleOrganizationIds
@@ -147,7 +170,7 @@ export async function loadEngineRecoverySummary(
       method: "listRecoveryFolders",
     }),
     client.dispatch({ method: "listLocalSyncNotices" }),
-    client.dispatch({ method: "listLocalIntents" }),
+    listEngineFolderMoveIds(client),
   ]);
   if (
     pendingRes.kind !== "pendingWrites" ||
@@ -158,7 +181,6 @@ export async function loadEngineRecoverySummary(
   const accessibleSet = buildAccessibleOrgSet(input);
   const notices =
     noticesRes.kind === "localSyncNotices" ? noticesRes.notices : [];
-  const intents = intentsRes.kind === "localIntents" ? intentsRes.intents : [];
   const noticeCounts = countOrgScopedItems(
     notices.map((n) => n.organizationId),
     accessibleSet,
@@ -167,9 +189,7 @@ export async function loadEngineRecoverySummary(
     foldersRes.recoveryFolders.map((f) => f.organizationId),
     accessibleSet,
   );
-  const pendingFolderMoveCount = intents.filter(
-    isEngineFolderMoveIntent,
-  ).length;
+  const pendingFolderMoveCount = moveIds.length;
   const orphanedDocumentCount = pendingRes.result.orphanedDocumentCount;
   const retainedFolderCount = foldersRes.recoveryFolders.length;
   const noticeCount = noticeCounts.active + noticeCounts.detached;
@@ -315,17 +335,7 @@ function createEngineRecoveryQueryMethods(
         ? mapEnginePendingWrites(response.result)
         : [];
     },
-    async listRecoveryFolderMoveIds() {
-      const response = await client.dispatch({
-        lane: "container-move",
-        method: "listLocalIntents",
-      });
-      return response.kind === "localIntents"
-        ? response.intents
-            .filter(isEngineFolderMoveIntent)
-            .map((intent) => intent.subjectId)
-        : [];
-    },
+    listRecoveryFolderMoveIds: () => listEngineFolderMoveIds(client),
     async listRecoveryFolders(input) {
       const response = await client.dispatch({
         ...(input.accessibleOrganizationIds

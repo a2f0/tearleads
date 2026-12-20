@@ -267,11 +267,7 @@ function dispatchOrgSliceExtra(
     }
     case "listLocalIntents":
       return {
-        intents: engine.listLocalIntents({
-          ...(request.lane !== undefined ? { lane: request.lane } : {}),
-          ...(request.limit !== undefined ? { limit: request.limit } : {}),
-          ...(request.status !== undefined ? { status: request.status } : {}),
-        }),
+        intents: engine.listLocalIntents(request),
         kind: "localIntents",
       };
     case "listLocalSyncNotices":

@@ -35,7 +35,7 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
       holdSince: null,
       id: "intent-1",
       intentType: "container.move",
-      lane: "container-move",
+      lane: "container.move",
       lastError: null,
       localId: null,
       sourceContainerId: "root",

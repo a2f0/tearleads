@@ -1,5 +1,6 @@
 import type {
   EngineDeviceEnrollmentSummary,
+  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOrgDataUsageSummary,
@@ -237,6 +238,32 @@ export function mapOrgSyncPausesResponse(
   };
 }
 
+function decodeIntentLane(lane: string): EngineLocalIntentSummary["lane"] {
+  switch (lane) {
+    case "container.create":
+    case "container.move":
+    case "document.placement":
+      return lane;
+    default:
+      throw new Error(`Invalid local intent lane: ${lane}`);
+  }
+}
+
+function decodeIntentStatus(
+  status: string,
+): EngineLocalIntentSummary["syncStatus"] {
+  switch (status) {
+    case "blocked":
+    case "denied":
+    case "pending":
+    case "synced":
+    case "unavailable":
+      return status;
+    default:
+      throw new Error(`Invalid local intent status: ${status}`);
+  }
+}
+
 export function mapLocalIntent(
   r: LocalIntentSummary,
 ): EngineLocalIntentSummary {
@@ -247,12 +274,12 @@ export function mapLocalIntent(
     holdSince: r.holdSince ?? null,
     id: r.id,
     intentType: r.intentType,
-    lane: r.lane,
+    lane: decodeIntentLane(r.lane),
     lastError: r.lastError ?? null,
     localId: r.localId ?? null,
     sourceContainerId: r.sourceContainerId ?? null,
     subjectId: r.subjectId,
-    syncStatus: r.syncStatus,
+    syncStatus: decodeIntentStatus(r.syncStatus),
     targetContainerId: r.targetContainerId,
     updatedAt: r.updatedAt,
   };
@@ -344,11 +371,9 @@ export function mapDeviceEnrollment(
   };
 }
 
-export function buildListLocalIntentsRequest(options?: {
-  readonly lane?: string;
-  readonly status?: string;
-  readonly limit?: number;
-}) {
+export function buildListLocalIntentsRequest(
+  options?: EngineListLocalIntentsOptions,
+) {
   return {
     ...(options?.lane !== undefined ? { lane: options.lane } : {}),
     ...(options?.limit !== undefined
