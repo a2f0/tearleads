@@ -79,7 +79,7 @@ where
     R: RngPort + ?Sized,
 {
     let (folder_doc_ids, unique_docs) = tracer.span("discover documents", || {
-        discover_subtree_document_ids(store, client, subtree, now_iso)
+        discover_subtree_document_ids(store, client, rng, subtree, now_iso)
     })?;
     let pulled = pull_unique_documents(account, store, client, rng, &unique_docs, now_iso, tracer)?;
     let mut by_folder = BTreeMap::new();
@@ -93,15 +93,17 @@ where
     Ok(by_folder)
 }
 
-fn discover_subtree_document_ids<H, K>(
+fn discover_subtree_document_ids<H, K, R>(
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     subtree: &[&ContainerRecord],
     now_iso: &str,
 ) -> Result<(BTreeMap<String, Vec<String>>, DiscoveredDocMap), CliError>
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let mut folder_doc_ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut unique_docs: DiscoveredDocMap = BTreeMap::new();
@@ -109,6 +111,7 @@ where
         let rev = get_document_lane_revalidation(store.db_mut(), &ctr.id)?.map(|r| r.revision);
         let outcome = crawl_container_document_lane(
             store.db_mut(),
+            rng,
             client,
             &ctr.id,
             DOCUMENTS_APP_KIND,
