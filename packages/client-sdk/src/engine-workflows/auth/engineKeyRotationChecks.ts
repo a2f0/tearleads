@@ -67,7 +67,10 @@ async function whileSignedIn<T>(
   const unsubscribe = session.subscribe(endIfChanged);
   try {
     endIfChanged();
-    return signal.aborted ? null : await work(signal);
+    if (signal.aborted) return null;
+    const result = await work(signal);
+    // It may rest on what was true before the sign-in changed.
+    return signal.aborted ? null : result;
   } catch (error) {
     if (signal.aborted) return null;
     throw error;

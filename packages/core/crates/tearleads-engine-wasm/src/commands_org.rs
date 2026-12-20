@@ -335,10 +335,15 @@ pub(crate) fn get_device_enrollment_core<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let row = get_user_device_enrollment(&mut storage, trust_domain, user_id)
         .map_err(crate::cmd_errors::repo_err)?;
-    let key_rotation_marked = row.is_some()
-        && get_pending_personal_org_rotation(&mut storage, trust_domain, user_id)
-            .map_err(crate::cmd_errors::repo_err)?
-            .is_some();
+    // An empty `user_id` finds whoever is enrolled here, so the marker goes by the row.
+    let key_rotation_marked = match &row {
+        Some(found) => {
+            get_pending_personal_org_rotation(&mut storage, trust_domain, &found.user_id)
+                .map_err(crate::cmd_errors::repo_err)?
+                .is_some()
+        }
+        None => false,
+    };
     Ok(row.map(|record| {
         let (key_epoch_count, contacts_system_slot_v2) = if record.status
             == DeviceEnrollmentStatus::Enrolled

@@ -151,6 +151,17 @@ fn a_removal_is_marked_before_it_is_sent_and_nothing_else_is_stored() {
     let (mut server, _keys, mut laptop, _phone, status, request) = removal_under_way();
     assert_eq!(laptop.marker(), Some(2));
     assert_eq!(laptop.held_key_epochs(), 1);
+    // The page may ask without a user, for whoever is enrolled here.
+    for user_id in [TEST_USER_ID, ""] {
+        let asked = json!({ "identityTrustDomain": ORIGIN, "userId": user_id });
+        let found = call_ok(
+            &laptop.host,
+            &mut laptop.state,
+            "getDeviceEnrollment",
+            &asked,
+        );
+        assert_eq!(found["enrollment"]["keyRotationMarked"], true, "{found}");
+    }
 
     // The replay after the answer finds the marker, and still sends the same bytes.
     let done = answer_request(

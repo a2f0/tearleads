@@ -13,6 +13,19 @@ const laptop: UserDeviceSummary = {
   label: "MacBook Pro",
 };
 
+/** The list has been read, and shows the laptop. */
+function laptopListed() {
+  const request = Symbol("load");
+  return transitionDevicesState(
+    transitionDevicesState(createInitialDevicesState(), {
+      error: null,
+      request,
+      type: "load",
+    }),
+    { devices: [laptop], request, type: "loaded" },
+  );
+}
+
 test("load ignores stale requests and does not interrupt in-flight mutations", () => {
   const req1 = Symbol("load-1");
   const req2 = Symbol("load-2");
@@ -111,15 +124,7 @@ test("load ignores stale requests and does not interrupt in-flight mutations", (
 });
 
 test("remove confirmation allows cancel before submit and blocks cancel while removing", () => {
-  const loadReq = Symbol("load");
-  let state = transitionDevicesState(
-    transitionDevicesState(createInitialDevicesState(), {
-      error: null,
-      request: loadReq,
-      type: "load",
-    }),
-    { devices: [laptop], request: loadReq, type: "loaded" },
-  );
+  let state = laptopListed();
 
   state = transitionDevicesState(state, {
     device: laptop,
@@ -151,15 +156,7 @@ test("remove confirmation allows cancel before submit and blocks cancel while re
 });
 
 test("editing a descriptor saves once, ignores a stale finish, and holds while saving", () => {
-  const load = Symbol("load");
-  let state = transitionDevicesState(
-    transitionDevicesState(createInitialDevicesState(), {
-      error: null,
-      request: load,
-      type: "load",
-    }),
-    { devices: [laptop], request: load, type: "loaded" },
-  );
+  let state = laptopListed();
   state = transitionDevicesState(state, {
     deviceId: laptop.deviceId,
     initialDraft: { os: "", platform: null },
@@ -221,15 +218,7 @@ test("editing a descriptor saves once, ignores a stale finish, and holds while s
 });
 
 test("a reload keeps the error that asked for it, and a finish needs its own request", () => {
-  const load = Symbol("load");
-  let state = transitionDevicesState(
-    transitionDevicesState(createInitialDevicesState(), {
-      error: null,
-      request: load,
-      type: "load",
-    }),
-    { devices: [laptop], request: load, type: "loaded" },
-  );
+  let state = laptopListed();
   state = transitionDevicesState(state, {
     deviceId: laptop.deviceId,
     initialLabel: "MacBook Pro",
