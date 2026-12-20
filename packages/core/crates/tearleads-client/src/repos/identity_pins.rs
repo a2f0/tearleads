@@ -368,7 +368,8 @@ pub struct VerifiedUserIdentity {
 pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<VerifiedUserIdentity>, RepoError> {
-    const TABLE: &str = "trusted_user_identity_pins";
+    const PINS: &str = "trusted_user_identity_pins";
+    const CHAINS: &str = "user_device_chain_checkpoints";
     let sql = r#"SELECT p.identity_trust_domain, p.user_id, p.signing_public_key,
                         p.encapsulation_public_key, c.state_hash
                  FROM "trusted_user_identity_pins" p
@@ -380,11 +381,11 @@ pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
     let res = exec_sql(storage, sql, Vec::new())?;
     let identity = |row| {
         Ok(VerifiedUserIdentity {
-            identity_trust_domain: req_text(row, TABLE, "identity_trust_domain")?,
-            user_id: req_text(row, TABLE, "user_id")?,
-            signing_public_key: req_text(row, TABLE, "signing_public_key")?,
-            encapsulation_public_key: req_text(row, TABLE, "encapsulation_public_key")?,
-            device_state_hash: req_text(row, TABLE, "state_hash")?,
+            identity_trust_domain: req_text(row, PINS, "identity_trust_domain")?,
+            user_id: req_text(row, PINS, "user_id")?,
+            signing_public_key: req_text(row, PINS, "signing_public_key")?,
+            encapsulation_public_key: req_text(row, PINS, "encapsulation_public_key")?,
+            device_state_hash: req_text(row, CHAINS, "state_hash")?,
         })
     };
     res.rows.iter().map(identity).collect()
