@@ -11,6 +11,7 @@ import {
   readNonEmptyString,
   readRecordField,
 } from "../engineRemoteWorkflow";
+import { isOutdatedOrganizationError } from "../engineRemoteWorkflowMatch";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { commitEngineGroupChange } from "./engineOrgGroupCommit";
 import {
@@ -133,9 +134,7 @@ export async function createEngineOrganizationGroup(input: {
   const { groupHead, groupId, readModelApplied, response } =
     await commitNewGroup(env, input.name).catch((error: unknown) => {
       // Another device changed the organization after this one read it.
-      if (!(error instanceof Error && /\bstale\b/iu.test(error.message))) {
-        throw error;
-      }
+      if (!isOutdatedOrganizationError(error)) throw error;
       env.targetCache.clear();
       return commitNewGroup(env, input.name);
     });

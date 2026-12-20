@@ -22,7 +22,7 @@ use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 
 const API: &str = "https://api.example";
-const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
+pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 
 /// The cached policy of a group, as the server answers a request for it.
 fn served_group(host: &NativeCallbackHost, group_id: &str) -> Value {

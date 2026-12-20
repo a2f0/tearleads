@@ -33,7 +33,15 @@ fn metadata_container_state<'a>(
     let slot = derive_organization_metadata_container_system_slot(organization_id)?;
     let path = projection.get("path").and_then(Value::as_array);
     let state = match path.map(Vec::as_slice) {
-        Some([container]) => container.get("state"),
+        Some([container]) => {
+            // Verification would take the history's version of the same state.
+            let another = |bundle: &Value| {
+                bundle.get("manifestHash") == container.get("manifestHash")
+                    && bundle.get("state") != container.get("state")
+            };
+            let state = container.get("state");
+            state.filter(|_| !earlier_states(projection).any(another))
+        }
         _ => None,
     };
     let state = state.filter(|state| {
@@ -57,6 +65,11 @@ fn metadata_container_state<'a>(
         ));
     }
     Ok(state)
+}
+
+fn earlier_states(projection: &Value) -> impl Iterator<Item = &Value> {
+    let history = projection.pointer("/containerKeks/0/containerManifestHistory");
+    history.and_then(Value::as_array).into_iter().flatten()
 }
 
 /// The page has to load the directory again, so it asks for this once more.
@@ -106,9 +119,7 @@ fn assert_key_is_from_admins(
     let is_admin = |id: &str| admins.is_some_and(|g| g.member_user_ids.iter().any(|m| m == id));
     let key = |bundle: &Value| bundle.pointer("/state/containerKeyEpochId").cloned();
     let current = projection.pointer("/path/0");
-    let earlier = projection.pointer("/containerKeks/0/containerManifestHistory");
-    let earlier = earlier.and_then(Value::as_array).into_iter().flatten();
-    for bundle in earlier.chain(current) {
+    for bundle in earlier_states(projection).chain(current) {
         let signer = bundle.pointer("/event/event/signerUserId");
         if key(bundle) == current.and_then(key)
             && !signer.and_then(Value::as_str).is_some_and(is_admin)

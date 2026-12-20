@@ -6,7 +6,7 @@ use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 
 use super::names::{cached_group, folder_shared_with, metadata_folder};
-use super::recipients::{pin_identity, served};
+use super::recipients::{PHONE_ID, pin_identity, served};
 use super::*;
 use crate::tests_child_projection_fixtures::Reader;
 
@@ -188,10 +188,36 @@ fn a_former_admin_cannot_start_the_container_anew() {
     office.remove(ALICE, BOB, ADMIN_GRP);
     office.remove(ALICE, BOB, MEMBER_GRP);
     let bob = &office.people[BOB].actor;
-    let folder = metadata_folder(&office.groups.host, bob, &[Reader::Admin(&bob.target)]);
-    let forged = create(&[&folder])["metadataProjection"].clone();
-    let (error, _) = office.refusal(&forged);
-    assert!(error.contains(NOT_ALONE), "{error}");
+    let himself = [Reader::Admin(&bob.target)];
+    let forged = [(&himself[..], NOT_ALONE), (&[], CHOSEN_BY_OTHERS)].map(|(more, refused)| {
+        let folder = metadata_folder(&office.groups.host, bob, more);
+        (create(&[&folder])["metadataProjection"].clone(), refused)
+    });
+    for (forged, refused) in forged {
+        let (error, _) = office.refusal(&forged);
+        assert!(error.contains(refused), "{error}");
+    }
+    assert_eq!(office.incidents(), 1);
+}
+
+/// Verification looks a state up by its hash, and would find the second version.
+#[test]
+fn two_versions_of_one_state_are_refused() {
+    let mut office = Office::new(MEMBER_GRP);
+    let bob = Reader::Admin(&office.people[BOB].actor.target);
+    let folder = metadata_folder(&office.groups.host, &office.people[ALICE].actor, &[bob]);
+    let mut folder = create(&[&folder])["metadataProjection"].clone();
+    let signed = folder["path"][0].clone();
+    let grants = folder["path"][0]["state"]["directGrants"].as_array_mut();
+    grants
+        .unwrap()
+        .retain(|grant| grant["subjectType"] == "group");
+    folder["containerKeks"][0]["containerManifestHistory"] = json!([signed]);
+    let (error, _) = office.refusal(&folder);
+    assert!(
+        error.contains("only for the organization's metadata container"),
+        "{error}"
+    );
 }
 
 /// Another device changed the organization after the page read its directory. The
@@ -244,7 +270,7 @@ fn nobody_is_looked_up_for_a_state_that_no_admin_signed() {
     pin_identity(&office.groups.host, BOB_ID, &office.groups.fx.bob);
     let mut stranger = live_actor(&office.groups.fx.bob, ORG_ID);
     BOB_ID.clone_into(&mut stranger.author.signer_user_id);
-    stranger.author.signer_device_id = format!("device:phone:{}", "a".repeat(64));
+    stranger.author.signer_device_id = format!("device:{PHONE_ID}:{}", "a".repeat(64));
     let stray = metadata_folder(&office.groups.host, &stranger, &[]);
     let mut folder = office.folder();
     let mut stray = stray.bundle;
