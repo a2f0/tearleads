@@ -16,9 +16,9 @@ use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, seed_container};
 
-use super::containers::{
-    ContainerLanePageStep, ParentLaneBatchEntry, step_container_parent_lanes_batch,
-};
+use crate::sync::containers::step_container_parent_lanes_batch;
+
+use super::{ContainerLanePageStep, ParentLaneBatchEntry};
 
 const T: &str = "2026-04-01T00:00:00.000Z";
 

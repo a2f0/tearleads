@@ -24,8 +24,6 @@ mod containers_docs;
 mod containers_fence;
 mod containers_lane_parents;
 mod containers_membership;
-#[cfg(test)]
-mod containers_overtaken_tests;
 mod containers_restore;
 mod containers_root_crawl;
 mod containers_types;
@@ -102,8 +100,6 @@ pub mod document_sync_wire;
 pub mod document_write;
 /// Structured sync error taxonomy.
 pub mod error;
-#[cfg(test)]
-mod error_tests;
 /// Production [`coordinator::SyncLaneExecutor`] (`DefaultSyncLaneExecutor`) over real ports.
 pub mod executor;
 mod executor_attach;
@@ -149,6 +145,9 @@ mod executor_types;
 mod executor_workflows;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
+mod group_owners;
+#[cfg(test)]
+mod group_owners_tests;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
@@ -165,6 +164,17 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod organization_admins;
+#[cfg(test)]
+mod organization_admins_directory_tests;
+#[cfg(test)]
+mod organization_admins_folder_fixtures;
+#[cfg(test)]
+mod organization_admins_folder_tests;
+#[cfg(test)]
+mod organization_admins_other_org_tests;
+#[cfg(test)]
+mod organization_admins_tests;
 mod origin;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
@@ -216,7 +226,6 @@ mod step_attach_recover_tests;
 mod step_attach_stage;
 mod step_attach_upload;
 mod step_attach_upload_retry;
-/// Resumable reads of removed folders that a listing has named again.
 pub mod step_container_restore;
 #[cfg(test)]
 mod step_container_restore_fixtures;
@@ -254,6 +263,10 @@ mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;
+mod step_policy_warmup_authority;
+mod step_policy_warmup_pages;
+#[cfg(test)]
+mod step_policy_warmup_pages_tests;
 mod step_policy_warmup_verify;
 mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.

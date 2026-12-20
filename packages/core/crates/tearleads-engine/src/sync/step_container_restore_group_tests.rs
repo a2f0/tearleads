@@ -12,7 +12,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ADMINS, BOB, Organization, SIGNED_AT, TEAM};
+use crate::admin_group_commit_fixtures::{ADMINS, BOB, ORG, Organization, SIGNED_AT, TEAM};
 use crate::sync_container_test_helpers::{DynamicMockHttp, UserActor, authed_mock_client};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
@@ -60,9 +60,11 @@ impl Rejoined {
                 org.apply(&commit);
             }
             states.push(team_of(&mut org));
-            served.push(StringMap::from(
-                [ADMINS, TEAM].map(|id| (id.to_owned(), org.served_group(id))),
-            ));
+            served.push(StringMap::from([
+                (ORG.to_owned(), org.served("organization", ORG)),
+                (ADMINS.to_owned(), org.served_group(ADMINS)),
+                (TEAM.to_owned(), org.served_group(TEAM)),
+            ]));
             if last == REMOVED {
                 at_removal = Some(org);
             }
@@ -150,14 +152,8 @@ impl Rejoined {
             .iter()
             .zip(&self.served)
             .map(|(head, served)| {
-                let envelopes = json!({
-                    "principalType": "group",
-                    "principalId": TEAM,
-                    "epoch": head.key_epoch,
-                    "stateHash": head.state_hash,
-                    "envelopes": served.get(TEAM).unwrap()["currentMemberEnvelopes"],
-                });
-                (head.state_hash.clone(), envelopes)
+                let envelopes = &served.get(TEAM).unwrap()["currentMemberEnvelopes"];
+                (head.state_hash.clone(), envelopes.clone())
             })
             .collect();
         move |request| match request.url.split_once("/member-envelopes?stateHash=") {

@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
+use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::super::step_projection_checkpoints::{
@@ -109,6 +110,7 @@ impl ContainerMutationContext<'_> {
             self.signer_public_keys,
             self.group_policies,
         )?;
+        check_stored_group_owners(storage, projection, self.group_policies)?;
         advance_document_manifest_checkpoint(storage, projection, self.now_iso)
     }
 

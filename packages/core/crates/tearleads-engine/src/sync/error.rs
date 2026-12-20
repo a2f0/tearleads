@@ -372,3 +372,7 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
         body: parsed_body,
     }
 }
+
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod tests;

@@ -2,8 +2,7 @@
 
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 
-use super::SyncError;
-use super::error::{classify_http_error, parse_json_response_body};
+use super::{SyncError, classify_http_error, parse_json_response_body};
 
 fn resp(status: u16, content_type: Option<&str>, body: &[u8]) -> HttpResponse {
     HttpResponse {
