@@ -3,7 +3,8 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import {
-  listEngineAllDocuments,
+  createEngineDocumentList,
+  type EngineDocumentList,
   projectEngineDirectoryAndGroups,
 } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useRef, useState } from "react";
@@ -39,17 +40,15 @@ interface ProfileDisplayNameState {
 }
 
 async function loadLocalProfileDisplayNames(input: {
+  contacts: EngineDocumentList | null;
   documents: TearleadsRuntime["documents"];
-  engineClient: EngineClient | null;
   profileBindingsByLocalId: ReturnType<
     typeof getExplorerAttributionProfileBindingsByLocalId
   >;
 }): Promise<ReadonlyMap<string, string>> {
   let documents: Awaited<ReturnType<TearleadsRuntime["documents"]["list"]>>;
-  if (input.engineClient) {
-    const rows = await listEngineAllDocuments(input.engineClient, {
-      documentKind: "contact",
-    });
+  if (input.contacts) {
+    const rows = await input.contacts.read();
     documents = { rows, totalCount: rows.length };
   } else {
     documents = await input.documents.list({ documentKind: "contact" });
@@ -99,6 +98,9 @@ function startProfileDisplayNameLoad(input: {
 }): () => void {
   let cancelled = false;
   let loadSequence = 0;
+  const contacts = input.engineClient
+    ? createEngineDocumentList(input.engineClient, { documentKind: "contact" })
+    : null;
   let unsubscribe: () => void = () => undefined;
   const reportFailure = (error: unknown) => {
     if (!cancelled) {
@@ -135,8 +137,8 @@ function startProfileDisplayNameLoad(input: {
         const sequence = ++loadSequence;
         try {
           const next = await loadLocalProfileDisplayNames({
+            contacts,
             documents: input.tearleads.documents,
-            engineClient: input.engineClient,
             profileBindingsByLocalId,
           });
           if (!cancelled && sequence === loadSequence) {

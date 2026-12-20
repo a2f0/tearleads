@@ -14,11 +14,22 @@ impl Groups {
     /// state from before this device last wrote to them, and the incidents that
     /// were recorded for it.
     fn refusal_of_the_first_state(&mut self, operation: &str, change: &Value) -> (String, usize) {
-        let (id, _, url, _) = first_http(&self.ask(operation, change));
-        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let asked = self.ask(operation, change);
         let first = projection_batch(ORG_ID, &[&self.container]);
-        let done = deliver_json(&self.host, &mut self.state, id, 200, &first);
-        assert_eq!(done["effects"], json!([]), "{done}");
+        self.refusal_after_reading(&asked, &first)
+    }
+
+    /// The refusal to a change once the server has sent `answer` for the container
+    /// that the engine asked for, and the incidents that were recorded for it.
+    pub(super) fn refusal_after_reading(
+        &mut self,
+        asked: &Value,
+        answer: &Value,
+    ) -> (String, usize) {
+        let (id, _, url, _) = first_http(asked);
+        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let done = deliver_json(&self.host, &mut self.state, id, 200, answer);
+        assert_eq!(done["activeHttpRequestIds"], json!([]), "{done}");
         let result = &done["lastWorkflowResult"];
         assert_eq!(result["ok"], false, "{result}");
         let mut storage = HostStoragePort::new(&self.host);

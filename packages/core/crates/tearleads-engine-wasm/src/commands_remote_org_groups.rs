@@ -10,8 +10,9 @@ use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
     author_group_commit, directory_group_policies,
 };
-use tearleads_engine::admin::group_metadata::{assert_metadata_container, seal_group_name};
+use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::metadata_container::current_metadata_container;
 use tearleads_engine::admin::org_read_model::apply_committed_read_model_delta;
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSigningKeypair, JournalSubmitOutcome,
@@ -23,8 +24,6 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
-use tearleads_engine::sync::warm_missing_projection_device_signers;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 
 use crate::commands_remote_containers::{
@@ -147,17 +146,15 @@ fn finish_commit<H: EngineHostCallbacks>(
 }
 
 /// Seals the name of a new group with the current key of the organization's
-/// metadata container.
-///
-/// `projection` is the server's answer, which nothing has verified yet. Anyone can
-/// wrap a key to the caller, so a key that no signed manifest names could be the
-/// server's own.
+/// metadata container. `projection` is that container as the page holds it, which
+/// nothing has verified yet.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn seal_new_group_name<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
     executor: Option<&DefaultSyncLaneExecutor>,
     spec: &GroupCommitSpec,
     (name, projection): (&str, &Value),
@@ -171,34 +168,26 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         &spec.organization_state_hash,
         caller_keys,
     )?;
-    assert_metadata_container(projection, organization_id, &directory)?;
-    let group_policies = merge_group_policies(
-        &directory.policies,
-        executor.map(DefaultSyncLaneExecutor::group_policies),
-    );
     let mut signers = merge_signer_public_keys(
         &spec.signer_public_keys,
         executor.map(DefaultSyncLaneExecutor::signer_public_keys),
     );
-    warm_missing_projection_device_signers(
+    let container = current_metadata_container(
         storage,
         client.as_sync_client_mut(),
-        &[projection],
+        held,
+        projection,
+        &directory,
         &mut signers,
-        &mut Vec::new(),
         now_iso,
     )?;
-    // Whoever signs for a container's key knows it. The server could pass off a
-    // container of anyone else the caller trusts as the organization's.
-    signers.retain(|signer, _| directory.administrators.contains(&signer.writer_user_id));
-    accept_container_projection(storage, projection, &signers, &group_policies, now_iso)?;
     seal_group_name(
         &PureRustBulkCrypto,
         rng,
         organization_id,
         &spec.group_id,
         name,
-        projection,
+        &container,
         caller_keys,
     )
 }
@@ -276,6 +265,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
                     storage,
                     client,
                     rng,
+                    held,
                     executor.as_deref(),
                     spec,
                     (name, metadata_projection),

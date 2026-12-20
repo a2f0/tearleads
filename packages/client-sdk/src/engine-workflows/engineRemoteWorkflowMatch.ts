@@ -54,6 +54,19 @@ export function isEngineSyncHttpBusyError(error: unknown): boolean {
 }
 
 /**
+ * Whether the engine refused a change because the organization had moved on from
+ * what it was given, so that the same change can succeed after another read. Not if
+ * the server may have made the change.
+ */
+export function isOutdatedOrganizationError(error: unknown): boolean {
+  return (
+    error instanceof EngineRemoteWorkflowError &&
+    !error.serverMayHaveCommitted &&
+    /\bstale\b/iu.test(error.message)
+  );
+}
+
+/**
  * Whether the engine ended a workflow without its answer because the server
  * refused the session, and nothing it sent can have changed the server. The
  * engine renews the session by itself, so the same workflow can then succeed.

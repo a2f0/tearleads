@@ -55,11 +55,13 @@ pub use self::ack_verify::{
     parse_and_verify_container_create_ack, parse_and_verify_container_mutation_ack,
     parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
 };
-pub(crate) use self::ancestor_repair::fetch_single_container_projection;
 pub use self::ancestor_repair::{
     StaleDocumentContainer, carries_direct_grant, first_stale_document_container,
     first_stale_kek_level_id, projection_with_current_ancestors,
     repair_document_ancestors_standalone,
+};
+pub(crate) use self::ancestor_repair::{
+    fetch_single_container_projection, query_single_container_projection,
 };
 pub use self::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,

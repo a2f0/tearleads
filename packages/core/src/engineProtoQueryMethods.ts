@@ -14,11 +14,14 @@ import {
   mapPendingWritesResponse,
 } from "./engineProtoQueryListMappers";
 import {
+  buildDigestDocumentsRequest,
   buildListAllDocumentsRequest,
   buildListCalendarSourcesRequest,
   buildQueryCalendarRequest,
   buildSearchDocumentsRequest,
   mapCalendarItem,
+  mapDigestDocumentFoldersResponse,
+  mapDigestDocumentsResponse,
   mapListAllDocumentsResponse,
   mapListCalendarSourcesResponse,
   mapQueryCalendarResponse,
@@ -29,6 +32,8 @@ import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoQueryMethodKey =
   | "clearDownloadHistory"
+  | "digestDocumentFolders"
+  | "digestDocuments"
   | "dismissLocalSyncNotice"
   | "findDocumentSummary"
   | "listAllDocuments"
@@ -105,10 +110,49 @@ function createAsyncDocumentSummaryMethods(
   };
 }
 
+type DocumentDigestMethodKey = "digestDocumentFolders" | "digestDocuments";
+
+function createDocumentDigestMethods(
+  clients: EngineProtoClients,
+): Pick<SyncQueryProtoMethods, DocumentDigestMethodKey> {
+  return {
+    digestDocumentFolders() {
+      return mapDigestDocumentFoldersResponse(
+        clients.queries.digestDocumentFolders({}),
+      );
+    },
+    digestDocuments(options) {
+      return mapDigestDocumentsResponse(
+        clients.queries.digestDocuments(buildDigestDocumentsRequest(options)),
+      );
+    },
+  };
+}
+
+function createAsyncDocumentDigestMethods(
+  clients: AsyncEngineProtoClients,
+): Pick<AsyncQueryProtoMethods, DocumentDigestMethodKey> {
+  return {
+    async digestDocumentFolders() {
+      return mapDigestDocumentFoldersResponse(
+        await clients.queries.digestDocumentFolders({}),
+      );
+    },
+    async digestDocuments(options) {
+      return mapDigestDocumentsResponse(
+        await clients.queries.digestDocuments(
+          buildDigestDocumentsRequest(options),
+        ),
+      );
+    },
+  };
+}
+
 export function createQueryProtoMethods(
   clients: EngineProtoClients,
 ): SyncQueryProtoMethods {
   return {
+    ...createDocumentDigestMethods(clients),
     ...createDocumentSummaryMethods(clients),
     clearDownloadHistory() {
       const res = clients.queries.clearDownloadHistory({});
@@ -199,6 +243,7 @@ export function createAsyncQueryProtoMethods(
   clients: AsyncEngineProtoClients,
 ): AsyncQueryProtoMethods {
   return {
+    ...createAsyncDocumentDigestMethods(clients),
     ...createAsyncDocumentSummaryMethods(clients),
     async clearDownloadHistory() {
       const res = await clients.queries.clearDownloadHistory({});

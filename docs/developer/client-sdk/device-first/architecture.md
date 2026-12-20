@@ -27,10 +27,33 @@ Snapshot shape (subscribable, immutable):
 interface LocalProjectionSnapshot {
   ready: boolean;                       // local hydration done — never gated on auth/net
   containers: ReadonlyArray<ContainerNode>;
+  documentFolders?: ReadonlyMap<string | null, DocumentFolderFingerprints>;
   documentSummariesByContainerId: ReadonlyMap<string, ReadonlyArray<DocumentSummary>>;
-  linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 ```
+
+Every container that holds documents has fingerprints in `documentFolders`,
+and only the few containers that were active last have rows in
+`documentSummariesByContainerId`. A consumer compares the fingerprint it needs
+and never lists documents to find out:
+
+| Fingerprint | Changes when |
+| --- | --- |
+| `members` | a document enters or leaves the container |
+| `identities` | also when one gets its remote ID or another place of its own |
+
+They are made of IDs alone, because the engine computes them after every change.
+The view calls its listeners after every change too, also one that moved none of
+these. Explorer then reads its item windows and Recovery again, and Notes asks its
+own list for what changed.
+
+A container without rows can still hold documents.
+
+A list that shows every document of a kind, such as Notes, holds its rows in
+[`createEngineDocumentList`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentList.ts).
+Each document belongs to one shard for good, so the list compares a fingerprint
+for each shard and reads again only the shards that changed. A caller of
+`listEngineAllDocuments` gets every matching document unless it states a limit.
 
 Hydration and key methods:
 
