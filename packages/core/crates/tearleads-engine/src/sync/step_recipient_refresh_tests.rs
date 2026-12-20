@@ -403,14 +403,26 @@ fn a_directory_may_not_name_a_group_older_than_the_one_verified() {
     let (asked, unaware) = team.read_directory_on_the_page(&[BEFORE]);
     assert_eq!((asked, unaware.is_ok()), (1, true), "{unaware:?}");
 
-    team.read_folder_shared_with(AFTER, "ctr-after").unwrap();
+    team.read_history_on_the_page();
     let (asked, withheld) = team.read_directory_on_the_page(&[BEFORE; 3]);
     assert_eq!(asked, 3);
     assert_refused("directory", withheld, KeyingVerificationCode::Rollback);
 
-    // The lane may have read the group while the directory was on its way.
+    // The group may have been read while the directory was on its way.
     let (asked, overtaken) = team.read_directory_on_the_page(&[BEFORE, AFTER]);
     assert_eq!((asked, overtaken.is_ok()), (2, true), "{overtaken:?}");
+}
+
+/// The lane reads the directory too, to see who may sign for the group.
+#[test]
+fn the_page_takes_no_older_directory_than_the_lane_has_read() {
+    let mut team = Team::new();
+    team.read_folder_shared_with(AFTER, "ctr-after").unwrap();
+    let (asked, withheld) = team.read_directory_on_the_page(&[BEFORE]);
+    assert_eq!(asked, 1);
+    assert_refused("directory", withheld, KeyingVerificationCode::Rollback);
+    let (_, current) = team.read_directory_on_the_page(&[AFTER]);
+    current.unwrap();
 }
 
 /// Other operations move the checkpoint of the organization twice, and then that

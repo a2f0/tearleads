@@ -29,7 +29,6 @@ use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
     init_group,
 };
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, ack_from_mutation_request,
@@ -39,7 +38,6 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::crypto_dek::unwrap_document_dek_from_targets;
-use super::crypto_kek::{ContainerKekKeyringWire, open_container_kek_keyring};
 use super::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_ops::{
@@ -51,6 +49,7 @@ use super::http::SessionContext;
 use super::mutations::{
     ContainerMutationAuthor, ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
+use super::organization_admins_folder_fixtures::keys_in;
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_recipient_refresh_fixtures::{
@@ -112,20 +111,7 @@ impl Install {
         let signer = alice.root_signer();
         let admins = init_group(&mut rng, &signer, ADMIN_GRP, &alice);
         let members = init_group(&mut rng, &signer, MEMBER_GRP, &alice);
-        let directory = build_initial_organization_policy(
-            &mut rng,
-            &signer,
-            &InitialOrgPolicyInput {
-                organization_id: ORG_ID,
-                admin_group_id: ADMIN_GRP,
-                member_group_id: MEMBER_GRP,
-                group_heads: &[admins.head.clone(), members.head.clone()],
-                founder_projection: &alice.projection("admin"),
-                founder_target: &alice.target(),
-                signed_at: NOW_ISO,
-            },
-        )
-        .unwrap();
+        let directory = founded_by(&alice, ORG_ID, [&admins.head, &members.head]);
         let mut server = MockRosterHttp::new();
         server.register_user(&alice);
         server.register_policy("organization", ORG_ID, &[&directory]);
@@ -302,23 +288,7 @@ impl Install {
                 ) else {
                     continue;
                 };
-                let keyring = &body["keyring"];
-                let wire = ContainerKekKeyringWire {
-                    version: 1,
-                    sealing_suite: text(keyring, "sealingSuite"),
-                    container_id: text(keyring, "containerId"),
-                    container_key_epoch_id: text(keyring, "containerKeyEpochId"),
-                    iv: text(keyring, "iv"),
-                    sealed: text(keyring, "sealed"),
-                };
-                let epoch = u32::try_from(body["keyEpoch"]["keyEpoch"].as_u64().unwrap()).unwrap();
-                for older in
-                    open_container_kek_keyring(&PureRustBulkCrypto, &wire, epoch, &folder_key)
-                        .unwrap()
-                {
-                    let _ = opened.insert(older.container_key_epoch_id, older.key_material);
-                }
-                let _ = opened.insert(text(&body["keyEpoch"], "id"), folder_key);
+                opened.extend(keys_in(body, folder_key));
             }
         }
         opened
@@ -382,6 +352,28 @@ fn read_on_the_page(
         },
     )
     .unwrap();
+}
+
+/// The first policy of `organization_id` as `founder` would found it.
+pub(super) fn founded_by(
+    founder: &RosterUser,
+    organization_id: &str,
+    [admins, members]: [&PrincipalHeadRef; 2],
+) -> SignedPrincipalPolicyOutput {
+    build_initial_organization_policy(
+        &mut TestRng(71),
+        &founder.root_signer(),
+        &InitialOrgPolicyInput {
+            organization_id,
+            admin_group_id: &admins.principal_id,
+            member_group_id: &members.principal_id,
+            group_heads: &[admins.clone(), members.clone()],
+            founder_projection: &founder.projection("admin"),
+            founder_target: &founder.target(),
+            signed_at: NOW_ISO,
+        },
+    )
+    .unwrap()
 }
 
 /// The next state of a group that has only `founder` in it, signed by `signer` as

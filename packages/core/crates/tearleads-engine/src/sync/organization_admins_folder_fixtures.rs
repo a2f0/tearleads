@@ -24,7 +24,8 @@ use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
 use super::crypto_kek::{
-    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
+    ContainerKekKeyringWire, compute_container_kek_material_id,
+    derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
 };
 use super::executor_doc_ops::{SignedDocumentCreatePlan, create_document_in_container};
 use super::mutations::plan_helpers::build_speculative_kek_level;
@@ -40,6 +41,7 @@ use super::organization_admins_tests::{FOLDER, Install};
 use super::projections_wire::HeldProjectionCitations;
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::run_step_machine_blocking;
+use super::step_machine_repair_tests::seed_queued_doc;
 use super::step_recipient_refresh_fixtures::CLOCK;
 
 pub(super) const LOCAL: &str = "local-existing";
@@ -114,33 +116,16 @@ impl SignedByEve {
         state["referencedPrincipalHeads"] = heads;
         let derived = derive_container_manifest_from_state(&state).unwrap();
 
+        let wraps = wraps_for_everyone(
+            &mut rng,
+            &state,
+            &derived.manifest_hash,
+            parent_level,
+            parent,
+            alice,
+            group,
+        );
         let parent_epoch_id = parent_level["containerKeyEpochId"].as_str().unwrap();
-        let mut wraps = vec![
-            build_container_parent_wrap(
-                &mut rng,
-                &epoch_id,
-                &derived.manifest_hash,
-                parent_level["containerId"].as_str().unwrap(),
-                parent_epoch_id,
-                parent_level["keyEpochHash"].as_str().unwrap(),
-                parent["state"]["containerKeyPublicKey"].as_str().unwrap(),
-                &SERVER_KEY,
-            )
-            .unwrap()
-            .0,
-        ];
-        for grant in state["directGrants"].as_array().unwrap() {
-            let (to, rng) = (&derived.manifest_hash, &mut rng);
-            wraps.push(if grant["subjectType"] == "group" {
-                build_container_group_wrap(rng, &epoch_id, to, group, &SERVER_KEY)
-                    .unwrap()
-                    .0
-            } else {
-                build_container_user_wrap(rng, &epoch_id, to, &alice.target, &SERVER_KEY)
-                    .unwrap()
-                    .0
-            });
-        }
         let mut history = vec![leaf.clone()];
         history.extend(
             level["containerManifestHistory"]
@@ -168,26 +153,79 @@ impl SignedByEve {
         )
         .unwrap();
         let mut projection = folder.clone();
-        *projection["path"]
-            .as_array_mut()
-            .unwrap()
-            .last_mut()
-            .unwrap() = json!({
+        let leaf = json!({
             "event": { "body": body, "event": signed.event, "eventHash": signed.event_hash },
             "manifest": derived.manifest,
             "manifestHash": derived.manifest_hash,
             "state": derived.state,
         });
-        *projection["containerKeks"]
-            .as_array_mut()
-            .unwrap()
-            .last_mut()
-            .unwrap() = next_level;
+        for (list, newest) in [("path", leaf), ("containerKeks", next_level)] {
+            *projection[list].as_array_mut().unwrap().last_mut().unwrap() = newest;
+        }
         Self {
             projection,
             keys: StringMap::from([(epoch_id, Zeroizing::new(SERVER_KEY))]),
         }
     }
+}
+
+/// [`SERVER_KEY`] for the folder above and for everyone the folder is shared with.
+fn wraps_for_everyone(
+    rng: &mut SplitMixRng,
+    state: &Value,
+    manifest_hash: &str,
+    parent_level: &Value,
+    parent: &Value,
+    alice: &UserActor,
+    group: &GroupPrincipalPolicyRef,
+) -> Vec<Value> {
+    let epoch_id = state["containerKeyEpochId"].as_str().unwrap();
+    let mut wraps = vec![
+        build_container_parent_wrap(
+            rng,
+            epoch_id,
+            manifest_hash,
+            parent_level["containerId"].as_str().unwrap(),
+            parent_level["containerKeyEpochId"].as_str().unwrap(),
+            parent_level["keyEpochHash"].as_str().unwrap(),
+            parent["state"]["containerKeyPublicKey"].as_str().unwrap(),
+            &SERVER_KEY,
+        )
+        .unwrap()
+        .0,
+    ];
+    for grant in state["directGrants"].as_array().unwrap() {
+        let wrap = if grant["subjectType"] == "group" {
+            build_container_group_wrap(rng, epoch_id, manifest_hash, group, &SERVER_KEY)
+                .map(|it| it.0)
+        } else {
+            build_container_user_wrap(rng, epoch_id, manifest_hash, &alice.target, &SERVER_KEY)
+                .map(|it| it.0)
+        };
+        wraps.push(wrap.unwrap());
+    }
+    wraps
+}
+
+/// The folder keys in `rekey`, by epoch. `key` is the newest, which opens the rest.
+pub(super) fn keys_in(rekey: &Value, key: Zeroizing<[u8; 32]>) -> StringMap<Zeroizing<[u8; 32]>> {
+    let text = |value: &Value, name: &str| value[name].as_str().unwrap().to_owned();
+    let keyring = &rekey["keyring"];
+    let wire = ContainerKekKeyringWire {
+        version: 1,
+        sealing_suite: text(keyring, "sealingSuite"),
+        container_id: text(keyring, "containerId"),
+        container_key_epoch_id: text(keyring, "containerKeyEpochId"),
+        iv: text(keyring, "iv"),
+        sealed: text(keyring, "sealed"),
+    };
+    let epoch = u32::try_from(rekey["keyEpoch"]["keyEpoch"].as_u64().unwrap()).unwrap();
+    let mut keys = StringMap::new();
+    for older in open_container_kek_keyring(&PureRustBulkCrypto, &wire, epoch, &key).unwrap() {
+        let _ = keys.insert(older.container_key_epoch_id, older.key_material);
+    }
+    let _ = keys.insert(text(&rekey["keyEpoch"], "id"), key);
+    keys
 }
 
 /// What the server answers for `document` while its folder is at `folder`.
@@ -255,6 +293,15 @@ fn accepted(document: &SignedDocumentCreatePlan, request: &HttpRequest) -> Value
 }
 
 impl Install {
+    /// A document in `folder` that the lane has read and the user has edited.
+    pub(super) fn edit_a_document(&mut self, folder: &Value) -> SignedDocumentCreatePlan {
+        let document = self.document_in(folder, 1);
+        let update = "11111111-2222-4333-8444-5555555555e7";
+        seed_queued_doc(&mut self.db, LOCAL, &document.document_id, update);
+        self.sync(&document, folder, true).1.unwrap();
+        document
+    }
+
     /// The server says that the folders and `document` changed, so the lane drops
     /// what it holds of them, as it does for every such event.
     pub(super) fn hear_of_a_change(&mut self, document: &SignedDocumentCreatePlan) {

@@ -9,6 +9,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 
 use super::SyncError;
 use super::executor_principal_signers::{ReferencedGroupTarget, resolve_policy_signers_for_bundle};
+use super::executor_principals::StagedPolicyCheckpoint;
 use super::organization_admins::{CitedAuthority, OrganizationAdmins, OrganizationDirectory};
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_policy_warmup::{
@@ -150,6 +151,15 @@ impl GroupPolicyWarmupStep {
         )?;
         match OrganizationDirectory::verify(bundle, &organization_id, &signers, existing_cp) {
             Ok(directory) => {
+                let head = directory.head();
+                self.staged.stage_checkpoint(StagedPolicyCheckpoint {
+                    principal_type: "organization",
+                    principal_id: organization_id.clone(),
+                    organization_id: organization_id.clone(),
+                    version: i64::try_from(head.version)
+                        .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?,
+                    state_hash: head.state_hash.clone(),
+                });
                 let named = OrganizationAuthority::Named(directory);
                 let _ = self.authorities.insert(organization_id, named);
                 self.resume_child(deps, author_uid)

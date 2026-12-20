@@ -25,6 +25,7 @@ use super::principal_sync::ExpectedPrincipalHead;
 
 #[derive(Debug)]
 pub(super) struct StagedPolicyCheckpoint {
+    pub(super) principal_type: &'static str,
     pub(super) principal_id: String,
     pub(super) organization_id: String,
     pub(super) version: i64,
@@ -41,6 +42,21 @@ pub(super) struct StagedGroupPolicyWarmup {
         tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
     pub(super) authority_parents: BTreeMap<String, String>,
+}
+
+impl StagedGroupPolicyWarmup {
+    /// Stages the newest state of each policy. One pass can read a policy again and
+    /// get an older answer than before.
+    pub(super) fn stage_checkpoint(&mut self, checkpoint: StagedPolicyCheckpoint) {
+        let is_older = self.checkpoints.iter().any(|staged| {
+            staged.principal_type == checkpoint.principal_type
+                && staged.principal_id == checkpoint.principal_id
+                && staged.version > checkpoint.version
+        });
+        if !is_older {
+            self.checkpoints.push(checkpoint);
+        }
+    }
 }
 
 impl std::fmt::Debug for StagedGroupPolicyWarmup {
@@ -67,11 +83,15 @@ pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
     if !staged.checkpoints.is_empty() {
         run_in_savepoint(storage, "commit_group_policies", |tx| {
             for cp in &staged.checkpoints {
-                let _ =
-                    pin_principal_policy_owner(tx, "group", &cp.principal_id, &cp.organization_id)?;
+                let _ = pin_principal_policy_owner(
+                    tx,
+                    cp.principal_type,
+                    &cp.principal_id,
+                    &cp.organization_id,
+                )?;
                 let _ = advance_principal_policy_checkpoint(
                     tx,
-                    "group",
+                    cp.principal_type,
                     &cp.principal_id,
                     &cp.organization_id,
                     cp.version,

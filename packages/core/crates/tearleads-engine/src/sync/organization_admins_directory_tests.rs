@@ -2,13 +2,14 @@
 //! picks or makes up the organization's policy as well.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
+
+use serde_json::json;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::policy_mutations::{
     OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
-};
-use crate::admin::policy_mutations_ops::{
-    InitialOrgPolicyInput, build_initial_organization_policy,
 };
 use crate::admin::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, SignedPrincipalPolicyOutput,
@@ -21,7 +22,13 @@ use crate::admin_roster_vouching_fixtures::{
 use crate::test_support::{TestRng, open_chacha_db};
 
 use super::SyncError;
-use super::organization_admins_tests::{FOREIGN, Install, actor, signed_from_outside};
+use super::executor_principals::{StagedGroupPolicyWarmup, StagedPolicyCheckpoint};
+use super::organization_admins_folder_fixtures::CHILD;
+use super::organization_admins_tests::{
+    FOLDER, FOREIGN, Install, actor, founded_by, signed_from_outside,
+};
+use super::step_projection::ProjectionTarget;
+use super::step_projection_codec::verify_and_filter_staged_batch;
 use super::step_repair_stale_tests::lane_of;
 
 const OTHER_ORG: &str = "77777777-7777-4777-8777-777777777777";
@@ -36,29 +43,6 @@ impl Install {
 
     fn serve_directory(&mut self, states: &[&SignedPrincipalPolicyOutput]) {
         self.server.register_policy("organization", ORG_ID, states);
-    }
-
-    /// The first policy of `organization_id` as `founder` would found it.
-    fn founded_by(
-        &self,
-        founder: &RosterUser,
-        organization_id: &str,
-        admins: &PrincipalHeadRef,
-    ) -> SignedPrincipalPolicyOutput {
-        build_initial_organization_policy(
-            &mut TestRng(71),
-            &founder.root_signer(),
-            &InitialOrgPolicyInput {
-                organization_id,
-                admin_group_id: &admins.principal_id,
-                member_group_id: self.group,
-                group_heads: &[admins.clone(), self.held.head.clone()],
-                founder_projection: &founder.projection("admin"),
-                founder_target: &founder.target(),
-                signed_at: NOW_ISO,
-            },
-        )
-        .unwrap()
     }
 
     /// The policy that follows `current`, whose admins `before` are. It names
@@ -123,7 +107,11 @@ fn a_new_device_refuses_a_directory_with_another_founder() {
         let mut install = Install::new("group-authority-founder", group);
         install.on_a_new_device();
         install.serve_the_forgery();
-        let directory = install.founded_by(&install.eve, ORG_ID, &install.foreign.head);
+        let directory = founded_by(
+            &install.eve,
+            ORG_ID,
+            [&install.foreign.head, &install.held.head],
+        );
         install.serve_directory(&[&directory]);
         install.assert_refused(group, &format!("group {group} was not founded by"));
     }
@@ -172,7 +160,7 @@ fn a_new_device_refuses_the_directory_of_another_organization() {
         &alice.enc_sk,
     );
     let forged = signed_from_outside(&install.held, alice, eve, &with_eve.head, eve);
-    let directory = install.founded_by(alice, OTHER_ORG, &with_eve.head);
+    let directory = founded_by(alice, OTHER_ORG, [&with_eve.head, &install.held.head]);
     install.serve_the_forgery();
     let held = install.held.clone();
     let server = &mut install.server;
@@ -182,6 +170,20 @@ fn a_new_device_refuses_the_directory_of_another_organization() {
     let path = |id: &str| format!("/principals/organization/{id}/policy");
     let other = server.policies[&path(OTHER_ORG)].clone();
     let _ = server.policies.insert(path(ORG_ID), other);
+    install.assert_refused(ORG_ID, "is of another principal");
+}
+
+/// The Admins group's policy is signed as it should be, but says nothing about the
+/// organization.
+#[test]
+fn a_new_device_refuses_a_group_in_place_of_the_directory() {
+    let mut install = Install::new("group-authority-no-directory", MEMBER_GRP);
+    install.on_a_new_device();
+    install.serve_the_forgery();
+    let policies = &mut install.server.policies;
+    let admins = policies[&format!("/principals/group/{ADMIN_GRP}/policy")].clone();
+    let path = format!("/principals/organization/{ORG_ID}/policy");
+    let _ = policies.insert(path, admins);
     install.assert_refused(ORG_ID, "is of another principal");
 }
 
@@ -322,4 +324,103 @@ fn an_answer_that_stays_outdated_is_refused() {
         world.install.assert_refused(refused, reason);
         assert_eq!(world.asked_for("/principals/organization/"), 3);
     }
+}
+
+/// Sync is the only reader of the policy on a device whose user never opens the
+/// organization page.
+#[test]
+fn a_device_remembers_the_directory_that_it_read() {
+    let mut world = SignedByAnAdmin::new("group-authority-remembers");
+    world.install.read_folder();
+    let install = &mut world.install;
+    let eve = &install.eve;
+    let admins = &install.foreign.head;
+    let made_up = founded_by(eve, ORG_ID, [admins, &install.held.head]);
+    let second = install.next_directory(eve, &made_up, &[eve], admins);
+    let first = install.directory.clone();
+    for (served, code) in [
+        (vec![&*first], KeyingVerificationCode::Rollback),
+        (
+            vec![&made_up, &second],
+            KeyingVerificationCode::Equivocation,
+        ),
+    ] {
+        install.serve_directory(&served);
+        install.restart();
+        let read = install.read_folder_while(|_, _| ());
+        let Err(SyncError::Keying(refusal)) = &read else {
+            panic!("expected {code:?}: {read:?}");
+        };
+        assert_eq!(
+            refusal.kind,
+            KeyingRefusalKind::Verification(code),
+            "{refusal:?}"
+        );
+        let reported = BTreeSet::from_iter(install.reported());
+        assert_eq!(reported, BTreeSet::from([ORG_ID.to_owned()]));
+    }
+}
+
+/// Replicas can answer in any order, so the second answer may be the older one.
+#[test]
+fn an_older_answer_does_not_replace_the_directory_that_was_read_before() {
+    let mut world = SignedByAnAdmin::new("group-authority-order");
+    world.admins_group(false)(&mut world.install.server);
+    let older = world.organization(false);
+    let newer = (world.organization(true), world.admins_group(true));
+    let mut asked = 0;
+    let read = world.install.read_folder_while(|server, url| {
+        if url.contains("/principals/organization/") {
+            asked += 1;
+            if asked == 2 {
+                older(server);
+            } else if asked == 3 {
+                newer.0(server);
+                newer.1(server);
+            }
+        }
+    });
+    read.unwrap();
+    assert_eq!(asked, 3);
+    assert_eq!(world.install.checkpoint(MEMBER_GRP), Some(2));
+}
+
+/// The server adds a folder that nobody signed to an answer. That must not make
+/// the device forget the directory, nor remember one that only this folder needs.
+#[test]
+fn a_rejected_second_folder_does_not_undo_the_directory() {
+    let mut world = SignedByAnAdmin::new("group-authority-batch");
+    world.install.read_folder();
+    let folder = world.install.folder.current.clone();
+    let mut staged = StagedGroupPolicyWarmup::default();
+    for (principal_type, id) in [
+        ("organization", ORG_ID),
+        ("organization", OTHER_ORG),
+        ("group", MEMBER_GRP),
+        ("group", FOREIGN),
+    ] {
+        staged.stage_checkpoint(StagedPolicyCheckpoint {
+            principal_type,
+            principal_id: id.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            version: 1,
+            state_hash: "a".repeat(64),
+        });
+    }
+    let target = ProjectionTarget::ContainerBatch {
+        primary_id: FOLDER.to_owned(),
+        extra_ids: vec![CHILD.to_owned()],
+    };
+    let unsigned = vec![(CHILD.to_owned(), json!({}))];
+    let (_, signers, _, groups, _) = world.install.lane.split_trust_mut();
+    let accepted =
+        verify_and_filter_staged_batch(&target, &folder, unsigned, &mut staged, signers, groups);
+    let accepted = accepted.unwrap().into_iter().map(|(id, _)| id);
+    assert_eq!(Vec::from_iter(accepted), [""; 0]);
+    let kept: Vec<_> = staged
+        .checkpoints
+        .iter()
+        .map(|it| &*it.principal_id)
+        .collect();
+    assert_eq!(kept, [ORG_ID, MEMBER_GRP]);
 }

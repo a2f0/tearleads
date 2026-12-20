@@ -409,6 +409,9 @@ pub(super) fn verify_and_filter_staged_batch(
         for (_, eproj) in &verified_extras {
             collect_projection_group_refs(eproj, &mut refs);
         }
+        let organizations = tearleads_core::canonical::collect_btree_set(
+            refs.iter().map(|r| r.organization_id.clone()),
+        );
         let mut allowed = tearleads_core::canonical::collect_btree_set(
             refs.into_iter().map(|r| r.head.principal_id),
         );
@@ -417,9 +420,14 @@ pub(super) fn verify_and_filter_staged_batch(
             .filter_map(|pid| staged.authority_parents.get(pid).cloned())
             .collect();
         allowed.extend(parents);
-        staged
-            .checkpoints
-            .retain(|cp| allowed.contains(&cp.principal_id));
+        staged.checkpoints.retain(|cp| {
+            let kept = if cp.principal_type == "organization" {
+                &organizations
+            } else {
+                &allowed
+            };
+            kept.contains(&cp.principal_id)
+        });
         let mut kept_policies = tearleads_core::canonical::StringMap::new();
         for (pid, pol) in std::mem::take(&mut staged.policies) {
             if allowed.contains(&pid) {

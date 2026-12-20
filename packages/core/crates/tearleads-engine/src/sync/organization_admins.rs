@@ -12,7 +12,8 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::SyncError;
 use super::executor_principals::build_external_authority_json;
 use super::principal_sync::{
-    ExpectedPrincipalHead, PrincipalPolicySignerKey, verify_principal_policy_bundle_json,
+    ExpectedPrincipalHead, PrincipalPolicySignerKey, VerifiedPrincipalPolicyHead,
+    verify_principal_policy_bundle_json,
 };
 use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 
@@ -85,6 +86,7 @@ impl CitedAuthority {
 /// What an organization's verified policy says about its Admins group.
 #[derive(Debug, Clone)]
 pub(super) struct OrganizationDirectory {
+    head: VerifiedPrincipalPolicyHead,
     /// Signer of the policy's first state.
     founder_user_id: String,
     admins: ExpectedPrincipalHead,
@@ -101,18 +103,21 @@ impl OrganizationDirectory {
         existing_cp: &PrincipalPolicyCheckpoint,
     ) -> Result<Self, SyncError> {
         let head = verify_principal_policy_bundle_json(bundle, signers, None, None, existing_cp)?;
+        let of_another = || {
+            unauthorized(format!(
+                "the policy served for organization {organization_id} is of another principal"
+            ))
+        };
+        if head.principal_type != "organization" || head.principal_id != organization_id {
+            return Err(of_another());
+        }
         let payload = bundle
             .pointer("/currentPayload/ciphertext")
             .and_then(Value::as_str)
             .ok_or_else(|| SyncError::protocol("organization policy missing its directory"))?;
         let descriptor = parse_organization_authority_descriptor(payload)?;
-        if head.principal_type != "organization"
-            || head.principal_id != organization_id
-            || descriptor.organization_id != organization_id
-        {
-            return Err(unauthorized(format!(
-                "the policy served for organization {organization_id} is of another principal"
-            )));
+        if descriptor.organization_id != organization_id {
+            return Err(of_another());
         }
         let admins = descriptor
             .group_heads
@@ -123,9 +128,15 @@ impl OrganizationDirectory {
             .ok_or_else(|| SyncError::protocol("organization policy names no founder"))?
             .to_owned();
         Ok(Self {
+            head,
             founder_user_id,
             admins: expected(admins),
         })
+    }
+
+    /// The policy's own state.
+    pub(super) const fn head(&self) -> &VerifiedPrincipalPolicyHead {
+        &self.head
     }
 
     /// The Admins group's state that the directory records.

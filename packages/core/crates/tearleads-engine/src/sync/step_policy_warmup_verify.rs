@@ -1,4 +1,5 @@
-//! Policy bundle response handling, signature verification, and historical member-envelope target resolution for
+//! Policy bundle response handling, signature verification, and historical
+//! member-envelope target resolution for
 //! [`super::step_policy_warmup::GroupPolicyWarmupStep`].
 
 use std::collections::BTreeSet;
@@ -324,6 +325,8 @@ impl GroupPolicyWarmupStep {
         mut refresh: Box<SelfKeyEpochRefreshStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        // The group is verified. What can be refused now is the user's own chain.
+        self.checking = None;
         match refresh.step(deps, incoming)? {
             SyncStepProgress::NeedHttp(req) => {
                 self.sub = PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
@@ -371,7 +374,8 @@ impl GroupPolicyWarmupStep {
         head_state_hash: String,
         policy_ref: GroupPrincipalPolicyRef,
     ) {
-        self.staged.checkpoints.push(StagedPolicyCheckpoint {
+        self.staged.stage_checkpoint(StagedPolicyCheckpoint {
+            principal_type: "group",
             principal_id: principal_id.to_owned(),
             organization_id: organization_id.to_owned(),
             version: ver_i64,

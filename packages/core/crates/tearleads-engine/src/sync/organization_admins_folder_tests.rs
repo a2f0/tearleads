@@ -2,10 +2,13 @@
 //! the state it forged for a group of the organization names.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
 use crate::admin_group_commit_fixtures::SIGNED_AT;
@@ -16,29 +19,18 @@ use crate::sync_container_test_helpers::SplitMixRng;
 
 use super::SyncError;
 use super::crypto_dek::open_document_dek_keyring;
-use super::crypto_kek::{
-    ContainerKekKeyringWire, open_container_kek_keyring, unwrap_container_kek_parent_wrap,
-};
+use super::crypto_kek::unwrap_container_kek_parent_wrap;
 use super::mutations::rebase_container_writer_projection;
 use super::organization_admins_folder_fixtures::{
-    CHILD, LOCAL, SERVER_KEY, SignedByEve, opened_key, urls,
+    CHILD, LOCAL, SERVER_KEY, SignedByEve, keys_in, opened_key, urls,
 };
 use super::organization_admins_tests::{FOLDER, Install, actor, group_ref};
-use super::step_machine_repair_tests::seed_queued_doc;
 
-fn refuses_a_folder_signed_by_eve(name: &str, group: &'static str) {
-    let mut install = Install::new(name, group);
+fn refuses_a_folder_signed_by_eve(group: &'static str) {
+    let mut install = Install::new("group-authority-folder", group);
     install.read_folder();
     let before = install.folder.current.clone();
-    let document = install.document_in(&before, 1);
-    seed_queued_doc(
-        &mut install.db,
-        LOCAL,
-        &document.document_id,
-        "11111111-2222-4333-8444-5555555555e7",
-    );
-    let (_, opened) = install.sync(&document, &before, true);
-    opened.unwrap();
+    let document = install.edit_a_document(&before);
 
     install.serve_the_forgery();
     install.hear_of_a_change(&document);
@@ -108,31 +100,20 @@ fn refuses_a_folder_signed_by_eve(name: &str, group: &'static str) {
 }
 
 #[test]
-fn a_folder_signed_by_a_forged_administrator_is_refused() {
-    refuses_a_folder_signed_by_eve("group-authority-folder-admins", ADMIN_GRP);
-}
-
-#[test]
-fn a_folder_signed_by_a_forged_member_is_refused() {
-    refuses_a_folder_signed_by_eve("group-authority-folder-members", MEMBER_GRP);
+fn a_folder_signed_by_a_forged_administrator_or_member_is_refused() {
+    for group in [ADMIN_GRP, MEMBER_GRP] {
+        refuses_a_folder_signed_by_eve(group);
+    }
 }
 
 /// Eve signs the shared folder only. A folder in it then has an outdated key, and
 /// the client replaces that key itself when the user edits a document there.
-fn gives_no_key_of_a_child_folder(name: &str, group: &'static str) {
-    let mut install = Install::new(name, group);
+fn gives_no_key_of_a_child_folder(group: &'static str) {
+    let mut install = Install::new("group-authority-child", group);
     install.read_folder();
     let shared = install.folder.current.clone();
     let child = folder_in(&mut SplitMixRng(0xC41D), &shared, CHILD, &install.alice);
-    let document = install.document_in(&child, 1);
-    seed_queued_doc(
-        &mut install.db,
-        LOCAL,
-        &document.document_id,
-        "11111111-2222-4333-8444-5555555555e8",
-    );
-    let (_, opened) = install.sync(&document, &child, true);
-    opened.unwrap();
+    let document = install.edit_a_document(&child);
 
     install.serve_the_forgery();
     install.hear_of_a_change(&document);
@@ -172,47 +153,23 @@ fn child_keys(rekey: &Value) -> StringMap<Zeroizing<[u8; 32]>> {
         &text(wrap, "wrappedKey"),
     )
     .unwrap();
-    let keyring = &rekey["keyring"];
-    let wire = ContainerKekKeyringWire {
-        version: 1,
-        sealing_suite: text(keyring, "sealingSuite"),
-        container_id: text(keyring, "containerId"),
-        container_key_epoch_id: text(keyring, "containerKeyEpochId"),
-        iv: text(keyring, "iv"),
-        sealed: text(keyring, "sealed"),
-    };
-    let epoch = u32::try_from(rekey["keyEpoch"]["keyEpoch"].as_u64().unwrap()).unwrap();
-    let mut keys = StringMap::new();
-    for older in open_container_kek_keyring(&PureRustBulkCrypto, &wire, epoch, &key).unwrap() {
-        let _ = keys.insert(older.container_key_epoch_id, older.key_material);
+    keys_in(rekey, key)
+}
+
+#[test]
+fn a_child_of_a_folder_that_a_forged_member_signed_gets_no_new_key() {
+    for group in [ADMIN_GRP, MEMBER_GRP] {
+        gives_no_key_of_a_child_folder(group);
     }
-    let _ = keys.insert(text(&rekey["keyEpoch"], "id"), key);
-    keys
-}
-
-#[test]
-fn a_child_of_a_folder_signed_by_a_forged_administrator_gets_no_new_key() {
-    gives_no_key_of_a_child_folder("group-authority-child-admins", ADMIN_GRP);
-}
-
-#[test]
-fn a_child_of_a_folder_signed_by_a_forged_member_gets_no_new_key() {
-    gives_no_key_of_a_child_folder("group-authority-child-members", MEMBER_GRP);
 }
 
 /// A device that took the forged state before clients refused it has the state's
 /// version on record. It stops at the group, whatever the server answers now.
-fn stops_at_a_group_it_took_a_forgery_of(name: &str, group: &'static str) {
-    let mut install = Install::new(name, group);
+fn stops_at_a_group_it_took_a_forgery_of(group: &'static str) {
+    let mut install = Install::new("group-authority-taken", group);
     install.read_folder();
     let folder = install.folder.current.clone();
-    let document = install.document_in(&folder, 1);
-    seed_queued_doc(
-        &mut install.db,
-        LOCAL,
-        &document.document_id,
-        "11111111-2222-4333-8444-5555555555e9",
-    );
+    let document = install.edit_a_document(&folder);
     let taken = install.forged.head.state_hash.clone();
     let _ = advance_principal_policy_checkpoint(
         &mut install.db,
@@ -225,18 +182,27 @@ fn stops_at_a_group_it_took_a_forgery_of(name: &str, group: &'static str) {
     )
     .unwrap();
 
-    for forges_again in [false, true] {
+    // The incident's guidance depends on the code: a server that is repaired looks
+    // as if it went backwards.
+    for (forges_again, code) in [
+        (false, KeyingVerificationCode::Rollback),
+        (true, KeyingVerificationCode::Unauthorized),
+    ] {
         if forges_again {
             install.serve_the_forgery();
         }
         install.restart();
         let (writes, result) = install.sync(&document, &folder, false);
-        assert!(
-            matches!(result, Err(SyncError::Keying(_))),
-            "{forges_again}: {result:?}"
+        let Err(SyncError::Keying(refusal)) = &result else {
+            panic!("{forges_again}: {result:?}");
+        };
+        assert_eq!(
+            refusal.kind,
+            KeyingRefusalKind::Verification(code),
+            "{refusal:?}"
         );
-        assert!(install.reported().iter().all(|it| it == group));
-        assert!(!install.reported().is_empty());
+        let reported = BTreeSet::from_iter(install.reported());
+        assert_eq!(reported, BTreeSet::from([group.to_owned()]));
         let sent: Vec<_> = writes.iter().filter(|it| it.body.is_some()).collect();
         assert!(
             sent.iter().all(|it| it.url.ends_with("/query")),
@@ -249,11 +215,8 @@ fn stops_at_a_group_it_took_a_forgery_of(name: &str, group: &'static str) {
 }
 
 #[test]
-fn a_device_that_took_a_forged_administrator_stops_and_keeps_the_edit() {
-    stops_at_a_group_it_took_a_forgery_of("group-authority-taken-admins", ADMIN_GRP);
-}
-
-#[test]
-fn a_device_that_took_a_forged_member_stops_and_keeps_the_edit() {
-    stops_at_a_group_it_took_a_forgery_of("group-authority-taken-members", MEMBER_GRP);
+fn a_device_that_took_a_forged_state_stops_and_keeps_the_edit() {
+    for group in [ADMIN_GRP, MEMBER_GRP] {
+        stops_at_a_group_it_took_a_forgery_of(group);
+    }
 }

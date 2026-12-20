@@ -37,23 +37,22 @@ fn served_policy(host: &NativeCallbackHost, id: &str) -> Value {
         .unwrap()
         .unwrap();
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
-    let state = parse(&held.current_state_json);
-    json!({
-        "principalType": kind,
-        "principalId": id,
-        "currentState": state,
-        "currentPayload": parse(&held.current_payload_json),
-        "currentProjection": parse(&held.current_projection_json),
-        "currentGrants": parse(&held.current_grants_json),
-        "currentMemberEnvelopes": {
-            "principalType": kind,
-            "principalId": id,
-            "epoch": state["keyEpoch"],
-            "stateHash": state["stateHash"],
-            "envelopes": parse(&held.current_member_envelopes_json),
-        },
-        "previousStates": parse(&held.previous_states_json),
-    })
+    let mut served = json!({ "principalType": kind, "principalId": id });
+    for (name, stored) in [
+        ("currentState", &held.current_state_json),
+        ("currentPayload", &held.current_payload_json),
+        ("currentProjection", &held.current_projection_json),
+        ("currentGrants", &held.current_grants_json),
+        ("previousStates", &held.previous_states_json),
+    ] {
+        served[name] = parse(stored);
+    }
+    let mut envelopes = json!({ "principalType": kind, "principalId": id });
+    envelopes["epoch"] = served["currentState"]["keyEpoch"].clone();
+    envelopes["stateHash"] = served["currentState"]["stateHash"].clone();
+    envelopes["envelopes"] = parse(&held.current_member_envelopes_json);
+    served["currentMemberEnvelopes"] = envelopes;
+    served
 }
 
 /// The root keys that this device knows a user by.
