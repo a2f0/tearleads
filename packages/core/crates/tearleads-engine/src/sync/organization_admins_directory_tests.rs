@@ -2,11 +2,11 @@
 //! picks or makes up the organization's policy as well.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use serde_json::json;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin::policy_mutations::{
     OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
@@ -17,13 +17,13 @@ use crate::admin::policy_types::{
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, DAVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, RosterUser, add_member,
-    init_group,
 };
 use crate::test_support::{TestRng, open_chacha_db};
 
 use super::SyncError;
 use super::executor_principals::{StagedGroupPolicyWarmup, StagedPolicyCheckpoint};
 use super::organization_admins_folder_fixtures::CHILD;
+use super::organization_admins_other_org_tests::two_organizations;
 use super::organization_admins_tests::{
     FOLDER, FOREIGN, Install, actor, founded_by, signed_from_outside,
 };
@@ -146,27 +146,8 @@ fn a_new_device_refuses_an_admins_group_with_another_founder() {
 /// policy off as that of the first.
 #[test]
 fn a_new_device_refuses_the_directory_of_another_organization() {
-    let mut install = Install::new("group-authority-other-org", MEMBER_GRP);
-    install.on_a_new_device();
-    let (alice, eve) = (&install.founder, &install.eve);
-    let mut rng = TestRng(73);
-    let admins = init_group(&mut rng, &alice.root_signer(), FOREIGN, alice);
-    let with_eve = add_member(
-        &mut rng,
-        &alice.root_signer(),
-        &admins,
-        &[(alice, "admin")],
-        (eve, "admin"),
-        &alice.enc_sk,
-    );
-    let forged = signed_from_outside(&install.held, alice, eve, &with_eve.head, eve);
-    let directory = founded_by(alice, OTHER_ORG, [&with_eve.head, &install.held.head]);
-    install.serve_the_forgery();
-    let held = install.held.clone();
+    let (mut install, _) = two_organizations("group-authority-other-org");
     let server = &mut install.server;
-    server.register_policy("group", FOREIGN, &[&admins, &with_eve]);
-    server.register_policy("group", MEMBER_GRP, &[&held, &forged]);
-    server.register_policy("organization", OTHER_ORG, &[&directory]);
     let path = |id: &str| format!("/principals/organization/{id}/policy");
     let other = server.policies[&path(OTHER_ORG)].clone();
     let _ = server.policies.insert(path(ORG_ID), other);
@@ -348,16 +329,7 @@ fn a_device_remembers_the_directory_that_it_read() {
         install.serve_directory(&served);
         install.restart();
         let read = install.read_folder_while(|_, _| ());
-        let Err(SyncError::Keying(refusal)) = &read else {
-            panic!("expected {code:?}: {read:?}");
-        };
-        assert_eq!(
-            refusal.kind,
-            KeyingRefusalKind::Verification(code),
-            "{refusal:?}"
-        );
-        let reported = BTreeSet::from_iter(install.reported());
-        assert_eq!(reported, BTreeSet::from([ORG_ID.to_owned()]));
+        install.assert_refused_as(&read, code, ORG_ID);
     }
 }
 

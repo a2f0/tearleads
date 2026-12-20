@@ -229,7 +229,7 @@ pub(super) fn keys_in(rekey: &Value, key: Zeroizing<[u8; 32]>) -> StringMap<Zero
 }
 
 /// What the server answers for `document` while its folder is at `folder`.
-fn served(document: &SignedDocumentCreatePlan, folder: &Value) -> Value {
+pub(super) fn served(document: &SignedDocumentCreatePlan, folder: &Value) -> Value {
     let leaf = folder["path"].as_array().unwrap().last().unwrap();
     let level = folder["containerKeks"].as_array().unwrap().last().unwrap();
     let targets = json!([{

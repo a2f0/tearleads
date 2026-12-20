@@ -2,13 +2,11 @@
 //! the state it forged for a group of the organization names.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::KeyingVerificationCode;
 use zeroize::Zeroizing;
 
 use crate::admin_group_commit_fixtures::SIGNED_AT;
@@ -193,16 +191,7 @@ fn stops_at_a_group_it_took_a_forgery_of(group: &'static str) {
         }
         install.restart();
         let (writes, result) = install.sync(&document, &folder, false);
-        let Err(SyncError::Keying(refusal)) = &result else {
-            panic!("{forges_again}: {result:?}");
-        };
-        assert_eq!(
-            refusal.kind,
-            KeyingRefusalKind::Verification(code),
-            "{refusal:?}"
-        );
-        let reported = BTreeSet::from_iter(install.reported());
-        assert_eq!(reported, BTreeSet::from([group.to_owned()]));
+        install.assert_refused_as(&result, code, group);
         let sent: Vec<_> = writes.iter().filter(|it| it.body.is_some()).collect();
         assert!(
             sent.iter().all(|it| it.url.ends_with("/query")),

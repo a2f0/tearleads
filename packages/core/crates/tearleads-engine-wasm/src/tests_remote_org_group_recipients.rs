@@ -1,6 +1,7 @@
 //! Keys go to the newest state of a user or a group that this device or the server
 //! knows, not to the one that the page or the live executor still holds.
 
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
@@ -128,6 +129,14 @@ impl Shared {
             answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
         }
         answer
+    }
+
+    /// Answers the request for the container that `step` makes.
+    fn serve(&mut self, container: &Value, step: &Value) -> Value {
+        let (id, _, url, _) = first_http(step);
+        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let Groups { host, state, .. } = &mut self.groups;
+        deliver_json(host, state, id, 200, container)
     }
 
     /// Refuses the request `id`, as it cites the group without Bob, and answers
@@ -333,15 +342,7 @@ fn grant_refused_over_another_group(enrolled: bool) {
     }
     let mut step = shared.groups.ask("setGrant", &grant);
     for version in [1, 2] {
-        let (id, _, url, _) = first_http(&step);
-        assert!(url.ends_with("/writer-projections/query"), "{url}");
-        step = deliver_json(
-            &shared.groups.host,
-            &mut shared.groups.state,
-            id,
-            200,
-            &container,
-        );
+        step = shared.serve(&container, &step);
         let (id, _, url, commit) = first_http(&step);
         assert!(
             url.ends_with(&format!("{MEMBER_GRP}/policy-commit")),
@@ -358,6 +359,40 @@ fn grant_refused_over_another_group(enrolled: bool) {
         assert_eq!(state["signerDeviceId"], signer, "{state}");
         if version == 1 {
             step = shared.refuse(id);
+        }
+    }
+}
+
+/// The device may have verified the group for another organization first. Then the
+/// container that names it is not taken, and the change is not sent.
+#[test]
+fn a_group_change_gives_no_key_to_a_group_of_another_organization() {
+    for (owner, is_sent) in [(ORG_ID, true), (BOB_ID, false)] {
+        let mut shared = Shared::new();
+        let container = shared.served_container();
+        let _ = HostStoragePort::new(&shared.groups.host)
+            .exec(&SqlQuery {
+                sql: "UPDATE principal_policy_checkpoints SET organization_id = ?1 \
+                      WHERE principal_id = ?2"
+                    .to_owned(),
+                bindings: [owner, GROUP_ID]
+                    .map(|it| SqlValue::Text(it.to_owned()))
+                    .into(),
+            })
+            .unwrap();
+        let grant = json!({
+            "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
+        });
+        let asked = shared.groups.ask("setGrant", &grant);
+        let next = shared.serve(&container, &asked);
+        if is_sent {
+            let (_, _, url, _) = first_http(&next);
+            assert!(url.ends_with("/policy-commit"), "{url}");
+        } else {
+            let error = next["lastWorkflowResult"]["error"].as_str().unwrap();
+            let reason = format!("group {GROUP_ID} was not verified as one of");
+            assert!(error.contains(&reason), "{error}");
+            assert_eq!(next["effects"], json!([]));
         }
     }
 }

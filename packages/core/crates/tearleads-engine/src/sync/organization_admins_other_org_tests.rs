@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest};
+use tearleads_core::canonical::StringMap;
 
 use crate::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
 use crate::admin_group_commit_fixtures::SIGNED_AT;
@@ -21,8 +22,12 @@ use crate::test_support::{TestRng, open_chacha_db};
 
 use super::SyncError;
 use super::executor_trust::NoopRng;
-use super::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
+use super::mutations::{
+    ContainerShareRecipient, GroupPrincipalPolicyRef, recite_container, recite_held_descendants,
+    rekey_container, verify_container_writer_projection,
+};
 use super::organization_admins_directory_tests::OTHER_ORG;
+use super::organization_admins_folder_fixtures::served;
 use super::organization_admins_tests::{
     FOREIGN, Install, actor, founded_by, group_ref, opens, signed_from_outside,
 };
@@ -30,7 +35,7 @@ use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_recipient_refresh_fixtures::CLOCK;
+use super::step_recipient_refresh_fixtures::{CLOCK, Repaired, stop};
 use super::step_self_keys_tests::deps_of;
 
 const EVES: &str = "ctr-eves";
@@ -53,7 +58,7 @@ fn admins_with_eve(install: &Install, id: &str) -> [SignedPrincipalPolicyOutput;
 
 /// Alice's new device, and the folder that Eve shares with the Members group of
 /// the other organization, in a state that she signed as an admin of her own.
-fn two_organizations(name: &str) -> (Install, Value) {
+pub(super) fn two_organizations(name: &str) -> (Install, Value) {
     let mut install = Install::new(name, MEMBER_GRP);
     install.on_a_new_device();
     let [admins, with_eve] = admins_with_eve(&install, FOREIGN);
@@ -210,6 +215,98 @@ fn a_group_stays_with_the_organization_that_it_was_verified_for() {
         assert_eq!(install.checkpoint(MEMBER_GRP), Some(1));
     }
     assert!(!the_server_gets_in(&mut install));
+}
+
+/// The app holds the folder as it was before its parent got a new key, so the
+/// engine asks the server again. The device knows the group in the answer as one
+/// of Eve's organization.
+#[test]
+fn a_folder_that_is_read_again_names_no_group_of_another_organization() {
+    let (mut install, eves) = two_organizations("other-org-again");
+    read_together(&mut install, &[&eves], 0).unwrap();
+    let newer = install.folder.needs_key.clone();
+    let mut parent = newer.clone();
+    for levels in ["path", "containerKeks"] {
+        parent[levels].as_array_mut().unwrap().truncate(1);
+    }
+    parent["containerId"] = parent["path"][0]["state"]["containerId"].clone();
+    let ctx = install.lane.mutation_context(SIGNED_AT);
+    ctx.accept(&mut install.db, &parent).unwrap();
+
+    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        if request.url.ends_with("/query") {
+            encode_container_query_response(&[&newer])
+        } else {
+            stop(&newer)
+        }
+    });
+    let rekeyed = rekey_container(
+        &mut install.db,
+        &mut authed_mock_client(&mut http, &CLOCK),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(9),
+        &mut HeldProjectionCitations::default(),
+        &install.folder.current,
+        None,
+        &ctx,
+        &mut StringMap::new(),
+    );
+    assert_eq!(http.requests.len(), 1, "the folder is read again");
+    let sent = Repaired::new(http.requests, rekeyed.map(drop));
+    let opened = install.folder_keys_the_server_opens(&sent.writes);
+    assert!(opened.iter().next().is_none(), "the server has a new key");
+    assert!(refused(&sent.result), "{:?}", sent.result);
+}
+
+/// The other places that take a folder, or a document in one, from the caller.
+#[test]
+fn a_document_or_a_citation_names_no_group_of_another_organization() {
+    let (mut install, eves) = two_organizations("other-org-cited");
+    read_together(&mut install, &[&eves], 0).unwrap();
+    let folder = &install.folder.current;
+    let document = served(&install.document_in(folder, 1), folder);
+    let (ctx, db) = (install.lane.mutation_context(SIGNED_AT), &mut install.db);
+    let mut http = DynamicMockHttp::new(|_: &HttpRequest| stop(folder));
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut rng = SplitMixRng(9);
+    let held = std::slice::from_ref(folder);
+    let results = [
+        ctx.accept_document(db, &document),
+        recite_container(db, &mut client, &mut rng, folder, &ctx).map(drop),
+        recite_held_descendants(db, &mut client, &mut rng, held, &ctx).map(drop),
+    ];
+    assert!(results.iter().all(refused), "{results:?}");
+}
+
+/// The check relies on the organization that a folder's state names.
+#[test]
+fn a_folder_that_names_two_organizations_is_refused() {
+    let mut install = Install::new("other-org-parts", MEMBER_GRP);
+    install.read_folder();
+    let (folder, ctx) = (
+        &install.folder.current,
+        install.lane.mutation_context(SIGNED_AT),
+    );
+    let verify = |folder: &Value| {
+        let (signers, groups) = (ctx.signer_public_keys, ctx.group_policies);
+        verify_container_writer_projection(folder, &[], signers, groups)
+    };
+    verify(folder).unwrap();
+    for parts in [
+        vec!["state"],
+        vec!["manifest"],
+        vec!["event/event"],
+        vec!["state", "manifest", "event/event"],
+    ] {
+        let mut changed = folder.clone();
+        let leaf = changed["path"].as_array_mut().unwrap().last_mut().unwrap();
+        for part in &parts {
+            let part = leaf.pointer_mut(&format!("/{part}")).unwrap();
+            assert_eq!(part["organizationId"], ORG_ID);
+            part["organizationId"] = json!(OTHER_ORG);
+        }
+        assert!(verify(&changed).is_err(), "{parts:?}");
+    }
 }
 
 /// Only the database says whose a group is, not what the lane holds.

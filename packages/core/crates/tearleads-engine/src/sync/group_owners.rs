@@ -91,3 +91,12 @@ pub(super) fn check_group_owners<S: StoragePort + ?Sized>(
     }
     Ok(())
 }
+
+/// [`check_group_owners`] outside a sync pass, where only the database says whose
+/// a group is. The policies that the caller holds do not.
+pub(super) fn check_stored_group_owners<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<(), SyncError> {
+    check_group_owners(storage, &StagedGroupPolicyWarmup::default(), projection)
+}

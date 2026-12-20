@@ -11,6 +11,7 @@ use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_pol
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -246,6 +247,23 @@ impl Install {
                 it.object_id.unwrap()
             })
             .collect()
+    }
+
+    /// `read` was refused with `code`, and only `principal` was reported.
+    pub(super) fn assert_refused_as(
+        &mut self,
+        read: &Result<(), SyncError>,
+        code: KeyingVerificationCode,
+        principal: &str,
+    ) {
+        let Err(SyncError::Keying(refusal)) = read else {
+            panic!("expected {code:?}: {read:?}");
+        };
+        let expected = KeyingRefusalKind::Verification(code);
+        assert_eq!(refusal.kind, expected, "{refusal:?}");
+        let mut reported = self.reported();
+        reported.dedup();
+        assert_eq!(reported, [principal]);
     }
 
     pub(super) fn checkpoint(&mut self, group: &str) -> Option<i64> {
