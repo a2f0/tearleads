@@ -122,6 +122,13 @@ test("nothing is read after the end, or when no name can come any more", () => {
   missNames(10_000);
   finishSync();
   retry.stop();
+  for (const event of [
+    { retryAt: Date.now(), type: "names-missed" },
+    { type: "sync-finished" },
+    { retryAt: Date.now() + 1_000, type: "names-missed" },
+  ] as const) {
+    retry.send(event);
+  }
   jest.advanceTimersByTime(HOUR_MS);
   setHidden(false);
   expect(read).toHaveBeenCalledTimes(1);

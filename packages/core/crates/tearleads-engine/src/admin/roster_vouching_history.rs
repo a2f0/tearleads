@@ -128,6 +128,16 @@ where
     Ok(members)
 }
 
+fn check_members_group_id(explicit: Option<&str>, member_group_id: &str) -> Result<(), SyncError> {
+    if explicit.is_some_and(|id| id != member_group_id) {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Unauthorized,
+            "explicit membersGroupId disagrees with organization authority descriptor",
+        )));
+    }
+    Ok(())
+}
+
 /// Reads `Members` again at the state that the organization's newest policy names,
 /// with the `Admins` that its states may cite.
 fn read_members_again<S, H, K>(
@@ -136,6 +146,7 @@ fn read_members_again<S, H, K>(
     cache: &mut StagedAdmissionCache,
     signers: &mut Vec<PrincipalPolicySignerKey>,
     organization_id: &str,
+    explicit: Option<&str>,
 ) -> Result<VerifiedStagedPolicy, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -144,6 +155,7 @@ where
 {
     let directory =
         fetch_staged_org_authority_descriptor(storage, client, cache, signers, organization_id)?;
+    check_members_group_id(explicit, &directory.member_group_id)?;
     let admins = fetch_and_verify_staged_policy(
         storage,
         client,
@@ -196,13 +208,7 @@ where
             organization_id,
         )?,
     };
-    // The server's list only calls the group Members.
-    if explicit_members_group_id.is_some_and(|id| id != directory.member_group_id) {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::Unauthorized,
-            "explicit membersGroupId disagrees with organization authority descriptor",
-        )));
-    }
+    check_members_group_id(explicit_members_group_id, &directory.member_group_id)?;
     let members = match read_members(
         storage,
         client,
@@ -220,8 +226,14 @@ where
             if contradicts_checkpoint(&err) && listed.is_none() {
                 return Err(err);
             }
-            let members =
-                read_members_again(storage, client, cache, &mut signers, organization_id)?;
+            let members = read_members_again(
+                storage,
+                client,
+                cache,
+                &mut signers,
+                organization_id,
+                explicit_members_group_id,
+            )?;
             if listed.is_some() && !has_state(&members, listed) {
                 return Err(err);
             }
@@ -233,7 +245,7 @@ where
         SyncError::protocol("Members policy history missing currentMemberEnvelopes")
     })?;
     Ok(VerifiedMembersHistory {
-        member_group_id: directory.member_group_id,
+        member_group_id: members.head.principal_id.clone(),
         head: members.head,
         entries: members.entries,
         current_projection: members.current_projection,

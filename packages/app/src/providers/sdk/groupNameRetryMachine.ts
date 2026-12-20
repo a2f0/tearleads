@@ -5,13 +5,19 @@ type GroupNameRetryState =
   /** Only a finished sync can bring what was missing. */
   | { readonly status: "missed"; readonly retryAt: number }
   /** A sync has finished. The next read waits for its time and a visible page. */
-  | { readonly status: "due"; readonly retryAt: number };
+  | { readonly status: "due"; readonly retryAt: number }
+  /** The machine has stopped and ignores further events. */
+  | { readonly status: "stopped" };
 
 type GroupNameRetryEvent =
   /** `retry`: the read that was due. Any other may come before its time. */
   | { readonly type: "read-started"; readonly retry: boolean }
   | { readonly type: "names-missed"; readonly retryAt: number }
   | { readonly type: "sync-finished" };
+
+type InternalGroupNameRetryEvent =
+  | GroupNameRetryEvent
+  | { readonly type: "stopped" };
 
 const INITIAL_GROUP_NAME_RETRY: GroupNameRetryState = {
   status: "read",
@@ -24,9 +30,12 @@ function hasSynced(state: GroupNameRetryState): boolean {
 
 function nextGroupNameRetry(
   state: GroupNameRetryState,
-  event: GroupNameRetryEvent,
+  event: InternalGroupNameRetryEvent,
 ): GroupNameRetryState {
+  if (state.status === "stopped") return state;
   switch (event.type) {
+    case "stopped":
+      return { status: "stopped" };
     case "read-started":
       return { status: "read", synced: !event.retry && hasSynced(state) };
     case "names-missed":
@@ -62,6 +71,7 @@ export function createGroupNameRetry(read: () => void): {
       readIfDue();
     },
     stop: () => {
+      state = nextGroupNameRetry(state, { type: "stopped" });
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", readIfDue);
     },

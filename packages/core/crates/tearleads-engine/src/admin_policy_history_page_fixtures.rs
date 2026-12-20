@@ -254,25 +254,29 @@ impl Server {
     }
 
     /// The history of the principal that has `state_hash`, up to it.
-    fn history_up_to(&self, state_hash: &str) -> Value {
-        let (entries, end) = self
-            .histories
-            .values()
-            .find_map(|entries| {
-                let at = entries
-                    .iter()
-                    .position(|entry| entry["state"]["stateHash"] == state_hash)?;
-                Some((entries, at))
-            })
-            .unwrap();
+    fn history_up_to(&self, state_hash: &str) -> Result<Value, SyncError> {
+        let Some((entries, end)) = self.histories.values().find_map(|entries| {
+            let at = entries
+                .iter()
+                .position(|entry| entry["state"]["stateHash"] == state_hash)?;
+            Some((entries, at))
+        }) else {
+            return Err(SyncError::HttpStatus {
+                status: 404,
+                code: None,
+                message: "Principal policy state not found".to_owned(),
+                retry_after_ms: None,
+                body: None,
+            });
+        };
         let current = &entries[end];
-        json!({
+        Ok(json!({
             "currentState": current["state"],
             "currentProjection": current["projection"],
             "currentGrants": current["grants"],
             "previousStates": entries[..end],
             "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
-        })
+        }))
     }
 
     fn directory_page(&self, path: &str) -> Value {
@@ -337,8 +341,8 @@ impl Server {
                 body: None,
             });
         }
-        Ok(if path.starts_with("/organizations/") {
-            self.directory_page(path)
+        if path.starts_with("/organizations/") {
+            Ok(self.directory_page(path))
         } else if path.starts_with("/principals/history") {
             self.history_up_to(query(path, "grant"))
         } else if path.contains("?stateHash=") {
@@ -346,12 +350,12 @@ impl Server {
         } else {
             // Only the organization's newest policy is asked for without a hash.
             assert_eq!(path, format!("/principals/organization/{ORG}/policy"));
-            let mut answer = self.history_up_to(&self.newest_hash(ORG));
+            let mut answer = self.history_up_to(&self.newest_hash(ORG))?;
             for (name, part) in &self.organization {
                 answer[name] = part.clone();
             }
-            answer
-        })
+            Ok(answer)
+        }
     }
 
     pub(crate) fn read<S: StoragePort>(

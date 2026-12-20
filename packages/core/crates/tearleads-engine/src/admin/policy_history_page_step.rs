@@ -182,9 +182,36 @@ impl PolicyHistoryPageReadStep {
             authority: None,
             queue: VecDeque::new(),
         };
+        let admins = reads.directories.admins.clone();
+        let admin_group_id = admins.principal_id.clone();
+        let founder = founder_of(storage, &page.organization_id)?;
+        let held_admins = held_history(storage, &admin_group_id)?;
+        if held_admins
+            .as_ref()
+            .is_some_and(|held| is_false_policy(held, &admins, &admin_group_id, founder.as_deref()))
+        {
+            return Err(false_group_policy(&page.organization_id, &admin_group_id));
+        }
         for (group_id, needed) in needed_group_heads(&reads.directories) {
-            if let Some(held) = held_entries(storage, &needed)? {
-                reads.states.extend(held);
+            let held = if group_id == admin_group_id {
+                held_admins.clone()
+            } else {
+                held_history(storage, &group_id)?
+            };
+            if let Some(held) = held {
+                if needed
+                    .iter()
+                    .any(|head| is_false_policy(&held, head, &admin_group_id, founder.as_deref()))
+                {
+                    return Err(false_group_policy(&page.organization_id, &group_id));
+                }
+                if let Some(entries) = entries_of(held, &needed) {
+                    reads.states.extend(entries);
+                    continue;
+                }
+            }
+            if let Some(entries) = held_index_entries(storage, &needed) {
+                reads.states.extend(entries);
                 continue;
             }
             reads.queue.push_back(GroupRead {
@@ -192,8 +219,6 @@ impl PolicyHistoryPageReadStep {
                 needed,
             });
         }
-        let admins = reads.directories.admins.clone();
-        let admin_group_id = admins.principal_id.clone();
         let is_admins = |read: &GroupRead| read.source.head.principal_id == admin_group_id;
         if let Some(index) = reads.queue.iter().position(is_admins) {
             if let Some(admins) = reads.queue.remove(index) {
@@ -201,16 +226,9 @@ impl PolicyHistoryPageReadStep {
             }
         } else if !reads.queue.is_empty() {
             let source = grant_for(&page.group_sources, &admin_group_id)?;
-            let held = held_history(storage, &admin_group_id)?;
-            let founder = founder_of(storage, &page.organization_id)?;
-            if held.as_ref().is_some_and(|held| {
-                is_false_policy(held, &admins, &admin_group_id, founder.as_deref())
-            }) {
-                return Err(false_group_policy(&page.organization_id, &admin_group_id));
-            }
             let newest = newer_checkpoint(storage, "group", &admin_group_id, source.head.version)?;
             let newest = newest.as_ref().unwrap_or(&source.head.state_hash);
-            match held {
+            match held_admins {
                 Some(held)
                     if contains_head(&held, newest) && contains_head(&held, &admins.state_hash) =>
                 {
@@ -417,29 +435,21 @@ fn held_history<S: StoragePort + ?Sized>(
     }
 }
 
-/// Entries of `heads`, which belong to one group, if this device holds them all.
-fn held_entries<S: StoragePort + ?Sized>(
+/// Entries of `heads` from the verified-history index, if this device holds
+/// them all. A history read through a grant leaves only its index, which may be
+/// partial or damaged: whatever it cannot prove is read again.
+fn held_index_entries<S: StoragePort + ?Sized>(
     storage: &mut S,
     heads: &[PrincipalHeadRef],
-) -> Result<Option<EntriesByHash>, SyncError> {
-    let Some(first) = heads.first() else {
-        return Ok(Some(BTreeMap::new()));
-    };
-    if let Some(held) = held_history(storage, &first.principal_id)?
-        && let Some(entries) = entries_of(held, heads)
-    {
-        return Ok(Some(entries));
-    }
-    // A history read through a grant leaves only its index, which may be partial
-    // or damaged: whatever it cannot prove is read again.
+) -> Option<EntriesByHash> {
     let mut found = BTreeMap::new();
     for head in heads {
         let Ok(entry) = load_verified_principal_history_entry(storage, head, None, None) else {
-            return Ok(None);
+            return None;
         };
         let _ = found.insert(head.state_hash.clone(), entry);
     }
-    Ok(Some(found))
+    Some(found)
 }
 
 /// Entries of `heads` in `summary`, or `None` if it lacks one.

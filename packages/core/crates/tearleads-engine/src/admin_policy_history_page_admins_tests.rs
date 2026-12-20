@@ -193,3 +193,43 @@ fn a_listed_false_history_of_admins_is_not_stored() {
     let known = get_principal_policy_checkpoint(&mut device, "group", ADMINS).unwrap();
     assert!(known.is_none(), "{refused} {known:?}");
 }
+
+/// Both Admins and Team changed within the newest page window. Whether the stored
+/// false history is a fork at the same version or a higher-version forgery lacking a
+/// needed entry, the page reports `FalseGroupPolicy` for that group.
+#[test]
+fn a_stored_false_group_on_the_newest_page_is_reported() {
+    for (group_id, higher_version) in [(ADMINS, false), (ADMINS, true), (TEAM, false), (TEAM, true)]
+    {
+        let mut world = World::with_team();
+        world.move_on(true);
+        world.commit_to(ADMINS, "demote", &remove_bob());
+
+        let mut other = World::with_team();
+        let bob = other.org.bob.addition();
+        other.commit_to(ADMINS, "another", &bob);
+        other.commit_to(ADMINS, "another again", &remove_bob());
+        other.commit("fork-team", &grant("admin"));
+        if higher_version {
+            other.commit_to(ADMINS, "higher", &bob);
+            other.commit("higher-team", &grant("read"));
+        }
+
+        let dir = TempTestDir::new("history-page-false-group-newest");
+        let mut device = new_device(&dir);
+        other.copy_to(&mut device, "group", group_id);
+
+        let mut server = world.server();
+        let refused = format!("{:?}", server.read(&mut device, world.read(None)));
+        assert!(
+            refused.contains("FalseGroupPolicy") && refused.contains(group_id),
+            "{group_id} higher={higher_version}: {refused}"
+        );
+        let asked_group = |path: &String| path.contains("/history?") || path.contains("/group/");
+        assert!(
+            !server.asked.iter().any(asked_group),
+            "{group_id} higher={higher_version}: {:?}",
+            server.asked
+        );
+    }
+}
