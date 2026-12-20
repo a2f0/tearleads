@@ -6,19 +6,19 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
-import { type Folder, type Group, type User, World } from "../harness/world";
+import {
+  type Folder,
+  type Group,
+  primary,
+  type User,
+  World,
+} from "../harness/world";
 
 let world: World | null = null;
 afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-function primary(user: User): Device {
-  const device = user.devices[0];
-  if (!device) throw new Error(`${user.name} has no device`);
-  return device;
-}
 
 async function adminsGroup(current: World, owner: User): Promise<Group> {
   const directory =

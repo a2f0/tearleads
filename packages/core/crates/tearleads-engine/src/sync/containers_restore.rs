@@ -11,7 +11,7 @@ use tearleads_client::repos::container_restorations::{
 use tearleads_client::repos::containers::clear_container_tombstone_if_generation;
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::sort_stable_by;
+use tearleads_core::canonical::{StringMap, sort_stable_by};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use super::containers_batch_entry::LatePages;
@@ -37,11 +37,14 @@ pub(in crate::sync) enum RestorationVerdict {
     Contradicted(&'static str),
 }
 
-/// Compares what a listing said about a folder with its verified `projection`.
+/// Compares what a listing said about a folder with its verified `projection`. Only
+/// a group that is `true` in `groups_read` gives access. A state that was read
+/// earlier may still have a user in it who was removed since.
 pub(in crate::sync) fn judge_listed_container(
     exec: &DefaultSyncLaneExecutor,
     listed: ContainerSummaryWire,
     projection: &Value,
+    groups_read: &StringMap<bool>,
 ) -> Result<RestorationVerdict, SyncError> {
     let state = projection
         .get("path")
@@ -65,7 +68,12 @@ pub(in crate::sync) fn judge_listed_container(
             "the folder is in another folder than listed",
         ));
     }
-    let groups: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
+    let groups: Vec<GroupPrincipalPolicyRef> = exec
+        .group_policies()
+        .values()
+        .filter(|group| groups_read.get(group.principal_id.as_str()) == Some(&true))
+        .cloned()
+        .collect();
     let access = resolve_author_access_on_projection(
         projection,
         &exec.author().signer_user_id,

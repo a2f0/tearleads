@@ -172,24 +172,14 @@ UPDATE "documents"
     )
 }
 
-/// Forgets the positions of the listings that can have passed over a hidden folder.
-///
-/// A folder that was hidden along with the one it lay in carries a marker that
-/// names that one, so one listing is enough. For a folder that was removed itself
-/// nothing on this device says where it lay, so every listing is read again.
+/// Forgets the positions of all folder listings if a folder is hidden. Nothing on
+/// this device says for sure where it lies, as it may have been moved since.
 fn list_hidden_folders_again<S: StoragePort + ?Sized>(storage: &mut S) -> Result<(), SchemaError> {
     exec_plain(
         storage,
-        r#"WITH hidden AS MATERIALIZED (
-  SELECT (SELECT 'parent:' || m.watermark_id FROM "container_sync_watermarks" AS m
-           WHERE m.lane_kind = 'container_quarantine_parent' AND m.lane_id = t.container_id
-         ) AS listing
-    FROM "container_hydration_tombstones" AS t
-   WHERE t.reason = 'access_revoked' AND t.cleared = 0
-)
-DELETE FROM "container_sync_watermarks"
+        r#"DELETE FROM "container_sync_watermarks"
  WHERE lane_kind = 'container_parent'
-   AND (EXISTS (SELECT 1 FROM hidden WHERE listing IS NULL)
-        OR lane_id IN (SELECT listing FROM hidden))"#,
+   AND EXISTS (SELECT 1 FROM "container_hydration_tombstones"
+                WHERE reason = 'access_revoked' AND cleared = 0)"#,
     )
 }

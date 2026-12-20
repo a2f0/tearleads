@@ -7,15 +7,17 @@ use serde_json::json;
 use tearleads_client::repos::containers::{
     get_container, get_container_tombstone, quarantine_containers_discovery,
 };
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_core::canonical::StringMap;
 
+use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{NOW, World};
-use crate::sync_container_test_helpers::signer_keys_for;
+use crate::sync_container_test_helpers::{SplitMixRng, signer_keys_for};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::seed_container;
 
-use super::step_container_restore_fixtures::{Answer, Device, PARENT, Shared, folder_answer};
+use super::step_container_restore_fixtures::{Answer, Device, PARENT, Run, Shared, folder_answer};
 use crate::sync::containers_types::ContainerSummaryWire;
 use crate::sync::step_projection_checkpoints::accept_container_projection;
 
@@ -127,6 +129,102 @@ fn a_state_from_before_the_removal_is_refused_and_a_newer_one_is_not() {
         assert_eq!(run.shown(), shown, "{:?}", run.outcome.retry);
         assert_eq!(device.shows("ctr-child"), shown);
     }
+}
+
+/// What the device commits for a folder that comes back is no excuse for a
+/// rollback of the next one in the same answer.
+#[test]
+fn a_rollback_behind_a_folder_that_comes_back_is_recorded() {
+    for good in ["ctr-a", "ctr-z"] {
+        let mut world = World::new();
+        let signers = signer_keys_for(&[&world.alice]);
+        let groups = StringMap::new();
+        accept_container_projection(&mut world.db, &world.child_current, &signers, &groups, NOW)
+            .unwrap();
+        let before = world.child_shared.clone();
+        let mut shared = Shared::with(world);
+        let folder = shared.share(&shared.private(good), "read");
+        let mut ids = [good, "ctr-child"];
+        ids.sort_unstable();
+        shared.remove_and_list(&ids);
+        let found = answers(&[(good, Ok(folder)), ("ctr-child", Ok(before))]);
+        let device = &mut shared.device;
+        let run = device.run(|request| folder_answer(&found, request));
+        assert!(device.shows(good) && !device.shows("ctr-child"), "{good}");
+        assert_eq!(run.folders_asked(), [ids], "{good}");
+        assert_eq!(device.tries(), [("ctr-child".to_owned(), 1)], "{good}");
+        let incidents = list_security_incidents(&mut device.db, 10).unwrap();
+        assert_eq!(incidents.len(), 1, "{good}: {incidents:?}");
+    }
+}
+
+/// Alice changes the folder while an answer about it is on its way, and another
+/// operation of this device reads the change first, for each of the first `times`
+/// answers. The server answers with the states `served`, the newest of which is 2.
+fn overtaken(times: usize, served: [usize; 2]) -> (Shared, BTreeMap<String, Answer>, Run) {
+    let mut shared = Shared::new();
+    let mut states = vec![shared.share(&shared.private("ctr-a"), "read")];
+    let mut rng = SplitMixRng(13);
+    for _ in 0..2 {
+        let removed = shared.world.revoke_bob(states.last().unwrap());
+        let World { alice, bob, .. } = &shared.world;
+        states.push(share_container_at(&mut rng, &removed, alice, bob, "read", NOW).0);
+    }
+    shared.remove_and_list(&["ctr-a"]);
+    let signers = signer_keys_for(&[&shared.world.alice]);
+    let groups = StringMap::new();
+    let mut served = served.into_iter();
+    let mut step = 0;
+    let run = shared.device.run_beside(
+        BTreeSet::new(),
+        |request| {
+            let state = served.next().expect("at most two queries");
+            let found = answers(&[("ctr-a", Ok(states[state].clone()))]);
+            folder_answer(&found, request)
+        },
+        |db, lane| {
+            // The first step sends the query, and each later one takes an answer.
+            if (1..=times).contains(&step) {
+                accept_container_projection(db, &states[step], &signers, &groups, NOW).unwrap();
+                lane.note_trust_commit();
+            }
+            step += 1;
+        },
+    );
+    assert_eq!(run.folders_asked(), [["ctr-a"], ["ctr-a"]]);
+    let newest = answers(&[("ctr-a", Ok(states[2].clone()))]);
+    (shared, newest, run)
+}
+
+/// The server is honest, so that is no incident and costs the folder no try.
+#[test]
+fn a_folder_that_is_overtaken_is_asked_for_once_more_in_the_run() {
+    for times in [1, 2] {
+        let (mut shared, newest, run) = overtaken(times, [0, 1]);
+        let device = &mut shared.device;
+        assert_eq!(run.shown(), times == 1, "{times}");
+        assert!(!run.turned_down(), "{times}");
+        assert_eq!(run.outcome.retry, None, "{times}");
+        let incidents = list_security_incidents(&mut device.db, 10).unwrap();
+        assert!(incidents.is_empty(), "{times}: {incidents:?}");
+        if times == 2 {
+            // It waits for the next sync.
+            assert_eq!(device.tries(), [("ctr-a".to_owned(), 0)]);
+            let run = device.run(|request| folder_answer(&newest, request));
+            assert!(run.shown() && device.shows("ctr-a"));
+        }
+    }
+}
+
+/// Nothing overtook the second answer, so it has no excuse for being older.
+#[test]
+fn a_second_answer_that_is_still_older_is_a_rollback() {
+    let (mut shared, _, run) = overtaken(1, [0, 0]);
+    let device = &mut shared.device;
+    assert!(run.turned_down() && !device.shows("ctr-a"));
+    assert_eq!(device.tries(), [("ctr-a".to_owned(), 1)]);
+    let incidents = list_security_incidents(&mut device.db, 10).unwrap();
+    assert_eq!(incidents.len(), 1, "{incidents:?}");
 }
 
 #[test]

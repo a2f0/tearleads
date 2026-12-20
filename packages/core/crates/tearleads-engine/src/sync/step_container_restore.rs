@@ -17,13 +17,14 @@ use tearleads_client::repos::container_restorations::{
 };
 use tearleads_core::canonical::StringMap;
 
-use super::container_restore_answer::answer_about;
+use super::container_restore_answer::{answer_about, subject_of};
 use super::containers_fence::listed_container;
 use super::containers_restore::{
     RestorationVerdict, groups_on_path, judge_listed_container, show_restored_container,
 };
 use crate::sync::SyncError;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
+use crate::sync::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -69,14 +70,20 @@ enum RestorationPhase {
     /// The answer is there, and each folder is verified on its own.
     Next,
     Verify(Box<AskedFolder>),
-    ReadGroups {
-        folder: Box<VerifiedFolder>,
-        read: Box<RecipientRefreshStep>,
-    },
+    ReadGroup(Box<GroupRead>),
+}
+
+/// A group is read before the folder that cites it is judged.
+struct GroupRead {
+    group_id: String,
+    folder: VerifiedFolder,
+    read: RecipientRefreshStep,
 }
 
 struct AskedFolder {
     owed: ContainerRestoration,
+    /// Whether another operation overtook the first answer in this run.
+    is_repeat: bool,
     /// It starts before the query is sent, so it notices what other operations
     /// commit while the answer is on its way.
     read: FetchVerifiedProjectionStep,
@@ -107,8 +114,15 @@ pub struct ContainerRestorationStep {
     asking: Option<String>,
     /// What the server did not hand out in this run.
     unread: StringMap<Failure>,
-    /// The groups whose current state this run has read.
-    current_groups: BTreeSet<String>,
+    /// The groups that this run asked for, and whether it holds their current state
+    /// now. The server refused the others.
+    groups_read: StringMap<bool>,
+    /// Folders to ask for once more.
+    overtaken: Vec<ContainerRestoration>,
+    /// The executor's trust epoch when the run last returned.
+    left_at: u64,
+    /// Whether another operation has committed something since the query was sent.
+    is_overtaken: bool,
     outcome: ContainerRestorationOutcome,
 }
 
@@ -133,7 +147,10 @@ impl ContainerRestorationStep {
             warmed_users: BTreeSet::new(),
             asking: None,
             unread: StringMap::new(),
-            current_groups: BTreeSet::new(),
+            groups_read: StringMap::new(),
+            overtaken: Vec::new(),
+            left_at: 0,
+            is_overtaken: false,
             outcome: ContainerRestorationOutcome::default(),
         }
     }
@@ -151,13 +168,24 @@ impl ContainerRestorationStep {
     pub fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<ContainerRestorationOutcome>, SyncError> {
+        self.is_overtaken |= deps.exec.trust_commit_epoch() != self.left_at;
+        let progress = self.advance(deps, incoming);
+        self.left_at = deps.exec.trust_commit_epoch();
+        progress
+    }
+
+    fn advance<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<ContainerRestorationOutcome>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, RestorationPhase::Next) {
                 RestorationPhase::Start => {
                     let batch = self.load_owed(deps)?;
-                    if let Some(request) = self.ask_for_folders(deps, batch)? {
+                    if let Some(request) = self.ask_for_folders(deps, batch, false)? {
                         return Ok(SyncStepProgress::NeedHttp(request));
                     }
                 }
@@ -166,9 +194,16 @@ impl ContainerRestorationStep {
                     self.take_answer(deps, asked, raw)?;
                 }
                 RestorationPhase::Next => {
-                    let Some((folder, answer)) = self.answered.next() else {
+                    self.asking = None;
+                    let Some((mut folder, answer)) = self.answered.next() else {
+                        let batch = std::mem::take(&mut self.overtaken);
+                        if let Some(request) = self.ask_for_folders(deps, batch, true)? {
+                            return Ok(SyncStepProgress::NeedHttp(request));
+                        }
                         return Ok(SyncStepProgress::Done(self.take_outcome()));
                     };
+                    let epoch = deps.exec.trust_commit_epoch();
+                    folder.read.rollback.judge_from(epoch, self.is_overtaken);
                     incoming = Some(Ok(answer));
                     self.phase = RestorationPhase::Verify(Box::new(folder));
                 }
@@ -177,13 +212,10 @@ impl ContainerRestorationStep {
                         .read
                         .step(deps, incoming.take(), &mut self.warmed_users)
                     {
-                        // Another operation overtook the answer. One run asks for
-                        // folders once, whatever the server answers.
                         Ok(SyncStepProgress::NeedHttp(request))
                             if request.url.ends_with(FOLDER_QUERY) =>
                         {
-                            let err = SyncError::protocol("the folder has to be read again");
-                            self.fail(deps, &folder.owed, &err)?;
+                            self.ask_again(deps, *folder)?;
                         }
                         Ok(SyncStepProgress::NeedHttp(request)) => {
                             if let Some(failure) = self.known_failure(&request) {
@@ -204,23 +236,9 @@ impl ContainerRestorationStep {
                         Err(err) => self.fail(deps, &folder.owed, &err)?,
                     }
                 }
-                RestorationPhase::ReadGroups { folder, mut read } => {
-                    match read.step(deps, incoming.take()) {
-                        Ok(SyncStepProgress::NeedHttp(request)) => {
-                            if let Some(failure) = self.known_failure(&request) {
-                                self.leave_owed(deps, &folder.owed, failure)?;
-                            } else {
-                                self.phase = RestorationPhase::ReadGroups { folder, read };
-                                return Ok(SyncStepProgress::NeedHttp(request));
-                            }
-                        }
-                        Ok(SyncStepProgress::Done(())) => {
-                            let groups = groups_on_path(&folder.projection).into_iter();
-                            self.current_groups
-                                .extend(groups.map(|group| group.head.principal_id));
-                            self.judge(deps, *folder)?;
-                        }
-                        Err(err) => self.fail(deps, &folder.owed, &err)?,
+                RestorationPhase::ReadGroup(reading) => {
+                    if let Some(request) = self.read_group(deps, reading, incoming.take())? {
+                        return Ok(SyncStepProgress::NeedHttp(request));
                     }
                 }
             }
@@ -248,12 +266,13 @@ impl ContainerRestorationStep {
         Ok(batch)
     }
 
-    /// The one query of a run. It names no held bundles, so each part of the
-    /// answer is complete.
+    /// The query of a run, and the one for what was overtaken in it. It names no
+    /// held bundles, so each part of the answer is complete.
     fn ask_for_folders<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         batch: Vec<ContainerRestoration>,
+        is_repeat: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
         if batch.is_empty() {
             return Ok(None);
@@ -274,8 +293,13 @@ impl ContainerRestorationStep {
             let mut read = FetchVerifiedProjectionStep::container(owed.container_id.clone());
             // The query above stands for the one that this starts with.
             let _ = read.step(deps, None, &mut self.warmed_users)?;
-            asked.push(AskedFolder { owed, read });
+            asked.push(AskedFolder {
+                owed,
+                is_repeat,
+                read,
+            });
         }
+        self.is_overtaken = false;
         self.phase = RestorationPhase::AwaitFolders(asked);
         Ok(Some(request))
     }
@@ -310,6 +334,23 @@ impl ContainerRestorationStep {
             }
         }
         self.answered = answered.into_iter();
+        Ok(())
+    }
+
+    /// Asks for a folder once more if another operation overtook the answer. If
+    /// that happens twice, the folder waits for the next sync without losing a try.
+    fn ask_again<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        folder: AskedFolder,
+    ) -> Result<(), SyncError> {
+        if !folder.read.rollback.was_overtaken() {
+            let err = SyncError::protocol("the answer about the folder is incomplete");
+            return self.fail(deps, &folder.owed, &err);
+        }
+        if !folder.is_repeat {
+            self.overtaken.push(folder.owed);
+        }
         Ok(())
     }
 
@@ -362,14 +403,62 @@ impl ContainerRestorationStep {
         Ok(())
     }
 
+    fn read_group<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut reading: Box<GroupRead>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let is_current = match reading.read.step(deps, incoming) {
+            Ok(SyncStepProgress::NeedHttp(request)) => {
+                if let Some(failure) = self.known_failure(&request) {
+                    self.leave_owed(deps, &reading.folder.owed, failure)?;
+                    return Ok(None);
+                }
+                self.phase = RestorationPhase::ReadGroup(reading);
+                return Ok(Some(request));
+            }
+            Ok(SyncStepProgress::Done(())) => true,
+            // Unsigned, so it takes away only what this group gives.
+            Err(SyncError::HttpStatus {
+                status: 403 | 404, ..
+            }) => false,
+            Err(err) => {
+                self.fail(deps, &reading.folder.owed, &err)?;
+                return Ok(None);
+            }
+        };
+        let _ = self.groups_read.insert(reading.group_id, is_current);
+        self.judge(deps, reading.folder)?;
+        Ok(None)
+    }
+
     fn judge<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         folder: VerifiedFolder,
     ) -> Result<(), SyncError> {
+        let groups = groups_on_path(&folder.projection);
+        let is_current = |group: &ReferencedGroupTarget| {
+            let id = group.head.principal_id.as_str();
+            self.groups_read.get(id).copied()
+        };
+        let is_refused = groups.iter().any(|group| is_current(group) == Some(false));
+        if let Some(group) = groups.into_iter().find(|group| is_current(group).is_none()) {
+            self.phase = RestorationPhase::ReadGroup(Box::new(GroupRead {
+                group_id: group.head.principal_id.clone(),
+                folder,
+                read: RecipientRefreshStep::new(OutdatedRecipients {
+                    users: Vec::new(),
+                    groups: vec![group],
+                }),
+            }));
+            return Ok(());
+        }
         let VerifiedFolder { owed, projection } = folder;
         let listed = listed_container(&owed)?;
-        let contradiction = match judge_listed_container(deps.exec, listed, &projection) {
+        let verdict = judge_listed_container(deps.exec, listed, &projection, &self.groups_read);
+        let why_not = match verdict {
             Ok(RestorationVerdict::Reachable(verified)) => {
                 let is_shown = show_restored_container(
                     deps.storage,
@@ -385,23 +474,13 @@ impl ContainerRestorationStep {
                 }
                 return Ok(());
             }
+            // Only signed states settle the question.
+            Ok(RestorationVerdict::NoAccess) if is_refused => {
+                "the server refused a group of the folder".to_owned()
+            }
             Ok(RestorationVerdict::NoAccess) => {
-                // A group cited by the folder may have taken the user in since.
-                let mut groups = groups_on_path(&projection);
-                groups.retain(|group| !self.current_groups.contains(&group.head.principal_id));
-                if groups.is_empty() {
-                    self.note(RestorationResult::TurnedDown);
-                    let _ = settle_container_restoration(deps.storage, &owed)?;
-                } else {
-                    let outdated = OutdatedRecipients {
-                        users: Vec::new(),
-                        groups,
-                    };
-                    self.phase = RestorationPhase::ReadGroups {
-                        folder: Box::new(VerifiedFolder { owed, projection }),
-                        read: Box::new(RecipientRefreshStep::new(outdated)),
-                    };
-                }
+                self.note(RestorationResult::TurnedDown);
+                let _ = settle_container_restoration(deps.storage, &owed)?;
                 return Ok(());
             }
             Ok(RestorationVerdict::Contradicted(why)) => why.to_owned(),
@@ -410,17 +489,11 @@ impl ContainerRestorationStep {
         // The folder may have moved, and its next listing says so.
         count_container_restoration_try(deps.storage, &owed)?;
         self.note(RestorationResult::TurnedDown);
-        self.outcome.retry = Some(contradiction);
+        self.outcome.retry = Some(why_not);
         Ok(())
     }
 
     fn note(&mut self, result: RestorationResult) {
         self.outcome.result = self.outcome.result.max(result);
     }
-}
-
-/// What a request to `url` reads, whichever page or earlier key of it.
-fn subject_of(url: &str) -> &str {
-    let path = url.split_once('?').map_or(url, |(path, _)| path);
-    path.trim_end_matches("/member-envelopes")
 }

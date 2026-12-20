@@ -8,6 +8,17 @@ interface DocumentRef {
   readonly containerIds: readonly string[];
 }
 
+/** Whether `device` holds an edit of the note that the server does not have. */
+export async function hasUnsentEdit(
+  device: Device,
+  documentId: string,
+): Promise<boolean> {
+  const pending = await device.sdk.containerContents
+    .documentQueries()
+    .listPendingWrites();
+  return pending.some((row) => row.remoteId === documentId);
+}
+
 async function discover(
   device: Device,
   document: DocumentRef,

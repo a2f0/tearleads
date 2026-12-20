@@ -230,6 +230,16 @@ impl Device {
         answer: impl FnMut(&HttpRequest) -> HttpResponse,
         mut meanwhile: impl FnMut(&mut NativeSqliteConnection),
     ) -> Run {
+        self.run_beside(paused_org_ids, answer, |db, _| meanwhile(db))
+    }
+
+    /// The same beside an operation that shares the executor with the lane.
+    pub(super) fn run_beside(
+        &mut self,
+        paused_org_ids: BTreeSet<String>,
+        answer: impl FnMut(&HttpRequest) -> HttpResponse,
+        mut beside: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
+    ) -> Run {
         let mut http = DynamicMockHttp::new(answer);
         let mut step = ContainerRestorationStep::new(paused_org_ids, "shown".to_owned());
         let outcome = run_step_machine_blocking(
@@ -241,7 +251,7 @@ impl Device {
             &mut self.held,
             NOW,
             |deps, incoming| {
-                meanwhile(deps.storage);
+                beside(deps.storage, deps.exec);
                 step.step(deps, incoming)
             },
         )

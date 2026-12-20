@@ -250,6 +250,10 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
             &id_rows,
         )?;
         let _ = tx.exec_many(
+            r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
             r#"DELETE FROM "document_lane_revalidations" WHERE container_id = ?1"#,
             &id_rows,
         )?;

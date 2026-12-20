@@ -1,24 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
-import { readDocument } from "../harness/documentReads";
+import { hasUnsentEdit, readDocument } from "../harness/documentReads";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { until } from "../harness/until";
-import { type Folder, type User, World } from "../harness/world";
+import { type Folder, primary, World } from "../harness/world";
 
 let world: World | null = null;
 afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-function original(user: User): Device {
-  const device = user.devices[0];
-  if (!device) throw new Error(`Expected ${user.name}'s original device`);
-  return device;
-}
 
 /** What `device` shows of `folders` after one look: each name and level. */
 async function shown(device: Device, folders: readonly Folder[]) {
@@ -45,13 +39,6 @@ async function expectShown(
     return JSON.stringify(last) === JSON.stringify(expected);
   }, `${device.label} ${when}`).catch(() => undefined);
   expect({ shown: last, when }).toEqual({ shown: [...expected], when });
-}
-
-async function hasUnsentEdit(device: Device, documentId: string) {
-  const pending = await device.sdk.containerContents
-    .documentQueries()
-    .listPendingWrites();
-  return pending.some((row) => row.remoteId === documentId);
 }
 
 // The server sends no mark when access comes back, so a device that has seen the
@@ -83,7 +70,7 @@ test("folders that a device saw removed come back, whatever changed meanwhile", 
   await world.shareWithUser(alice, letters, bob);
 
   const all = [plans, letters, drafts];
-  const his = original(bob);
+  const his = primary(bob);
   await expectShown(
     his,
     all,
@@ -112,8 +99,8 @@ test("folders that a device saw removed come back, whatever changed meanwhile", 
   await world.editDocument(alice, plan, "plan 2");
   await world.editDocument(alice, draft, "draft 2");
   await world.moveFolder(alice, letters, archive);
-  await (await original(alice).tree()).renameContainer(letters.id, "Old mail");
-  await original(alice).idle();
+  await (await primary(alice).tree()).renameContainer(letters.id, "Old mail");
+  await primary(alice).idle();
 
   await world.addToGroup(alice, readers, bob);
   await world.shareWithUser(alice, letters, bob);
@@ -147,7 +134,7 @@ test("a folder of another organization comes back after a removal", async () => 
   const folder = await world.createFolder(alice, world.root(alice), "Guests");
   const note = await world.createDocument(alice, folder, "for guests");
   await world.shareWithUser(alice, folder, bob);
-  const his = original(bob);
+  const his = primary(bob);
   await expectShown(his, [folder], ["Guests: write"], "before");
   await world.revoke(alice, folder, bob);
   await expectShown(his, [folder], [null], "in the gap");

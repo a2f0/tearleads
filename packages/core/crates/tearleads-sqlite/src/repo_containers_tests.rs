@@ -2,6 +2,9 @@
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_restorations::{
+    ContainerRestoration, list_owed_container_restorations, owe_container_restoration,
+};
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, VerifiedSessionRoot, clear_container_tombstone_if_generation,
     delete_containers_cascade, get_container, is_container_binding_superseded,
@@ -292,8 +295,21 @@ fn delete_containers_cascade_clears_container_tables_and_intents() {
     )
     .unwrap();
 
+    owe_container_restoration(
+        &mut conn,
+        &ContainerRestoration {
+            container_id: "child-1".to_owned(),
+            generation: 1,
+            listed_row: "{}".to_owned(),
+            listed_at: "2026-01-06".to_owned(),
+            root_lane: false,
+        },
+    )
+    .unwrap();
+
     delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
     assert!(get_container(&mut conn, "child-1").unwrap().is_none());
+    assert_eq!(list_owed_container_restorations(&mut conn).unwrap(), []);
     assert!(
         !save_container_sync_watermark(
             &mut conn,

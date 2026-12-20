@@ -104,30 +104,26 @@ fn a_device_without_a_hidden_folder_reads_no_listing_again() {
     assert_eq!(kept_after_repair(&mut conn), EVERY_LISTING);
 }
 
+/// The folder that it lay in is only known if both were hidden together, and the
+/// hidden folder may have been moved since.
 #[test]
-fn a_folder_hidden_along_with_its_parent_has_only_that_listing_read_again() {
-    let mut conn = crawled(&FOLDERS);
-    hide(&mut conn, "child", Some("b"));
-    assert_eq!(
-        kept_after_repair(&mut conn),
-        ["parent:a", "parent:c", "root"]
-    );
-}
-
-/// Nothing on the device says in which folder it lay.
-#[test]
-fn a_folder_that_was_removed_itself_has_every_listing_read_again() {
-    let mut conn = crawled(&FOLDERS);
-    hide(&mut conn, "child", Some("b"));
-    hide(&mut conn, "shared", None);
-    assert_eq!(kept_after_repair(&mut conn), Vec::<String>::new());
-    // The positions in the folders' notes are no part of it.
-    let documents = texts(
-        &mut conn,
-        r#"SELECT lane_id AS found FROM "container_sync_watermarks"
-           WHERE lane_kind = 'container_documents' ORDER BY lane_id"#,
-    );
-    assert_eq!(documents, FOLDERS);
+fn a_device_with_a_hidden_folder_reads_every_folder_listing_again() {
+    for hidden_with in [None, Some("b")] {
+        let mut conn = crawled(&FOLDERS);
+        hide(&mut conn, "hidden", hidden_with);
+        assert_eq!(
+            kept_after_repair(&mut conn),
+            Vec::<String>::new(),
+            "{hidden_with:?}"
+        );
+        // The positions in the folders' notes are no part of it.
+        let documents = texts(
+            &mut conn,
+            r#"SELECT lane_id AS found FROM "container_sync_watermarks"
+               WHERE lane_kind = 'container_documents' ORDER BY lane_id"#,
+        );
+        assert_eq!(documents, FOLDERS);
+    }
 }
 
 #[test]

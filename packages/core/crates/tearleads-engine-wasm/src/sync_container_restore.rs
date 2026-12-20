@@ -80,6 +80,8 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         if op.cancelled {
+            let done = op.machine.take_outcome();
+            self.pass_on_restored_containers(host, now_ms, &done, effects);
             self.engine.settle_lane(&op.admitted_key, op.admitted_token);
             return LaneStartOutcome::Settled;
         }
@@ -102,15 +104,8 @@ impl WasmSyncRuntime {
                 LaneStartOutcome::Settled
             }
             Err(err) => {
-                // A folder shown before the run was cut short still owes its listings.
                 let done = op.machine.take_outcome();
-                self.engine.record_container_restorations(&done, now_ms);
-                let _ = self.flush_committed_parent_lane_outcome(
-                    host,
-                    &done.listed,
-                    &BTreeSet::new(),
-                    effects,
-                );
+                self.pass_on_restored_containers(host, now_ms, &done, effects);
                 self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
                 LaneStartOutcome::Settled
             }
@@ -160,13 +155,7 @@ impl WasmSyncRuntime {
         outcome: ContainerRestorationOutcome,
         effects: &mut Vec<HostEffect>,
     ) {
-        let _ = self.flush_committed_parent_lane_outcome(
-            host,
-            &outcome.listed,
-            &BTreeSet::new(),
-            effects,
-        );
-        self.engine.record_container_restorations(&outcome, now_ms);
+        self.pass_on_restored_containers(host, now_ms, &outcome, effects);
         if let Some(why) = outcome.retry {
             let err = SyncError::RestorationDeferred(why);
             self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
@@ -177,6 +166,20 @@ impl WasmSyncRuntime {
             }
             self.engine.settle_lane(&op.admitted_key, op.admitted_token);
         }
+    }
+
+    /// Asks for what the folders shown owe next. Every run ends with this, also one
+    /// that is cut short, because a folder that was shown is not read again.
+    pub(crate) fn pass_on_restored_containers<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        done: &ContainerRestorationOutcome,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let no_parents = BTreeSet::new();
+        let _ = self.flush_committed_parent_lane_outcome(host, &done.listed, &no_parents, effects);
+        self.engine.record_container_restorations(done, now_ms);
         self.declare_tree_interest(host, now_ms, false, effects);
     }
 }

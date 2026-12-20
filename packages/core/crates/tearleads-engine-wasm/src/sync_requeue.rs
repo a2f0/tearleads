@@ -68,7 +68,9 @@ impl WasmSyncRuntime {
                 self.engine
                     .request_attachment_sync(op.local_id, op.document_id);
             }
-            PendingHttpOp::ContainerRestorations(op) => {
+            PendingHttpOp::ContainerRestorations(mut op) => {
+                let done = op.machine.take_outcome();
+                self.pass_on_restored_containers(host, host.now_ms(), &done, effects);
                 self.engine
                     .scheduler_mut()
                     .settle_interrupted(&op.admitted_key, op.admitted_token);

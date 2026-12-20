@@ -13,7 +13,10 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{ADMINS, BOB, ORG, Organization, SIGNED_AT, TEAM};
-use crate::sync_container_test_helpers::{DynamicMockHttp, UserActor, authed_mock_client};
+use crate::sync_container_query_helpers::share_container_to;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client,
+};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
@@ -46,9 +49,14 @@ impl Rejoined {
     }
 
     fn in_group(group: &'static str) -> Self {
+        Self::knowing(group, REMOVED)
+    }
+
+    /// With a device that has read `group` in the state `known`, and none since.
+    fn knowing(group: &'static str, known: usize) -> Self {
         let mut states = Vec::new();
         let mut served = Vec::new();
-        let mut at_removal = None;
+        let mut at_known = None;
         for last in [JOINED, REMOVED, REJOINED] {
             let mut org = Organization::new();
             let create = GroupCommitChange::Create {
@@ -70,12 +78,12 @@ impl Rejoined {
                 (ADMINS.to_owned(), org.served_group(ADMINS)),
                 (TEAM.to_owned(), org.served_group(TEAM)),
             ]));
-            if last == REMOVED {
-                at_removal = Some(org);
+            if last == known {
+                at_known = Some(org);
             }
         }
         // The device also holds the group's policy of that time, as a page stores it.
-        let mut org = at_removal.unwrap();
+        let mut org = at_known.unwrap();
         let alice = org.alice.actor();
         let empty = NativeSqliteConnection::open_memory().unwrap();
         let db = std::mem::replace(&mut org.storage, empty);
@@ -88,7 +96,7 @@ impl Rejoined {
             device,
             org,
         };
-        it.read_group_without_bob();
+        it.read_group(known);
         it
     }
 
@@ -100,12 +108,28 @@ impl Rejoined {
         Folder::new(&self.alice, &recipient, id).current
     }
 
-    fn read_group_without_bob(&mut self) {
+    /// A folder that names Bob as a reader and gives the group "write".
+    fn folder_for_both(&self, id: &str, cites: usize) -> Value {
+        let bob = self.org.bob.actor();
+        let by_name = ContainerShareRecipient::User {
+            target: &bob.target,
+            access_level: "read",
+        };
+        let group = ContainerShareRecipient::Group {
+            policy: &self.states[cites],
+            access_level: "write",
+        };
+        let folder = Folder::new(&self.alice, &by_name, id).current;
+        let rng = &mut SplitMixRng(8);
+        share_container_to(rng, &folder, &self.alice, &group, SIGNED_AT).0
+    }
+
+    fn read_group(&mut self, state: usize) {
         let folders = BTreeMap::from([(
             "ctr-known".to_owned(),
-            Answer::Ok(self.folder("ctr-known", REMOVED)),
+            Answer::Ok(self.folder("ctr-known", state)),
         )]);
-        let groups = &self.served[REMOVED];
+        let groups = &self.served[state];
         let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
             policy_answer(groups, request).unwrap_or_else(|| folder_answer(&folders, request))
         });
@@ -118,7 +142,7 @@ impl Rejoined {
             SIGNED_AT,
         )
         .unwrap();
-        assert!(!self.device_counts_bob_in());
+        assert_eq!(self.device_counts_bob_in(), state != REMOVED);
     }
 
     /// Whether the group has Bob in the state that his device holds.
@@ -210,6 +234,50 @@ fn a_folder_comes_back_through_a_group_that_took_the_user_in_again() {
             let shown = get_container(&mut it.device.db, "ctr-team").unwrap();
             assert_eq!(shown.unwrap().effective_access_level, "write", "{case}");
         }
+    }
+}
+
+/// Bob was removed from the group and his device has not heard of it. It still
+/// holds the state with him in it, which the folder cites.
+#[test]
+fn a_group_that_has_removed_the_user_since_gives_no_access() {
+    for by_name in [false, true] {
+        let mut it = Rejoined::knowing(TEAM, JOINED);
+        let mut folders = it.listed(&["ctr-team"], JOINED);
+        if by_name {
+            let folder = it.folder_for_both("ctr-team", JOINED);
+            let _ = folders.insert("ctr-team".to_owned(), Answer::Ok(folder));
+        }
+        let groups = it.groups_at(REMOVED);
+        let run = it.run_folders(&folders, |request| groups(request).unwrap());
+        let case = format!("{by_name}: {:?}", run.outcome.retry);
+        assert!(group_reads(&run, TEAM) >= 1, "{case}");
+        let shown = get_container(&mut it.device.db, "ctr-team").unwrap();
+        let level = shown.map(|folder| folder.effective_access_level);
+        assert_eq!(level.as_deref(), by_name.then_some("read"), "{case}");
+        assert_eq!(it.device.tries(), [], "{case}");
+    }
+}
+
+/// The device holds a state of the group with Bob in it, and cannot ask whether it
+/// is still the current one. The server's refusal is not signed. So the group gives
+/// nothing, every other grant counts, and the question is not settled.
+#[test]
+fn a_group_that_the_server_refuses_takes_nothing_from_another_grant() {
+    for status in [403, 404] {
+        let refusal = |_: &HttpRequest| json_resp(status, &json!({ "error": "no" }));
+        let mut it = Rejoined::knowing(TEAM, JOINED);
+        let run = it.run(JOINED, refusal);
+        assert!(run.turned_down() && !run.shown(), "{status}");
+        assert_eq!(it.device.tries(), [("ctr-team".to_owned(), 1)], "{status}");
+
+        // Bob is named in the folder too.
+        let folder = it.folder_for_both("ctr-team", JOINED);
+        let folders = BTreeMap::from([("ctr-team".to_owned(), Answer::Ok(folder))]);
+        let run = it.run_folders(&folders, refusal);
+        assert!(run.shown(), "{status}: {:?}", run.outcome.retry);
+        let shown = get_container(&mut it.device.db, "ctr-team").unwrap();
+        assert_eq!(shown.unwrap().effective_access_level, "read", "{status}");
     }
 }
 

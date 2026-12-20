@@ -117,21 +117,24 @@ where
         now_iso: &str,
     ) -> Result<(), SyncError>;
 
-    /// Reads the removed folders that a listing has named again.
+    /// Reads the removed folders that a listing has named again. An executor that
+    /// reads no signed states shows none of them.
     ///
     /// # Errors
     /// Returns [`SyncError`] if the local database fails.
     #[allow(clippy::too_many_arguments)]
     fn restore_containers(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        step: &mut ContainerRestorationStep,
-        now_iso: &str,
-    ) -> Result<ContainerRestorationOutcome, SyncError>;
+        _storage: &mut S,
+        _client: &mut SyncHttpClient<'_, H, K>,
+        _crypto: &C,
+        _rng: &mut R,
+        _held_citations: &mut HeldProjectionCitations,
+        _step: &mut ContainerRestorationStep,
+        _now_iso: &str,
+    ) -> Result<ContainerRestorationOutcome, SyncError> {
+        Ok(ContainerRestorationOutcome::default())
+    }
 
     /// Executes one attachment upload/hydration/detach pass for `(local_id, document_id)`.
     ///

@@ -18,9 +18,6 @@ use tearleads_engine::sync::attachments::{
     HydrateAttachmentsInput, VerifiedDocumentBindVersion, hydrate_document_attachments,
     reconcile_removed_attachment_slots, upload_and_bind_document_attachment,
 };
-use tearleads_engine::sync::container_restorations::{
-    ContainerRestorationOutcome, ContainerRestorationStep,
-};
 use tearleads_engine::sync::coordinator::SyncLaneExecutor;
 use tearleads_engine::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
@@ -276,20 +273,6 @@ where
         self.observed_voided_ids.extend(applied.voided_update_ids);
         self.document_syncs_run = self.document_syncs_run.saturating_add(1);
         Ok(())
-    }
-
-    /// Shows none: the folders of this cluster have no signed state to verify.
-    fn restore_containers(
-        &mut self,
-        _storage: &mut S,
-        _client: &mut SyncHttpClient<'_, H, K>,
-        _crypto: &C,
-        _rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
-        _step: &mut ContainerRestorationStep,
-        _now_iso: &str,
-    ) -> Result<ContainerRestorationOutcome, SyncError> {
-        Ok(ContainerRestorationOutcome::default())
     }
 
     fn sync_attachments(
