@@ -18,10 +18,12 @@ use crate::sync_container_test_helpers::{
 use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
 };
+use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use super::SyncError;
 use super::crypto::derive_user_encryption_key_pair;
+use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
@@ -36,6 +38,7 @@ use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::CLOCK;
 use super::step_recipient_refresh_identity_tests::{Here, introduce};
 use super::step_recipient_refresh_user_tests::target_of;
+use super::step_repair_stale_tests::lane_of;
 
 pub(super) const FOLDER: &str = "ctr-folder";
 
@@ -146,8 +149,9 @@ pub(super) fn public_folder(id: &str, folder: &Value) -> Value {
 }
 
 impl Here {
-    /// The document `id`, which `author` made in `folder`. This device cannot open that
-    /// folder, so it gets only the states up to `present`, and the keys of another one.
+    /// The document `id`, which `author` made in `ctr-open` and linked into `folder`.
+    /// This device cannot open `folder`, so it gets only the states up to `present`,
+    /// and the keys of `ctr-open`.
     pub(super) fn document_beside(
         &self,
         id: &str,
@@ -155,12 +159,60 @@ impl Here {
         folder: &Value,
         present: &Value,
     ) -> Value {
-        let open = make_root_plan(&mut TestRng(7), ORG, "ctr-open", &self.alice).writer_projection;
-        let mut document = document_named(id, author, folder);
+        let same_user = author.author.signer_user_id == self.alice.author.signer_user_id;
+        let open = if same_user {
+            make_root_plan(&mut TestRng(7), ORG, "ctr-open", &self.alice).writer_projection
+        } else {
+            shared_by(&self.alice, "ctr-open", author)
+        };
+        let initial = document_named(id, author, &open);
+        let mut maker = Self::new();
+        let mut lane = lane_of(author);
+        lane.register_user_target(self.alice.target.clone());
+        lane.register_user_target(author.target.clone());
+        for (signer_id, pk) in signer_keys_for(&[&self.alice, author]) {
+            lane.register_trusted_signer_key(signer_id, pk).unwrap();
+        }
+        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+            if request.url.ends_with("/documents/writer-projections/query") {
+                encode_document_query_response(&initial)
+            } else if request
+                .url
+                .ends_with("/containers/writer-projections/query")
+            {
+                encode_container_query_response(&[folder])
+            } else {
+                json_resp(200, &json!([]))
+            }
+        });
+        let mut client = authed_mock_client(&mut http, &CLOCK);
+        let mut rng = SplitMixRng(0x11CC);
+        let mut held = HeldProjectionCitations::default();
+        let folder_id = folder["containerId"].as_str().unwrap();
+        let _ = mutate_document_link_set(
+            &mut lane,
+            &mut maker.org.storage,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            id,
+            folder_id,
+            DocumentLinkSetOp::Link,
+            SIGNED_AT,
+        )
+        .unwrap();
+        let mut document = lane
+            .cached_document_projection(&mut maker.org.storage, id)
+            .unwrap()
+            .unwrap();
         document["authorizingContainerPaths"] = json!([open]);
-        document["documentContainerManifestHistory"] =
-            present["containerKeks"][0]["containerManifestHistory"].clone();
-        document["linkedContainerPublicPaths"] = json!([public_folder(FOLDER, present)]);
+        let hist = &present["containerKeks"][0]["containerManifestHistory"];
+        document["documentContainerManifestHistory"]
+            .as_array_mut()
+            .unwrap()
+            .extend(hist.as_array().unwrap().iter().cloned());
+        document["linkedContainerPublicPaths"] = json!([public_folder(folder_id, present)]);
         document
     }
 

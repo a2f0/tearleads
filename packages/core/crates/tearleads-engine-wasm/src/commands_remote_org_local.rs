@@ -72,11 +72,18 @@ pub(crate) enum OrgWorkflowSpec {
         roster_profile_nickname: Option<String>,
         system_containers: Vec<ProvisionedSystemContainerSpec>,
         replaces_organization_id: Option<String>,
+        #[cfg(feature = "billing")]
+        native_subscription_restore: bool,
     },
     FinalizeOrganizationReplacement {
         replaces_organization_id: String,
         user_id: String,
         signer_public_key: Option<Vec<u8>>,
+    },
+    #[cfg(feature = "billing")]
+    CompleteNativeSubscriptionRestore {
+        user_id: String,
+        organization_id: String,
     },
     LeaveOrganization {
         organization_id: String,

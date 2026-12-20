@@ -369,7 +369,8 @@ fn unreferenced_authorizing_path_does_not_poison_folder_checkpoint() {
         .as_array_mut()
         .unwrap()
         .push(forged_unrelated);
-    here.read_document(&document, &invented).unwrap();
+    let refused = here.read_document(&document, &invented).unwrap_err();
+    assert!(refused.to_string().contains("not linked to"), "{refused:?}");
     here.assert_knows_nothing_of(dana.id(), "unreferenced authorizing path");
     assert!(
         get_access_manifest_checkpoint(&mut here.org.storage, "container", ORG, UNRELATED)

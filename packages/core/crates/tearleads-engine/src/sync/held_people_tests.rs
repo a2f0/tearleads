@@ -241,7 +241,15 @@ fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
         let mut document = document_in(&here.alice, &folder);
         document["documentContainerManifestHistory"] = earlier.clone();
         document[field].as_array_mut().unwrap().push(sent.clone());
-        here.read_document(&document, &invented).unwrap();
+        let read = here.read_document(&document, &invented);
+        if matches!(case, "public" | "authorizing") {
+            assert!(
+                read.expect_err(case).to_string().contains("not linked to"),
+                "{case}"
+            );
+        } else {
+            read.unwrap();
+        }
         here.assert_knows_nothing_of(dana.id(), case);
     }
 }

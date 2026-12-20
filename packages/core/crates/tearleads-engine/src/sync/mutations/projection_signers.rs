@@ -23,8 +23,6 @@ pub(in crate::sync) struct Signatures {
     folders: VerificationMemo,
     /// Who signed the states of the document and its key bundle.
     writers: BTreeSet<String>,
-    /// The present states of the folders that this device cannot open.
-    public_folders: Vec<String>,
 }
 
 /// What a signed folder state says of somebody.
@@ -57,7 +55,6 @@ impl Signatures {
         Ok(Self {
             folders,
             writers: BTreeSet::new(),
-            public_folders: Vec::new(),
         })
     }
 
@@ -115,16 +112,7 @@ impl Signatures {
                 let _ = folders.insert(hash.clone(), node);
             }
         }
-        let public_folders = on_paths(projection, "linkedContainerPublicPaths")
-            .filter_map(hash_of)
-            .filter(|hash| folders.contains_key(hash))
-            .map(str::to_owned)
-            .collect();
-        Ok(Self {
-            folders,
-            writers,
-            public_folders,
-        })
+        Ok(Self { folders, writers })
     }
 
     /// Whether the folder state `manifest_hash` is part of what this projection rests on.
@@ -188,32 +176,6 @@ impl Signatures {
                 && folder.previous_manifest_hash.is_none()
                 && folder.parent_id.is_none()
         })
-    }
-
-    /// The folders that this device cannot open: the organization, the ID, the hash of
-    /// the present state, and its epoch.
-    pub(in crate::sync) fn public_folders(&self) -> impl Iterator<Item = (&str, &str, &str, i64)> {
-        self.public_folders.iter().filter_map(|hash| {
-            let head = self.folders.get(hash)?;
-            Some((
-                head.organization_id.as_str(),
-                head.container_id.as_str(),
-                hash.as_str(),
-                i64::try_from(head.epoch).unwrap_or(i64::MAX),
-            ))
-        })
-    }
-
-    /// Whether the folder state `hash` is `earlier` or came after it.
-    pub(in crate::sync) fn has_had(&self, hash: &str, earlier: &str) -> bool {
-        let mut at = Some(hash);
-        while let Some(state) = at.and_then(|hash| self.folders.get(hash)) {
-            if state.manifest_hash == earlier {
-                return true;
-            }
-            at = state.previous_manifest_hash.as_deref();
-        }
-        false
     }
 }
 

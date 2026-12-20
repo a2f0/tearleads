@@ -139,6 +139,7 @@ export function checkEngineNativePurchaseEligibility(
   client: EngineClient,
   organizationId: string,
   store: NativeSubscriptionStore,
+  session?: EngineBillingSessionContext,
 ): Promise<OrganizationNativePurchaseEligibilityResponse | null> {
   return runBillingWorkflow(
     client,
@@ -159,6 +160,7 @@ export function checkEngineNativePurchaseEligibility(
         );
       return parsed.success ? parsed.data : null;
     },
+    session,
   );
 }
 
@@ -166,6 +168,7 @@ export function claimEngineNativeSubscription(
   client: EngineClient,
   organizationId: string,
   store: NativeSubscriptionStore,
+  session?: EngineBillingSessionContext,
 ): Promise<OrganizationBilling | null> {
   return runBillingWorkflow(
     client,
@@ -175,6 +178,7 @@ export function claimEngineNativeSubscription(
       store,
     },
     parseBillingStatusPayload,
+    session,
   );
 }
 

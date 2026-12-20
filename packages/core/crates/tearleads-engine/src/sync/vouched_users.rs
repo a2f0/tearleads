@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -114,9 +113,8 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     Ok(signatures)
 }
 
-/// Accepts a verified document projection and advances checkpoints only for the
-/// document and the folders that it rests on, refusing rolled-back or
-/// equivocating public folders.
+/// Accepts a verified document projection and advances checkpoints for the
+/// document and the linked folders that it rests on.
 pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
@@ -128,7 +126,6 @@ pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
     let signatures = Signatures::of_document(projection, signer_public_keys, group_policies)?;
     check_stored_group_owners(storage, projection, group_policies)?;
     check_organization(storage, founders, projection)?;
-    check_public_folders(storage, &signatures)?;
     advance_document_manifest_checkpoint(storage, projection, Some(&signatures), now_iso)
 }
 
@@ -169,7 +166,6 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         Some(&primary),
         env.now_iso,
     )?;
-    check_public_folders(storage, &primary)?;
     let mut vouched = VouchedUsers::compared_one(&primary, held, groups)?;
     let mut group_refs: BTreeSet<(String, String)> = primary
         .group_refs()
@@ -179,7 +175,6 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     for (id, extra, signatures) in extras {
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
-            check_public_folders(tx, &signatures)?;
             VouchedUsers::compared_one(&signatures, held, groups)
         });
         match compared {
@@ -210,40 +205,6 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         vouched,
     })
 }
-
-/// Compares the folders that a document comes with only in public, because this device cannot
-/// open them, with the states that it has verified of them. Accepting the document compares
-/// only the folders that the device can open.
-fn check_public_folders<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    signatures: &Signatures,
-) -> Result<(), SyncError> {
-    for (organization_id, id, present, epoch) in signatures.public_folders() {
-        let Some(known) =
-            get_access_manifest_checkpoint(storage, "container", organization_id, id)?
-        else {
-            continue;
-        };
-        if !signatures.has_had(present, &known.manifest_hash) {
-            let (code, message) = if epoch < known.epoch {
-                (
-                    KeyingVerificationCode::Rollback,
-                    "a public folder is older than the state that this device has verified",
-                )
-            } else {
-                (
-                    KeyingVerificationCode::Equivocation,
-                    "a public folder conflicts with the state that this device has verified",
-                )
-            };
-            return Err(SyncError::Keying(KeyingRefusal::verification(
-                code, message,
-            )));
-        }
-    }
-    Ok(())
-}
-
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The
 /// folders vouch for them if they match. The caller has accepted the folders that name them:
 /// the type cannot show that.

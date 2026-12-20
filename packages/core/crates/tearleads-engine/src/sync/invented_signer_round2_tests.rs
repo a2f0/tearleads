@@ -28,7 +28,9 @@ use super::invented_signer_policy_tests::{
     install_policy_without_identities, self_signed_v1_group, share_with_group_as,
 };
 use super::invented_signer_tests::two_bobs;
+use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
+use super::served_organization::{hold_to_known_organization_for, settle_false_records};
 use super::served_organization_tests::{DOCUMENT, document_in};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh_fixtures::policy_answer;
@@ -150,11 +152,12 @@ fn carried_descendant_hydrates_preinstalled_group_without_member_identities() {
 #[test]
 fn unreferenced_sibling_before_referenced_child_still_settles_shared_ancestor() {
     let mut here = Here::new();
-    let [dana, _] = two_danas(ORG);
     let root = make_root_plan(&mut TestRng(40), ORG, FOLDER, &here.alice).writer_projection;
     let unreferenced_child = folder_in(&mut TestRng(41), &root, "ctr-unref-child", &here.alice);
     let referenced_child = folder_in(&mut TestRng(42), &root, "ctr-ref-child", &here.alice);
     let mut document = document_in(&here.alice, &referenced_child);
+    let signers = signer_keys_for(&[&here.alice]);
+    let signatures = Signatures::of_document(&document, &signers, &StringMap::new()).unwrap();
     document["authorizingContainerPaths"] = json!([unreferenced_child, referenced_child]);
 
     // Plant ORG as the earlier (true) checkpoint and org-false as a later
@@ -184,7 +187,10 @@ fn unreferenced_sibling_before_referenced_child_still_settles_shared_ancestor() 
         },
     )
     .unwrap();
-    here.read_document(&document, &dana).unwrap();
+    let false_records =
+        hold_to_known_organization_for(&mut here.org.storage, &document, Some(&signatures))
+            .unwrap();
+    settle_false_records(&mut here.org.storage, false_records, SIGNED_AT).unwrap();
     assert!(
         get_access_manifest_checkpoint(&mut here.org.storage, "container", "org-false", FOLDER)
             .unwrap()
@@ -193,8 +199,9 @@ fn unreferenced_sibling_before_referenced_child_still_settles_shared_ancestor() 
     );
 }
 
-/// Round-3 Blocker: An unreferenced folder stuffed into a document projection
-/// citing a self-signed v1 group policy must never commit or pin that group.
+/// Round-3 Blocker: An unreferenced folder stuffed into a document projection's
+/// `documentManifestContainerPaths` citing a self-signed v1 group policy must
+/// never commit or pin that group.
 #[test]
 fn unreferenced_folder_citing_self_signed_group_does_not_commit_group() {
     const SMUGGLED: &str = "grp-smuggled";
@@ -206,10 +213,9 @@ fn unreferenced_folder_citing_self_signed_group_does_not_commit_group() {
     let unrelated = shared_by(&here.alice, UNRELATED, &invented.actor);
     let with_group = share_with_group_as(&unrelated, &invented, &here.alice, &fake_policy, 45);
     let mut document = document_in(&here.alice, &folder);
-    document["authorizingContainerPaths"]
-        .as_array_mut()
-        .unwrap()
-        .push(with_group);
+    document["documentContainerManifestHistory"] =
+        with_group["containerKeks"][0]["containerManifestHistory"].clone();
+    document["documentManifestContainerPaths"] = json!([with_group["path"]]);
     let served_groups = StringMap::from([(SMUGGLED.to_owned(), fake_bundle)]);
     let step = FetchVerifiedProjectionStep::document(DOCUMENT);
     here.read_while(step, None, |req| {
@@ -228,8 +234,9 @@ fn unreferenced_folder_citing_self_signed_group_does_not_commit_group() {
     assert!(here.lane.group_policies().get(SMUGGLED).is_none());
 }
 
-/// Round-3 Major: `ContainerMutationContext::accept_document` must skip
-/// unreferenced `authorizingContainerPaths` checkpoints and check public folders.
+/// Round-3 Major: `ContainerMutationContext::accept_document` must refuse
+/// unlinked `authorizingContainerPaths` without advancing checkpoints and
+/// enforce rollback/equivocation on public folders.
 #[test]
 fn accept_document_skips_unreferenced_authorizing_path_and_checks_public_folders() {
     const UNRELATED: &str = "ctr-unrelated-direct";
@@ -252,8 +259,10 @@ fn accept_document_skips_unreferenced_authorizing_path_and_checks_public_folders
         here.lane.register_trusted_signer_key(id, pk).unwrap();
     }
     let ctx = here.lane.mutation_context(SIGNED_AT);
-    ctx.accept_document(&mut here.org.storage, &doc_with_extra)
-        .unwrap();
+    let refused = ctx
+        .accept_document(&mut here.org.storage, &doc_with_extra)
+        .unwrap_err();
+    assert!(refused.to_string().contains("not linked to"), "{refused:?}");
     assert!(
         get_access_manifest_checkpoint(&mut here.org.storage, "container", ORG, UNRELATED)
             .unwrap()

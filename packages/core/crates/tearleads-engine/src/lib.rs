@@ -106,6 +106,8 @@ mod auth_device_recovery_tests;
 mod auth_device_security_tests;
 #[cfg(test)]
 mod auth_enrolled_signer_tests;
+#[cfg(all(test, feature = "billing"))]
+mod auth_org_create_restore_tests;
 #[cfg(test)]
 mod auth_org_create_stale_device_tests;
 #[cfg(test)]

@@ -26,6 +26,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
+use super::step_projection_checkpoints::linked_folder_leaf_id;
 
 /// Whether a change is still called for by this device's rows, once so many
 /// requests were sent, and by a verified head.
@@ -416,24 +417,26 @@ pub(super) fn build_updated_doc_projection(
     if let Some(prev_manifest) = prev_doc_proj.get("documentManifest") {
         history.push(prev_manifest.clone());
     }
-    let mut auth_paths: Vec<Value> = prev_doc_proj
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let folders = |list| {
+        let folders = prev_doc_proj.get(list).and_then(Value::as_array);
+        folders.cloned().unwrap_or_default()
+    };
+    let is_target = |folder: &Value| {
+        linked_folder_leaf_id(folder).or_else(|| folder.get("containerId").and_then(Value::as_str))
+            == Some(target_container_id)
+    };
+    let mut auth_paths: Vec<Value> = folders("authorizingContainerPaths");
+    // The target may be among these if this user could not open it before.
+    let mut public_paths: Vec<Value> = folders("linkedContainerPublicPaths");
+    public_paths.retain(|folder| !is_target(folder));
     match op {
         DocumentLinkSetOp::Link => {
-            if !auth_paths
-                .iter()
-                .any(|p| p.get("containerId").and_then(Value::as_str) == Some(target_container_id))
-            {
+            if !auth_paths.iter().any(is_target) {
                 auth_paths.push(target_proj.clone());
             }
         }
         DocumentLinkSetOp::Unlink => {
-            auth_paths.retain(|p| {
-                p.get("containerId").and_then(Value::as_str) != Some(target_container_id)
-            });
+            auth_paths.retain(|folder| !is_target(folder));
         }
     }
     let mut manifest_paths: Vec<Value> = prev_doc_proj
@@ -458,6 +461,10 @@ pub(super) fn build_updated_doc_projection(
         obj.insert(
             "authorizingContainerPaths".to_owned(),
             Value::Array(auth_paths),
+        );
+        obj.insert(
+            "linkedContainerPublicPaths".to_owned(),
+            Value::Array(public_paths),
         );
         obj.insert(
             "documentManifestContainerPaths".to_owned(),

@@ -27,7 +27,7 @@ use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
 /// Matches server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) plus maximum path
 /// depth (`MAX_CONTAINER_PATH_LENGTH = 100`) so containers with >512 grants still verify.
-pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENGTH;
+pub(in crate::sync) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENGTH;
 
 /// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
 /// `ContainerWriterProjection` against `signer_public_keys` and `group_policies`

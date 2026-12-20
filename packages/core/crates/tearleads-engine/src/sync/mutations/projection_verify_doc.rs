@@ -18,7 +18,9 @@ use super::projection_verify::{
     verify_container_writer_projection_with_memo,
 };
 use super::projection_verify_doc_chain::{
-    ensure_cited_containers_verified, verify_document_manifest_chain_with_core,
+    assert_document_head_matches_targets, assert_folders_follow_document_history,
+    assert_served_folders_are_linked, ensure_cited_containers_verified,
+    verify_document_manifest_chain_with_core,
 };
 use super::projection_verify_doc_key::{
     KeyBundleEvidence, cited_folder_hashes, current_document, opening_document,
@@ -72,7 +74,7 @@ pub(super) fn verify_document_writer_projection_with_memo(
         group_policies,
         &mut memo,
     )?;
-    verify_public_paths(
+    let served_folders = verify_public_paths(
         doc_projection,
         &doc_org_id,
         seen_containers,
@@ -90,7 +92,7 @@ pub(super) fn verify_document_writer_projection_with_memo(
         &mut memo,
     )?;
 
-    let verified_doc_hashes = verify_document_manifest_chain_with_core(
+    let (verified_doc_hashes, cited_folders) = verify_document_manifest_chain_with_core(
         doc_manifest,
         document_id,
         &doc_org_id,
@@ -100,19 +102,8 @@ pub(super) fn verify_document_writer_projection_with_memo(
         group_policies,
         &mut memo,
     )?;
-    let verified_head_mh = req_str(doc_manifest, "manifestHash", "documentManifest")?;
-    if let Some(kek_targets) = doc_projection
-        .get("documentKekTargets")
-        .filter(|v| !v.is_null())
-    {
-        let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
-        if cited_mh != verified_head_mh {
-            return Err(SyncError::Crypto(
-                "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
-                    .to_owned(),
-            ));
-        }
-    }
+    assert_served_folders_are_linked(doc_projection, doc_manifest)?;
+    assert_document_head_matches_targets(doc_projection, doc_manifest)?;
     let documents = StringMap::from_pairs(
         std::iter::once(doc_manifest)
             .chain(doc_history)
@@ -130,9 +121,11 @@ pub(super) fn verify_document_writer_projection_with_memo(
         &documents,
         signer_public_keys,
     )?;
+    let bundle_cited = cited_folder_hashes(bundle)?;
+    let bundle_floors: Vec<String> = bundle_cited.iter().map(|&h| h.to_owned()).collect();
     ensure_cited_containers_verified(
         "document content-key bundle",
-        cited_folder_hashes(bundle)?,
+        bundle_cited,
         &history_by_hash,
         signer_public_keys,
         group_policies,
@@ -148,6 +141,12 @@ pub(super) fn verify_document_writer_projection_with_memo(
         organization_id: &doc_org_id,
     };
     verify_content_key_bundle_authority(bundle, &evidence, group_policies)?;
+    assert_folders_follow_document_history(
+        &served_folders,
+        &cited_folders,
+        &bundle_floors,
+        &evidence.folders,
+    )?;
     Ok((verified_doc_hashes, memo))
 }
 
@@ -258,12 +257,12 @@ fn verify_public_paths<'a>(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
-) -> Result<(), SyncError> {
+) -> Result<BTreeMap<String, String>, SyncError> {
     let Some(public_paths) = doc_projection
         .get("linkedContainerPublicPaths")
         .and_then(Value::as_array)
     else {
-        return Ok(());
+        return Ok(cited_hashes);
     };
     for entry in public_paths {
         if let Some(path) = entry.get("path").and_then(Value::as_array) {
@@ -291,7 +290,7 @@ fn verify_public_paths<'a>(
             memo,
         )?;
     }
-    Ok(())
+    Ok(cited_hashes)
 }
 
 #[inline(never)]
