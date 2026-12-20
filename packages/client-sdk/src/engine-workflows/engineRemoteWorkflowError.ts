@@ -24,16 +24,6 @@ export class EngineRemoteWorkflowError extends Error {
   }
 }
 
-/** Its caller stopped waiting for a workflow. The engine goes on with it. */
-export class WorkflowTimeoutError extends Error {
-  constructor(operationLabel: string, timeoutMs: number) {
-    super(
-      `Remote workflow '${operationLabel}' timed out after ${timeoutMs}ms.`,
-    );
-    this.name = "WorkflowTimeoutError";
-  }
-}
-
 /** Its caller stopped a workflow that was still waiting to start. */
 export class WorkflowNotStartedError extends Error {
   override readonly name = "WorkflowNotStartedError";

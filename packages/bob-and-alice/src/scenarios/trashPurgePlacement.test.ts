@@ -32,6 +32,16 @@ async function setUpTrash(): Promise<TrashWorld> {
   return createTrashWorld(world);
 }
 
+/** A folder in the Trash, and a document that is both in it and in Home. */
+async function setUpLinkedDocument() {
+  const setup = await setUpTrash();
+  const { alice, home, trash, world } = setup;
+  const folder = await world.createFolder(alice, trash, "Folder");
+  const document = await world.createDocument(alice, folder, "in two folders");
+  await world.linkDocument(alice, document, home);
+  return { ...setup, document, folder };
+}
+
 test("emptying Trash purges what is still in it and keeps what another device took out", async () => {
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
@@ -164,11 +174,8 @@ test("an empty folder that another device restored is not deleted", async () => 
 }, 240_000);
 
 test("a document taken out of a folder that is gone does not stop the rest", async () => {
-  const setup = await setUpTrash();
-  const { alice, home, laptop, trash, world } = setup;
-  const folder = await world.createFolder(alice, trash, "Folder");
-  const inBoth = await world.createDocument(alice, folder, "also at home");
-  await world.linkDocument(alice, inBoth, home);
+  const setup = await setUpLinkedDocument();
+  const { alice, document: inBoth, folder, home, laptop, trash, world } = setup;
   const loose = await world.createDocument(alice, trash, "loose");
   const phone = await openPhone(setup, [inBoth, loose]);
   withholdMoves(phone);
@@ -184,11 +191,8 @@ test("a document taken out of a folder that is gone does not stop the rest", asy
 }, 240_000);
 
 test("a folder restored while a document is being unlinked from it keeps the document", async () => {
-  const setup = await setUpTrash();
-  const { alice, home, laptop, trash, world } = setup;
-  const folder = await world.createFolder(alice, trash, "Restored");
-  const document = await world.createDocument(alice, folder, "in two folders");
-  await world.linkDocument(alice, document, home);
+  const setup = await setUpLinkedDocument();
+  const { alice, document, folder, home, laptop, trash, world } = setup;
   const phone = await openPhone(setup, [document]);
   withholdMoves(phone);
   const tree = await phone.tree();

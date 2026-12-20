@@ -5,7 +5,7 @@ import type {
   EngineWasmSyncStatus,
   EngineWorkflowPolicy,
 } from "../engine";
-import { WorkflowTimeoutError } from "./engineRemoteWorkflowError";
+import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 
 const BUSY_RETRY_FALLBACK_MS = 25;
 /** A renewal can back off for a minute, and a status announces its end. */

@@ -56,6 +56,7 @@ export function Notes({
         handleSelectBlob={model.handleSelectBlob}
         handleSelectedFiles={model.handleSelectedFiles}
         imageUrlBySlotId={model.imageUrlBySlotId}
+        previewNotice={model.previewNotice}
         ready={model.ready}
         readOnly={model.readOnly}
         setText={model.setText}

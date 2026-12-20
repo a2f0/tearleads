@@ -1,4 +1,8 @@
-import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import type {
+  EngineClient,
+  RemoveUserDeviceOutcome,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import {
   listEngineDevices,
   removeEngineDevice,
@@ -36,6 +40,10 @@ type CommitOutcome =
       readonly refresh: boolean;
     };
 
+/** The engine follows such a removal up by itself, once it is connected. */
+const REMOVAL_UNANSWERED =
+  "The server did not answer, so this device may already be removed. Keep the app open and connected: it finishes the removal by itself. If the device is still listed after a few minutes, remove it again.";
+
 /** What to log and show when a commit throws. */
 const COMMIT_FAILURES = {
   removing: {
@@ -69,6 +77,25 @@ function formatRefusedDeviceOutcome(
       }
     : {
         error: `${failurePrefix}: ${outcome.reason}`,
+        refresh: false,
+        status: "refused",
+      };
+}
+
+function formatRefusedRemoval(
+  outcome: Exclude<RemoveUserDeviceOutcome, { readonly status: "removed" }>,
+): CommitOutcome {
+  if (outcome.status === "not_active") {
+    return {
+      error: "That device was already removed.",
+      refresh: true,
+      status: "refused",
+    };
+  }
+  return outcome.mayBeRemoved
+    ? { error: REMOVAL_UNANSWERED, refresh: true, status: "refused" }
+    : {
+        error: `Could not remove device: ${outcome.reason}`,
         refresh: false,
         status: "refused",
       };
@@ -144,17 +171,7 @@ async function commitMutation(
           status: "done",
         };
       }
-      return outcome.status === "not_active"
-        ? {
-            error: "That device was already removed.",
-            refresh: true,
-            status: "refused",
-          }
-        : {
-            error: `Could not remove device: ${outcome.reason}`,
-            refresh: false,
-            status: "refused",
-          };
+      return formatRefusedRemoval(outcome);
     }
   }
 }

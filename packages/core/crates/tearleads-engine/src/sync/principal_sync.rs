@@ -15,6 +15,7 @@ use tearleads_core::keying::principal::principal_member_envelopes_root;
 use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 
 use super::http::SyncHttpClient;
+use super::organization_admins::OrganizationAdmins;
 pub use super::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
@@ -98,8 +99,6 @@ pub struct PrincipalPolicySyncRequest<'a> {
     pub principal_id: &'a str,
     /// Resolved trusted signer keys for ML-DSA-87 verification.
     pub signers: &'a [PrincipalPolicySignerKey],
-    /// Optional external-authority anchor JSON.
-    pub external_authority: Option<&'a Value>,
     /// Optional expected head reference that the fetched policy chain must satisfy.
     /// Forces an unconditional fetch and refuses `{ unchanged: true }`.
     pub expected_reference: Option<&'a ExpectedPrincipalHead>,
@@ -138,7 +137,6 @@ where
         organization_id: req.organization_id,
         principal_type: req.principal_type,
         principal_id: req.principal_id,
-        external_authority: req.external_authority,
         expected_reference: req.expected_reference,
         force_unconditional: false,
         now_iso: req.now_iso,
@@ -242,7 +240,7 @@ struct PolicyBundleArtifacts {
 fn build_policy_bundle_artifacts(
     resp: &Value,
     signers: &[PrincipalPolicySignerKey],
-    external_authority: Option<&Value>,
+    admins: Option<&OrganizationAdmins>,
     expected_reference: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
 ) -> Result<PolicyBundleArtifacts, SyncError> {
@@ -295,26 +293,23 @@ fn build_policy_bundle_artifacts(
         cur_grants: artifact_from_json(resp.get("currentGrants").unwrap_or(&Value::Null))?,
         cur_envs: artifact_from_json(resp.get("currentMemberEnvelopes").unwrap_or(&Value::Null))?,
         signers: artifact_from_json(&signers_json)?,
-        ext_auth: artifact_from_json(external_authority.unwrap_or(&Value::Null))?,
+        ext_auth: artifact_from_json(admins.map_or(&Value::Null, OrganizationAdmins::history))?,
         exp_ref: artifact_from_json(&exp_ref_json)?,
         local_cp: artifact_from_json(&cp_json)?,
     })
 }
 
+/// Verifies a policy whose signers are its own admins or, for a group, those of
+/// the organization's Admins group `admins`.
 pub(super) fn verify_principal_policy_bundle_json(
     resp: &Value,
     signers: &[PrincipalPolicySignerKey],
-    external_authority: Option<&Value>,
+    admins: Option<&OrganizationAdmins>,
     expected_reference: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
 ) -> Result<VerifiedPrincipalPolicyHead, SyncError> {
-    let arts = build_policy_bundle_artifacts(
-        resp,
-        signers,
-        external_authority,
-        expected_reference,
-        existing_cp,
-    )?;
+    let arts =
+        build_policy_bundle_artifacts(resp, signers, admins, expected_reference, existing_cp)?;
     let payload_ciphertext = resp
         .get("currentPayload")
         .and_then(|p| p.get("ciphertext"))
