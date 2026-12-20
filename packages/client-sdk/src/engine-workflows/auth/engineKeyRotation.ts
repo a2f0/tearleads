@@ -69,8 +69,10 @@ function readConnection(
 }
 
 /**
- * Follows each shared organization that the user has not paused. The signal of a
- * follower aborts when its organization is followed no longer.
+ * Follows each organization that the user has not paused, including a personal
+ * organization that has other members (the engine skips solo organizations at
+ * zero request cost). The signal of a follower aborts when its organization is
+ * followed no longer.
  */
 function followSharedOrganizations(
   createFollower: (left: AbortSignal) => KeyRotationFollower,
@@ -111,7 +113,7 @@ function followSharedOrganizations(
       }
       const organizationIds = new Set(
         (status.organizationMemberships ?? [])
-          .filter((own) => !own.isPersonalOrganizationOwner && !own.syncPaused)
+          .filter((own) => !own.syncPaused)
           .map((own) => own.organizationId),
       );
       leaveAllBut(organizationIds);

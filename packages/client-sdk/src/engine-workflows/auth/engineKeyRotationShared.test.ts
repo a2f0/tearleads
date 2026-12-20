@@ -18,21 +18,19 @@ import {
 const TEAM = "org-team";
 const CLUB = "org-club";
 
-/** Connected, and a member of these shared organizations. */
+/** Connected, and a member of these organizations. */
 function memberOf(
   organizationIds: readonly string[],
   pausedIds: readonly string[] = [],
 ): EngineWasmSyncStatus {
   return {
     ...CONNECTED,
-    organizationMemberships: [PERSONAL, ...organizationIds].map(
-      (organizationId) => ({
-        isPersonalOrganizationOwner: organizationId === PERSONAL,
-        leaveRequestedAt: null,
-        organizationId,
-        syncPaused: pausedIds.includes(organizationId),
-      }),
-    ),
+    organizationMemberships: organizationIds.map((organizationId) => ({
+      isPersonalOrganizationOwner: organizationId === PERSONAL,
+      leaveRequestedAt: null,
+      organizationId,
+      syncPaused: pausedIds.includes(organizationId),
+    })),
   };
 }
 
@@ -81,6 +79,17 @@ describe("shared organizations", () => {
     engine.emit(memberOf([TEAM, CLUB], [TEAM]));
     await settle();
     expect(engine.rotations()).toEqual([CLUB]);
+  });
+
+  test("a personal organization is also asked about so invited members rotate", async () => {
+    const { engine } = follow();
+    engine.emit(memberOf([PERSONAL, TEAM]));
+    await until(() => engine.rotations().length === 2);
+    expect(engine.rotations()).toEqual([PERSONAL, TEAM]);
+    expect(engine.sent[0]).toMatchObject({
+      includeAllMembers: true,
+      organizationId: PERSONAL,
+    });
   });
 
   test("an organization that the user left is forgotten", async () => {

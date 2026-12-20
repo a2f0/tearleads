@@ -385,6 +385,7 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     };
     // Only now, because it derives the user's keys.
     let signer = collect_rotation_signer(storage, &api_origin, spec, Some(&*session))?;
+    session.evict_stale_key_look_chains(&facts.reasons);
     let look = session.unfinished_key_look_mut();
     let outcome = rotate_stale_shared_org_groups(
         storage,

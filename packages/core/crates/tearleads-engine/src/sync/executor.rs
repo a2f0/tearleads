@@ -152,6 +152,13 @@ impl DefaultSyncLaneExecutor {
         &mut self.unfinished_key_look
     }
 
+    /// Drops any kept key-look chains behind `reasons` or this session's
+    /// trusted chains so a newly learned key epoch is never skipped.
+    pub fn evict_stale_key_look_chains(&mut self, reasons: &BTreeSet<String>) {
+        self.unfinished_key_look
+            .drop_older_chains(reasons, &self.trusted_user_chains);
+    }
+
     /// Registers a verified [`SyncedUserDeviceChain`] (preserving every verified
     /// historical head `(version -> stateHash)` and each device's `[added, removed)`
     /// activity window from [`tearleads_core::keying::device::progress::ChainAdvance`])

@@ -25,6 +25,7 @@ export function GroupKeyRefusalPaneBannerView({
   readonly userId: string | null;
 }) {
   const [last, setLast] = useState({ ids: NOTHING_DISMISSED, userId });
+  if (last.userId !== userId) setLast({ ids: NOTHING_DISMISSED, userId });
   const dismissed = last.userId === userId ? last.ids : NOTHING_DISMISSED;
   const shown = notices.filter(({ id }) => !dismissed.has(id));
   if (shown.length === 0) return null;

@@ -1,11 +1,14 @@
 //! A group that keeps its key must not keep the others from getting a new one.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeSet;
+
 use serde_json::json;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, list_user_device_chain_heads,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_core::canonical::StringMap;
 
 use crate::admin::shared_org_rotation::ROTATION_OPERATION;
 use crate::admin::shared_org_rotation_refusals::encode_key_refusals;
@@ -201,4 +204,39 @@ fn a_group_whose_policy_is_refused_does_not_stop_the_others() {
     assert_eq!(incidents.len(), 1, "{incidents:?}");
     assert_eq!(incidents[0].operation, ROTATION_OPERATION);
     assert_eq!(incidents[0].object_id.as_deref(), Some(MEMBER_GRP));
+}
+
+/// If a member gets a newer key within ten minutes of a refused look, the cached
+/// chain must be dropped so the triggered look reads the new key instead of
+/// skipping it and swallowing the trigger.
+#[test]
+fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
+    let mut rng = TestRng(129);
+    let (mut carol, mut carol_phone) = RosterUser::create_with_device(&mut rng, CAROL);
+    let dave = RosterUser::create(&mut rng, DAVE);
+    let mut org = SharedOrg::create(
+        &mut rng,
+        &[
+            Member {
+                user: &carol,
+                pin: Some(IdentityPinProvenance::Link),
+            },
+            Member {
+                user: &dave,
+                pin: None,
+            },
+        ],
+    );
+    org.renew_founders_key(&mut rng);
+    org.http.show_user(&RosterUser::create(&mut rng, DAVE));
+    let _ = org.rotate_what_is_possible(&mut rng);
+    let reads_before = org.http.chain_reads(CAROL);
+
+    carol.renew_key(&mut rng, &mut carol_phone);
+    org.http.show_user(&carol);
+    let reasons = BTreeSet::from([format!("{CAROL}:2")]);
+    org.look.drop_older_chains(&reasons, &StringMap::new());
+    let (_rotated, refusals) = org.rotate_what_is_possible(&mut rng);
+    assert_eq!(refusals.len(), 1);
+    assert!(org.http.chain_reads(CAROL) > reads_before);
 }

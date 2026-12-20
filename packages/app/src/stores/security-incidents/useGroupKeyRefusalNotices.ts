@@ -51,12 +51,14 @@ export function useNamedGroupKeyRefusals(input: {
       });
       if (active && current === latest) setNamed({ notices, refusals });
     };
-    // The names of members arrive with their contacts.
-    const unsubscribe = client.subscribe("contacts", () => void load());
+    // Member names arrive with contacts; group and organization names arrive with org-manager.
+    const unsubContacts = client.subscribe("contacts", () => void load());
+    const unsubOrg = client.subscribe("org-manager", () => void load());
     void load();
     return () => {
       active = false;
-      unsubscribe();
+      unsubContacts();
+      unsubOrg();
     };
   }, [client, logError, refusals, userId]);
 

@@ -5,11 +5,12 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use super::roster_vouching_session::RosterVouching;
 use super::shared_org_rotation_refusals::KeyRefusal;
-use crate::sync::SyncError;
 use crate::sync::device_chain::SyncedUserDeviceChain;
+use crate::sync::{SyncError, f64_to_u64};
 
 /// How long a chain counts as just read. A look that is resumed later reads it
 /// again, because the member may have removed a device since.
@@ -38,13 +39,23 @@ pub(super) struct LookedAtMembers {
     pub(super) state_hash: String,
 }
 
+/// Explicit lifecycle phase of an [`UnfinishedKeyLook`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum KeyLookPhase {
+    /// No look is under way and no chains were kept from an earlier refusal.
+    #[default]
+    Idle,
+    /// A look is under way for this `Members` state.
+    InProgress(LookedAtMembers),
+    /// The last look ended with a refusal and kept non-refused chains for a quick retry.
+    FinishedWithRefusal(LookedAtMembers),
+}
+
 /// A look that has not finished. The session's executor holds it, so it ends
 /// with the session.
 #[derive(Debug, Clone, Default)]
 pub struct UnfinishedKeyLook {
-    members: Option<LookedAtMembers>,
-    /// The state that the chains of a finished look belong to.
-    finished_at: Option<LookedAtMembers>,
+    phase: KeyLookPhase,
     /// The wraps of each group state, by its hash.
     pub(super) groups: StringMap<Arc<[WrappedMember]>>,
     chains: StringMap<Arc<ReadMemberChain>>,
@@ -67,6 +78,36 @@ pub struct UnfinishedKeyLook {
 }
 
 impl UnfinishedKeyLook {
+    /// Drops any kept chain whose epoch is older than a newer key epoch already
+    /// known from `reasons` (`"{userId}:{epoch}"`) or `known_chains`, so the next
+    /// look fetches the newer chain instead of reusing the stale cache.
+    pub fn drop_older_chains(
+        &mut self,
+        reasons: &BTreeSet<String>,
+        known_chains: &StringMap<UserDeviceChain>,
+    ) {
+        let mut newer_epochs: StringMap<u64> = StringMap::new();
+        for (user_id, chain) in known_chains {
+            if let Ok(epoch) = f64_to_u64(chain.head_key_epoch) {
+                let _ = newer_epochs.insert(user_id.clone(), epoch);
+            }
+        }
+        for reason in reasons {
+            if let Some((user_id, raw_epoch)) = reason.rsplit_once(':')
+                && let Ok(epoch) = raw_epoch.parse::<u64>()
+            {
+                let next = newer_epochs.get(user_id).copied().unwrap_or(0).max(epoch);
+                let _ = newer_epochs.insert(user_id.to_owned(), next);
+            }
+        }
+        self.chains.retain(|user_id, chain| {
+            let Some(&known) = newer_epochs.get(user_id) else {
+                return true;
+            };
+            f64_to_u64(chain.synced.chain.head_key_epoch).is_ok_and(|cached| cached >= known)
+        });
+    }
+
     /// Goes on with the look if the `Members` group has not changed since.
     /// `verified` are the users whom this install has verified itself by now.
     pub(super) fn resume(
@@ -75,16 +116,22 @@ impl UnfinishedKeyLook {
         verified: BTreeSet<String>,
         now_ms: u64,
     ) {
-        if self.members.as_ref() != Some(members) {
+        if self.members() != Some(members) {
             let before = std::mem::take(self);
-            self.members = Some(members.clone());
-            if before.is_at(&members.organization_id) {
-                self.lost_a_race = before.lost_a_race;
-                self.refused_groups = before.refused_groups;
-                self.unreadable_groups = before.unreadable_groups;
-                self.verified = before.verified;
-            } else if before.finished_at.as_ref() == Some(members) {
-                self.chains = before.chains;
+            self.phase = KeyLookPhase::InProgress(members.clone());
+            match before.phase {
+                KeyLookPhase::InProgress(prev)
+                    if prev.organization_id == members.organization_id =>
+                {
+                    self.lost_a_race = before.lost_a_race;
+                    self.refused_groups = before.refused_groups;
+                    self.unreadable_groups = before.unreadable_groups;
+                    self.verified = before.verified;
+                }
+                KeyLookPhase::FinishedWithRefusal(prev) if prev == *members => {
+                    self.chains = before.chains;
+                }
+                _ => {}
             }
         }
         if self.verified != verified {
@@ -103,24 +150,26 @@ impl UnfinishedKeyLook {
     /// It reads the refused members again, and the others after ten minutes.
     pub(super) fn finish(&mut self, left_a_refusal: bool) {
         let mut before = std::mem::take(self);
-        if left_a_refusal {
+        if left_a_refusal && let KeyLookPhase::InProgress(members) = before.phase {
             before
                 .chains
                 .retain(|user_id, _| !before.refused.contains_key(user_id));
             self.chains = before.chains;
-            self.finished_at = before.members;
+            self.phase = KeyLookPhase::FinishedWithRefusal(members);
         }
     }
 
     /// Whether this is a look at `organization_id`.
     pub(super) fn is_at(&self, organization_id: &str) -> bool {
-        self.members
-            .as_ref()
+        self.members()
             .is_some_and(|members| members.organization_id == organization_id)
     }
 
     pub(super) const fn members(&self) -> Option<&LookedAtMembers> {
-        self.members.as_ref()
+        match &self.phase {
+            KeyLookPhase::InProgress(members) => Some(members),
+            KeyLookPhase::Idle | KeyLookPhase::FinishedWithRefusal(_) => None,
+        }
     }
 
     /// The wraps of the group in the state `state_hash`, if they were read.
@@ -164,9 +213,9 @@ impl UnfinishedKeyLook {
     /// Starts again after another administrator changed the organization first.
     pub(super) fn lose_race(&mut self) {
         let before = std::mem::take(self);
-        self.members = before.members;
-        if let Some(members) = &mut self.members {
+        if let KeyLookPhase::InProgress(mut members) = before.phase {
             members.state_hash.clear();
+            self.phase = KeyLookPhase::InProgress(members);
         }
         self.lost_a_race = true;
         self.refused_now = before.refused_now;

@@ -21,6 +21,11 @@ pub(super) struct LoadedOrganization {
     pub(super) admins_authority: Value,
 }
 
+pub(super) struct LoadOrganizationError {
+    pub(super) admin_group_id: Option<String>,
+    pub(super) error: SyncError,
+}
+
 pub(super) fn load_organization<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
@@ -28,7 +33,7 @@ pub(super) fn load_organization<S, H, K>(
     organization_id: &str,
     now_iso: &str,
     now_epoch_ms: i64,
-) -> Result<LoadedOrganization, SyncError>
+) -> Result<LoadedOrganization, Box<LoadOrganizationError>>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -41,7 +46,13 @@ where
         organization_id,
         now_iso,
         now_epoch_ms,
-    )?;
+    )
+    .map_err(|error| {
+        Box::new(LoadOrganizationError {
+            admin_group_id: None,
+            error,
+        })
+    })?;
     let admins = load_group_summary(
         storage,
         client,
@@ -52,7 +63,13 @@ where
         None,
         now_iso,
         now_epoch_ms,
-    )?;
+    )
+    .map_err(|error| {
+        Box::new(LoadOrganizationError {
+            admin_group_id: Some(descriptor.admin_group_id.clone()),
+            error,
+        })
+    })?;
     let admins_authority = build_ext_auth_json(&admins);
     Ok(LoadedOrganization {
         summary,

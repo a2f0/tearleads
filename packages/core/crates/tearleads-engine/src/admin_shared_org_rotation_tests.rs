@@ -8,7 +8,8 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use crate::admin::shared_org_rotation::KeyLookState;
 use crate::admin_roster_vouching_fixtures::RosterUser;
 use crate::admin_shared_org_rotation_fixtures::{
-    ADMIN_GRP, ALICE, BOB, CAROL, CommitFate, Failure, FounderPin, MEMBER_GRP, Member, SharedOrg,
+    ADMIN_GRP, ALICE, BOB, CAROL, CommitFate, Failure, FounderPin, MEMBER_GRP, Member, ORG_ID,
+    SharedOrg,
 };
 use crate::admin_shared_org_rotation_history_fixtures::ManyRng;
 use crate::sync::SyncError;
@@ -61,10 +62,25 @@ fn the_root_key_of_an_administrator_comes_from_the_pinned_identity() {
             org.http.show_user(alice);
         }
 
-        let result = org.rotate(&mut rng);
+        let outcome = org.rotate(&mut rng).unwrap();
+        let KeyLookState::Refused(refusals) = outcome.state else {
+            panic!(
+                "{shows_her_devices}: expected refusal, got {:?}",
+                outcome.state
+            );
+        };
+        assert_eq!(refusals.len(), 1);
         assert!(
-            matches!(result, Err(SyncError::Keying(_))),
-            "{shows_her_devices}: {result:?}"
+            matches!(&*refusals[0].error, SyncError::Keying(_)),
+            "{shows_her_devices}: {:?}",
+            refusals[0].error
+        );
+        assert!(outcome.refused_now);
+        assert_eq!(
+            list_security_incidents(&mut org.bob_device.db, 20)
+                .unwrap()
+                .len(),
+            1
         );
         assert_eq!(org.http.rotated, [""; 0]);
     }
@@ -76,14 +92,26 @@ fn an_unknown_founder_stops_the_rotation_without_blaming_the_server() {
     let mut rng = TestRng(93);
     let mut org = org_after_carols_removal(&mut rng, &FounderPin::Nobody);
 
-    let err = org.rotate(&mut rng).unwrap_err();
+    let outcome = org.rotate(&mut rng).unwrap();
+    let KeyLookState::Refused(refusals) = outcome.state else {
+        panic!("expected refusal, got {:?}", outcome.state);
+    };
+    assert_eq!(refusals.len(), 1);
+    assert!(outcome.refused_now);
     assert_eq!(org.http.rotated, [""; 0]);
-    assert!(!matches!(err, SyncError::Keying(_)), "{err}");
+    assert!(
+        !matches!(&*refusals[0].error, SyncError::Keying(_)),
+        "{:?}",
+        refusals[0].error
+    );
+    let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+    assert_eq!(incidents.len(), 0, "{incidents:?}");
 }
 
 /// Nobody may take it for a look that found nothing, or for a refusal.
 #[test]
 fn a_look_fails_if_the_server_does_not_answer() {
+    let org_policy = format!("/principals/organization/{ORG_ID}/policy");
     let carols_chain = format!("/auth/device-states/{CAROL}");
     let members = format!("/principals/group/{MEMBER_GRP}/policy");
     let failures = [
@@ -91,7 +119,7 @@ fn a_look_fails_if_the_server_does_not_answer() {
         Failure::NoConnection,
         Failure::IsCutOff,
     ];
-    for path in [&carols_chain, &members] {
+    for path in [&org_policy, &carols_chain, &members] {
         for failure in failures {
             let mut rng = TestRng(94);
             let mut org = org_after_carols_removal(&mut rng, &HERS);

@@ -22,7 +22,7 @@ function show(notices: ReadonlyArray<GroupKeyRefusalNotice>) {
   let opened = 0;
   const banner = (
     shown: ReadonlyArray<GroupKeyRefusalNotice>,
-    userId = "alice",
+    userId: string | null = "alice",
   ) => (
     <GroupKeyRefusalPaneBannerView
       notices={shown}
@@ -36,8 +36,10 @@ function show(notices: ReadonlyArray<GroupKeyRefusalNotice>) {
   return {
     opened: () => opened,
     text: () => view.container.textContent ?? "",
-    update: (shown: ReadonlyArray<GroupKeyRefusalNotice>, userId?: string) =>
-      view.rerender(banner(shown, userId)),
+    update: (
+      shown: ReadonlyArray<GroupKeyRefusalNotice>,
+      userId?: string | null,
+    ) => view.rerender(banner(shown, userId)),
     view,
   };
 }
@@ -81,6 +83,15 @@ test("a message that one user dismissed is shown to the next one", () => {
   expect(text()).toContain("Carol");
   fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
   expect(text()).toBe("");
+});
+
+test("a dismissed message is shown again after the same user signs out and back in", () => {
+  const { text, update, view } = show([carol]);
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  expect(text()).toBe("");
+  update([], null);
+  update([carol], "alice");
+  expect(text()).toContain("Carol");
 });
 
 test("the button leads to the Security tab", () => {

@@ -24,7 +24,9 @@ use super::policy_snapshot::parse_snapshot_from_summary;
 use super::policy_types::OrganizationAuthorityDescriptor;
 use super::shared_org_rotation_members::{Progress, admit_recipients, read_member_keys};
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
-use super::shared_org_rotation_refusals::{KeyRefusal, is_temporary, list_refusals, refuse_group};
+use super::shared_org_rotation_refusals::{
+    KeyRefusal, finish_look_outcome, is_temporary, refuse_group, refuse_org_outcome,
+};
 use crate::sync::SyncError;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -294,6 +296,38 @@ where
     }
 }
 
+/// Resumes `look` against `descriptor`'s `Members` head and registers all
+/// non-refused cached member chains into `trust`.
+fn resume_look_chains<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: &str,
+    descriptor: &OrganizationAuthorityDescriptor,
+    trust: &mut ResolvedRotationTrust,
+    look: &mut UnfinishedKeyLook,
+    now_ms: u64,
+) -> Result<(), SyncError> {
+    let members_state_hash = find_group_head_hash(descriptor, &descriptor.member_group_id)
+        .ok_or_else(|| SyncError::protocol("the organization names no Members state"))?;
+    let verified = list_verified_user_ids(storage, api_origin)?;
+    look.resume(
+        &LookedAtMembers {
+            organization_id: organization_id.to_owned(),
+            state_hash: members_state_hash.to_owned(),
+        },
+        verified,
+        now_ms,
+    );
+    for (user_id, chain) in look.usable_chains() {
+        trust.register_verified_user_chain(
+            user_id,
+            &chain.root_signing_public_key,
+            &chain.synced,
+        )?;
+    }
+    Ok(())
+}
+
 /// Looks whether a group of `organization_id` is wrapped for a key that a member
 /// has replaced, and rotates one such group, if the caller is an administrator.
 ///
@@ -330,14 +364,30 @@ where
     let recovered =
         recover_pending_rotation_journal(storage, client, actor, organization_id, &mut effects)?;
     let mut rotated_group_ids: Vec<String> = recovered.into_iter().collect();
-    let organization = load_organization(
+    let organization = match load_organization(
         storage,
         client,
         &trust,
         organization_id,
         now_iso,
         now_epoch_ms,
-    )?;
+    ) {
+        Ok(organization) => organization,
+        Err(err) if is_temporary(&err.error) => return Err(err.error),
+        Err(err) => {
+            *look = UnfinishedKeyLook::default();
+            let api_origin = client.as_sync_client().api_origin().to_owned();
+            return Ok(refuse_org_outcome(
+                storage,
+                &api_origin,
+                organization_id,
+                *err,
+                now_iso,
+                rotated_group_ids,
+                effects,
+            ));
+        }
+    };
     let descriptor = &organization.descriptor;
     if !organization
         .admins
@@ -354,24 +404,16 @@ where
         });
     }
 
-    let members_state_hash = find_group_head_hash(descriptor, &descriptor.member_group_id)
-        .ok_or_else(|| SyncError::protocol("the organization names no Members state"))?;
-    let verified = list_verified_user_ids(storage, client.as_sync_client().api_origin())?;
-    look.resume(
-        &LookedAtMembers {
-            organization_id: organization_id.to_owned(),
-            state_hash: members_state_hash.to_owned(),
-        },
-        verified,
+    let api_origin = client.as_sync_client().api_origin().to_owned();
+    resume_look_chains(
+        storage,
+        &api_origin,
+        organization_id,
+        descriptor,
+        &mut trust,
+        look,
         now_ms,
-    );
-    for (user_id, chain) in look.usable_chains() {
-        trust.register_verified_user_chain(
-            user_id,
-            &chain.root_signing_public_key,
-            &chain.synced,
-        )?;
-    }
+    )?;
     let run = RotationRun {
         organization_id,
         user_id: actor.user_id,
@@ -406,22 +448,12 @@ where
             !is_rotated || !rest.is_empty()
         }
     };
-    let refused_now = look.end_run();
-    let state = if more_to_rotate {
-        KeyLookState::Unfinished
-    } else {
-        let refusals = list_refusals(look, &trust, descriptor);
-        look.finish(!refusals.is_empty());
-        if refusals.is_empty() {
-            KeyLookState::Finished
-        } else {
-            KeyLookState::Refused(refusals)
-        }
-    };
-    Ok(SharedOrgRotationOutcome {
+    Ok(finish_look_outcome(
+        look,
+        &trust,
+        descriptor,
+        more_to_rotate,
         rotated_group_ids,
-        state,
-        refused_now,
         effects,
-    })
+    ))
 }

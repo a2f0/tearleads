@@ -40,8 +40,12 @@ function document(
 /** A device that holds the roster of one organization, and a contact for Carol. */
 function createDevice() {
   const contacts: EngineWasmDocumentSummary[] = [];
-  const listeners = new Set<() => void>();
+  let groupName = "Design";
+  const listeners = new Map<string, Set<() => void>>();
   const asked: string[] = [];
+  const notify = (slice: string) => {
+    for (const listener of listeners.get(slice) ?? []) listener();
+  };
   const answers = new Map<string, () => EngineClientCommandResult>();
   answers
     .set("getOrgReadModel", () => ({
@@ -66,7 +70,7 @@ function createDevice() {
             keyFingerprint: null,
             memberCount: 2,
             membersStateHash: null,
-            name: "Design",
+            name: groupName,
             sortOrder: 0,
             stateHash: "hash",
             stateVersion: 1,
@@ -96,19 +100,25 @@ function createDevice() {
   });
   const client: EngineClient = {
     ...base,
-    subscribe: (_slice, listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+    subscribe: (slice, listener) => {
+      const set = listeners.get(slice) ?? new Set<() => void>();
+      set.add(listener);
+      listeners.set(slice, set);
+      return () => set.delete(listener);
     },
   };
   return {
     addContact: (title: string) => {
       contacts.push(document("contact-carol", "profile-carol", title));
-      for (const listener of listeners) listener();
+      notify("contacts");
     },
     answers,
     asked,
     client,
+    renameGroup: (next: string) => {
+      groupName = next;
+      notify("org-manager");
+    },
   };
 }
 
@@ -153,9 +163,11 @@ test("a refused group is told by the names that this device holds", async () => 
   await waitFor(() => expect(current()).toHaveLength(1));
   expect(current()[0]).toMatchObject({ group: "Design", member: "carol" });
 
-  // Carol's contact arrives later.
+  // Carol's contact arrives later, and the group name updates through org-manager.
   act(() => device.addContact("Carol"));
   await waitFor(() => expect(current()[0]?.member).toBe("Carol"));
+  act(() => device.renameGroup("Brand"));
+  await waitFor(() => expect(current()[0]?.group).toBe("Brand"));
 });
 
 test("a group that got its new key is not told any more", async () => {

@@ -6,11 +6,16 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_client::repos::org_read_model::load_org_groups;
 
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
+use super::personal_org_rotation::PersonalOrgRotationEffects;
 use super::personal_org_rotation_trust::{ResolvedRotationTrust, find_group_head_hash};
 use super::policy_types::OrganizationAuthorityDescriptor;
-use super::shared_org_rotation::{ROTATION_OPERATION, RotationRun, has_outdated_member};
+use super::shared_org_rotation::{
+    KeyLookState, ROTATION_OPERATION, RotationRun, SharedOrgRotationOutcome, has_outdated_member,
+};
+use super::shared_org_rotation_policies::LoadOrganizationError;
 use crate::sync::step_projection_checkpoints::{
     keying_incident_code, record_keying_security_incident,
 };
@@ -62,6 +67,80 @@ pub(super) fn is_temporary(err: &SyncError) -> bool {
                     ..
                 }
         )
+}
+
+/// Records any keying incident when the organization or `Admins` policy could
+/// not be verified and turns the failure into a refusal outcome so the look
+/// backs off and surfaces the refusal instead of retrying on transient cadence.
+pub(super) fn refuse_org_outcome<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: &str,
+    err: LoadOrganizationError,
+    now_iso: &str,
+    rotated_group_ids: Vec<String>,
+    effects: PersonalOrgRotationEffects,
+) -> SharedOrgRotationOutcome {
+    record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        ROTATION_OPERATION,
+        "principal",
+        Some(organization_id),
+        Some(organization_id),
+        &err.error,
+        now_iso,
+    );
+    let group_id = err
+        .admin_group_id
+        .or_else(|| {
+            load_org_groups(storage, organization_id)
+                .ok()?
+                .into_iter()
+                .find(|group| group.is_builtin && group.name == "Admins")
+                .map(|group| group.group_id)
+        })
+        .unwrap_or_else(|| organization_id.to_owned());
+    let refusal = KeyRefusal {
+        group_id,
+        user_id: None,
+        error: Arc::new(err.error),
+    };
+    SharedOrgRotationOutcome {
+        rotated_group_ids,
+        state: KeyLookState::Refused(vec![refusal]),
+        refused_now: true,
+        effects,
+    }
+}
+
+/// Closes one run of a look and summarizes its outcome.
+pub(super) fn finish_look_outcome(
+    look: &mut UnfinishedKeyLook,
+    trust: &ResolvedRotationTrust,
+    descriptor: &OrganizationAuthorityDescriptor,
+    more_to_rotate: bool,
+    rotated_group_ids: Vec<String>,
+    effects: PersonalOrgRotationEffects,
+) -> SharedOrgRotationOutcome {
+    let refused_now = look.end_run();
+    let state = if more_to_rotate {
+        KeyLookState::Unfinished
+    } else {
+        let refusals = list_refusals(look, trust, descriptor);
+        look.finish(!refusals.is_empty());
+        if refusals.is_empty() {
+            KeyLookState::Finished
+        } else {
+            KeyLookState::Refused(refusals)
+        }
+    };
+    SharedOrgRotationOutcome {
+        rotated_group_ids,
+        state,
+        refused_now,
+        effects,
+    }
 }
 
 /// Leaves out the group in the state `state_hash`, so that the others go on.
@@ -166,8 +245,12 @@ fn may_be_outdated(
 ) -> bool {
     let is_known_to_be_current = |wrap: &WrappedMember| {
         look.chain_of(&wrap.user_id).is_some_and(|chain| {
-            f64_to_u64(chain.synced.chain.head_key_epoch)
-                .is_ok_and(|current| current <= wrap.user_key_epoch)
+            f64_to_u64(chain.synced.chain.head_key_epoch).is_ok_and(|current| {
+                current < wrap.user_key_epoch
+                    || (current == wrap.user_key_epoch
+                        && chain.synced.chain.head_user_encryption_key_fingerprint
+                            == wrap.member_key_fingerprint)
+            })
         })
     };
     has_outdated_member(wraps, trust)
