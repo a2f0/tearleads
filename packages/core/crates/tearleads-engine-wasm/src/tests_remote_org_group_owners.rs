@@ -12,6 +12,9 @@ use tearleads_engine::admin::policy_mutations::{
 use super::super::names::cached_group;
 use super::*;
 
+#[path = "tests_remote_org_group_restart.rs"]
+mod restart;
+
 const EVE_ID: &str = "88888888-8888-4888-8888-888888888888";
 /// A group of Eve's, which the server lists as Admins.
 const FOREIGN: &str = "66666666-6666-4666-8666-666666666666";
@@ -110,7 +113,7 @@ fn load_history(
     let mut next = call_ok(host, state, "remoteOrgWorkflow", &request);
     while next["activeHttpRequestIds"] != json!([]) {
         let (id, _, url, _) = first_http(&next);
-        let asked = [ORG_ID, ADMIN_GRP, MEMBER_GRP, FOREIGN];
+        let asked = [ORG_ID, ADMIN_GRP, MEMBER_GRP, GROUP_ID, FOREIGN];
         let asked = asked
             .into_iter()
             .find(|id| url.contains(&format!("/{id}/policy")));
@@ -395,5 +398,62 @@ fn a_removal_checks_the_members_and_the_owner_of_the_group() {
         let error = step["lastWorkflowResult"]["error"].as_str().unwrap();
         assert!(error.contains(&reason), "{error}");
         assert_eq!(step["effects"], json!([]), "{step}");
+    }
+}
+
+/// A group is given a container that another group may open already. Whoever changed
+/// that one changed the organization's policy as well, which this commit follows. So
+/// the engine reads both, and the page asks once more.
+#[test]
+fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state() {
+    for enrolled in [false, true] {
+        grant_refused_over_another_group(enrolled);
+    }
+}
+
+fn grant_refused_over_another_group(enrolled: bool) {
+    let mut shared = Shared::new();
+    let container = served(&shared.projection);
+    let mut grant = json!({
+        "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
+    });
+    let mut signer = "root".to_owned();
+    if enrolled {
+        (grant["author"], signer) = shared.groups.enrol_phone();
+    }
+    let mut step = shared.groups.ask("setGrant", &grant);
+    for version in [1, 2] {
+        step = shared.serve(&container, &step);
+        let (id, _, url, commit) = first_http(&step);
+        assert!(
+            url.ends_with(&format!("{MEMBER_GRP}/policy-commit")),
+            "{url}"
+        );
+        let refs = &commit["groupPolicy"]["containerMutations"][0]["principalPolicyRefs"];
+        let cited = refs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|head| head["principalId"] == GROUP_ID);
+        assert_eq!(cited.unwrap()["version"], version, "{refs}");
+        let state = &commit["groupPolicy"]["state"];
+        assert_eq!(state["signerDeviceId"], signer, "{state}");
+        if version == 1 {
+            let refused = shared.refuse(id);
+            let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
+            assert!(error.ends_with(&format!("{ORG_ID} is stale")), "{error}");
+            let Shared { groups, server, .. } = &mut shared;
+            let nobody = gen_keys(0xa1);
+            for group in [GROUP_ID, MEMBER_GRP] {
+                let read = load_history(groups, server, &nobody, group, &Value::Null);
+                assert_eq!(read["ok"], true, "{read}");
+            }
+            let newer = &served_policy(server, ORG_ID)["currentState"]["stateHash"];
+            newer
+                .as_str()
+                .unwrap()
+                .clone_into(&mut groups.directory_hash);
+            step = groups.ask("setGrant", &grant);
+        }
     }
 }

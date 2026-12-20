@@ -13,12 +13,13 @@ use tearleads_client::repos::principal_policy::{
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin::group_commit::GroupCommitChange;
+use crate::admin::group_commit::{AuthoredGroupCommit, GroupCommitChange};
 use crate::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
 use crate::admin::policy_history_page_step::{PolicyHistoryPageRead, PolicyHistoryPageReadStep};
 use crate::admin::policy_types::{PrincipalGrantEntry, parse_organization_authority_descriptor};
 use crate::admin_group_commit_fixtures::{
-    ADMINS, CONTAINER, MEMBERS, ORG, Organization, SIGNED_AT, TEAM, request_of,
+    ADMINS, Authoring, CONTAINER, MEMBERS, ORG, Organization, SIGNED_AT, TEAM, request_of,
+    targets_of,
 };
 use crate::sync::SyncError;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
@@ -75,15 +76,35 @@ impl World {
         world
     }
 
+    /// Bob becomes an admin, and creates Team.
+    pub(crate) fn with_team_of_bob() -> Self {
+        let mut world = Self::new();
+        let bob = world.org.bob.addition();
+        world.commit_to(ADMINS, "promote", &bob);
+        let commit = world
+            .org
+            .author_as("create", TEAM, &create(), |org| Authoring {
+                signer: &org.bob,
+                targets: targets_of(&[&org.alice, &org.bob, &org.carol]),
+                caller_keys: org.bob.caller_keys(),
+            });
+        world.apply(&commit.unwrap());
+        world
+    }
+
     pub(crate) fn commit(&mut self, step: &str, change: &GroupCommitChange) {
         self.commit_to(TEAM, step, change);
     }
 
     pub(crate) fn commit_to(&mut self, group_id: &str, step: &str, change: &GroupCommitChange) {
         let commit = self.org.author(step, group_id, change).unwrap();
+        self.apply(&commit);
+    }
+
+    fn apply(&mut self, commit: &AuthoredGroupCommit) {
         self.directories
-            .push(directory_of(&request_of(&commit)["organizationPolicy"]));
-        self.org.apply(&commit);
+            .push(directory_of(&request_of(commit)["organizationPolicy"]));
+        self.org.apply(commit);
     }
 
     /// Team's grant changes, after Bob became an admin if `promoted`.
@@ -192,7 +213,7 @@ fn directory_of(policy: &Value) -> String {
         .to_owned()
 }
 
-fn head_of(state: &Value) -> Value {
+pub(crate) fn head_of(state: &Value) -> Value {
     let field = |key: &str| state[key].clone();
     json!({
         "principalType": field("principalType"),

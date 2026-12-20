@@ -3,13 +3,18 @@
 //! Which Admins a page of policy history checks a group against, while sync moves on
 //! and when the server or the device has others than the organization signed.
 
-use serde_json::json;
-use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::{
+    advance_principal_policy_checkpoint, get_principal_policy_checkpoint,
+};
+use tearleads_client::repos::principal_policy::{
+    get_current_principal_policy_bundle, save_current_principal_policy_bundle,
+};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ADMINS, BOB, ORG, TEAM};
-use crate::admin_policy_history_page_fixtures::{World, grant, new_device, query};
+use crate::admin_group_commit_fixtures::{ADMINS, BOB, ORG, SIGNED_AT, TEAM};
+use crate::admin_policy_history_page_fixtures::{World, grant, head_of, new_device, query};
 use crate::test_support::TempTestDir;
 
 /// Sync stores newer states of Admins and of Team while the page waits for an answer.
@@ -128,6 +133,42 @@ fn a_stored_false_history_of_admins_vouches_for_no_group() {
         let of_team = world.server().newest_hash(TEAM);
         assert!(!asked.contains(&of_team), "{asked:?}");
     }
+}
+
+/// Bob has left Admins. He signed another state of it all the same, and cited the
+/// one that he was an admin in, which an earlier version took.
+#[test]
+fn a_stored_state_of_admins_that_cites_admins_vouches_for_no_group() {
+    let (mut world, _) = a_long_history_and_another_one_of_admins(true);
+    let held = get_current_principal_policy_bundle(&mut world.org.storage, "group", ADMINS);
+    let mut held = held.unwrap().unwrap();
+    let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+    let mut state = parse(&held.current_state_json);
+    let mut before = parse(&held.previous_states_json);
+    let as_an_admin = head_of(&before[1]["state"]);
+    before.as_array_mut().unwrap().push(json!({
+        "state": state,
+        "projection": parse(&held.current_projection_json),
+        "grants": parse(&held.current_grants_json),
+    }));
+    held.state_hash = "f".repeat(64);
+    state["version"] = json!(4);
+    state["stateHash"] = json!(held.state_hash);
+    state["externalAuthority"] = as_an_admin;
+    held.current_state_json = state.to_string();
+    held.previous_states_json = before.to_string();
+
+    let dir = TempTestDir::new("history-page-admins-cite-admins");
+    let mut device = new_device(&dir);
+    let hash = &held.state_hash;
+    let _ =
+        advance_principal_policy_checkpoint(&mut device, "group", ADMINS, ORG, 4, hash, SIGNED_AT)
+            .unwrap();
+    assert!(save_current_principal_policy_bundle(&mut device, &held, 4, None, None, &[]).unwrap());
+    let page = world.server().read(&mut device, world.read(None));
+    let refused = format!("{:?}", page.unwrap_err());
+    assert!(refused.contains("FalseGroupPolicy"), "{refused}");
+    assert!(refused.contains(ADMINS), "{refused}");
 }
 
 /// The device knows no Admins.

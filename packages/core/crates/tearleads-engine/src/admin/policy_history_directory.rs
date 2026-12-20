@@ -96,6 +96,23 @@ pub(super) fn held_directory<S: StoragePort + ?Sized>(
         }))
 }
 
+/// Whether the newest policy that this device has verified for the organization
+/// names `head` as the current state of one of its groups.
+///
+/// # Errors
+/// Returns [`SyncError`] if storage cannot be read.
+pub fn organization_names<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    head: &PrincipalHeadRef,
+) -> Result<bool, SyncError> {
+    let directory = held_directory(storage, organization_id)?;
+    Ok(directory.is_some_and(|it| {
+        let mut named = it.group_heads.iter();
+        named.any(|it| it.principal_id == head.principal_id && it.state_hash == head.state_hash)
+    }))
+}
+
 /// Who founded the organization, if this device holds a policy of it.
 pub(super) fn founder_of<S: StoragePort + ?Sized>(
     storage: &mut S,

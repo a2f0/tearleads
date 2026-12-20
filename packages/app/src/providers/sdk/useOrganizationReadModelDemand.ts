@@ -40,6 +40,7 @@ async function loadEngineOrgReadModelProjection(input: {
   readonly initialSyncTriggered: boolean;
   readonly isCurrent: () => boolean;
   readonly onInitialSyncTriggered: () => void;
+  readonly onNamesMissed: (delayMs: number) => void;
   readonly onProjection: (
     projection: OrganizationDirectoryAndGroups | null,
   ) => void;
@@ -80,6 +81,7 @@ async function loadEngineOrgReadModelProjection(input: {
     ...(apiBaseUrl ? { apiBaseUrl } : {}),
     client: engineClient,
     directory: projected,
+    onMissed: input.onNamesMissed,
     tearleads,
   });
   if (isCurrent()) {
@@ -97,7 +99,9 @@ function subscribeEngineOrgReadModelDemand(
   let active = true;
   let requestSeq = 0;
   let initialSyncTriggered = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   const loadFromEngine = () => {
+    clearTimeout(retry);
     const seq = ++requestSeq;
     const isCurrent = () => active && seq === requestSeq;
     void loadEngineOrgReadModelProjection({
@@ -108,6 +112,9 @@ function subscribeEngineOrgReadModelDemand(
       isCurrent,
       onInitialSyncTriggered: () => {
         initialSyncTriggered = true;
+      },
+      onNamesMissed: (delayMs) => {
+        if (isCurrent()) retry = setTimeout(loadFromEngine, delayMs);
       },
       onProjection,
       tearleads,
@@ -126,6 +133,7 @@ function subscribeEngineOrgReadModelDemand(
   return () => {
     active = false;
     requestSeq += 1;
+    clearTimeout(retry);
     unsubscribe();
   };
 }

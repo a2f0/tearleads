@@ -7,7 +7,7 @@ use tearleads_client::repos::org_ops::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::admin::org_replacement::{
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
 };
@@ -18,6 +18,7 @@ use tearleads_engine::admin::policy_mutations::{
     build_initial_group_policy, build_projection_member,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -46,11 +47,16 @@ pub(super) struct TestKeys {
     pub(super) decap_key: Vec<u8>,
     pub(super) signing_fp: String,
     pub(super) device_hash: String,
+    /// What an enrolled device keeps to derive the key pair that opens what was
+    /// sealed for the user.
+    pub(super) epoch_secret: [u8; 32],
 }
 
 pub(super) fn gen_keys(seed: u8) -> TestKeys {
     let (verify_key, sign_key) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    let (encap_key, decap_key) = ml_kem1024_keygen(&[seed.wrapping_add(1); 64]).unwrap();
+    let epoch_secret = [seed.wrapping_add(1); 32];
+    let pair = derive_user_encryption_key_pair(&epoch_secret).unwrap();
+    let (encap_key, decap_key) = (pair.public_key, pair.secret_key.to_vec());
     let signing_fp = hex_lower(&sha256_bytes(&verify_key));
     let device_hash = hex_lower(&sha256_bytes(&encap_key));
     TestKeys {
@@ -60,6 +66,7 @@ pub(super) fn gen_keys(seed: u8) -> TestKeys {
         decap_key,
         signing_fp,
         device_hash,
+        epoch_secret,
     }
 }
 

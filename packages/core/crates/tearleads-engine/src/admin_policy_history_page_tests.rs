@@ -11,7 +11,7 @@ use tearleads_client::repos::principal_policy::{
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin::policy_history::PolicyHistorySource;
 use crate::admin_group_commit_fixtures::{
-    ADMINS, ALICE, BOB, CONTAINER, MEMBERS, ORG, SIGNED_AT, TEAM,
+    ADMINS, ALICE, BOB, CAROL, CONTAINER, MEMBERS, ORG, SIGNED_AT, TEAM, User,
 };
 use crate::admin_policy_history_page_fixtures::{World, create, grant, new_device, query};
 use crate::sync::SyncError;
@@ -336,20 +336,27 @@ fn admins_held_from_before_the_checkpoint_are_read_again() {
 }
 
 /// The server hides the newest policies from a device that knows Team's newest
-/// state, which cites a state of Admins that the device has not read.
+/// state, which cites a state of Admins that the device has not read. Nothing is
+/// wrong with Team, whichever admin created it.
 #[test]
 fn a_withheld_policy_is_the_servers_fault() {
-    let mut world = World::with_team();
-    let mut withholding = world.server();
-    let read = world.group_read(&withholding, TEAM);
-    let dir = TempTestDir::new("history-page-withheld");
-    let mut device = new_device(&dir);
-    world.copy_to(&mut device, "group", ADMINS);
-    world.move_on(true);
-    world.copy_to(&mut device, "group", TEAM);
+    for (mut world, joins) in [
+        (World::with_team(), User::new(BOB, 1)),
+        (World::with_team_of_bob(), User::new(CAROL, 1)),
+    ] {
+        let mut withholding = world.server();
+        let mut read = world.group_read(&withholding, TEAM);
+        read.history.signers.push(world.org.bob.signer_key());
+        let dir = TempTestDir::new("history-page-withheld");
+        let mut device = new_device(&dir);
+        world.copy_to(&mut device, "group", ADMINS);
+        world.commit_to(ADMINS, "joins", &joins.addition());
+        world.commit("regrant", &grant("write"));
+        world.copy_to(&mut device, "group", TEAM);
 
-    let refused = withholding.read(&mut device, read).unwrap_err();
-    assert!(is_rollback_refusal(&refused), "{refused:?}");
+        let refused = withholding.read(&mut device, read).unwrap_err();
+        assert!(is_rollback_refusal(&refused), "{refused:?}");
+    }
 }
 
 #[test]

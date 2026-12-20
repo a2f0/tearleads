@@ -17,7 +17,7 @@ use super::document_stale_heal_support::req_field;
 use super::group_owners::check_stored_group_owners;
 use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};
 use super::served_organization::{
-    hold_to_known_organization, incident_operation, settle_false_records,
+    hold_to_known_organization, incident_subject, settle_false_records,
 };
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
@@ -418,10 +418,6 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
     }
 }
 
-/// Operation of an incident about a group whose stored policy is false. The app
-/// tells the user that this device had accepted it.
-const FALSE_GROUP_ACCEPTED: &str = "group.accepted";
-
 /// Best-effort durable persistence of a `security_incidents` row whenever a
 /// keying verification refusal (`SyncError::Keying`) occurs.
 #[allow(clippy::too_many_arguments)]
@@ -438,25 +434,14 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     let Some(code) = keying_incident_code(err) else {
         return;
     };
-    // One incident for the group, whatever was being done with it.
-    let (operation, object_kind, object_id, organization_id) = match err {
-        SyncError::Repo(RepoError::FalseGroupPolicy {
-            organization_id,
-            group_id,
-        }) => (
-            FALSE_GROUP_ACCEPTED,
-            "principal",
-            Some(group_id.as_str()),
-            Some(organization_id.as_str()),
-        ),
-        _ => (operation, object_kind, object_id, organization_id),
-    };
+    let (operation, object_kind, object_id, organization_id) =
+        incident_subject(err, (operation, object_kind, object_id, organization_id));
     let _ = append_security_incident(
         storage,
         &SecurityIncidentWrite {
             trust_domain: trust_domain.map(str::to_owned),
             code: code.to_owned(),
-            operation: incident_operation(err, operation).to_owned(),
+            operation: operation.to_owned(),
             object_kind: object_kind.to_owned(),
             object_id: object_id.map(str::to_owned),
             organization_id: organization_id.map(str::to_owned),
