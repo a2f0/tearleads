@@ -80,6 +80,8 @@ mod principal_key_archive;
 pub mod principal_policy;
 mod principal_policy_checkpoints;
 mod principal_policy_journal;
+/// Root folders that this device refused, and the folder lists without them.
+pub mod refused_roots;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.

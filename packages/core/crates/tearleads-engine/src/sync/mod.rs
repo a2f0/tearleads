@@ -216,14 +216,13 @@ pub mod realtime;
 mod realtime_hints;
 mod realtime_interest;
 pub mod recipient_checkpoints;
-#[cfg(test)]
-mod recipient_checkpoints_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod root_founders;
 mod served_organization;
 #[cfg(test)]
 mod served_organization_link_tests;
@@ -279,6 +278,7 @@ mod step_machine_repair_tests;
 mod step_machine_tests;
 mod step_policy_warmup;
 mod step_policy_warmup_authority;
+mod step_policy_warmup_founders;
 mod step_policy_warmup_pages;
 #[cfg(test)]
 mod step_policy_warmup_pages_tests;

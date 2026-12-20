@@ -14,6 +14,7 @@ use super::super::executor_trust::cache_verified_container_projection;
 use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::root_founders::{Founders, check_organization};
 use super::super::step_projection_checkpoints::{
     accept_container_projection, advance_document_manifest_checkpoint,
     container_projection_is_current,
@@ -92,6 +93,7 @@ impl ContainerMutationContext<'_> {
         accept_container_projection(
             storage,
             projection,
+            self.author,
             self.signer_public_keys,
             self.group_policies,
             self.now_iso,
@@ -111,6 +113,7 @@ impl ContainerMutationContext<'_> {
             self.group_policies,
         )?;
         check_stored_group_owners(storage, projection, self.group_policies)?;
+        check_organization(storage, &Founders::known_to(self.author, false), projection)?;
         advance_document_manifest_checkpoint(storage, projection, self.now_iso)
     }
 

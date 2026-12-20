@@ -82,7 +82,8 @@ fn key_of(folder: &Value) -> Result<String, SyncError> {
 fn assert_usable(case: &mut Removed, label: &str, folder: &Value) {
     let signers = signer_keys_for(&[&case.world.alice, &case.world.bob]);
     let db = &mut case.world.db;
-    accept_container_projection(db, folder, &signers, &StringMap::new(), NOW)
+    let author = &case.world.alice.author;
+    accept_container_projection(db, folder, author, &signers, &StringMap::new(), NOW)
         .unwrap_or_else(|err| panic!("{label}: {err}"));
     key_of(folder).unwrap_or_else(|err| panic!("{label}: {err}"));
 }
@@ -298,7 +299,8 @@ fn folders_that_changed_without_a_new_key_stay_usable() {
     let behind = recited(&mut other, &behind);
     let signers = signer_keys_for(&[&other.world.alice, &other.world.bob]);
     let groups = StringMap::new();
-    accept_container_projection(&mut other.world.db, &behind, &signers, &groups, NOW).unwrap();
+    let (db, author) = (&mut other.world.db, &other.world.alice.author);
+    accept_container_projection(db, &behind, author, &signers, &groups, NOW).unwrap();
     assert_outdated("signed again", key_of(&behind), SUB);
 }
 
