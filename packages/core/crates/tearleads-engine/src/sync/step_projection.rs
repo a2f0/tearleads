@@ -192,13 +192,17 @@ impl FetchVerifiedProjectionStep {
         })
     }
 
-    /// Queries again if another operation overtook the answer that `err` refuses.
-    fn refetch_if_overtaken(
+    /// Queries again if another operation overtook the answer that `err` refuses, or without
+    /// the extras if it `may_be_of_extra`.
+    fn refetch_unless_final(
         &mut self,
         err: SyncError,
+        may_be_of_extra: bool,
         warmed_users: &mut BTreeSet<String>,
     ) -> Result<(), SyncError> {
-        if !self.rollback.excuses(&err) {
+        let is_excused = self.rollback.excuses(&err);
+        let starts_over = is_excused || (may_be_of_extra && self.target.drop_extras(&err));
+        if !starts_over {
             return Err(err);
         }
         self.phase = ProjectionStepPhase::StartQuery;
@@ -255,7 +259,7 @@ impl FetchVerifiedProjectionStep {
                     used_citations,
                     mut warmup,
                 } => match warmup.step(deps, incoming.take(), warmed_users) {
-                    Err(err) => self.refetch_if_overtaken(err, warmed_users)?,
+                    Err(err) => self.refetch_unless_final(err, true, warmed_users)?,
                     Ok(SyncStepProgress::NeedHttp(req)) => {
                         self.phase = ProjectionStepPhase::WarmProjectionPeers {
                             projection,
@@ -295,12 +299,14 @@ impl FetchVerifiedProjectionStep {
                                     && !is_checkpoint_conflict(&err) =>
                             {
                                 deps.held_citations.evict_used(&used_citations);
+                                // Whoever could not be read is asked for again as well.
+                                warmed_users.clear();
                                 self.attempt = 1;
                                 self.phase = ProjectionStepPhase::StartQuery;
                             }
                             Err(err) => {
-                                self.refetch_if_overtaken(err, warmed_users).inspect_err(
-                                    |err| {
+                                self.refetch_unless_final(err, false, warmed_users)
+                                    .inspect_err(|err| {
                                         record_projection_incident(
                                             deps.storage,
                                             &self.target.answered_by(&projection),
@@ -308,18 +314,19 @@ impl FetchVerifiedProjectionStep {
                                             err,
                                             deps.env.now_iso,
                                         );
-                                    },
-                                )?;
+                                    })?;
                             }
                         }
                     }
                     Err(_) if self.attempt == 0 && used_citations_non_empty(&used_citations) => {
                         deps.held_citations.evict_used(&used_citations);
+                        // Whoever could not be read is asked for again as well.
+                        warmed_users.clear();
                         self.attempt = 1;
                         self.phase = ProjectionStepPhase::StartQuery;
                     }
                     Err(err) => self
-                        .refetch_if_overtaken(err, warmed_users)
+                        .refetch_unless_final(err, true, warmed_users)
                         .inspect_err(|err| sub.record_refusal(deps, err))?,
                 },
             }
@@ -401,14 +408,7 @@ impl FetchVerifiedProjectionStep {
                 };
                 Ok(Some(req))
             }
-            Err(_) if matches!(self.target, ProjectionTarget::DocumentBatch { .. }) => {
-                if let ProjectionTarget::DocumentBatch { primary_id, .. } =
-                    std::mem::replace(&mut self.target, ProjectionTarget::Document(String::new()))
-                {
-                    self.target = ProjectionTarget::Document(primary_id);
-                }
-                Ok(Some(self.start_query_request(deps)?))
-            }
+            Err(err) if self.target.drop_extras(&err) => Ok(Some(self.start_query_request(deps)?)),
             Err(err) => Err(err),
         }
     }

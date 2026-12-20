@@ -33,7 +33,7 @@ use super::step_recipient_refresh_identity_tests::Here;
 impl Here {
     /// Reads what `step` asks for. Another lane accepts `newer`, which Alice signed, while the
     /// server's first answer is on its way.
-    fn read_while(
+    pub(super) fn read_while(
         &mut self,
         mut step: FetchVerifiedProjectionStep,
         mut newer: Option<&Value>,
@@ -71,7 +71,7 @@ impl Here {
         .map(drop)
     }
 
-    fn keeps_folder(&mut self, id: &str) -> bool {
+    pub(super) fn keeps_folder(&mut self, id: &str) -> bool {
         let storage = &mut self.org.storage;
         let kept = self.lane.cached_container_projection(storage, id);
         kept.unwrap().is_some()
