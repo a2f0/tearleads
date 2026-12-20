@@ -72,6 +72,7 @@ mod commands_remote_org_stored_key;
 mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
+mod commands_remote_rotation_marker;
 mod commands_remote_tape_step;
 #[cfg(test)]
 mod commands_remote_test_json;
@@ -320,6 +321,8 @@ mod tests_remote_purge_placement;
 mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;
+#[cfg(test)]
+mod tests_remote_unanswered_rotation;
 #[cfg(test)]
 mod tests_replay_guards;
 #[cfg(test)]

@@ -332,6 +332,7 @@ export function mapDeviceEnrollment(
     chainStateHash: e.chainStateHash,
     chainVersion: Number(e.chainVersion),
     contactsSystemSlotV2: e.contactsSystemSlotV2 ?? null,
+    keyRotationMarked: e.keyRotationMarked,
     deviceId: e.deviceId,
     encapsulationPublicKey: e.encapsulationPublicKey,
     identityTrustDomain: e.identityTrustDomain,

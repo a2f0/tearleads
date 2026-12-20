@@ -355,6 +355,15 @@ pub fn mark_pending_personal_org_rotation<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// The marker of a key rotation that still has to reach the personal organization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingPersonalOrgRotation {
+    /// Highest user key epoch that was asked for.
+    pub target_key_epoch: i64,
+    /// When it was last asked for.
+    pub updated_at: String,
+}
+
 /// Reads the highest pending personal-org rotation `target_key_epoch`, if any.
 ///
 /// # Errors
@@ -364,9 +373,23 @@ pub fn get_pending_personal_org_rotation<S: StoragePort + ?Sized>(
     identity_trust_domain: &str,
     user_id: &str,
 ) -> Result<Option<i64>, RepoError> {
+    let marker = read_pending_personal_org_rotation(storage, identity_trust_domain, user_id)?;
+    Ok(marker.map(|marker| marker.target_key_epoch))
+}
+
+/// Reads the marker of a pending personal-org rotation, if any.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn read_pending_personal_org_rotation<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    identity_trust_domain: &str,
+    user_id: &str,
+) -> Result<Option<PendingPersonalOrgRotation>, RepoError> {
+    let table = "pending_personal_org_rotations";
     let res = exec_sql(
         storage,
-        r#"SELECT target_key_epoch
+        r#"SELECT target_key_epoch, updated_at
            FROM "pending_personal_org_rotations"
            WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
         vec![
@@ -377,11 +400,10 @@ pub fn get_pending_personal_org_rotation<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    Ok(Some(req_i64(
-        row,
-        "pending_personal_org_rotations",
-        "target_key_epoch",
-    )?))
+    Ok(Some(PendingPersonalOrgRotation {
+        target_key_epoch: req_i64(row, table, "target_key_epoch")?,
+        updated_at: req_text(row, table, "updated_at")?,
+    }))
 }
 
 /// Clears a pending personal-org rotation only when `target_key_epoch <= rotated_key_epoch`,

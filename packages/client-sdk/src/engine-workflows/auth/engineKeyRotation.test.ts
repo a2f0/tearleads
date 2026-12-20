@@ -44,7 +44,13 @@ function createEngine() {
     readonly operation: string;
     readonly organizationId?: unknown;
   }> = [];
-  const local = { keyEpochCount: 1, read: Promise.resolve() };
+  const local = {
+    keyEpochCount: 1,
+    keyRotationMarked: false,
+    read: Promise.resolve(),
+    removalAnswered: true,
+    rotationStatus: "rotated",
+  };
   let reads = 0;
   let refusals = 0;
   let status = CONNECTED;
@@ -55,6 +61,7 @@ function createEngine() {
         return {
           enrollment: {
             keyEpochCount: local.keyEpochCount,
+            keyRotationMarked: local.keyRotationMarked,
             status: "enrolled",
           },
           kind: "deviceEnrollment",
@@ -68,6 +75,8 @@ function createEngine() {
         const refused =
           input.operation === "flushPersonalOrgRotation" && refusals > 0;
         if (refused) refusals -= 1;
+        const lost =
+          input.operation === "removeDevice" && !local.removalAnswered;
         const requestId = nextId++;
         const result = {
           kind: command.method,
@@ -75,7 +84,9 @@ function createEngine() {
           requestId,
           ...(refused
             ? { error: "conflict", ok: false, status: 409 }
-            : { data: { status: "rotated" }, ok: true }),
+            : lost
+              ? { error: "unavailable", ok: false, status: 503 }
+              : { data: { status: local.rotationStatus }, ok: true }),
         };
         return {
           kind: "syncStatus",
@@ -318,6 +329,53 @@ describe("bindEngineKeyRotation", () => {
       personalOrgRotated: false,
       status: "removed",
     });
+    await until(() => engine.rotations().length === 2);
+  });
+
+  test("a removal whose answer was lost is followed up without a new key", async () => {
+    const { engine, tearleads } = follow();
+    engine.emit(CONNECTED);
+    await settle();
+    expect(engine.sent).toEqual([]);
+    engine.local.keyRotationMarked = true;
+    engine.local.removalAnswered = false;
+    const outcome = await removeEngineDevice(
+      engine.client,
+      tearleads,
+      "phone",
+      API_BASE_URL,
+    );
+    expect(outcome.status).toBe("unavailable");
+    await until(() => engine.rotations().length === 1);
+  });
+
+  test("a rotation that may still arrive is asked about until it is settled", async () => {
+    const { engine, tearleads } = follow();
+    const errors: unknown[] = [];
+    tearleads.logError = (message) => void errors.push(message);
+    engine.local.keyRotationMarked = true;
+    engine.local.rotationStatus = "unanswered";
+    engine.emit(CONNECTED);
+    await until(() => engine.rotations().length === 3);
+    engine.local.rotationStatus = "none";
+    engine.local.keyRotationMarked = false;
+    await settle();
+    const asked = engine.rotations().length;
+    engine.emit({ ...CONNECTED, realtimeState: "disconnected" });
+    engine.emit(CONNECTED);
+    await settle();
+    expect(engine.rotations()).toHaveLength(asked);
+    expect(errors).toEqual([]);
+  });
+
+  test("a marked rotation is checked again although its key was checked", async () => {
+    const { engine } = follow();
+    engine.local.keyEpochCount = 2;
+    engine.emit(CONNECTED);
+    await until(() => engine.rotations().length === 1);
+    engine.local.keyRotationMarked = true;
+    engine.emit({ ...CONNECTED, realtimeState: "disconnected" });
+    engine.emit(CONNECTED);
     await until(() => engine.rotations().length === 2);
   });
 

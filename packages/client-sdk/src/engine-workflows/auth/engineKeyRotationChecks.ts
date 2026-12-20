@@ -2,7 +2,7 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import { resolveRootPublicKeys } from "./engineDeviceIdentityHelpers";
-import { flushEnginePersonalOrgRotation } from "./engineDevicesAndTwoFactor";
+import { runEnginePersonalOrgRotation } from "./engineDevicesAndTwoFactor";
 import type {
   KeyRotationCheck,
   KeyRotationOutcome,
@@ -14,13 +14,21 @@ interface KeyRotationCheckContext {
   readonly tearleads: Tearleads;
 }
 
-/** How many of the user's keys this install holds, or null if not enrolled. */
-async function readOwnKeyEpochCount(
+interface OwnKeys {
+  /** How many of the user's keys this install holds. */
+  readonly keyEpochCount: number;
+  /** Whether it asked for a new key and has not followed that up. */
+  readonly rotationMarked: boolean;
+}
+
+const NOT_ENROLLED: OwnKeys = { keyEpochCount: 0, rotationMarked: false };
+
+async function readOwnKeys(
   { apiBaseUrl, client }: KeyRotationCheckContext,
   userId: string,
-): Promise<number | null> {
+): Promise<OwnKeys> {
   const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
-  if (!identityTrustDomain) return null;
+  if (!identityTrustDomain) return NOT_ENROLLED;
   const result = await client.dispatch({
     identityTrustDomain,
     method: "getDeviceEnrollment",
@@ -28,8 +36,11 @@ async function readOwnKeyEpochCount(
   });
   return result.kind === "deviceEnrollment" &&
     result.enrollment?.status === "enrolled"
-    ? (result.enrollment.keyEpochCount ?? null)
-    : null;
+    ? {
+        keyEpochCount: result.enrollment.keyEpochCount ?? 0,
+        rotationMarked: result.enrollment.keyRotationMarked === true,
+      }
+    : NOT_ENROLLED;
 }
 
 /**
@@ -61,8 +72,11 @@ async function whileSignedIn<T>(
 /**
  * Returns the function that runs one check. It reads local state first, and
  * sends nothing if this install knows of no new key, or if this host has
- * checked the groups against the newest one already. The engine does the rest:
- * it reads the groups again and rotates those still wrapped to an old key.
+ * checked the groups against the newest one already. A rotation that was asked
+ * for here and not followed up is always checked, since its answer may have been
+ * lost together with the new key. The engine does the rest: it reads the user's
+ * own devices again if it has to, then the groups, and rotates those still
+ * wrapped to an old key.
  */
 export function createKeyRotationChecker(
   context: KeyRotationCheckContext,
@@ -71,22 +85,26 @@ export function createKeyRotationChecker(
   let lastChecked: string | null = null;
   return async ({ organizationId, userId }) => {
     const outcome = await whileSignedIn(tearleads, userId, async (signal) => {
-      const keyEpochCount = (await readOwnKeyEpochCount(context, userId)) ?? 1;
+      const { keyEpochCount, rotationMarked } = await readOwnKeys(
+        context,
+        userId,
+      );
       const basis = `${userId}:${organizationId}:${keyEpochCount}`;
       if (
-        keyEpochCount <= 1 ||
-        basis === lastChecked ||
+        (!rotationMarked && (keyEpochCount <= 1 || basis === lastChecked)) ||
         // Without them the request below would end before it is sent.
         !resolveRootPublicKeys(tearleads.identity)
       ) {
         return "skipped";
       }
-      await flushEnginePersonalOrgRotation(client, tearleads, {
+      const status = await runEnginePersonalOrgRotation(client, tearleads, {
         apiBaseUrl,
         organizationId,
         signal,
         userId,
       });
+      // The request may still arrive, so this stays due and is asked again.
+      if (status === "unanswered") return "failed";
       lastChecked = basis;
       return "checked";
     });

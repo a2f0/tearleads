@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
+    DeviceEnrollmentStatus, UserDeviceEnrollment, get_pending_personal_org_rotation,
+    get_user_device_enrollment,
 };
 #[cfg(test)]
 use tearleads_client::repos::incidents::list_security_incidents;
@@ -48,6 +49,8 @@ pub(crate) struct RecordSecurityIncidentCoreInput {
 pub(crate) struct DeviceEnrollmentCore {
     pub(crate) record: UserDeviceEnrollment,
     pub(crate) key_epoch_count: usize,
+    /// Whether a key rotation of this install still has to be followed up.
+    pub(crate) key_rotation_marked: bool,
     pub(crate) contacts_system_slot_v2: Option<String>,
 }
 
@@ -332,6 +335,10 @@ pub(crate) fn get_device_enrollment_core<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let row = get_user_device_enrollment(&mut storage, trust_domain, user_id)
         .map_err(crate::cmd_errors::repo_err)?;
+    let key_rotation_marked = row.is_some()
+        && get_pending_personal_org_rotation(&mut storage, trust_domain, user_id)
+            .map_err(crate::cmd_errors::repo_err)?
+            .is_some();
     Ok(row.map(|record| {
         let (key_epoch_count, contacts_system_slot_v2) = if record.status
             == DeviceEnrollmentStatus::Enrolled
@@ -348,6 +355,7 @@ pub(crate) fn get_device_enrollment_core<H: EngineHostCallbacks>(
         DeviceEnrollmentCore {
             record,
             key_epoch_count,
+            key_rotation_marked,
             contacts_system_slot_v2,
         }
     }))
@@ -372,6 +380,7 @@ pub(crate) fn cmd_get_device_enrollment<H: EngineHostCallbacks>(
             "encapsulationPublicKey": e.encapsulation_public_key,
             "chainVersion": e.chain_version, "chainStateHash": e.chain_state_hash,
             "keyEpochCount": c.key_epoch_count,
+            "keyRotationMarked": c.key_rotation_marked,
             "contactsSystemSlotV2": c.contacts_system_slot_v2, "updatedAt": e.updated_at,
         })
     });
