@@ -30,6 +30,16 @@ use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::trace::Tracer;
 
+/// The refusal that the store has recorded for a document with text left to send.
+fn why_unsent(store: &mut NativeAccountStore, local_id: &str) -> Result<String, CliError> {
+    let record = get_document(store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
+    Ok(match record.map(|doc| doc.sync_failure) {
+        Some(DocumentSyncFailure::Failed { code, message, .. }) => code.unwrap_or(message),
+        Some(DocumentSyncFailure::RemotelyPurged { message, .. }) => message,
+        Some(DocumentSyncFailure::None) | None => "no refusal recorded".to_owned(),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_one_member_task<
     H: HttpPort + ?Sized,
@@ -142,12 +152,7 @@ pub(crate) fn apply_one_member_task<
     )?;
     let remaining = list_queued_history_updates(store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
     if !remaining.is_empty() {
-        let record = get_document(store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
-        let reason = match record.map(|doc| doc.sync_failure) {
-            Some(DocumentSyncFailure::Failed { code, message, .. }) => code.unwrap_or(message),
-            Some(DocumentSyncFailure::RemotelyPurged { message, .. }) => message,
-            Some(DocumentSyncFailure::None) | None => "no refusal recorded".to_owned(),
-        };
+        let reason = why_unsent(store, local_id)?;
         return Err(CliError::Runtime(format!(
             "member failed to settle update to {document_id} ({} queued remaining: {reason})",
             remaining.len()
