@@ -49,9 +49,10 @@ const WRONG: &str = r#"WITH placed AS MATERIALIZED (
      AND d.app_kind IN ('documents', 'container-metadata')
    WHERE c.object_kind = 'document'
      AND d.access_state_hash IS NOT NULL
+     AND d.sync_failure_code IS NOT 'remotely_purged'
      AND (d.access_epoch <> c.epoch OR d.access_state_hash <> c.manifest_hash)
 ), wrong AS MATERIALIZED (
-  SELECT app_kind, local_id, document_id, epoch, manifest_hash,
+  SELECT app_kind, local_id, epoch, manifest_hash,
          placed_in IS pinned AS own,
          placed_in IS NULL AS unplaced,
          EXISTS (
@@ -114,11 +115,11 @@ fn note_outcome<S: StoragePort + ?Sized>(
 }
 
 /// Corrects the records from the verified pins on this device, and asks once
-/// for new listings, from the beginning, of the folders that hold such a note.
+/// for new listings of every folder, from the beginning.
 ///
-/// A note in no folder may have been moved to one whose listing was passed
-/// over, or its reader may have lost access. Only a listing can tell, so one
-/// such note asks for every folder. Nothing is read that no folder lists.
+/// The record cannot tell which listing was passed over. A note may have been
+/// moved to a folder whose listing is past, while the folder it left still has
+/// to say so: listing only the folders that hold it would then leave it in none.
 fn correct_manifest_epochs<S: StoragePort + ?Sized>(storage: &mut S) -> Result<(), SchemaError> {
     exec_plain(
         storage,
@@ -130,15 +131,9 @@ SELECT f.id, '{FULL_RESCAN_REVALIDATION_PREFIX}manifest-epochs', f.local_updated
  WHERE f.id IS NOT NULL AND f.server_created_at <> ''
    AND NOT EXISTS (SELECT 1 FROM "container_hydration_tombstones" AS t
                     WHERE t.container_id = f.id AND t.cleared = 0)
-   AND (f.id IN (SELECT l.container_id FROM wrong
-                   JOIN "document_container_projection" AS l ON l.document_id = wrong.document_id
-                  WHERE wrong.app_kind = 'documents' AND wrong.own AND NOT wrong.moving)
-        OR EXISTS (SELECT 1 FROM wrong
-                    WHERE wrong.app_kind = 'documents' AND (wrong.own OR wrong.unplaced)
-                      AND NOT wrong.moving
-                      AND NOT EXISTS (SELECT 1 FROM "document_container_projection" AS l
-                                        JOIN "containers" AS held ON held.id = l.container_id
-                                       WHERE l.document_id = wrong.document_id)))
+   AND EXISTS (SELECT 1 FROM wrong
+                WHERE wrong.app_kind = 'documents' AND (wrong.own OR wrong.unplaced)
+                  AND NOT wrong.moving)
     ON CONFLICT (container_id) DO UPDATE SET
        revision = excluded.revision, requested_at = excluded.requested_at"#
         ),

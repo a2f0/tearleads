@@ -10,6 +10,35 @@ afterEach(() => {
   world = null;
 });
 
+/** Ana's note in a folder that Ben can read, on the device Ben starts. */
+async function sharedNote(text: string) {
+  const running = await World.create();
+  world = running;
+  const users: User[] = [];
+  for (const name of ["ana", "ben", "cem"]) {
+    users.push(await running.register(name));
+  }
+  const [ana, ben, cem] = users;
+  const device = ben?.devices[0];
+  if (!(ana && ben && cem && device)) throw new Error("Expected three users");
+  for (const member of [ben, cem]) await running.addToOrganization(ana, member);
+  const folder = await running.createFolder(ana, running.root(ana), "Shared");
+  const note = await running.createDocument(ana, folder, text);
+  await running.shareWithUser(ana, folder, ben);
+  /** Renews the note's key: Cem gets the folder and loses it, then Ana edits. */
+  const renewKey = async (edit: string) => {
+    await running.shareWithUser(ana, folder, cem);
+    await running.revoke(ana, folder, cem);
+    await running.editDocument(ana, note, edit);
+  };
+  await start(device);
+  await until(
+    () => showsText(device, note.documentId, text),
+    "Ben's first copy",
+  );
+  return { ana, ben, device, folder, note, renewKey, running };
+}
+
 /** Starts the app on a stored database with a live realtime connection. */
 async function start(device: Device): Promise<void> {
   const handle = await device.openDeviceFirst();
@@ -19,20 +48,15 @@ async function start(device: Device): Promise<void> {
 
 /** What the device shows of a note without asking the server for it. */
 async function shown(device: Device, documentId: string) {
-  const localId =
-    await device.sdk.documents.findLocalIdByDocumentId(documentId);
-  if (!localId) return null;
+  const rows = (await device.sdk.documents.list())?.rows;
+  const row = rows?.find((listed) => listed.documentId === documentId);
+  if (!row) return null;
   const store = device.sdk.documents.open(
-    { documentId, localId },
+    { documentId, localId: row.id },
     { createIfMissing: false, remoteSyncMode: "on-demand" },
   );
-  if (!(await store.ensureInitialized())) return null;
-  const listed = await device.sdk.documents.list();
-  return {
-    folder: listed?.rows.find((row) => row.id === localId)?.containerId ?? null,
-    store,
-    text: store.getSnapshot().text,
-  };
+  await store.ensureInitialized();
+  return { folder: row.containerId, store, text: store.getSnapshot().text };
 }
 
 async function showsText(device: Device, documentId: string, text: string) {
@@ -69,81 +93,48 @@ async function restartAfter(
 // renews the note's key under the same manifest. A device that stored the key's
 // epoch took every later listing for an old one and showed the old text.
 test("a start reads a peer's edit of a note whose key was renewed, and reads it once", async () => {
-  world = await World.create();
-  const ana = await world.register("ana");
-  const ben = await world.register("ben");
-  const cem = await world.register("cem");
-  await world.addToOrganization(ana, ben);
-  await world.addToOrganization(ana, cem);
-  const folder = await world.createFolder(ana, world.root(ana), "Shared");
-  const note = await world.createDocument(ana, folder, "first");
-  await world.shareWithUser(ana, folder, ben);
-  await world.shareWithUser(ana, folder, cem);
-
-  let device = ben.devices[0];
-  if (!device) throw new Error("Expected Ben's device");
-  await start(device);
-  await until(
-    () => showsText(device as Device, note.documentId, "first"),
-    "Ben's first copy",
-  );
-
-  await world.revoke(ana, folder, cem);
-  await world.editDocument(ana, note, "after the removal");
-  expect(await world.contentKeyEpoch(ana, note)).toBe(2);
+  const { ana, ben, device, note, renewKey, running } =
+    await sharedNote("first");
+  await renewKey("after the removal");
+  expect(await running.contentKeyEpoch(ana, note)).toBe(2);
   const held = await shown(device, note.documentId);
   await held?.store.requestRemoteSyncAndWait(new AbortController().signal);
   expect(await showsText(device, note.documentId, "after the removal")).toBe(
     true,
   );
 
-  const running = world;
   const edited = await restartAfter(running, ben, device, () =>
     running.editDocument(ana, note, "while Ben was away"),
   );
-  device = edited.device;
   await until(
     () => showsText(edited.device, note.documentId, "while Ben was away"),
     "the edit that only a listing shows",
   );
 
-  const quiet = await restartAfter(running, ben, device, async () => undefined);
+  const quiet = await restartAfter(
+    running,
+    ben,
+    edited.device,
+    async () => undefined,
+  );
   await quiet.device.idle();
   expect(reads(quiet.device, note.documentId, quiet.from)).toBe(0);
-  expectNoSecurityIncidents(world);
+  expectNoSecurityIncidents(running);
 }, 240_000);
 
 // Each renewal puts the key one epoch further ahead of the manifest, which a
 // move raises by two. The move itself then arrived only in the folder it left.
 test("a start follows a peer's move of a note whose key was renewed three times", async () => {
-  world = await World.create();
-  const ana = await world.register("ana");
-  const ben = await world.register("ben");
-  const cem = await world.register("cem");
-  await world.addToOrganization(ana, ben);
-  await world.addToOrganization(ana, cem);
-  const folder = await world.createFolder(ana, world.root(ana), "Shared");
-  const archive = await world.createFolder(ana, world.root(ana), "Archive");
-  const note = await world.createDocument(ana, folder, "start");
-  await world.shareWithUser(ana, folder, ben);
-  await world.shareWithUser(ana, archive, ben);
+  const { ana, ben, device, folder, note, renewKey, running } =
+    await sharedNote("start");
+  const archive = await running.createFolder(ana, running.root(ana), "Archive");
+  await running.shareWithUser(ana, archive, ben);
+  for (const round of ["one", "two", "three"]) await renewKey(round);
+  expect(await running.contentKeyEpoch(ana, note)).toBe(4);
+  const held = await shown(device, note.documentId);
+  await held?.store.requestRemoteSyncAndWait(new AbortController().signal);
+  expect(await showsText(device, note.documentId, "three")).toBe(true);
 
-  for (const round of ["one", "two", "three"]) {
-    await world.shareWithUser(ana, folder, cem);
-    await world.revoke(ana, folder, cem);
-    await world.editDocument(ana, note, round);
-  }
-  expect(await world.contentKeyEpoch(ana, note)).toBe(4);
-
-  const device = ben.devices[0];
-  if (!device) throw new Error("Expected Ben's device");
-  await start(device);
-  await until(
-    () => showsText(device, note.documentId, "three"),
-    "Ben's copy of the last round",
-  );
-
-  const running = world;
   const moved = await restartAfter(running, ben, device, async () => {
     await running.linkDocument(ana, note, archive);
     await running.unlinkDocument(ana, note, folder);
@@ -153,5 +144,5 @@ test("a start follows a peer's move of a note whose key was renewed three times"
       (await shown(moved.device, note.documentId))?.folder === archive.id,
     "the note in the folder a peer moved it to",
   );
-  expectNoSecurityIncidents(world);
+  expectNoSecurityIncidents(running);
 }, 240_000);

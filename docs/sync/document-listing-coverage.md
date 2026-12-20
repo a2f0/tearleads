@@ -40,8 +40,8 @@ adding an update. The mechanism is the one
   it still owes the read: the lane's watermark passes the row all the same.
   Earlier builds stored the key epoch here. On its first start, and after a
   backup is restored, a device takes the manifest epoch from its verified
-  checkpoints and lists the folders of the corrected documents once more from
-  the beginning
+  checkpoints. If any document was wrong, it lists every folder once more from
+  the beginning, because a move may have been passed over in any of them
   ([`run_local_repairs`](../../packages/core/crates/tearleads-client/src/schema/repairs.rs)).
 - Durability. The debt is written to `document_listing_revalidations`, at the
   listed count and the listed head's access epoch, before the listed row is

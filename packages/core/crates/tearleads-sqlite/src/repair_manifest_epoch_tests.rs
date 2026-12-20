@@ -76,6 +76,12 @@ fn store(
 }
 
 const NOTES: &str = "documents";
+const EVERY_FOLDER: [&str; 3] = ["folder-a", "folder-b", "folder-c"];
+
+/// Stores the note `id` of `org` with the epoch of its key, 3, where that of its manifest is 1.
+fn store_renewed(conn: &mut NativeSqliteConnection, id: &str, folder: Option<&str>) {
+    store(conn, (NOTES, id), (3, "h1"), folder, ("org", 1, "h1"));
+}
 
 fn head(conn: &mut NativeSqliteConnection, kind: &str, id: &str) -> (i64, String) {
     let row = get_document(conn, kind, id).unwrap().unwrap();
@@ -110,15 +116,9 @@ fn relisted_after_repair(conn: &mut NativeSqliteConnection) -> Vec<String> {
 }
 
 #[test]
-fn the_repair_corrects_key_epochs_and_relists_only_the_folders_they_were_in() {
+fn the_repair_corrects_key_epochs_and_lists_every_folder_again() {
     let mut conn = unrepaired();
-    store(
-        &mut conn,
-        (NOTES, "renewed"),
-        (3, "h1"),
-        Some("folder-a"),
-        ("org", 1, "h1"),
-    );
+    store_renewed(&mut conn, "renewed", Some("folder-a"));
     store(
         &mut conn,
         (NOTES, "in-order"),
@@ -134,7 +134,7 @@ fn the_repair_corrects_key_epochs_and_relists_only_the_folders_they_were_in() {
         ("org", 1, "h1"),
     );
 
-    assert_eq!(relisted_after_repair(&mut conn), ["folder-a"]);
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     assert_eq!(head(&mut conn, NOTES, "renewed"), (1, "h1".to_owned()));
     assert_eq!(head(&mut conn, NOTES, "in-order"), (2, "h2".to_owned()));
     let metadata = head(&mut conn, "container-metadata", "folder-c");
@@ -142,7 +142,7 @@ fn the_repair_corrects_key_epochs_and_relists_only_the_folders_they_were_in() {
 }
 
 #[test]
-fn the_repair_lists_every_folder_once_for_a_note_in_none() {
+fn the_repair_lists_each_folder_of_the_server_once() {
     let mut conn = unrepaired();
     // The server does not list a folder that it never had or no longer has.
     for insert in [
@@ -155,15 +155,8 @@ fn the_repair_lists_every_folder_once_for_a_note_in_none() {
     ] {
         exec(&mut conn, insert);
     }
-    store(
-        &mut conn,
-        (NOTES, "nowhere"),
-        (2, "h1"),
-        None,
-        ("org", 1, "h1"),
-    );
-    let all = ["folder-a", "folder-b", "folder-c"];
-    assert_eq!(relisted_after_repair(&mut conn), all);
+    store_renewed(&mut conn, "nowhere", None);
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     assert_eq!(
         list_owed_document_listing_revalidations(&mut conn).unwrap(),
         []
@@ -176,19 +169,33 @@ fn the_repair_lists_every_folder_once_for_a_note_in_none() {
 #[test]
 fn the_repair_lists_nothing_for_a_note_whose_own_move_is_still_to_be_sent() {
     let mut conn = unrepaired();
-    store(
-        &mut conn,
-        (NOTES, "moving"),
-        (2, "h1"),
-        None,
-        ("org", 1, "h1"),
-    );
+    store_renewed(&mut conn, "moving", None);
     exec(
         &mut conn,
         r#"INSERT INTO "local_intents" (id, lane, intent_type, subject_id, target_container_id,
              sync_status, created_at, updated_at)
            VALUES ('i', 'document.placement', 'document.placement', 'd-moving', 'folder-a',
              'pending', 'then', 'then')"#,
+    );
+    assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
+}
+
+/// A peer moved the note from folder-a to folder-b, and only the listing of folder-b has come, which
+/// an earlier build passed over. The next one of folder-a takes the note out of it.
+#[test]
+fn the_repair_finds_the_new_folder_of_a_note_that_the_old_one_still_holds() {
+    let mut conn = unrepaired();
+    store_renewed(&mut conn, "half-moved", Some("folder-a"));
+    assert!(relisted_after_repair(&mut conn).contains(&"folder-b".to_owned()));
+}
+
+#[test]
+fn the_repair_lists_nothing_for_a_note_that_was_purged() {
+    let mut conn = unrepaired();
+    store_renewed(&mut conn, "purged", None);
+    exec(
+        &mut conn,
+        r#"UPDATE "documents" SET sync_failure_code = 'remotely_purged'"#,
     );
     assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
 }
@@ -209,7 +216,7 @@ fn the_repair_keeps_the_read_owed_for_a_newer_manifest_that_a_listing_named() {
              advertised_update_count, advertised_access_epoch, revision, requested_at)
            VALUES ('unread', 'd-unread', 7, 4, '4:7', 'then')"#,
     );
-    assert_eq!(relisted_after_repair(&mut conn), ["folder-a"]);
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     // The listing then names a state that the record no longer claims to hold.
     assert_eq!(head(&mut conn, NOTES, "unread"), (1, "h1".to_owned()));
     let owed = list_owed_document_listing_revalidations(&mut conn).unwrap();
@@ -240,32 +247,20 @@ fn the_repair_takes_no_epoch_from_another_organization() {
 #[test]
 fn the_repair_relists_from_the_beginning_a_folder_that_was_already_asked_for() {
     let mut conn = unrepaired();
-    store(
-        &mut conn,
-        (NOTES, "renewed"),
-        (3, "h1"),
-        Some("folder-a"),
-        ("org", 1, "h1"),
-    );
+    store_renewed(&mut conn, "renewed", Some("folder-a"));
     exec(
         &mut conn,
         r#"INSERT INTO "document_lane_revalidations" (container_id, revision, requested_at)
            VALUES ('folder-a', 'hint', 'then')"#,
     );
-    assert_eq!(relisted_after_repair(&mut conn), ["folder-a"]);
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
 }
 
 #[test]
 fn the_repair_gets_along_with_incomplete_rows() {
     let mut conn = unrepaired();
     // Without a projection row, the folder tells the organization.
-    store(
-        &mut conn,
-        (NOTES, "bare"),
-        (3, "h1"),
-        Some("folder-a"),
-        ("org", 1, "h1"),
-    );
+    store_renewed(&mut conn, "bare", Some("folder-a"));
     // The pin of another organization stands beside the note's own.
     store(
         &mut conn,
@@ -280,23 +275,16 @@ fn the_repair_gets_along_with_incomplete_rows() {
              (object_kind, organization_id, object_id, epoch, manifest_hash, updated_at)
            VALUES ('document', 'other', 'd-twice', 9, 'h9', 'then')"#,
     );
-    assert_eq!(relisted_after_repair(&mut conn), ["folder-a", "folder-b"]);
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     assert_eq!(head(&mut conn, NOTES, "bare"), (1, "h1".to_owned()));
     assert_eq!(head(&mut conn, NOTES, "twice"), (2, "h2".to_owned()));
 }
 
 #[test]
 fn the_repair_asks_the_listings_about_a_note_that_it_cannot_place() {
-    let every_folder = ["folder-a", "folder-b", "folder-c"];
-    for (organization, corrected) in [("", (2, "h1")), ("org", (1, "h1"))] {
+    for (organization, corrected) in [("", (3, "h1")), ("org", (1, "h1"))] {
         let mut conn = unrepaired();
-        store(
-            &mut conn,
-            (NOTES, "lost"),
-            (2, "h1"),
-            Some("gone"),
-            ("org", 1, "h1"),
-        );
+        store_renewed(&mut conn, "lost", Some("gone"));
         exec(
             &mut conn,
             &format!(
@@ -305,74 +293,50 @@ fn the_repair_asks_the_listings_about_a_note_that_it_cannot_place() {
                    VALUES ('lost', 'd-lost', '{organization}', 'Lost', 'then')"#
             ),
         );
-        assert_eq!(relisted_after_repair(&mut conn), every_folder);
+        assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
         let (epoch, hash) = corrected;
         assert_eq!(head(&mut conn, NOTES, "lost"), (epoch, hash.to_owned()));
     }
 }
 
-#[test]
-fn a_failing_repair_changes_nothing_and_is_made_at_the_next_start() {
+/// A database whose repair SQLite ended with `how`: nothing changed, no mark was written.
+fn refused(how: &str) -> NativeSqliteConnection {
     let mut conn = unrepaired();
-    store(
-        &mut conn,
-        (NOTES, "renewed"),
-        (3, "h1"),
-        Some("folder-a"),
-        ("org", 1, "h1"),
-    );
-    exec(
-        &mut conn,
+    store_renewed(&mut conn, "renewed", Some("folder-a"));
+    let trigger = format!(
         r#"CREATE TRIGGER "refuse" BEFORE UPDATE ON "documents"
-           BEGIN SELECT RAISE(ABORT, 'refused'); END"#,
+           BEGIN SELECT RAISE({how}, 'refused'); END"#
     );
+    exec(&mut conn, &trigger);
     assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
     assert_eq!(head(&mut conn, NOTES, "renewed"), (3, "h1".to_owned()));
     let (repaired_at, last_error) = noted(&mut conn).unwrap();
     assert_eq!(repaired_at, SqlValue::Null);
     assert!(matches!(last_error, SqlValue::Text(text) if text.contains("refused")));
-
-    exec(&mut conn, r#"DROP TRIGGER "refuse""#);
-    assert_eq!(relisted_after_repair(&mut conn), ["folder-a"]);
-    assert_eq!(head(&mut conn, NOTES, "renewed"), (1, "h1".to_owned()));
-    assert_eq!(
-        noted(&mut conn),
-        Some((SqlValue::Integer(2_000), SqlValue::Null))
-    );
+    conn
 }
 
 #[test]
+fn a_failing_repair_changes_nothing_and_is_made_at_the_next_start() {
+    let mut conn = refused("ABORT");
+    exec(&mut conn, r#"DROP TRIGGER "refuse""#);
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
+    assert_eq!(head(&mut conn, NOTES, "renewed"), (1, "h1".to_owned()));
+    let made = (SqlValue::Integer(2_000), SqlValue::Null);
+    assert_eq!(noted(&mut conn), Some(made));
+}
+
+/// SQLite ends the whole transaction when the disk is full, not only the statement.
+#[test]
 fn a_dropped_transaction_leaves_no_mark() {
-    let mut conn = unrepaired();
-    store(
-        &mut conn,
-        (NOTES, "renewed"),
-        (3, "h1"),
-        Some("folder-a"),
-        ("org", 1, "h1"),
-    );
-    // SQLite ends the whole transaction like this when the disk is full.
-    exec(
-        &mut conn,
-        r#"CREATE TRIGGER "refuse" BEFORE UPDATE ON "documents"
-           BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END"#,
-    );
-    assert_eq!(relisted_after_repair(&mut conn), Vec::<String>::new());
-    assert_eq!(head(&mut conn, NOTES, "renewed"), (3, "h1".to_owned()));
-    assert_eq!(noted(&mut conn).unwrap().0, SqlValue::Null);
+    let _ = refused("ROLLBACK");
 }
 
 #[test]
 fn a_repaired_database_still_opens_in_a_build_that_knows_schema_28() {
     let mut conn = unrepaired();
-    store(
-        &mut conn,
-        (NOTES, "renewed"),
-        (3, "h1"),
-        Some("folder-a"),
-        ("org", 1, "h1"),
-    );
-    assert_eq!(relisted_after_repair(&mut conn), ["folder-a"]);
+    store_renewed(&mut conn, "renewed", Some("folder-a"));
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     // A build refuses what its ledger does not know, and looks at nothing else.
     assert_eq!(
         migrate_local_schema(&mut conn, 3_000).unwrap(),
@@ -398,7 +362,7 @@ fn the_repair_corrects_five_thousand_notes() {
         exec(&mut conn, &format!("{COUNT} {insert}"));
     }
     let started = std::time::Instant::now();
-    assert_eq!(relisted_after_repair(&mut conn), ["folder-a"]);
+    assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     println!("repair of 5,000 notes: {:?}", started.elapsed());
     for id in ["l0", "l4999"] {
         assert_eq!(head(&mut conn, NOTES, id).0, 1);
