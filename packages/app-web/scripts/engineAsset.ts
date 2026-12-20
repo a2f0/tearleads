@@ -1,13 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { type EngineKind, engineFilePath } from "../src/servers/engineFile";
+
+const ENGINE_WASM = "tearleads_engine_wasm.wasm";
 
 /** The worker, and the modules it loads from its own directory. */
-const ENGINE_FILES = [
-  "engine-worker.js",
-  "sqlite3.wasm",
-  "tearleads_engine_wasm.wasm",
-] as const;
+const ENGINE_FILES = ["engine-worker.js", "sqlite3.wasm", ENGINE_WASM] as const;
+
+/** Only an engine with the seeding commands has this text. */
+export const SEEDING_TEXT =
+  "local seeding commands are disabled on this engine instance";
 
 export interface PreparedEngineAsset {
   readonly emitAndAssertBuildOutput: (
@@ -21,9 +23,13 @@ export interface PreparedEngineAsset {
  * content. A page then starts the engine it was built with, whatever an older
  * service worker or a newer deploy serves, and the worker finds its own modules
  * beside itself.
+ *
+ * Refuses a file that is not the one of `engine`: nobody would notice that the app
+ * carries the seeding commands, only that it is larger.
  */
 export async function prepareEngineAsset(params: {
   readonly distDir: string;
+  readonly engine: EngineKind;
   readonly sourceDir?: string;
 }): Promise<PreparedEngineAsset> {
   const files = await Promise.all(
@@ -31,13 +37,19 @@ export async function prepareEngineAsset(params: {
       bytes: await readFile(
         params.sourceDir !== undefined
           ? join(params.sourceDir, name)
-          : fileURLToPath(
-              import.meta.resolve(`@tearleads/client-sdk/sqlite/${name}`),
-            ),
+          : engineFilePath(params.engine, name),
       ),
       name,
     })),
   );
+  const seeds = files.some(
+    ({ bytes, name }) => name === ENGINE_WASM && bytes.includes(SEEDING_TEXT),
+  );
+  if (seeds !== (params.engine === "dev")) {
+    throw new Error(
+      `The engine file ${seeds ? "has" : "lacks"} the seeding commands, so it is not the "${params.engine}" one. Run \`bun run --cwd packages/core build:engine-wasm\` and build the SDK again.`,
+    );
+  }
   const hashes = files.map(({ bytes, name }) => `${name}:${Bun.hash(bytes)}`);
   const directory = `engine/${Bun.hash(hashes.join("\n")).toString(36)}`;
   const workerUrl = `/${directory}/engine-worker.js`;

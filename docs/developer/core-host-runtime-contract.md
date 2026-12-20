@@ -235,10 +235,18 @@ auth, containers, and organization workflows live in OSS Protobuf packages
 (`tearleads.core.v1`, `tearleads.client.v1`, `tearleads.viewmodels.v1`,
 `tearleads.engine.v1`).
 
-`EngineVfsService` (`vfs.proto`) is for tests, development, and native hosts.
-Cargo feature `dev-services` of `tearleads-engine-wasm` adds its handlers.
-`tearleads-native` always turns it on. The engine file that the app downloads is
-built without it and answers `ERROR_CODE_UNIMPLEMENTED`.
+`EngineVfsService` (`vfs.proto`) and the seeding commands
+(`SeedLocalContinuity`, `SeedLocalSyncRefusals`, `SeedVerifyLocal` of
+`EngineRemoteWorkflowService`) are for tests, development, the demo, and native
+hosts. Cargo feature `dev-services` of `tearleads-engine-wasm` adds their
+handlers, and `tearleads-native` always turns it on. So
+[`buildEngineWasm.sh`](../../packages/core/scripts/buildEngineWasm.sh) builds two
+engine files, each with a size limit of its own:
+
+- `pkg/engine/`, without the feature: what the app, the `@tearleads/client-sdk`
+  package, and nearly all tests use. It answers those calls with
+  `ERROR_CODE_UNIMPLEMENTED`.
+- `pkg/engine-dev/`, with the feature: for the demo site and `bun run dev`.
 
 Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 
