@@ -100,7 +100,9 @@ export interface EngineWasmContainerSummary {
   readonly systemSlot: string | null;
   /**
    * A role that the unsigned listing claims and no signed head confirms yet. It
-   * only tells which folder's signed head to read; it is not the role.
+   * only tells which folder's signed head to read; it is not the role. The one
+   * claim that `systemSlot` repeats is that of a root with the organization's
+   * group names, so that nothing takes it for the user's own root.
    */
   readonly claimedSystemSlot?: string;
   readonly effectiveAccessLevel: string;

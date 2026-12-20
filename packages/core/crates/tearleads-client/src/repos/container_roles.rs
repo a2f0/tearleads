@@ -197,7 +197,8 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
 ///
 /// A folder can be renamed before its head was read. The row of its name then
 /// has the listed document, and everything from the signed one would be refused.
-/// What was read for the listed document goes, its content key included.
+/// Its content key and place in the server's history go. The text that was read
+/// from the listed document stays until the signed one is read.
 ///
 /// The role counts only where the head puts the folder: someone else can sign
 /// any role for a folder of their own, and a listing could then show that

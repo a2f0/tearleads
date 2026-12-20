@@ -20,8 +20,12 @@ use crate::sync_runtime::WasmSyncRuntime;
 /// keeps its group names in a root. Nothing is created in place of that folder,
 /// and a device that cannot read it must still get its own system folders.
 pub(crate) fn is_group_names_folder(claim: &ClaimedContainerRole) -> bool {
-    derive_organization_metadata_container_system_slot(&claim.organization_id)
-        .is_ok_and(|slot| slot == claim.system_slot)
+    is_group_names_slot(&claim.organization_id, &claim.system_slot)
+}
+
+pub(crate) fn is_group_names_slot(organization_id: &str, system_slot: &str) -> bool {
+    derive_organization_metadata_container_system_slot(organization_id)
+        .is_ok_and(|slot| slot == system_slot)
 }
 
 impl WasmSyncRuntime {

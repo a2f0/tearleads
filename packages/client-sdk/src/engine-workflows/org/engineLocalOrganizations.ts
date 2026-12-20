@@ -133,8 +133,11 @@ async function resolveNameFromMetadataContainer(
     const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
       organizationId,
     });
+    // Not one that only claims the role: its documents prove no name.
     const metadataContainer = containers.find(
-      (container) => container.systemSlot === metadataSlot,
+      (container) =>
+        container.systemSlot === metadataSlot &&
+        container.claimedSystemSlot === undefined,
     );
     if (!metadataContainer) return null;
     const docs = await client.dispatch({
