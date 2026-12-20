@@ -115,6 +115,7 @@ exec bun test \
   src/workflows/documents/mutations/documentLifecycleRace.pg.test.ts \
   src/workflows/documents/mutations/purgeDocumentBlobRace.pg.test.ts \
   src/workflows/documents/mutations/syncInlineRekeyCommitConcurrency.pg.test.ts \
+  src/routes/organizations/memberKeyEpochHint.pg.test.ts \
   src/workflows/organizations/organizationProfilePurgeRace.pg.test.ts \
   src/workflows/organizations/organizationProfileUnlinkRace.pg.test.ts \
   src/workflows/organizations/rosterProfilePurgeRace.pg.test.ts \
