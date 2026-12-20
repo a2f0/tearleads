@@ -700,7 +700,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Sync lane category, such as `container_parent` or\n`container_documents`. `container_restoration` stores the last reconciled\naccess loss for a folder."
+          "description": "Sync lane category, such as `container_parent` or\n`container_documents`. `container_restoration` stores the last reconciled\naccess loss for a folder, and `container_organization` the organization of a\nfolder whose row was removed, with the time that row was made."
         },
         {
           "name": "lane_id",

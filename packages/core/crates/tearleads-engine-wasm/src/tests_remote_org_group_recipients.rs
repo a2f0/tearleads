@@ -20,11 +20,11 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use super::*;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
+use crate::tests_remote_org_mutations::API;
 
 #[path = "tests_remote_org_group_owners.rs"]
 mod owners;
 
-const API: &str = "https://api.example";
 pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 
 /// The cached policy of a group or of the organization, as the server answers a

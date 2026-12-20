@@ -4,7 +4,7 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 use super::SyncError;
-use super::document_stale_heal_seal::repair_and_refresh_document_projection;
+use super::document_stale_heal_seal::{extract_doc_org_id, repair_and_refresh_document_projection};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
@@ -73,11 +73,7 @@ where
         )
     };
     let mut repaired = Vec::new();
-    let doc_org_id = doc_proj_raw
-        .get("organizationId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let doc_org_id = extract_doc_org_id(&doc_proj_raw)?;
     let author = exec.author_for_organization(&doc_org_id);
     let mut ports = MutationPorts {
         exec: &mut *exec,
