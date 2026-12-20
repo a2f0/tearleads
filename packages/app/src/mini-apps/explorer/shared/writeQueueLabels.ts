@@ -5,13 +5,6 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueBillingPausedMessage: "Billing is pausing sync for",
   writeQueueBlockedStatus: "Blocked",
   writeQueueCancelMoveAction: "Cancel move",
-  writeQueueCancelMoveConfirmBody:
-    "Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.",
-  writeQueueCancelMoveReturnPrefix: "It is then in this folder again:",
-  writeQueueCancelMoveReturnUnknown:
-    "It then stays in the folder where the server has it.",
-  writeQueueCancelMoveConfirmTitle: "Cancel this move?",
-  writeQueueCancelMoveDismissAction: "Keep waiting",
   writeQueueCancelMoveFailedStatus:
     "Could not cancel the queued move. Its state may have changed; try again.",
   writeQueueContainerType: "Folder",
@@ -158,3 +151,19 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueWriteCountOne: "write",
   writeQueueWriteCountOther: "writes",
 } as const;
+
+/**
+ * The question before a move is cancelled. The name of a shared folder is the
+ * warning that what waited can be read there. An empty path is not known.
+ */
+export function getCancelMoveQuestion(returnPath: string) {
+  const place = returnPath
+    ? `It is then in "${returnPath}" again.`
+    : "It then stays in the folder where the server has it.";
+  return {
+    body: `${place} Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.`,
+    // "Cancel" beside "Cancel move" would not say which of the two it is.
+    dismiss: "Keep waiting",
+    title: "Cancel this move?",
+  };
+}

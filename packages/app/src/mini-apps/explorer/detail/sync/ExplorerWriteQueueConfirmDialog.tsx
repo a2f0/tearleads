@@ -10,6 +10,7 @@ import {
   useModalEscapeAndFocusRestore,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
+import { getCancelMoveQuestion } from "../../shared/writeQueueLabels";
 
 export type WriteQueueDiscardMode =
   | "local-edits"
@@ -18,51 +19,26 @@ export type WriteQueueDiscardMode =
 
 export type WriteQueueConfirmMode = WriteQueueDiscardMode | "cancel-move";
 
-function getConfirmDialogCopy(mode: WriteQueueConfirmMode): {
-  readonly action: string;
-  readonly body: string;
-  readonly dismiss?: string;
-  readonly title: string;
-} {
-  switch (mode) {
-    case "local-copy":
-      return {
-        action: EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
-        body: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmBody,
-        title: EXPLORER_LABELS.writeQueueDiscardLocalCopyConfirmTitle,
-      };
-    case "blocked-folder":
-      return {
-        action: EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction,
-        body: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmBody,
-        title: EXPLORER_LABELS.writeQueueDiscardBlockedFolderConfirmTitle,
-      };
-    case "local-edits":
-      return {
-        action: EXPLORER_LABELS.writeQueueDiscardAction,
-        body: EXPLORER_LABELS.writeQueueDiscardConfirmBody,
-        title: EXPLORER_LABELS.writeQueueDiscardConfirmTitle,
-      };
-    case "cancel-move":
-      return {
-        action: EXPLORER_LABELS.writeQueueCancelMoveAction,
-        body: EXPLORER_LABELS.writeQueueCancelMoveConfirmBody,
-        // "Cancel" beside "Cancel move" would not say which of the two it is.
-        dismiss: EXPLORER_LABELS.writeQueueCancelMoveDismissAction,
-        title: EXPLORER_LABELS.writeQueueCancelMoveConfirmTitle,
-      };
-  }
-}
+const DISCARD_LABELS = {
+  "blocked-folder": "writeQueueDiscardBlockedFolder",
+  "local-copy": "writeQueueDiscardLocalCopy",
+  "local-edits": "writeQueueDiscard",
+} as const satisfies Record<WriteQueueDiscardMode, string>;
 
-// The name of a shared folder is the warning that what waited can be read there.
-function CancelMoveReturn({ path }: { path: string | undefined }) {
-  if (!path) return <>{EXPLORER_LABELS.writeQueueCancelMoveReturnUnknown} </>;
-  return (
-    <>
-      {EXPLORER_LABELS.writeQueueCancelMoveReturnPrefix}{" "}
-      <MiniAppModalHighlight>{path}</MiniAppModalHighlight>.{" "}
-    </>
-  );
+function getConfirmDialogCopy(mode: WriteQueueConfirmMode, returnPath = "") {
+  if (mode === "cancel-move") {
+    return {
+      ...getCancelMoveQuestion(returnPath),
+      action: EXPLORER_LABELS.writeQueueCancelMoveAction,
+    };
+  }
+  const label = DISCARD_LABELS[mode];
+  return {
+    action: EXPLORER_LABELS[`${label}Action` as const],
+    body: EXPLORER_LABELS[`${label}ConfirmBody` as const],
+    dismiss: "Cancel",
+    title: EXPLORER_LABELS[`${label}ConfirmTitle` as const],
+  };
 }
 
 // The dialog names the object and states the consequence. Discarding deletes
@@ -80,7 +56,7 @@ export function WriteQueueConfirmDialog(params: {
   const titleId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   useModalEscapeAndFocusRestore(params.onCancel, cancelButtonRef);
-  const copy = getConfirmDialogCopy(params.mode);
+  const copy = getConfirmDialogCopy(params.mode, params.returnPath);
   return (
     <MiniAppModalBackdrop role="presentation">
       <MiniAppModalPanel
@@ -98,14 +74,11 @@ export function WriteQueueConfirmDialog(params: {
           <MiniAppStatus>
             <MiniAppModalHighlight>{params.name}</MiniAppModalHighlight>
             {" — "}
-            {params.mode === "cancel-move" ? (
-              <CancelMoveReturn path={params.returnPath} />
-            ) : null}
             {copy.body}
           </MiniAppStatus>
           <MiniAppActions>
             <MiniAppButton ref={cancelButtonRef} onClick={params.onCancel}>
-              {copy.dismiss ?? "Cancel"}
+              {copy.dismiss}
             </MiniAppButton>
             <MiniAppButton type="submit" variant="danger">
               {copy.action}

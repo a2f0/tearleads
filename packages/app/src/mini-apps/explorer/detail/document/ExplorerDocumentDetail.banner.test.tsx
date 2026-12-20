@@ -233,7 +233,7 @@ test("the question before cancelling a move closes when the move has ended", asy
   fireEvent.click(await view.findByRole("button", cancelMove));
   // The folder is not known, so the question says it in general.
   expect(view.getByRole("dialog").textContent).toContain(
-    EXPLORER_LABELS.writeQueueCancelMoveReturnUnknown,
+    "It then stays in the folder where the server has it.",
   );
 
   view.rerender(
@@ -284,12 +284,12 @@ test.each([
     fireEvent.click(view.getByRole("button", cancelMove));
     const question = view.getByRole("dialog").textContent;
     expect(question).toContain(
-      `${EXPLORER_LABELS.writeQueueCancelMoveReturnPrefix} Shared / Child.`,
+      'It is then in "Shared / Child" again. Changes that waited',
     );
-    expect(question).toContain(EXPLORER_LABELS.writeQueueCancelMoveConfirmBody);
+    expect(question).toContain("everyone with access to that folder can read");
     fireEvent.click(
       view.getByRole("button", {
-        name: EXPLORER_LABELS.writeQueueCancelMoveDismissAction,
+        name: "Keep waiting",
       }),
     );
     expect(view.queryByRole("dialog")).toBeNull();

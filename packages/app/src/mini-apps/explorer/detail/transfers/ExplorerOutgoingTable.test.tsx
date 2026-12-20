@@ -463,7 +463,7 @@ test("orphaned documents and dormant containers route to Recovery and offer esca
   );
   const confirmCancel = view.getByRole("dialog");
   expect(confirmCancel.textContent).toContain(
-    `${EXPLORER_LABELS.writeQueueCancelMoveReturnPrefix} ${ARCHIVE_NODE.name}.`,
+    `It is then in "${ARCHIVE_NODE.name}" again.`,
   );
   expect(cancelledMoves).toEqual([]);
   const submit = confirmCancel.querySelector('button[type="submit"]');
