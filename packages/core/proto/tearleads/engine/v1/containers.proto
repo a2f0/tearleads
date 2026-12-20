@@ -361,6 +361,8 @@ message LocalPurgeContainerResult {
 
 message PurgeContainerRequest {
   string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // What the last run of this deletion did not reach: its result's "continuation", unchanged.
+  optional string continuation = 2 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message PurgeContainerResponse {
@@ -372,6 +374,8 @@ message PurgeContainerResponse {
 
 message EmptyTrashRequest {
   string trash_container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // As in PurgeContainerRequest.
+  optional string continuation = 2 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message EmptyTrashResponse {

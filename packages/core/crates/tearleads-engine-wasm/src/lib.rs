@@ -29,6 +29,7 @@ mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_doc_relink_restore;
 mod commands_document_digests;
+mod commands_document_purge;
 mod commands_document_summaries;
 mod commands_documents;
 mod commands_enrolled_signer;
@@ -329,9 +330,19 @@ mod tests_remote_pairing_recovery;
 #[cfg(test)]
 mod tests_remote_purge;
 #[cfg(test)]
+mod tests_remote_purge_continuation;
+#[cfg(test)]
 mod tests_remote_purge_fixtures;
 #[cfg(test)]
+mod tests_remote_purge_meanwhile;
+#[cfg(test)]
 mod tests_remote_purge_placement;
+#[cfg(test)]
+mod tests_remote_purge_time;
+#[cfg(test)]
+mod tests_remote_purge_unlinks;
+#[cfg(test)]
+mod tests_remote_purge_unsent;
 #[cfg(test)]
 mod tests_remote_reset;
 #[cfg(test)]

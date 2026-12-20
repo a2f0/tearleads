@@ -112,6 +112,10 @@ impl<'a, H: EngineHostCallbacks> HostStoragePort<'a, H> {
     pub(crate) const fn new(host: &'a H) -> Self {
         Self { host }
     }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.host.now_ms()
+    }
 }
 
 impl<H: EngineHostCallbacks> StoragePort for HostStoragePort<'_, H> {

@@ -283,8 +283,15 @@ export interface EngineMutationMethods {
     containerId: string,
     requiredAncestorId?: string,
   ): EngineDeleteContainerResult;
-  purgeContainer(containerId: string): EnginePurgeContainerResult;
-  emptyTrash(trashContainerId: string): EnginePurgeContainerResult;
+  /** `continuation` is what the last run of the same deletion did not reach. */
+  purgeContainer(
+    containerId: string,
+    continuation?: string,
+  ): EnginePurgeContainerResult;
+  emptyTrash(
+    trashContainerId: string,
+    continuation?: string,
+  ): EnginePurgeContainerResult;
   purgeDocument(
     localId: string,
     documentId?: string,
