@@ -467,7 +467,7 @@ pub(super) fn verify_and_filter_staged_batch_with_signatures<S: StoragePort + ?S
         for kept in accepted.iter().copied().chain([projection]) {
             founder_orgs.extend(staged.founders.relied_on(storage, kept)?);
         }
-        let group_refs: std::collections::BTreeSet<(String, String)> = std::iter::once(&primary)
+        let group_refs: Vec<(String, String)> = std::iter::once(&primary)
             .chain(verified_extras.iter().map(|(_, _, sigs)| sigs))
             .flat_map(Signatures::group_refs)
             .map(|(org, pid)| (org.to_owned(), pid.to_owned()))

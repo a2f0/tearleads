@@ -151,7 +151,7 @@ pub fn build_seeded_loro_document(
                 CONTINUITY_NAMESPACE,
                 &format!("{}/row/{idx}", input.local_id),
             )?;
-            let row_map = row.to_btree_map();
+            let row_map = row.to_string_map();
             upsert_document_row(&doc, &row_id, &row_map, &attribution)?;
         }
     }

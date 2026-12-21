@@ -1,8 +1,6 @@
 //! Pure `SliceId::DocumentHistory` signed-upload verification state machine
 //! (`documentHistoryVerificationMachine.ts`).
 
-use std::collections::BTreeMap;
-
 use crate::runtime::same_js_number;
 
 /// Peer/counter version frontier entry (`DocumentHistoryVersion`).
@@ -15,6 +13,11 @@ pub struct DocHistoryVersionEntry {
 }
 
 /// Set-equality check for two [`DocHistoryVersionEntry`] slices.
+///
+/// Uses a linear reverse scan rather than building a temporary map because
+/// document version frontiers carry one entry per editing peer (typically a
+/// small set), avoiding an extra `BTreeMap`/`StringMap` monomorphization in
+/// WASM while preserving last-write-wins lookup semantics on `left`.
 #[must_use]
 pub fn is_same_history_version(
     left: &[DocHistoryVersionEntry],
@@ -23,14 +26,11 @@ pub fn is_same_history_version(
     if left.len() != right.len() {
         return false;
     }
-    let mut counters: BTreeMap<&str, f64> = BTreeMap::new();
-    for entry in left {
-        counters.insert(entry.peer_id.as_str(), entry.counter);
-    }
     right.iter().all(|entry| {
-        counters
-            .get(entry.peer_id.as_str())
-            .is_some_and(|counter| same_js_number(*counter, entry.counter))
+        left.iter()
+            .rev()
+            .find(|candidate| candidate.peer_id == entry.peer_id)
+            .is_some_and(|candidate| same_js_number(candidate.counter, entry.counter))
     })
 }
 

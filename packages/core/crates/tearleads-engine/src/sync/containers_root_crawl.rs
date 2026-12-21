@@ -2,11 +2,12 @@
 //! with unwatermarked `"root:membership"` (`idsOnly: true`) sweeps and
 //! `"root:membership-full"` fallback hydration.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::containers::{
@@ -64,7 +65,7 @@ pub fn merge_parent_lane_crawl_outcome(
 /// Returns [`tearleads_client::repos::RepoError`] on SQLite tombstone lookup failure.
 pub fn record_fenced_root_fallback_results<S: StoragePort + ?Sized>(
     storage: &mut S,
-    attempted_fenced_generations: &mut BTreeMap<String, i64>,
+    attempted_fenced_generations: &mut StringMap<i64>,
     hydrated_container_ids: &[String],
     fenced_container_ids: &[String],
 ) -> Result<(), tearleads_client::repos::RepoError> {
@@ -125,7 +126,7 @@ pub struct RootMembershipStepCtx<'a> {
     /// Organizations currently paused locally.
     pub paused_org_ids: &'a BTreeSet<String>,
     /// Un-clearable `AccessRevoked` fence generations already tried on this session.
-    pub attempted_fenced_generations: &'a BTreeMap<String, i64>,
+    pub attempted_fenced_generations: &'a StringMap<i64>,
     /// Active document-lane revalidation revision.
     pub revalidation_revision: &'a str,
 }
@@ -319,7 +320,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut ignored = BTreeMap::new();
+    let mut ignored = StringMap::new();
     crawl_root_parent_lane_with_membership_with_fenced_cache(
         storage,
         client,
@@ -342,7 +343,7 @@ pub fn crawl_root_parent_lane_with_membership_with_fenced_cache<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     paused_org_ids: &BTreeSet<String>,
-    attempted_fenced_generations: &mut BTreeMap<String, i64>,
+    attempted_fenced_generations: &mut StringMap<i64>,
     revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<ParentLaneCrawlOutcome, SyncError>

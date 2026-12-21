@@ -1,6 +1,5 @@
 //! Bounded in-memory registry of active [`StorageSession`] instances.
 
-use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 use crate::ClientError;
@@ -18,7 +17,7 @@ pub const MAX_SCOPE_KEY_LEN: usize = 256;
 #[derive(Debug, Default)]
 pub struct StorageSessionRegistry {
     next_id: u64,
-    sessions: BTreeMap<u64, StorageSession>,
+    sessions: Vec<(u64, StorageSession)>,
 }
 
 impl StorageSessionRegistry {
@@ -27,7 +26,7 @@ impl StorageSessionRegistry {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            sessions: BTreeMap::new(),
+            sessions: Vec::new(),
         }
     }
 
@@ -47,7 +46,7 @@ impl StorageSessionRegistry {
         let id = self.next_id;
         let session = StorageSession::new(id, scope_key);
         let revision = session.revision();
-        self.sessions.insert(id, session);
+        self.sessions.push((id, session));
         Ok((id, revision))
     }
 
@@ -62,8 +61,9 @@ impl StorageSessionRegistry {
     ) -> Result<&mut StorageSession, ClientError> {
         validate_scope_key(scope_key)?;
         self.sessions
-            .get_mut(&session_id)
-            .filter(|session| session.scope_key() == scope_key)
+            .iter_mut()
+            .find(|(id, session)| *id == session_id && session.scope_key() == scope_key)
+            .map(|(_, session)| session)
             .ok_or_else(|| {
                 ClientError::InvalidArgument(format!(
                     "storage session {session_id} not found for scope"
@@ -77,12 +77,12 @@ impl StorageSessionRegistry {
     /// Returns [`ClientError::InvalidArgument`] when `scope_key` is invalid.
     pub fn close(&mut self, session_id: u64, scope_key: &str) -> Result<bool, ClientError> {
         validate_scope_key(scope_key)?;
-        if self
+        if let Some(pos) = self
             .sessions
-            .get(&session_id)
-            .is_some_and(|session| session.scope_key() == scope_key)
+            .iter()
+            .position(|(id, session)| *id == session_id && session.scope_key() == scope_key)
         {
-            self.sessions.remove(&session_id);
+            self.sessions.remove(pos);
             return Ok(true);
         }
         Ok(false)

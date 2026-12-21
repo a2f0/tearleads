@@ -1,8 +1,10 @@
 //! Resumable pending attachment upload + multipart staging + atomic bind
 //! sub-machine ([`UploadPendingAttachmentsStep`]) for [`super::step_attach::AttachmentSyncStepMachine`].
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
+
 use std::fmt;
+use tearleads_core::canonical::StringMap;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
@@ -93,7 +95,7 @@ pub(super) struct UploadPendingAttachmentsStep {
     pub(super) doc_projection: Value,
     pub(super) access: AttachmentAccessMaterial,
     version_round: u32,
-    existing_bindings: BTreeMap<String, String>,
+    existing_bindings: StringMap<String>,
     pending_queue: VecDeque<PendingAttachmentRecord>,
     need_doc_sync_retry: bool,
     pub(super) phase: UploadPhase,
@@ -124,7 +126,7 @@ impl UploadPendingAttachmentsStep {
             doc_projection,
             access,
             version_round: 0,
-            existing_bindings: BTreeMap::new(),
+            existing_bindings: StringMap::new(),
             pending_queue: VecDeque::new(),
             need_doc_sync_retry: false,
             phase: UploadPhase::StartRound,
@@ -157,7 +159,7 @@ impl UploadPendingAttachmentsStep {
             UploadPhase::AwaitExistingBindings { pending_rows } => {
                 let raw = require_incoming_response(incoming, "upload_list_bindings")?;
                 let resp = decode_step_json_response(raw)?;
-                self.existing_bindings = tearleads_core::canonical::collect_btree_map(
+                self.existing_bindings = StringMap::from_pairs(
                     parse_document_attachments_list(&resp)?
                         .into_iter()
                         .map(|b| (b.slot_id, b.binding_id)),

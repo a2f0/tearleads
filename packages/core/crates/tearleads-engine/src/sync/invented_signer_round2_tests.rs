@@ -4,7 +4,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort};
@@ -327,9 +326,9 @@ fn merged_with_preserves_member_identities_on_same_state_hash() {
     let populated = group.policy;
     assert!(!populated.member_identities.is_empty());
     let mut empty = populated.clone();
-    empty.member_identities = BTreeMap::new();
+    empty.member_identities = tearleads_core::canonical::StringMap::new();
     for hist in &mut empty.historical_heads {
-        hist.member_identities = BTreeMap::new();
+        hist.member_identities = tearleads_core::canonical::StringMap::new();
     }
     let merged = empty.merged_with(populated.clone());
     assert_eq!(merged.member_identities, populated.member_identities);

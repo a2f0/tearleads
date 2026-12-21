@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
@@ -23,7 +21,7 @@ fn assert_env_file_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentR
     let mut env_fields = StringMap::new();
     env_fields.insert("fileName".to_owned(), Some(".env.staging".to_owned()));
     write_structured_fields(&env_doc, &env_fields).unwrap();
-    let mut env_row = BTreeMap::new();
+    let mut env_row = StringMap::new();
     env_row.insert("key".to_owned(), "PAYMENT_WEBHOOK_KEY".to_owned());
     env_row.insert("value".to_owned(), "ENV_ROW_VALUE_SECRET_98765".to_owned());
     upsert_document_row(&env_doc, "e1", &env_row, attr).unwrap();
@@ -82,13 +80,13 @@ fn assert_passcode_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentR
     pass_fields.insert("otp".to_owned(), Some("PASS_TOTP_SECRET_222".to_owned()));
     write_structured_fields(&pass_doc, &pass_fields).unwrap();
 
-    let mut protected_row = BTreeMap::new();
+    let mut protected_row = StringMap::new();
     protected_row.insert("name".to_owned(), "Recovery Seed".to_owned());
     protected_row.insert("value".to_owned(), "PROTECTED_ROW_SECRET_333".to_owned());
     protected_row.insert("protected".to_owned(), "true".to_owned());
     upsert_document_row(&pass_doc, "p-secret", &protected_row, attr).unwrap();
 
-    let mut public_row = BTreeMap::new();
+    let mut public_row = StringMap::new();
     public_row.insert("name".to_owned(), "Cluster Region".to_owned());
     public_row.insert("value".to_owned(), "UNPROTECTED_ROW_PUBLIC_444".to_owned());
     public_row.insert("protected".to_owned(), String::new());

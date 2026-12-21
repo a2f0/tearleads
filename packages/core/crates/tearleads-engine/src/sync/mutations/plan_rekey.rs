@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
@@ -146,12 +146,12 @@ pub fn speculative_projection_from_rotation_plan(
             }
         }
     }
-    let next_manifest = json!({
-        "event": { "body": head.body, "event": head.event, "eventHash": head.event_hash },
-        "manifest": head.manifest,
-        "manifestHash": head.manifest_hash,
-        "state": head.state,
-    });
+    let next_manifest = crate::json_obj! {
+        "event": crate::json_obj! { "body": &head.body, "event": &head.event, "eventHash": &head.event_hash },
+        "manifest": &head.manifest,
+        "manifestHash": &head.manifest_hash,
+        "state": &head.state,
+    };
     let next_kek = build_speculative_kek_level(
         &head.container_id,
         &head.manifest_hash,
@@ -255,16 +255,16 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         .parent_manifest_bundle
         .map(|b| req_str(b, "manifestHash", "parent bundle"))
         .transpose()?;
-    let body = json!({
+    let body = crate::json_obj! {
         "eventType": "container.rekey",
         "parentManifestHash": parent_manifest_hash,
-        "containerKeyEpochId": rotated.next_epoch_id,
-        "containerKeyPublicKey": rotated.next_public_key_b64,
-        "keyringHash": rotated.keyring_hash,
-        "predecessorBridgeHash": rotated.bridge_hash,
-        "referencedPrincipalHeads": referenced_principal_heads,
-        "referencedUserDeviceHeads": referenced_user_device_heads,
-    });
+        "containerKeyEpochId": &rotated.next_epoch_id,
+        "containerKeyPublicKey": &rotated.next_public_key_b64,
+        "keyringHash": &rotated.keyring_hash,
+        "predecessorBridgeHash": &rotated.bridge_hash,
+        "referencedPrincipalHeads": &referenced_principal_heads,
+        "referencedUserDeviceHeads": &referenced_user_device_heads,
+    };
     finalize_rotation_plan(
         rng,
         &RotationFinalizeInput {
@@ -338,23 +338,23 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
         .epoch
         .checked_add(1)
         .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
-    let derived = derive_container_manifest_from_state(&json!({
+    let derived = derive_container_manifest_from_state(&crate::json_obj! {
         "version": 1,
         "containerId": spec.leaf.container_id,
         "organizationId": spec.leaf.organization_id,
         "epoch": next_epoch,
         "previousManifestHash": spec.leaf.manifest_hash,
-        "eventHash": signed.event_hash,
+        "eventHash": &signed.event_hash,
         "parentContainerId": spec.new_parent_id,
         "parentManifestHash": spec.new_parent_manifest_hash,
         "metadataDocumentId": spec.leaf.metadata_document_id,
         "systemSlot": spec.leaf.system_slot,
-        "containerKeyEpochId": spec.rotated.next_epoch_id,
-        "containerKeyPublicKey": spec.rotated.next_public_key_b64,
-        "directGrants": spec.direct_grants,
-        "referencedPrincipalHeads": spec.referenced_principal_heads,
-        "referencedUserDeviceHeads": spec.referenced_user_device_heads,
-    }))?;
+        "containerKeyEpochId": &spec.rotated.next_epoch_id,
+        "containerKeyPublicKey": &spec.rotated.next_public_key_b64,
+        "directGrants": &spec.direct_grants,
+        "referencedPrincipalHeads": &spec.referenced_principal_heads,
+        "referencedUserDeviceHeads": &spec.referenced_user_device_heads,
+    })?;
     let parent_ep_id = spec
         .parent_target
         .as_ref()
@@ -396,20 +396,20 @@ fn build_rotation_plan_output(
     key_epoch: Value,
     wraps_out: super::plan_kek_rotate::RotationRecipientWraps,
 ) -> Result<ContainerRotationPlan, SyncError> {
-    let mut request = json!({
-        "body": spec.body,
-        "event": signed.event,
-        "expectedManifestHash": derived.manifest_hash,
-        "keyEpoch": key_epoch,
-        "keyring": spec.rotated.keyring_json,
+    let mut request = crate::json_obj! {
+        "body": &spec.body,
+        "event": &signed.event,
+        "expectedManifestHash": &derived.manifest_hash,
+        "keyEpoch": &key_epoch,
+        "keyring": &spec.rotated.keyring_json,
         "parentKekRef": wraps_out.parent_kek_ref,
-        "predecessorBridge": spec.rotated.bridge_json,
+        "predecessorBridge": &spec.rotated.bridge_json,
         "previousContainerPathRefs": path_refs_from_bundles(spec.leaf.path)?,
         "previousManifestRef": manifest_ref_from_bundle(spec.leaf.manifest_bundle)?,
         "principalPolicyRefs": collect_policy_refs_for_paths(paths, spec.input.group_policies, &[]),
         "userRecipientKeys": wraps_out.user_recipient_keys,
-        "wraps": wraps_out.wraps,
-    });
+        "wraps": &wraps_out.wraps,
+    };
     if let (Some(dp), Some(obj)) = (dest_path, request.as_object_mut()) {
         obj.insert(
             "destinationParentContainerPathRefs".to_owned(),

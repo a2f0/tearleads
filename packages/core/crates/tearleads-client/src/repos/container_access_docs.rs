@@ -217,24 +217,19 @@ pub fn recompute_documents_effective_access_for_server_ids<S: StoragePort + ?Siz
     if server_document_ids.is_empty() {
         return Ok(0);
     }
-    let unique: Vec<&str> = tearleads_core::canonical::collect_btree_set(
-        server_document_ids
-            .iter()
-            .copied()
-            .filter(|id| !id.is_empty()),
-    )
-    .into_iter()
-    .collect();
+    let unique: Vec<String> = server_document_ids
+        .iter()
+        .copied()
+        .filter(|id| !id.is_empty())
+        .collect::<tearleads_core::canonical::StringSet>()
+        .into_vec();
     if unique.is_empty() {
         return Ok(0);
     }
     let mut total_updated = 0_usize;
     for chunk in unique.chunks(SQLITE_IN_BATCH_SIZE) {
         let placeholders = in_placeholders(1, chunk.len());
-        let bindings = chunk
-            .iter()
-            .map(|id| SqlValue::Text((*id).to_owned()))
-            .collect();
+        let bindings = chunk.iter().cloned().map(SqlValue::Text).collect();
         let res = exec_sql(
             storage,
             &build_server_doc_access_query(&placeholders),

@@ -2,13 +2,13 @@
 //! `tool`, `appliance`, `vehicle`, `json_file`, `image`, `audio`, `video`,
 //! `pdf`, and `generic_file`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use super::helpers::{
-    DocumentFieldValidationIssue, FieldOption, add_date_only_format_issue, add_date_order_issue,
-    add_format_issue, concat2, concat3, field_str, get_option_label, is_valid_amount,
-    is_valid_currency_code, is_valid_date_only, is_valid_reading, passthrough_avatar_photo_slot,
-    push_row_issue, read_named_fields,
+    DocumentFieldValidationIssue, FieldOption, add_date_only_format_issue, add_format_issue,
+    concat2, concat3, field_str, get_option_label, is_valid_amount, is_valid_currency_code,
+    is_valid_date_only, is_valid_reading, passthrough_avatar_photo_slot, push_row_issue,
+    read_named_fields, validate_date_range_fields,
 };
 use super::search_order::canonical_field_order;
 use super::secrets_health::row_cell;
@@ -112,16 +112,12 @@ pub(super) fn project_equipment(
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
     let mut fields = read_named_fields(raw, canonical_field_order(kind), &mut issues);
-    let purchase = field_str(&fields, "purchaseDate");
-    let warranty = field_str(&fields, "warrantyExpirationDate");
-    add_date_only_format_issue(&mut issues, "purchaseDate", purchase);
-    add_date_only_format_issue(&mut issues, "warrantyExpirationDate", warranty);
-    add_date_order_issue(
-        &mut issues,
-        purchase,
-        warranty,
+    validate_date_range_fields(
+        &fields,
+        "purchaseDate",
         "warrantyExpirationDate",
         "Expected a warranty expiration date on or after the purchase date.",
+        &mut issues,
     );
     passthrough_avatar_photo_slot(raw, &mut fields, &mut issues);
 
@@ -191,7 +187,7 @@ pub(super) fn project_vehicle(
 }
 
 fn validate_vehicle_fields(
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     issues: &mut Vec<DocumentFieldValidationIssue>,
 ) {
     let year_raw = field_str(fields, "year");

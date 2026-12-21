@@ -10,7 +10,7 @@
 //! rows on `Loaded`) or `ResumeOwed { nonce }` (cleared only when an expected
 //! nonce matches).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_core::canonical::StringMap;
 
@@ -103,7 +103,7 @@ pub enum OrganizationSyncPauseEvent {
         /// Currently paused organization IDs.
         paused: BTreeSet<String>,
         /// Organization IDs with persisted resume-reset nonces.
-        resume_resets: BTreeMap<String, String>,
+        resume_resets: StringMap<String>,
     },
     /// Applied a local pause/resume update.
     Replaced {
@@ -115,7 +115,7 @@ pub enum OrganizationSyncPauseEvent {
     /// Cleared completed resume resets only when their expected nonces still match.
     Cleared {
         /// Expected `(organization_id -> nonce)` entries to clear.
-        expected_resets: BTreeMap<String, String>,
+        expected_resets: StringMap<String>,
     },
 }
 
@@ -202,7 +202,7 @@ mod tests {
     fn pause_map_keeps_paused_and_resume_owed_disjoint_and_checks_nonces() {
         let mut paused = BTreeSet::new();
         paused.insert("org-a".to_owned());
-        let mut resets = BTreeMap::new();
+        let mut resets = StringMap::new();
         resets.insert("org-a".to_owned(), "stale-nonce".to_owned());
         resets.insert("org-b".to_owned(), "nonce-1".to_owned());
 
@@ -224,7 +224,7 @@ mod tests {
             })
         );
 
-        let mut wrong_clear = BTreeMap::new();
+        let mut wrong_clear = StringMap::new();
         wrong_clear.insert("org-b".to_owned(), "wrong".to_owned());
         let still_owed = transition_org_sync_pause_map(
             &loaded,
@@ -234,7 +234,7 @@ mod tests {
         );
         assert!(still_owed.contains_key("org-b"));
 
-        let mut right_clear = BTreeMap::new();
+        let mut right_clear = StringMap::new();
         right_clear.insert("org-b".to_owned(), "nonce-1".to_owned());
         let cleared = transition_org_sync_pause_map(
             &still_owed,

@@ -285,7 +285,7 @@ fn seed_org_runtime_fixtures(host: &NativeCallbackHost) {
             object_kind: "user".to_owned(),
             object_id: Some("u-1".to_owned()),
             organization_id: Some("org-1".to_owned()),
-            evidence_hashes: std::collections::BTreeMap::new(),
+            evidence_hashes: tearleads_core::canonical::StringMap::new(),
             detected_at: "2026-04-01T00:00:02Z".to_owned(),
             last_detected_at: "2026-04-01T00:00:02Z".to_owned(),
             occurrence_count: 1,

@@ -1,7 +1,7 @@
 //! Founding principal policy builders (`Admins`, `Members`, `Organization`)
 //! for `POST /auth/register`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
+use crate::{json_arr, json_obj};
 
 /// Shared signing context for founding organization provisioning artifacts
 /// (used by both `POST /auth/register` and `POST /organizations`).
@@ -58,23 +59,23 @@ pub(super) struct BuiltPrincipalPolicy {
 
 impl BuiltPrincipalPolicy {
     pub(super) fn referenced_head_json(&self) -> Value {
-        json!({
-            "principalType": self.principal_type,
-            "principalId": self.principal_id,
+        json_obj! {
+            "principalType": &self.principal_type,
+            "principalId": &self.principal_id,
             "version": 1,
             "keyEpoch": 1,
-            "stateHash": self.state_hash,
-            "keyFingerprint": self.key_fingerprint,
-        })
+            "stateHash": &self.state_hash,
+            "keyFingerprint": &self.key_fingerprint,
+        }
     }
 
     pub(super) fn policy_ref_json(&self) -> Value {
-        json!({
-            "principalType": self.principal_type,
-            "principalId": self.principal_id,
+        json_obj! {
+            "principalType": &self.principal_type,
+            "principalId": &self.principal_id,
             "version": 1,
-            "stateHash": self.state_hash,
-        })
+            "stateHash": &self.state_hash,
+        }
     }
 }
 
@@ -95,14 +96,14 @@ pub(super) fn build_initial_principal_policy<R: RngPort + ?Sized>(
     let key_fp = hex_lower(&sha256_bytes(&pub_key));
 
     let roots = build_policy_roots(rng, ctx, &secret_key, payload_ciphertext, grants)?;
-    let unsigned_state = json!({
+    let unsigned_state = json_obj! {
         "principalType": principal_type,
         "principalId": principal_id,
         "version": 1,
         "prevStateHash": Value::Null,
         "keyEpoch": 1,
-        "encapsulationPublicKey": enc_pk_b64,
-        "keyFingerprint": key_fp,
+        "encapsulationPublicKey": &enc_pk_b64,
+        "keyFingerprint": &key_fp,
         "membershipMode": "projection",
         "membershipRoot": roots.membership_root,
         "memberEnvelopesRoot": roots.member_envelopes_root,
@@ -116,17 +117,17 @@ pub(super) fn build_initial_principal_policy<R: RngPort + ?Sized>(
         "signerDeviceId": ctx.signer_device_id,
         "signerUserId": ctx.user_id,
         "signerUserKeyFingerprint": ctx.signer_key_fingerprint,
-    });
+    };
     let (state_json, state_hash) = sign_and_verify_principal_state(rng, ctx, &unsigned_state)?;
 
-    let payload_json = json!({ "ciphertext": payload_ciphertext });
-    let request_json = json!({
-        "state": state_json,
-        "encryptedPayload": payload_json,
-        "projection": roots.projection_json,
-        "grants": roots.grants_json,
-        "memberEnvelopes": roots.member_envelopes_json,
-    });
+    let payload_json = json_obj! { "ciphertext": payload_ciphertext };
+    let request_json = json_obj! {
+        "state": &state_json,
+        "encryptedPayload": &payload_json,
+        "projection": &roots.projection_json,
+        "grants": &roots.grants_json,
+        "memberEnvelopes": &roots.member_envelopes_json,
+    };
     Ok(BuiltPrincipalPolicy {
         principal_type: principal_type.to_owned(),
         principal_id: principal_id.to_owned(),
@@ -177,26 +178,26 @@ fn build_policy_roots<R: RngPort + ?Sized>(
         .first()
         .ok_or_else(|| SyncError::crypto("missing principal member envelope"))?;
 
-    let member_envelopes_json = json!([{
+    let member_envelopes_json = json_arr![json_obj! {
         "userId": ctx.user_id,
         "userDeviceStateHash": ctx.user_device_state_hash,
         "userKeyEpoch": ctx.user_key_epoch,
-        "memberKeyFingerprint": wrapped.key_fingerprint,
+        "memberKeyFingerprint": &wrapped.key_fingerprint,
         "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
         "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
-    }]);
+    }];
     let identity_bundle_fp = user_identity_bundle_fingerprint(
         ctx.api_origin,
         ctx.user_id,
         ctx.root_signing_public_key,
         ctx.root_recovery_public_key,
     );
-    let projection_json = json!([{
+    let projection_json = json_arr![json_obj! {
         "userId": ctx.user_id,
         "role": "admin",
         "identityBundleFingerprint": identity_bundle_fp,
-    }]);
-    let members_json = json!([{ "userId": ctx.user_id }]);
+    }];
+    let members_json = json_arr![json_obj! { "userId": ctx.user_id }];
 
     let mut sorted_grants: Vec<(&str, &str)> = grants.to_vec();
     tearleads_core::canonical::sort_stable_by(&mut sorted_grants, |a, b| {
@@ -205,7 +206,7 @@ fn build_policy_roots<R: RngPort + ?Sized>(
     let grants_json = Value::Array(
         sorted_grants
             .iter()
-            .map(|(cid, level)| json!({ "containerId": cid, "accessLevel": level }))
+            .map(|&(cid, level)| json_obj! { "containerId": cid, "accessLevel": level })
             .collect(),
     );
 
@@ -333,13 +334,13 @@ pub(super) fn build_founding_principal_policies<R: RngPort + ?Sized>(
             b.get("principalId").and_then(Value::as_str).unwrap_or(""),
         )
     });
-    let org_descriptor = json!({
+    let org_descriptor = json_obj! {
         "version": 2,
         "organizationId": ctx.organization_id,
-        "adminGroupId": admin_group_id,
-        "memberGroupId": member_group_id,
-        "groupHeads": group_heads,
-    });
+        "adminGroupId": &admin_group_id,
+        "memberGroupId": &member_group_id,
+        "groupHeads": group_heads.as_slice(),
+    };
     let org_desc_bytes = serde_json::to_vec(&org_descriptor).map_err(|err| {
         SyncError::Protocol(format!(
             "failed to serialize org authority descriptor: {err}"

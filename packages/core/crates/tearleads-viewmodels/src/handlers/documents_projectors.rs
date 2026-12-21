@@ -2,8 +2,6 @@
 //! calendar extractors, contact projection row derivation, kind metadata, and
 //! value validators (`tearleads_client::projectors`).
 
-use std::collections::BTreeMap;
-
 use tearleads_client::projectors::helpers::{
     is_truthy_structured_field, is_valid_amount, is_valid_blood_pressure_measurement,
     is_valid_currency_code, is_valid_date_only, is_valid_datetime_local, is_valid_iana_time_zone,
@@ -11,8 +9,8 @@ use tearleads_client::projectors::helpers::{
     year_month_to_last_day_iso,
 };
 use tearleads_client::projectors::{
-    AvatarAttachment, ProjectedDocumentState, ProjectorRow, RawFieldValue, avatar_gallery_slot,
-    extract_contact_projection, extract_document_calendar_projection,
+    AvatarAttachment, ProjectedDocumentState, ProjectorRow, RawFieldValue, StringMap,
+    avatar_gallery_slot, extract_contact_projection, extract_document_calendar_projection,
     extract_document_search_projection, project_document_state_entries, resolve_avatar_slot_id,
 };
 use tearleads_proto::client::v1::{
@@ -46,7 +44,7 @@ fn decode_raw_fields(
     Ok(out)
 }
 
-fn decode_string_fields(entries: Vec<DocumentSearchStringField>) -> BTreeMap<String, String> {
+fn decode_string_fields(entries: Vec<DocumentSearchStringField>) -> StringMap<String> {
     entries.into_iter().map(|f| (f.key, f.value)).collect()
 }
 

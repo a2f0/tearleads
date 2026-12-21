@@ -2,13 +2,14 @@
 //! archived canonical self-contact `local_id` remapping for
 //! [`super::remote_reset::clear_remote_sync_state`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use loro::{LoroDoc, LoroValue};
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::delete_document_calendar;
 use tearleads_client::repos::documents::delete_contact_projection;
 use tearleads_client::repos::search::delete_document_search_entry;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::document_write::random_uuid_v4;
@@ -156,14 +157,14 @@ pub(super) fn reset_metadata_rows_with_replacement<S, R>(
     rng: &mut R,
     existing_replacement_container_ids: Option<&BTreeSet<String>>,
     local_ids: &[String],
-    replacement_container_ids: &BTreeMap<String, String>,
+    replacement_container_ids: &StringMap<String>,
     now_iso: &str,
-) -> Result<BTreeMap<String, MergedContainerMetadataProjection>, SyncError>
+) -> Result<StringMap<MergedContainerMetadataProjection>, SyncError>
 where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut merged = BTreeMap::new();
+    let mut merged = StringMap::new();
     let mut merged_old_ids = Vec::new();
     let mut remapped_ids = Vec::new();
     for lid in local_ids {
@@ -208,7 +209,7 @@ where
 fn remap_metadata_batch<S: StoragePort + ?Sized>(
     tx: &mut S,
     batch: &[String],
-    replacement_container_ids: &BTreeMap<String, String>,
+    replacement_container_ids: &StringMap<String>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if batch.is_empty() {
@@ -267,14 +268,14 @@ pub(super) fn merge_pre_hydrated_replacement_documents<S, R>(
     tx: &mut S,
     rng: &mut R,
     replacement_organization_id: &str,
-    document_recovery_ids: &BTreeMap<String, String>,
+    document_recovery_ids: &StringMap<String>,
     now_iso: &str,
-) -> Result<BTreeMap<String, String>, SyncError>
+) -> Result<StringMap<String>, SyncError>
 where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut merged_targets = BTreeMap::new();
+    let mut merged_targets = StringMap::new();
     let derived_ids: Vec<String> =
         tearleads_core::canonical::collect_btree_set(document_recovery_ids.values().cloned())
             .into_iter()
@@ -282,8 +283,8 @@ where
     if derived_ids.is_empty() {
         return Ok(merged_targets);
     }
-    let mut existing_by_doc_id: BTreeMap<String, (String, Option<String>, Option<String>)> =
-        BTreeMap::new();
+    let mut existing_by_doc_id: StringMap<(String, Option<String>, Option<String>)> =
+        StringMap::new();
     for chunk in derived_ids.chunks(200) {
         let placeholders = (1..=chunk.len())
             .map(|i| format!("?{i}"))
@@ -394,9 +395,9 @@ fn delete_folded_old_document_rows<S: StoragePort + ?Sized>(
 
 pub(super) fn remap_archived_canonical_document_local_ids<S: StoragePort + ?Sized>(
     tx: &mut S,
-    document_local_id_remaps: &BTreeMap<String, String>,
-    merged_document_targets: Option<&BTreeMap<String, String>>,
-) -> Result<BTreeMap<String, String>, SyncError> {
+    document_local_id_remaps: &StringMap<String>,
+    merged_document_targets: Option<&StringMap<String>>,
+) -> Result<StringMap<String>, SyncError> {
     let mut effective = merged_document_targets.cloned().unwrap_or_default();
     for (old_local_id, next_local_id) in document_local_id_remaps {
         if effective.contains_key(old_local_id) || old_local_id == next_local_id {

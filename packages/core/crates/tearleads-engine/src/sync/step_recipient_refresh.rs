@@ -1,7 +1,7 @@
 //! Reads again the users and groups that a key is about to be wrapped for, once
 //! this device or the server is past the state the executor holds of them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
@@ -33,17 +33,42 @@ const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 /// below it. The server could name other folders below each time.
 const MAX_ROUNDS_OF_UNREAD: u8 = 4;
 
+#[inline(never)]
+fn recipient_key(recipient: &Recipient) -> String {
+    match recipient {
+        Recipient::User(id) => format!("u:{id}"),
+        Recipient::Group(id) => format!("g:{id}"),
+        Recipient::CitedGroup(head) => format!(
+            "c:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            head.principal_type.len(),
+            head.principal_type,
+            head.principal_id.len(),
+            head.principal_id,
+            head.version,
+            head.key_epoch,
+            head.key_fingerprint.len(),
+            head.key_fingerprint,
+            head.state_hash
+        ),
+        Recipient::Organization(id) => format!("o:{id}"),
+        Recipient::Folder(id) => format!("f:{id}"),
+    }
+}
+
 /// How often an operation has read each user and group again. It stops after a
 /// few, as a server may name a newer state each time.
 #[derive(Debug, Default)]
 pub struct RecipientReads {
-    each: BTreeMap<Recipient, u8>,
+    each: StringMap<u8>,
     rounds_of_unread: u8,
 }
 
 impl RecipientReads {
-    pub(super) fn allow(&mut self, recipient: Recipient) -> bool {
-        let reads = self.each.entry(recipient).or_default();
+    pub(super) fn allow(&mut self, recipient: &Recipient) -> bool {
+        let key = recipient_key(recipient);
+        let Some(reads) = self.each.get_or_insert_default(&key) else {
+            return false;
+        };
         *reads += 1;
         *reads <= MAX_VERIFIED_READ_RESTARTS
     }
@@ -59,7 +84,7 @@ impl RecipientReads {
 pub(super) struct OutdatedRecipients {
     pub(super) users: Vec<String>,
     /// The states of their devices that verified folders name, if any do.
-    named_states: BTreeMap<String, Vec<String>>,
+    named_states: StringMap<Vec<String>>,
     pub(super) groups: Vec<ReferencedGroupTarget>,
     /// Folders to read and verify with their signers.
     pub(super) folders: Vec<String>,
@@ -101,8 +126,9 @@ impl OutdatedRecipients {
             };
             if !is_current || !is_theirs() {
                 self.users.push(id.to_owned());
-                let states = self.named_states.entry(id.to_owned()).or_default();
-                states.extend(named);
+                if let Some(states) = self.named_states.get_or_insert_default(id) {
+                    states.extend(named);
+                }
             }
         }
     }
@@ -209,10 +235,10 @@ impl OutdatedRecipients {
         };
         named
             .users
-            .retain(|id| reads.allow(Recipient::User(id.clone())));
+            .retain(|id| reads.allow(&Recipient::User(id.clone())));
         named
             .groups
-            .retain(|group| reads.allow(Recipient::Group(group.head.principal_id.clone())));
+            .retain(|group| reads.allow(&Recipient::Group(group.head.principal_id.clone())));
         Ok(named)
     }
 }

@@ -1,7 +1,7 @@
 //! Document creation (`POST /documents`) for the sync executor.
 
 use loro::LoroDoc;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
@@ -190,12 +190,12 @@ pub(super) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
     )?;
     let target_hash =
         compute_document_content_key_target_hash(&Value::Array(vec![env.target_ref_json()]))?;
-    let body = json!({
-        "blobRewraps": [],
+    let body = crate::json_obj! {
+        "blobRewraps": crate::json_arr![],
         "eventType": "document.link",
         "containerId": container_id,
-        "containerManifestHash": target.ctr_mh,
-    });
+        "containerManifestHash": &target.ctr_mh,
+    };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -212,15 +212,15 @@ pub(super) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
         },
         author,
     )?;
-    let derived = derive_document_link_set_manifest_from_state(&json!({
+    let derived = derive_document_link_set_manifest_from_state(&crate::json_obj! {
         "version": 1,
-        "documentId": document_id,
-        "organizationId": target.org_id,
+        "documentId": &document_id,
+        "organizationId": &target.org_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
-        "eventHash": signed.event_hash,
-        "linkedContainerIds": [container_id],
-    }))?;
+        "eventHash": &signed.event_hash,
+        "linkedContainerIds": crate::json_arr![container_id],
+    })?;
     let mut sorted_deps = target.dep_hashes.clone();
     // Canonical UTF-16 code-unit order matching `compareCanonicalStrings` in
     // `packages/crypto/src/primitives/canonicalOrdering.ts`.
@@ -230,22 +230,22 @@ pub(super) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
     sorted_deps.dedup();
     let signed_bundle = sign_document_content_key_bundle(
         rng,
-        &json!({
+        &crate::json_obj! {
             "version": 1,
-            "documentId": document_id,
-            "organizationId": target.org_id,
-            "linkSetManifestHash": derived.manifest_hash,
-            "openingContainerManifestHashes": [target.ctr_mh],
+            "documentId": &document_id,
+            "organizationId": &target.org_id,
+            "linkSetManifestHash": &derived.manifest_hash,
+            "openingContainerManifestHashes": crate::json_arr![&target.ctr_mh],
             "authorizingManifestHashes": sorted_deps,
             "contentKeyEpoch": 1,
-            "contentKeyCommitment": commitment,
+            "contentKeyCommitment": &commitment,
             "predecessorBridgeHash": Value::Null,
             "sealedKeyringHash": Value::Null,
-            "signerUserId": author.signer_user_id,
-            "signerDeviceId": author.signer_device_id,
+            "signerUserId": &author.signer_user_id,
+            "signerDeviceId": &author.signer_device_id,
             "signerKeyFingerprint": author.signer_key_fingerprint(),
             "signedAt": now_iso,
-        }),
+        },
         &author.signer_secret_key,
     )?;
     assemble_create_plan_request(
@@ -281,30 +281,30 @@ fn assemble_create_plan_request(
     signed_bundle: &Value,
     target_path_refs: &[Value],
 ) -> Result<SignedDocumentCreatePlan, SyncError> {
-    let manifest_bundle = json!({
-        "event": { "body": body, "event": event, "eventHash": event_hash },
+    let manifest_bundle = crate::json_obj! {
+        "event": crate::json_obj! { "body": body, "event": event, "eventHash": &event_hash },
         "manifest": manifest,
-        "manifestHash": manifest_hash,
+        "manifestHash": &manifest_hash,
         "state": state,
-    });
+    };
     let served_bundle = to_served_access_manifest_bundle(&manifest_bundle)?;
     let bundle_digest = compute_access_manifest_bundle_digest(&served_bundle)?;
-    let request = json!({
+    let request = crate::json_obj! {
         "body": body,
         "event": event,
-        "expectedManifestHash": manifest_hash,
+        "expectedManifestHash": &manifest_hash,
         "targetContainerPathRefs": target_path_refs,
-        "contentKeyBundle": {
+        "contentKeyBundle": crate::json_obj! {
             "contentKeyCommitment": commitment,
             "contentKeyEpoch": 1,
-            "linkSetManifestHash": manifest_hash,
+            "linkSetManifestHash": &manifest_hash,
             "predecessorBridge": Value::Null,
             "sealedKeyring": Value::Null,
             "signedBundle": signed_bundle,
-            "targetHash": target_hash,
-            "targets": [envelope_json],
+            "targetHash": &target_hash,
+            "targets": crate::json_arr![envelope_json],
         },
-    });
+    };
     Ok(SignedDocumentCreatePlan {
         document_id,
         document_dek,

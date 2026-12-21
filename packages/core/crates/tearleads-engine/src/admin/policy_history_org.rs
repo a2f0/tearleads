@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::principal::principal_state_payload_ciphertext_hash;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -236,25 +237,22 @@ pub fn diff_principal_projection_members(
     previous: &[PrincipalProjectionEntry],
     next: &[PrincipalProjectionEntry],
 ) -> PrincipalMemberDiff {
-    let prev_map = tearleads_core::canonical::collect_btree_map(
-        previous.iter().map(|m| (m.user_id.as_str(), m)),
-    );
-    let next_map =
-        tearleads_core::canonical::collect_btree_map(next.iter().map(|m| (m.user_id.as_str(), m)));
+    let prev_map = StringMap::from_pairs(previous.iter().map(|m| (m.user_id.clone(), m)));
+    let next_map = StringMap::from_pairs(next.iter().map(|m| (m.user_id.clone(), m)));
     let mut diff = PrincipalMemberDiff::default();
-    for (uid, nm) in &next_map {
+    for (uid, &nm) in &next_map {
         match prev_map.get(uid) {
-            None => diff.added.push((*nm).clone()),
-            Some(pm) if pm.role != nm.role => {
+            None => diff.added.push(nm.clone()),
+            Some(&pm) if pm.role != nm.role => {
                 diff.role_changed
-                    .push(((*uid).to_owned(), pm.role.clone(), nm.role.clone()));
+                    .push((uid.clone(), pm.role.clone(), nm.role.clone()));
             }
             Some(_) => {}
         }
     }
-    for (uid, pm) in &prev_map {
+    for (uid, &pm) in &prev_map {
         if !next_map.contains_key(uid) {
-            diff.removed.push((*pm).clone());
+            diff.removed.push(pm.clone());
         }
     }
     diff
@@ -267,23 +265,19 @@ pub fn diff_organization_group_heads(
     previous: &[PrincipalHeadRef],
     next: &[PrincipalHeadRef],
 ) -> OrganizationGroupHeadDiff {
-    let prev_map = tearleads_core::canonical::collect_btree_map(
-        previous.iter().map(|h| (h.principal_id.as_str(), h)),
-    );
-    let next_map = tearleads_core::canonical::collect_btree_map(
-        next.iter().map(|h| (h.principal_id.as_str(), h)),
-    );
+    let prev_map = StringMap::from_pairs(previous.iter().map(|h| (h.principal_id.clone(), h)));
+    let next_map = StringMap::from_pairs(next.iter().map(|h| (h.principal_id.clone(), h)));
     let mut diff = OrganizationGroupHeadDiff::default();
-    for (gid, nh) in &next_map {
+    for (gid, &nh) in &next_map {
         match prev_map.get(gid) {
-            None => diff.added.push((*nh).clone()),
-            Some(ph) if *ph != *nh => diff.updated.push(((*ph).clone(), (*nh).clone())),
+            None => diff.added.push(nh.clone()),
+            Some(&ph) if ph != nh => diff.updated.push((ph.clone(), nh.clone())),
             Some(_) => {}
         }
     }
-    for (gid, ph) in &prev_map {
+    for (gid, &ph) in &prev_map {
         if !next_map.contains_key(gid) {
-            diff.removed.push((*ph).clone());
+            diff.removed.push(ph.clone());
         }
     }
     diff

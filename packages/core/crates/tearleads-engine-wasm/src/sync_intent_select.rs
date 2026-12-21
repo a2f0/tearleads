@@ -1,12 +1,13 @@
 //! Local-intent eligibility selector and per-lane replay dispatcher for
 //! [`super::sync_intent_lanes`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::document_link_set::replay_document_placement_intent;
 use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome};
@@ -40,11 +41,11 @@ fn encode_move_replay_outcome(out: ContainerMoveReplayOutcome) -> Value {
     match out {
         ContainerMoveReplayOutcome::ParentCrawlNeeded {
             parent_container_ids,
-        } => json!({
+        } => json_obj! {
             "outcome": "parked",
-            "crawlParentContainerIds": parent_container_ids,
             "crawlRoot": parent_container_ids.is_empty(),
-        }),
+            "crawlParentContainerIds": parent_container_ids,
+        },
         other => {
             let tag = match other {
                 ContainerMoveReplayOutcome::Settled => "settled",
@@ -54,7 +55,7 @@ fn encode_move_replay_outcome(out: ContainerMoveReplayOutcome) -> Value {
                 ContainerMoveReplayOutcome::Parked
                 | ContainerMoveReplayOutcome::ParentCrawlNeeded { .. } => "parked",
             };
-            json!({ "outcome": tag })
+            json_obj! { "outcome": tag }
         }
     }
 }
@@ -109,33 +110,33 @@ where
                         .map_or(true, |owed| owed.is_some());
                 let needs_sync = owes_read
                     || has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
-                json!({
+                json_obj! {
                     "outcome": "settled",
                     "createdDocumentLocalId": local_id,
                     "createdDocumentId": document_id,
                     "createdDocumentNeedsSync": needs_sync,
-                })
+                }
             }
-            LocalDocumentPromoteOutcome::AlreadyExists { container_id, .. } => json!({
+            LocalDocumentPromoteOutcome::AlreadyExists { container_id, .. } => json_obj! {
                 "outcome": "already_exists",
                 "crawlDocumentContainerId": container_id,
-            }),
+            },
             LocalDocumentPromoteOutcome::AlreadyAssigned {
                 local_id,
                 document_id: Some(document_id),
-            } => json!({
+            } => json_obj! {
                 "outcome": "already_assigned",
                 "createdDocumentLocalId": local_id,
                 "createdDocumentId": document_id,
-            }),
+            },
             LocalDocumentPromoteOutcome::AlreadyAssigned {
                 document_id: None, ..
-            } => json!({ "outcome": "skipped" }),
+            } => json_obj! { "outcome": "skipped" },
             LocalDocumentPromoteOutcome::AccessDenied { .. } => {
-                json!({ "outcome": "access_denied" })
+                json_obj! { "outcome": "access_denied" }
             }
             LocalDocumentPromoteOutcome::CreateConflict { .. } => {
-                json!({ "outcome": "create_conflict" })
+                json_obj! { "outcome": "create_conflict" }
             }
         })
     }
@@ -169,24 +170,24 @@ where
                     )
                     .unwrap_or(true) =>
                     {
-                        json!({
+                        json_obj! {
                             "outcome": "settled",
                             "metadataContainerId": container_id,
                             "metadataDocumentId": metadata_document_id,
-                        })
+                        }
                     }
                     ContainerCreateReplayOutcome::SlotTaken {
                         parent_container_id,
-                    } => json!({
+                    } => json_obj! {
                         "outcome": "slot_taken",
                         "slotTakenParentId": parent_container_id,
-                    }),
+                    },
                     ContainerCreateReplayOutcome::ParentCrawlNeeded {
                         parent_container_ids,
-                    } => json!({
+                    } => json_obj! {
                         "outcome": "parked",
                         "crawlParentContainerIds": parent_container_ids,
-                    }),
+                    },
                     other => {
                         let tag = match other {
                             ContainerCreateReplayOutcome::Settled { .. } => "settled",
@@ -196,7 +197,7 @@ where
                             | ContainerCreateReplayOutcome::SlotTaken { .. }
                             | ContainerCreateReplayOutcome::ParentCrawlNeeded { .. } => "parked",
                         };
-                        json!({ "outcome": tag })
+                        json_obj! { "outcome": tag }
                     }
                 })
             }
@@ -224,7 +225,7 @@ where
                     intent,
                     self.now_iso,
                 )?;
-                Ok(json!({ "outcome": if settled { "settled" } else { "parked" } }))
+                Ok(json_obj! { "outcome": if settled { "settled" } else { "parked" } })
             }
         }
     }
@@ -271,11 +272,11 @@ where
             remote_org_id,
             ctx.now_iso,
         ) {
-            Ok(()) => Ok(json!({ "outcome": "reconciled_local_root" })),
-            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json!({
+            Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_root" }),
+            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json_obj! {
                 "outcome": "rejected_reconcile_target",
-                "rejectedTargetId": remote_root_id,
-            })),
+                "rejectedTargetId": remote_root_id.as_str(),
+            }),
             Err(err) => Err(err),
         },
         ReplayWorkItem::ReconcileLocalSystemContainer {
@@ -296,11 +297,11 @@ where
             system_slot,
             ctx.now_iso,
         ) {
-            Ok(()) => Ok(json!({ "outcome": "reconciled_local_system" })),
-            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json!({
+            Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_system" }),
+            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json_obj! {
                 "outcome": "rejected_reconcile_target",
-                "rejectedTargetId": remote_container_id,
-            })),
+                "rejectedTargetId": remote_container_id.as_str(),
+            }),
             Err(err) => Err(err),
         },
         ReplayWorkItem::Intent(intent) => ctx.replay_local_intent(intent, adopt_hydrated),

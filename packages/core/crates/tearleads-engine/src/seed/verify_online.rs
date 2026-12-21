@@ -1,6 +1,8 @@
 //! Online attachment binding and hydration verification (`verifySeedDownloads.ts` parity).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::attachments::{
@@ -36,7 +38,7 @@ pub fn verified_seed_storage_keys(
     expected_slots: &[&str],
     bindings: &[BlobAttachmentSummaryWire],
     held: &[AttachmentBlobProjectionRecord],
-) -> Result<BTreeMap<String, String>, SeedError> {
+) -> Result<StringMap<String>, SeedError> {
     let mut remaining =
         tearleads_core::canonical::collect_btree_set(expected_slots.iter().copied());
     let by_slot = tearleads_core::canonical::StringMap::from_pairs(
@@ -44,7 +46,7 @@ pub fn verified_seed_storage_keys(
             .filter(|row| row.detached_at.is_none())
             .map(|row| (row.slot_id.clone(), row)),
     );
-    let mut storage_keys = BTreeMap::new();
+    let mut storage_keys = StringMap::new();
     for binding in bindings {
         if !remaining.remove(binding.slot_id.as_str()) {
             return Err(SeedError::VerificationFailed(format!(
@@ -190,25 +192,17 @@ pub(super) fn apply_expected_file_additions(
     additions: &[SeedFileAddition],
 ) -> SeedDocument {
     let mut expected = base.clone();
-    let mut fields: BTreeMap<String, String> = expected
+    let mut fields: StringMap<String> = expected
         .fields
         .take()
-        .map(|f| {
-            tearleads_core::canonical::collect_btree_map(
-                f.iter().map(|(k, v)| (k.to_owned(), v.to_owned())),
-            )
-        })
+        .map(|f| StringMap::from_pairs(f.iter().map(|(k, v)| (k.to_owned(), v.to_owned()))))
         .unwrap_or_default();
-    let mut rows: Vec<BTreeMap<String, String>> = expected
+    let mut rows: Vec<StringMap<String>> = expected
         .rows
         .take()
         .unwrap_or_default()
         .into_iter()
-        .map(|r| {
-            tearleads_core::canonical::collect_btree_map(
-                r.iter().map(|(k, v)| (k.to_owned(), v.to_owned())),
-            )
-        })
+        .map(|r| StringMap::from_pairs(r.iter().map(|(k, v)| (k.to_owned(), v.to_owned()))))
         .collect();
     for (idx, add) in additions.iter().enumerate() {
         let later = additions.get(idx + 1..).unwrap_or(&[]);
@@ -217,7 +211,7 @@ pub(super) fn apply_expected_file_additions(
                 fields.insert(k.to_owned(), v.to_owned());
             }
             for r in pending.rows {
-                rows.push(tearleads_core::canonical::collect_btree_map(
+                rows.push(StringMap::from_pairs(
                     r.iter().map(|(k, v)| (k.to_owned(), v.to_owned())),
                 ));
             }

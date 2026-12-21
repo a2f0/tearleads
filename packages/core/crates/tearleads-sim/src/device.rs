@@ -186,7 +186,7 @@ impl SimDevice {
                 .insert(self.device_id.clone(), paused.clone());
         }
         self.engine
-            .load_organization_pauses(paused, BTreeMap::new());
+            .load_organization_pauses(paused, tearleads_core::canonical::StringMap::new());
     }
 
     /// Marks pause storage unreadable (fail-closed) and updates audit tracking.

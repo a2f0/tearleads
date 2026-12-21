@@ -2,7 +2,7 @@
 //! (`idsOnly: true` with full-listing fallback) and local container/document
 //! effective-access reconciliation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_access::{
@@ -14,6 +14,7 @@ use tearleads_client::repos::containers::{
     has_unsynced_container_structural_intent,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::containers::container_roles::is_listed_role_known;
@@ -79,7 +80,7 @@ pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
     storage: &mut S,
     item: &ContainerParentIdItemWire,
     paused_org_ids: &BTreeSet<String>,
-    attempted_fenced_generations: &BTreeMap<String, i64>,
+    attempted_fenced_generations: &StringMap<i64>,
 ) -> Result<bool, RepoError> {
     if paused_org_ids.contains(&item.organization_id) {
         return Ok(false);
@@ -181,7 +182,7 @@ pub const fn transition_root_membership_sweep(
 /// across paginated `idsPage` or full root-lane pages.
 #[derive(Debug, Clone, Default)]
 pub struct RootMembershipSweep {
-    observed_access_by_id: BTreeMap<String, String>,
+    observed_access_by_id: StringMap<String>,
     /// Live root IDs observed across `idsOnly`, fallback, and paired delta
     /// pages; intentionally retained across `start_fallback()` so later delta
     /// pages never quarantine a directly granted child observed before fallback.
@@ -242,7 +243,7 @@ impl RootMembershipSweep {
         storage: &mut S,
         items: &[ContainerParentIdItemWire],
         paused_org_ids: &BTreeSet<String>,
-        attempted_fenced_generations: &BTreeMap<String, i64>,
+        attempted_fenced_generations: &StringMap<i64>,
     ) -> Result<bool, SyncError> {
         validate_root_ids_page_items(items)?;
         for item in items {

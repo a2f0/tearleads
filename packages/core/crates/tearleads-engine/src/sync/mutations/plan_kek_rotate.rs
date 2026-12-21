@@ -328,7 +328,7 @@ pub(super) fn refresh_user_device_heads(
     checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<Value>, SyncError> {
     let mut out = Vec::new();
-    let mut unread = BTreeMap::new();
+    let mut unread = tearleads_core::canonical::StringMap::new();
     let heads = state
         .get("referencedUserDeviceHeads")
         .and_then(Value::as_array);

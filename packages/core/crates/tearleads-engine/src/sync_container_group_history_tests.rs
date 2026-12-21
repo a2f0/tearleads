@@ -45,7 +45,7 @@ fn rotate_group_policy_v2(
         key_fingerprint: fp,
         encapsulation_public_key_b64: encode_canonical_base64(&pk),
         member_user_ids: new_members.iter().map(|s| (*s).to_owned()).collect(),
-        member_identities: std::collections::BTreeMap::new(),
+        member_identities: tearleads_core::canonical::StringMap::new(),
         historical_heads: vec![HistoricalGroupPrincipalHead {
             version: v1.version,
             key_epoch: v1.key_epoch,

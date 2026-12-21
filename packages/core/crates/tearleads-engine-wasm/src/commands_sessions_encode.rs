@@ -1,7 +1,7 @@
 //! JSON response encoders for interactive document session, history, blame,
 //! and index backfill commands in `tearleads-engine-wasm`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use serde_json::{Map, Value, json};
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRow};
@@ -42,7 +42,7 @@ fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
 
 fn encode_attachments(
     attachments: &[DocumentAttachment],
-    storage_keys: Option<&BTreeMap<String, String>>,
+    storage_keys: Option<&StringMap<String>>,
 ) -> Vec<Value> {
     attachments
         .iter()
@@ -80,7 +80,7 @@ fn encode_validation_issues(issues: &[DocumentFieldValidationIssue]) -> Vec<Valu
 
 pub(crate) fn encode_session_snapshot(
     snap: &DocumentSessionSnapshot,
-    storage_keys: &BTreeMap<String, String>,
+    storage_keys: &StringMap<String>,
 ) -> Value {
     let mut fields = Map::new();
     for (k, v) in &snap.structured_fields {
@@ -127,13 +127,18 @@ pub(crate) fn encode_history_stop(stop: &DocumentHistoryStop) -> Value {
 }
 
 pub(crate) fn encode_history_view(view: &DocumentHistoryView) -> Value {
+    let fields: Map<String, Value> = view
+        .structured_fields
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect();
     json!({
         "documentKind": view.document_kind,
         "title": view.title,
         "icon": view.icon,
         "seedTag": view.seed_tag,
         "text": view.text,
-        "structuredFields": view.structured_fields,
+        "structuredFields": fields,
         "rows": encode_rows(&view.rows),
         "attachments": encode_attachments(&view.attachments, None),
         "fieldValidationIssues": encode_validation_issues(&view.field_validation_issues),

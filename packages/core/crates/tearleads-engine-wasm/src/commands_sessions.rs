@@ -2,7 +2,7 @@
 //! FTS5/calendar/container index backfill command handlers for
 //! `tearleads-engine-wasm`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use serde_json::Value;
@@ -44,14 +44,14 @@ pub(crate) struct OpenDocumentSessionCoreInput<'a> {
     pub(crate) create_if_missing: bool,
     pub(crate) defer_initial_update: bool,
     pub(crate) initial_text: Option<String>,
-    pub(crate) initial_fields: BTreeMap<String, String>,
+    pub(crate) initial_fields: StringMap<String>,
     pub(crate) initial_icon: Option<String>,
     pub(crate) initial_seed_tag: Option<String>,
 }
 
 pub(crate) struct OpenDocumentSessionCoreOutput {
     pub(crate) snapshot: DocumentSessionSnapshot,
-    pub(crate) storage_keys: BTreeMap<String, String>,
+    pub(crate) storage_keys: StringMap<String>,
     pub(crate) created: bool,
 }
 
@@ -64,7 +64,7 @@ pub(crate) enum SessionActionKind {
 
 pub(crate) struct ApplySessionCoreOutput {
     pub(crate) snapshot: DocumentSessionSnapshot,
-    pub(crate) storage_keys: BTreeMap<String, String>,
+    pub(crate) storage_keys: StringMap<String>,
     pub(crate) persisted: bool,
     /// The edit was made for an older version of the document.
     pub(crate) overtaken: bool,
@@ -79,8 +79,8 @@ fn load_attachment_storage_keys<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
     has_attachments: bool,
-) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
+) -> StringMap<String> {
+    let mut map = StringMap::new();
     if !has_attachments {
         return map;
     }

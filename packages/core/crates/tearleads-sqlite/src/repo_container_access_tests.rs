@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::repos::container_access::{
     RootAccessReconcileOutcome, normalize_effective_access_level,
@@ -72,7 +72,7 @@ fn reconcile(
     rev: &str,
     ts: &str,
 ) -> RootAccessReconcileOutcome {
-    let obs: BTreeMap<String, String> = entries
+    let obs: tearleads_client::ports::StringMap<String> = entries
         .iter()
         .map(|&(k, v)| (k.to_owned(), v.to_owned()))
         .collect();

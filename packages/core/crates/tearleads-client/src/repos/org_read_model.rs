@@ -4,7 +4,7 @@
 //! `organization_read_model_container_grants`, and
 //! `organization_presentation_denials`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
@@ -100,7 +100,7 @@ pub fn load_applied_org_read_model_cursor<S: StoragePort + ?Sized>(
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn load_org_profile_document_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
-) -> Result<BTreeMap<String, String>, RepoError> {
+) -> Result<StringMap<String>, RepoError> {
     let res = exec_sql(
         storage,
         r#"SELECT organization_id, profile_document_id
@@ -110,7 +110,7 @@ pub fn load_org_profile_document_ids<S: StoragePort + ?Sized>(
         Vec::new(),
     )?;
     let table = "organization_read_model_state";
-    let mut out = BTreeMap::new();
+    let mut out = StringMap::new();
     for row in &res.rows {
         let org_id = req_text(row, table, "organization_id")?;
         let doc_id = req_text(row, table, "profile_document_id")?;

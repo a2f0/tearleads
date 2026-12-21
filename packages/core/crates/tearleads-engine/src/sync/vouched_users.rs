@@ -241,7 +241,7 @@ pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
 /// Outcome of accepting a verified primary projection and its batch extras.
 pub(super) struct AcceptedServed {
     pub(super) extras: Vec<(String, Value)>,
-    pub(super) group_refs: BTreeSet<(String, String)>,
+    pub(super) group_refs: Vec<(String, String)>,
     pub(super) vouched: VouchedUsers,
     pub(super) disproved: BTreeSet<String>,
 }
@@ -277,7 +277,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         env.now_iso,
     )?;
     let mut vouched = VouchedUsers::compared_one(&primary, held, groups)?;
-    let mut group_refs: BTreeSet<(String, String)> = primary
+    let mut group_refs: Vec<(String, String)> = primary
         .group_refs()
         .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
         .collect();

@@ -216,12 +216,15 @@ fn snapshot_from_storage(
     let attachment_count = list_document_attachments(&recon.doc).len();
     let projected =
         project_document_state(&kind, &text, &raw_fields, &to_projector_rows(&doc_rows));
-    let rows = doc_rows.into_iter().map(|r| r.fields).collect();
+    let rows = doc_rows
+        .into_iter()
+        .map(|r| r.fields.into_iter().collect())
+        .collect();
     Ok(PulledDocumentSnapshot {
         document_id: document_id.to_owned(),
         kind: projected.document_kind,
         title: projected.title,
-        fields: projected.structured_fields,
+        fields: projected.structured_fields.into_iter().collect(),
         rows,
         attachment_count,
     })

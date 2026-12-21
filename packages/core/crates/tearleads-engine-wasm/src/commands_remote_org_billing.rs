@@ -2,7 +2,7 @@
 //! executors, and view encoders (compiled only when the `billing` feature is
 //! enabled).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_billing::{
     NativeSubscriptionStore, OrganizationBilling, OrganizationBillingStatus,
@@ -18,6 +18,7 @@ use tearleads_engine::admin::root::{
     RootAdminContext, RootRevenuecatDisposition, root_list_organization_revenuecat_events,
     root_list_revenuecat_events_report,
 };
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 
 use crate::commands_remote_org::parse_validated_json_body;
@@ -143,16 +144,16 @@ pub(crate) fn execute_org_billing(
         }
         OrgBillingOp::GetManagementUrl => {
             let url = get_organization_billing_management_url(client, org_id)?;
-            json!({ "managementUrl": url })
+            json_obj! { "managementUrl": url }
         }
         OrgBillingOp::CheckNativeEligibility { store } => {
             let res = check_native_purchase_eligibility(client, org_id, *store)?;
             match res {
-                OrganizationNativePurchaseEligibility::Eligible => json!({ "eligible": true }),
-                OrganizationNativePurchaseEligibility::Ineligible(reason) => json!({
+                OrganizationNativePurchaseEligibility::Eligible => json_obj! { "eligible": true },
+                OrganizationNativePurchaseEligibility::Ineligible(reason) => json_obj! {
                     "eligible": false,
                     "reason": ineligibility_reason_str(reason),
-                }),
+                },
             }
         }
         OrgBillingOp::StartTrial => {
@@ -169,34 +170,34 @@ pub(crate) fn execute_org_billing(
         }
         OrgBillingOp::CreateStripeCheckout { price_id } => {
             let intent = create_stripe_checkout(client, org_id, price_id)?;
-            json!({
+            json_obj! {
                 "subscriptionId": intent.subscription_id,
                 "clientSecret": intent.client_secret,
-            })
+            }
         }
         OrgBillingOp::CreateStripeCheckoutSession {
             price_id,
             return_url,
         } => {
             let url = create_stripe_checkout_session(client, org_id, price_id, return_url)?;
-            json!({ "url": url })
+            json_obj! { "url": url }
         }
         OrgBillingOp::CancelStripeSubscription => {
             let cancel_at = cancel_stripe_subscription(client, org_id)?;
-            json!({ "cancelAt": cancel_at })
+            json_obj! { "cancelAt": cancel_at }
         }
         OrgBillingOp::ChangeStripePlan {
             price_id,
             current_seat_count,
         } => {
             let change = change_stripe_plan(client, org_id, price_id, *current_seat_count)?;
-            json!({
+            json_obj! {
                 "change": change.map(|c| match c {
                     StripePlanChange::Upgraded => "upgraded",
                     StripePlanChange::Scheduled => "scheduled",
                     StripePlanChange::Kept => "kept",
                 }),
-            })
+            }
         }
     };
     let slices = match action {
@@ -215,14 +216,14 @@ fn encode_billing_with_view(
     last_ok_body: Option<&[u8]>,
 ) -> Result<Value, SyncError> {
     let view = resolve_organization_billing_view(billing, now_ms);
-    Ok(json!({
+    Ok(json_obj! {
         "billing": parse_validated_json_body(last_ok_body)?,
         "view": encode_billing_view(&view),
-    }))
+    })
 }
 
 fn encode_billing_view(view: &OrganizationBillingView) -> Value {
-    json!({
+    json_obj! {
         "status": billing_status_str(view.status),
         "isLocal": view.is_local(),
         "isTrialing": view.is_trialing(),
@@ -243,7 +244,7 @@ fn encode_billing_view(view: &OrganizationBillingView) -> Value {
             OrganizationBillingSubscriptionSource::Native => "native",
             OrganizationBillingSubscriptionSource::Stripe => "stripe",
         }),
-    })
+    }
 }
 
 const fn billing_status_str(status: OrganizationBillingStatus) -> &'static str {

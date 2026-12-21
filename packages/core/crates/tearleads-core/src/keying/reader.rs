@@ -418,11 +418,43 @@ impl SortKey {
         Self(Vec::new())
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_utf16(units: &[u16]) -> Self {
+        Self(units.to_vec())
+    }
+
     /// The key with `part` appended, as a template literal appends a string.
     #[must_use]
     pub fn then<'t>(mut self, part: impl Into<JsString<'t>>) -> Self {
         self.0.extend(part.into().utf16());
         self
+    }
+
+    /// Injectively encodes this UTF-16 key into a UTF-8 `String` (preserving
+    /// lone surrogates) for storage in a shared [`crate::canonical::StringSet`].
+    #[inline(never)]
+    #[must_use]
+    pub fn to_set_key(&self) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(self.0.len());
+        for decoded in char::decode_utf16(self.0.iter().copied()) {
+            match decoded {
+                Ok('\0') => out.push_str("\0\0"),
+                Ok(ch) => out.push(ch),
+                Err(unpaired) => {
+                    let code = unpaired.unpaired_surrogate();
+                    out.push('\0');
+                    out.push('u');
+                    for shift in [12_u32, 8, 4, 0] {
+                        let nibble = usize::from((code >> shift) & 0x0f);
+                        if let Some(&hex) = HEX.get(nibble) {
+                            out.push(char::from(hex));
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 }
 

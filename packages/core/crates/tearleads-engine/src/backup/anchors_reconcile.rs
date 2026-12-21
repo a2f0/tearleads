@@ -1,7 +1,7 @@
 //! All-7 monotonic security-anchor backup merge orchestration, post-restore
 //! document purge reconciliation, and external-content FTS5 rebuild helpers.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use tearleads_client::backup::BackupError;
 use tearleads_client::backup::anchors::{
@@ -143,7 +143,7 @@ pub(super) fn reconcile_restored_backup_documents<S: StoragePort + ?Sized>(
         sql: r#"UPDATE "documents" SET peer_salt = ?1"#.to_owned(),
         bindings: vec![SqlValue::Text(peer_salt.to_owned())],
     })?;
-    let mut purged_by_doc_id: BTreeMap<String, String> = BTreeMap::new();
+    let mut purged_by_doc_id: StringMap<String> = StringMap::new();
     if has_table("document_purge_checkpoints") {
         let res = exec_plain(
             tx,
@@ -177,7 +177,7 @@ pub(super) fn reconcile_restored_backup_documents<S: StoragePort + ?Sized>(
 fn detach_purged_backup_documents<S, F>(
     tx: &mut S,
     now_iso: &str,
-    purged_by_doc_id: &BTreeMap<String, String>,
+    purged_by_doc_id: &StringMap<String>,
     has_table: &F,
 ) -> Result<(), EngineBackupError>
 where

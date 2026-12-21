@@ -2,13 +2,14 @@
 //! (`GET /auth/user-identity/{userId}` + `GET /auth/device-states/{userId}`)
 //! for [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
@@ -51,7 +52,7 @@ enum PeerWarmupPhase {
 /// device chains on demand into [`DefaultSyncLaneExecutor`].
 pub(super) struct PeerChainWarmupStep {
     remaining: VecDeque<String>,
-    named_states: BTreeMap<String, Vec<String>>,
+    named_states: StringMap<Vec<String>>,
     /// Whom this device did not know, unless they are stored right away.
     held: Option<HeldPeople>,
     phase: PeerWarmupPhase,
@@ -94,7 +95,7 @@ impl PeerChainWarmupStep {
         }
         Self {
             remaining,
-            named_states: BTreeMap::new(),
+            named_states: StringMap::new(),
             held: None,
             phase: PeerWarmupPhase::NextUser,
         }
@@ -115,7 +116,7 @@ impl PeerChainWarmupStep {
     /// The states of people's devices that verified folders name. The devices that the
     /// server gives for them have to have had these, also if their identity is known.
     #[must_use]
-    pub(super) fn with_named_states(mut self, states: BTreeMap<String, Vec<String>>) -> Self {
+    pub(super) fn with_named_states(mut self, states: StringMap<Vec<String>>) -> Self {
         self.named_states = states;
         self
     }

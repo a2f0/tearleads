@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::{StringMap, collect_btree_set};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
@@ -40,7 +40,7 @@ impl StaleLevels {
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
         let cited = || path_states(projection).flat_map(cited_heads);
-        let ids = collect_btree_set(cited().filter_map(principal_id));
+        let ids: tearleads_core::canonical::StringSet = cited().filter_map(principal_id).collect();
         let verified = RecipientCheckpoints::of_groups(storage, &ids)?;
         for head in cited() {
             let Some(id) = principal_id(head) else {

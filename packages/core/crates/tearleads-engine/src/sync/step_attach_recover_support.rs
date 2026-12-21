@@ -2,8 +2,6 @@
 //! local-blob probe, durable persistence, and security-incident recording
 //! helpers for [`super::step_attach_recover::RecoverDetachedAttachmentsStepMachine`].
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, PendingAttachmentRecord, list_attachment_blob_projections,
@@ -280,7 +278,7 @@ pub(super) fn maybe_record_candidate_incident<P: StepPorts>(
             object_kind: "blob".to_owned(),
             object_id: Some(blob_id.to_owned()),
             organization_id: Some(organization_id.to_owned()),
-            evidence_hashes: BTreeMap::new(),
+            evidence_hashes: tearleads_core::canonical::StringMap::new(),
             detected_at: deps.env.now_iso.to_owned(),
             last_detected_at: deps.env.now_iso.to_owned(),
             occurrence_count: 1,

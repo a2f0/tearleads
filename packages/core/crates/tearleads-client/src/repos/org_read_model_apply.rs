@@ -27,17 +27,17 @@ fn validate_memberships(
             "snapshot read model cannot specify deleted_group_ids",
         ));
     }
-    let mut replaced_ids = BTreeSet::new();
+    let mut replaced_ids = tearleads_core::canonical::StringSet::new();
     for entry in replaced {
-        if !replaced_ids.insert(entry.group_id.as_str()) {
+        if !replaced_ids.insert_str(entry.group_id.as_str()) {
             return Err(RepoError::InvalidInput(format!(
                 "duplicate replaced membership group_id {}",
                 entry.group_id
             )));
         }
-        let mut seen_users = BTreeSet::new();
+        let mut seen_users = tearleads_core::canonical::StringSet::new();
         for m in &entry.members {
-            if !seen_users.insert(m.user_id.as_str()) {
+            if !seen_users.insert_str(m.user_id.as_str()) {
                 return Err(RepoError::InvalidInput(format!(
                     "duplicate user_id {} in group {}",
                     m.user_id, entry.group_id
@@ -45,9 +45,9 @@ fn validate_memberships(
             }
         }
     }
-    let mut deleted_ids = BTreeSet::new();
+    let mut deleted_ids = tearleads_core::canonical::StringSet::new();
     for gid in deleted_group_ids {
-        if !deleted_ids.insert(gid.as_str()) {
+        if !deleted_ids.insert_str(gid.as_str()) {
             return Err(RepoError::InvalidInput(format!(
                 "duplicate deleted_group_id {gid}"
             )));

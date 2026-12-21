@@ -2,10 +2,12 @@
 //! `document_purge_checkpoints` and `security_incidents`.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use tearleads_core::canonical::{CanonicalJson, compare_canonical_strings, parse_canonical_json};
+use tearleads_core::canonical::{
+    CanonicalJson, StringSet, compare_canonical_strings, parse_canonical_json,
+};
 use tearleads_core::hash::sha256_bytes;
 
 use super::table::{
@@ -280,9 +282,9 @@ pub fn validate_restored_incident_times(
 ///
 /// Returns [`BackupError::Invalid`] if any row is missing required string
 /// columns.
-pub fn retain_security_incident_rows<S: std::hash::BuildHasher>(
+pub fn retain_security_incident_rows(
     rows: &[BackupRow],
-    local_ids: &HashSet<String, S>,
+    local_ids: &StringSet,
 ) -> Result<Vec<BackupRow>, BackupError> {
     let mut indexed: Vec<(bool, &str, &str, Option<&str>, &BackupRow)> =
         Vec::with_capacity(rows.len());
@@ -442,10 +444,10 @@ pub fn merge_security_incidents(
         validate_security_incident_identity(row)?;
     }
 
-    let mut local_ids = HashSet::new();
+    let mut local_ids = StringSet::new();
     if let Some(current_table) = current {
         for row in &current_table.rows {
-            local_ids.insert(require_string(row, "id", INCIDENT_LABEL)?.to_owned());
+            local_ids.insert_str(require_string(row, "id", INCIDENT_LABEL)?);
         }
     }
     let retained = retain_security_incident_rows(&merged_rows, &local_ids)?;
