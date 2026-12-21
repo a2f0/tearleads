@@ -114,8 +114,15 @@ pub(crate) fn cmd_sync_request_crawl<H: EngineHostCallbacks>(
     let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
     let container_id = opt_str(params, "containerId")?.map(str::to_owned);
     let reset_backoff = opt_bool(params, "resetBackoff", false)?;
-    let rt =
-        crate::proto_sync::request_crawl_core(host, state, parent_id, container_id, reset_backoff)?;
+    let retry_item_id = opt_str(params, "retryItemId")?;
+    let rt = crate::proto_sync::request_crawl_core(
+        host,
+        state,
+        parent_id,
+        container_id,
+        reset_backoff,
+        retry_item_id,
+    )?;
     Ok(rt.status_json(&[]))
 }
 

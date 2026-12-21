@@ -316,6 +316,12 @@ mod tests_read_transaction;
 #[cfg(test)]
 mod tests_refused_edits;
 #[cfg(test)]
+mod tests_refused_move_guards;
+#[cfg(test)]
+mod tests_refused_move_wakes;
+#[cfg(test)]
+mod tests_refused_move_world;
+#[cfg(test)]
 mod tests_refused_moves;
 #[cfg(test)]
 mod tests_refused_roots;

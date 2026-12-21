@@ -283,10 +283,23 @@ fn the_index_for_key_bundles_adds_public_paths_and_what_events_cite() {
         })
     };
     let projection = json!({
+        "documentManifest": {
+            "manifestHash": "doc-2",
+            "state": { "previousManifestHash": "doc-1" },
+            "event": { "event": { "dependencyManifestHashes": ["open"] } },
+        },
+        "documentManifestHistory": [{
+            "manifestHash": "doc-1",
+            "state": { "previousManifestHash": null },
+            "event": { "event": { "dependencyManifestHashes": ["historical"] } },
+        }],
         "authorizingContainerPaths": [{ "path": [state("open", None, &["cited"])] }],
         "linkedContainerPublicPaths": [{ "path": [state("public", Some("earlier"), &[])] }],
         "documentContainerManifestHistory": [
-            state("cited", None, &[]), state("earlier", None, &[]), state("stray", None, &[]),
+            state("cited", None, &[]),
+            state("earlier", None, &[]),
+            state("historical", None, &[]),
+            state("stray", None, &[]),
         ],
     });
     let hashes = |index: StringMap<&Value>| {
@@ -295,7 +308,10 @@ fn the_index_for_key_bundles_adds_public_paths_and_what_events_cite() {
         hashes
     };
     let (_, all) = index_all_verified_projection_manifests(&projection);
-    assert_eq!(hashes(all), ["cited", "earlier", "open", "public"]);
+    assert_eq!(
+        hashes(all),
+        ["cited", "earlier", "historical", "open", "public"]
+    );
     let (_, opened) = index_verified_projection_manifests(&projection);
     assert_eq!(hashes(opened), ["open"]);
 }

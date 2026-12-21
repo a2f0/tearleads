@@ -41,6 +41,7 @@ use super::containers_wire::{
     ContainerParentIdItemWire, ContainerSummaryWire, ContainerTombstoneWire, SyncWatermarkWire,
 };
 use super::listing_reads::owe_listed_metadata_read;
+use super::refused_moves;
 
 /// Returns `true` when `frontier` matches or semantically covers
 /// `through_version` (matching TS `cursorCovers` / `satisfiesVersionVector`).
@@ -133,6 +134,16 @@ impl ParentLanePageBuffer {
             }
         }
     }
+
+    fn observe_root(&mut self, listed: &ContainerSummaryWire) {
+        self.observed_roots.push(ContainerParentIdItemWire {
+            id: listed.id.clone(),
+            organization_id: listed.organization_id.clone(),
+            parent_id: listed.parent_id.clone(),
+            effective_access_level: listed.effective_access_level.clone(),
+            system_slot: listed.system_slot.clone(),
+        });
+    }
 }
 
 fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
@@ -171,6 +182,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
     let is_root_lane = opts.expected_parent_id.is_none();
     let mut owed = Vec::new();
     let mut changed_existing: Vec<(String, String)> = Vec::new();
+    let refused = refused_moves::list_parked_refused_folder_moves(tx)?;
 
     for listed in items {
         match take_listed_container(tx, listed, is_root_lane)? {
@@ -182,13 +194,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             }
         }
         if is_root_lane {
-            buf.observed_roots.push(ContainerParentIdItemWire {
-                id: listed.id.clone(),
-                organization_id: listed.organization_id.clone(),
-                parent_id: listed.parent_id.clone(),
-                effective_access_level: listed.effective_access_level.clone(),
-                system_slot: listed.system_slot.clone(),
-            });
+            buf.observe_root(listed);
         }
         let existing = get_container(tx, &listed.id)?;
         let has_unsynced_create = existing.is_some()
@@ -197,6 +203,10 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         let accepted = accept_listed_container(tx, listed, existing.as_ref(), has_unsynced_create)?;
         let (item, is_role_unproven) = (&accepted.item, accepted.is_role_unproven);
         let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
+        if !is_paused_org {
+            buf.woken_creates |=
+                refused_moves::wake_if_listed_elsewhere(tx, &refused, item, opts.now_iso)?;
+        }
         let has_pending_structural = has_unsynced_create
             || (existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?);
         let move_source_changed = has_pending_structural
@@ -279,8 +289,11 @@ pub(super) fn apply_listed_containers_in_tx<S: StoragePort + ?Sized>(
     items: &[ContainerSummaryWire],
     buf: &mut ParentLanePageBuffer,
 ) -> Result<(), RepoError> {
+    let waiting = refused_moves::list_moves_without_access(tx, opts.paused_org_ids)?;
     let owed = apply_parent_lane_items_in_tx(tx, opts, items, buf)?;
     buf.woken_creates |= wake_hydrated_container_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
+    buf.woken_creates |=
+        refused_moves::wake_for_restored_access(tx, &waiting, opts.paused_org_ids, opts.now_iso)?;
     let _ = clear_dormant_container_metadata(tx, &buf.hydrated)?;
     // Record owed document-lane revalidations BEFORE advancing parent watermark
     // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
