@@ -44,6 +44,7 @@ interface UploadRun extends CreditedRun {
 /** Every range `device` reads for the document, page by page. */
 async function attributionRanges(device: Device, documentId: string) {
   const ranges: UploadRun[] = [];
+  const voidUpdateIds = new Set<string>();
   let cursor: string | null = null;
   do {
     const page =
@@ -53,9 +54,10 @@ async function attributionRanges(device: Device, documentId: string) {
         limit: 500,
       });
     ranges.push(...page.items);
+    for (const voidId of page.voidUpdateIds) voidUpdateIds.add(voidId);
     cursor = page.nextCursor;
   } while (cursor !== null);
-  return ranges;
+  return { ranges, voidUpdateIds: [...voidUpdateIds] };
 }
 
 function covering<T extends CreditedRun>(
@@ -175,7 +177,7 @@ test("a reader credits no void update with another writer's later edit", async (
 
   const [bobRun] = (
     await attributionRanges(reader, document.documentId)
-  ).filter((run) => run.writerUserId === bob.userId);
+  ).ranges.filter((run) => run.writerUserId === bob.userId);
   if (!bobRun) throw new Error("Expected a range of Bob's edit");
   const bobPeer = bobRun.peerId;
   const next = bobRun.endCounter;
@@ -223,7 +225,11 @@ test("a reader credits no void update with another writer's later edit", async (
   setSystemTime(new Date(Date.now() + 2 * CLOCK_AHEAD_NOTICE_MS));
   await world.editDocument(bob, document, "seed\nbob\nbob again\n", reader);
 
-  const ranges = await attributionRanges(reader, document.documentId);
+  const { ranges, voidUpdateIds } = await attributionRanges(
+    reader,
+    document.documentId,
+  );
+  expect(voidUpdateIds).toContain(forgedId);
   expect(ranges.some((run) => run.updateId === forgedId)).toBe(false);
   expect(creditedWith(ranges, bobPeer, next)).toEqual([]);
 
@@ -245,6 +251,7 @@ test("a reader credits no void update with another writer's later edit", async (
     localId,
     remoteInfoMode: "if-synced",
   });
+  expect(info.local.voidUpdateCount).toBe(1);
   expect(info.remoteInfo?.attributionStatus).toBe("available");
   const segments = info.remoteInfo?.attributionSegments ?? [];
   expect(creditedWith(segments, bobPeer, next)).toEqual([]);

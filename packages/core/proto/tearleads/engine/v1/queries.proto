@@ -16,6 +16,7 @@ service EngineQueryService {
   rpc DigestDocumentFolders(DigestDocumentFoldersRequest) returns (DigestDocumentFoldersResponse);
   rpc LoadDocumentSummary(LoadDocumentSummaryRequest) returns (LoadDocumentSummaryResponse);
   rpc FindDocumentSummary(FindDocumentSummaryRequest) returns (FindDocumentSummaryResponse);
+  rpc ListDocumentFinalVoidUpdateIds(ListDocumentFinalVoidUpdateIdsRequest) returns (ListDocumentFinalVoidUpdateIdsResponse);
   rpc SearchDocuments(SearchDocumentsRequest) returns (SearchDocumentsResponse);
   rpc QueryCalendar(QueryCalendarRequest) returns (QueryCalendarResponse);
   rpc ListCalendarSources(ListCalendarSourcesRequest) returns (ListCalendarSourcesResponse);
@@ -181,6 +182,16 @@ message FindDocumentSummaryRequest {
 
 message FindDocumentSummaryResponse {
   optional DocumentSummary document = 1;
+}
+
+// Lists final void update IDs recorded by the running verdict judge for one
+// remote document so attribution views exclude locally rejected updates.
+message ListDocumentFinalVoidUpdateIdsRequest {
+  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListDocumentFinalVoidUpdateIdsResponse {
+  repeated string update_ids = 1;
 }
 
 message SearchDocumentsRequest {
@@ -372,17 +383,12 @@ message PendingAttachmentUploadItem {
   optional string sync_failure_code = 11;
 }
 
-// Unsent document or folder-name work waiting for the user to confirm a
-// verified signed folder path that differs from where it was written.
+// Unsent work waiting for confirmation of a changed verified signed folder path.
 message PendingHeldPlace {
   string app_kind = 1;
   string local_id = 2;
-  // Exact held_path token stored in document_typed_places; echoed back to
-  // ConfirmHeldPlace so a newer change cannot be confirmed silently.
   string held_path = 3;
-  // Signed folder IDs along the verified path, outermost (root) first.
   repeated string container_ids = 4;
-  // Local display names matching container_ids (empty when unlisted locally).
   repeated string container_names = 5 [(tearleads.core.v1.zeroize) = true];
 }
 

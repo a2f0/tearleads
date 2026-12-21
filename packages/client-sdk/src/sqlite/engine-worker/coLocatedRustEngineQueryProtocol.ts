@@ -85,6 +85,11 @@ export type CoLocatedRustEngineQueryRequest =
     }
   | {
       readonly id: number;
+      readonly method: "listDocumentFinalVoidUpdateIds";
+      readonly documentId: string;
+    }
+  | {
+      readonly id: number;
       readonly method: "searchDocumentsDetailed";
       readonly options: EngineSearchDocumentsDetailedInput;
     }
@@ -225,6 +230,10 @@ export type CoLocatedRustEngineQueryResultPayload =
   | {
       readonly kind: "documentSummary";
       readonly document: EngineWasmDocumentSummary | null;
+    }
+  | {
+      readonly kind: "documentFinalVoidUpdateIds";
+      readonly updateIds: ReadonlyArray<string>;
     }
   | {
       readonly kind: "searchDocumentsDetailed";

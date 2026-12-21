@@ -41,6 +41,7 @@ export type EngineProtoQueryMethodKey =
   | "listCalendarSources"
   | "listContactIdentityCandidates"
   | "listContacts"
+  | "listDocumentFinalVoidUpdateIds"
   | "listDownloadHistory"
   | "listPendingDownloads"
   | "listPendingWrites"
@@ -283,6 +284,12 @@ export function createQueryProtoMethods(
         })
         .contacts.map(mapContactSummary);
     },
+    listDocumentFinalVoidUpdateIds(documentId) {
+      return [
+        ...clients.queries.listDocumentFinalVoidUpdateIds({ documentId })
+          .updateIds,
+      ];
+    },
     queryCalendar(startDate, endDate) {
       return clients.queries
         .queryCalendar({ endDate, startDate })
@@ -347,6 +354,12 @@ export function createAsyncQueryProtoMethods(
           : {}),
       });
       return res.contacts.map(mapContactSummary);
+    },
+    async listDocumentFinalVoidUpdateIds(documentId) {
+      const res = await clients.queries.listDocumentFinalVoidUpdateIds({
+        documentId,
+      });
+      return [...res.updateIds];
     },
     async queryCalendar(startDate, endDate) {
       const res = await clients.queries.queryCalendar({ endDate, startDate });

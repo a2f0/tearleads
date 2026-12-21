@@ -25,9 +25,7 @@ import {
 import {
   hydrateEngineDocumentBlame,
   loadEngineLocalDocumentInfo,
-  loadVoidFilteredEditAttribution,
   preloadAllHistoryStops,
-  readFinalVoidUpdateIds,
   verifyHistoryViaEngine,
 } from "./engineDeviceAttribution";
 import {
@@ -62,35 +60,13 @@ async function loadEngineDocumentInfoWithAttribution(
       .workflowRuntime()
       .apiClient.evictDocumentWriterProjection?.(documentId);
   }
-  const voidCount = documentId
-    ? readFinalVoidUpdateIds(deps, documentId).size
-    : 0;
   const localDocumentInfo =
     input.localDocumentInfo ??
-    (await loadEngineLocalDocumentInfo(engine, input.localId, voidCount));
-  const base = await shell.containerContents.loadDocumentInfo({
+    (await loadEngineLocalDocumentInfo(engine, input.localId));
+  const info = await shell.containerContents.loadDocumentInfo({
     ...input,
     localDocumentInfo,
   });
-  let info = base;
-  if (documentId && base.remoteInfo) {
-    const apiClient = shell.containerContents.workflowRuntime().apiClient;
-    const filtered = await loadVoidFilteredEditAttribution(
-      deps,
-      apiClient,
-      documentId,
-    );
-    if (filtered) {
-      info = {
-        ...base,
-        remoteInfo: {
-          ...base.remoteInfo,
-          attributionSegments: filtered.segments,
-          attributionStatus: filtered.truncated ? "truncated" : "available",
-        },
-      };
-    }
-  }
   return hydrateEngineDocumentBlame(engine, input.localId, info);
 }
 
@@ -163,32 +139,6 @@ function createContainerContentsFacade(
             return dir?.groups ?? [];
           }),
       });
-    },
-    async loadDocumentAttributionRanges(query) {
-      const apiClient = shell.containerContents.workflowRuntime().apiClient;
-      const page = await apiClient.listDocumentEditAttributionRanges(
-        query.documentId,
-        {
-          cursor: query.cursor,
-          expectedRevision: query.expectedRevision,
-          limit: query.limit,
-        },
-      );
-      if (!page || page.documentId !== query.documentId) {
-        throw new Error(
-          `Edit attribution ranges were unavailable for document ${query.documentId}.`,
-        );
-      }
-      const voids = readFinalVoidUpdateIds(deps, query.documentId);
-      const items =
-        voids.size === 0
-          ? page.items
-          : page.items.filter((range) => !voids.has(range.updateId));
-      return { ...page, items, voidUpdateIds: [...voids] };
-    },
-    loadDocumentEditAttribution(documentId) {
-      const apiClient = shell.containerContents.workflowRuntime().apiClient;
-      return loadVoidFilteredEditAttribution(deps, apiClient, documentId);
     },
     loadDocumentInfo(input): Promise<DocumentInfo> {
       return loadEngineDocumentInfoWithAttribution(deps, input);

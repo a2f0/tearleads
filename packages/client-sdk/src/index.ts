@@ -117,6 +117,7 @@ export {
   type DomainScope,
   decodeLocalKeyringSqliteKey,
   type EngineRuntimeShellOptions,
+  type EngineShellDocumentFinalVoidUpdateIdsLoader,
   type EngineShellSessionRenewalResult,
   type EngineShellSessionRenewer,
   Events,

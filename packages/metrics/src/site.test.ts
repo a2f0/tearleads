@@ -8,6 +8,7 @@ import {
   loadCodebaseLinesHistory,
 } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
+import { loadCodeHealthHistory } from "./codeHealth";
 import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
 import { loadFormalVerificationHistory } from "./formalVerification";
@@ -29,24 +30,27 @@ const rustCoreBenchmarksPath = resolve(
   "benchmarks.json",
 );
 const codebaseLinesPath = resolve(srcDir, "..", "data", "codebaseLines.json");
+const codeHealthPath = resolve(srcDir, "..", "data", "codeHealth.json");
 const apiSurfacePath = resolve(srcDir, "..", "data", "apiSurface.json");
 const formalPath = resolve(srcDir, "..", "data", "formalVerification.json");
 
-describe("renderSite", () => {
-  test("renders production metadata, sitemap, and cache headers without noindex", async () => {
-    const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
+async function loadSiteInputs() {
+  const [epochs, codebase, codeHealth, apiSurface, rustCore] =
+    await Promise.all([
       loadEpochLedger(resultsDir),
       loadCodebaseLinesHistory(codebaseLinesPath),
+      loadCodeHealthHistory(codeHealthPath),
       loadApiSurfaceHistory(apiSurfacePath),
       loadRustCoreBenchmarks(rustCoreBenchmarksPath),
     ]);
-    const files = renderSite({
-      epochs,
-      codebase,
-      apiSurface,
-      rustCore,
-      environment: "production",
-    });
+  return { epochs, codebase, codeHealth, apiSurface, rustCore };
+}
+
+describe("renderSite", () => {
+  test("renders production metadata, sitemap, and cache headers without noindex", async () => {
+    const inputs = await loadSiteInputs();
+    const { epochs, apiSurface } = inputs;
+    const files = renderSite({ ...inputs, environment: "production" });
 
     const html = files.get("index.html") ?? "";
     expect(html).toContain(
@@ -58,7 +62,14 @@ describe("renderSite", () => {
     expect(html).toContain("Rust / WASM Core");
     expect(html).toContain('id="tab-core"');
     expect(html).toContain('id="core-before-after"');
-    expect(html).toContain("Codebase Lines");
+    expect(html).toContain("Codebase (");
+    expect(html).toContain('id="view-lines"');
+    expect(html).toContain('id="view-health"');
+    expect(html).toContain('id="ch-chart-tests"');
+    expect(html).toContain('id="health-duplication"');
+    expect(html).toContain('id="health-dependencies"');
+    expect(html).toContain('id="health-footprint"');
+    expect(html.match(/<div class="section-codebase">/g)).toHaveLength(1);
     expect(html).not.toContain('id="epochs-data"');
     expect(html.match(/data-insp-cp="/g)).toHaveLength(
       epochs.checkpoints.length,
@@ -101,12 +112,7 @@ describe("renderSite", () => {
   });
 
   test("renders staging with noindex meta, X-Robots-Tag header, and no canonical or sitemap", async () => {
-    const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
-      loadEpochLedger(resultsDir),
-      loadCodebaseLinesHistory(codebaseLinesPath),
-      loadApiSurfaceHistory(apiSurfacePath),
-      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-    ]);
+    const { epochs, codebase, apiSurface, rustCore } = await loadSiteInputs();
     const files = renderSite({
       epochs,
       codebase,
@@ -129,13 +135,11 @@ describe("renderSite", () => {
   });
 
   test("renders the Formal Verification tab from the committed history", async () => {
-    const [epochs, codebase, apiSurface, rustCore, formal] = await Promise.all([
-      loadEpochLedger(resultsDir),
-      loadCodebaseLinesHistory(codebaseLinesPath),
-      loadApiSurfaceHistory(apiSurfacePath),
-      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-      loadFormalVerificationHistory(formalPath),
-    ]);
+    const [{ epochs, codebase, apiSurface, rustCore }, formal] =
+      await Promise.all([
+        loadSiteInputs(),
+        loadFormalVerificationHistory(formalPath),
+      ]);
     const input = { epochs, codebase, apiSurface, rustCore };
     const html =
       renderSite({ ...input, formal, environment: "production" }).get(
@@ -244,12 +248,9 @@ describe("renderSite", () => {
   });
 
   test("renders the engine-worker panels inside the Rust / WASM Core tab", async () => {
-    const [epochs, codebase, apiSurface, rustCore, engineWorker] =
+    const [{ epochs, codebase, apiSurface, rustCore }, engineWorker] =
       await Promise.all([
-        loadEpochLedger(resultsDir),
-        loadCodebaseLinesHistory(codebaseLinesPath),
-        loadApiSurfaceHistory(apiSurfacePath),
-        loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+        loadSiteInputs(),
         loadEngineWorkerLedger(
           resolve(resultsDir, "engine-worker", "benchmarks.json"),
         ),

@@ -373,6 +373,8 @@ export interface EngineQueryMethods {
     documentId: string,
     options?: EngineFindDocumentSummaryOptions,
   ): EngineWasmDocumentSummary | null;
+  /** Final void update IDs recorded by the active judge for one remote document. */
+  listDocumentFinalVoidUpdateIds(documentId: string): string[];
   searchDocumentsDetailed(
     options: EngineSearchDocumentsDetailedInput,
   ): EngineSearchDocumentsDetailedResult;

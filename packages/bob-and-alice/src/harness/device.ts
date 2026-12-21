@@ -1,20 +1,18 @@
-import {
-  type ContainerContentsStore,
-  createEngineRuntimeShell,
-  type DeviceFirstContainerContents,
-  type EngineClient,
-  type SessionContext,
-  type Tearleads,
+import type {
+  ContainerContentsStore,
+  DeviceFirstContainerContents,
+  EngineClient,
+  SessionContext,
+  Tearleads,
 } from "@tearleads/client-sdk";
-import { renewSessionViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineCompletedDownloadItem } from "@tearleads/core/engine-wasm";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import {
+  createDeviceRuntimeShell,
   createDeviceStorage,
-  createEngineBackedBlobStore,
   type EngineDeviceStorage,
   type EnrolledDeviceCrypto,
   exportDeviceBackupBytes,
@@ -126,21 +124,7 @@ export class Device {
     let shell!: Tearleads;
     try {
       engine = await openDeviceEngineClient(storage, origin, online);
-      shell = createEngineRuntimeShell({
-        apiBaseUrl: storage.transport.origin,
-        blobStore: createEngineBackedBlobStore(engine),
-        identityTrustDomain: origin,
-        logger: {
-          log: () => undefined,
-          logError: (message, cause) => storage.errors.push({ cause, message }),
-        },
-        onSecurityIncident: (incident) => {
-          storage.incidents.push(incident);
-        },
-        onSessionExpired: async () =>
-          renewSessionViaEngine(engine, shell, origin),
-        online,
-      });
+      shell = createDeviceRuntimeShell({ engine, online, origin, storage });
       if (!online) shell.network.setMode("offline");
       if (keys) {
         await shell.identity.setKeyPairs(keys);

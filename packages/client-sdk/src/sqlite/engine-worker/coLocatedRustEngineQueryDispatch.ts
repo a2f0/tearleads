@@ -56,7 +56,12 @@ type IdentityOrQueryCommand = Extract<
 
 type DocumentDigestCommand = Extract<
   LocalQueryCommand,
-  { readonly method: "digestDocumentFolders" | "digestDocuments" }
+  {
+    readonly method:
+      | "digestDocumentFolders"
+      | "digestDocuments"
+      | "listDocumentFinalVoidUpdateIds";
+  }
 >;
 
 type QueueOrThumbnailCommand = Exclude<
@@ -193,6 +198,11 @@ function dispatchDocumentDigest<M extends DispatchMode>(
         folders,
         kind: "documentFolderDigests",
       }));
+    case "listDocumentFinalVoidUpdateIds":
+      return finish(
+        engine.listDocumentFinalVoidUpdateIds(request.documentId),
+        (updateIds) => ({ kind: "documentFinalVoidUpdateIds", updateIds }),
+      );
   }
 }
 
@@ -278,6 +288,7 @@ function dispatchLocalQuery<M extends DispatchMode>(
       return dispatchQueueOrThumbnail(engine, request, finish);
     case "digestDocuments":
     case "digestDocumentFolders":
+    case "listDocumentFinalVoidUpdateIds":
       return dispatchDocumentDigest(engine, request, finish);
     default:
       return dispatchIdentityOrQuery(engine, request, finish);
