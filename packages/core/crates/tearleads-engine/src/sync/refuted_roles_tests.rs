@@ -40,12 +40,12 @@ use crate::editing::{
 use crate::sync_container_test_helpers::UserActor;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
-const NOW: &str = "2026-12-19T00:00:00.000Z";
-const LATER: &str = "2026-12-19T00:00:01.000Z";
-const ROLE: &str = "sys_v1_role";
+pub(super) const NOW: &str = "2026-12-19T00:00:00.000Z";
+pub(super) const LATER: &str = "2026-12-19T00:00:01.000Z";
+pub(super) const ROLE: &str = "sys_v1_role";
 
 /// A device that stored a false role for `looks-real`, as an older version did.
-fn open_db() -> NativeSqliteConnection {
+pub(super) fn open_db() -> NativeSqliteConnection {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
     seed_container(&mut db, "root", "org-1", None, true);
@@ -62,7 +62,11 @@ fn set_role(db: &mut NativeSqliteConnection, slot: Option<&str>) {
     upsert_container(db, &folder).unwrap();
 }
 
-fn add_note(db: &mut NativeSqliteConnection, server_id: Option<&str>, container_id: &str) {
+pub(super) fn add_note(
+    db: &mut NativeSqliteConnection,
+    server_id: Option<&str>,
+    container_id: &str,
+) {
     seed_document_stub(db, DOCUMENTS_APP_KIND, "note", "doc-note");
     let mut note = get_document(db, DOCUMENTS_APP_KIND, "note")
         .unwrap()
@@ -109,7 +113,11 @@ fn queue_move(db: &mut NativeSqliteConnection) {
     assert_eq!(moved.primary_container_id, "looks-real");
 }
 
-fn read_head_of(db: &mut NativeSqliteConnection, container_id: &str, slot: Option<&str>) {
+pub(super) fn read_head_of(
+    db: &mut NativeSqliteConnection,
+    container_id: &str,
+    slot: Option<&str>,
+) {
     let state = json!({
         "containerId": container_id, "organizationId": "org-1", "parentContainerId": "root",
         "metadataDocumentId": format!("meta-{container_id}"), "systemSlot": slot,
@@ -122,7 +130,7 @@ fn read_signed_head(db: &mut NativeSqliteConnection, slot: Option<&str>) {
     read_head_of(db, "looks-real", slot);
 }
 
-fn assert_refuted_intent(intent: &LocalIntentRecord) {
+pub(super) fn assert_refuted_intent(intent: &LocalIntentRecord) {
     assert_eq!(intent.sync_status, LocalIntentSyncStatus::Blocked);
     assert_eq!(
         intent.failure_code.as_deref(),
@@ -130,13 +138,13 @@ fn assert_refuted_intent(intent: &LocalIntentRecord) {
     );
 }
 
-fn queued_move(db: &mut NativeSqliteConnection) -> LocalIntentRecord {
+pub(super) fn queued_move(db: &mut NativeSqliteConnection) -> LocalIntentRecord {
     get_local_intent(db, LocalIntentLane::DocumentPlacement, "doc-note")
         .unwrap()
         .unwrap()
 }
 
-fn shown_in(db: &mut NativeSqliteConnection) -> Option<String> {
+pub(super) fn shown_in(db: &mut NativeSqliteConnection) -> Option<String> {
     get_document_projection(db, "note")
         .unwrap()
         .unwrap()

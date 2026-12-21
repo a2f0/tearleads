@@ -99,7 +99,7 @@ pub fn list_unsent_moves_into_container<S: StoragePort + ?Sized>(
              AND COALESCE(li.hold_kind, '') NOT IN (?2, ?3)
              AND (EXISTS (SELECT 1 FROM "document_intent_link_targets" t
                           WHERE t.intent_id = li.id AND t.container_id = ?1
-                            AND t.operation = 'link')
+                            AND t.operation IN ('link', 'keep'))
                OR (li.target_container_id = ?1
                    AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" t
                                    WHERE t.intent_id = li.id)))
@@ -329,9 +329,9 @@ pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized
         .collect()
 }
 
-/// Lists parent folders of refuted folders whose lost role still has no signed
-/// owner in the same organization and whose parent-lane watermark was cleared
-/// for a full re-listing.
+/// Lists parent folders (and organization roots) of refuted folders whose lost
+/// role still has no signed owner in the same organization and whose
+/// parent-lane watermark was cleared for a full re-listing.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -340,23 +340,28 @@ pub fn list_parents_seeking_refuted_roles<S: StoragePort + ?Sized>(
 ) -> Result<Vec<String>, RepoError> {
     query_ids(
         storage,
-        r#"SELECT DISTINCT c.parent_id FROM "refuted_container_roles" r
-           INNER JOIN "containers" c ON c.id = r.container_id
+        r#"SELECT DISTINCT p.id FROM "refuted_container_roles" r
+           LEFT JOIN "containers" c ON c.id = r.container_id
+           LEFT JOIN "container_sync_watermarks" co
+             ON co.lane_kind = 'container_organization' AND co.lane_id = r.container_id
+           INNER JOIN "containers" p
+             ON p.id = c.parent_id
+             OR (p.parent_id IS NULL
+                 AND p.organization_id = COALESCE(NULLIF(c.organization_id, ''), co.watermark_id))
            WHERE r.is_believed = 1
-             AND c.parent_id IS NOT NULL AND c.parent_id <> ''
              AND NOT EXISTS (
                SELECT 1 FROM "containers" owner
-               WHERE owner.organization_id = c.organization_id
+               WHERE owner.organization_id = p.organization_id
                  AND owner.system_slot = r.system_slot
              )
              AND NOT EXISTS (
                SELECT 1 FROM "container_sync_watermarks" w
                WHERE w.lane_kind = 'container_parent'
-                 AND w.lane_id = ('parent:' || c.parent_id)
+                 AND w.lane_id = ('parent:' || p.id)
              )
-           ORDER BY c.parent_id ASC"#,
+           ORDER BY p.id ASC"#,
         &[],
         "containers",
-        "parent_id",
+        "id",
     )
 }

@@ -151,6 +151,22 @@ impl WasmSyncRuntime {
         self.engine.request_local_intents_replay();
     }
 
+    fn settle_skipped_name_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        admitted: &AdmittedLane,
+        container_id: &str,
+        document_id: &str,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> LaneStartOutcome {
+        self.engine.settle_lane(&admitted.key, admitted.token);
+        if self.on_container_name_synced(host, container_id, document_id, now_ms) {
+            effects.push(crate::sync_step_lanes::live_sync_invalidation_effect());
+        }
+        LaneStartOutcome::Settled
+    }
+
     pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -168,9 +184,14 @@ impl WasmSyncRuntime {
         {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine.settle_lane(&admitted.key, admitted.token);
-            self.on_container_name_synced(host, container_id, document_id, now_ms);
-            return Ok(LaneStartOutcome::Settled);
+            return Ok(self.settle_skipped_name_sync(
+                host,
+                admitted,
+                container_id,
+                document_id,
+                now_ms,
+                effects,
+            ));
         }
         if crate::sync_intent_eligible::has_unsynced_container_create_intent(
             &mut storage,
@@ -178,9 +199,14 @@ impl WasmSyncRuntime {
         )
         .map_err(crate::cmd_errors::sync_err)?
         {
-            self.engine.settle_lane(&admitted.key, admitted.token);
-            self.on_container_name_synced(host, container_id, document_id, now_ms);
-            return Ok(LaneStartOutcome::Settled);
+            return Ok(self.settle_skipped_name_sync(
+                host,
+                admitted,
+                container_id,
+                document_id,
+                now_ms,
+                effects,
+            ));
         }
         // A listing may have named a document that the signed head then refuted.
         let held = get_container(&mut storage, container_id)
@@ -188,9 +214,14 @@ impl WasmSyncRuntime {
             .flatten()
             .and_then(|folder| folder.metadata_document_id);
         if held.is_some_and(|held| held != document_id) {
-            self.engine.settle_lane(&admitted.key, admitted.token);
-            self.on_container_name_synced(host, container_id, document_id, now_ms);
-            return Ok(LaneStartOutcome::Settled);
+            return Ok(self.settle_skipped_name_sync(
+                host,
+                admitted,
+                container_id,
+                document_id,
+                now_ms,
+                effects,
+            ));
         }
         let doubtful_orgs = if get_document_purge_checkpoint(&mut storage, document_id)
             .map_err(crate::cmd_errors::repo_err)?
@@ -198,16 +229,26 @@ impl WasmSyncRuntime {
         {
             match self.resolve_doubtful_deletion_orgs(&mut storage, document_id, false)? {
                 DoubtfulAdmission::NotDoubtful => {
-                    self.engine.settle_lane(&admitted.key, admitted.token);
-                    self.on_container_name_synced(host, container_id, document_id, now_ms);
-                    return Ok(LaneStartOutcome::Settled);
+                    return Ok(self.settle_skipped_name_sync(
+                        host,
+                        admitted,
+                        container_id,
+                        document_id,
+                        now_ms,
+                        effects,
+                    ));
                 }
                 DoubtfulAdmission::AllPaused => {
                     self.engine
                         .park_lane(admitted.key.clone(), admitted.kind.clone());
-                    self.engine.settle_lane(&admitted.key, admitted.token);
-                    self.on_container_name_synced(host, container_id, document_id, now_ms);
-                    return Ok(LaneStartOutcome::Settled);
+                    return Ok(self.settle_skipped_name_sync(
+                        host,
+                        admitted,
+                        container_id,
+                        document_id,
+                        now_ms,
+                        effects,
+                    ));
                 }
                 DoubtfulAdmission::Check(orgs) => Some(orgs),
             }

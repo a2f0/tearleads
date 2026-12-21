@@ -285,6 +285,7 @@ impl WasmSyncRuntime {
         for parent_id in list_parents_seeking_refuted_roles(&mut storage).unwrap_or_default() {
             self.engine.request_container_crawl(Some(parent_id));
         }
+        self.enqueue_owed_document_lanes(host);
         self.release_held_documents_for_confirmed_folders(host, now_ms, effects);
     }
 }

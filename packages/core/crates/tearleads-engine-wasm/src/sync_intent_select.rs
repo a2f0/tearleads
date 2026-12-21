@@ -102,7 +102,7 @@ where
         );
         // An error would roll the corrected role back with everything else.
         let out = match promoted {
-            Err(SyncError::FolderRoleRefuted) => return Ok(json!({ "outcome": "create_held" })),
+            Err(SyncError::FolderRoleRefuted) => return Ok(json_obj! { "outcome": "create_held" }),
             other => other?,
         };
         Ok(match out {

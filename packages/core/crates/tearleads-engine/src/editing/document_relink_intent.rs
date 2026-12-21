@@ -250,11 +250,15 @@ pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(
         .unwrap_or_default();
     let mut restored = current_links.clone();
     if targets.is_empty() {
-        if let Some(ref src) = prev.source_container_id
-            && src != &prev.target_container_id
-        {
+        let src = prev
+            .source_container_id
+            .as_deref()
+            .filter(|s| !s.is_empty());
+        if !prev.target_container_id.is_empty() && src != Some(prev.target_container_id.as_str()) {
             let _ = restored.remove(&prev.target_container_id);
-            let _ = restored.insert(src.clone());
+        }
+        if let Some(src) = src {
+            let _ = restored.insert(src.to_owned());
         }
         return Ok(restored);
     }

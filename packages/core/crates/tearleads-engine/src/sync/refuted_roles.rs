@@ -11,7 +11,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::containers::{get_container, list_all_containers};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::REFUTED_FOLDER_ROLE_REFUSAL_CODE;
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, RecordIntentErrorCas, abandon_container_move_intent_cas,
@@ -121,17 +122,23 @@ pub(super) fn withdraw_work_for_lost_role<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), RepoError> {
     save_refuted_container_role(tx, container_id, lost_slot)?;
-    if let Some(parent_id) = get_container(tx, container_id)?
-        .and_then(|held| held.parent_id)
-        .filter(|pid| !pid.is_empty())
-    {
-        let _ = delete_container_sync_watermark(tx, &ContainerSyncLane::Parent(Some(parent_id)))?;
+    if let Some(held) = get_container(tx, container_id)? {
+        if let Some(parent_id) = held.parent_id.filter(|pid| !pid.is_empty()) {
+            let _ =
+                delete_container_sync_watermark(tx, &ContainerSyncLane::Parent(Some(parent_id)))?;
+        }
+        for root in list_all_containers(tx)? {
+            if root.parent_id.is_none() && root.organization_id == held.organization_id {
+                let _ =
+                    delete_container_sync_watermark(tx, &ContainerSyncLane::Parent(Some(root.id)))?;
+            }
+        }
     }
     for document_id in list_unsent_moves_into_container(tx, container_id)? {
         if let Some(intent) =
             get_local_intent(tx, LocalIntentLane::DocumentPlacement, &document_id)?
         {
-            withdraw_move(tx, &intent, now_iso)?;
+            withdraw_move(tx, &intent, container_id, now_iso)?;
         }
     }
     for subject_id in list_unsent_container_intents_into_container(
@@ -230,6 +237,7 @@ fn withdraw_container_move<S: StoragePort + ?Sized>(
 fn withdraw_move<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent: &LocalIntentRecord,
+    refuted_container_id: &str,
     now_iso: &str,
 ) -> Result<(), RepoError> {
     let parked = park_refuted_intent(tx, LocalIntentLane::DocumentPlacement, intent, now_iso)?;
@@ -240,8 +248,15 @@ fn withdraw_move<S: StoragePort + ?Sized>(
             Err(EditingError::Repo(err)) => return Err(err),
             Err(other) => return Err(RepoError::InvalidInput(other.to_string())),
         };
+    let has_keep_for_refuted = list_intent_link_targets(tx, std::slice::from_ref(&intent.id))?
+        .remove(&intent.id)
+        .unwrap_or_default()
+        .iter()
+        .any(|t| {
+            t.container_id == refuted_container_id && t.operation == IntentLinkOperation::Keep
+        });
     let restored = invert_placement_intent_links(tx, intent, &links)?;
-    let mut can_go_back = parked && !restored.is_empty();
+    let mut can_go_back = parked && !has_keep_for_refuted && !restored.is_empty();
     for container_id in restored.difference(&links) {
         can_go_back = can_go_back && get_container(tx, container_id)?.is_some();
     }

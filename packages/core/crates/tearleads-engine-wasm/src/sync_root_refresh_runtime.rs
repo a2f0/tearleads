@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
-    ClaimedContainerRole, find_container_role_claim, list_claimed_child_roles,
-    list_container_role_claims,
+    ClaimedContainerRole, find_container_role_claim, is_container_identity_proven,
+    list_claimed_child_roles, list_container_role_claims,
 };
 use tearleads_client::repos::containers::{get_container, list_all_containers};
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
@@ -277,24 +277,31 @@ impl WasmSyncRuntime {
         let Some(folder) = folder else {
             return false;
         };
+        let is_proven_owner = is_settled
+            && (folder.server_created_at.is_none()
+                || is_container_identity_proven(&mut storage, &folder).unwrap_or(false));
         let Some(parent_id) = folder
             .parent_id
-            .filter(|_| was_claim_settled || folder.system_slot.is_some())
+            .filter(|_| was_claim_settled || (is_proven_owner && folder.system_slot.is_some()))
         else {
             return false;
         };
         let is_released =
             reconcile_slot_taken_intents_for_parent(&mut storage, &parent_id, &now_iso);
-        let is_any_document_released = folder.system_slot.as_deref().is_some_and(|slot| {
-            release_held_for_folder(
-                host,
-                &mut storage,
-                container_id,
-                &folder.organization_id,
-                slot,
-                &now_iso,
-            )
-        });
+        let is_any_document_released = if is_proven_owner {
+            folder.system_slot.as_deref().is_some_and(|slot| {
+                release_held_for_folder(
+                    host,
+                    &mut storage,
+                    container_id,
+                    &folder.organization_id,
+                    slot,
+                    &now_iso,
+                )
+            })
+        } else {
+            false
+        };
         if is_released || is_any_document_released || self.has_runnable_intent(host) {
             self.intent_replay_wait = IntentReplayWaitState::Idle;
             self.engine.request_local_intents_replay();

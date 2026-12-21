@@ -32,7 +32,7 @@ use crate::sync_intent_select::{
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
-use crate::sync_state::DriverEvent;
+use crate::sync_state::{DriverEvent, IntentReplayWaitState};
 use crate::sync_step_lanes::push_refusal_effect;
 
 /// Work item executed on the structural `LocalIntents` replay lane.
@@ -85,11 +85,11 @@ impl WasmSyncRuntime {
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_none() {
-            self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::WaitingCredentials;
+            self.intent_replay_wait = IntentReplayWaitState::WaitingCredentials;
             self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
-        self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
+        self.intent_replay_wait = IntentReplayWaitState::Idle;
 
         let now_iso = format_epoch_ms_iso(now_ms);
         self.release_abandoned_births(host, now_ms, effects)
@@ -102,8 +102,7 @@ impl WasmSyncRuntime {
                 parent_id,
                 cooldown_retry_at,
             } => {
-                self.intent_replay_wait =
-                    crate::sync_state::IntentReplayWaitState::WaitingParentListing;
+                self.intent_replay_wait = IntentReplayWaitState::WaitingParentListing;
                 self.engine.request_container_crawl(Some(parent_id));
                 self.engine.settle_lane(&admitted.key, admitted.token);
                 if let Some(retry_at_ms) = cooldown_retry_at {
@@ -335,13 +334,12 @@ impl WasmSyncRuntime {
         }
         if matches!(
             payload.get("outcome").and_then(Value::as_str),
-            Some("parked" | "settled" | "superseded" | "create_conflict")
+            Some("parked" | "settled" | "superseded" | "create_conflict" | "create_held")
         ) {
             self.enqueue_owed_document_lanes(host);
         }
         if let Some(slot_parent) = payload.get("slotTakenParentId").and_then(Value::as_str) {
-            self.intent_replay_wait =
-                crate::sync_state::IntentReplayWaitState::WaitingParentListing;
+            self.intent_replay_wait = IntentReplayWaitState::WaitingParentListing;
             self.engine
                 .request_container_crawl(Some(slot_parent.to_owned()));
         }
