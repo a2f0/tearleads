@@ -452,6 +452,9 @@ describe("isRetryableEnrollmentError", () => {
       remoteEnrollError("keying verification refused (Rollback)"),
       remoteEnrollError("protocol error: bad state"),
       remoteEnrollError("crypto error: invalid key"),
+      remoteEnrollError(
+        "The server returned no device history for this account; refusing to start a new one.",
+      ),
       new Error("unexpected invariant failure"),
     ];
     for (const error of permanent) {

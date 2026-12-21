@@ -130,12 +130,26 @@ fn recover_with_seed_phrase_enrolls_device_and_rotates_on_remove_other_devices()
     let parsed = read_seed_phrase(VALID_TEST_PHRASE).unwrap();
     let derived = derive_identity_key_pairs(&parsed.entropy).unwrap();
     assert_eq!(derived.signing_public_key.len(), 2592);
+    let root = crate::auth::device_enrollment::RootKeyMaterial {
+        signing_public_key: derived.signing_public_key,
+        signing_secret_key: derived.signing_secret_key,
+        recovery_public_key: derived.encapsulation_public_key,
+        recovery_secret_key: derived.encapsulation_secret_key,
+    };
 
     let dir1 = TempTestDir::new("recover-dev1");
     let mut db1 = open_chacha_db(&dir1, "db1.sqlite", 0x22);
     let mut http = RecoveryTestServer::new(TEST_USER_ID);
     let clock = FixedClock(1_775_044_800_000);
     let mut rng = TestRng(21);
+    let _ = http.chain.seed_genesis(
+        TEST_USER_ID,
+        &root,
+        &mut rng,
+        Some("Genesis Desktop"),
+        None,
+        NOW_ISO,
+    );
     let crypto = PureRustBulkCrypto;
 
     let dev1_id = {
@@ -157,7 +171,7 @@ fn recover_with_seed_phrase_enrolls_device_and_rotates_on_remove_other_devices()
             panic!("expected Recovered");
         };
         assert_eq!(rec.authenticated.session.user_id, TEST_USER_ID);
-        assert_eq!(rec.chain_version, 1);
+        assert_eq!(rec.chain_version, 2);
         assert_eq!(rec.key_epoch, 1);
         assert_eq!(rec.removed_device_count, 0);
         assert_eq!(rec.enrollment.status, DeviceEnrollmentStatus::Enrolled);
@@ -197,9 +211,9 @@ fn recover_with_seed_phrase_enrolls_device_and_rotates_on_remove_other_devices()
         panic!("expected second Recovered");
     };
     assert_ne!(rec2.enrollment.device_id, dev1_id);
-    assert_eq!(rec2.chain_version, 2);
+    assert_eq!(rec2.chain_version, 3);
     assert_eq!(rec2.key_epoch, 2);
-    assert_eq!(rec2.removed_device_count, 1);
+    assert_eq!(rec2.removed_device_count, 2);
     assert_eq!(rec2.key_epoch_secrets.len(), 2);
     let pending_rot = get_pending_personal_org_rotation(&mut db2, API_ORIGIN, TEST_USER_ID)
         .unwrap()

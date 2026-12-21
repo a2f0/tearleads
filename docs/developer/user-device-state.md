@@ -427,9 +427,9 @@ user may instead destroy the local identity.
 After a sign-in that is not a renewal, the engine runs the enrollment check
 ([`device_enrollment.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_enrollment.rs)):
 
-- A user with no chain (legacy/pre-chain root sign-in fallback, since normal
-  registration commits genesis atomically): the install generates device keys
-  and a first key epoch, and commits a root-signed genesis.
+- A user with no chain: refused (`EmptyDeviceChain`). Registration commits
+  genesis version 1 atomically with the user, so neither enrollment nor
+  seed-phrase recovery ever signs a second version 1 against an empty chain.
 - A chain that already names this install: a head still at its checkpoint,
   as `POST /auth/verify` reports it, confirms the enrollment; a moved chain is
   verified against the checkpoint and held keys and its key epochs unwrapped.

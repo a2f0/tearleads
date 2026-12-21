@@ -3,12 +3,27 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::RngPort;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::{
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::auth::device_enrollment::{encode_key_epoch_secrets, self_pin_root_identity};
+use tearleads_engine::auth::device_keys::{
+    AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, author_user_device_state,
+    generate_user_device_keys,
+};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
+use zeroize::Zeroizing;
 
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
@@ -36,6 +51,91 @@ impl RootKeys {
     }
 }
 
+/// Registers the founding genesis (v1) device directly in `host`'s database
+/// and `server`, mirroring production `POST /auth/register`.
+fn register_genesis_device(
+    host: &NativeCallbackHost,
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) {
+    let origin = "https://api.tearleads.test";
+    let now_iso = "2026-04-01T12:00:00.000Z";
+    let verify_key = decode_canonical_base64(&keys.verify).unwrap();
+    let signing_secret = Zeroizing::new(decode_canonical_base64(&keys.sign).unwrap());
+    let recovery_public = decode_canonical_base64(&keys.encap).unwrap();
+    let mut rng = HostRng::new(host);
+    let device_keys = generate_user_device_keys(&mut rng).unwrap();
+    let mut epoch1_secret = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *epoch1_secret).unwrap();
+    let add_spec = AuthoredDeviceSpec {
+        device_id: &device_keys.device_id,
+        signing_public_key: &device_keys.signing_public_key,
+        encapsulation_public_key: &device_keys.encapsulation_public_key,
+        label: Some("Founder Root"),
+        descriptor: None,
+    };
+    let empty_labels = tearleads_core::canonical::StringMap::new();
+    let authored = author_user_device_state(
+        &PureRustBulkCrypto,
+        &mut rng,
+        &AuthorDeviceStateInput {
+            user_id: TEST_USER_ID,
+            root_signing_public_key: &verify_key,
+            root_recovery_public_key: &recovery_public,
+            previous: None,
+            add_devices: &[add_spec],
+            remove_device_ids: &[],
+            update_device_labels: &empty_labels,
+            update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
+            key_epoch_secrets: &[*epoch1_secret],
+            signer: DeviceStateSigner::Root {
+                signing_secret_key: &signing_secret,
+            },
+            signed_at: now_iso,
+        },
+    )
+    .unwrap();
+    let (status, _) = server
+        .handle_auth_and_chain("PUT", "/auth/device-state", &authored.bundle_json)
+        .unwrap();
+    assert_eq!(status, 200);
+    let mut storage = HostStoragePort::new(host);
+    let _ = self_pin_root_identity(
+        &mut storage,
+        origin,
+        TEST_USER_ID,
+        &verify_key,
+        &recovery_public,
+        now_iso,
+    )
+    .unwrap();
+    let checkpoint = UserDeviceChainCheckpoint {
+        identity_trust_domain: origin.to_owned(),
+        user_id: TEST_USER_ID.to_owned(),
+        root_signing_key_fingerprint: authored.head_state.root_signing_key_fingerprint.clone(),
+        root_recovery_key_fingerprint: authored.head_state.root_recovery_key_fingerprint.clone(),
+        version: i64::from(authored.version),
+        state_hash: authored.state_hash.clone(),
+        updated_at: now_iso.to_owned(),
+    };
+    let _ = advance_user_device_chain_checkpoint(&mut storage, &checkpoint).unwrap();
+    let row = UserDeviceEnrollment {
+        identity_trust_domain: origin.to_owned(),
+        user_id: TEST_USER_ID.to_owned(),
+        status: DeviceEnrollmentStatus::Enrolled,
+        device_id: device_keys.device_id,
+        signing_public_key: encode_canonical_base64(&device_keys.signing_public_key),
+        signing_private_key: encode_canonical_base64(&device_keys.signing_secret_key),
+        encapsulation_public_key: encode_canonical_base64(&device_keys.encapsulation_public_key),
+        encapsulation_secret_key: encode_canonical_base64(&device_keys.encapsulation_secret_key),
+        key_epoch_secrets: encode_key_epoch_secrets(&[*epoch1_secret]).unwrap(),
+        chain_version: i64::from(authored.version),
+        chain_state_hash: authored.state_hash,
+        updated_at: now_iso.to_owned(),
+    };
+    let _ = save_user_device_enrollment(&mut storage, &row, false).unwrap();
+}
+
 /// Enrolls the root device of [`TEST_USER_ID`] with `server`.
 pub(crate) fn enroll_root(
     server: &mut MockAuthServer,
@@ -57,7 +157,11 @@ pub(crate) fn enroll_root(
             "provenance": "self"
         }),
     );
-    enroll_device(&host, &mut state, server, keys);
+    if server.links.is_empty() {
+        register_genesis_device(&host, server, keys);
+    } else {
+        enroll_device(&host, &mut state, server, keys);
+    }
     (host, state)
 }
 

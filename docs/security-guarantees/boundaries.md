@@ -7,7 +7,7 @@ Part of the [security guarantees](../security-guarantees.md).
 | Boundary | Protocol Defense | Residual Outside Guarantee |
 | --- | --- | --- |
 | **Compromised server** | Client-side signature, hash-chain, manifest, and target-hash verification fail closed | No universal detection of withholding, omission, split views without witnessing, or unanchored first-contact key substitution |
-| **Rollback & split-view** | Local monotonic checkpoints, exact identity pins, atomic org group directory, terminal org/container reservation | Cold-start replay of a self-consistent older org/Admins/group snapshot to a client with no checkpoint; split views without gossip or witnessing |
+| **Rollback & split-view** | Local monotonic checkpoints, exact identity pins, atomic org group directory, terminal org/container reservation | Cold-start replay of a self-consistent older org/Admins/group snapshot or user device chain to a client with no checkpoint; split views without gossip or witnessing |
 | **First-contact identity trust** | Exact durable full-bundle pins (`self`/`link`), signed `identityBundleFingerprint` in `projectionRoot`, anchored `Members` vouching chains | Observed first-sight pins for signers; careless or malicious vouching admins; unencrypted backup restore trusts backup origin |
 | **Projection rows** | Derived targets recomputed from signed manifests and verified principal policies | Clients that trust projection rows directly remain outside the guarantee |
 | **Principal shrink atomicity** | Client authors complete container batch; API compares signed `grantRoot` union and rejects incomplete batches atomically | Removed members retain already-learned historical keys |
@@ -100,6 +100,16 @@ transparency log.
 - **Cold-start limit:** A server replaying a self-consistent older organization
   policy, reserved `Admins` policy, and group policy to a device with no
   organization checkpoint still exercises the cold-start rollback limit above.
+- **Fresh-install device chain:** Without a local device-chain checkpoint, a
+  root-key sign-in or seed-phrase recovery cannot tell a replayed older device
+  chain from the current head. Extending that older head leaves a device
+  removed after it listed under a key it still holds, so keys wrapped to the
+  user from this install remain readable to a server cooperating with that
+  device. Pairing avoids this because the approving device binds the expected
+  state hash under the pairing nonce. Recovery with `removeOtherDevices` opens
+  a fresh user key epoch wrapped only to this install, though groups still need
+  to rotate. An empty device chain is always refused rather than signed as a
+  second version 1.
 
 ### First-Contact Identity-Key Substitution
 

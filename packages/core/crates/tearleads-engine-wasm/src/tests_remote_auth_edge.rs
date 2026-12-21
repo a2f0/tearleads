@@ -180,9 +180,17 @@ fn remote_auth_recover_with_seed_phrase_succeeds_redacts_secrets_and_enrolls_dev
     let parsed = read_seed_phrase(VALID_TEST_PHRASE).unwrap();
     let derived = derive_identity_key_pairs(&parsed.entropy).unwrap();
     assert_eq!(derived.signing_public_key.len(), 2592);
+    let keys = crate::tests_remote_pairing_fixtures::RootKeys {
+        verify: encode_canonical_base64(&derived.signing_public_key),
+        sign: encode_canonical_base64(&derived.signing_secret_key),
+        encap: encode_canonical_base64(&derived.encapsulation_public_key),
+        decap: encode_canonical_base64(&derived.encapsulation_secret_key),
+    };
 
-    let (host, mut state) = setup_host(TEST_USER_ID, false);
     let mut server = MockAuthServer::new(TEST_USER_ID);
+    let _genesis = crate::tests_remote_pairing_fixtures::enroll_root(&mut server, &keys);
+    let (host, mut state) = setup_host(TEST_USER_ID, false);
+    host.start_rng_at(2_000_001);
 
     // Refused locally without claimToken before any HTTP.
     let no_ct = call_raw(
@@ -292,4 +300,59 @@ fn login_reports_session_install_skipped_on_user_id_mismatch() {
         "user_id_mismatch"
     );
     assert_eq!(done["authenticated"], false);
+}
+
+#[test]
+fn remote_auth_enroll_and_recovery_refuse_empty_device_chain() {
+    let keys = crate::tests_remote_pairing_fixtures::RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let (host, mut state) = setup_host(TEST_USER_ID, true);
+    let enroll_start = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "enrollDevice",
+            "userId": TEST_USER_ID,
+            "signingPublicKeyBase64": keys.verify,
+            "signingSecretKeyBase64": keys.sign,
+            "recoveryPublicKeyBase64": keys.encap,
+            "recoverySecretKeyBase64": keys.decap,
+            "label": "Fresh Laptop",
+        }),
+    );
+    let enroll_done = drive_workflow(&host, &mut state, &mut server, enroll_start);
+    let enroll_wf = &enroll_done["lastWorkflowResult"];
+    assert_eq!(enroll_wf["ok"], false, "{enroll_wf}");
+    let enroll_err = enroll_wf["error"].as_str().unwrap_or("");
+    assert!(
+        enroll_err.contains("no device history"),
+        "expected sensible user-facing refusal, got: {enroll_err}"
+    );
+    assert!(!enroll_err.starts_with("protocol error:"));
+    assert_eq!(server.links.len(), 0);
+
+    let (rec_host, mut rec_state) = setup_host(TEST_USER_ID, false);
+    let rec_start = call_ok(
+        &rec_host,
+        &mut rec_state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "recoverWithSeedPhrase",
+            "seedPhrase": VALID_TEST_PHRASE,
+            "label": "Recovered Laptop",
+            "claimToken": CLAIM_TOKEN,
+        }),
+    );
+    let rec_done = drive_workflow(&rec_host, &mut rec_state, &mut server, rec_start);
+    let rec_wf = &rec_done["lastWorkflowResult"];
+    assert_eq!(rec_wf["ok"], false, "{rec_wf}");
+    let rec_err = rec_wf["error"].as_str().unwrap_or("");
+    assert!(
+        rec_err.contains("no device history"),
+        "expected sensible user-facing refusal, got: {rec_err}"
+    );
+    assert!(!rec_err.starts_with("protocol error:"));
+    assert_eq!(server.links.len(), 0);
+    assert_eq!(rec_done["authenticated"], false);
 }

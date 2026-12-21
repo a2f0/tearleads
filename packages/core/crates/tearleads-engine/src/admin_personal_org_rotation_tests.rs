@@ -63,32 +63,37 @@ pub(crate) fn setup_with_admin_grants(
                   chain: &mut StatefulDeviceChainHttp,
                   rng: &mut TestRng,
                   label: &str| {
-        let mut client = SyncHttpClient::new(ORIGIN, chain, &clock).unwrap();
-        client
-            .set_session(SessionContext {
-                user_id: ALICE.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
-            .unwrap();
+        let outcome = if chain.links.is_empty() {
+            chain.seed_genesis_for_db(db, ORIGIN, ALICE, &root, rng, Some(label), None, NOW_ISO)
+        } else {
+            let mut client = SyncHttpClient::new(ORIGIN, chain, &clock).unwrap();
+            client
+                .set_session(SessionContext {
+                    user_id: ALICE.to_owned(),
+                    token: "tok".to_owned(),
+                    issued_at_ms: clock.0,
+                    login_ws_ticket: None,
+                })
+                .unwrap();
+            enroll_user_device(
+                db,
+                &mut client,
+                &PureRustBulkCrypto,
+                rng,
+                ALICE,
+                &root,
+                Some(label),
+                None,
+                NOW_ISO,
+            )
+            .unwrap()
+        };
         let DeviceEnrollmentOutcome::Enrolled {
             enrollment,
             chain_state_hash,
             key_epoch_secrets,
             ..
-        } = enroll_user_device(
-            db,
-            &mut client,
-            &PureRustBulkCrypto,
-            rng,
-            ALICE,
-            &root,
-            Some(label),
-            None,
-            NOW_ISO,
-        )
-        .unwrap()
+        } = outcome
         else {
             panic!("expected enrolled");
         };

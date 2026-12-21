@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use tearleads_client::ports::ClockPort;
+use tearleads_client::ports::{ClockPort, RngPort};
 use tearleads_client::repos::device_enrollments::{
     UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -23,6 +23,8 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_proto::Message;
 use tearleads_proto::engine::v1 as pb;
+
+use crate::app_device_genesis::register_genesis_device;
 
 use crate::app_host::{AppBlobs, AppHost};
 use crate::app_network::{AppNetwork, Arrival};
@@ -98,7 +100,8 @@ pub(crate) fn lock_server(
 
 impl AppDevice {
     /// Installs the app on a new device and enrolls it with the user's root
-    /// identity. Sync starts with [`Self::start_sync`].
+    /// identity (or seeds genesis v1 when `is_genesis` is `true`, mirroring
+    /// `POST /auth/register`). Sync starts with [`Self::start_sync`].
     pub(crate) fn install(
         name: &str,
         user: &AppUser,
@@ -106,9 +109,10 @@ impl AppDevice {
         clock: &SimClock,
         mut rng: SimRng,
         database: PathBuf,
+        is_genesis: bool,
     ) -> Result<Self, SimError> {
         let mut database_key = [0_u8; 32];
-        tearleads_client::ports::RngPort::fill_bytes(&mut rng, &mut database_key)?;
+        RngPort::fill_bytes(&mut rng, &mut database_key)?;
         let blobs = AppBlobs::default();
         let mut device = Self {
             name: name.to_owned(),
@@ -131,11 +135,11 @@ impl AppDevice {
             app: None,
         };
         device.open()?;
-        device.enroll()?;
+        device.enroll(is_genesis)?;
         Ok(device)
     }
 
-    fn enroll(&mut self) -> Result<(), SimError> {
+    fn enroll(&mut self, is_genesis: bool) -> Result<(), SimError> {
         let mut client = SyncHttpClient::new(SIM_API_ORIGIN, self.network.http(), &self.clock)?;
         client.set_session(SessionContext {
             user_id: self.user.user_id.clone(),
@@ -144,18 +148,30 @@ impl AppDevice {
             login_ws_ticket: None,
         })?;
         let app = self.app.as_mut().ok_or_else(closed)?;
-        enroll_user_device(
-            app.engine.host.database()?,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut self.rng,
-            &self.user.user_id,
-            &self.user.root_keys,
-            Some(&self.name),
-            None,
-            &self.clock.now_iso(),
-        )?;
-        Ok(())
+        let now_iso = self.clock.now_iso();
+        if is_genesis {
+            register_genesis_device(
+                app.engine.host.database()?,
+                &mut client,
+                &mut self.rng,
+                &self.user,
+                &self.name,
+                &now_iso,
+            )
+        } else {
+            enroll_user_device(
+                app.engine.host.database()?,
+                &mut client,
+                &PureRustBulkCrypto,
+                &mut self.rng,
+                &self.user.user_id,
+                &self.user.root_keys,
+                Some(&self.name),
+                None,
+                &now_iso,
+            )?;
+            Ok(())
+        }
     }
 
     /// The device's enrollment as the app stored it.

@@ -106,55 +106,57 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let snap = fetch_optional_verified_device_chain_unpersisted(
+    let Some(snap) = fetch_optional_verified_device_chain_unpersisted(
         storage,
         client,
         user_id,
         &root_keys.signing_public_key,
         &root_keys.recovery_public_key,
         now_iso,
-    )?;
-    let prior_secrets = match snap.as_ref() {
-        None => Vec::new(),
-        Some(s) => match fetch_and_open_user_device_keys(
-            client,
-            crypto,
-            &s.chain,
-            &s.head_state,
-            &root_keys.recovery_secret_key,
-        ) {
-            Ok(rec) => rec.secrets_by_epoch.into_values().collect(),
-            Err(err) if can_retry && is_stale_device_chain_head_key_error(&err) => {
-                return Ok(None);
-            }
-            Err(err) => return Err(err),
-        },
+    )?
+    else {
+        return Err(SyncError::EmptyDeviceChain);
     };
+    let prior_secrets: Vec<Zeroizing<[u8; 32]>> = match fetch_and_open_user_device_keys(
+        client,
+        crypto,
+        &snap.chain,
+        &snap.head_state,
+        &root_keys.recovery_secret_key,
+    ) {
+        Ok(rec) => rec.secrets_by_epoch.into_values().collect(),
+        Err(err) if can_retry && is_stale_device_chain_head_key_error(&err) => {
+            return Ok(None);
+        }
+        Err(err) => return Err(err),
+    };
+    if prior_secrets.is_empty() {
+        return Err(SyncError::protocol(
+            "verified device chain yielded no user key epochs",
+        ));
+    }
 
     let stored = get_user_device_enrollment(storage, api_origin, user_id)?;
-    if let Some(adopted) = adopt_active_local_device(
-        stored.as_ref(),
-        snap.as_ref(),
-        &prior_secrets,
-        remove_other_devices,
-    )? {
+    if let Some(adopted) =
+        adopt_active_local_device(stored.as_ref(), &snap, &prior_secrets, remove_other_devices)?
+    {
         return Ok(Some(adopted));
     }
 
     let (device_keys, pending_already_active) =
-        choose_recovery_device_keys(stored.as_ref(), snap.as_ref(), fresh_device)?;
+        choose_recovery_device_keys(stored.as_ref(), &snap, fresh_device)?;
     let remove_device_ids = collect_devices_to_remove(
-        snap.as_ref(),
+        &snap,
         &device_keys.device_id,
         pending_already_active,
         remove_other_devices,
     );
     if !pending_already_active {
-        check_local_enrollment_replaceable(stored.as_ref(), snap.as_ref(), &remove_device_ids)?;
+        check_local_enrollment_replaceable(stored.as_ref(), &snap, &remove_device_ids)?;
     }
 
     let mut next_secrets = prior_secrets;
-    if next_secrets.is_empty() || !remove_device_ids.is_empty() {
+    if !remove_device_ids.is_empty() {
         let mut next = Zeroizing::new([0_u8; 32]);
         rng.fill_bytes(&mut *next)?;
         next_secrets.push(next);
@@ -165,7 +167,7 @@ where
         api_origin,
         user_id,
         stored.as_ref(),
-        snap.as_ref(),
+        &snap,
         &device_keys,
         &raw_secrets,
         &remove_device_ids,
@@ -180,7 +182,7 @@ where
         api_origin,
         user_id,
         root_keys,
-        snap.as_ref(),
+        &snap,
         device_keys,
         pending_already_active,
         label,
@@ -194,7 +196,7 @@ where
 }
 
 fn collect_devices_to_remove(
-    snap: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     device_id: &str,
     pending_already_active: bool,
     remove_other_devices: bool,
@@ -202,15 +204,12 @@ fn collect_devices_to_remove(
     if !remove_other_devices {
         return Vec::new();
     }
-    snap.map(|s| {
-        s.chain
-            .devices
-            .iter()
-            .filter(|d| d.active && (!pending_already_active || d.device_id != device_id))
-            .map(|d| d.device_id.clone())
-            .collect()
-    })
-    .unwrap_or_default()
+    snap.chain
+        .devices
+        .iter()
+        .filter(|d| d.active && (!pending_already_active || d.device_id != device_id))
+        .map(|d| d.device_id.clone())
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -222,7 +221,7 @@ fn commit_recovery_device_state<S, H, K, C, R>(
     api_origin: &str,
     user_id: &str,
     root_keys: &RootKeyMaterial,
-    snap: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     device_keys: GeneratedDeviceKeys,
     pending_already_active: bool,
     label: Option<&str>,
@@ -261,7 +260,7 @@ where
             user_id,
             root_signing_public_key: &root_keys.signing_public_key,
             root_recovery_public_key: &root_keys.recovery_public_key,
-            previous: snap.map(VerifiedDeviceChainSnapshot::as_previous_context),
+            previous: Some(snap.as_previous_context()),
             add_devices: add_slice,
             remove_device_ids: &remove_refs,
             update_device_labels: &empty_labels,
@@ -298,17 +297,17 @@ where
 
 fn adopt_active_local_device(
     stored: Option<&UserDeviceEnrollment>,
-    snap: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     prior_secrets: &[Zeroizing<[u8; 32]>],
     remove_other_devices: bool,
 ) -> Result<Option<EnrolledRecoveryState>, SyncError> {
-    let (Some(row), Some(s)) = (stored, snap) else {
+    let Some(row) = stored else {
         return Ok(None);
     };
     if row.status == DeviceEnrollmentStatus::Removed {
         return Ok(None);
     }
-    let active_on_chain = s
+    let active_on_chain = snap
         .chain
         .devices
         .iter()
@@ -316,7 +315,7 @@ fn adopt_active_local_device(
     if !active_on_chain {
         return Ok(None);
     }
-    let has_others = s
+    let has_others = snap
         .chain
         .devices
         .iter()
@@ -324,7 +323,7 @@ fn adopt_active_local_device(
     if remove_other_devices && (row.status == DeviceEnrollmentStatus::Enrolled || has_others) {
         return Ok(None);
     }
-    let version = u32::try_from(s.checkpoint.version)
+    let version = u32::try_from(snap.checkpoint.version)
         .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
     let key_epoch = u32::try_from(prior_secrets.len().max(1))
         .map_err(|_| SyncError::protocol("key epoch out of u32 range"))?;
@@ -332,7 +331,7 @@ fn adopt_active_local_device(
         device_keys: decode_enrollment_keys(row)?,
         key_epoch_secrets: prior_secrets.to_vec(),
         chain_version: version,
-        chain_state_hash: s.checkpoint.state_hash.clone(),
+        chain_state_hash: snap.checkpoint.state_hash.clone(),
         key_epoch,
         removed_device_count: 0,
     }))
@@ -340,18 +339,17 @@ fn adopt_active_local_device(
 
 fn choose_recovery_device_keys(
     stored: Option<&UserDeviceEnrollment>,
-    snap: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     fresh: &GeneratedDeviceKeys,
 ) -> Result<(GeneratedDeviceKeys, bool), SyncError> {
     if let Some(row) = stored
         && row.status == DeviceEnrollmentStatus::Pending
     {
-        let on_chain = snap.and_then(|s| {
-            s.chain
-                .devices
-                .iter()
-                .find(|d| d.device_id == row.device_id)
-        });
+        let on_chain = snap
+            .chain
+            .devices
+            .iter()
+            .find(|d| d.device_id == row.device_id);
         if let Some(entry) = on_chain {
             if entry.active {
                 return Ok((decode_enrollment_keys(row)?, true));
@@ -365,7 +363,7 @@ fn choose_recovery_device_keys(
 
 fn check_local_enrollment_replaceable(
     stored: Option<&UserDeviceEnrollment>,
-    snap: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     remove_device_ids: &[String],
 ) -> Result<(), SyncError> {
     let Some(row) = stored else {
@@ -374,12 +372,11 @@ fn check_local_enrollment_replaceable(
     if row.status != DeviceEnrollmentStatus::Enrolled {
         return Ok(());
     }
-    let already_removed = snap.is_some_and(|s| {
-        s.chain
-            .devices
-            .iter()
-            .any(|d| d.device_id == row.device_id && !d.active)
-    });
+    let already_removed = snap
+        .chain
+        .devices
+        .iter()
+        .any(|d| d.device_id == row.device_id && !d.active);
     if !already_removed && !remove_device_ids.iter().any(|id| id == &row.device_id) {
         return Err(SyncError::Protocol(
             "this install already has an active device enrollment; pass removeOtherDevices or sign in with the active device"
@@ -395,25 +392,22 @@ fn persist_pending_recovery_row<S: StoragePort + ?Sized>(
     api_origin: &str,
     user_id: &str,
     stored: Option<&UserDeviceEnrollment>,
-    snap: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     device_keys: &GeneratedDeviceKeys,
     raw_secrets: &[[u8; 32]],
     remove_device_ids: &[String],
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let (cp_ver, cp_hash) = snap.map_or((0_i64, ""), |s| {
-        (s.checkpoint.version, s.checkpoint.state_hash.as_str())
-    });
     if let Some(prev) = stored
         && prev.status != DeviceEnrollmentStatus::Removed
         && prev.device_id != device_keys.device_id
     {
-        let being_replaced = snap.is_some_and(|s| {
-            s.chain
-                .devices
-                .iter()
-                .any(|d| d.device_id == prev.device_id && !d.active)
-        }) || remove_device_ids.iter().any(|id| id == &prev.device_id);
+        let being_replaced = snap
+            .chain
+            .devices
+            .iter()
+            .any(|d| d.device_id == prev.device_id && !d.active)
+            || remove_device_ids.iter().any(|id| id == &prev.device_id);
         if being_replaced {
             let mut scrubbed = prev.clone();
             scrubbed.status = DeviceEnrollmentStatus::Removed;
@@ -427,8 +421,8 @@ fn persist_pending_recovery_row<S: StoragePort + ?Sized>(
         DeviceEnrollmentStatus::Pending,
         device_keys,
         raw_secrets,
-        cp_ver,
-        cp_hash,
+        snap.checkpoint.version,
+        &snap.checkpoint.state_hash,
         now_iso,
     )?;
     let _ = save_user_device_enrollment(storage, &pending, true)?;

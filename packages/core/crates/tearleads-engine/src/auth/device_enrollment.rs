@@ -152,6 +152,7 @@ where
             now_iso,
         );
     }
+    let mut snapshot = fetch_required_device_chain(storage, client, user_id, root_keys, now_iso)?;
     let (device_keys, allow_recovery_replacement) = prepare_pending_enrollment(
         storage,
         rng,
@@ -162,14 +163,9 @@ where
     )?;
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
-        let snapshot = fetch_optional_verified_device_chain(
-            storage,
-            client,
-            user_id,
-            &root_keys.signing_public_key,
-            &root_keys.recovery_public_key,
-            now_iso,
-        )?;
+        if attempt > 0 {
+            snapshot = fetch_required_device_chain(storage, client, user_id, root_keys, now_iso)?;
+        }
         if let Some(outcome) = resolve_if_device_already_in_chain(
             storage,
             client,
@@ -177,14 +173,14 @@ where
             &api_origin,
             user_id,
             &device_keys,
-            snapshot.as_ref(),
+            &snapshot,
             allow_recovery_replacement,
             now_iso,
         )? {
             return Ok(outcome);
         }
         let Some(key_epoch_secrets) =
-            resolve_enrollment_secrets(client, crypto, rng, root_keys, snapshot.as_ref(), attempt)?
+            resolve_enrollment_secrets(client, crypto, root_keys, &snapshot, attempt)?
         else {
             continue;
         };
@@ -195,7 +191,7 @@ where
             user_id,
             root_keys,
             &device_keys,
-            snapshot.as_ref(),
+            &snapshot,
             label,
             descriptor,
             &raw_secrets,
@@ -224,6 +220,29 @@ where
     Err(SyncError::protocol(
         "device enrollment exceeded maximum optimistic-concurrency conflict attempts",
     ))
+}
+
+fn fetch_required_device_chain<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    user_id: &str,
+    root_keys: &RootKeyMaterial,
+    now_iso: &str,
+) -> Result<VerifiedDeviceChainSnapshot, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    fetch_optional_verified_device_chain(
+        storage,
+        client,
+        user_id,
+        &root_keys.signing_public_key,
+        &root_keys.recovery_public_key,
+        now_iso,
+    )?
+    .ok_or(SyncError::EmptyDeviceChain)
 }
 
 pub(crate) fn is_device_state_conflict(err: &SyncError) -> bool {
