@@ -168,9 +168,11 @@ impl WasmSyncRuntime {
         LaneStartOutcome::Settled
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        sync_deps: &mut crate::session_state::SyncHostDeps<'_>,
         now_ms: u64,
         admitted: &AdmittedLane,
         container_id: &str,
@@ -259,6 +261,7 @@ impl WasmSyncRuntime {
         if self.executor.is_some() {
             return Ok(self.start_live_document_sync(
                 host,
+                sync_deps,
                 now_ms,
                 admitted,
                 tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),

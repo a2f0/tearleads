@@ -183,6 +183,14 @@ impl SliceBadgeCountCache {
     }
 }
 
+/// Borrowed per-turn dependencies shared by [`WasmSyncRuntime`] (installed blob
+/// encryption key for attachment sync + live editing session manager for
+/// remote-purge recovery).
+pub(crate) struct SyncHostDeps<'a> {
+    pub(crate) blob_encryption: Option<&'a InstalledBlobEncryption>,
+    pub(crate) editing_sessions: &'a mut DocumentSessionManager,
+}
+
 /// Mutable per-WASM-instance state owned by `wasm_abi.rs` (single-threaded
 /// `RefCell` on `wasm32`) or by callers in native unit tests.
 #[derive(Debug, Default)]
@@ -373,15 +381,21 @@ impl WasmEngineState {
 
     pub(crate) fn split_sync_mut(
         &mut self,
-    ) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), (&'static str, String)>
-    {
+    ) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), (&'static str, String)> {
         let Self {
             ref blob_encryption,
             ref mut sync,
+            ref mut editing_sessions,
             ..
         } = *self;
         let runtime = sync.as_mut().ok_or_else(sync_not_initialized_err)?;
-        Ok((runtime, blob_encryption.as_ref()))
+        Ok((
+            runtime,
+            SyncHostDeps {
+                blob_encryption: blob_encryption.as_ref(),
+                editing_sessions,
+            },
+        ))
     }
 }
 

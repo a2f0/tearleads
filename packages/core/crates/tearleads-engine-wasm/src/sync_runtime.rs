@@ -16,7 +16,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
-use crate::session_state::InstalledBlobEncryption;
+use crate::session_state::SyncHostDeps;
 use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
@@ -247,25 +247,25 @@ impl WasmSyncRuntime {
     pub(crate) fn step<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
     ) -> Vec<HostEffect> {
         let mut effects = Vec::new();
-        self.pump_effects(host, blob_encryption, &mut effects);
+        self.pump_effects(host, sync_deps, &mut effects);
         effects
     }
 
     pub(crate) fn on_timer<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         timer_id: u64,
     ) -> (Vec<HostEffect>, Option<Value>) {
         if !self.driver.consume_fired_timer(timer_id) {
             return (Vec::new(), None);
         }
         let mut effects = Vec::new();
-        let workflow_result = self.finish_released_reads(host, blob_encryption, &mut effects);
-        self.pump_effects(host, blob_encryption, &mut effects);
+        let workflow_result = self.finish_released_reads(host, sync_deps, &mut effects);
+        self.pump_effects(host, sync_deps, &mut effects);
         (effects, workflow_result)
     }
 
@@ -281,7 +281,7 @@ impl WasmSyncRuntime {
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         request_id: u64,
         response: Result<HttpResponse, PortError>,
     ) -> (Vec<HostEffect>, Option<Value>) {
@@ -294,13 +294,13 @@ impl WasmSyncRuntime {
         let mut effects = Vec::new();
         let first_id = self.driver.next_request_id();
         let mut workflow_result = self
-            .finish_http_op(host, blob_encryption, op, response, &mut effects)
+            .finish_http_op(host, sync_deps, op, response, &mut effects)
             .or_else(|| self.stop_refused_follow_up(host, first_id, &mut effects));
         if workflow_result.is_none() {
-            workflow_result = self.finish_released_reads(host, blob_encryption, &mut effects);
+            workflow_result = self.finish_released_reads(host, sync_deps, &mut effects);
         }
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
-            self.pump_effects(host, blob_encryption, &mut effects);
+            self.pump_effects(host, sync_deps, &mut effects);
         }
         (effects, workflow_result)
     }
@@ -311,13 +311,13 @@ impl WasmSyncRuntime {
     fn finish_released_reads<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         while let Some((op, response)) = self.driver.take_released_response() {
             let first_id = self.driver.next_request_id();
             let result = self
-                .finish_http_op(host, blob_encryption, op, response, effects)
+                .finish_http_op(host, sync_deps, op, response, effects)
                 .or_else(|| self.stop_refused_follow_up(host, first_id, effects));
             if result.is_some() {
                 return result;
@@ -347,7 +347,7 @@ impl WasmSyncRuntime {
     fn finish_http_op<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         op: PendingHttpOp,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
@@ -386,11 +386,11 @@ impl WasmSyncRuntime {
                 None
             }
             PendingHttpOp::DocumentSync(doc_op) => {
-                self.finish_live_document_sync(host, *doc_op, response, effects);
+                self.finish_live_document_sync(host, sync_deps, *doc_op, response, effects);
                 None
             }
             PendingHttpOp::AttachmentSync(att_op) => {
-                self.finish_live_attachment_sync(host, blob_encryption, *att_op, response, effects);
+                self.finish_live_attachment_sync(host, sync_deps, *att_op, response, effects);
                 None
             }
             PendingHttpOp::ContainerRestorations(op) => {
@@ -410,12 +410,22 @@ impl WasmSyncRuntime {
                 Some(self.finish_document_attachments_list(host, &op, response))
             }
             PendingHttpOp::RemoteWorkflow(op) if renews_session => {
-                self.deliver_session_renewal(host, blob_encryption, *op, response, effects);
+                self.deliver_session_renewal(
+                    host,
+                    sync_deps.blob_encryption,
+                    *op,
+                    response,
+                    effects,
+                );
                 None
             }
-            PendingHttpOp::RemoteWorkflow(op) => {
-                self.deliver_remote_workflow(host, blob_encryption, *op, response, effects)
-            }
+            PendingHttpOp::RemoteWorkflow(op) => self.deliver_remote_workflow(
+                host,
+                sync_deps.blob_encryption,
+                *op,
+                response,
+                effects,
+            ),
             PendingHttpOp::RefreshOrganizationMemberships {
                 session_user_id, ..
             } => {

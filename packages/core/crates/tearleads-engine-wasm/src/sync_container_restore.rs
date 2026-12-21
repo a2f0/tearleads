@@ -136,6 +136,7 @@ impl WasmSyncRuntime {
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: self.engine.held_citations_mut(),
+            editing_sessions: None,
             env: StepHttpEnv {
                 api_origin: &api_origin,
                 bearer_token: bearer_token.as_deref(),

@@ -262,6 +262,8 @@ mod tests_mutations_container;
 #[cfg(test)]
 mod tests_mutations_doc;
 #[cfg(test)]
+mod tests_open_note_unsaved_purge;
+#[cfg(test)]
 mod tests_overtaken_listing;
 #[cfg(test)]
 mod tests_owed_reads;

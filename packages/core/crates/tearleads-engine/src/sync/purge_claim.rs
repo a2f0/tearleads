@@ -14,7 +14,7 @@ use super::http::SyncHttpClient;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::projection_verify_doc_changes::verify_purge_history;
 use super::purge::{
-    CommittedDocumentPurge, DocumentPurgeLocalMode, fetch_document_purge_proof,
+    CommittedDocumentPurge, DirtyPurgeFlush, DocumentPurgeLocalMode, fetch_document_purge_proof,
     verify_and_commit_document_purge_proof_with_mode,
 };
 use super::purge_path::{
@@ -135,6 +135,7 @@ impl PurgeClaim {
         app_kind: &str,
         now_iso: &str,
         local_mode: DocumentPurgeLocalMode,
+        flush_dirty_session: Option<&mut DirtyPurgeFlush<'_, S>>,
     ) -> Result<CommittedDocumentPurge, SyncError> {
         let signer_pk = self
             .signer_key(signers)
@@ -179,6 +180,7 @@ impl PurgeClaim {
             now_iso,
             local_mode,
             &grounds,
+            flush_dirty_session,
         )
     }
 }
@@ -229,6 +231,7 @@ where
             app_kind,
             now_iso,
             mode,
+            None,
         )
         .map_err(refused_as_contradiction)
 }

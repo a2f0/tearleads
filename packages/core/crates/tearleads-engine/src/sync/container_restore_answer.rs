@@ -219,6 +219,7 @@ fn step_without_citations<P: StepPorts>(
         crypto: deps.crypto,
         rng: deps.rng,
         held_citations: &mut no_citations,
+        editing_sessions: None,
         env: deps.env,
     };
     let progress = read.step(&mut isolated, incoming, warmed_users)?;
