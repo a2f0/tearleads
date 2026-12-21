@@ -341,7 +341,8 @@ include `metrics`.
   (`packages/metrics/data/codebaseLines.json`, `apiSurface.json`,
   `formalVerification.json`, and `codeHealth.json`) via `bun run metrics:lines`
   and `bun run metrics:health` and opens a reviewed PR so committed baselines
-  stay current without nightly commit churn.
+  stay current without nightly commit churn (see
+  [Cleanup passes](#cleanup-passes) for resolving baseline file conflicts).
 
 ### External artifact & private R2 layout
 
@@ -364,14 +365,16 @@ include `metrics`.
   (`bun run reviews:report`, `bun run ci:report`, `bun run delivery:report`, or
   `bun run tearleads:probes`), or bypass one feed for an urgent manual deploy
   with `--without-reviews`, `--without-ci`, `--without-delivery`, or
-  `--without-nightly-probes`.
+  `--without-nightly-probes` (`nightly-probes` only blocks when present and
+  stale or malformed, never when absent).
 - **Transient nightly probe failure**: soft-fail isolation records failed
   sub-probes (`status: "failed"`) and marks the run `"partial"` or `"failed"`
   without aborting the nightly publish. Once the transient issue clears, rerun
   `bun run metrics:nightly-probes --force --probes <name>` (or
   `bun run tearleads:probes --force --mirror-r2` from `matrix`).
 - **Restoring history from private R2**: rerun from `matrix` to rehydrate local
-  artifacts from R2:
+  artifacts from R2 (`ci:report` and `tearleads:probes` read and merge existing
+  R2 history before writing local files and mirroring back):
 
   ```sh
   bun run reviews:report --r2-env-file <reader.env>
