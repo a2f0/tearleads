@@ -6,15 +6,16 @@ use tearleads_client::repos::documents::WRITE_ACCESS_DENIED_REFUSAL_CODE;
 
 use crate::sync_container_query_helpers::encode_document_query_response;
 use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{make_root_plan, status_resp};
-use crate::test_support::TestRng;
+use crate::sync_container_test_helpers::status_resp;
 
 use super::SyncError;
-use super::content_key_signer_fixture::{BundleSpec, DOC, ORG, link_document};
+use super::content_key_signer_fixture::{DOC, link_document};
 use super::content_key_signer_folder::{FIRST_KEY, twin};
 use super::mutations::rebase_container_writer_projection;
 use super::step_doc_refused::may_write;
-use super::step_doc_refused_fixtures::{ALICES, BOBS, Note, seed_refused_pending_attachment};
+use super::step_doc_refused_fixtures::{
+    ALICES, BOBS, Note, multi_linked_note, seed_refused_pending_attachment, serve_multi_linked,
+};
 use super::step_repair_stale_tests::lane_of;
 
 /// Alice first let Bob write, and then only read. Returns both states.
@@ -244,45 +245,10 @@ fn stale_folder_repair_refusal_still_pulls_and_stores_write_access_denied() {
 /// stores `write_access_denied`, receives newer text, and sends once write returns.
 #[test]
 fn a_multi_linked_note_with_an_unshared_folder_stores_write_access_denied() {
-    let serve_multi =
-        |note: &mut Note, alice: &_, shared: &Value, private: &Value, writer: bool| {
-            let spec = BundleSpec {
-                signer: alice,
-                epoch: 1,
-                key: &FIRST_KEY,
-                opening: &[shared, private],
-                targets: &[shared, private],
-            };
-            let mut served = note.folder.serve(&spec, &[shared, private]);
-            served["authorizingContainerPaths"] = json!([shared]);
-            served["linkedContainerPublicPaths"] = if writer {
-                json!([{
-                    "containerId": "ctr-private",
-                    "containerKeyEpoch": 1,
-                    "path": private["path"],
-                }])
-            } else {
-                json!([])
-            };
-            served
-        };
     for after_403 in [false, true] {
-        let mut note = Note::new();
-        let alice = twin(&note.alice);
-        let (first_write, first_read) = lowered(&mut note);
-        let private_other =
-            make_root_plan(&mut TestRng(77), ORG, "ctr-private", &alice).writer_projection;
-        let first_doc = link_document(&mut note.folder.rng, &first_write, &alice, &FIRST_KEY, None);
-        note.folder.document = link_document(
-            &mut note.folder.rng,
-            &private_other,
-            &alice,
-            &FIRST_KEY,
-            Some(&first_doc),
-        );
-        let served_write = serve_multi(&mut note, &alice, &first_write, &private_other, true);
-        let served_read = serve_multi(&mut note, &alice, &first_read, &private_other, false);
-        let alice_view = serve_multi(&mut note, &alice, &first_read, &private_other, true);
+        let (mut note, alice, first_read, private_other, served_write, served_read, _) =
+            multi_linked_note();
+        let alice_view = serve_multi_linked(&mut note, &alice, &first_read, &private_other, true);
         note.alice_writes(&alice_view);
 
         let states: Vec<&Value> = if after_403 {
@@ -297,7 +263,8 @@ fn a_multi_linked_note_with_an_unshared_folder_stores_write_access_denied() {
         note.assert_edit_kept(&case);
 
         let restored = note.share(&first_read, "write");
-        let served_restored = serve_multi(&mut note, &alice, &restored, &private_other, true);
+        let served_restored =
+            serve_multi_linked(&mut note, &alice, &restored, &private_other, true);
         let recovered = note.sync(&[&served_restored], false);
         recovered.result.unwrap();
         assert_eq!(recovered.sent.len(), 1, "{case}");

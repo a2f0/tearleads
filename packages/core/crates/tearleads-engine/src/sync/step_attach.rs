@@ -19,12 +19,12 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use super::SyncError;
 use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::mutations::wire_types::is_forbidden_error;
-use super::step_attach_detach::DetachRemovedSlotsStep;
+use super::step_attach_detach::{DetachRemovedSlotsStep, DetachStepOutcome};
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
 pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
-use super::step_attach_refused::AttachWriteCheck;
-use super::step_attach_upload::UploadPendingAttachmentsStep;
+use super::step_attach_refused::{AttachWriteCheck, DetachAfterPrune};
+use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome};
 use super::step_doc_refused::has_refused_pending_attachments;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
@@ -43,7 +43,10 @@ pub(super) enum AttachPhase {
     CheckWriteAccess(Box<AttachWriteCheck>),
     RepairAncestors(Box<RepairDocumentAncestorsStep>),
     UploadPending(Box<UploadPendingAttachmentsStep>),
-    DetachRemoved(Box<DetachRemovedSlotsStep>),
+    DetachRemoved {
+        sub: Box<DetachRemovedSlotsStep>,
+        after_prune: DetachAfterPrune,
+    },
     HydrateMissing {
         sub: Box<HydrateAttachmentsStep>,
         after_error: Option<Box<SyncError>>,
@@ -295,6 +298,47 @@ impl AttachmentSyncStepMachine {
         }
     }
 
+    fn step_detach_removed<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut sub: Box<DetachRemovedSlotsStep>,
+        after_prune: DetachAfterPrune,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        match sub.step(deps, incoming, &mut self.warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = AttachPhase::DetachRemoved { sub, after_prune };
+                Ok(Some(SyncStepProgress::NeedHttp(req)))
+            }
+            Ok(SyncStepProgress::Done(DetachStepOutcome::AccessLost(proj))) => {
+                self.check_refreshed_projection(proj);
+                Ok(None)
+            }
+            Ok(SyncStepProgress::Done(DetachStepOutcome::Done {
+                doc_projection,
+                outgoing,
+                has_active_removed_binding,
+            })) => {
+                self.outgoing = outgoing;
+                if has_active_removed_binding
+                    && let DetachAfterPrune::CheckWriteIfActive {
+                        folders,
+                        from_cache,
+                    } = after_prune
+                {
+                    self.start_pre_check(deps, doc_projection, folders, from_cache)?;
+                } else {
+                    self.phase = self.hydrate_missing(doc_projection, None);
+                }
+                Ok(None)
+            }
+            Err(err) if sub.is_write_mode() && is_forbidden_error(&err) => {
+                Ok(self.begin_refusal_check(err))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     fn step_phase<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -344,43 +388,42 @@ impl AttachmentSyncStepMachine {
                         self.phase = AttachPhase::UploadPending(sub);
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
-                    Ok(SyncStepProgress::Done(out)) if out.outgoing != OutgoingWrites::Send => {
-                        self.outgoing = out.outgoing;
-                        self.phase = self.hydrate_missing(out.doc_projection, None);
+                    Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(proj))) => {
+                        self.check_refreshed_projection(proj);
                         Ok(None)
                     }
-                    Ok(SyncStepProgress::Done(out)) => {
+                    Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready {
+                        doc_projection,
+                        outgoing,
+                        ..
+                    })) if outgoing != OutgoingWrites::Send => {
+                        self.outgoing = outgoing;
+                        self.phase = self.hydrate_missing(doc_projection, None);
+                        Ok(None)
+                    }
+                    Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready {
+                        doc_projection,
+                        access,
+                        ..
+                    })) => {
                         let next = DetachRemovedSlotsStep::new(
                             self.local_id.clone(),
                             self.document_id.clone(),
-                            out.doc_projection,
-                            out.access,
+                            doc_projection,
+                            *access,
                         );
-                        self.phase = AttachPhase::DetachRemoved(Box::new(next));
+                        self.phase = AttachPhase::DetachRemoved {
+                            sub: Box::new(next),
+                            after_prune: DetachAfterPrune::Hydrate,
+                        };
                         Ok(None)
                     }
                     Err(err) if is_forbidden_error(&err) => Ok(self.begin_refusal_check(err)),
                     Err(err) => Err(err),
                 }
             }
-            AttachPhase::DetachRemoved(mut sub) => {
-                match sub.step(deps, incoming, &mut self.warmed_users) {
-                    Ok(SyncStepProgress::NeedHttp(req)) => {
-                        self.phase = AttachPhase::DetachRemoved(sub);
-                        Ok(Some(SyncStepProgress::NeedHttp(req)))
-                    }
-                    Ok(SyncStepProgress::Done(proj)) => {
-                        self.outgoing = sub.outgoing;
-                        self.phase = self.hydrate_missing(proj, None);
-                        Ok(None)
-                    }
-                    Err(err)
-                        if sub.outgoing != OutgoingWrites::ReadOnly && is_forbidden_error(&err) =>
-                    {
-                        Ok(self.begin_refusal_check(err))
-                    }
-                    Err(err) => Err(err),
-                }
+            AttachPhase::DetachRemoved { sub, after_prune } => {
+                self.step_detach_removed(deps, sub, after_prune, incoming)
             }
             AttachPhase::HydrateMissing { sub, after_error } => {
                 self.step_hydrate_missing(deps, sub, after_error, incoming)

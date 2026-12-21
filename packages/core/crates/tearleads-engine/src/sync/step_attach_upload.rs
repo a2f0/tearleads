@@ -35,11 +35,17 @@ use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::{SyncError, validate_path_segment};
 
-pub(super) struct UploadPendingOutcome {
-    pub(super) doc_projection: Value,
-    pub(super) access: AttachmentAccessMaterial,
-    /// Whether a move made meanwhile keeps back what was added since.
-    pub(super) outgoing: OutgoingWrites,
+pub(super) enum UploadPendingOutcome {
+    Ready {
+        doc_projection: Value,
+        access: Box<AttachmentAccessMaterial>,
+        /// Whether a move made meanwhile keeps back what was added since.
+        outgoing: OutgoingWrites,
+    },
+    /// A 409 projection refresh revealed the user no longer holds verified write
+    /// access; hand the refreshed projection back to `AttachmentSync` before
+    /// constructing write wrap targets.
+    AccessLost(Value),
 }
 
 pub(super) enum UploadPhase {
@@ -199,9 +205,9 @@ impl UploadPendingAttachmentsStep {
     }
 
     fn finished(&mut self, outgoing: OutgoingWrites) -> SyncStepProgress<UploadPendingOutcome> {
-        SyncStepProgress::Done(UploadPendingOutcome {
+        SyncStepProgress::Done(UploadPendingOutcome::Ready {
             doc_projection: std::mem::take(&mut self.doc_projection),
-            access: self.access.clone(),
+            access: Box::new(self.access.clone()),
             outgoing,
         })
     }

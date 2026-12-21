@@ -13,12 +13,12 @@ use crate::crdt::document_shape::read_document_text;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
-use crate::sync_container_test_helpers::{UserActor, status_resp};
-use crate::test_support::seed_founder;
+use crate::sync_container_test_helpers::{UserActor, make_root_plan, status_resp};
+use crate::test_support::{TestRng, seed_founder};
 
 use super::SyncError;
 use super::content_key_signer_device::{Device, Edit};
-use super::content_key_signer_fixture::{BundleSpec, DOC, ORG, SIGNED_AT};
+use super::content_key_signer_fixture::{BundleSpec, DOC, ORG, SIGNED_AT, link_document};
 use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
 use super::tail_settlement::reconstruct_document_from_storage;
 
@@ -178,6 +178,67 @@ impl Note {
         let expected = Some(WRITE_ACCESS_DENIED_REFUSAL_CODE);
         assert_eq!(reason.as_deref(), expected, "{case}");
     }
+}
+
+/// Serves a multi-linked document linked into `shared` and `private`; read-only
+/// views (`writer = false`) omit `linkedContainerPublicPaths` (`writerProjection.ts`).
+pub(super) fn serve_multi_linked(
+    note: &mut Note,
+    alice: &UserActor,
+    shared: &Value,
+    private: &Value,
+    writer: bool,
+) -> Value {
+    let spec = BundleSpec {
+        signer: alice,
+        epoch: 1,
+        key: &FIRST_KEY,
+        opening: &[shared, private],
+        targets: &[shared, private],
+    };
+    let mut served = note.folder.serve(&spec, &[shared, private]);
+    served["authorizingContainerPaths"] = json!([shared]);
+    served["linkedContainerPublicPaths"] = if writer {
+        json!([{
+            "containerId": "ctr-private",
+            "containerKeyEpoch": 1,
+            "path": private["path"],
+        }])
+    } else {
+        json!([])
+    };
+    served
+}
+
+/// Builds a multi-linked note shared with Bob at `"write"` then lowered to
+/// `"read"` alongside an unshared co-linked folder `"ctr-private"`.
+pub(super) fn multi_linked_note() -> (Note, UserActor, Value, Value, Value, Value, Value) {
+    let mut note = Note::new();
+    let alice = twin(&note.alice);
+    let created = note.folder.created.clone();
+    let first_write = note.share(&created, "write");
+    let first_read = note.share(&first_write, "read");
+    let private_other =
+        make_root_plan(&mut TestRng(77), ORG, "ctr-private", &alice).writer_projection;
+    let first_doc = link_document(&mut note.folder.rng, &first_write, &alice, &FIRST_KEY, None);
+    note.folder.document = link_document(
+        &mut note.folder.rng,
+        &private_other,
+        &alice,
+        &FIRST_KEY,
+        Some(&first_doc),
+    );
+    let served_write = serve_multi_linked(&mut note, &alice, &first_write, &private_other, true);
+    let served_read = serve_multi_linked(&mut note, &alice, &first_read, &private_other, false);
+    (
+        note,
+        alice,
+        first_read,
+        private_other,
+        served_write,
+        served_read,
+        first_write,
+    )
 }
 
 /// Clears queued text edits on `(app_kind, local_id)`, marks the note refused

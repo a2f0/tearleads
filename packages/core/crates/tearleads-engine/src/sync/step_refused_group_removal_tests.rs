@@ -5,7 +5,10 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
-use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
+use tearleads_client::repos::attachments::list_pending_attachments;
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document,
+};
 use tearleads_core::canonical::StringMap;
 
 use crate::admin::group_commit::GroupCommitChange;
@@ -17,7 +20,7 @@ use crate::sync_container_test_helpers::{
 };
 
 use super::SyncError;
-use super::content_key_signer_fixture::SIGNED_AT;
+use super::content_key_signer_fixture::{DOC, SIGNED_AT};
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::ContainerShareRecipient;
 use super::projections_wire::HeldProjectionCitations;
@@ -27,7 +30,7 @@ use super::step_attach_refused_tests::{
     CLOCK, replace_loro_slots, seed_unfailed_pending_attachment,
 };
 use super::step_doc::DocumentSyncStepMachine;
-use super::step_doc_refused_fixtures::{answer_sync, carries_an_edit};
+use super::step_doc_refused_fixtures::{answer_sync, carries_an_edit, multi_linked_note};
 use super::step_doc_refused_group_tests::{
     GroupReply, LOCAL, policies_served, run_attachment_group_pass,
 };
@@ -213,5 +216,109 @@ fn group_removal_403_refreshes_group_policy_before_folder_rekey() {
             ));
             assert_eq!(failure, DocumentSyncFailure::None);
         }
+    }
+}
+
+/// On a multi-linked note, a downgrade can cause `/attachment-bindings` to
+/// return `409 attachment_access_state_stale` or `409 attachment_document_changed`
+/// before returning 403; the refreshed read-only projection intentionally omits
+/// unshared `linkedContainerPublicPaths`. `AttachmentSync` must re-check
+/// `may_write` before building wrap targets, store `write_access_denied`, and
+/// hydrate remote attachments instead of failing with a missing-head protocol error.
+#[test]
+fn attachment_409_refresh_after_multi_linked_downgrade_records_refusal_and_hydrates() {
+    for conflict_code in [
+        "attachment_access_state_stale",
+        "attachment_document_changed",
+    ] {
+        let (mut note, _, _, _, served_write, served_read, _) = multi_linked_note();
+        let mut blobs = MemoryBlobStore::new();
+        let local_id = note.device.local_id;
+        replace_loro_slots(
+            &mut note.device.storage,
+            local_id,
+            &[("slot-own", b"own"), ("slot-remote", b"remote")],
+        );
+        seed_unfailed_pending_attachment(
+            &mut note.device.storage,
+            &mut blobs,
+            local_id,
+            "slot-own",
+            b"own",
+        );
+        let (mut proj_reads, mut bind_posts, mut attach_lists) = (0usize, 0usize, 0usize);
+        let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+            if req.url.ends_with("/documents/writer-projections/query") {
+                let served = if proj_reads == 0 {
+                    &served_write
+                } else {
+                    &served_read
+                };
+                proj_reads += 1;
+                return encode_document_query_response(served);
+            }
+            if req.url.ends_with("/blobs/stages/multipart") {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                return status_resp(
+                    200,
+                    &json!({
+                        "stageId": "stage-409",
+                        "uploadId": "upload-409",
+                        "organizationId": body["organizationId"],
+                        "byteLength": body["byteLength"],
+                        "sha256": body["sha256"],
+                        "completed": true,
+                        "expiresAt": SIGNED_AT,
+                        "uploadedParts": [],
+                        "partUploads": [],
+                    }),
+                );
+            }
+            if req.url.ends_with("/attachment-bindings") {
+                bind_posts += 1;
+                return status_resp(409, &json!({ "code": conflict_code, "error": "stale" }));
+            }
+            if req.url.ends_with("/sync") {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                return answer_sync(DOC, &body, None, false);
+            }
+            if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+                attach_lists += 1;
+                return status_resp(200, &json!([]));
+            }
+            status_resp(404, &json!({ "error": "not found" }))
+        });
+        let mut client = authed_mock_client(&mut http, &CLOCK);
+        let mut rng = SplitMixRng(0x4090);
+        let mut held = HeldProjectionCitations::default();
+        let mut machine = AttachmentSyncStepMachine::new(local_id, DOC);
+        let res = run_step_machine_blocking_with_blobs(
+            &mut note.device.exec,
+            &mut note.device.storage,
+            &mut blobs,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            SIGNED_AT,
+            |d, i| machine.step(d, i),
+        );
+        drop(http);
+        res.unwrap();
+        assert_eq!(bind_posts, 1, "{conflict_code}");
+        assert!(proj_reads >= 2, "{conflict_code}");
+        assert!(attach_lists >= 1, "{conflict_code}");
+        assert_eq!(
+            note.stored_reason().as_deref(),
+            Some(WRITE_ACCESS_DENIED_REFUSAL_CODE),
+            "{conflict_code}"
+        );
+        assert_eq!(
+            list_pending_attachments(&mut note.device.storage, local_id)
+                .unwrap()
+                .len(),
+            1,
+            "{conflict_code}"
+        );
     }
 }

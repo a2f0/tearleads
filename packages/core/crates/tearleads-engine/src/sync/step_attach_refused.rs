@@ -32,6 +32,16 @@ use super::step_recipient_refresh::RecipientRefreshStep;
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_targets::{RepairStepError, needs_repair};
 
+/// What to do after `AttachPhase::DetachRemoved` finishes.
+#[derive(Clone, Copy)]
+pub(super) enum DetachAfterPrune {
+    Hydrate,
+    CheckWriteIfActive {
+        folders: FolderKeys,
+        from_cache: bool,
+    },
+}
+
 /// Closed state for verifying write access on `AttachmentSync` (either before
 /// holding back pending uploads on `!may_write` or after a server 403 refusal).
 pub(super) struct AttachWriteCheck {
@@ -136,12 +146,37 @@ impl AttachmentSyncStepMachine {
         }
     }
 
-    pub(super) fn prune_then_hydrate(&self, doc_projection: Value) -> AttachPhase {
-        AttachPhase::DetachRemoved(Box::new(DetachRemovedSlotsStep::prune_only(
-            self.local_id.clone(),
-            self.document_id.clone(),
-            doc_projection,
-        )))
+    /// Checks write access (hydrating KEKs and refreshing groups if needed) on
+    /// a fresh read-only projection returned by a 409 refresh inside upload or
+    /// detach, without calling `build_attachment_access_material` first.
+    pub(super) fn check_refreshed_projection(&mut self, doc_projection: Value) {
+        self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
+            refusal: None,
+            folders: FolderKeys::AsServed,
+            evidence: AttachEvidenceRead::HydrateKeks {
+                sub: Box::new(HydrateContainerKeksStep::new(
+                    doc_projection.clone(),
+                    false,
+                    false,
+                )),
+                doc_projection,
+            },
+        }));
+    }
+
+    pub(super) fn prune_then_hydrate(
+        &self,
+        doc_projection: Value,
+        after_prune: DetachAfterPrune,
+    ) -> AttachPhase {
+        AttachPhase::DetachRemoved {
+            sub: Box::new(DetachRemovedSlotsStep::prune_only(
+                self.local_id.clone(),
+                self.document_id.clone(),
+                doc_projection,
+            )),
+            after_prune,
+        }
     }
 
     fn enter_writable_upload<P: StepPorts>(
@@ -193,10 +228,17 @@ impl AttachmentSyncStepMachine {
         }
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
         if !uploads {
-            // Pure reader with no pending uploads: reconcile already-detached
-            // remote slots read-only and hydrate without touching refusals.
+            // Reconcile already-detached remote slots read-only first; only if
+            // an active server binding remains for a removed slot do we check
+            // whether write access has returned (stale cache or joined group).
             self.outgoing = OutgoingWrites::ReadOnly;
-            self.phase = self.prune_then_hydrate(doc_projection);
+            self.phase = self.prune_then_hydrate(
+                doc_projection,
+                DetachAfterPrune::CheckWriteIfActive {
+                    folders,
+                    from_cache,
+                },
+            );
             return Ok(());
         }
         if self
@@ -208,6 +250,16 @@ impl AttachmentSyncStepMachine {
             self.phase = self.hydrate_missing(doc_projection, None);
             return Ok(());
         }
+        self.start_pre_check(deps, doc_projection, folders, from_cache)
+    }
+
+    pub(super) fn start_pre_check<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        doc_projection: Value,
+        folders: FolderKeys,
+        from_cache: bool,
+    ) -> Result<(), SyncError> {
         if from_cache {
             self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
                 refusal: None,
@@ -344,21 +396,25 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
     ) -> Result<(), SyncError> {
         let app_kind = deps.exec.default_app_kind().to_owned();
+        let has_uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
         match (access, refusal) {
             (AttachWriteAccess::Held, None) => {
+                self.outgoing = OutgoingWrites::Send;
                 self.enter_writable_upload(deps, doc_projection, folders)?;
             }
             (AttachWriteAccess::Lost, _) => {
-                if !list_pending_attachments(deps.storage, &self.local_id)?.is_empty() {
+                self.outgoing = OutgoingWrites::ReadOnly;
+                if has_uploads {
                     record_attach_write_access_denied(
                         deps.storage,
                         &app_kind,
                         &self.local_id,
                         deps.env.now_iso,
                     )?;
+                    self.phase = self.prune_then_hydrate(doc_projection, DetachAfterPrune::Hydrate);
+                } else {
+                    self.phase = self.hydrate_missing(doc_projection, None);
                 }
-                self.outgoing = OutgoingWrites::ReadOnly;
-                self.phase = self.prune_then_hydrate(doc_projection);
             }
             (AttachWriteAccess::Held, Some(refusal)) => {
                 forget_lost_attach_access(
@@ -376,7 +432,8 @@ impl AttachmentSyncStepMachine {
             }
             (AttachWriteAccess::Unproven(err), None) => {
                 self.outgoing = OutgoingWrites::ReadOnly;
-                self.phase = self.hydrate_missing(doc_projection, Some(Box::new(err)));
+                let after = has_uploads.then(|| Box::new(err));
+                self.phase = self.hydrate_missing(doc_projection, after);
             }
         }
         Ok(())

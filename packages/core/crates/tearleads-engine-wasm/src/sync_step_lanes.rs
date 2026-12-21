@@ -34,22 +34,20 @@ use crate::sync_requeue::HeldWrites;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
-const LIVE_SYNC_INVALIDATION_SLICES: [&str; 7] = [
-    "explorer",
-    "favorites",
-    "document-session",
-    "document-history",
-    "calendar",
-    "contacts",
-    "sync-queues",
-];
-
 fn live_sync_invalidation_effect() -> HostEffect {
     HostEffect::InvalidateSlices {
-        slice_keys: LIVE_SYNC_INVALIDATION_SLICES
-            .iter()
-            .map(|&s| s.to_owned())
-            .collect(),
+        slice_keys: [
+            "explorer",
+            "favorites",
+            "document-session",
+            "document-history",
+            "calendar",
+            "contacts",
+            "sync-queues",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
     }
 }
 
@@ -76,17 +74,10 @@ impl LiveSyncOp {
         }
     }
 
-    fn admitted_key(&self) -> &str {
+    fn admitted(&self) -> (&str, u64) {
         match self {
-            Self::Document(op) => &op.admitted_key,
-            Self::Attachment(op) => &op.admitted_key,
-        }
-    }
-
-    const fn admitted_token(&self) -> u64 {
-        match self {
-            Self::Document(op) => op.admitted_token,
-            Self::Attachment(op) => op.admitted_token,
+            Self::Document(op) => (&op.admitted_key, op.admitted_token),
+            Self::Attachment(op) => (&op.admitted_key, op.admitted_token),
         }
     }
 
@@ -245,8 +236,8 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         if op.cancelled() {
-            self.engine
-                .settle_lane(op.admitted_key(), op.admitted_token());
+            let (key, token) = op.admitted();
+            self.engine.settle_lane(key, token);
             return LaneStartOutcome::Settled;
         }
         let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
@@ -278,8 +269,8 @@ impl WasmSyncRuntime {
             }
             Ok(SyncStepProgress::Done(())) => {
                 effects.push(live_sync_invalidation_effect());
-                self.engine
-                    .settle_lane(op.admitted_key(), op.admitted_token());
+                let (key, token) = op.admitted();
+                self.engine.settle_lane(key, token);
                 match op {
                     LiveSyncOp::Document(ref mut doc_op) => {
                         self.finish_completed_document_sync(host, doc_op, effects);
@@ -298,6 +289,16 @@ impl WasmSyncRuntime {
                             .extend(doc_op.machine.take_unsettled_deletion_orgs());
                         if doc_op.machine.pulled_updates() {
                             effects.push(live_sync_invalidation_effect());
+                            let app_kind = doc_op.machine.app_kind().to_owned();
+                            if app_kind != CONTAINER_METADATA_APP_KIND {
+                                let mut s = HostStoragePort::new(host);
+                                self.enqueue_unhydrated_attachments_for_doc(
+                                    &mut s,
+                                    &app_kind,
+                                    &doc_op.local_id,
+                                    &doc_op.document_id,
+                                );
+                            }
                         }
                         if doc_op.machine.checked_doubtful_deletion() {
                             effects.push(HostEffect::InvalidateSlices {
@@ -315,7 +316,8 @@ impl WasmSyncRuntime {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 }
                 push_refusal_effect(&err, effects);
-                self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
+                let (key, token) = op.admitted();
+                self.fail_live_lane(key, token, now_ms, &err);
                 LaneStartOutcome::Settled
             }
         };
@@ -410,8 +412,7 @@ impl WasmSyncRuntime {
         let held_citations = self.engine.held_citations_mut();
         let mut storage = HostStoragePort::new(host);
         let mut rng = HostRng::new(host);
-        let needs_blobs = matches!(op, LiveSyncOp::Attachment(_));
-        let mut enc_store = if needs_blobs {
+        let mut enc_store = if matches!(op, LiveSyncOp::Attachment(_)) {
             let Some(enc) = blob_encryption else {
                 return Err(SyncError::Crypto(
                     "attachment sync requires an installed blob encryption key; call installBlobKey first"
