@@ -270,6 +270,8 @@ mod tests_owed_reads;
 #[cfg(test)]
 mod tests_paused_relink;
 #[cfg(test)]
+mod tests_pending_sync_cleanup;
+#[cfg(test)]
 mod tests_pending_sync_status;
 #[cfg(test)]
 mod tests_placement_cache_reconcile;

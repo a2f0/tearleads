@@ -146,18 +146,19 @@ impl SyncLaneScheduler {
         out
     }
 
-    /// Lists immediately queued (`Idle` + `Queued`) `(local_id, document_id)`
-    /// pairs for `DocumentSync` lanes in deterministic key order, excluding
-    /// backed-off, delayed, running, settled, and synthetic empty-`local_id`
-    /// deletion-check lanes.
+    /// Lists immediately queued (`Idle` or `Running` with a `Queued` request)
+    /// `(local_id, document_id)` pairs for `DocumentSync` lanes in
+    /// deterministic key order, excluding backed-off, delayed, abandoned,
+    /// settled, and synthetic empty-`local_id` deletion-check lanes.
     #[must_use]
     pub fn queued_document_syncs(&self) -> Vec<(&str, &str)> {
         self.queued_sync_pairs(false)
     }
 
-    /// Lists immediately queued (`Idle` + `Queued`) `(local_id, document_id)`
-    /// pairs for `AttachmentSync` lanes in deterministic key order, excluding
-    /// backed-off, delayed, running, and settled lanes.
+    /// Lists immediately queued (`Idle` or `Running` with a `Queued` request)
+    /// `(local_id, document_id)` pairs for `AttachmentSync` lanes in
+    /// deterministic key order, excluding backed-off, delayed, abandoned, and
+    /// settled lanes.
     #[must_use]
     pub fn queued_attachment_syncs(&self) -> Vec<(&str, &str)> {
         self.queued_sync_pairs(true)
@@ -170,7 +171,7 @@ impl SyncLaneScheduler {
         self.lanes
             .values()
             .filter_map(|lane| {
-                if !matches!(lane.run, SyncLaneRun::Idle)
+                if !matches!(lane.run, SyncLaneRun::Idle | SyncLaneRun::Running { .. })
                     || !matches!(lane.request, SyncLaneRequest::Queued)
                 {
                     return None;

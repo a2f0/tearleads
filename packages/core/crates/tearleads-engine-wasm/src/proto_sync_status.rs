@@ -321,6 +321,11 @@ impl WasmSyncRuntime {
     /// scheduler lanes, and the active in-flight HTTP operation (kept last so
     /// UI projections treat the tail entry as running).
     pub(crate) fn collect_pending_sync_pairs(&self, attachments: bool) -> Vec<(&str, &str)> {
+        let in_flight = if attachments {
+            self.driver.in_flight_attachment_sync()
+        } else {
+            self.driver.in_flight_document_sync()
+        };
         let mut out = Vec::new();
         if self.exposes_queued_syncs() {
             let (buffered, scheduled) = if attachments {
@@ -334,25 +339,19 @@ impl WasmSyncRuntime {
                     self.engine.scheduler().queued_document_syncs(),
                 )
             };
-            out.extend(
-                buffered
-                    .values()
-                    .map(|(local_id, document_id)| (local_id.as_str(), document_id.as_str())),
-            );
+            for (local_id, document_id) in buffered.values() {
+                let pair = (local_id.as_str(), document_id.as_str());
+                if Some(pair) != in_flight && !out.contains(&pair) {
+                    out.push(pair);
+                }
+            }
             for pair in scheduled {
-                if !out.contains(&pair) {
+                if Some(pair) != in_flight && !out.contains(&pair) {
                     out.push(pair);
                 }
             }
         }
-        let in_flight = if attachments {
-            self.driver.in_flight_attachment_sync()
-        } else {
-            self.driver.in_flight_document_sync()
-        };
-        if let Some(active) = in_flight
-            && !out.contains(&active)
-        {
+        if let Some(active) = in_flight {
             out.push(active);
         }
         out

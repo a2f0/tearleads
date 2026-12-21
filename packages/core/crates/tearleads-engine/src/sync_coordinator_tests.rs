@@ -453,6 +453,11 @@ fn queued_document_and_attachment_syncs_filter_to_runnable_idle_lanes() {
     let active_pair = (local_id.as_str(), document_id.as_str());
     assert!(!sched.queued_document_syncs().contains(&active_pair));
 
+    // A trailing queued request on a running lane (e.g. re-requested across a
+    // credential swap) stays reported, while BackingOff is excluded.
+    sched.request_immediate(admitted.kind.clone(), None);
+    assert!(sched.queued_document_syncs().contains(&active_pair));
+
     sched.settle_failure(&admitted.key, admitted.token, 100, true);
     assert!(!sched.queued_document_syncs().contains(&active_pair));
     sched.clear_backoff(&admitted.key);
