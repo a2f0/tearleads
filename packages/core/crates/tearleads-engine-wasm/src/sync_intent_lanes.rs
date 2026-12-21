@@ -1,12 +1,13 @@
 //! Tape-driven local-intent replay lane (`container.create`, `container.move`,
 //! `document.placement`) for [`super::sync_runtime::WasmSyncRuntime`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -315,6 +316,12 @@ impl WasmSyncRuntime {
             self.engine
                 .request_document_lane_crawl(crawl_cid.to_owned());
         }
+        if matches!(
+            payload.get("outcome").and_then(Value::as_str),
+            Some("parked" | "settled" | "superseded" | "create_conflict" | "create_held")
+        ) {
+            self.enqueue_owed_document_lanes(host);
+        }
         if let Some(slot_parent) = payload.get("slotTakenParentId").and_then(Value::as_str) {
             self.intent_replay_wait = IntentReplayWaitState::WaitingParentListing;
             self.engine
@@ -369,7 +376,7 @@ impl WasmSyncRuntime {
         let Some(mut scratch_exec) = self.executor.clone() else {
             let outcome = RemoteStepOutcome::Finished {
                 ok: false,
-                payload: json!({ "error": "sync credentials cleared while replaying intent" }),
+                payload: json_obj! { "error": "sync credentials cleared while replaying intent" },
                 invalidate_slices: Vec::new(),
             };
             return (outcome, None);
@@ -391,7 +398,7 @@ impl WasmSyncRuntime {
                 Err(err) => {
                     return RemoteStepOutcome::Finished {
                         ok: false,
-                        payload: json!({ "error": err.to_string() }),
+                        payload: json_obj! { "error": err.to_string() },
                         invalidate_slices: Vec::new(),
                     };
                 }
@@ -401,7 +408,7 @@ impl WasmSyncRuntime {
             {
                 return RemoteStepOutcome::Finished {
                     ok: false,
-                    payload: json!({ "error": err.to_string() }),
+                    payload: json_obj! { "error": err.to_string() },
                     invalidate_slices: Vec::new(),
                 };
             }
@@ -439,7 +446,7 @@ impl WasmSyncRuntime {
                         replay_err = Some(err);
                         RemoteStepOutcome::Finished {
                             ok: false,
-                            payload: json!({ "error": msg }),
+                            payload: json_obj! { "error": msg },
                             invalidate_slices: Vec::new(),
                         }
                     }

@@ -330,6 +330,21 @@ pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized
         .collect()
 }
 
+/// Whether any folder has a lost believed role recorded in `refuted_container_roles`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn has_believed_refuted_roles<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "refuted_container_roles" WHERE is_believed = 1 LIMIT 1"#,
+        Vec::new(),
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
 /// Lists parent folders (and organization roots) of refuted folders whose lost
 /// role still has no signed owner in the same organization and whose
 /// parent-lane watermark was cleared for a full re-listing.

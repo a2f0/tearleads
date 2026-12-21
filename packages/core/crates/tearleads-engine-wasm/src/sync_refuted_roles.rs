@@ -4,7 +4,8 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::refuted_container_roles::{
-    list_confirmed_system_folders_with_held_documents, list_parents_seeking_refuted_roles,
+    has_believed_refuted_roles, list_confirmed_system_folders_with_held_documents,
+    list_parents_seeking_refuted_roles,
 };
 use tearleads_engine::editing::{SystemFolder, release_held_documents};
 
@@ -72,6 +73,9 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let mut storage = HostStoragePort::new(host);
+        if !has_believed_refuted_roles(&mut storage).unwrap_or(false) {
+            return;
+        }
         for parent_id in list_parents_seeking_refuted_roles(&mut storage).unwrap_or_default() {
             self.engine.request_container_crawl(Some(parent_id));
         }
