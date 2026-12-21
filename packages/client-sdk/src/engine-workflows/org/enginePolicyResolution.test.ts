@@ -8,6 +8,7 @@ import type { OrgMutationEnv } from "./engineOrgMutationEnv";
 import { loadOrgAndAdminsBundles } from "./engineOrgPolicyLoading";
 import * as policyMetadata from "./enginePolicyMetadata";
 import { collectEnginePolicySigners } from "./enginePolicyResolution";
+import * as rootRefresh from "./engineRootRefreshWorkflow";
 
 afterEach(() => {
   mock.restore();
@@ -347,6 +348,12 @@ test("resolveEngineOrganizationMembersHead waits for claimed metadata root verif
         return {
           containers: [
             {
+              claimedSystemSlot: metadataSlot,
+              id: "000-spoofed-meta",
+              organizationId: ORG_ID,
+              systemSlot: metadataSlot,
+            },
+            {
               ...(verified ? {} : { claimedSystemSlot: metadataSlot }),
               id: "meta-root-1",
               organizationId: ORG_ID,
@@ -427,4 +434,61 @@ test("resolveEngineOrganizationMembersHead stops cleanly after one syncNow nudge
   expect(head?.stateHash).toBe(STATE_HASH_MEMBERS);
   expect(methods.filter((m) => m === "syncNow")).toHaveLength(1);
   expect(methods.at(-1)).toBe("org:loadPolicyHistory");
+});
+
+test("resolveEngineOrganizationMembersHead refreshes root lane when metadata root is missing", async () => {
+  const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
+    organizationId: ORG_ID,
+  });
+  const events: string[] = [];
+  let refreshed = false;
+  const activeStatus = {
+    authenticated: true,
+    discoveryHttpInFlight: false,
+    lifecycle: "active",
+    pendingDocumentSyncs: [],
+    pendingHttpRequestId: null,
+    rootRefreshInProgress: false,
+    sessionStanding: "ok",
+  } as unknown as EngineWasmSyncStatus;
+
+  spyOn(rootRefresh, "runEngineRefreshRootLane").mockImplementation(
+    async (_client, options) => {
+      events.push(`refresh:${options?.organizationId ?? "none"}`);
+      refreshed = true;
+      return true;
+    },
+  );
+  stubOrgPolicyAndDescriptor((op) => events.push(`org:${op.operation}`));
+
+  const client = {
+    dispatch: mock(async (command: { readonly method: string }) => {
+      if (command.method === "syncStatus") {
+        return { kind: "syncStatus", status: activeStatus };
+      }
+      if (command.method === "listContainers") {
+        return {
+          containers: refreshed
+            ? [
+                {
+                  id: "meta-root-1",
+                  organizationId: ORG_ID,
+                  systemSlot: metadataSlot,
+                },
+              ]
+            : [],
+          kind: "containers",
+        };
+      }
+      throw new Error(`unexpected dispatch ${command.method}`);
+    }),
+    onSyncStatus: () => () => {},
+  } as unknown as EngineClient;
+
+  const head = await resolveEngineOrganizationMembersHead(
+    makeMembersHeadInput(client),
+  );
+
+  expect(head?.stateHash).toBe(STATE_HASH_MEMBERS);
+  expect(events).toEqual([`refresh:${ORG_ID}`, "org:loadPolicyHistory"]);
 });

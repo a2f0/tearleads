@@ -47,20 +47,20 @@ async function inspectOrgMetadataRoot(
   metadataSlot: string,
 ): Promise<OrgMetadataRootState> {
   const res = await client
-    .dispatch({ method: "listContainers" })
+    .dispatch({ method: "listContainers", organizationId })
     .catch(() => null);
   if (res?.kind !== "containers") {
     return "missing";
   }
-  const container = res.containers.find(
+  const matching = res.containers.filter(
     (item) =>
       item.organizationId === organizationId &&
       item.systemSlot === metadataSlot,
   );
-  if (!container) {
-    return "missing";
+  if (matching.some((item) => item.claimedSystemSlot === undefined)) {
+    return "verified";
   }
-  return container.claimedSystemSlot === undefined ? "verified" : "claimed";
+  return matching.length > 0 ? "claimed" : "missing";
 }
 
 function waitForStatusOrDelay(
@@ -68,17 +68,22 @@ function waitForStatusOrDelay(
   delayMs: number,
 ): Promise<void> {
   if (delayMs <= 0) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      unsubscribe();
-      resolve();
-    };
-    const unsubscribe = client.onSyncStatus(finish);
-    const timer = setTimeout(finish, delayMs);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    resolve();
+  };
+  const unsubscribe = client.onSyncStatus(finish);
+  if (settled) {
+    unsubscribe();
+    return promise;
+  }
+  const timer = setTimeout(finish, delayMs);
+  return promise.finally(() => {
+    clearTimeout(timer);
+    unsubscribe();
   });
 }
 
@@ -170,6 +175,7 @@ async function ensureOrganizationMetadataVerified(input: {
 
   if (rootState === "missing") {
     await runEngineRefreshRootLane(client, {
+      organizationId,
       timeoutMs: ORG_METADATA_SYNC_TIMEOUT_MS,
     }).catch(() => false);
     rootState = await inspectOrgMetadataRoot(
