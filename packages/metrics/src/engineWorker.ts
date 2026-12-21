@@ -42,23 +42,25 @@ export interface EngineWorkerBrowserResult {
   readonly memory: EngineWorkerMemory;
 }
 
-export interface EngineWorkerAsset {
-  readonly label: string;
+/** Raw and gzip byte counts. */
+export interface ByteSize {
   readonly rawBytes: number;
   readonly gzipBytes: number;
 }
 
-export interface WasmCrateSize {
+export interface EngineWorkerAsset extends ByteSize {
+  readonly label: string;
+}
+
+/** Code bytes of a crate group's functions, and their gzip on their own. */
+export interface WasmCrateSize extends ByteSize {
   readonly crateGroup: string;
   readonly functionCount: number;
-  readonly rawBytes: number;
-  readonly gzipBytes: number;
 }
 
-export interface WasmArtifactAttribution {
+/** A stripped WASM artifact's size and its largest crate groups. */
+export interface WasmArtifactAttribution extends ByteSize {
   readonly artifact: string;
-  readonly rawBytes: number;
-  readonly gzipBytes: number;
   readonly codeBytes: number;
   readonly crates: readonly WasmCrateSize[];
 }
@@ -74,7 +76,7 @@ export interface EngineWorkerCheckpoint {
   readonly coldRuns: number;
   readonly assets: readonly EngineWorkerAsset[];
   /** `engine-worker.js` + `sqlite3.wasm` + `tearleads_engine_wasm.wasm`. */
-  readonly stack: { readonly rawBytes: number; readonly gzipBytes: number };
+  readonly stack: ByteSize;
   readonly browsers: readonly EngineWorkerBrowserResult[];
   readonly wasmSize?: {
     readonly core: WasmArtifactAttribution;
@@ -88,11 +90,29 @@ export interface EngineWorkerLedger {
   readonly checkpoints: readonly EngineWorkerCheckpoint[];
 }
 
-function requireArray(value: unknown, path: string): readonly unknown[] {
+/** Parses each record of a non-empty array with `parse(record, itemPath)`. */
+function mapRecords<T>(
+  value: unknown,
+  path: string,
+  parse: (record: Record<string, unknown>, itemPath: string) => T,
+): T[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error(`Expected non-empty array at ${path}`);
   }
-  return value;
+  return value.map((item: unknown, idx) => {
+    const itemPath = `${path}[${idx}]`;
+    return parse(requireRecord(item, itemPath), itemPath);
+  });
+}
+
+function parseByteSize(
+  record: Record<string, unknown>,
+  path: string,
+): ByteSize {
+  return {
+    rawBytes: requireNumber(record, "rawBytes", path),
+    gzipBytes: requireNumber(record, "gzipBytes", path),
+  };
 }
 
 function nullableNumber(
@@ -113,20 +133,14 @@ function parseLatency(value: unknown, path: string): LatencySummary {
 
 function parseMemory(value: unknown, path: string): EngineWorkerMemory {
   const rec = requireRecord(value, path);
+  const read = (key: keyof EngineWorkerMemory) =>
+    nullableNumber(rec, key, path);
   return {
-    workerWasmLinearMemoryBytes: nullableNumber(
-      rec,
-      "workerWasmLinearMemoryBytes",
-      path,
-    ),
-    workerWasmMemoryCount: nullableNumber(rec, "workerWasmMemoryCount", path),
-    pageJsHeapUsedBytes: nullableNumber(rec, "pageJsHeapUsedBytes", path),
-    cdpPageJsHeapUsedBytes: nullableNumber(rec, "cdpPageJsHeapUsedBytes", path),
-    cdpWorkerJsHeapUsedBytes: nullableNumber(
-      rec,
-      "cdpWorkerJsHeapUsedBytes",
-      path,
-    ),
+    workerWasmLinearMemoryBytes: read("workerWasmLinearMemoryBytes"),
+    workerWasmMemoryCount: read("workerWasmMemoryCount"),
+    pageJsHeapUsedBytes: read("pageJsHeapUsedBytes"),
+    cdpPageJsHeapUsedBytes: read("cdpPageJsHeapUsedBytes"),
+    cdpWorkerJsHeapUsedBytes: read("cdpWorkerJsHeapUsedBytes"),
   };
 }
 
@@ -175,21 +189,13 @@ function parseAttribution(
   const rec = requireRecord(value, path);
   return {
     artifact: requireString(rec, "artifact", path),
-    rawBytes: requireNumber(rec, "rawBytes", path),
-    gzipBytes: requireNumber(rec, "gzipBytes", path),
+    ...parseByteSize(rec, path),
     codeBytes: requireNumber(rec, "codeBytes", path),
-    crates: requireArray(field(rec, "crates"), `${path}.crates`).map(
-      (item, idx) => {
-        const at = `${path}.crates[${idx}]`;
-        const crate = requireRecord(item, at);
-        return {
-          crateGroup: requireString(crate, "crateGroup", at),
-          functionCount: requireNumber(crate, "functionCount", at),
-          rawBytes: requireNumber(crate, "rawBytes", at),
-          gzipBytes: requireNumber(crate, "gzipBytes", at),
-        };
-      },
-    ),
+    crates: mapRecords(field(rec, "crates"), `${path}.crates`, (crate, at) => ({
+      crateGroup: requireString(crate, "crateGroup", at),
+      functionCount: requireNumber(crate, "functionCount", at),
+      ...parseByteSize(crate, at),
+    })),
   };
 }
 
@@ -237,23 +243,19 @@ function parseCheckpoint(value: unknown, path: string): EngineWorkerCheckpoint {
       ? { loadAverage1m: load }
       : {}),
     coldRuns: requireNumber(config, "coldRuns", `${path}.config`),
-    assets: requireArray(field(sizes, "assets"), `${path}.assets`).map(
-      (item, idx) => {
-        const at = `${path}.assets[${idx}]`;
-        const asset = requireRecord(item, at);
-        return {
-          label: requireString(asset, "label", at),
-          rawBytes: requireNumber(asset, "rawBytes", at),
-          gzipBytes: requireNumber(asset, "gzipBytes", at),
-        };
-      },
+    assets: mapRecords(
+      field(sizes, "assets"),
+      `${path}.assets`,
+      (asset, at) => ({
+        label: requireString(asset, "label", at),
+        ...parseByteSize(asset, at),
+      }),
     ),
-    stack: {
-      rawBytes: requireNumber(stack, "rawBytes", `${path}.stack`),
-      gzipBytes: requireNumber(stack, "gzipBytes", `${path}.stack`),
-    },
-    browsers: requireArray(field(bench, "browsers"), `${path}.browsers`).map(
-      (item, idx) => parseBrowser(item, `${path}.browsers[${idx}]`),
+    stack: parseByteSize(stack, `${path}.stack`),
+    browsers: mapRecords(
+      field(bench, "browsers"),
+      `${path}.browsers`,
+      parseBrowser,
     ),
     ...(wasm === undefined
       ? {}
@@ -282,10 +284,11 @@ export function parseEngineWorkerLedger(
       `Unsupported engine-worker ledger schemaVersion in ${path}: ${String(field(root, "schemaVersion"))}`,
     );
   }
-  const checkpoints = requireArray(
+  const checkpoints = mapRecords(
     field(root, "checkpoints"),
     `${path}.checkpoints`,
-  ).map((item, idx) => parseCheckpoint(item, `${path}.checkpoints[${idx}]`));
+    parseCheckpoint,
+  );
   const ids = new Set(checkpoints.map((checkpoint) => checkpoint.id));
   if (ids.size !== checkpoints.length) {
     throw new Error(`Duplicate checkpoint id in ${path}`);

@@ -87,7 +87,12 @@ const BROWSER_METRICS = [
 
 function validateBrowser(value: unknown, path: string): void {
   const { browser, browserVersion, engineWorker } = recordAt(value, path);
-  if (typeof browser !== "string" || typeof browserVersion !== "string") {
+  if (
+    typeof browser !== "string" ||
+    typeof browserVersion !== "string" ||
+    browser === "" ||
+    browserVersion === ""
+  ) {
     throw new Error(`Expected browser and browserVersion at ${path}`);
   }
   const metrics = recordAt(engineWorker, `${path}.engineWorker`);
@@ -129,7 +134,15 @@ export function validateBenchmarkReport(
     validateBrowser(browser, `${path}.browsers[${idx}]`);
   });
   const { totals, assets } = recordAt(bundleSizes, `${path}.bundleSizes`);
-  nonEmptyArray(assets, `${path}.bundleSizes.assets`);
+  nonEmptyArray(assets, `${path}.bundleSizes.assets`).forEach((asset, idx) => {
+    const at = `${path}.bundleSizes.assets[${idx}]`;
+    const { label, rawBytes, gzipBytes } = recordAt(asset, at);
+    if (typeof label !== "string") {
+      throw new Error(`Expected an asset label at ${at}`);
+    }
+    finiteNumber(rawBytes, `${at}.rawBytes`);
+    finiteNumber(gzipBytes, `${at}.gzipBytes`);
+  });
   const { engineWorkerBundle } = recordAt(totals, `${path}.bundleSizes.totals`);
   const { rawBytes, gzipBytes } = recordAt(
     engineWorkerBundle,
@@ -199,7 +212,7 @@ function storedAttribution(
     value,
     path,
   );
-  if (typeof artifact !== "string" || !Array.isArray(crates)) {
+  if (typeof artifact !== "string") {
     throw new Error(`Malformed WASM attribution at ${path}`);
   }
   return {
@@ -207,10 +220,23 @@ function storedAttribution(
     rawBytes: finiteNumber(rawBytes, `${path}.rawBytes`),
     gzipBytes: finiteNumber(gzipBytes, `${path}.gzipBytes`),
     codeBytes: finiteNumber(codeBytes, `${path}.codeBytes`),
-    crates: crates.map((crate: unknown, idx) => {
+    crates: nonEmptyArray(crates, `${path}.crates`).map((crate, idx) => {
       const at = `${path}.crates[${idx}]`;
-      const { rawBytes: bytes, ...rest } = recordAt(crate, at);
-      return crateFromReport({ ...rest, bytes }, at);
+      const {
+        crateGroup,
+        functionCount,
+        rawBytes: crateRawBytes,
+        gzipBytes: crateGzipBytes,
+      } = recordAt(crate, at);
+      if (typeof crateGroup !== "string") {
+        throw new Error(`Expected a crate group name at ${at}`);
+      }
+      return {
+        crateGroup,
+        functionCount: finiteNumber(functionCount, `${at}.functionCount`),
+        rawBytes: finiteNumber(crateRawBytes, `${at}.rawBytes`),
+        gzipBytes: finiteNumber(crateGzipBytes, `${at}.gzipBytes`),
+      };
     }),
   };
 }
@@ -223,8 +249,11 @@ function storedCheckpoint(
   if (typeof id !== "string" || typeof label !== "string") {
     throw new Error(`Malformed checkpoint at ${path}`);
   }
-  if (pr !== undefined && (typeof pr !== "number" || !Number.isInteger(pr))) {
-    throw new Error(`Expected integer pr at ${path}.pr`);
+  if (
+    pr !== undefined &&
+    (typeof pr !== "number" || !Number.isInteger(pr) || pr < 1)
+  ) {
+    throw new Error(`Expected a positive integer pr at ${path}.pr`);
   }
   const sizes =
     wasmSize === undefined ? undefined : recordAt(wasmSize, `${path}.wasmSize`);

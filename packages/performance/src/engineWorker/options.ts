@@ -14,17 +14,14 @@ export interface RecordOptions {
 
 export const DEFAULT_TOP_CRATES = 12;
 
-export const RECORD_USAGE = [
-  "Usage: bun run perf:engine-worker:record -- --id <NNN-slug> --label <text> \\",
-  "         --bench <report.json> [--core-wasm <core.json> --engine-wasm <engine.json>] [--pr <n>]",
-  "",
-  "  --bench <path>        perf:engine-worker --out-json report",
-  "  --core-wasm <path>    perf:wasm-size -- --symbols --json output",
-  "  --engine-wasm <path>  perf:wasm-size -- --engine --symbols --json output",
-  `  --top <n>             Crate groups kept per artifact (default ${DEFAULT_TOP_CRATES})`,
-  "  --ledger <path>       Ledger to append to (default results/engine-worker/benchmarks.json)",
-  "  --pr <n>              Pull request that ships the checkpoint",
-].join("\n");
+export const RECORD_USAGE = `Usage: bun run perf:engine-worker:record -- --id <NNN-slug> --label <text>
+  --bench <report.json> [--core-wasm <core.json> --engine-wasm <engine.json>]
+  [--pr <n>] [--top <n>] [--ledger <path>]
+
+--bench is a perf:engine-worker --out-json report; --core-wasm and
+--engine-wasm are perf:wasm-size --symbols --json output (with --engine for
+the second). --top keeps that many crate groups per artifact (default
+${DEFAULT_TOP_CRATES}); --ledger defaults to results/engine-worker/benchmarks.json.`;
 
 const VALUE_FLAGS = [
   "--id",

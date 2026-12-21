@@ -60,6 +60,21 @@ function barCell(value: number, max: number, className = "bar-fill"): string {
   return `<td class="core-bar-cell"><div class="bar-track core-track"><span class="${className}" style="width:${width.toFixed(1)}%"></span></div></td>`;
 }
 
+function dataTable(head: string, body: string): string {
+  return `<div class="scroll-box"><table class="data-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+/** A panel holding one table; `title` and `description` are trusted HTML. */
+function tablePanel(input: {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly head: string;
+  readonly body: string;
+}): string {
+  return `<section class="panel" id="${input.id}"><div class="panel-head"><div><h3>${input.title}</h3><p class="muted">${input.description}</p></div></div>${dataTable(input.head, input.body)}</section>`;
+}
+
 /** The shipped `tearleads_engine_wasm.wasm` size from the latest checkpoint. */
 export function latestEngineWasmAsset(
   ledger: EngineWorkerLedger,
@@ -96,15 +111,13 @@ function renderCrossBrowser(latest: EngineWorkerCheckpoint): string {
     latest.loadAverage1m === undefined
       ? ""
       : ` · load ${latest.loadAverage1m.toFixed(2)}`;
-  return [
-    `<section class="panel" id="core-engine-worker">`,
-    `<div class="panel-head"><div><h3>Engine worker across browsers</h3><p class="muted">Median (hover for p95) for <code>/engine-worker.js</code> on OPFS-SAHPool at <code>${escapeHtml(latest.id)}</code>: ${latest.coldRuns} fresh-profile cold opens (WASM compile + OPFS open, then the ${latest.browsers[0]?.tableCount ?? 0}-table migration), warm reads, and multi-statement write transactions. ${escapeHtml(latest.cpu ?? "unknown CPU")}${escapeHtml(load)}.</p></div></div>`,
-    `<div class="scroll-box"><table class="data-table">`,
-    `<thead><tr><th>Browser</th><th class="num">Cold open</th><th class="num">Migrate</th><th class="num">Cold total</th><th class="num">PK lookup</th><th class="num">List 20</th><th class="num">FTS5 search</th><th class="num">CRDT read</th><th class="num">Write tx</th><th class="num" title="Live WebAssembly.Memory in the worker (instances)">WASM memory</th><th class="num">CDP page heap</th><th class="num">CDP worker heap</th></tr></thead>`,
-    `<tbody>${latest.browsers.map(renderBrowserRow).join("\n")}</tbody>`,
-    `</table></div>`,
-    `</section>`,
-  ].join("\n");
+  return tablePanel({
+    id: "core-engine-worker",
+    title: "Engine worker across browsers",
+    description: `Median (hover for p95) for <code>/engine-worker.js</code> on OPFS-SAHPool at <code>${escapeHtml(latest.id)}</code>: ${latest.coldRuns} fresh-profile cold opens (WASM compile + OPFS open, then the ${latest.browsers[0]?.tableCount ?? 0}-table migration), warm reads, and multi-statement write transactions. ${escapeHtml(latest.cpu ?? "unknown CPU")}${escapeHtml(load)}.`,
+    head: `<th>Browser</th><th class="num">Cold open</th><th class="num">Migrate</th><th class="num">Cold total</th><th class="num">PK lookup</th><th class="num">List 20</th><th class="num">FTS5 search</th><th class="num">CRDT read</th><th class="num">Write tx</th><th class="num" title="Live WebAssembly.Memory in the worker (instances)">WASM memory</th><th class="num">CDP page heap</th><th class="num">CDP worker heap</th>`,
+    body: latest.browsers.map(renderBrowserRow).join("\n"),
+  });
 }
 
 function coldTotalFor(checkpoint: EngineWorkerCheckpoint, id: string): string {
@@ -153,15 +166,13 @@ function renderStackTrend(ledger: EngineWorkerLedger): string {
       ].join("");
     })
     .join("\n");
-  return [
-    `<section class="panel" id="core-engine-stack">`,
-    `<div class="panel-head"><div><h3>Worker stack size by checkpoint (${ledger.checkpoints.length})</h3><p class="muted"><code>engine-worker.js</code> + <code>sqlite3.wasm</code> + <code>${ENGINE_WASM}</code>, raw and gzip, with each browser's median cold open + migrate. Recorded with <code>bun run perf:engine-worker:record</code> into <code>packages/performance/results/engine-worker/benchmarks.json</code>; load is the host's 1-minute load average when the run started.</p></div></div>`,
-    `<div class="scroll-box"><table class="data-table">`,
-    `<thead><tr><th>Checkpoint</th><th>Date</th><th>Revision</th><th>PR</th><th class="num">Stack raw</th><th class="num">Stack gzip</th><th>Gzip</th><th class="num">Δ gzip</th>${browsers.map((id) => `<th class="num">${escapeHtml(browserName(id))} cold</th>`).join("")}<th class="num">Load</th><th>Notes</th></tr></thead>`,
-    `<tbody>${rows}</tbody>`,
-    `</table></div>`,
-    `</section>`,
-  ].join("\n");
+  return tablePanel({
+    id: "core-engine-stack",
+    title: `Worker stack size by checkpoint (${ledger.checkpoints.length})`,
+    description: `<code>engine-worker.js</code> + <code>sqlite3.wasm</code> + <code>${ENGINE_WASM}</code>, raw and gzip, with each browser's median cold open + migrate. Recorded with <code>bun run perf:engine-worker:record</code> into <code>packages/performance/results/engine-worker/benchmarks.json</code>; load is the host's 1-minute load average when the run started.`,
+    head: `<th>Checkpoint</th><th>Date</th><th>Revision</th><th>PR</th><th class="num">Stack raw</th><th class="num">Stack gzip</th><th>Gzip</th><th class="num">Δ gzip</th>${browsers.map((id) => `<th class="num">${escapeHtml(browserName(id))} cold</th>`).join("")}<th class="num">Load</th><th>Notes</th>`,
+    body: rows,
+  });
 }
 
 function renderCrateTable(attribution: WasmArtifactAttribution): string {
@@ -175,10 +186,10 @@ function renderCrateTable(attribution: WasmArtifactAttribution): string {
   return [
     `<div class="core-suite">`,
     `<div class="core-op-head"><h4 class="core-suite-name"><code>${escapeHtml(attribution.artifact)}</code></h4><span class="badge badge-neutral">${escapeHtml(formatBytes(attribution.gzipBytes))} gzip · ${escapeHtml(formatBytes(attribution.rawBytes))} raw</span></div>`,
-    `<div class="scroll-box"><table class="data-table">`,
-    `<thead><tr><th>Crate / module</th><th class="num">Functions</th><th class="num">Code</th><th class="num">Gzip</th><th class="num">% code</th><th>Share</th></tr></thead>`,
-    `<tbody>${rows}</tbody>`,
-    `</table></div>`,
+    dataTable(
+      `<th>Crate / module</th><th class="num">Functions</th><th class="num">Code</th><th class="num">Gzip</th><th class="num">% code</th><th>Share</th>`,
+      rows,
+    ),
     `</div>`,
   ].join("\n");
 }
