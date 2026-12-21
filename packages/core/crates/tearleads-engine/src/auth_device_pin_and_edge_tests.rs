@@ -387,22 +387,16 @@ fn device_removal_preserves_pending_org_rotation_marker_on_non_conflict_failure(
         fail_put: false,
     };
 
-    {
-        let mut c = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
-        c.set_session(make_session(uid)).unwrap();
-        let _ = enroll_user_device(
-            &mut db1,
-            &mut c,
-            &PureRustBulkCrypto,
-            &mut rng,
-            uid,
-            &root,
-            Some("D1"),
-            None,
-            NOW,
-        )
-        .unwrap();
-    }
+    let _ = http.inner.seed_genesis_for_db(
+        &mut db1,
+        ORIGIN,
+        uid,
+        &root,
+        &mut rng,
+        Some("D1"),
+        None,
+        NOW,
+    );
     let dev2_id = {
         let mut c2 = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
         c2.set_session(make_session(uid)).unwrap();

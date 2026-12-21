@@ -327,6 +327,7 @@ export function resolveHashRoute(
   | { readonly section: "core" }
   | { readonly section: "codebase" }
   | { readonly section: "api" }
+  | { readonly section: "formal" }
   | { readonly section: "ci" }
   | { readonly section: "reviews" }
   | null {
@@ -336,6 +337,7 @@ export function resolveHashRoute(
   if (clean === "core") return { section: "core" };
   if (clean === "codebase") return { section: "codebase" };
   if (clean === "api") return { section: "api" };
+  if (clean === "formal") return { section: "formal" };
   if (clean === "ci") return { section: "ci" };
   if (clean === "reviews") return { section: "reviews" };
   if (checkpointKeys.includes(clean)) {

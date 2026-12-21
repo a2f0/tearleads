@@ -121,22 +121,36 @@ impl Devices {
 
     /// Adds a device that keeps its rows in `db`: its id and the user's newest key.
     fn enroll(&mut self, db: &mut NativeSqliteConnection) -> (String, Zeroizing<[u8; 32]>) {
+        let outcome = if self.server.chain.links.is_empty() {
+            self.server.chain.seed_genesis_for_db(
+                db,
+                ORIGIN,
+                USER,
+                &self.root,
+                &mut self.rng,
+                None,
+                None,
+                NOW,
+            )
+        } else {
+            enroll_user_device(
+                db,
+                &mut authed_mock_client(&mut self.server, &CLOCK),
+                &PureRustBulkCrypto,
+                &mut self.rng,
+                USER,
+                &self.root,
+                None,
+                None,
+                NOW,
+            )
+            .unwrap()
+        };
         let DeviceEnrollmentOutcome::Enrolled {
             enrollment,
             mut key_epoch_secrets,
             ..
-        } = enroll_user_device(
-            db,
-            &mut authed_mock_client(&mut self.server, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut self.rng,
-            USER,
-            &self.root,
-            None,
-            None,
-            NOW,
-        )
-        .unwrap()
+        } = outcome
         else {
             panic!("not enrolled");
         };

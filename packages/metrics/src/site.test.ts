@@ -10,6 +10,7 @@ import {
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
+import { loadFormalVerificationHistory } from "./formalVerification";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { loadRustCoreBenchmarks } from "./rustCore";
 import { renderSite } from "./site";
@@ -29,6 +30,7 @@ const rustCoreBenchmarksPath = resolve(
 );
 const codebaseLinesPath = resolve(srcDir, "..", "data", "codebaseLines.json");
 const apiSurfacePath = resolve(srcDir, "..", "data", "apiSurface.json");
+const formalPath = resolve(srcDir, "..", "data", "formalVerification.json");
 
 describe("renderSite", () => {
   test("renders production metadata, sitemap, and cache headers without noindex", async () => {
@@ -124,6 +126,34 @@ describe("renderSite", () => {
     expect(files.get("404.html")).toContain(
       'name="robots" content="noindex, nofollow"',
     );
+  });
+
+  test("renders the Formal Verification tab from the committed history", async () => {
+    const [epochs, codebase, apiSurface, rustCore, formal] = await Promise.all([
+      loadEpochLedger(resultsDir),
+      loadCodebaseLinesHistory(codebaseLinesPath),
+      loadApiSurfaceHistory(apiSurfacePath),
+      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+      loadFormalVerificationHistory(formalPath),
+    ]);
+    const input = { epochs, codebase, apiSurface, rustCore };
+    const html =
+      renderSite({ ...input, formal, environment: "production" }).get(
+        "index.html",
+      ) ?? "";
+    const latest = formal.days.at(-1);
+    expect(html).toContain('id="tab-formal"');
+    expect(html).toContain(
+      `<label for="tab-formal" class="primary-tab">Formal Verification (${latest?.tla.registeredModels} models)</label>`,
+    );
+    expect(html).toContain('<div class="section-formal">');
+    expect(html).toContain('id="formal-inventory"');
+    expect(html).toContain("TLA+ models ·");
+    expect(html).toContain("packages/metrics/data/formalVerification.json");
+    const without =
+      renderSite({ ...input, environment: "production" }).get("index.html") ??
+      "";
+    expect(without).not.toContain('id="tab-formal"');
   });
 
   test("validates PUBLIC_ENVIRONMENT values and client script syntax", () => {
