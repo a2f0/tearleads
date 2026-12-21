@@ -55,11 +55,23 @@ function formatDeltaDetail(
   return pct ? `${pct} (${abs})` : abs;
 }
 
+function findLatestAttemptedIndex(
+  runs: readonly NightlyProbeRun[],
+  probe: NightlyProbeName,
+): number {
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    const candidate = runs[i];
+    if (candidate && candidate[probe].status !== "skipped") return i;
+  }
+  return -1;
+}
+
 function findPreviousReading(
   runs: readonly NightlyProbeRun[],
+  currentIndex: number,
   pick: (run: NightlyProbeRun) => number | null,
 ): { readonly value: number; readonly date: string } | null {
-  for (let i = runs.length - 2; i >= 0; i -= 1) {
+  for (let i = currentIndex - 1; i >= 0; i -= 1) {
     const candidate = runs[i];
     if (!candidate) continue;
     const value = pick(candidate);
@@ -70,12 +82,15 @@ function findPreviousReading(
 
 function evaluateStepRule(
   runs: readonly NightlyProbeRun[],
-  latest: NightlyProbeRun,
   rule: StepRule,
 ): NightlyProbeRegression | null {
-  const current = rule.pick(latest);
+  const currentIndex = findLatestAttemptedIndex(runs, rule.probe);
+  if (currentIndex < 0) return null;
+  const currentRun = runs[currentIndex];
+  if (!currentRun) return null;
+  const current = rule.pick(currentRun);
   if (current === null) return null;
-  const previous = findPreviousReading(runs, rule.pick);
+  const previous = findPreviousReading(runs, currentIndex, rule.pick);
   if (previous === null) return null;
   const delta = current - previous.value;
   if (delta <= 0) return null;
@@ -99,7 +114,7 @@ function evaluateStepRule(
     deltaPct,
     unit: rule.unit,
     previousDate: previous.date,
-    currentDate: latest.date,
+    currentDate: currentRun.date,
     detail: formatDeltaDetail(rule.unit, delta, deltaPct),
   };
 }
@@ -226,63 +241,81 @@ const STEP_RULES: readonly StepRule[] = [
   ...buildSiteRules(),
 ];
 
-function collectAbsoluteAlerts(
-  latest: NightlyProbeRun,
-): NightlyProbeRegression[] {
-  const alerts: NightlyProbeRegression[] = [];
-  const violations = latest.inventory.canaryBudgetViolations;
+function collectInventoryBudgetAlert(
+  runs: readonly NightlyProbeRun[],
+): NightlyProbeRegression | null {
+  const idx = findLatestAttemptedIndex(runs, "inventory");
+  const run = idx >= 0 ? runs[idx] : undefined;
+  if (!run) return null;
+  const violations = run.inventory.canaryBudgetViolations;
   const hasViolations = violations !== null && violations > 0;
-  if (hasViolations || latest.inventory.canaryBudgetsPassing === false) {
-    alerts.push({
-      probe: "inventory",
-      metric: "inventory.canaryBudgetViolations",
-      label: "Inventory canary budgets",
-      severity: "alert",
-      previous: null,
-      current: hasViolations ? violations : 1,
-      delta: null,
-      deltaPct: null,
-      unit: "count",
-      previousDate: null,
-      currentDate: latest.date,
-      detail: hasViolations
-        ? `${violations} budget ${violations === 1 ? "violation" : "violations"}`
-        : "canary budgets failing",
-    });
+  if (!hasViolations && run.inventory.canaryBudgetsPassing !== false) {
+    return null;
   }
-  const failedPhases = latest.canaries.failedPhases;
-  if (failedPhases !== null && failedPhases > 0) {
-    alerts.push({
-      probe: "canaries",
-      metric: "canaries.failedPhases",
-      label: "Canaries failed phases",
-      severity: "alert",
-      previous: null,
-      current: failedPhases,
-      delta: null,
-      deltaPct: null,
-      unit: "count",
-      previousDate: null,
-      currentDate: latest.date,
-      detail: `${failedPhases} failed ${failedPhases === 1 ? "phase" : "phases"}`,
-    });
-  }
-  return alerts;
+  return {
+    probe: "inventory",
+    metric: "inventory.canaryBudgetViolations",
+    label: "Inventory canary budgets",
+    severity: "alert",
+    previous: null,
+    current: hasViolations ? violations : 1,
+    delta: null,
+    deltaPct: null,
+    unit: "count",
+    previousDate: null,
+    currentDate: run.date,
+    detail: hasViolations
+      ? `${violations} budget ${violations === 1 ? "violation" : "violations"}`
+      : "canary budgets failing",
+  };
+}
+
+function collectCanaryFailureAlert(
+  runs: readonly NightlyProbeRun[],
+): NightlyProbeRegression | null {
+  const idx = findLatestAttemptedIndex(runs, "canaries");
+  const run = idx >= 0 ? runs[idx] : undefined;
+  const failedPhases = run?.canaries.failedPhases ?? null;
+  if (!run || failedPhases === null || failedPhases <= 0) return null;
+  return {
+    probe: "canaries",
+    metric: "canaries.failedPhases",
+    label: "Canaries failed phases",
+    severity: "alert",
+    previous: null,
+    current: failedPhases,
+    delta: null,
+    deltaPct: null,
+    unit: "count",
+    previousDate: null,
+    currentDate: run.date,
+    detail: `${failedPhases} failed ${failedPhases === 1 ? "phase" : "phases"}`,
+  };
+}
+
+function collectAbsoluteAlerts(
+  runs: readonly NightlyProbeRun[],
+): NightlyProbeRegression[] {
+  return [
+    collectInventoryBudgetAlert(runs),
+    collectCanaryFailureAlert(runs),
+  ].filter((alert): alert is NightlyProbeRegression => alert !== null);
 }
 
 /**
- * Compares the latest nightly run against the immediately preceding non-null
- * reading for each metric independently, plus absolute failure alerts on the
- * latest run (`inventory.canaryBudgetViolations > 0` or `canaries.failedPhases > 0`).
+ * Compares each probe's latest non-skipped run against the immediately
+ * preceding non-null reading for each metric independently, plus absolute
+ * failure alerts (`inventory.canaryBudgetViolations > 0` or
+ * `canaries.failedPhases > 0`), so `--probes` subset runs never hide open
+ * alerts from other probes.
  */
 export function detectNightlyRegressions(
   runs: readonly NightlyProbeRun[],
 ): NightlyProbeRegression[] {
-  const latest = runs.at(-1);
-  if (!latest) return [];
-  const findings = collectAbsoluteAlerts(latest);
+  if (runs.length === 0) return [];
+  const findings = collectAbsoluteAlerts(runs);
   for (const rule of STEP_RULES) {
-    const finding = evaluateStepRule(runs, latest, rule);
+    const finding = evaluateStepRule(runs, rule);
     if (finding) findings.push(finding);
   }
   return findings;

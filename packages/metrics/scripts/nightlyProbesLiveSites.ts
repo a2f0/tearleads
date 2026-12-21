@@ -149,6 +149,7 @@ export async function runSubprocess(
   } finally {
     clearTimeout(timer);
     if (killTimer) clearTimeout(killTimer);
+    killProcessGroup(proc, timedOut ? "SIGKILL" : "SIGTERM");
   }
 }
 

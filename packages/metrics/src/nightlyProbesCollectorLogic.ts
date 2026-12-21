@@ -34,7 +34,7 @@ Options:
   --out <file>          Output history path (default: $MATRIX_ARTIFACTS_DIR/tearleads/nightly-probes.json)
   --force               Run even when HEAD matches the latest recorded revision
   --probes <csv>        Subset of wasmSize,engineWorker,liveSites,inventory,canaries
-  --timeout-ms <ms>     Per-probe timeout in milliseconds (default: ${DEFAULT_NIGHTLY_PROBE_TIMEOUT_MS})
+  --timeout-ms <ms>     Per-command subprocess timeout in milliseconds (default: ${DEFAULT_NIGHTLY_PROBE_TIMEOUT_MS})
   --json                Print a compact JSON summary receipt to stdout
   -h, --help            Show this help message`;
 

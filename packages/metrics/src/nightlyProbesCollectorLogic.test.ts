@@ -428,6 +428,21 @@ describe("nightlyProbesCollectorLogic", () => {
         ?.previousDate,
     ).toBe("2026-12-19");
 
+    // Trailing subset run (--probes liveSites) preserves open alerts from earlier probes.
+    const subsetLiveOnly = makeCanaryRun(
+      "2026-12-22",
+      "2026-12-22T08:00:00.000Z",
+      emptyCanariesProbe("skipped"),
+    );
+    const preserved = detectNightlyRegressions([
+      makeCanaryRun("2026-12-19", "2026-12-19T08:00:00.000Z", canaries),
+      makeCanaryRun("2026-12-21", "2026-12-21T08:00:00.000Z", regressedCanary),
+      subsetLiveOnly,
+    ]);
+    expect(preserved.some((r) => r.metric === "canaries.totalRequests")).toBe(
+      true,
+    );
+
     // Empty inventory and null-median live site fail closed.
     expect(extractInventoryProbe({}).status).toBe("failed");
     expect(() =>

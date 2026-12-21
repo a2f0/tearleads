@@ -158,8 +158,8 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
     `--force` or `--force --probes liveSites` to re-measure production sites
     without a new commit), rebuilds runtime artifacts via `build:runtime`
     before `engineWorker`/`canaries`, isolates each sub-probe with explicit
-    timeouts, and strips hostnames, usernames, and local paths before atomic
-    writes.
+    per-command timeouts, and strips hostnames, usernames, and local paths
+    before atomic writes.
     Step regressions flag WASM / worker bundle gzip (+2% or +20 KB),
     engine-worker median latency (+15%), live-site ready median (+20%) or
     transferred bytes (+10%), inventory canary budget violations (`> 0`), and
