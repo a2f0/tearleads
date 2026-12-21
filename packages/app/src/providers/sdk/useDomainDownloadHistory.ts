@@ -2,25 +2,38 @@ import type {
   DomainDownloadHistorySnapshot,
   DomainScope,
 } from "@tearleads/client-sdk";
-import { useCallback } from "react";
+import { useEffect, useRef } from "react";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import {
-  getAppDomainDownloadHistorySnapshot,
-  subscribeToAppDomainDownloadHistory,
+  EMPTY_DOWNLOAD_HISTORY_SNAPSHOT,
+  getOrCreateEngineDownloadHistoryStore,
 } from "./domainDownloadHistory";
 import { useTearleadsExternalValue } from "./useTearleadsSubscription";
 
-/** The downloads recorded finishing in this scope, newest first. */
+const NOOP_SUBSCRIBE = () => () => undefined;
+const GET_EMPTY_SNAPSHOT = () => EMPTY_DOWNLOAD_HISTORY_SNAPSHOT;
+
+/** The downloads the active engine recorded finishing, newest first. */
 export function useDomainDownloadHistory(
   domainScope: DomainScope,
+  options?: { readonly enabled?: boolean | undefined },
 ): DomainDownloadHistorySnapshot {
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      subscribeToAppDomainDownloadHistory(domainScope, listener),
-    [domainScope],
+  const engineClient = useIdentityEngineClient();
+  const enabled = options?.enabled ?? true;
+  const store =
+    enabled && engineClient
+      ? getOrCreateEngineDownloadHistoryStore(engineClient)
+      : null;
+  const previousScopeRef = useRef(domainScope);
+
+  useEffect(() => {
+    if (previousScopeRef.current === domainScope) return;
+    previousScopeRef.current = domainScope;
+    store?.refresh();
+  }, [domainScope, store]);
+
+  return useTearleadsExternalValue(
+    store ? store.subscribe : NOOP_SUBSCRIBE,
+    store ? store.getSnapshot : GET_EMPTY_SNAPSHOT,
   );
-  const getSnapshot = useCallback(
-    () => getAppDomainDownloadHistorySnapshot(domainScope),
-    [domainScope],
-  );
-  return useTearleadsExternalValue(subscribe, getSnapshot);
 }

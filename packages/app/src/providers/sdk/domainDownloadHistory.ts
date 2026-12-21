@@ -1,87 +1,159 @@
 import type {
-  CompletedDownloadItem,
   DomainDownloadHistorySnapshot,
-  DomainScope,
+  EngineClient,
 } from "@tearleads/client-sdk";
+import {
+  type DownloadHistoryStoreEffect,
+  type DownloadHistoryStoreEvent,
+  type DownloadHistoryStoreState,
+  EMPTY_DOWNLOAD_HISTORY_SNAPSHOT,
+  INITIAL_DOWNLOAD_HISTORY_STATE,
+  transitionDownloadHistoryStore,
+} from "./domainDownloadHistoryMachine";
 
-const MAX_COMPLETED_DOWNLOADS = 2000;
+export { EMPTY_DOWNLOAD_HISTORY_SNAPSHOT };
 
-interface ScopeDownloadHistoryState {
-  readonly listeners: Set<() => void>;
-  snapshot: DomainDownloadHistorySnapshot;
+export interface EngineDownloadHistoryStore {
+  clear: () => void;
+  getSnapshot: () => DomainDownloadHistorySnapshot;
+  refresh: () => void;
+  subscribe: (listener: () => void) => () => void;
 }
 
-const EMPTY_SNAPSHOT: DomainDownloadHistorySnapshot = {
-  completed: [],
-};
+const storesByClient = new WeakMap<EngineClient, EngineDownloadHistoryStore>();
 
-const historyByScope = new WeakMap<DomainScope, ScopeDownloadHistoryState>();
-
-function completedDownloadKey(item: CompletedDownloadItem): string {
-  return item.objectKind === "attachment"
-    ? `attachment:${item.localId}:${item.slotId}`
-    : `${item.objectKind}:${item.localId}`;
-}
-
-function getOrCreateState(domainScope: DomainScope): ScopeDownloadHistoryState {
-  const existing = historyByScope.get(domainScope);
-  if (existing) {
-    return existing;
+function runDownloadHistoryEffect(
+  engineClient: EngineClient,
+  effect: DownloadHistoryStoreEffect,
+  dispatch: (event: DownloadHistoryStoreEvent) => void,
+): void {
+  const { requestId } = effect;
+  if (effect.type === "load") {
+    void engineClient.dispatch({ method: "listDownloadHistory" }).then(
+      (res) => {
+        if (res.kind === "downloadHistory") {
+          dispatch({ items: res.items, requestId, type: "load-succeeded" });
+          return;
+        }
+        dispatch({ requestId, type: "load-failed" });
+      },
+      () => {
+        dispatch({ requestId, type: "load-failed" });
+      },
+    );
+    return;
   }
-  const created: ScopeDownloadHistoryState = {
-    listeners: new Set(),
-    snapshot: EMPTY_SNAPSHOT,
+
+  void engineClient.dispatch({ method: "clearDownloadHistory" }).then(
+    (res) => {
+      if (res.kind === "downloadHistoryCleared") {
+        dispatch({ requestId, type: "clear-succeeded" });
+        return;
+      }
+      dispatch({ requestId, type: "clear-failed" });
+    },
+    () => {
+      dispatch({ requestId, type: "clear-failed" });
+    },
+  );
+}
+
+function readSyncQueuesRevision(engineClient: EngineClient): number | null {
+  const view = engineClient.getSnapshot("sync-queues");
+  return view.status === "ready" ? view.revision : null;
+}
+
+function createEngineDownloadHistoryStore(
+  engineClient: EngineClient,
+): EngineDownloadHistoryStore {
+  let state: DownloadHistoryStoreState = INITIAL_DOWNLOAD_HISTORY_STATE;
+  const listeners = new Set<() => void>();
+  let unsubscribeSlice: (() => void) | null = null;
+  let unsubscribeRestart: (() => void) | null = null;
+  let lastSyncQueuesRevision: number | null = null;
+
+  function dispatch(event: DownloadHistoryStoreEvent): void {
+    const previousSnapshot = state.snapshot;
+    const next = transitionDownloadHistoryStore(state, event);
+    state = next.state;
+    if (state.snapshot !== previousSnapshot) {
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    }
+    if (next.effect !== null) {
+      runDownloadHistoryEffect(engineClient, next.effect, dispatch);
+    }
+  }
+
+  function handleSyncQueuesChange(): void {
+    const revision = readSyncQueuesRevision(engineClient);
+    if (revision === null || revision === lastSyncQueuesRevision) return;
+    lastSyncQueuesRevision = revision;
+    dispatch({ type: "refresh" });
+  }
+
+  function handleEngineRestart(): void {
+    lastSyncQueuesRevision = null;
+    dispatch({ type: "refresh" });
+  }
+
+  function startWatching(): void {
+    if (unsubscribeSlice !== null) return;
+    lastSyncQueuesRevision = readSyncQueuesRevision(engineClient);
+    dispatch({ type: "refresh" });
+    unsubscribeSlice = engineClient.subscribe(
+      "sync-queues",
+      handleSyncQueuesChange,
+    );
+    unsubscribeRestart =
+      engineClient.onEngineRestart?.(handleEngineRestart) ?? null;
+  }
+
+  function stopWatching(): void {
+    unsubscribeSlice?.();
+    unsubscribeSlice = null;
+    unsubscribeRestart?.();
+    unsubscribeRestart = null;
+    lastSyncQueuesRevision = null;
+    dispatch({ type: "unwatched" });
+  }
+
+  return {
+    clear() {
+      dispatch({ type: "clear" });
+    },
+    getSnapshot: () => state.snapshot,
+    refresh() {
+      dispatch({ type: "refresh" });
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      startWatching();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          stopWatching();
+        }
+      };
+    },
   };
-  historyByScope.set(domainScope, created);
+}
+
+export function getOrCreateEngineDownloadHistoryStore(
+  engineClient: EngineClient,
+): EngineDownloadHistoryStore {
+  const existing = storesByClient.get(engineClient);
+  if (existing) return existing;
+  const created = createEngineDownloadHistoryStore(engineClient);
+  storesByClient.set(engineClient, created);
   return created;
 }
 
-function notifyState(state: ScopeDownloadHistoryState): void {
-  for (const listener of state.listeners) {
-    listener();
-  }
+export function refreshEngineDownloadHistory(engineClient: EngineClient): void {
+  getOrCreateEngineDownloadHistoryStore(engineClient).refresh();
 }
 
-export function getAppDomainDownloadHistorySnapshot(
-  domainScope: DomainScope,
-): DomainDownloadHistorySnapshot {
-  return historyByScope.get(domainScope)?.snapshot ?? EMPTY_SNAPSHOT;
-}
-
-export function subscribeToAppDomainDownloadHistory(
-  domainScope: DomainScope,
-  listener: () => void,
-): () => void {
-  const state = getOrCreateState(domainScope);
-  state.listeners.add(listener);
-  return () => {
-    state.listeners.delete(listener);
-  };
-}
-
-export function recordAppDomainDownloadCompleted(
-  domainScope: DomainScope,
-  item: CompletedDownloadItem,
-): void {
-  const state = getOrCreateState(domainScope);
-  const key = completedDownloadKey(item);
-  const nextCompleted = [
-    item,
-    ...state.snapshot.completed.filter(
-      (existing) => completedDownloadKey(existing) !== key,
-    ),
-  ].slice(0, MAX_COMPLETED_DOWNLOADS);
-  state.snapshot = {
-    completed: nextCompleted,
-  };
-  notifyState(state);
-}
-
-export function clearAppDomainDownloadHistory(domainScope: DomainScope): void {
-  const state = historyByScope.get(domainScope);
-  if (!state || state.snapshot.completed.length === 0) {
-    return;
-  }
-  state.snapshot = EMPTY_SNAPSHOT;
-  notifyState(state);
+export function clearEngineDownloadHistory(engineClient: EngineClient): void {
+  getOrCreateEngineDownloadHistoryStore(engineClient).clear();
 }

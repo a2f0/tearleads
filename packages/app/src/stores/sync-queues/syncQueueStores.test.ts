@@ -3,7 +3,6 @@ import {
   type ContainerDocumentQueries,
   createDomainScope,
 } from "@tearleads/client-sdk";
-import { recordAppDomainDownloadCompleted } from "../../providers/sdk/domainDownloadHistory";
 import {
   getOrCreatePendingDownloadQueueStore,
   getOrCreatePendingWriteQueueStore,
@@ -56,23 +55,19 @@ test("engine revision advances read the write queue once for every watcher", asy
   expect(counter.reads).toBe(settled + 1);
 });
 
-test("a recorded download completion re-reads the download queue", async () => {
+test("engine revision advances re-read the download queue once", async () => {
   const domainScope = createDomainScope();
   const store = getOrCreatePendingDownloadQueueStore(domainScope);
   const counter = { reads: 0 };
   const stop = store.watch(countingQueries(counter));
+  store.syncEngineRevision(1);
   await afterCoalescing();
-  expect(counter.reads).toBe(1);
+  const settled = counter.reads;
 
-  recordAppDomainDownloadCompleted(domainScope, {
-    containerId: null,
-    documentId: "remote-note",
-    localId: "note",
-    objectKind: "document",
-    title: "Note",
-  });
+  store.syncEngineRevision(2);
+  store.syncEngineRevision(2);
   await afterCoalescing();
-  expect(counter.reads).toBe(2);
+  expect(counter.reads).toBe(settled + 1);
   stop();
 });
 
