@@ -59,7 +59,9 @@ async function seedReviewsPreflight(
     "packages/metrics/scripts/checkReviewsSummary.sh",
     "packages/metrics/scripts/validateReviewsSummary.ts",
     "packages/metrics/src/reviews.ts",
+    "packages/metrics/src/reviewsFields.ts",
     "packages/metrics/src/reviewsTypes.ts",
+    "packages/metrics/src/reviewsV2.ts",
   ]) {
     await mkdir(dirname(resolve(root, rel)), { recursive: true });
     await cp(resolve(repoRoot, rel), resolve(root, rel));
