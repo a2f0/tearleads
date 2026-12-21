@@ -43,10 +43,18 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
   );
   expect(roster?.twoFactorRequired).toBe(true);
 
-  // Bob edits under his unverified session: the API refuses with 403
-  // `organization_two_factor_required`, but his local edit stays queued.
+  // Bob edits a document AND creates a subfolder under his unverified session:
+  // the API refuses both with 403 `organization_two_factor_required`. His edit
+  // stays queued and his new folder is parked as denied (`two_factor_required`).
   const beforeRefusal = bobDevice.transport.history.length;
   await bobStore.setText("v1\nbob queued under 2fa\n");
+  const blockedFolder = await (await bobDevice.tree()).createChild(
+    folder.id,
+    "Blocked Under 2FA",
+  );
+  if (!blockedFolder) {
+    throw bobDevice.failure("could not stage subfolder under 2FA enforcement");
+  }
   await bobDevice.idle();
   expect(
     bobDevice.transport.history
@@ -56,18 +64,26 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
           status === 403 && errorCode === "organization_two_factor_required",
       ),
   ).toBe(true);
+  const pendingBeforeEnable = await bobDevice.sdk.containerContents
+    .documentQueries()
+    .listPendingWrites();
   expect(
-    (
-      await bobDevice.sdk.containerContents
-        .documentQueries()
-        .listPendingWrites()
-    ).some((item) => item.remoteId === document.documentId),
+    pendingBeforeEnable.some((item) => item.remoteId === document.documentId),
+  ).toBe(true);
+  expect(
+    pendingBeforeEnable.some(
+      (item) =>
+        (item.remoteId === blockedFolder.id ||
+          item.localId === blockedFolder.id) &&
+        item.primaryRefusalCode === "two_factor_required",
+    ),
   ).toBe(true);
   expect(bobStore.getSnapshot().text).toBe("v1\nbob queued under 2fa\n");
   expect(await readText(aliceDevice, world.documentRef(document))).toBe("v1\n");
 
   // Bob enrolls TOTP with `rememberDevice: true`. Enabling 2FA verifies the
-  // session and re-requests sync lanes automatically, draining his held edit.
+  // session and wakes both his held edit and his parked folder write without
+  // manual Retry or re-login.
   const setup = await bobDevice.sdk.twoFactor.beginSetup();
   const recoveryCodes = await bobDevice.sdk.twoFactor.enable(
     currentTotpCode(setup.secret),
@@ -77,15 +93,19 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
   expect(bobDevice.sdk.twoFactor.snapshot?.sessionVerified).toBe(true);
   expect(bobDevice.sdk.session.snapshot.twoFactorDeviceToken).not.toBeNull();
 
-  await until(
-    async () =>
-      !(
-        await bobDevice.sdk.containerContents
-          .documentQueries()
-          .listPendingWrites()
-      ).some((item) => item.remoteId === document.documentId),
-    "Bob's held edit to sync after enabling 2FA",
-  );
+  await until(async () => {
+    const pending = await bobDevice.sdk.containerContents
+      .documentQueries()
+      .listPendingWrites();
+    return (
+      !pending.some((item) => item.remoteId === document.documentId) &&
+      !pending.some(
+        (item) =>
+          item.remoteId === blockedFolder.id ||
+          item.localId === blockedFolder.id,
+      )
+    );
+  }, "Bob's held edit and parked folder create to sync after enabling 2FA");
   await bobDevice.idle();
   expect(
     bobDevice.transport.history
@@ -95,6 +115,13 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
   ).toBe(true);
   expect(await readText(aliceDevice, world.documentRef(document))).toBe(
     "v1\nbob queued under 2fa\n",
+  );
+  await until(
+    async () =>
+      (await aliceDevice.tree())
+        .getSnapshot()
+        .nodes.some((node) => node.id === blockedFolder.id),
+    "Alice to receive Bob's previously parked subfolder after 2FA enable",
   );
 
   // Restarting Bob's remembered device signs back in via its device token.

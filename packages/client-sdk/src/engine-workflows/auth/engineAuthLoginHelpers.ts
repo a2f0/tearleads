@@ -24,6 +24,11 @@ import {
   ensureUnauthenticatedEngineSyncActive,
 } from "./engineAuthSessionHelpers";
 import {
+  clearDeferredEnrollmentNeeded,
+  reportDeferredEnrollmentNeeded,
+} from "./engineEnrollmentRetryBus";
+import { isRetryableEnrollmentError } from "./engineEnrollmentRetryMachine";
+import {
   buildRenewedSessionContext,
   settleEngineRenewal,
 } from "./engineSessionRenewal";
@@ -314,6 +319,76 @@ export async function renewSessionViaEngine(
   return { context, status: "renewed" };
 }
 
+function isEnrollmentCurrentForLogin(
+  enrollment: {
+    readonly chainStateHash: string;
+    readonly chainVersion: number;
+  },
+  serverHeadHash: string | null,
+  serverHeadVersion: number | null,
+): boolean {
+  if (!serverHeadHash) return true;
+  if (enrollment.chainStateHash !== serverHeadHash) return false;
+  return (
+    serverHeadVersion === null || enrollment.chainVersion === serverHeadVersion
+  );
+}
+
+async function runRootDeviceEnrollment(input: {
+  readonly apiOrigin: string;
+  readonly client: EngineClient;
+  readonly enrolledDeviceId: string | null;
+  readonly rootKeys: NonNullable<ReturnType<typeof buildRootKeysFromIdentity>>;
+  readonly serverHeadHash: string | null;
+  readonly serverHeadVersion: number | null;
+  readonly signingFingerprint: string | null;
+  readonly tearleads: Tearleads;
+  readonly token: string;
+  readonly userId: string;
+}): Promise<void> {
+  const { apiOrigin, client, rootKeys, token, userId } = input;
+  try {
+    await runEngineSyncStart(client, async () => {
+      await client.dispatch({
+        config: {
+          apiOrigin,
+          appKind: DOCUMENTS_APP_KIND,
+          deviceId:
+            input.enrolledDeviceId ??
+            (input.signingFingerprint
+              ? createDocumentSignerDeviceId(input.signingFingerprint)
+              : "root-device"),
+          userId,
+        },
+        initialCrawl: false,
+        method: "syncStart",
+        session: { issuedAtMs: Date.now(), token, userId },
+      });
+    });
+    await runEngineRemoteAuthWorkflow(client, {
+      operation: "enrollDevice",
+      rootKeys,
+      userId,
+    });
+    clearDeferredEnrollmentNeeded(client, userId);
+  } catch (error: unknown) {
+    const resolvedSigningFingerprint =
+      input.signingFingerprint ?? input.tearleads.identity.signingFingerprint;
+    if (isRetryableEnrollmentError(error) && resolvedSigningFingerprint) {
+      reportDeferredEnrollmentNeeded(client, {
+        apiOrigin,
+        serverHeadHash: input.serverHeadHash,
+        serverHeadVersion: input.serverHeadVersion,
+        signingFingerprint: resolvedSigningFingerprint,
+        userId,
+      });
+    } else {
+      clearDeferredEnrollmentNeeded(client, userId);
+    }
+    throw error;
+  }
+}
+
 /**
  * Enrolls the local install on the user's device chain after a root-key login
  * (for example, signing back in after wiping local data) so Rust SQLite holds
@@ -331,13 +406,10 @@ export async function ensureRootLoginDeviceEnrolled(input: {
   const userId = readNonEmptyString(readRecordField(input.data, "userId"));
   const token = readNonEmptyString(readRecordField(input.data, "token"));
   const rootKeys = buildRootKeysFromIdentity(input.tearleads.identity);
-  if (!apiOrigin || !userId || !token || !rootKeys) {
-    return;
-  }
+  if (!apiOrigin || !userId || !token || !rootKeys) return;
   const inFlight = rootLoginEnrollmentInFlight.get(input.client);
-  if (inFlight) {
-    return inFlight;
-  }
+  if (inFlight) return inFlight;
+
   const run = (async () => {
     const existing = await input.client
       .dispatch({
@@ -346,52 +418,36 @@ export async function ensureRootLoginDeviceEnrolled(input: {
         userId,
       })
       .catch(() => null);
-    const enrolled =
-      existing?.kind === "deviceEnrollment" &&
-      existing.enrollment?.status === "enrolled"
-        ? existing.enrollment
-        : null;
+    const enrollment =
+      existing?.kind === "deviceEnrollment" ? existing.enrollment : null;
+    if (enrollment?.status === "removed") {
+      clearDeferredEnrollmentNeeded(input.client, userId);
+      return;
+    }
     const serverHeadHash = readNonEmptyString(
       readRecordField(input.data, "userDeviceHeadStateHash"),
     );
-    const serverHeadVersion = readRecordField(
-      input.data,
-      "userDeviceHeadVersion",
-    );
+    const rawVersion = readRecordField(input.data, "userDeviceHeadVersion");
+    const serverHeadVersion =
+      typeof rawVersion === "number" ? rawVersion : null;
     if (
-      enrolled &&
-      (!serverHeadHash ||
-        (enrolled.chainStateHash === serverHeadHash &&
-          (typeof serverHeadVersion !== "number" ||
-            enrolled.chainVersion === serverHeadVersion)))
+      enrollment?.status === "enrolled" &&
+      isEnrollmentCurrentForLogin(enrollment, serverHeadHash, serverHeadVersion)
     ) {
+      clearDeferredEnrollmentNeeded(input.client, userId);
       return;
     }
-    const enrolledDeviceId = enrolled?.deviceId ?? null;
-    await runEngineSyncStart(input.client, async () => {
-      await input.client.dispatch({
-        config: {
-          apiOrigin,
-          appKind: DOCUMENTS_APP_KIND,
-          deviceId:
-            enrolledDeviceId ??
-            (input.signingFingerprint
-              ? createDocumentSignerDeviceId(input.signingFingerprint)
-              : "root-device"),
-          userId,
-        },
-        initialCrawl: false,
-        method: "syncStart",
-        session: {
-          issuedAtMs: Date.now(),
-          token,
-          userId,
-        },
-      });
-    });
-    await runEngineRemoteAuthWorkflow(input.client, {
-      operation: "enrollDevice",
+    await runRootDeviceEnrollment({
+      apiOrigin,
+      client: input.client,
+      enrolledDeviceId:
+        enrollment?.status === "enrolled" ? enrollment.deviceId : null,
       rootKeys,
+      serverHeadHash,
+      serverHeadVersion,
+      signingFingerprint: input.signingFingerprint,
+      tearleads: input.tearleads,
+      token,
       userId,
     });
   })().finally(() => {

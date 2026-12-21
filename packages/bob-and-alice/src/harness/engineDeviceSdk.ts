@@ -1,5 +1,6 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import {
+  bindEngineDeferredEnrollmentRetry,
   bindEngineKeyRotation,
   bindEngineSessionRenewal,
   bindEngineSessionRoot,
@@ -13,7 +14,10 @@ import {
 } from "./engineDeviceAuthFacade";
 import { createEngineDataFacades } from "./engineDeviceDataFacade";
 import { createEngineOrganizationsFacade } from "./engineDeviceOrgFacade";
-import { setEngineSyncOnline } from "./engineDeviceSyncControl";
+import {
+  setEngineSyncOnline,
+  syncLiveEngineCredentials,
+} from "./engineDeviceSyncControl";
 import type {
   EngineAuthFacadeDeps,
   EngineDeviceStorage,
@@ -116,8 +120,21 @@ export function assembleEngineSdk(input: {
   const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
     apiBaseUrl: origin,
   });
+  const unbindEnrollmentRetry = bindEngineDeferredEnrollmentRetry(
+    engine,
+    shell,
+    {
+      apiBaseUrl: origin,
+      onEnrolled: () => {
+        void syncLiveEngineCredentials(engine, shell, origin).catch(
+          () => undefined,
+        );
+      },
+    },
+  );
 
   const dispose = () => {
+    unbindEnrollmentRetry();
     unbindKeyRotation();
     unbindRenewal();
     unbindRoot();

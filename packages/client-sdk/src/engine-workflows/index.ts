@@ -59,6 +59,10 @@ export {
   updateEngineDeviceDescriptor,
 } from "./auth/engineDevicesAndTwoFactor";
 export {
+  bindEngineDeferredEnrollmentRetry,
+  type DeferredEnrollmentRetryOptions,
+} from "./auth/engineEnrollmentRetry";
+export {
   type GroupKeyRefusal,
   getGroupKeyRefusals,
 } from "./auth/engineGroupKeyRefusals";

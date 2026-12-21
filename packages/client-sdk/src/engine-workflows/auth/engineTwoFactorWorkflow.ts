@@ -224,6 +224,11 @@ export async function enableEngineTwoFactor(
       tearleads.session.setContext({ twoFactorDeviceToken: deviceToken });
     }
     notifyTwoFactorCache(client);
+    // Turning on two-factor verifies the live session, so wake any folder
+    // writes parked behind `two_factor_required` and clear lane backoff now.
+    await client
+      .dispatch({ method: "syncNow", resetBackoff: true })
+      .catch(() => undefined);
     const recoveryCodes = readRecordField(data, "recoveryCodes");
     return Array.isArray(recoveryCodes)
       ? recoveryCodes.filter((c): c is string => typeof c === "string")

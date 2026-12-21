@@ -217,3 +217,111 @@ test("a removed device loses its session and its device key", async () => {
   alice.devices.splice(alice.devices.indexOf(phone), 1);
   expectNoSecurityIncidents(world);
 }, 300_000);
+
+function overrideDeviceStatePut(
+  device: Device,
+  maxOverrides: number,
+  status: number,
+  body: Record<string, string>,
+): () => number {
+  let count = 0;
+  device.transport.overrideResponses(
+    (req) => req.method === "PUT" && req.path === "/auth/device-state",
+    () => {
+      if (count >= maxOverrides) return null;
+      count += 1;
+      return new Response(JSON.stringify(body), {
+        headers: { "content-type": "application/json" },
+        status,
+      });
+    },
+  );
+  return () => count;
+}
+
+test("a failed initial enrollment retries in the same session, and a permanent refusal does not", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const [laptop] = alice.devices;
+  if (!laptop) throw new Error("alice has no device");
+
+  // Case 1a: initial PUT /auth/device-state fails transiently (503). Without
+  // toggling the network or signing in again, the 5-second backoff timer
+  // retries automatically in the same session and enrolls the second install.
+  const backoffPhone = await world.openBlankDevice("alice-enroll-backoff");
+  try {
+    const failures = overrideDeviceStatePut(backoffPhone, 1, 503, {
+      error: "temporary outage",
+    });
+    await backoffPhone.sdk.identity.setKeyPairs(alice.keys);
+    expect(await backoffPhone.sdk.session.login()).toBe(true);
+    expect(failures()).toBe(1);
+    expect((await laptop.sdk.devices.list()).length).toBe(1);
+
+    await until(
+      async () => (await laptop.sdk.devices.list()).length === 2,
+      "transiently failed enrollment to complete on backoff timer",
+    );
+    expect(
+      (await backoffPhone.sdk.devices.list()).some(
+        (device) => device.isThisInstall,
+      ),
+    ).toBe(true);
+  } finally {
+    backoffPhone.dispose();
+  }
+
+  // Case 1b: initial PUT /auth/device-state fails transiently (503), then
+  // connectivity drops and returns before the 5-second timer elapses ->
+  // deferred enrollment retries immediately on network return.
+  const transientPhone = await world.openBlankDevice("alice-enroll-retry");
+  try {
+    const failures = overrideDeviceStatePut(transientPhone, 1, 503, {
+      error: "temporary outage",
+    });
+    await transientPhone.sdk.identity.setKeyPairs(alice.keys);
+    expect(await transientPhone.sdk.session.login()).toBe(true);
+    expect(failures()).toBe(1);
+    expect((await laptop.sdk.devices.list()).length).toBe(2);
+
+    transientPhone.sdk.network.setOnline(false);
+    transientPhone.sdk.network.setOnline(true);
+
+    await until(
+      async () => (await laptop.sdk.devices.list()).length === 3,
+      "transiently failed enrollment to complete on network return",
+    );
+    expect(
+      (await transientPhone.sdk.devices.list()).some(
+        (device) => device.isThisInstall,
+      ),
+    ).toBe(true);
+  } finally {
+    transientPhone.dispose();
+  }
+
+  // Case 2: initial PUT /auth/device-state gets a permanent 403 refusal.
+  // Neither backoff nor a network return retries it.
+  const refusedPhone = await world.openBlankDevice("alice-enroll-refused");
+  try {
+    const attempts = overrideDeviceStatePut(
+      refusedPhone,
+      Number.POSITIVE_INFINITY,
+      403,
+      { code: "forbidden", error: "permanent refusal" },
+    );
+    await refusedPhone.sdk.identity.setKeyPairs(alice.keys);
+    expect(await refusedPhone.sdk.session.login()).toBe(true);
+    expect(attempts()).toBe(1);
+
+    refusedPhone.sdk.network.setOnline(false);
+    refusedPhone.sdk.network.setOnline(true);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(attempts()).toBe(1);
+    expect((await laptop.sdk.devices.list()).length).toBe(3);
+  } finally {
+    refusedPhone.dispose();
+  }
+
+  expectNoSecurityIncidents(world);
+}, 240_000);
