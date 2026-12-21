@@ -43,6 +43,7 @@ pub(crate) use self::wire_parse::{
 };
 
 pub use self::detach::{DetachReconcileReport, reconcile_removed_attachment_slots};
+pub(crate) use self::envelope::open_blob_v2_chunks;
 pub use self::envelope::{
     BlobEncryptionPlan, ParsedBlobV2Envelope, decrypt_blob_v2_bytes, parse_blob_v2_envelope,
     prepare_blob_encryption,

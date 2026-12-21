@@ -1,0 +1,212 @@
+//! Signed attachment listing fixtures for `tearleads-engine` tests.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use serde_json::{Value, json};
+
+use crate::sync::attachments::{
+    AttachmentEventSignInput, AttachmentEventSigner, BlobContentKeyTargetRef, BlobEncryptionPlan,
+    BlobWriteHeaderSignInput, compute_blob_access_manifest_hash, compute_blob_target_hash,
+    sign_blob_attachment_bind_event, sign_blob_attachment_write_header,
+    wrap_blob_content_key_targets,
+};
+
+use super::{AttachmentTestFixture, TestRng};
+
+/// The folder that an attachment is bound in, and who signs for it.
+pub(crate) struct AttachmentPlace<'a> {
+    pub(crate) signer: AttachmentEventSigner<'a>,
+    pub(crate) organization_id: &'a str,
+    pub(crate) container_id: &'a str,
+    pub(crate) container_key_epoch_id: &'a str,
+    pub(crate) container_public_key: &'a [u8],
+    /// Optional additional linked folders `(container_id, manifest_hash, key_epoch_id, public_key)`.
+    pub(crate) extra_targets: &'a [(&'a str, &'a str, &'a str, &'a [u8])],
+}
+
+pub(crate) fn blob_kek_targets_json(
+    blob_id: &str,
+    organization_id: &str,
+    binding_id: &str,
+    doc_mh: &str,
+    targets: &[BlobContentKeyTargetRef],
+) -> (Value, String) {
+    let mut linked_mhs: Vec<_> = targets
+        .iter()
+        .map(|t| t.container_manifest_hash.as_str())
+        .collect();
+    let mut linked_kes: Vec<_> = targets
+        .iter()
+        .map(|t| t.container_key_epoch_id.as_str())
+        .collect();
+    linked_mhs.sort_unstable();
+    linked_kes.sort_unstable();
+    let target_hash = compute_blob_target_hash(targets).unwrap();
+    let mut projection = json!({
+        "blobId": blob_id,
+        "organizationId": organization_id,
+        "activeBindingIds": [binding_id],
+        "documentManifestHashes": [doc_mh],
+        "linkedContainerManifestHashes": linked_mhs,
+        "linkedContainerKeyEpochIds": linked_kes,
+        "blobKeyTargetHash": target_hash,
+    });
+    let mut manifest_input = projection.clone();
+    manifest_input["version"] = json!(1);
+    let blob_mh = compute_blob_access_manifest_hash(&manifest_input).unwrap();
+    projection["blobAccessManifestHash"] = json!(blob_mh);
+    (projection, blob_mh)
+}
+
+impl AttachmentPlace<'_> {
+    fn target_refs(
+        &self,
+        binding_id: &str,
+        document_id: &str,
+        ctr_mh: &str,
+    ) -> (
+        Vec<BlobContentKeyTargetRef>,
+        tearleads_core::canonical::StringMap<Vec<u8>>,
+    ) {
+        let mut targets = Vec::new();
+        let mut pks = tearleads_core::canonical::StringMap::new();
+        let first = [(
+            self.container_id,
+            ctr_mh,
+            self.container_key_epoch_id,
+            self.container_public_key,
+        )];
+        for &(cid, mh, ke_id, pk) in first.iter().chain(self.extra_targets.iter()) {
+            targets.push(BlobContentKeyTargetRef {
+                binding_id: binding_id.to_owned(),
+                document_id: document_id.to_owned(),
+                container_id: cid.to_owned(),
+                container_manifest_hash: mh.to_owned(),
+                container_key_epoch_id: ke_id.to_owned(),
+                container_key_epoch: 1,
+            });
+            pks.insert(ke_id.to_owned(), pk.to_vec());
+        }
+        (targets, pks)
+    }
+
+    /// The server's list of one attachment, signed in `self`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn listing(
+        &self,
+        rng: &mut TestRng,
+        blob_id: &str,
+        binding_id: &str,
+        document_id: &str,
+        slot_id: &str,
+        doc_mh: &str,
+        ctr_mh: &str,
+        content_key: &[u8; 32],
+        plan: &BlobEncryptionPlan,
+    ) -> Value {
+        let organization_id = self.organization_id;
+        let (targets, pks) = self.target_refs(binding_id, document_id, ctr_mh);
+        let (write_authorization, blob_mh) =
+            blob_kek_targets_json(blob_id, organization_id, binding_id, doc_mh, &targets);
+        let target_hash = write_authorization["blobKeyTargetHash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let wrapped =
+            wrap_blob_content_key_targets(rng, blob_id, 1, content_key, &targets, &pks).unwrap();
+        let bind_ev = sign_blob_attachment_bind_event(
+            rng,
+            &self.signer,
+            &AttachmentEventSignInput {
+                event_id: "ev-ct-1",
+                organization_id,
+                binding_id,
+                blob_id,
+                document_id,
+                slot_id,
+                document_manifest_hash: doc_mh,
+                authorizing_container_manifest_hashes: &[ctr_mh.to_owned()],
+                signed_at: "2026-04-01T00:00:00.000Z",
+            },
+            None,
+        )
+        .unwrap();
+        let hdr = sign_blob_attachment_write_header(
+            rng,
+            &self.signer,
+            &BlobWriteHeaderSignInput {
+                organization_id,
+                blob_id,
+                blob_access_manifest_hash: &blob_mh,
+                content_key_epoch: 1,
+                target_hash: &target_hash,
+                nonce_domain_hash: &plan.nonce_domain_hash,
+                metadata_hash: &plan.metadata_hash,
+                encrypted_sha256: &plan.encrypted_sha256,
+                authorizing_container_manifest_hashes: &[ctr_mh.to_owned()],
+                signed_at: "2026-04-01T00:00:00.000Z",
+            },
+        )
+        .unwrap();
+        let mut blob_kek_targets = write_authorization.clone();
+        blob_kek_targets["targets"] = Value::Array(
+            targets
+                .iter()
+                .map(BlobContentKeyTargetRef::to_json)
+                .collect(),
+        );
+        json!([{
+            "bindingId": binding_id,
+            "blobId": blob_id,
+            "slotId": slot_id,
+            "previousBindingId": Value::Null,
+            "documentManifestHash": doc_mh,
+            "bindingEvent": {
+                "event": bind_ev.event_json,
+                "body": bind_ev.body_json,
+                "eventHash": bind_ev.event_hash,
+            },
+            "writeHeader": hdr.header_json,
+            "blobKekTargets": blob_kek_targets,
+            "writeAuthorization": write_authorization,
+            "contentKeyBundle": {
+                "contentKeyEpoch": 1,
+                "targetHash": target_hash,
+                "targets": wrapped,
+            },
+        }])
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_signed_attachment_summary_json(
+    fx: &AttachmentTestFixture,
+    rng: &mut TestRng,
+    blob_id: &str,
+    binding_id: &str,
+    document_id: &str,
+    slot_id: &str,
+    doc_mh: &str,
+    ctr_mh: &str,
+    content_key: &[u8; 32],
+    plan: &BlobEncryptionPlan,
+) -> Value {
+    AttachmentPlace {
+        signer: fx.signer(),
+        organization_id: "org-1",
+        container_id: "ctr-1",
+        container_key_epoch_id: "cke-1",
+        container_public_key: &fx.kem_pk,
+        extra_targets: &[],
+    }
+    .listing(
+        rng,
+        blob_id,
+        binding_id,
+        document_id,
+        slot_id,
+        doc_mh,
+        ctr_mh,
+        content_key,
+        plan,
+    )
+}

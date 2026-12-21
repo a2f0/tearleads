@@ -373,23 +373,12 @@ pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
         &binding.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
-    let _verified = super::attachments::verify_attachment_binding_and_write_header(
-        &super::attachments::AttachmentBindingVerifyInput {
-            binding_id: &binding.binding_id,
-            blob_id: &binding.blob_id,
-            document_id,
-            slot_id: &slot.slot_id,
-            previous_binding_id: binding.previous_binding_id.as_deref(),
-            document_manifest_hash: &binding.document_manifest_hash,
-            organization_id,
-            binding_event_bundle: &binding.binding_event,
-            write_header: &binding.write_header,
-            content_key_epoch: binding.content_key_epoch,
-            blob_kek_targets: &binding.blob_kek_targets,
-            write_authorization: &binding.write_authorization,
-            document_authorization: &binding_doc_auth,
-            signer_public_keys: deps.exec.signer_public_keys(),
-        },
+    let _verified = binding.verify_binding_and_write_header(
+        document_id,
+        &slot.slot_id,
+        organization_id,
+        &binding_doc_auth,
+        deps.exec.signer_public_keys(),
     )?;
     super::validate_path_segment(&binding.blob_id, "blobId")?;
     deps.env.build_json_request(
