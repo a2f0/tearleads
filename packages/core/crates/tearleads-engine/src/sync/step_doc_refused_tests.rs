@@ -286,7 +286,8 @@ fn a_multi_linked_note_with_an_unshared_folder_stores_write_access_denied() {
         );
         let served_write = serve_multi(&mut note, &alice, &first_write, &private_other, true);
         let served_read = serve_multi(&mut note, &alice, &first_read, &private_other, false);
-        note.alice_writes(&served_write);
+        let alice_view = serve_multi(&mut note, &alice, &first_read, &private_other, true);
+        note.alice_writes(&alice_view);
 
         let states: Vec<&Value> = if after_403 {
             vec![&served_write, &served_read]
