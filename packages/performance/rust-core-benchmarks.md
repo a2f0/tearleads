@@ -42,7 +42,9 @@ For browser OPFS-SAHPool benchmarking of `/engine-worker.js` across Chromium,
 Firefox, and WebKit, run `bun run perf:engine-worker`
 ([`benchmarkEngineWorker.ts`](../app-web/scripts/benchmarkEngineWorker.ts));
 its committed baseline lives in
-[`results/engine-worker/cross-browser-baseline.md`](results/engine-worker/cross-browser-baseline.md).
+[`results/engine-worker/cross-browser-baseline.md`](results/engine-worker/cross-browser-baseline.md),
+and `bun run perf:engine-worker:record` appends checkpoints to the
+[engine-worker ledger](results/engine-worker/README.md).
 
 There is no backend flag. Each operation declares its backend in its suite
 file, which is the source of truth.

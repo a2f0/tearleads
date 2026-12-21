@@ -173,14 +173,6 @@ export function parseCodeBodies(
   return bodies;
 }
 
-export function parseCodeBodySizes(
-  bytes: Uint8Array,
-  start: number,
-  end: number,
-): number[] {
-  return parseCodeBodies(bytes, start, end).map((body) => body.byteLength);
-}
-
 export function parseFunctionNameSubsection(
   bytes: Uint8Array,
   start: number,
