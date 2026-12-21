@@ -412,6 +412,7 @@ pub fn update_unsynced_container_move_source<S: StoragePort + ?Sized>(
            WHERE lane = 'container.move'
              AND subject_id = ?1
              AND sync_status NOT IN ('synced', 'denied')
+             AND NOT (sync_status = 'unavailable' AND failure_code = 'missing_local_container')
              AND COALESCE(hold_kind, '') <> ?3
              AND source_container_id IS NOT ?2"#,
         vec![

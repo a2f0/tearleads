@@ -49,6 +49,11 @@ pub(super) enum RefusedMoveEvent {
     ParkDenied,
 }
 
+fn is_parked_missing_local_move(intent: &LocalIntentRecord) -> bool {
+    intent.sync_status == LocalIntentSyncStatus::Unavailable
+        && intent.failure_code.as_deref() == Some("missing_local_container")
+}
+
 /// Classifies a `container.move` intent into its closed [`RefusedMoveState`].
 pub(super) fn classify_refused_move(intent: &LocalIntentRecord) -> RefusedMoveState {
     if is_cancelled(intent) {
@@ -60,7 +65,9 @@ pub(super) fn classify_refused_move(intent: &LocalIntentRecord) -> RefusedMoveSt
         )
     {
         RefusedMoveState::WokenForRetry
-    } else if intent.sync_status == LocalIntentSyncStatus::Denied {
+    } else if intent.sync_status == LocalIntentSyncStatus::Denied
+        || is_parked_missing_local_move(intent)
+    {
         RefusedMoveState::ParkedDenied
     } else {
         RefusedMoveState::Fresh
@@ -215,7 +222,7 @@ pub fn wake_refused_folder_moves<S: StoragePort + ?Sized>(
         return wake(storage, &intent, now_iso);
     }
     let mut woken = false;
-    for intent in list_moves(storage, LocalIntentSyncStatus::Denied)? {
+    for intent in list_parked_refused_folder_moves(storage)? {
         woken |= wake(storage, &intent, now_iso)?;
     }
     Ok(woken)
@@ -256,14 +263,15 @@ pub(super) fn park_unsendable<S: StoragePort + ?Sized>(
     )
 }
 
-/// Parked refused moves that a listing may wake for a verified server check.
+/// Parked refused moves (and moves parked for a missing local destination)
+/// that a listing, restoration, retry, or launch may wake for a verified check.
 pub(super) fn list_parked_refused_folder_moves<S: StoragePort + ?Sized>(
     tx: &mut S,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
-    Ok(list_moves(tx, LocalIntentSyncStatus::Denied)?
-        .into_iter()
-        .filter(|intent| classify_refused_move(intent) == RefusedMoveState::ParkedDenied)
-        .collect())
+    let mut parked = list_moves(tx, LocalIntentSyncStatus::Denied)?;
+    parked.extend(list_moves(tx, LocalIntentSyncStatus::Unavailable)?);
+    parked.retain(|intent| classify_refused_move(intent) == RefusedMoveState::ParkedDenied);
+    Ok(parked)
 }
 
 /// Whether the folder has left the parent it was moved from, other than for the
