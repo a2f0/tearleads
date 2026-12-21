@@ -325,10 +325,11 @@ impl WasmSyncRuntime {
         host: &H,
         op: &IntentReplayOpState,
         followup: ReplayFollowup,
+        effects: &mut Vec<tearleads_client::execution::HostEffect>,
     ) {
         self.engine.settle_lane(&op.admitted_key, op.admitted_token);
-        self.enqueue_refuted_role_parent_crawls(host);
         let now_ms = host.now_ms();
+        self.settle_refuted_role_followups(host, now_ms, effects);
         match select_next_eligible_intent(self, host) {
             Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
                 if !(followup == ReplayFollowup::AdoptionRefused

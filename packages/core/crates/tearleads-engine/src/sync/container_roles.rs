@@ -10,13 +10,13 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
     is_container_identity_proven, save_container_role_claim,
 };
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_owner;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
@@ -268,20 +268,22 @@ pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     ) else {
         return Ok(());
     };
-    let lost_role = confirm_container_identity(
-        storage,
-        &SignedContainerIdentity {
-            container_id,
-            organization_id,
-            parent_id: text("parentContainerId"),
-            metadata_document_id,
-            system_slot: text("systemSlot"),
-        },
-    )?;
-    match lost_role {
-        Some(slot) => withdraw_work_for_lost_role(storage, container_id, &slot, now_iso),
-        None => Ok(()),
-    }
+    run_in_savepoint(storage, "confirm_signed_container", |tx| {
+        let lost_role = confirm_container_identity(
+            tx,
+            &SignedContainerIdentity {
+                container_id,
+                organization_id,
+                parent_id: text("parentContainerId"),
+                metadata_document_id,
+                system_slot: text("systemSlot"),
+            },
+        )?;
+        match lost_role {
+            Some(slot) => withdraw_work_for_lost_role(tx, container_id, &slot, now_iso),
+            None => Ok(()),
+        }
+    })
 }
 
 #[cfg(test)]

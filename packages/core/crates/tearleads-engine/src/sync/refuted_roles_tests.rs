@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_roles::save_container_role_claim;
 use tearleads_client::repos::containers::{
     delete_containers_cascade, get_container, upsert_container,
@@ -27,12 +28,16 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use super::SyncError;
 use super::containers::container_roles::confirm_signed_container;
+use super::document_link_set_helpers::settle_or_propagate_placement_error;
+use super::executor::DefaultSyncLaneExecutor;
 use crate::editing::{
     CreateChildContainerInput, DOCUMENTS_APP_KIND, EnsureSystemContainerInput, RelinkDocumentInput,
     SystemFolder, create_child_container, ensure_system_container, move_container,
     release_held_documents, relink_document,
 };
+use crate::sync_container_test_helpers::UserActor;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 const NOW: &str = "2026-12-19T00:00:00.000Z";
@@ -402,5 +407,81 @@ fn refuting_a_stored_role_clears_parent_watermark_and_seeks_signed_owner_once_pe
     assert_eq!(
         list_parents_seeking_refuted_roles(&mut db).unwrap(),
         Vec::<String>::new()
+    );
+}
+
+#[test]
+fn withdrawal_failure_rolls_back_cleared_role_so_retry_still_withdraws() {
+    let mut db = open_db();
+    add_note(&mut db, Some("doc-note"), "notes");
+    queue_move(&mut db);
+    let exec_sql_plain = |db: &mut NativeSqliteConnection, sql: &str| {
+        let _ = db
+            .exec(&SqlQuery {
+                sql: sql.to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    };
+    exec_sql_plain(
+        &mut db,
+        r#"CREATE TEMP TRIGGER fail_refuted_insert BEFORE INSERT ON "refuted_container_roles"
+           BEGIN SELECT RAISE(ABORT, 'injected withdrawal failure'); END"#,
+    );
+    let state = json!({
+        "containerId": "looks-real", "organizationId": "org-1", "parentContainerId": "root",
+        "metadataDocumentId": "meta-looks-real", "systemSlot": serde_json::Value::Null,
+    });
+    assert!(confirm_signed_container(&mut db, &state, LATER).is_err());
+    let stored = get_container(&mut db, "looks-real").unwrap().unwrap();
+    assert_eq!(stored.system_slot.as_deref(), Some(ROLE));
+    exec_sql_plain(&mut db, "DROP TRIGGER fail_refuted_insert");
+    confirm_signed_container(&mut db, &state, LATER).unwrap();
+    assert_refuted_intent(&queued_move(&mut db));
+    assert_eq!(shown_in(&mut db).as_deref(), Some("notes"));
+}
+
+#[test]
+fn partial_server_link_before_refuted_target_reconciles_to_server_links() {
+    let mut db = open_db();
+    seed_container(&mut db, "other", "org-1", Some("root"), true);
+    add_note(&mut db, Some("doc-note"), "notes");
+    let _ = relink_document(
+        &mut db,
+        &mut TestRng(19),
+        &RelinkDocumentInput {
+            local_id: Some("note"),
+            document_id: None,
+            target_container_id: Some("looks-real"),
+            source_container_id: Some("notes"),
+            add_container_ids: &["other".to_owned(), "looks-real".to_owned()],
+            remove_container_ids: &[],
+            replace_linked_containers: false,
+            now_iso: NOW,
+        },
+    )
+    .unwrap();
+    let intent = queued_move(&mut db);
+    let actor = UserActor::new(&mut TestRng(21), "org-1", "u-alice", "d-alice");
+    let mut exec =
+        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys(), "documents", 1);
+    exec.prime_verified_doc_projection(
+        "doc-note".to_owned(),
+        json!({ "documentManifest": { "manifestHash": "mh-after-other",
+            "state": { "documentId": "doc-note", "linkedContainerIds": ["notes", "other"] } } }),
+    );
+    read_signed_head(&mut db, None);
+    let parked = settle_or_propagate_placement_error(
+        &exec,
+        &mut db,
+        &intent,
+        SyncError::FolderRoleRefuted,
+        LATER,
+    )
+    .unwrap();
+    assert!(!parked);
+    assert_eq!(
+        list_document_container_links(&mut db, "doc-note").unwrap(),
+        ["notes", "other"]
     );
 }

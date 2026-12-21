@@ -34,7 +34,7 @@ use crate::sync_requeue::HeldWrites;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
-fn live_sync_invalidation_effect() -> HostEffect {
+pub(crate) fn live_sync_invalidation_effect() -> HostEffect {
     HostEffect::InvalidateSlices {
         slice_keys: [
             "explorer",
@@ -321,10 +321,12 @@ impl WasmSyncRuntime {
                 LaneStartOutcome::Settled
             }
         };
-        if let Some((container_id, document_id)) = read_name {
-            self.on_container_name_synced(host, &container_id, &document_id, now_ms);
+        if let Some((container_id, document_id)) = read_name
+            && self.on_container_name_synced(host, &container_id, &document_id, now_ms)
+        {
+            effects.push(live_sync_invalidation_effect());
         }
-        self.enqueue_refuted_role_parent_crawls(host);
+        self.settle_refuted_role_followups(host, now_ms, effects);
         outcome
     }
 

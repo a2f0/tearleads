@@ -37,6 +37,7 @@ use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::wire_types::classify_parkable_move_error;
 use super::projections_citations::HeldProjectionCitations;
+use super::refuted_roles::{capture_destination_roles, check_captured_destination_role};
 
 pub(super) fn target_wrap_from_container_projection(
     container_projection: &Value,
@@ -322,14 +323,6 @@ where
     if placement_needs_fresh_head(intent, &targets) {
         exec.remove_verified_doc_projection(&intent.subject_id);
     }
-    match leave_foreign_document_before_move(exec, storage, rng, client, held, intent, now_iso) {
-        Ok(false) => {}
-        Ok(true) => return Ok(true),
-        Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),
-    }
-    if is_cancelled(intent) {
-        return settle_cancelled_placement(exec, storage, client, held, intent, now_iso);
-    }
     let folders = |wanted: bool| {
         let matching = targets.iter().filter(|t| t.operation.is_wanted() == wanted);
         tearleads_core::canonical::collect_btree_set(matching.map(|t| t.container_id.clone()))
@@ -348,9 +341,21 @@ where
     if links.is_empty() {
         unlinks.remove(&intent.target_container_id);
     }
+    let chosen_roles = capture_destination_roles(storage, &links)?;
+    match leave_foreign_document_before_move(exec, storage, rng, client, held, intent, now_iso) {
+        Ok(false) => {}
+        Ok(true) => return Ok(true),
+        Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),
+    }
+    if is_cancelled(intent) {
+        return settle_cancelled_placement(exec, storage, client, held, intent, now_iso);
+    }
 
     let mut latest_linked: Option<Vec<String>> = None;
     for cid in &links {
+        if let Err(err) = check_captured_destination_role(storage, &chosen_roles, cid) {
+            return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
+        }
         match mutate_document_link_set(
             exec,
             storage,
@@ -439,33 +444,28 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         });
     let app_kind = exec.default_app_kind.as_str();
     run_in_savepoint(storage, "park_document_placement", |tx| {
-        if matches!(&err, SyncError::FolderRoleRefuted)
+        let already_refuted = matches!(&err, SyncError::FolderRoleRefuted)
             && get_local_intent(tx, LocalIntentLane::DocumentPlacement, &intent.subject_id)?
-                .is_some_and(|cur| cur.failure_code.as_deref() == Some(code))
-        {
-            return Ok(());
-        }
-        let parked = record_local_intent_error_cas(
-            tx,
-            &RecordIntentErrorCas {
-                lane: LocalIntentLane::DocumentPlacement,
-                subject_id: &intent.subject_id,
-                expected_id: &intent.id,
-                expected_updated_at: &intent.updated_at,
-                sync_status: status,
-                failure_code: Some(code),
-                last_error: &msg,
-                hold: None,
-                now_iso,
-            },
-        )?;
+                .is_some_and(|cur| cur.failure_code.as_deref() == Some(code));
+        let parked = already_refuted
+            || record_local_intent_error_cas(
+                tx,
+                &RecordIntentErrorCas {
+                    lane: LocalIntentLane::DocumentPlacement,
+                    subject_id: &intent.subject_id,
+                    expected_id: &intent.id,
+                    expected_updated_at: &intent.updated_at,
+                    sync_status: status,
+                    failure_code: Some(code),
+                    last_error: &msg,
+                    hold: None,
+                    now_iso,
+                },
+            )?;
         if parked && !cancelled {
             if let Some(links) = server_linked {
                 let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
                 replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
-                // Local links now match the verified server head: mark the parked
-                // intent reconciled (clearing targets + replace flag + setting
-                // `hold_kind = 'placement_reconciled'`) before recomputing access.
                 mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;
                 let local_id = match intent.local_id.as_deref() {
                     Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
@@ -488,7 +488,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                 }
                 let _ =
                     recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
-            } else {
+            } else if !already_refuted {
                 request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;
             }
         }

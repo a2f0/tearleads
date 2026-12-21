@@ -265,6 +265,23 @@ function resolveForeignCreateBanner(
   };
 }
 
+function buildSyncProblemActions(
+  input: DocumentAttentionInput,
+  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
+): ReadonlyArray<DocumentBannerActionId> {
+  const code = input.syncState.refusalCode;
+  const canRetry = code === null || !NON_RETRYABLE_REFUSALS.has(code);
+  return [
+    ...(canRetry ? (["retry-sync"] as const) : []),
+    ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
+    ...saveCopyActions,
+    ...(input.hasDiscardableLocalEdits
+      ? (["discard-local-edits"] as const)
+      : []),
+    "inspect-outgoing",
+  ];
+}
+
 function resolveMoveOrProblemBanner(
   input: DocumentAttentionInput,
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
@@ -286,15 +303,7 @@ function resolveMoveOrProblemBanner(
   }
   if (status === "error" || category === "sync-problem") {
     return {
-      actions: [
-        "retry-sync",
-        ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
-        ...saveCopyActions,
-        ...(input.hasDiscardableLocalEdits
-          ? (["discard-local-edits"] as const)
-          : []),
-        "inspect-outgoing",
-      ],
+      actions: buildSyncProblemActions(input, saveCopyActions),
       description: reason ?? lastError ?? "Changes could not sync.",
       readOnly: false,
       title: "Sync problem",

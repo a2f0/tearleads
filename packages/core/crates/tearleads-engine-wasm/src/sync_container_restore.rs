@@ -179,6 +179,7 @@ impl WasmSyncRuntime {
     ) {
         let no_parents = BTreeSet::new();
         let _ = self.flush_committed_parent_lane_outcome(host, &done.listed, &no_parents, effects);
+        self.settle_refuted_role_followups(host, now_ms, effects);
         self.engine.record_container_restorations(done, now_ms);
         // Offline, the connection is about to close, and the next one declares all.
         if self.online && !done.listed.hydrated_container_ids.is_empty() {

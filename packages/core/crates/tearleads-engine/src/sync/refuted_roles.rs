@@ -33,12 +33,57 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
-use crate::editing::DOCUMENTS_APP_KIND;
 use crate::editing::document_relink_intent::{
     fallback_primary_container, invert_placement_intent_links, load_relink_doc_and_links,
     mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
     write_relink_projections,
 };
+use crate::editing::{DOCUMENTS_APP_KIND, EditingError};
+
+/// Returns [`SyncError::FolderRoleRefuted`] if `container_id` previously had a
+/// stored `system_slot` (`chosen_by`) that a verified head has since changed.
+pub(super) fn ensure_destination_role_unchanged<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    chosen_by: Option<&str>,
+) -> Result<(), SyncError> {
+    if chosen_by.is_some()
+        && get_container(storage, container_id)?
+            .and_then(|held| held.system_slot)
+            .as_deref()
+            != chosen_by
+    {
+        return Err(SyncError::FolderRoleRefuted);
+    }
+    Ok(())
+}
+
+/// Snapshots the currently stored `system_slot` for each candidate destination.
+pub(super) fn capture_destination_roles<'a, S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_ids: impl IntoIterator<Item = &'a String>,
+) -> Result<Vec<(String, String)>, RepoError> {
+    let mut out = Vec::new();
+    for cid in container_ids {
+        if let Some(slot) = get_container(storage, cid)?.and_then(|held| held.system_slot) {
+            out.push((cid.clone(), slot));
+        }
+    }
+    Ok(out)
+}
+
+/// Checks a previously snapshotted destination role from [`capture_destination_roles`].
+pub(super) fn check_captured_destination_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    captured: &[(String, String)],
+    container_id: &str,
+) -> Result<(), SyncError> {
+    let chosen_by = captured
+        .iter()
+        .find(|(id, _)| id == container_id)
+        .map(|(_, slot)| slot.as_str());
+    ensure_destination_role_unchanged(storage, container_id, chosen_by)
+}
 
 /// Loads the verified folder that a document is about to be encrypted for.
 ///
@@ -61,11 +106,7 @@ where
     let chosen_by = get_container(storage, container_id)?.and_then(|held| held.system_slot);
     let projection =
         fetch_and_verify_container_projection(exec, storage, client, held, container_id, now_iso)?;
-    if chosen_by.is_some()
-        && get_container(storage, container_id)?.and_then(|held| held.system_slot) != chosen_by
-    {
-        return Err(SyncError::FolderRoleRefuted);
-    }
+    ensure_destination_role_unchanged(storage, container_id, chosen_by.as_deref())?;
     Ok(projection)
 }
 
@@ -192,11 +233,13 @@ fn withdraw_move<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), RepoError> {
     let parked = park_refuted_intent(tx, LocalIntentLane::DocumentPlacement, intent, now_iso)?;
-    let Ok((document, projection, links)) =
-        load_relink_doc_and_links(tx, intent.local_id.as_deref(), Some(&intent.subject_id))
-    else {
-        return Ok(());
-    };
+    let (document, projection, links) =
+        match load_relink_doc_and_links(tx, intent.local_id.as_deref(), Some(&intent.subject_id)) {
+            Ok(loaded) => loaded,
+            Err(EditingError::DocumentNotFound(_)) => return Ok(()),
+            Err(EditingError::Repo(err)) => return Err(err),
+            Err(other) => return Err(RepoError::InvalidInput(other.to_string())),
+        };
     let restored = invert_placement_intent_links(tx, intent, &links)?;
     let mut can_go_back = parked && !restored.is_empty();
     for container_id in restored.difference(&links) {

@@ -20,8 +20,9 @@ use super::document_link_set_helpers::{
     persist_link_set_local_ack, prepare_blob_rewraps, target_wrap_from_container_projection,
 };
 use super::document_link_set_load::{
-    authorizing_path_refs_for_link_set, container_path_refs, load_current_document,
-    load_target_container_projection, resolve_next_link_targets,
+    authorizing_path_refs_for_link_set, container_path_refs, evict_link_set_projections,
+    load_current_document, load_target_container_projection, read_link_target_role,
+    resolve_next_link_targets,
 };
 use super::document_stale_heal_support::VerifiedDocWrapTarget;
 use super::document_write::random_uuid_v4;
@@ -34,6 +35,7 @@ use super::mutations::author::{
 };
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
+use super::refuted_roles::ensure_destination_role_unchanged;
 use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
@@ -89,37 +91,25 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
         .iter()
         .any(|c| c == target_container_id);
     match op {
-        DocumentLinkSetOp::Link if already_linked => {
-            persist_link_set_local_ack(
-                storage,
-                "documents",
-                document_id,
-                &parsed.current_linked,
-                parsed.prev_manifest_hash,
-                ManifestEpoch::of_state(parsed.doc_state)?,
-                now_iso,
-            )?;
-            Ok(Some(unchanged_link_set(document_id, parsed)))
-        }
-        DocumentLinkSetOp::Unlink if !already_linked => {
-            persist_link_set_local_ack(
-                storage,
-                "documents",
-                document_id,
-                &parsed.current_linked,
-                parsed.prev_manifest_hash,
-                ManifestEpoch::of_state(parsed.doc_state)?,
-                now_iso,
-            )?;
-            Ok(Some(unchanged_link_set(document_id, parsed)))
-        }
+        DocumentLinkSetOp::Link if already_linked => {}
+        DocumentLinkSetOp::Unlink if !already_linked => {}
         DocumentLinkSetOp::Unlink if parsed.current_linked.len() <= 1 => {
-            Err(SyncError::Protocol(format!(
+            return Err(SyncError::Protocol(format!(
                 "cannot unlink last remaining container {target_container_id} from document {document_id}"
-            )))
+            )));
         }
-        _ => Ok(None),
+        _ => return Ok(None),
     }
+    persist_link_set_local_ack(
+        storage,
+        "documents",
+        document_id,
+        &parsed.current_linked,
+        parsed.prev_manifest_hash,
+        ManifestEpoch::of_state(parsed.doc_state)?,
+        now_iso,
+    )?;
+    Ok(Some(unchanged_link_set(document_id, parsed)))
 }
 
 struct PreparedLinkSetSubmission {
@@ -329,30 +319,46 @@ where
     })
 }
 
-fn commit_link_set_success<S: StoragePort + ?Sized>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
+fn post_and_commit_link_set<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    path: &str,
     document_id: &str,
     sub: PreparedLinkSetSubmission,
+    can_retry_conflict: bool,
     now_iso: &str,
-) -> Result<DocumentLinkSetOutcome, SyncError> {
-    persist_link_set_local_ack(
-        storage,
-        "documents",
-        document_id,
-        &sub.next_linked_ids,
-        &sub.next_manifest_hash,
-        ManifestEpoch::of_projection(&sub.primed_projection)?,
-        now_iso,
-    )?;
-    exec.prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
-    Ok(DocumentLinkSetOutcome {
-        document_id: document_id.to_owned(),
-        linked_container_ids: sub.next_linked_ids,
-        manifest_hash: sub.next_manifest_hash,
-        content_key_epoch: sub.final_ck_epoch,
-        mutated: true,
-    })
+) -> Result<Option<DocumentLinkSetOutcome>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    match ports.client.post_json(path, Some(&sub.req_body), true) {
+        Ok(_) => {
+            persist_link_set_local_ack(
+                ports.storage,
+                "documents",
+                document_id,
+                &sub.next_linked_ids,
+                &sub.next_manifest_hash,
+                ManifestEpoch::of_projection(&sub.primed_projection)?,
+                now_iso,
+            )?;
+            ports
+                .exec
+                .prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
+            Ok(Some(DocumentLinkSetOutcome {
+                document_id: document_id.to_owned(),
+                linked_container_ids: sub.next_linked_ids,
+                manifest_hash: sub.next_manifest_hash,
+                content_key_epoch: sub.final_ck_epoch,
+                mutated: true,
+            }))
+        }
+        Err(SyncError::HttpStatus { status: 409, .. }) if can_retry_conflict => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 /// Executes one verified `POST /documents/{id}/link` or `/unlink` server
@@ -392,10 +398,6 @@ where
     let mut conflicts = 0_usize;
     let mut evidence = Evidence::Cached;
     let mut attachments = LinkedAttachments::default();
-    let evict = |exec: &mut DefaultSyncLaneExecutor| {
-        exec.remove_verified_doc_projection(document_id);
-        exec.remove_verified_container_projection(target_container_id);
-    };
     let mut ports = MutationPorts {
         exec,
         storage,
@@ -404,11 +406,17 @@ where
         rng,
         held,
     };
+    let chosen_role = read_link_target_role(ports.storage, op, target_container_id)?;
     loop {
         let may_use_cache = evidence == Evidence::Cached;
         let checked = evidence.held(ports.exec, document_id, target_container_id);
         let (doc_proj, doc_from_cache) =
             load_current_document(&mut ports, document_id, may_use_cache, now_iso)?;
+        ensure_destination_role_unchanged(
+            ports.storage,
+            target_container_id,
+            chosen_role.as_deref(),
+        )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
         if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
@@ -427,6 +435,7 @@ where
             &mut ports,
             target_container_id,
             op,
+            chosen_role.as_deref(),
             may_use_cache,
             now_iso,
         )?;
@@ -435,7 +444,7 @@ where
                 let folders = [&doc_proj, &target_proj];
                 let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
                 evidence = next.ok_or(denied)?;
-                evict(ports.exec);
+                evict_link_set_projections(ports.exec, document_id, target_container_id);
                 continue;
             }
             access => access?,
@@ -455,7 +464,7 @@ where
             Ok(sub) => sub,
             Err(SyncError::Crypto(_) | SyncError::Keying(_)) if doc_from_cache => {
                 evidence = evidence.max(Evidence::Served);
-                evict(ports.exec);
+                evict_link_set_projections(ports.exec, document_id, target_container_id);
                 continue;
             }
             Err(err) => return Err(err),
@@ -464,24 +473,18 @@ where
         if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
-        match ports.client.post_json(&path, Some(&sub.req_body), true) {
-            Ok(_) => {
-                return commit_link_set_success(
-                    ports.exec,
-                    ports.storage,
-                    document_id,
-                    sub,
-                    now_iso,
-                );
-            }
-            Err(SyncError::HttpStatus { status: 409, .. })
-                if conflicts + 1 < MAX_LINK_SET_ATTEMPTS =>
-            {
-                conflicts += 1;
-                evidence = evidence.max(Evidence::Served);
-                evict(ports.exec);
-            }
-            Err(err) => return Err(err),
+        if let Some(outcome) = post_and_commit_link_set(
+            &mut ports,
+            &path,
+            document_id,
+            sub,
+            conflicts + 1 < MAX_LINK_SET_ATTEMPTS,
+            now_iso,
+        )? {
+            return Ok(outcome);
         }
+        conflicts += 1;
+        evidence = evidence.max(Evidence::Served);
+        evict_link_set_projections(ports.exec, document_id, target_container_id);
     }
 }

@@ -41,7 +41,7 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 27-code sync refusal taxonomy shared across SDK, persistence, and UI.
+/// Closed 28-code sync refusal taxonomy shared across SDK, persistence, and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncRefusalCode {
     /// Waiting for parent container listing.

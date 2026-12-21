@@ -220,6 +220,51 @@ pub fn is_slot_seeking_signed_owner<S: StoragePort + ?Sized>(
     Ok(!res.rows.is_empty())
 }
 
+/// Lists confirmed system folders (`container_id`, `organization_id`, `system_slot`)
+/// that currently have held unsent documents waiting in a refuted folder of the
+/// same organization and role.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+) -> Result<Vec<(String, String, String)>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT DISTINCT owner.id, owner.organization_id, owner.system_slot
+           FROM "refuted_container_roles" r
+           INNER JOIN "containers" c ON c.id = r.container_id
+           INNER JOIN "containers" owner
+             ON owner.organization_id = c.organization_id
+            AND owner.system_slot = r.system_slot
+            AND owner.id <> r.container_id
+           WHERE EXISTS (
+             SELECT 1 FROM "documents" d
+             LEFT JOIN "document_projection" p ON p.local_id = d.local_id
+             WHERE d.app_kind = ?1
+               AND d.document_id IS NULL
+               AND d.sync_failure_code = ?2
+               AND COALESCE(NULLIF(p.container_id, ''), (
+                 SELECT l.container_id FROM "document_container_projection" l
+                 WHERE l.document_id = d.local_id
+                 ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1)) = r.container_id
+           )
+           ORDER BY owner.id ASC"#,
+        text_binds(&[app_kind, REFUTED_FOLDER_ROLE_REFUSAL_CODE]),
+    )?;
+    res.rows
+        .iter()
+        .map(|row| {
+            Ok((
+                req_text(row, "containers", "id")?,
+                req_text(row, "containers", "organization_id")?,
+                req_text(row, "containers", "system_slot")?,
+            ))
+        })
+        .collect()
+}
+
 /// Lists parent folders of refuted folders whose lost role still has no signed
 /// owner in the same organization and whose parent-lane watermark was cleared
 /// for a full re-listing.

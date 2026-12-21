@@ -292,7 +292,7 @@ impl WasmSyncRuntime {
             if let ReplayWorkItem::Intent(ref intent) = op.work {
                 let _ = self.record_adoption_retry_backoff(&intent.subject_id, host.now_ms());
             }
-            self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused);
+            self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused, effects);
             return;
         }
         if let ReplayWorkItem::Intent(ref intent) = op.work {
@@ -368,7 +368,7 @@ impl WasmSyncRuntime {
         } else {
             ReplayFollowup::Normal
         };
-        self.finish_intent_replay_lane(host, op, followup);
+        self.finish_intent_replay_lane(host, op, followup, effects);
     }
 
     #[allow(clippy::too_many_arguments)]
