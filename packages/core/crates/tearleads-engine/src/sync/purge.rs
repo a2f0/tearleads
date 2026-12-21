@@ -324,7 +324,8 @@ pub(super) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + 
     let path = verified_authorizing_container_path.as_array();
     let path = path.map_or(&[][..], Vec::as_slice);
     let committed_pin = run_sync_savepoint(storage, "commit_doc_purge", |tx| {
-        let (_, standing, false_records) = compare_with_verified(tx, proof, expected_document_id)?;
+        let (_, standing, false_records) =
+            compare_with_verified(tx, proof, path, expected_document_id)?;
         if standing != PurgeStanding::VerifiedHead && grounds.head.as_ref() != Some(&standing) {
             return Err(SyncError::MissingPurgeProof);
         }

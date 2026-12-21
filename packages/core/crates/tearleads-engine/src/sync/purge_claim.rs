@@ -53,11 +53,11 @@ impl PurgeClaim {
         proof: Value,
         document_id: &str,
     ) -> Result<Self, SyncError> {
-        let (doc_org_id, head, _) = compare_with_verified(storage, &proof, document_id)?;
         let served = proof.get("authorizingContainerPath");
         let served = served
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
+        let (doc_org_id, head, _) = compare_with_verified(storage, &proof, served, document_id)?;
         let path = compare_path(storage, served, &doc_org_id)?;
         let event = proof
             .pointer("/purgeEvent/event")

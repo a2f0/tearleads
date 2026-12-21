@@ -373,7 +373,7 @@ pub(super) fn collect_document_chain_since<'a>(
             let Some(prev) = by_hash.get(prev_mh).copied() else {
                 break;
             };
-            if !seen.insert(prev_mh.to_owned()) || seen.len() >= MAX_LINEAGE_STEPS {
+            if !seen.insert(prev_mh.to_owned()) || seen.len() > MAX_LINEAGE_STEPS {
                 return Err(SyncError::crypto(
                     "document manifest history chain cycle or depth limit exceeded",
                 ));

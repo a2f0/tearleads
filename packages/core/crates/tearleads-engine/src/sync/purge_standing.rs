@@ -58,6 +58,7 @@ pub(super) struct PurgeGrounds {
 pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
     storage: &mut S,
     proof: &Value,
+    authorizing_path: &[Value],
     document_id: &str,
 ) -> Result<(String, PurgeStanding, Vec<FalseRecord>), SyncError> {
     let head = proof
@@ -70,10 +71,9 @@ pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
             "it is about another document",
         ));
     }
-    let path = proof.get("authorizingContainerPath").cloned();
     let served = json!({
         "documentManifest": head,
-        "authorizingContainerPaths": [{ "path": path.unwrap_or(Value::Null) }],
+        "authorizingContainerPaths": [{ "path": authorizing_path }],
     });
     let false_records =
         hold_to_known_organization(storage, &served).map_err(refused_as_contradiction)?;
