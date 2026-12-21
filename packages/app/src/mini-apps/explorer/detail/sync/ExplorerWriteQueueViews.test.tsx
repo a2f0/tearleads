@@ -321,6 +321,7 @@ test.each([
       recoveryActions: {
         cancelContainerMove: async () => true,
         cancelDocumentMove: async () => true,
+        confirmHeldPlace: async () => true,
         copyDocument: async () => null,
         discardBlockedContainerCreate: async () => true,
         discardDocumentEdits: async () => true,
