@@ -293,6 +293,16 @@ pub fn collect_document_chain_genesis_first<'a>(
     head: &'a Value,
     history: &'a [Value],
 ) -> Result<Vec<&'a Value>, SyncError> {
+    collect_document_chain_since(head, history, None)
+}
+
+/// [`collect_document_chain_genesis_first`], but only from the manifest `since` on
+/// if there is one.
+pub(super) fn collect_document_chain_since<'a>(
+    head: &'a Value,
+    history: &'a [Value],
+    since: Option<&str>,
+) -> Result<Vec<&'a Value>, SyncError> {
     let head_hash = req_field(head, "manifestHash", "document manifest")?;
     let mut by_hash: StringMap<&Value> = StringMap::new();
     for bundle in history {
@@ -322,11 +332,20 @@ pub fn collect_document_chain_genesis_first<'a>(
             ));
         }
         chain.push(current);
+        if since == Some(mh) {
+            break;
+        }
         match current
             .pointer("/event/event/previousManifestHash")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
         {
+            None if since.is_some() => {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::Equivocation,
+                    "document manifest history does not lead to the verified manifest",
+                )));
+            }
             None => break,
             Some(prev_mh) => {
                 current = by_hash.get(prev_mh).copied().ok_or_else(|| {

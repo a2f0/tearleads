@@ -206,6 +206,7 @@ async function dispatchContainerDocExtra(
         kind: "documentDeleted",
         result: await engine.deleteDocument(command.localId, {
           ...(command.force !== undefined ? { force: command.force } : {}),
+          ...(command.onlyIf !== undefined ? { onlyIf: command.onlyIf } : {}),
           ...(command.purgeBlobs !== undefined
             ? { purgeBlobs: command.purgeBlobs }
             : {}),

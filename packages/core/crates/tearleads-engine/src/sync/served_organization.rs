@@ -27,6 +27,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::SyncError;
 use super::containers_types::iso_timestamp_is_strictly_newer;
 use super::document_stale_heal_support::req_field;
+use super::purge_standing::{DELETION_REFUSED, is_refused_deletion};
 
 /// The operation of an incident about a false organization that this device once
 /// accepted. Edits may have gone there.
@@ -156,7 +157,10 @@ pub(super) fn settle_false_records<S: StoragePort + ?Sized>(
 /// do something else about [`ORGANIZATION_UNDECIDED`] than about other refusals.
 pub(super) fn incident_operation<'o>(err: &SyncError, operation: &'o str) -> &'o str {
     match err {
-        SyncError::Keying(refusal) if refusal.message == UNDECIDED => ORGANIZATION_UNDECIDED,
+        SyncError::Keying(refusal) if refusal.message.ends_with(UNDECIDED) => {
+            ORGANIZATION_UNDECIDED
+        }
+        SyncError::Keying(refusal) if is_refused_deletion(&refusal.message) => DELETION_REFUSED,
         _ => operation,
     }
 }

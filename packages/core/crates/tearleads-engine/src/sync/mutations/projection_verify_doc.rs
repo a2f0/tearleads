@@ -90,6 +90,7 @@ pub fn verify_document_writer_projection(
         signer_public_keys,
         group_policies,
         &mut memo,
+        None,
     )?;
     let verified_head_mh = req_str(doc_manifest, "manifestHash", "documentManifest")?;
     if let Some(kek_targets) = doc_projection
@@ -285,7 +286,7 @@ fn verify_public_paths<'a>(
 }
 
 #[inline(never)]
-fn verify_dependency_container_paths<'a>(
+pub(super) fn verify_dependency_container_paths<'a>(
     doc_projection: &'a Value,
     history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
     signer_public_keys: &super::super::WriterKeyMap,

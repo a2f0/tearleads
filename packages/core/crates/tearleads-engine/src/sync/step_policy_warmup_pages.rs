@@ -12,6 +12,7 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
 };
 
+use super::executor_principal_signers::ReferencedGroupTarget;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep, PolicyWarmupSubPhase};
 use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
@@ -230,11 +231,22 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    /// Stages `policy`, which is verified, if it took long to read.
+    /// Reads the current policy of each group, and stores it with the identities of
+    /// its members. The executor keeps only their IDs.
+    pub(super) fn for_members<P: StepPorts>(
+        deps: &StepRuntimeDeps<'_, P>,
+        groups: Vec<ReferencedGroupTarget>,
+    ) -> Self {
+        let mut step = Self::for_outdated(deps, groups);
+        step.stores_all = true;
+        step
+    }
+
+    /// Stages `policy`, which is verified, if it took long to read or all are stored.
     pub(super) fn keep_if_long(&mut self, policy: &Value, now_iso: &str) {
         if let Some(row) = row_of(policy, now_iso).filter(|row| {
             let id = &row.principal_id;
-            self.long_reads.remove(id)
+            self.long_reads.remove(id) || self.stores_all
         }) {
             self.staged.histories.push(row);
         }

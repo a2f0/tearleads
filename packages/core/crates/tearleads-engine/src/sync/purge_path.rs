@@ -1,0 +1,179 @@
+//! Compares the folder path of a purge proof with what this device has verified.
+//!
+//! The signer of a purge must be an admin through that path. A state on it that is
+//! new to this device has to be reached by the signed history in the proof. One
+//! that this device has verified a later state of cannot be put in order with the
+//! purge, whose date its signer chose. So the later state decides, and the copy
+//! stays unless both hold:
+//!
+//! - Every folder is still where the proof has it. Otherwise a server could hold a
+//!   proof back, and delete with it what the user has restored since.
+//! - The signer may still delete there. Otherwise somebody who has lost access
+//!   could sign with an old date.
+
+use serde_json::{Value, json};
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::KeyingVerificationCode;
+
+use super::SyncError;
+use super::container_path_access::container_path_allows_admin;
+use super::mutations::author::GroupPrincipalPolicyRef;
+use super::mutations::author::derive_container_manifest_from_state;
+use super::purge_standing::{PurgeGrounds, contradiction, identity_of};
+use super::step_projection_checkpoints::{
+    advance_container_path_checkpoints, collect_manifest_links,
+};
+
+/// How the path that a purge names stands to what this device has verified.
+#[derive(Debug, Default)]
+pub(super) struct PathStanding {
+    /// The heads that it names, root first, each with the hash of its state.
+    pub(super) named: Vec<Value>,
+    /// Those of them that are the last ones this device has verified.
+    pub(super) verified: Vec<Value>,
+    /// Those that this device has not verified.
+    news: Vec<Value>,
+    /// The lowest folder of which this device has verified a later state.
+    later: Option<usize>,
+}
+
+/// Compares `path`, root first, with the checkpoints of its folders.
+///
+/// # Errors
+/// Returns [`SyncError::MissingPurgeProof`] if this device knows none of them: the
+/// whole path may be made up. Returns [`SyncError::Keying`] if it has verified
+/// another state of one, or another [`SyncError`] if one is malformed.
+pub(super) fn compare_path<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    path: &[Value],
+) -> Result<PathStanding, SyncError> {
+    let mut standing = PathStanding::default();
+    let mut is_known = false;
+    for (index, bundle) in path.iter().enumerate() {
+        let state = bundle
+            .get("state")
+            .ok_or_else(|| SyncError::protocol("purge path entry missing state"))?;
+        let head = derive_container_manifest_from_state(state)?;
+        let entry = json!({ "manifestHash": head.manifest_hash, "state": head.state });
+        let (id, organization_id, hash, epoch) = identity_of(&entry, "containerId")?;
+        let pin = get_access_manifest_checkpoint(storage, "container", organization_id, id)?;
+        is_known |= pin.is_some();
+        match pin {
+            Some(pin) if pin.epoch > epoch => standing.later = Some(index),
+            Some(pin) if pin.manifest_hash == hash => standing.verified.push(entry.clone()),
+            Some(pin) if pin.epoch == epoch => {
+                return Err(contradiction(
+                    KeyingVerificationCode::Equivocation,
+                    "this device has verified another state of a folder on its path",
+                ));
+            }
+            _ => standing.news.push(entry.clone()),
+        }
+        standing.named.push(entry);
+    }
+    if is_known {
+        Ok(standing)
+    } else {
+        Err(SyncError::MissingPurgeProof)
+    }
+}
+
+impl PathStanding {
+    /// Whether the path names a state that only the proof's history can show.
+    pub(super) const fn has_news(&self) -> bool {
+        !self.news.is_empty()
+    }
+
+    /// The lowest folder of which this device has verified a later state.
+    pub(super) fn later_folder(&self) -> Option<&str> {
+        container_id(self.named.get(self.later?)?)
+    }
+
+    /// The path with the states of `current`, the path of [`Self::later_folder`] as
+    /// it is now, or `None` if a folder on it is not where the proof has it.
+    fn brought_up_to(&self, current: &[Value]) -> Option<Vec<Value>> {
+        let (passed, rest) = self.named.split_at_checked(self.later? + 1)?;
+        let is_same_place = passed
+            .iter()
+            .map(container_id)
+            .eq(current.iter().map(container_id));
+        is_same_place.then(|| [current, rest].concat())
+    }
+
+    /// Whether the later states leave every folder in its place, and `signer`
+    /// allowed to delete there. `current` is as for [`Self::brought_up_to`].
+    pub(super) fn still_allows(
+        &self,
+        current: &[Value],
+        signer_user_id: &str,
+        group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<bool, SyncError> {
+        let Some(path) = self.brought_up_to(current) else {
+            return Ok(false);
+        };
+        container_path_allows_admin(&path, signer_user_id, group_policies)
+    }
+}
+
+fn container_id(entry: &Value) -> Option<&str> {
+    entry.pointer("/state/containerId")?.as_str()
+}
+
+/// The bundles of `{ path }`.
+pub(super) fn path_of(projection: &Value) -> &[Value] {
+    let path = projection.get("path").and_then(Value::as_array);
+    path.map_or(&[], Vec::as_slice)
+}
+
+/// Whether each head of `path` is the last one that this device has verified for its
+/// folder.
+pub(super) fn path_is_verified<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    path: &[Value],
+) -> Result<bool, SyncError> {
+    for entry in path {
+        let (id, organization_id, hash, _) = identity_of(entry, "containerId")?;
+        let pin = get_access_manifest_checkpoint(storage, "container", organization_id, id)?;
+        if pin.is_none_or(|pin| pin.manifest_hash != hash) {
+            return Ok(false);
+        }
+    }
+    Ok(!path.is_empty())
+}
+
+/// Compares `path` once more, in the savepoint that commits the purge, with what
+/// `grounds` show, and takes over the states that are new here.
+///
+/// # Errors
+/// Returns [`SyncError::MissingPurgeProof`] if `grounds` do not show enough,
+/// [`SyncError::Keying`] if the history does not lead to a new state, or another
+/// [`SyncError`] if storage fails.
+pub(super) fn settle_path<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    path: &[Value],
+    grounds: &PurgeGrounds,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let standing = compare_path(storage, path)?;
+    if standing.later.is_some() {
+        let current = grounds.current_path.as_ref().map_or(&[][..], path_of);
+        if standing.brought_up_to(current).is_none() || !path_is_verified(storage, current)? {
+            return Err(SyncError::MissingPurgeProof);
+        }
+    }
+    if standing.has_news() {
+        let history = grounds
+            .history
+            .as_ref()
+            .ok_or(SyncError::MissingPurgeProof)?;
+        let folders = history.get("documentContainerManifestHistory");
+        let mut links = StringMap::new();
+        collect_manifest_links(path_of(history), &mut links);
+        let folders = folders.and_then(Value::as_array);
+        collect_manifest_links(folders.map_or(&[], Vec::as_slice), &mut links);
+        advance_container_path_checkpoints(storage, &standing.news, &links, now_iso)?;
+    }
+    Ok(())
+}

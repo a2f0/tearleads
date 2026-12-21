@@ -137,9 +137,17 @@ pub(crate) fn drive_purge_tape(
             else {
                 panic!("missing decoded projection");
             };
+            let folder = &req_body["body"]["containerId"];
+            let paths = dec["authorizingContainerPaths"].as_array().unwrap();
+            let leads_there = |path: &&Value| {
+                let leaf = path.as_array().and_then(|path| path.last());
+                leaf.is_some_and(|leaf| leaf["state"]["containerId"] == *folder)
+            };
             let proof = json!({
                 "documentId": document_id, "purgedAt": "2026-04-07T00:05:00.000Z",
                 "purgeEvent": { "event": req_body["event"], "body": req_body["body"] },
+                "authorizingContainerPath":
+                    paths.iter().map(|path| &path["path"]).find(leads_there).unwrap(),
                 "documentManifest": dec["documentManifest"],
             });
             cur = deliver_http_json(host, state, req_id, 200, &proof);

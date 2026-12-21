@@ -61,6 +61,12 @@ function isOptStr(value: unknown): boolean {
   return value === undefined || isNonEmptyString(value);
 }
 
+function isOptLocalCopyCondition(value: unknown): boolean {
+  return (
+    value === undefined || value === "never-sent" || value === "without-folder"
+  );
+}
+
 function isOptBool(value: unknown): boolean {
   return value === undefined || typeof value === "boolean";
 }
@@ -216,6 +222,7 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
     (obj) =>
       isNonEmptyString(prop(obj, "localId")) &&
       isOptBool(prop(obj, "force")) &&
+      isOptLocalCopyCondition(prop(obj, "onlyIf")) &&
       isOptBool(prop(obj, "purgeBlobs")),
   ],
   ["getContainer", (obj) => isNonEmptyString(prop(obj, "containerId"))],

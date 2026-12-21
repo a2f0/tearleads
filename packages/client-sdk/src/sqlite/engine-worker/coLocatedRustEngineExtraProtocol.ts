@@ -10,6 +10,7 @@ import type {
   EngineIndexBackfillBatchResult,
   EngineInspectDocumentHistoryInput,
   EngineInspectDocumentHistoryResult,
+  EngineLocalCopyCondition,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOpenDocumentSessionInput,
@@ -80,6 +81,7 @@ export type CoLocatedRustEngineExtraRequest =
       readonly method: "deleteDocument";
       readonly localId: string;
       readonly force?: boolean;
+      readonly onlyIf?: EngineLocalCopyCondition;
       readonly purgeBlobs?: boolean;
     }
   | {

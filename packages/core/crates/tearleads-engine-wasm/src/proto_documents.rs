@@ -10,8 +10,8 @@ use tearleads_proto::engine::v1::{
     EngineDocumentServiceHandler, InspectDocumentBlameRequest, InspectDocumentBlameResponse,
     ListDocumentContainerLinksRequest, ListDocumentContainerLinksResponse,
     ListDocumentHistoryRequest, ListDocumentHistoryResponse, ListDocumentsRequest,
-    ListDocumentsResponse, PurgeDocumentRequest, PurgeDocumentResponse, ReadDocumentRequest,
-    ReadDocumentResponse, RelinkDocumentRequest, RelinkDocumentResponse,
+    ListDocumentsResponse, LocalCopyCondition, PurgeDocumentRequest, PurgeDocumentResponse,
+    ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest, RelinkDocumentResponse,
     RestoreDocumentContentRequest, RestoreDocumentContentResponse, RunIndexBackfillBatchRequest,
     RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse,
     SetDocumentContainerLinksRequest, SetDocumentContainerLinksResponse,
@@ -105,17 +105,23 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: DeleteDocumentRequest,
     ) -> Result<DeleteDocumentResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
+        let only_if = LocalCopyCondition::try_from(request.only_if)
+            .map_err(|_| EngineProtoError::invalid_argument("unsupported 'onlyIf'"))?;
         let out = delete_document_core(
             self.host,
             self.state,
             local_id,
             request.purge_blobs,
             request.force,
+            only_if,
             extract_blob_override(request.encryption.as_ref()),
         )
         .map_err(EngineProtoError::from_cmd_err)?;
-        let _ = self.state.editing_sessions.close_session(local_id);
-        self.state.bump_slices(DELETE_DOCUMENT_SLICES);
+        // The editor of a copy that stays goes on.
+        if out.deleted || only_if == LocalCopyCondition::Unspecified {
+            let _ = self.state.editing_sessions.close_session(local_id);
+            self.state.bump_slices(DELETE_DOCUMENT_SLICES);
+        }
         Ok(DeleteDocumentResponse {
             local_id: local_id.to_owned(),
             deleted: out.deleted,

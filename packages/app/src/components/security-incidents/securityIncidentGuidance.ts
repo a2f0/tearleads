@@ -111,36 +111,43 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
-/** The operations that the engine gives incidents about a false organization. */
-const FALSE_ORGANIZATION_GUIDANCE: ReadonlyMap<
-  string,
-  SecurityIncidentGuidance
-> = new Map([
-  [
-    "organization.accepted",
-    {
-      explanation:
-        "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
-      recovery: "disclosed",
-      title: "False organization accepted",
-    },
-  ],
-  [
-    "organization.undecided",
-    {
-      explanation:
-        "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
-      recovery: "disclosed",
-      title: "Two organizations",
-    },
-  ],
-]);
+/** The operations that the engine names when the code alone does not tell what to do. */
+const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
+  new Map([
+    [
+      "document.deletion",
+      {
+        explanation:
+          "The server says that this document was deleted, but its proof contradicts what this device has verified. This device keeps its copy. You can still read and edit it here, but it no longer syncs.",
+        recovery: "report",
+        title: "False deletion refused",
+      },
+    ],
+    [
+      "organization.accepted",
+      {
+        explanation:
+          "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
+        recovery: "disclosed",
+        title: "False organization accepted",
+      },
+    ],
+    [
+      "organization.undecided",
+      {
+        explanation:
+          "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
+        recovery: "disclosed",
+        title: "Two organizations",
+      },
+    ],
+  ]);
 
 export function getSecurityIncidentGuidance({
   code,
   operation,
 }: SecurityIncidentKind): SecurityIncidentGuidance {
-  return FALSE_ORGANIZATION_GUIDANCE.get(operation) ?? INCIDENT_GUIDANCE[code];
+  return OPERATION_GUIDANCE.get(operation) ?? INCIDENT_GUIDANCE[code];
 }
 
 export interface SecurityIncidentRecoveryGuidance {

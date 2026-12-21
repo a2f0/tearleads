@@ -132,7 +132,7 @@ fn change_link_set(
         &AccessEventSignInput {
             object_kind: "document",
             object_id: DOC,
-            organization_id: ORG,
+            organization_id: &author.author.organization_id,
             event_type,
             previous_manifest_hash: previous_hash,
             dependency_manifest_hashes: &path_hashes(cited),
@@ -144,8 +144,8 @@ fn change_link_set(
     )
     .unwrap();
     let derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1, "documentId": DOC, "organizationId": ORG, "epoch": epoch,
-        "previousManifestHash": previous_hash, "eventHash": signed.event_hash,
+        "version": 1, "documentId": DOC, "organizationId": author.author.organization_id,
+        "epoch": epoch, "previousManifestHash": previous_hash, "eventHash": signed.event_hash,
         "linkedContainerIds": ids,
     }))
     .unwrap();

@@ -189,8 +189,14 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
           mode: "local",
         });
 
+        const refused = engine.deleteDocument("doc-1", {
+          force: true,
+          onlyIf: "without-folder",
+        });
+        expect(refused.deleted).toBe(false);
         const deleted = engine.deleteDocument("doc-1", {
           force: true,
+          onlyIf: "never-sent",
           purgeBlobs: false,
         });
         expect(deleted).toEqual({

@@ -1,6 +1,6 @@
 //! Which access a user has along a verified container path.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
 use tearleads_core::keying::enums::ContainerAccessLevel;
@@ -47,6 +47,21 @@ pub(super) fn container_path_allows_write(
     let path = Value::Array(path.to_vec());
     let level = container_path_level(&path, user_id, None, None, group_policies)?;
     Ok(matches!(level.as_deref(), Some("admin" | "write")))
+}
+
+/// [`container_path_allows_write`] for what only an admin may do.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] if the path or a policy it needs is unsound.
+pub(super) fn container_path_allows_admin(
+    path: &[Value],
+    user_id: &str,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<bool, SyncError> {
+    let path = extract_verified_container_path_json(&json!({ "path": path }))?;
+    let label = Some("container");
+    let level = container_path_level(&path, user_id, label, None, group_policies)?;
+    Ok(level.as_deref() == Some("admin"))
 }
 
 #[inline(never)]

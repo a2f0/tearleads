@@ -1,3 +1,4 @@
+import type { EngineLocalCopyCondition } from "@tearleads/core/engine-wasm";
 import type {
   CancelDocumentMoveInput,
   CancelDocumentMoveResult,
@@ -208,14 +209,21 @@ async function copyEngineDocumentToContainer(
     : null;
 }
 
+/**
+ * Deletes the copy on this device if it still is what the user was shown. The
+ * sync can have registered or moved the document since, and a copy that the
+ * server has as well must not go as if it were the only one.
+ */
 async function deleteEngineLocalDocument(
   client: EngineClient,
   localId: string,
+  onlyIf: EngineLocalCopyCondition,
 ): Promise<boolean> {
   const response = await client.dispatch({
     force: true,
     localId,
     method: "deleteDocument",
+    onlyIf,
     purgeBlobs: true,
   });
   return response.kind === "documentDeleted" && response.result.deleted;
@@ -243,22 +251,24 @@ async function purgeEngineDocument(
   client: EngineClient,
   input: Parameters<ContainerDocumentLinks["purgeDocument"]>[0],
 ): Promise<PurgeDocumentResult | null> {
-  if (input.note.documentId === null) {
-    const deleted = await deleteEngineLocalDocument(client, input.note.id);
-    return deleted
-      ? {
-          documentId: input.note.id,
-          purgedAt: new Date().toISOString(),
-          reclaimedBlobStorageKeys: [],
-        }
-      : null;
+  const { documentId, id: localId } = input.note;
+  if (
+    documentId === null &&
+    (await deleteEngineLocalDocument(client, localId, "never-sent"))
+  ) {
+    return {
+      documentId: localId,
+      purgedAt: new Date().toISOString(),
+      reclaimedBlobStorageKeys: [],
+    };
   }
   try {
+    // Without an id the engine takes the one that the document has got since.
     const outcome = await runEngineContainerDeletePurge(
       client,
       {
-        documentId: input.note.documentId,
-        localId: input.note.id,
+        ...(documentId === null ? {} : { documentId }),
+        localId,
         method: "purgeDocument",
       },
       "purgeDocument",
@@ -276,7 +286,7 @@ async function purgeEngineDocument(
     }
     // The document was moved out of the folder it was selected in, so it stays.
     if ("keptDocumentId" in outcome.data) return null;
-    return mapRemotePurgeResult(outcome.data, input.note.documentId);
+    return mapRemotePurgeResult(outcome.data, documentId ?? localId);
   } catch {
     return null;
   }
@@ -305,9 +315,9 @@ function createEngineDocumentLinkMutations(
     copyDocumentToContainer: (input) =>
       copyEngineDocumentToContainer(client, input, scope),
     discardLocalOnlyDocument: (localId) =>
-      deleteEngineLocalDocument(client, localId),
+      deleteEngineLocalDocument(client, localId, "never-sent"),
     discardOrphanedDocument: (localId) =>
-      deleteEngineLocalDocument(client, localId),
+      deleteEngineLocalDocument(client, localId, "without-folder"),
     async linkDocumentToContainer(input) {
       const { note } = await applyEngineDocumentRelink(client, {
         addContainerIds: [input.targetContainerId],

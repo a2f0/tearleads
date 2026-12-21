@@ -15,12 +15,15 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifac
 
 use super::super::cited_paths::{
     CitedPathFloors, build_authorizing_paths_evidence, collect_container_event_dependencies,
-    collect_document_chain_genesis_first, reconstruct_cited_container_paths,
-    record_document_chain_floors, select_target_container_path,
+    collect_document_chain_since, reconstruct_cited_container_paths, record_document_chain_floors,
+    select_target_container_path,
 };
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
-use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
+use super::author::{
+    GroupPrincipalPolicyRef, build_referenced_principal_policies_json,
+    derive_document_link_set_manifest_from_state,
+};
 use super::projection_replay::{
     VerificationMemo, path_entry_json, verify_container_bundle_memoized,
 };
@@ -30,6 +33,9 @@ use super::projection_verify::verify_signed_access_bundle_event;
 /// from genesis to head via `tearleads-core`'s [`verify_document_link_set_manifest`],
 /// resolving every cited container manifest from `memo` / `ctr_bundles_by_hash`
 /// and enforcing container lineage floors across the chain.
+///
+/// With `since`, the hash of a manifest that this device has verified before, the
+/// chain starts there instead of at its genesis.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_document_manifest_chain_with_core(
     head_bundle: &Value,
@@ -40,8 +46,9 @@ pub(super) fn verify_document_manifest_chain_with_core(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
+    since: Option<&str>,
 ) -> Result<BTreeSet<String>, SyncError> {
-    let chain = collect_document_chain_genesis_first(head_bundle, doc_history)?;
+    let chain = collect_document_chain_since(head_bundle, doc_history, since)?;
     let policies_json = build_referenced_principal_policies_json(group_policies);
     let container_event_deps = collect_container_event_dependencies(ctr_bundles_by_hash);
     let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
@@ -70,23 +77,27 @@ pub(super) fn verify_document_manifest_chain_with_core(
             &container_event_deps,
         )?;
 
-        let derived_state = invoke_core_document_verifier(
-            raw_body,
-            &json!({
-                "event": { "eventHash": event_hash, "event": raw_event },
-                "previousManifest": prev_manifest.clone().unwrap_or(Value::Null),
-                "targetContainerPath": target_path,
-                "historical": true,
-                "principalPolicies": policies_json,
-            }),
-            prev_manifest
-                .as_ref()
-                .map(|_| build_authorizing_paths_evidence(&dep_paths, Some(&policies_json))),
-            claimed_hash,
-            raw_manifest,
-            expected_document_id,
-            expected_org_id,
-        )?;
+        let derived_state = if since == Some(claimed_hash) {
+            read_verified_state(claimed_hash, claimed_state, &event_hash)?
+        } else {
+            invoke_core_document_verifier(
+                raw_body,
+                &json!({
+                    "event": { "eventHash": event_hash, "event": raw_event },
+                    "previousManifest": prev_manifest.clone().unwrap_or(Value::Null),
+                    "targetContainerPath": target_path,
+                    "historical": true,
+                    "principalPolicies": policies_json,
+                }),
+                prev_manifest
+                    .as_ref()
+                    .map(|_| build_authorizing_paths_evidence(&dep_paths, Some(&policies_json))),
+                claimed_hash,
+                raw_manifest,
+                expected_document_id,
+                expected_org_id,
+            )?
+        };
         if derived_state != *claimed_state {
             return Err(SyncError::Crypto(
                 "served document bundle state disagrees with tearleads-core derived state"
@@ -101,6 +112,21 @@ pub(super) fn verify_document_manifest_chain_with_core(
         }));
     }
     Ok(verified_hashes)
+}
+
+/// The state of a manifest that this device has verified before under `hash`, which
+/// commits to the state and, through it, to the event.
+fn read_verified_state(hash: &str, state: &Value, event_hash: &str) -> Result<Value, SyncError> {
+    let derived = derive_document_link_set_manifest_from_state(state)?;
+    if derived.manifest_hash != hash
+        || derived.state.get("eventHash").and_then(Value::as_str) != Some(event_hash)
+    {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::HashMismatch,
+            "served document state is not the one that was verified",
+        )));
+    }
+    Ok(derived.state)
 }
 
 fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {

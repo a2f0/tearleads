@@ -203,7 +203,9 @@ pub(super) fn warm_pinned_root_signers_from_storage<P: StepPorts>(
     Ok(())
 }
 
-fn decode_pin_public_keys(pin: &TrustedUserIdentityPin) -> Result<(Vec<u8>, Vec<u8>), SyncError> {
+pub(super) fn decode_pin_public_keys(
+    pin: &TrustedUserIdentityPin,
+) -> Result<(Vec<u8>, Vec<u8>), SyncError> {
     let signing_pk = decode_canonical_base64(&pin.signing_public_key)
         .ok_or_else(|| SyncError::crypto("pinned signing_public_key is not canonical base64"))?;
     let recovery_pk = decode_canonical_base64(&pin.encapsulation_public_key).ok_or_else(|| {

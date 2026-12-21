@@ -429,7 +429,11 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn run_sync_savepoint<S, T, F>(storage: &mut S, name: &str, work: F) -> Result<T, SyncError>
+pub(super) fn run_sync_savepoint<S, T, F>(
+    storage: &mut S,
+    name: &str,
+    work: F,
+) -> Result<T, SyncError>
 where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,

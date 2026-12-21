@@ -103,6 +103,7 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
     /// The policies that took many answers to read and are not verified yet.
     pub(super) long_reads: BTreeSet<String>,
+    pub(super) stores_all: bool,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
     pub(super) sub: PolicyWarmupSubPhase,
@@ -176,6 +177,7 @@ impl GroupPolicyWarmupStep {
             checking: None,
             pending_child: None,
             long_reads: BTreeSet::new(),
+            stores_all: false,
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
             sub: PolicyWarmupSubPhase::NextTarget,

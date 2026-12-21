@@ -354,7 +354,7 @@ pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
 /// Whether the user lacks the access, as to something moved to another's folder.
 /// An organization that wants a second factor refuses everything alike, which is
 /// for the user to hear and not about one item.
-pub(super) fn is_forbidden_error(err: &SyncError) -> bool {
+pub(in crate::sync) fn is_forbidden_error(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::HttpStatus { status: 403, code, .. }

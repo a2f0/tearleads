@@ -5,32 +5,68 @@ Document purge is a signed terminal event committing the document
 container](../glossary/access.md#authorizing-container-path) head. Its signer
 must have admin access through that path. The API retains evidence after
 deletion. Full history requires a prior signed-head observation by that caller.
-A coded not-found response only prompts proof fetching; deletion requires an
-exact local document pin or every signed transition from a pin or signed
-genesis. A hash-only snapshot cannot advance a
-[checkpoint](../glossary/sync.md#checkpoint). A later pinned head anywhere on
-the authorizing path, including an ancestor, leaves purge ordering unavailable:
-ancestry cannot order the separate purge signature relative to that later head.
-The client authenticates the proof and checks document, policy, and visible
-container forks before classifying this as dependency unavailability
-([`sync/error.rs`](../../packages/core/crates/tearleads-engine/src/sync/error.rs)).
-It retains local data without an integrity incident or an automatic sync retry
-loop. Currency is checked again inside the atomic local-deletion transaction, so
-a racing checkpoint advance rolls back teardown. Actual invalid signatures and
-conflicting checkpoints remain integrity errors. The retained purge-time proof
-alone cannot resolve this ordering ambiguity, so deletion after a later path
-checkpoint is not guaranteed.
+A hash-only snapshot cannot advance a
+[checkpoint](../glossary/sync.md#checkpoint).
 
-The proof's authorizing path is normally checked against a fresh projection of
-the document's folder. Once that folder is deleted too, the server has none left
-to serve. The client then accepts the path that came with the proof only if every
-head on it is the one it last verified for that folder itself
-([`sync/step_doc_purge.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_purge.rs)).
-It first loads the groups that this path names, as it does after a read of the
-folder: the signer's access can come from one of them. Otherwise it keeps its
-copy: an unsigned not-found answer never removes one. A proof that is refused
-during a deletion is recorded as a security incident under the same rule as in
-the document's own sync.
+## What a proof has to follow from
+
+A coded not-found response only prompts proof fetching. Every signature in a
+proof can be valid and still say nothing about this document: the server can make
+up a person, a folder and an organization. So the client compares the proof with
+what this device has verified itself, and takes nothing of that from the proof
+([`sync/purge_standing.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_standing.rs),
+[`sync/purge_path.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_path.rs)):
+
+- **Organization.** It is the one that this device knows the document or its
+  folders in.
+- **Document head.** It is the pinned one, or every signed transition leads to
+  it from the pin. A device without a pin needs them all, from the signed
+  genesis on.
+- **Folder path.** At least one folder on it has a pin here. A head that is new
+  here is reached by the signed history in the proof.
+- **People.** The key of a person whom this device has not met is accepted only
+  if a verified group or folder state commits to it. The server's directory alone
+  does not count, and nobody is pinned because of it
+  ([`sync/purge_signers.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_signers.rs)).
+  A group that this device has never verified is not loaded for a proof.
+
+### A later pinned head on the path
+
+The signer chooses the date of a purge, so nothing orders it relative to a later
+head of a folder that this device has pinned. The later head decides. The client
+reads the lowest such folder once, also for further documents of it in the same
+sync, and accepts the deletion only if both hold:
+
+- **Every folder is still where the proof has it.** Otherwise a server could hold
+  back a proof and serve it after the user has moved the folder out of the Trash.
+  A folder that was moved out and back in again counts by its last place.
+- **The signer may still delete there.** Otherwise somebody who has lost access
+  could sign with an old date. Changes of members, keys or names that leave the
+  signer an admin do not stop an honest deletion.
+
+### What happens if it does not
+
+| The proof | What the client does |
+| --- | --- |
+| Contradicts something this device has verified: another organization, a fork or an older head of the document or a folder, a key other than the one a signed state commits to | It keeps the copy and records one security incident for the document |
+| Cannot be connected with what this device has verified, or a later head decides against it | It keeps the copy without an incident and without an automatic retry loop |
+
+In both cases nothing of the proof is pinned. The copy can be read and edited,
+and shows that the document is no longer on the server. Everything is compared
+again inside the atomic local-deletion transaction, so a checkpoint that moves
+in between rolls back the teardown.
+
+Some honest deletions stay unproven, and their copy stays until the user removes
+it: one by a person who had lost access by the time this device read the folder,
+one authorized only by a group that this device has never verified, and one
+whose full history the server does not serve to a device that never pinned the
+document.
+
+A deletion that the client makes itself goes by the same rules. Once the folder
+of a document is deleted too, the server has no projection of it left to serve,
+so the path that came with the proof is compared with the pins alone. An
+unsigned not-found answer never removes a copy. A proof that is refused during a
+deletion is recorded under the same rule as in the document's own sync.
 
 ## Before a purge is signed
 

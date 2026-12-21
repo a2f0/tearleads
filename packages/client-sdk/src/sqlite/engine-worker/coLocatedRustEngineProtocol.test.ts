@@ -297,6 +297,7 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         id: 106,
         localId: "d1",
         method: "deleteDocument",
+        onlyIf: "never-sent",
         purgeBlobs: true,
       },
       {
@@ -415,6 +416,7 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         reason: "bogus",
       },
       { force: "yes", id: 206, localId: "d1", method: "deleteDocument" },
+      { id: 206, localId: "d1", method: "deleteDocument", onlyIf: "bogus" },
       {
         containerIds: [123],
         id: 207,
@@ -450,7 +452,6 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
       expect(extractMalformedRequestId(sample)).toBe(sample.id);
     }
-
     // Object.prototype keys must never pass validation or throw.
     for (const protoMethod of [
       "constructor",
