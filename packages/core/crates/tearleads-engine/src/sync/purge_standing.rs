@@ -10,8 +10,6 @@
 //! device cannot connect with them may be honest, so the copy just stays, as if
 //! the server had sent no proof.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
@@ -61,7 +59,7 @@ pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
     storage: &mut S,
     proof: &Value,
     document_id: &str,
-) -> Result<(String, PurgeStanding, BTreeSet<FalseRecord>), SyncError> {
+) -> Result<(String, PurgeStanding, Vec<FalseRecord>), SyncError> {
     let head = proof
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("purge proof missing documentManifest"))?;

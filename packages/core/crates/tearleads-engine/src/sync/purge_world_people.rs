@@ -1,10 +1,10 @@
 //! The people of [`super::purge_world`], and their team.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -123,7 +123,7 @@ pub(super) fn people_and_team() -> (MockRosterHttp, GroupPrincipalPolicyRef) {
         key_fingerprint: second.head.key_fingerprint.clone(),
         encapsulation_public_key_b64: key.as_str().unwrap().to_owned(),
         member_user_ids: vec![ALICE.to_owned(), CAROL.to_owned()],
-        member_identities: BTreeMap::new(),
+        member_identities: StringMap::new(),
         historical_heads: Vec::new(),
     };
     (people, team)

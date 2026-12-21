@@ -2,8 +2,6 @@
 //! that this device has verified, without the writer projection that a deleted
 //! document no longer has.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
@@ -100,7 +98,7 @@ pub(in crate::sync) fn verify_purge_history(
             &mut memo,
             since,
         )?;
-        let served_folders: BTreeMap<String, String> = verified_path
+        let served_folders: StringMap<String> = verified_path
             .iter()
             .map(|node| (node.container_id.clone(), node.manifest_hash.clone()))
             .collect();
