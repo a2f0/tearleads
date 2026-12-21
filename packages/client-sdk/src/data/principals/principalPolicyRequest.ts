@@ -99,7 +99,7 @@ function projectionToStateMembers(
  * deliberately refuses ZWJ emoji sequences as well. One predicate serves the
  * signing-time and the share-time refusal so the two cannot drift.
  */
-function hasForbiddenGroupNameCharacter(name: string): boolean {
+export function hasForbiddenGroupNameCharacter(name: string): boolean {
   return /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(name);
 }
 
