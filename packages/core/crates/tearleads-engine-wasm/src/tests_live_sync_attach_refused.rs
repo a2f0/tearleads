@@ -6,6 +6,10 @@ use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, upsert_document,
 };
+use tearleads_engine::sync::projections_wire::{
+    DecodedDocumentProjectionItem, HeldProjectionCitations,
+    decode_document_writer_projections_batch,
+};
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
@@ -154,23 +158,27 @@ fn a_waiting_file_is_sent_once_its_user_may_write_again() {
     );
 }
 
-/// If only a waiting file remains on a restored note (no queued text edit),
-/// uploading the file clears `write_access_denied` too.
-#[test]
-fn an_attachment_only_note_clears_refusal_once_sent() {
-    let (host, mut state, _actor, fixture) = refused_device();
+fn clear_queued_text_edits(host: &NativeCallbackHost) {
     exec_sql(
-        &host,
+        host,
         r#"DELETE FROM "document_history_updates" WHERE local_id = 'local-att-1' AND origin = 'outbox'"#,
         Vec::new(),
     );
     exec_sql(
-        &host,
+        host,
         r#"UPDATE "document_history_updates"
            SET update_id = NULL, partial_start_version_vector = NULL, partial_end_version_vector = NULL
            WHERE local_id = 'local-att-1'"#,
         Vec::new(),
     );
+}
+
+/// If only a waiting file remains on a restored note (no queued text edit),
+/// uploading the file clears `write_access_denied` too.
+#[test]
+fn an_attachment_only_note_clears_refusal_once_sent() {
+    let (host, mut state, _actor, fixture) = refused_device();
+    clear_queued_text_edits(&host);
     set_level(&host, "write");
     let _ = call_ok(
         &host,
@@ -179,6 +187,77 @@ fn an_attachment_only_note_clears_refusal_once_sent() {
         &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
     );
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
+    assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
+    assert_eq!(waiting_files(&host), 0);
+    let note = get_document(&mut HostStoragePort::new(&host), "documents", LOCAL_ID);
+    assert_eq!(
+        note.unwrap().unwrap().sync_failure,
+        DocumentSyncFailure::None
+    );
+}
+
+/// Without restarting the engine, a cached read-only projection in the live
+/// executor must not prevent an attachment-only refused note from fetching the
+/// restored write projection, uploading its waiting file, and clearing refusal.
+#[test]
+fn a_live_cached_attachment_only_note_recovers_without_restart() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let alice = LiveActor::new(23, ORG_ID, "alice-cached", "dev-alice-cached");
+    let read_fixture = {
+        let mut rng = HostRng::new(&host);
+        let ctr = build_shared_container_fixture(
+            &mut rng,
+            ORG_ID,
+            CTR_ID,
+            None,
+            None,
+            &alice.author,
+            &[Reader::Admin(&alice.target), Reader::Read(&actor.target)],
+        );
+        build_doc_projection_for_container(&mut rng, ORG_ID, CTR_ID, &ctr, None, DOC_ID, &alice)
+    };
+    let batch = decode_document_writer_projections_batch(
+        &read_fixture.projection,
+        &[DOC_ID.to_owned()],
+        &HeldProjectionCitations::default(),
+    )
+    .unwrap();
+    let DecodedDocumentProjectionItem::Projection {
+        projection: cached_read_proj,
+        ..
+    } = &batch.results[0]
+    else {
+        panic!("expected decoded read-only projection");
+    };
+    let write_fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "installBlobKey",
+        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-live" }),
+    );
+    let _ =
+        seed_pending_attachment_doc(&host, &mut state, LOCAL_ID, b"Bob's file", "att-refused-1");
+    clear_queued_text_edits(&host);
+    set_level(&host, "read");
+
+    // Prime the live executor cache with the read-only projection (no restart).
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .executor
+        .as_mut()
+        .unwrap()
+        .prime_verified_doc_projection(DOC_ID.to_owned(), cached_read_proj.clone());
+
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestAttachmentSync",
+        &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
+    );
+    let (trace, _) = drive_attachment_sync_http(&host, &mut state, &write_fixture.projection);
     assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
     assert_eq!(waiting_files(&host), 0);
     let note = get_document(&mut HostStoragePort::new(&host), "documents", LOCAL_ID);

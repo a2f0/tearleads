@@ -85,7 +85,15 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if queued.is_empty() || self.waits_for_move(deps.storage)? {
+        if queued.is_empty() {
+            let proj = self.current_projection()?.clone();
+            if self.must_check_attachment_write_access(deps.storage, deps.exec, &proj)? {
+                return Ok(None);
+            }
+            self.enter_pull_all(PullFinishAction::FinalizeSync)?;
+            return Ok(None);
+        }
+        if self.waits_for_move(deps.storage)? {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }

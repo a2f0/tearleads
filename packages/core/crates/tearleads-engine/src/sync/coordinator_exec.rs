@@ -158,7 +158,12 @@ impl SyncEngine {
     {
         match &admitted.kind {
             SyncLaneKind::ContainerParent { parent_id } => {
-                self.execute_parent_lane(deps, parent_id.as_deref(), now_iso)
+                let (ran, invalidate) =
+                    self.execute_parent_lane(deps, parent_id.as_deref(), now_iso)?;
+                if invalidate {
+                    executor.invalidate_projection_caches();
+                }
+                Ok(ran)
             }
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.execute_document_lane(deps, container_id, now_iso)
@@ -275,7 +280,7 @@ impl SyncEngine {
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
         parent_id: Option<&str>,
         now_iso: &str,
-    ) -> Result<bool, SyncError>
+    ) -> Result<(bool, bool), SyncError>
     where
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -291,12 +296,12 @@ impl SyncEngine {
         // (matching `syncsWhileOrganizationPaused` in `organizationSyncPauses.ts`);
         // child parent lanes, document lanes, and document/attachment sync stay blocked.
         if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(false);
+            return Ok((false, false));
         }
         if let Some(pid) = parent_id
             && self.is_container_org_blocked(deps.storage, pid)?
         {
-            return Ok(false);
+            return Ok((false, false));
         }
         let rev = Self::next_revalidation_revision(deps.rng)?;
         let paused_org_ids = self.paused_organization_ids();
@@ -351,7 +356,8 @@ impl SyncEngine {
             citations.bundles.clear();
             citations.kek_levels.clear();
         }
-        if outcome.access_changed || outcome.updated_document_count > 0 {
+        let invalidate_caches = outcome.access_changed || outcome.updated_document_count > 0;
+        if invalidate_caches {
             let app_kind = self.config().app_kind.clone();
             self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
         }
@@ -371,7 +377,7 @@ impl SyncEngine {
             );
         }
         self.declare_interest(deps);
-        Ok(true)
+        Ok((true, invalidate_caches))
     }
 
     pub(super) fn request_listed_followups(&mut self, outcome: &ParentLaneCrawlOutcome) {

@@ -58,6 +58,9 @@ impl WasmSyncRuntime {
             self.engine.request_container_restorations();
         }
         if outcome.access_changed || outcome.updated_document_count > 0 {
+            if let Some(exec) = self.executor.as_mut() {
+                exec.clear_prefetched_doc_caches();
+            }
             let mut storage = HostStoragePort::new(host);
             let mut rng = HostRng::new(host);
             self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
@@ -266,6 +269,9 @@ impl WasmSyncRuntime {
             let citations = self.engine.held_citations_mut();
             citations.bundles.clear();
             citations.kek_levels.clear();
+            if let Some(exec) = self.executor.as_mut() {
+                exec.clear_prefetched_doc_caches();
+            }
         }
 
         let round = self

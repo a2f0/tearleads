@@ -3,9 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::HttpResponse;
+use tearleads_client::ports::{HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document,
+    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, set_document_sync_failure,
 };
 
 use crate::crdt::document_shape::read_document_text;
@@ -177,6 +178,40 @@ impl Note {
         let expected = Some(WRITE_ACCESS_DENIED_REFUSAL_CODE);
         assert_eq!(reason.as_deref(), expected, "{case}");
     }
+}
+
+/// Clears queued text edits on `(app_kind, local_id)`, marks the note refused
+/// with `write_access_denied`, and stages one pending local attachment.
+pub(super) fn seed_refused_pending_attachment<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    slot_id: &str,
+) {
+    let del = SqlQuery {
+        sql: r#"DELETE FROM "document_history_updates" WHERE local_id = ?1"#.to_owned(),
+        bindings: vec![SqlValue::Text(local_id.to_owned())],
+    };
+    let _ = storage.exec(&del).unwrap();
+    let refused = DocumentSyncFailure::Failed {
+        code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
+        message: "attachment waiting".to_owned(),
+        attempted_at: SIGNED_AT.to_owned(),
+    };
+    let _ = set_document_sync_failure(storage, app_kind, local_id, &refused, SIGNED_AT).unwrap();
+    let pending = PendingAttachmentRecord {
+        upload: None,
+        requeued: true,
+        mime_type: None,
+        byte_length: 12,
+        slot_id: slot_id.into(),
+        name: "photo.jpg".into(),
+        storage_key: format!("blob-{slot_id}"),
+        local_id: local_id.into(),
+        created_at: SIGNED_AT.into(),
+        content_sha256: "b".repeat(64),
+    };
+    upsert_pending_attachment(storage, &pending).unwrap();
 }
 
 pub(super) fn carries_an_edit(body: &Value) -> bool {

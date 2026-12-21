@@ -2,11 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
-use tearleads_client::repos::documents::{
-    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, set_document_sync_failure,
-};
+use tearleads_client::repos::documents::WRITE_ACCESS_DENIED_REFUSAL_CODE;
 
 use crate::sync_container_query_helpers::encode_document_query_response;
 use crate::sync_container_stale_projection_helpers::folder_in;
@@ -14,11 +10,11 @@ use crate::sync_container_test_helpers::{make_root_plan, status_resp};
 use crate::test_support::TestRng;
 
 use super::SyncError;
-use super::content_key_signer_fixture::{BundleSpec, DOC, ORG, SIGNED_AT, link_document};
+use super::content_key_signer_fixture::{BundleSpec, DOC, ORG, link_document};
 use super::content_key_signer_folder::{FIRST_KEY, twin};
 use super::mutations::rebase_container_writer_projection;
 use super::step_doc_refused::may_write;
-use super::step_doc_refused_fixtures::{ALICES, BOBS, Note};
+use super::step_doc_refused_fixtures::{ALICES, BOBS, Note, seed_refused_pending_attachment};
 use super::step_repair_stale_tests::lane_of;
 
 /// Alice first let Bob write, and then only read. Returns both states.
@@ -319,43 +315,7 @@ fn pulling_new_text_preserves_refusal_for_pending_attachment_until_write_returns
     let served_read = note.at(&read);
     note.alice_writes(&served_read);
     let (app_kind, local_id) = (note.device.app_kind, note.device.local_id);
-    let _ = note
-        .device
-        .storage
-        .exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_history_updates" WHERE app_kind = ?1 AND local_id = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ],
-        })
-        .unwrap();
-    let _ = set_document_sync_failure(
-        &mut note.device.storage,
-        app_kind,
-        local_id,
-        &DocumentSyncFailure::Failed {
-            code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
-            message: "attachment waiting".to_owned(),
-            attempted_at: SIGNED_AT.to_owned(),
-        },
-        SIGNED_AT,
-    )
-    .unwrap();
-    let pending = PendingAttachmentRecord {
-        upload: None,
-        requeued: false,
-        mime_type: None,
-        byte_length: 12,
-        slot_id: "slot-1".into(),
-        name: "photo.jpg".into(),
-        storage_key: "blob-1".into(),
-        local_id: local_id.into(),
-        created_at: SIGNED_AT.into(),
-        content_sha256: "b".repeat(64),
-    };
-    upsert_pending_attachment(&mut note.device.storage, &pending).unwrap();
+    seed_refused_pending_attachment(&mut note.device.storage, app_kind, local_id, "slot-1");
 
     note.sync(&[&served_read], true).result.unwrap();
     assert!(note.text().contains(ALICES));

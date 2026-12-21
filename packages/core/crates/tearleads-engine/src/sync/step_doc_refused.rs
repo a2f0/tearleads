@@ -6,7 +6,7 @@
 //! device has verified give the user less than "write".
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, set_document_sync_failure,
@@ -52,7 +52,7 @@ enum WriteAccess {
 /// Whether an error from reading a group policy only leaves membership unproven
 /// (network failure or ordinary HTTP status refusal), rather than signalling
 /// verification/crypto tampering, storage errors, auth, or billing challenges.
-fn is_unread_group_error(err: &SyncError) -> bool {
+pub(super) fn is_unread_group_error(err: &SyncError) -> bool {
     match err {
         SyncError::HttpStatus {
             status: 401 | 402, ..
@@ -76,6 +76,21 @@ pub(super) fn may_write(
     may_write_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)
 }
 
+/// Whether `(app_kind, local_id)` is a non-metadata document marked
+/// `write_access_denied` with at least one pending attachment still waiting.
+pub(super) fn has_refused_pending_attachments<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<bool, SyncError> {
+    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+        return Ok(false);
+    }
+    Ok(!list_pending_attachments(storage, local_id)?.is_empty()
+        && get_document(storage, app_kind, local_id)?
+            .is_some_and(|doc| doc.sync_failure.is_write_access_denied()))
+}
+
 impl DocumentSyncStepMachine {
     /// Whether the queued edits wait until it is known that they may be sent. Asks
     /// once in a run; after that the server decides.
@@ -90,6 +105,24 @@ impl DocumentSyncStepMachine {
             self.check_write_access(None);
         }
         is_open
+    }
+
+    /// Whether an attachment-only refused note (`queued.is_empty()`) needs a fresh
+    /// document/group write-access check before deciding whether to clear
+    /// `write_access_denied`.
+    pub(super) fn must_check_attachment_write_access<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        exec: &DefaultSyncLaneExecutor,
+        doc_proj: &Value,
+    ) -> Result<bool, SyncError> {
+        if self.budget.write_access_checked
+            || !has_refused_pending_attachments(storage, &self.app_kind, &self.local_id)?
+            || self.waits_for_move(storage)?
+        {
+            return Ok(false);
+        }
+        Ok(self.must_check_write_access(exec, doc_proj))
     }
 
     /// What a request that sends something came to, or `None` if the server refused
@@ -248,13 +281,10 @@ impl DocumentSyncStepMachine {
         {
             return Ok(false);
         }
-        if self.budget.pushed_edit || self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+        if self.budget.pushed_edit {
             return Ok(true);
         }
-        let waiting_files = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
-        let is_refused = get_document(deps.storage, &self.app_kind, &self.local_id)?
-            .is_some_and(|doc| doc.sync_failure.is_write_access_denied());
-        if waiting_files && is_refused {
+        if has_refused_pending_attachments(deps.storage, &self.app_kind, &self.local_id)? {
             return Ok(self.outgoing == OutgoingWrites::Send
                 && may_write(deps.exec, proj).unwrap_or(false));
         }

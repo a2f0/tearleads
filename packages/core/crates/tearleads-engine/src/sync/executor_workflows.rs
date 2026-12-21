@@ -465,6 +465,10 @@ where
         )
     }
 
+    fn invalidate_projection_caches(&mut self) {
+        self.clear_prefetched_doc_caches();
+    }
+
     fn sync_attachments(
         &mut self,
         storage: &mut S,

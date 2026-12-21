@@ -16,8 +16,11 @@ use super::document_link_set_authority::groups_without_author;
 use super::mutations::ContainerShareRecipient;
 use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_tests::{DOCUMENT, document_in};
+use super::step_attach::AttachmentSyncStepMachine;
 use super::step_doc::DocumentSyncStepMachine;
-use super::step_doc_refused_fixtures::{answer_sync, carries_an_edit};
+use super::step_doc_refused_fixtures::{
+    answer_sync, carries_an_edit, seed_refused_pending_attachment,
+};
 use super::step_http::run_step_machine_blocking;
 use super::step_machine_repair_tests::seed_queued_doc;
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, group_of, policy_answer};
@@ -117,6 +120,43 @@ fn forge_policy_response(
     resp
 }
 
+fn run_doc_or_attach(
+    lane: &mut super::executor::DefaultSyncLaneExecutor,
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    http: &mut dyn tearleads_client::ports::HttpPort,
+    via_attach: bool,
+) -> Result<(), SyncError> {
+    let mut client = authed_mock_client(http, &CLOCK);
+    let mut rng = SplitMixRng(0xED17);
+    let mut held = HeldProjectionCitations::default();
+    if via_attach {
+        let mut attach = AttachmentSyncStepMachine::new(LOCAL, DOCUMENT);
+        run_step_machine_blocking(
+            lane,
+            db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            SIGNED_AT,
+            |deps, incoming| attach.step(deps, incoming),
+        )
+    } else {
+        let mut doc = DocumentSyncStepMachine::new("documents", LOCAL, DOCUMENT);
+        run_step_machine_blocking(
+            lane,
+            db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            SIGNED_AT,
+            |deps, incoming| doc.step(deps, incoming),
+        )
+        .map(drop)
+    }
+}
+
 /// Bob's device syncs the note. It reads the team without him first, and then
 /// asks for it again. When `after_403` is true, the first projection still grants
 /// Bob direct `"write"`, his push gets 403, and the re-read switches to `note`.
@@ -182,25 +222,11 @@ fn sync_of_bob(joins: bool, reply: GroupReply, after_403: bool) -> Outcome {
         }
         status_resp(404, &json!({ "error": "not found" }))
     });
-    let mut machine = DocumentSyncStepMachine::new("documents", LOCAL, DOCUMENT);
-    let mut client = authed_mock_client(&mut http, &CLOCK);
-    let mut rng = SplitMixRng(0xED17);
-    let mut held = HeldProjectionCitations::default();
-    let result = run_step_machine_blocking(
-        &mut lane,
-        db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
-        SIGNED_AT,
-        |deps, incoming| machine.step(deps, incoming),
-    );
-    drop(client);
+    let result = run_doc_or_attach(&mut lane, db, &mut http, false);
     drop(http);
     let stored = get_document(db, "documents", LOCAL).unwrap().unwrap();
     Outcome {
-        result: result.map(drop),
+        result,
         sent,
         pulls,
         group_reads,
@@ -315,4 +341,92 @@ fn a_group_that_was_never_read_is_asked_for() {
         .map(|group| group.head.principal_id.as_str())
         .collect();
     assert_eq!(ids, [ADMINS]);
+}
+
+fn run_attachment_group_pass(
+    lane: &mut super::executor::DefaultSyncLaneExecutor,
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    note: &Value,
+    policies: &StringMap<Value>,
+    via_attach: bool,
+) -> (Result<(), SyncError>, usize, usize) {
+    let (mut group_reads, mut attach_list_reads) = (0usize, 0usize);
+    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        if request.url.ends_with("/documents/writer-projections/query") {
+            return encode_document_query_response(note);
+        }
+        if request.url.contains("/principals/") {
+            group_reads += usize::from(request.url.contains(ADMINS));
+            return policy_answer(policies, request).unwrap();
+        }
+        if request.url.ends_with("/sync") {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            return answer_sync(DOCUMENT, &body, None, false);
+        }
+        if request.url.ends_with("/attachments") {
+            attach_list_reads += 1;
+            return status_resp(200, &json!([]));
+        }
+        status_resp(404, &json!({ "error": "not found" }))
+    });
+    let res = run_doc_or_attach(lane, db, &mut http, via_attach);
+    drop(http);
+    (res, group_reads, attach_list_reads)
+}
+
+/// An attachment-only refused note (zero queued text edits, 1 waiting file) whose
+/// folder manifest did not change stays read-only while Bob is outside the group,
+/// and recovers once he joins — through both `DocumentSync` (clearing
+/// `write_access_denied`) and `AttachmentSync` (refreshing the group and entering
+/// the upload phase instead of `ReadOnly`).
+#[test]
+fn an_attachment_only_note_recovers_once_its_author_joins_a_write_group() {
+    for (joins, via_attach) in [(false, true), (true, false), (true, true)] {
+        let World {
+            mut org,
+            before,
+            now,
+            note,
+        } = world(joins);
+        let (alice, bob) = (org.alice.actor(), org.bob.actor());
+        let db = &mut org.storage;
+        seed_refused_pending_attachment(db, "documents", LOCAL, "slot-grp");
+        let mut lane = lane_of(&bob);
+        for (identity, key) in signer_keys_for(&[&alice, &bob]) {
+            lane.register_trusted_signer_key(identity, key).unwrap();
+        }
+        // Cache the pre-join non-member policy and read-only doc projection so
+        // recovery must refresh the group policy on the wire.
+        let (warmup, _, _) = run_attachment_group_pass(&mut lane, db, &note, &before, false);
+        warmup.unwrap();
+        assert!(
+            get_document(db, "documents", LOCAL)
+                .unwrap()
+                .unwrap()
+                .sync_failure
+                .is_write_access_denied()
+        );
+
+        let (res, group_reads, attach_list_reads) =
+            run_attachment_group_pass(&mut lane, db, &note, &now, via_attach);
+        res.unwrap();
+        assert!(group_reads >= 1, "group policy was not refreshed");
+        if via_attach {
+            // `UploadPendingAttachmentsStep` queries `GET /attachments` only when
+            // `outgoing == Send`; `ReadOnly` skips uploads when no slots exist.
+            assert_eq!(
+                attach_list_reads,
+                usize::from(joins),
+                "joins={joins} via_attach={via_attach}"
+            );
+        } else {
+            assert_eq!(
+                get_document(db, "documents", LOCAL)
+                    .unwrap()
+                    .unwrap()
+                    .sync_failure,
+                DocumentSyncFailure::None
+            );
+        }
+    }
 }
