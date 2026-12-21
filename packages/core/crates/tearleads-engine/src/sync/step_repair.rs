@@ -19,6 +19,7 @@ use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
 };
 use super::step_repair_carried::build_primary_rekey_request;
+use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 use super::verified_read::RollbackCheck;
 
 pub(super) struct TargetRepairState {
@@ -198,6 +199,16 @@ impl RepairDocumentAncestorsStep {
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
+        self.step_classified(deps, incoming, warmed_users)
+            .map_err(RepairStepError::into_sync_error)
+    }
+
+    pub(super) fn step_classified<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
         let progress = self.advance(deps, incoming, warmed_users);
         if matches!(
@@ -216,7 +227,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<SyncStepProgress<Value>, SyncError> {
+    ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         loop {
             match std::mem::replace(&mut self.phase, RepairPhase::NextTarget) {
                 RepairPhase::FindTargets { refetched } => self.find_targets(deps, refetched)?,
@@ -361,7 +372,7 @@ impl RepairDocumentAncestorsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut target: Box<TargetRepairState>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         let groups = deps.exec.group_policies();
         let stale = match StaleLevels::of(deps.storage, &target.projection, groups) {
             Ok(stale) => stale,
@@ -389,13 +400,15 @@ impl RepairDocumentAncestorsStep {
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
-            )));
+            ))
+            .into());
         }
         target.iterations = target.iterations.saturating_add(1);
         if !target.repaired_set.insert(stale_level_id.clone()) {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair failed to advance stale container {stale_level_id}"
-            )));
+            ))
+            .into());
         }
         if stale_level_id == target.container_id {
             let stale_proj = target.projection.clone();
@@ -423,7 +436,7 @@ impl RepairDocumentAncestorsStep {
         target: Box<TargetRepairState>,
         stale_level_id: String,
         stale_proj: Value,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         let outdated = OutdatedRecipients::of_folder(deps, &stale_proj)?;
         if !outdated.is_empty() {
             self.rollback.query_sent();
@@ -444,14 +457,16 @@ impl RepairDocumentAncestorsStep {
         target: Box<TargetRepairState>,
         stale_level_id: String,
         stale_proj: Value,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         // Its recipients may have been read meanwhile, and one of them removed.
         if !container_projection_is_current(deps.storage, &stale_proj)? {
             self.read_target_again(target, &stale_level_id);
             return Ok(None);
         }
         let (endpoint, plan, req) =
-            build_primary_rekey_request(deps, &stale_proj, &stale_level_id)?;
+            build_primary_rekey_request(deps, &stale_proj).map_err(|err| {
+                classify_rekey_error(deps.exec, &target.projection, &stale_level_id, err)
+            })?;
         self.phase = RepairPhase::AwaitRekeyPost(Box::new(RekeyContext {
             target,
             stale_level_id,

@@ -14,9 +14,8 @@ use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{
     CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
-use super::step_repair_carried::{
-    decode_descendant_batch_response, people_of_descendants, rekey_error,
-};
+use super::step_repair_carried::{decode_descendant_batch_response, people_of_descendants};
+use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 
 impl RepairDocumentAncestorsStep {
     pub(super) fn step_post_rekey_phase<P: StepPorts>(
@@ -25,7 +24,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
+    ) -> Result<Option<SyncStepProgress<Value>>, RepairStepError> {
         match phase {
             RepairPhase::AwaitRekeyPost(ctx) => {
                 let raw = require_incoming_response(incoming, "rekey_post")?;
@@ -97,7 +96,7 @@ impl RepairDocumentAncestorsStep {
         stale_proj: Value,
         mut refresh: RecipientRefreshStep,
         incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         match refresh.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshRecipients {
@@ -114,7 +113,7 @@ impl RepairDocumentAncestorsStep {
             Err(err) if self.rollback.excuses(&err) => {
                 self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
             }
-            Err(err) => Err(err),
+            Err(err) => Err(err.into()),
         }
     }
 
@@ -124,7 +123,7 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         raw: Result<HttpResponse, PortError>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         let (served_by_id, reads) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
         self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
     }
@@ -137,7 +136,7 @@ impl RepairDocumentAncestorsStep {
         served_by_id: BTreeMap<String, Value>,
         mut reads: CarriedReads,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         let progress = loop {
             let signers = match &mut reads {
                 CarriedReads::People(people) => break people.step(deps, incoming.take()),
@@ -173,9 +172,9 @@ impl RepairDocumentAncestorsStep {
                 self.submit_carried_rekey(deps, ctx, unique_ids, &served_by_id)
             }
             Err(err) if self.rollback.excuses(&err) => {
-                self.query_descendants(deps, ctx, unique_ids).map(Some)
+                Ok(Some(self.query_descendants(deps, ctx, unique_ids)?))
             }
-            Err(err) => Err(err),
+            Err(err) => Err(err.into()),
         }
     }
 
@@ -186,7 +185,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
         err: SyncError,
-    ) -> Result<(), SyncError> {
+    ) -> Result<(), RepairStepError> {
         let cited = OutdatedRecipients::named_by(
             deps.storage,
             &err,
@@ -195,7 +194,12 @@ impl RepairDocumentAncestorsStep {
         )?;
         if cited.is_empty() {
             let classified = classify_container_mutation_http_error(err);
-            return Err(rekey_error(classified, &ctx.stale_level_id));
+            return Err(classify_rekey_error(
+                deps.exec,
+                &ctx.target.projection,
+                &ctx.stale_level_id,
+                classified,
+            ));
         }
         self.rollback.query_sent();
         self.phase = RepairPhase::RefreshCitedPolicies {

@@ -19,6 +19,13 @@ use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
+#[derive(Default)]
+pub(crate) struct DocSyncPrefetches {
+    pub(crate) pull_targets: Vec<(String, String, String)>,
+    pub(crate) meta_containers: Vec<(String, String)>,
+    pub(crate) doc_ids: Vec<String>,
+}
+
 impl WasmSyncRuntime {
     /// Asks again for a pass that the driver gave up.
     fn request_again(&mut self, cancelled: CancelledLiveSync) {
@@ -365,5 +372,40 @@ impl WasmSyncRuntime {
             })
             .map(|(_, lid, did)| (lid.clone(), did.clone()))
             .collect()
+    }
+
+    pub(crate) fn select_doc_sync_prefetches<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+    ) -> DocSyncPrefetches {
+        let ready_lanes = self
+            .engine
+            .scheduler()
+            .peek_ready_doc_lanes(now_ms, document_id, 31);
+        let default_app_kind = self.engine.config().app_kind.clone();
+        let pull_targets: Vec<(String, String, String)> = ready_lanes
+            .iter()
+            .map(|(is_meta, lid, did)| {
+                let ak = if *is_meta {
+                    CONTAINER_METADATA_APP_KIND.to_owned()
+                } else {
+                    default_app_kind.clone()
+                };
+                (ak, lid.clone(), did.clone())
+            })
+            .collect();
+        let meta_containers =
+            self.select_meta_prefetch_targets(host, app_kind, local_id, document_id, &ready_lanes);
+        let doc_ids =
+            self.select_doc_prefetch_ids(host, app_kind, local_id, document_id, &ready_lanes);
+        DocSyncPrefetches {
+            pull_targets,
+            meta_containers,
+            doc_ids,
+        }
     }
 }

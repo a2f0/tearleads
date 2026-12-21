@@ -23,6 +23,12 @@ use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
 use super::realtime::RealtimeEffects;
 
+/// The documents `d` whose edits may be sent. Those that were refused wait until a
+/// listing gives their user "write" again. It is unsigned, but this only asks.
+const MAY_BE_SENT: &str = "(COALESCE(d.sync_failure_code, '') = ''
+                       OR (d.sync_failure_code = 'write_access_denied'
+                           AND d.effective_access_level IN ('write', 'admin')))";
+
 impl SyncEngine {
     /// Ensures the engine has not been permanently logged out.
     ///
@@ -325,7 +331,8 @@ impl SyncEngine {
     ) {
         let meta_kind = crate::editing::CONTAINER_METADATA_APP_KIND;
         if let Ok(res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT DISTINCT u.app_kind, u.local_id,
+            sql: format!(
+                r#"SELECT DISTINCT u.app_kind, u.local_id,
                            COALESCE(NULLIF(d.document_id, ''),
                              CASE WHEN u.app_kind = ?2 THEN NULLIF(c.metadata_document_id, '') ELSE NULL END
                            ) AS resolved_document_id
@@ -336,10 +343,10 @@ impl SyncEngine {
                       ON u.app_kind = ?2 AND c.id = u.local_id
                     WHERE u.update_id IS NOT NULL
                       AND u.app_kind IN (?1, ?2)
-                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
+                      AND {MAY_BE_SENT}
                     ORDER BY u.local_id ASC
                     LIMIT ?3"#
-                .to_owned(),
+            ),
             bindings: vec![
                 SqlValue::Text(app_kind.to_owned()),
                 SqlValue::Text(meta_kind.to_owned()),
@@ -369,17 +376,29 @@ impl SyncEngine {
                 }
             }
         }
+        self.enqueue_pending_attachments(storage, app_kind, limit);
+    }
+
+    /// Enqueues durable pending attachment uploads for documents whose writes may
+    /// currently be sent.
+    pub fn enqueue_pending_attachments<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        limit: i64,
+    ) {
         if let Ok(att_res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT DISTINCT a.local_id, d.document_id
+            sql: format!(
+                r#"SELECT DISTINCT a.local_id, d.document_id
                     FROM "document_pending_attachments" a
                     INNER JOIN "documents" d
                       ON d.app_kind = ?1 AND d.local_id = a.local_id
                     WHERE d.document_id IS NOT NULL
                       AND d.document_id <> ''
-                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
+                      AND {MAY_BE_SENT}
                     ORDER BY a.local_id ASC
                     LIMIT ?2"#
-                .to_owned(),
+            ),
             bindings: vec![
                 SqlValue::Text(app_kind.to_owned()),
                 SqlValue::Integer(limit),
@@ -393,5 +412,34 @@ impl SyncEngine {
                 }
             }
         }
+    }
+
+    /// Requests attachment sync when a document just recovered from
+    /// `write_access_denied` back to a clean synced state with pending uploads.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if local SQLite lookups fail.
+    pub fn wake_recovered_attachments<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+    ) -> Result<(), SyncError> {
+        let recovered =
+            tearleads_client::repos::documents::get_document(storage, app_kind, local_id)?
+                .is_some_and(|rec| {
+                    matches!(
+                        rec.sync_failure,
+                        tearleads_client::repos::documents::DocumentSyncFailure::None
+                    ) && rec.document_id.as_deref() == Some(document_id)
+                });
+        if recovered
+            && !tearleads_client::repos::attachments::list_pending_attachments(storage, local_id)?
+                .is_empty()
+        {
+            self.request_attachment_sync(local_id.to_owned(), document_id.to_owned());
+        }
+        Ok(())
     }
 }

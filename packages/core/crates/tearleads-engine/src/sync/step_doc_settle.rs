@@ -28,10 +28,10 @@ use super::step_doc::{
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_push::{
-    PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
-    init_stale_heal_state, settle_push_http_response,
+    PendingPushMeta, PushPassContext, build_stale_heal_push_request, init_stale_heal_state,
+    settle_push_http_response,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use super::step_http::{StepPorts, StepRuntimeDeps, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
@@ -42,38 +42,6 @@ const MAX_PEER_REBASE_RETRIES: u32 = 3;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 
 impl DocumentSyncStepMachine {
-    pub(super) fn step_hydrate_push_keks<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<HydratePushKeksState>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match state.sub.step(deps, incoming)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = DocSyncPhase::HydratePushKeks(state);
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(()) => {
-                let proj = self.current_projection()?.clone();
-                let (req, meta) = build_current_dek_push_request(
-                    deps,
-                    &self.app_kind,
-                    &self.local_id,
-                    &self.document_id,
-                    &proj,
-                    self.budget.rekey_passes,
-                    &state.base_frontier,
-                    state.sent_cursor,
-                    &state.queued,
-                    state.after_409_repair,
-                    true,
-                )?;
-                self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
-                Ok(Some(req))
-            }
-        }
-    }
-
     pub(super) fn enter_push_or_pull_pass<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -117,11 +85,22 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if queued.is_empty() || self.waits_for_move(deps.storage)? {
+        if queued.is_empty() {
+            let proj = self.current_projection()?.clone();
+            if self.must_check_attachment_write_access(deps.storage, deps.exec, &proj)? {
+                return Ok(None);
+            }
+            self.enter_pull_all(PullFinishAction::FinalizeSync)?;
+            return Ok(None);
+        }
+        if self.waits_for_move(deps.storage)? {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
+        if self.must_check_write_access(deps.exec, &proj)? {
+            return Ok(None);
+        }
         if matches!(entry, PassEntry::Fresh) && needs_repair(deps, &proj)? {
             self.doc_projection = None;
             let sub = RepairDocumentAncestorsStep::new(self.document_id.clone(), proj);
@@ -157,24 +136,16 @@ impl DocumentSyncStepMachine {
             &proj,
             doc_peer_id,
         )?;
+        let pass = PushPassContext {
+            base_frontier,
+            sent_cursor,
+            queued,
+            after_409_repair,
+        };
         if is_content_key_bundle_stale(&proj)? {
-            self.enter_stale_heal_push(
-                deps,
-                proj,
-                base_frontier,
-                sent_cursor,
-                queued,
-                after_409_repair,
-            )
+            self.enter_stale_heal_push(deps, proj, pass)
         } else {
-            self.enter_current_dek_push(
-                deps,
-                proj,
-                base_frontier,
-                sent_cursor,
-                queued,
-                after_409_repair,
-            )
+            self.enter_current_dek_push(deps, proj, pass)
         }
     }
 
@@ -182,10 +153,7 @@ impl DocumentSyncStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         proj: Value,
-        base_frontier: super::document_sync_wire::DocumentPullFrontier,
-        sent_cursor: Option<String>,
-        queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
-        after_409_repair: bool,
+        pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let collected = collect_document_container_keks(
             deps.crypto,
@@ -211,48 +179,31 @@ impl DocumentSyncStepMachine {
         .is_none()
         {
             self.phase = DocSyncPhase::HydratePushKeks(Box::new(HydratePushKeksState {
-                base_frontier,
-                sent_cursor,
-                queued,
-                after_409_repair,
+                base_frontier: pass.base_frontier,
+                sent_cursor: pass.sent_cursor,
+                queued: pass.queued,
+                after_409_repair: pass.after_409_repair,
                 sub: Box::new(HydrateContainerKeksStep::new(proj, true, true)),
             }));
             return Ok(None);
         }
-        let (req, meta) = build_current_dek_push_request(
-            deps,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            &proj,
-            self.budget.rekey_passes,
-            &base_frontier,
-            sent_cursor,
-            &queued,
-            after_409_repair,
-            false,
-        )?;
-        self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
-        Ok(Some(req))
+        self.start_current_dek_push(deps, &proj, &pass, false)
     }
 
     fn enter_stale_heal_push<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         proj: Value,
-        base_frontier: super::document_sync_wire::DocumentPullFrontier,
-        sent_cursor: Option<String>,
-        queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
-        after_409_repair: bool,
+        pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let state = init_stale_heal_state(
             deps,
             &self.document_id,
             &proj,
-            base_frontier,
-            sent_cursor,
-            queued,
-            after_409_repair,
+            pass.base_frontier,
+            pass.sent_cursor,
+            pass.queued,
+            pass.after_409_repair,
         )?;
         let stale_bundle = proj
             .get("contentKeyBundle")
@@ -305,16 +256,20 @@ impl DocumentSyncStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         meta: PendingPushMeta,
-        raw: Result<HttpResponse, PortError>,
+        incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<(), SyncError> {
-        let outcome = settle_push_http_response(
+        let raw = require_incoming_response(incoming, "doc_push_response")?;
+        let settled = settle_push_http_response(
             deps,
             &self.app_kind,
             &self.local_id,
             self.budget.rekey_passes,
             &meta,
             raw,
-        )?;
+        );
+        let Some(outcome) = self.unless_refused(settled)? else {
+            return Ok(());
+        };
         if let Some(ref healed) = meta.healed
             && matches!(outcome, DocumentPushOutcome::Synced { .. })
         {
@@ -334,6 +289,7 @@ impl DocumentSyncStepMachine {
                 settlement,
                 ..
             } => {
+                self.budget.pushed_edit = true;
                 self.budget.rekey_passes = settlement.next_rekey_only_pass_count;
                 let proj = self.take_projection()?;
                 self.phase = DocSyncPhase::DrainPull {
@@ -468,7 +424,7 @@ impl DocumentSyncStepMachine {
             .ok_or_else(|| SyncError::protocol("document sync missing verified projection"))
     }
 
-    fn enter_pull_all(&mut self, after: PullFinishAction) -> Result<(), SyncError> {
+    pub(super) fn enter_pull_all(&mut self, after: PullFinishAction) -> Result<(), SyncError> {
         let proj = self.take_projection()?;
         let extra_targets = if matches!(after, PullFinishAction::FinalizeSync) {
             std::mem::take(&mut self.extra_pull_targets)

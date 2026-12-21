@@ -169,11 +169,14 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
         new_container_move_intent(id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
     upsert_local_intent(deps.storage, &waiting).unwrap();
     fresh_step.phase = UploadPhase::StartRound;
-    let SyncStepProgress::Done(held) = fresh_step.step(&mut deps, None, &mut warmed).unwrap()
+    let SyncStepProgress::Done(super::step_attach_upload::UploadPendingOutcome::Ready {
+        outgoing,
+        ..
+    }) = fresh_step.step(&mut deps, None, &mut warmed).unwrap()
     else {
         panic!("sent while a move waits");
     };
-    assert_eq!(held.outgoing, OutgoingWrites::HeldByMove);
+    assert_eq!(outgoing, OutgoingWrites::HeldByMove);
 }
 
 #[test]

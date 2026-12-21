@@ -34,22 +34,20 @@ use crate::sync_requeue::HeldWrites;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
-const LIVE_SYNC_INVALIDATION_SLICES: [&str; 7] = [
-    "explorer",
-    "favorites",
-    "document-session",
-    "document-history",
-    "calendar",
-    "contacts",
-    "sync-queues",
-];
-
 fn live_sync_invalidation_effect() -> HostEffect {
     HostEffect::InvalidateSlices {
-        slice_keys: LIVE_SYNC_INVALIDATION_SLICES
-            .iter()
-            .map(|&s| s.to_owned())
-            .collect(),
+        slice_keys: [
+            "explorer",
+            "favorites",
+            "document-session",
+            "document-history",
+            "calendar",
+            "contacts",
+            "sync-queues",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
     }
 }
 
@@ -76,17 +74,10 @@ impl LiveSyncOp {
         }
     }
 
-    fn admitted_key(&self) -> &str {
+    fn admitted(&self) -> (&str, u64) {
         match self {
-            Self::Document(op) => &op.admitted_key,
-            Self::Attachment(op) => &op.admitted_key,
-        }
-    }
-
-    const fn admitted_token(&self) -> u64 {
-        match self {
-            Self::Document(op) => op.admitted_token,
-            Self::Attachment(op) => op.admitted_token,
+            Self::Document(op) => (&op.admitted_key, op.admitted_token),
+            Self::Attachment(op) => (&op.admitted_key, op.admitted_token),
         }
     }
 
@@ -117,46 +108,27 @@ impl WasmSyncRuntime {
         doubtful_orgs: Option<Vec<String>>,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
-        let (extra_pull_targets, extra_prefetch_meta, extra_prefetch_ids) = if doubtful_orgs
-            .is_some()
-        {
-            (Vec::new(), Vec::new(), Vec::new())
+        let prefetches = if doubtful_orgs.is_some() {
+            crate::sync_step_setup::DocSyncPrefetches::default()
         } else {
-            let ready_lanes = self
-                .engine
-                .scheduler()
-                .peek_ready_doc_lanes(now_ms, document_id, 31);
-            let default_app_kind = self.engine.config().app_kind.clone();
-            let pull_targets: Vec<(String, String, String)> = ready_lanes
-                .iter()
-                .map(|(is_meta, lid, did)| {
-                    let ak = if *is_meta {
-                        CONTAINER_METADATA_APP_KIND.to_owned()
-                    } else {
-                        default_app_kind.clone()
-                    };
-                    (ak, lid.clone(), did.clone())
-                })
-                .collect();
-            let prefetch_meta = self.select_meta_prefetch_targets(
-                host,
-                &app_kind,
-                local_id,
-                document_id,
-                &ready_lanes,
-            );
-            let prefetch_ids =
-                self.select_doc_prefetch_ids(host, &app_kind, local_id, document_id, &ready_lanes);
-            (pull_targets, prefetch_meta, prefetch_ids)
+            self.select_doc_sync_prefetches(host, now_ms, &app_kind, local_id, document_id)
         };
-        let was_queued_for_download = {
+        let (extra_pull_targets, extra_prefetch_meta, extra_prefetch_ids) = (
+            prefetches.pull_targets,
+            prefetches.meta_containers,
+            prefetches.doc_ids,
+        );
+        let (was_queued_for_download, was_refused) = {
             let mut storage = HostStoragePort::new(host);
             match get_document(&mut storage, &app_kind, local_id)
                 .ok()
                 .flatten()
             {
-                Some(rec) => is_content_queued_for_download(&rec),
-                None => app_kind == CONTAINER_METADATA_APP_KIND,
+                Some(rec) => (
+                    is_content_queued_for_download(&rec),
+                    rec.sync_failure.is_write_access_denied(),
+                ),
+                None => (app_kind == CONTAINER_METADATA_APP_KIND, false),
             }
         };
         let mut machine = DocumentSyncStepMachine::new(app_kind, local_id, document_id)
@@ -173,6 +145,7 @@ impl WasmSyncRuntime {
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
             was_queued_for_download,
+            was_refused,
             machine,
             cancelled: false,
         });
@@ -263,8 +236,8 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         if op.cancelled() {
-            self.engine
-                .settle_lane(op.admitted_key(), op.admitted_token());
+            let (key, token) = op.admitted();
+            self.engine.settle_lane(key, token);
             return LaneStartOutcome::Settled;
         }
         let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
@@ -296,44 +269,55 @@ impl WasmSyncRuntime {
             }
             Ok(SyncStepProgress::Done(())) => {
                 effects.push(live_sync_invalidation_effect());
-                self.engine
-                    .settle_lane(op.admitted_key(), op.admitted_token());
+                let (key, token) = op.admitted();
+                self.engine.settle_lane(key, token);
                 match op {
                     LiveSyncOp::Document(ref mut doc_op) => {
                         self.finish_completed_document_sync(host, doc_op, effects);
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
                         self.note_held_writes(HeldWrites::of_attachments(att_op));
-                        let downloads = att_op.machine.take_completed_downloads();
-                        if !downloads.is_empty() {
-                            let mut storage = HostStoragePort::new(host);
-                            record_completed_attachment_downloads(
-                                &mut self.download_history,
-                                &mut storage,
-                                &att_op.local_id,
-                                &att_op.document_id,
-                                downloads,
-                            );
-                        }
+                        let _ = self.record_live_attachment_downloads(host, att_op);
                     }
                 }
                 LaneStartOutcome::Settled
             }
             Err(err) => {
-                if let LiveSyncOp::Document(ref mut doc_op) = op {
-                    self.unsettled_deletion_orgs
-                        .extend(doc_op.machine.take_unsettled_deletion_orgs());
-                    if doc_op.machine.checked_doubtful_deletion() {
-                        effects.push(HostEffect::InvalidateSlices {
-                            slice_keys: vec!["system-monitor".to_owned()],
-                        });
+                match op {
+                    LiveSyncOp::Document(ref mut doc_op) => {
+                        self.unsettled_deletion_orgs
+                            .extend(doc_op.machine.take_unsettled_deletion_orgs());
+                        if doc_op.machine.pulled_updates() {
+                            effects.push(live_sync_invalidation_effect());
+                            let app_kind = doc_op.machine.app_kind().to_owned();
+                            if app_kind != CONTAINER_METADATA_APP_KIND {
+                                let mut s = HostStoragePort::new(host);
+                                self.enqueue_unhydrated_attachments_for_doc(
+                                    &mut s,
+                                    &app_kind,
+                                    &doc_op.local_id,
+                                    &doc_op.document_id,
+                                );
+                            }
+                        }
+                        if doc_op.machine.checked_doubtful_deletion() {
+                            effects.push(HostEffect::InvalidateSlices {
+                                slice_keys: vec!["system-monitor".to_owned()],
+                            });
+                        }
+                    }
+                    LiveSyncOp::Attachment(ref mut att_op) => {
+                        if self.record_live_attachment_downloads(host, att_op) {
+                            effects.push(live_sync_invalidation_effect());
+                        }
                     }
                 }
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 }
                 push_refusal_effect(&err, effects);
-                self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
+                let (key, token) = op.admitted();
+                self.fail_live_lane(key, token, now_ms, &err);
                 LaneStartOutcome::Settled
             }
         };
@@ -341,6 +325,26 @@ impl WasmSyncRuntime {
             self.on_container_name_synced(host, &container_id, &document_id, now_ms);
         }
         outcome
+    }
+
+    fn record_live_attachment_downloads<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        att_op: &mut AttachmentSyncOpState,
+    ) -> bool {
+        let downloads = att_op.machine.take_completed_downloads();
+        if downloads.is_empty() {
+            return false;
+        }
+        let mut storage = HostStoragePort::new(host);
+        record_completed_attachment_downloads(
+            &mut self.download_history,
+            &mut storage,
+            &att_op.local_id,
+            &att_op.document_id,
+            downloads,
+        );
+        true
     }
 
     fn finish_completed_document_sync<H: EngineHostCallbacks>(
@@ -376,6 +380,15 @@ impl WasmSyncRuntime {
                         &doc_op.local_id,
                         &doc_op.document_id,
                     );
+                    if doc_op.was_refused {
+                        // Its own files may be sent again too.
+                        let _ = self.engine.wake_recovered_attachments(
+                            &mut storage,
+                            &app_kind,
+                            &doc_op.local_id,
+                            &doc_op.document_id,
+                        );
+                    }
                 }
             }
         }
@@ -399,8 +412,7 @@ impl WasmSyncRuntime {
         let held_citations = self.engine.held_citations_mut();
         let mut storage = HostStoragePort::new(host);
         let mut rng = HostRng::new(host);
-        let needs_blobs = matches!(op, LiveSyncOp::Attachment(_));
-        let mut enc_store = if needs_blobs {
+        let mut enc_store = if matches!(op, LiveSyncOp::Attachment(_)) {
             let Some(enc) = blob_encryption else {
                 return Err(SyncError::Crypto(
                     "attachment sync requires an installed blob encryption key; call installBlobKey first"

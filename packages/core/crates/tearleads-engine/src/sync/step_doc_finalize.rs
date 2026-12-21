@@ -3,9 +3,7 @@
 
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
-use tearleads_client::repos::history::{
-    HistoryUpdateState, has_queued_history_updates, list_queued_history_updates,
-};
+use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
@@ -152,6 +150,15 @@ impl DocumentSyncStepMachine {
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
+        self.finalize_sync_with_failure(deps, None)
+    }
+
+    #[inline(never)]
+    pub(super) fn finalize_sync_with_failure<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        recorded_failure: Option<(&str, &str)>,
+    ) -> Result<(), SyncError> {
         let proj = self.current_projection()?;
         sync_document_access_metadata(
             deps.storage,
@@ -173,18 +180,17 @@ impl DocumentSyncStepMachine {
             &new_rev,
             deps.env.now_iso,
         )?;
-        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            let _ = crate::editing::refresh_container_projection_from_metadata(
+        self.refresh_metadata_projection(deps, doc_peer_id)?;
+        if let Some((code, message)) = recorded_failure {
+            record_sync_failure(
                 deps.storage,
+                &self.app_kind,
                 &self.local_id,
-                doc_peer_id,
+                code,
+                message,
                 deps.env.now_iso,
-            )
-            .map_err(|err| SyncError::Protocol(err.to_string()))?;
-        }
-        let clear_sync_failure = self.outgoing == OutgoingWrites::Send
-            || !has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if clear_sync_failure {
+            )?;
+        } else if self.should_clear_sync_failure(deps, proj)? {
             let _ = set_document_sync_failure(
                 deps.storage,
                 &self.app_kind,
@@ -271,6 +277,7 @@ impl DocumentSyncStepMachine {
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
             Ok(SyncStepProgress::Done(updated_proj)) => {
+                self.pulled_updates = true;
                 if sub.pulled_multiple_pages {
                     self.pulled_multiple_pages = true;
                 }
@@ -311,6 +318,14 @@ impl DocumentSyncStepMachine {
                         sent_meta,
                         total_queued,
                     } => self.finish_update_id_conflict_recovery(deps, &sent_meta, total_queued),
+                    PullFinishAction::KeepRefusedEdits => {
+                        self.keep_refused_edits(deps)?;
+                        Ok(Some(SyncStepProgress::Done(())))
+                    }
+                    PullFinishAction::Fail(reason) => {
+                        self.refresh_metadata_projection_best_effort(deps);
+                        Err(*reason)
+                    }
                 }
             }
             Err(err) if is_authoritative_doc_not_found(&err) => {

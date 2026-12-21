@@ -89,6 +89,8 @@ pub(crate) struct DocumentSyncOpState {
     pub(crate) local_id: String,
     pub(crate) document_id: String,
     pub(crate) was_queued_for_download: bool,
+    /// Whether its edits were refused before, because the user could only read.
+    pub(crate) was_refused: bool,
     pub(crate) machine: DocumentSyncStepMachine,
     pub(crate) cancelled: bool,
 }

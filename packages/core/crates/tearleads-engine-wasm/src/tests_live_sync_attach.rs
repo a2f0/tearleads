@@ -23,6 +23,8 @@ use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 
+#[path = "tests_live_sync_attach_refused.rs"]
+mod refused;
 #[path = "tests_live_sync_attach_restored.rs"]
 mod restored;
 
