@@ -358,21 +358,13 @@ impl WasmSyncRuntime {
                         &doc_op.local_id,
                         &doc_op.document_id,
                     );
-                    if doc_op.was_refused
-                        && get_document(&mut storage, &app_kind, &doc_op.local_id)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|rec| !rec.sync_failure.is_write_access_denied())
-                        && tearleads_client::repos::attachments::list_pending_attachments(
-                            &mut storage,
-                            &doc_op.local_id,
-                        )
-                        .is_ok_and(|rows| !rows.is_empty())
-                    {
+                    if doc_op.was_refused {
                         // Its own files may be sent again too.
-                        self.engine.request_attachment_sync(
-                            doc_op.local_id.clone(),
-                            doc_op.document_id.clone(),
+                        let _ = self.engine.wake_recovered_attachments(
+                            &mut storage,
+                            &app_kind,
+                            &doc_op.local_id,
+                            &doc_op.document_id,
                         );
                     }
                 }

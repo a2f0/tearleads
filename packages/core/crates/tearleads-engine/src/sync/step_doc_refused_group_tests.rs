@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::HttpRequest;
+use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document,
 };
@@ -195,23 +195,7 @@ fn sync_of_bob(joins: bool, reply: GroupReply, after_403: bool) -> Outcome {
                 return policy_answer(&before, request).unwrap();
             }
             group_reads += usize::from(request.url.contains(ADMINS));
-            return match reply {
-                GroupReply::Status(status) => status_resp(status, &json!({ "error": "no" })),
-                GroupReply::TwoFactor => status_resp(
-                    403,
-                    &json!({ "code": "organization_two_factor_required", "error": "2fa" }),
-                ),
-                GroupReply::Malformed => status_resp(200, &json!({})),
-                GroupReply::Current => policy_answer(&now, request).unwrap(),
-                GroupReply::Forged => {
-                    let resp = policy_answer(&now, request).unwrap();
-                    if request.url.contains(ADMINS) {
-                        forge_policy_response(resp)
-                    } else {
-                        resp
-                    }
-                }
-            };
+            return answer_group_reply(&now, reply, request);
         }
         if request.url.ends_with("/sync") {
             let body: Value = serde_json::from_slice(&request.body).unwrap();
@@ -343,11 +327,36 @@ fn a_group_that_was_never_read_is_asked_for() {
     assert_eq!(ids, [ADMINS]);
 }
 
+fn answer_group_reply(
+    policies: &StringMap<Value>,
+    reply: GroupReply,
+    request: &HttpRequest,
+) -> HttpResponse {
+    match reply {
+        GroupReply::Status(status) => status_resp(status, &json!({ "error": "no" })),
+        GroupReply::TwoFactor => status_resp(
+            403,
+            &json!({ "code": "organization_two_factor_required", "error": "2fa" }),
+        ),
+        GroupReply::Malformed => status_resp(200, &json!({})),
+        GroupReply::Current => policy_answer(policies, request).unwrap(),
+        GroupReply::Forged => {
+            let resp = policy_answer(policies, request).unwrap();
+            if request.url.contains(ADMINS) {
+                forge_policy_response(resp)
+            } else {
+                resp
+            }
+        }
+    }
+}
+
 fn run_attachment_group_pass(
     lane: &mut super::executor::DefaultSyncLaneExecutor,
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     note: &Value,
     policies: &StringMap<Value>,
+    reply: GroupReply,
     via_attach: bool,
 ) -> (Result<(), SyncError>, usize, usize) {
     let (mut group_reads, mut attach_list_reads) = (0usize, 0usize);
@@ -357,7 +366,7 @@ fn run_attachment_group_pass(
         }
         if request.url.contains("/principals/") {
             group_reads += usize::from(request.url.contains(ADMINS));
-            return policy_answer(policies, request).unwrap();
+            return answer_group_reply(policies, reply, request);
         }
         if request.url.ends_with("/sync") {
             let body: Value = serde_json::from_slice(&request.body).unwrap();
@@ -374,6 +383,36 @@ fn run_attachment_group_pass(
     (res, group_reads, attach_list_reads)
 }
 
+fn warmed_attachment_world(
+    joins: bool,
+    slot_id: &str,
+) -> (World, super::executor::DefaultSyncLaneExecutor) {
+    let mut w = world(joins);
+    let (alice, bob) = (w.org.alice.actor(), w.org.bob.actor());
+    seed_refused_pending_attachment(&mut w.org.storage, "documents", LOCAL, slot_id);
+    let mut lane = lane_of(&bob);
+    for (identity, key) in signer_keys_for(&[&alice, &bob]) {
+        lane.register_trusted_signer_key(identity, key).unwrap();
+    }
+    let (warmup, _, _) = run_attachment_group_pass(
+        &mut lane,
+        &mut w.org.storage,
+        &w.note,
+        &w.before,
+        GroupReply::Current,
+        false,
+    );
+    warmup.unwrap();
+    assert!(
+        get_document(&mut w.org.storage, "documents", LOCAL)
+            .unwrap()
+            .unwrap()
+            .sync_failure
+            .is_write_access_denied()
+    );
+    (w, lane)
+}
+
 /// An attachment-only refused note (zero queued text edits, 1 waiting file) whose
 /// folder manifest did not change stays read-only while Bob is outside the group,
 /// and recovers once he joins — through both `DocumentSync` (clearing
@@ -382,33 +421,15 @@ fn run_attachment_group_pass(
 #[test]
 fn an_attachment_only_note_recovers_once_its_author_joins_a_write_group() {
     for (joins, via_attach) in [(false, true), (true, false), (true, true)] {
-        let World {
-            mut org,
-            before,
-            now,
-            note,
-        } = world(joins);
-        let (alice, bob) = (org.alice.actor(), org.bob.actor());
-        let db = &mut org.storage;
-        seed_refused_pending_attachment(db, "documents", LOCAL, "slot-grp");
-        let mut lane = lane_of(&bob);
-        for (identity, key) in signer_keys_for(&[&alice, &bob]) {
-            lane.register_trusted_signer_key(identity, key).unwrap();
-        }
-        // Cache the pre-join non-member policy and read-only doc projection so
-        // recovery must refresh the group policy on the wire.
-        let (warmup, _, _) = run_attachment_group_pass(&mut lane, db, &note, &before, false);
-        warmup.unwrap();
-        assert!(
-            get_document(db, "documents", LOCAL)
-                .unwrap()
-                .unwrap()
-                .sync_failure
-                .is_write_access_denied()
+        let (mut w, mut lane) = warmed_attachment_world(joins, "slot-grp");
+        let (res, group_reads, attach_list_reads) = run_attachment_group_pass(
+            &mut lane,
+            &mut w.org.storage,
+            &w.note,
+            &w.now,
+            GroupReply::Current,
+            via_attach,
         );
-
-        let (res, group_reads, attach_list_reads) =
-            run_attachment_group_pass(&mut lane, db, &note, &now, via_attach);
         res.unwrap();
         assert!(group_reads >= 1, "group policy was not refreshed");
         if via_attach {
@@ -421,12 +442,56 @@ fn an_attachment_only_note_recovers_once_its_author_joins_a_write_group() {
             );
         } else {
             assert_eq!(
-                get_document(db, "documents", LOCAL)
+                get_document(&mut w.org.storage, "documents", LOCAL)
                     .unwrap()
                     .unwrap()
                     .sync_failure,
                 DocumentSyncFailure::None
             );
+        }
+    }
+}
+
+/// Group-policy refresh errors during `AttachmentSync` must never strand pending
+/// uploads by returning `Ok(())`: transient HTTP failures defer and return `Err`
+/// after hydration, while forged/auth/2FA errors abort immediately.
+#[test]
+fn attachment_sync_group_refresh_errors_propagate_retryable_and_forged() {
+    for reply in [
+        GroupReply::Status(503),
+        GroupReply::Status(401),
+        GroupReply::TwoFactor,
+        GroupReply::Forged,
+    ] {
+        let (mut w, mut lane) = warmed_attachment_world(true, "slot-err");
+        let (res, group_reads, attach_list_reads) =
+            run_attachment_group_pass(&mut lane, &mut w.org.storage, &w.note, &w.now, reply, true);
+        assert!(group_reads >= 1);
+        assert_eq!(attach_list_reads, 0);
+        match reply {
+            GroupReply::Status(503) => assert!(matches!(
+                res,
+                Err(SyncError::HttpStatus { status: 503, .. })
+            )),
+            GroupReply::Status(401) => assert!(matches!(
+                res,
+                Err(SyncError::HttpStatus { status: 401, .. })
+            )),
+            GroupReply::TwoFactor => assert!(matches!(
+                res,
+                Err(SyncError::HttpStatus { status: 403, code: Some(ref c), .. })
+                    if c == "organization_two_factor_required"
+            )),
+            GroupReply::Forged => {
+                assert!(matches!(res, Err(SyncError::Keying(_))));
+                assert_ne!(
+                    list_security_incidents(&mut w.org.storage, 8)
+                        .unwrap()
+                        .len(),
+                    0
+                );
+            }
+            _ => unreachable!(),
         }
     }
 }

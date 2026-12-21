@@ -10,6 +10,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, set_document_sync_failure,
 };
@@ -52,7 +53,10 @@ enum AttachPhase {
     RepairAncestors(Box<RepairDocumentAncestorsStep>),
     UploadPending(Box<UploadPendingAttachmentsStep>),
     DetachRemoved(Box<DetachRemovedSlotsStep>),
-    HydrateMissing(Box<HydrateAttachmentsStep>),
+    HydrateMissing {
+        sub: Box<HydrateAttachmentsStep>,
+        after_error: Option<Box<SyncError>>,
+    },
     Done,
 }
 
@@ -220,13 +224,20 @@ impl AttachmentSyncStepMachine {
         Ok(())
     }
 
-    fn hydrate_missing(&self, doc_projection: Value) -> AttachPhase {
-        AttachPhase::HydrateMissing(Box::new(HydrateAttachmentsStep::new(
-            self.local_id.clone(),
-            self.document_id.clone(),
-            doc_projection,
-            self.download_limits,
-        )))
+    fn hydrate_missing(
+        &self,
+        doc_projection: Value,
+        after_error: Option<Box<SyncError>>,
+    ) -> AttachPhase {
+        AttachPhase::HydrateMissing {
+            sub: Box::new(HydrateAttachmentsStep::new(
+                self.local_id.clone(),
+                self.document_id.clone(),
+                doc_projection,
+                self.download_limits,
+            )),
+            after_error,
+        }
     }
 
     fn advance_after_kek_hydration<P: StepPorts>(
@@ -236,14 +247,25 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
         groups_refreshed: bool,
     ) -> Result<(), SyncError> {
+        let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
         // New files reach a reader also while an own one waits to be sent.
         // Decide write access from the verified projection (refreshing any
-        // write-granting groups first), never the unsigned SQLite listing column.
+        // write-granting groups first when outgoing attachment work exists),
+        // never the unsigned SQLite listing column.
         let is_refused = self.outgoing != OutgoingWrites::ReadOnly
             && get_document(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
                 .is_some_and(|note| note.sync_failure.is_write_access_denied());
-        if is_refused && matches!(may_write(deps.exec, &doc_projection), Ok(false)) {
-            if !groups_refreshed {
+        if is_refused && !may_write(deps.exec, &doc_projection)? {
+            let has_outgoing = uploads
+                || deps.exec.has_removed_slot_states(&self.document_id)
+                || !restore_attachment_slots(
+                    deps.storage,
+                    DOCUMENTS_APP_KIND,
+                    &self.local_id,
+                    &self.document_id,
+                )?
+                .is_empty();
+            if has_outgoing && !groups_refreshed {
                 let org_id = extract_doc_org_id(&doc_projection)?;
                 let groups =
                     groups_without_author(deps.exec, linked_folder_paths(&doc_projection), &org_id);
@@ -259,10 +281,9 @@ impl AttachmentSyncStepMachine {
             self.outgoing = OutgoingWrites::ReadOnly;
         }
         if self.outgoing == OutgoingWrites::ReadOnly {
-            self.phase = self.hydrate_missing(doc_projection);
+            self.phase = self.hydrate_missing(doc_projection, None);
             return Ok(());
         }
-        let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
         // While a move holds the files back, nothing needs a new key.
         if uploads
             && folders == FolderKeys::AsServed
@@ -336,10 +357,33 @@ impl AttachmentSyncStepMachine {
             }
             Err(err) if is_unread_group_error(&err) => {
                 self.outgoing = OutgoingWrites::ReadOnly;
-                self.phase = self.hydrate_missing(doc_projection);
+                self.phase = self.hydrate_missing(doc_projection, Some(Box::new(err)));
                 Ok(None)
             }
             Err(err) => Err(err),
+        }
+    }
+
+    fn step_hydrate_missing<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut sub: Box<HydrateAttachmentsStep>,
+        after_error: Option<Box<SyncError>>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        match sub.step(deps, incoming, &mut self.warmed_users)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = AttachPhase::HydrateMissing { sub, after_error };
+                Ok(Some(SyncStepProgress::NeedHttp(req)))
+            }
+            SyncStepProgress::Done(()) => {
+                let downloads = sub.take_completed_downloads();
+                if let Some(err) = after_error {
+                    self.completed_downloads.extend(downloads);
+                    return Err(*err);
+                }
+                self.finish_hydrate_missing(deps, downloads)
+            }
         }
     }
 
@@ -405,7 +449,7 @@ impl AttachmentSyncStepMachine {
                     }
                     SyncStepProgress::Done(out) if out.outgoing != OutgoingWrites::Send => {
                         self.outgoing = out.outgoing;
-                        self.phase = self.hydrate_missing(out.doc_projection);
+                        self.phase = self.hydrate_missing(out.doc_projection, None);
                         Ok(None)
                     }
                     SyncStepProgress::Done(out) => {
@@ -428,22 +472,13 @@ impl AttachmentSyncStepMachine {
                     }
                     SyncStepProgress::Done(proj) => {
                         self.outgoing = sub.outgoing;
-                        self.phase = self.hydrate_missing(proj);
+                        self.phase = self.hydrate_missing(proj, None);
                         Ok(None)
                     }
                 }
             }
-            AttachPhase::HydrateMissing(mut sub) => {
-                match sub.step(deps, incoming, &mut self.warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
-                        self.phase = AttachPhase::HydrateMissing(sub);
-                        Ok(Some(SyncStepProgress::NeedHttp(req)))
-                    }
-                    SyncStepProgress::Done(()) => {
-                        let downloads = sub.take_completed_downloads();
-                        self.finish_hydrate_missing(deps, downloads)
-                    }
-                }
+            AttachPhase::HydrateMissing { sub, after_error } => {
+                self.step_hydrate_missing(deps, sub, after_error, incoming)
             }
             AttachPhase::Done => Ok(Some(SyncStepProgress::Done(()))),
         }

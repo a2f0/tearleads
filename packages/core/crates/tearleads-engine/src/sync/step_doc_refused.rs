@@ -98,13 +98,12 @@ impl DocumentSyncStepMachine {
         &mut self,
         exec: &DefaultSyncLaneExecutor,
         doc_proj: &Value,
-    ) -> bool {
-        let is_open =
-            !self.budget.write_access_checked && matches!(may_write(exec, doc_proj), Ok(false));
+    ) -> Result<bool, SyncError> {
+        let is_open = !self.budget.write_access_checked && !may_write(exec, doc_proj)?;
         if is_open {
             self.check_write_access(None);
         }
-        is_open
+        Ok(is_open)
     }
 
     /// Whether an attachment-only refused note (`queued.is_empty()`) needs a fresh
@@ -122,7 +121,7 @@ impl DocumentSyncStepMachine {
         {
             return Ok(false);
         }
-        Ok(self.must_check_write_access(exec, doc_proj))
+        self.must_check_write_access(exec, doc_proj)
     }
 
     /// What a request that sends something came to, or `None` if the server refused
@@ -285,8 +284,7 @@ impl DocumentSyncStepMachine {
             return Ok(true);
         }
         if has_refused_pending_attachments(deps.storage, &self.app_kind, &self.local_id)? {
-            return Ok(self.outgoing == OutgoingWrites::Send
-                && may_write(deps.exec, proj).unwrap_or(false));
+            return Ok(self.outgoing == OutgoingWrites::Send && may_write(deps.exec, proj)?);
         }
         Ok(true)
     }

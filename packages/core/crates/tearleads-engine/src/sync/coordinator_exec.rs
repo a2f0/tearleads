@@ -158,12 +158,18 @@ impl SyncEngine {
     {
         match &admitted.kind {
             SyncLaneKind::ContainerParent { parent_id } => {
-                let (ran, invalidate) =
-                    self.execute_parent_lane(deps, parent_id.as_deref(), now_iso)?;
-                if invalidate {
-                    executor.invalidate_projection_caches();
+                match self.execute_parent_lane(deps, parent_id.as_deref(), now_iso) {
+                    Ok((ran, invalidate)) => {
+                        if invalidate {
+                            executor.invalidate_projection_caches();
+                        }
+                        Ok(ran)
+                    }
+                    Err(err) => {
+                        executor.invalidate_projection_caches();
+                        Err(err)
+                    }
                 }
-                Ok(ran)
             }
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.execute_document_lane(deps, container_id, now_iso)
@@ -216,21 +222,13 @@ impl SyncEngine {
                     true,
                     now_iso,
                 )?;
-                if ran
-                    && was_refused
-                    && tearleads_client::repos::documents::get_document(
+                if ran && was_refused {
+                    self.wake_recovered_attachments(
                         deps.storage,
                         &app_kind,
                         local_id,
-                    )?
-                    .is_some_and(|rec| !rec.sync_failure.is_write_access_denied())
-                    && !tearleads_client::repos::attachments::list_pending_attachments(
-                        deps.storage,
-                        local_id,
-                    )?
-                    .is_empty()
-                {
-                    self.request_attachment_sync(local_id.clone(), document_id.clone());
+                        document_id,
+                    )?;
                 }
                 Ok(ran)
             }
@@ -333,6 +331,8 @@ impl SyncEngine {
                 let citations = self.held_citations_mut();
                 citations.bundles.clear();
                 citations.kek_levels.clear();
+                let app_kind = self.config().app_kind.clone();
+                self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
                 if let Ok(owed) = list_owed_document_lane_containers(deps.storage) {
                     for cid in owed {
                         self.request_document_lane_crawl(cid);

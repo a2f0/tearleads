@@ -98,7 +98,7 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        if self.must_check_write_access(deps.exec, &proj) {
+        if self.must_check_write_access(deps.exec, &proj)? {
             return Ok(None);
         }
         if matches!(entry, PassEntry::Fresh) && needs_repair(deps, &proj)? {

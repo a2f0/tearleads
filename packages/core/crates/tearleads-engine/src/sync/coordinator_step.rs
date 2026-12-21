@@ -413,4 +413,33 @@ impl SyncEngine {
             }
         }
     }
+
+    /// Requests attachment sync when a document just recovered from
+    /// `write_access_denied` back to a clean synced state with pending uploads.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if local SQLite lookups fail.
+    pub fn wake_recovered_attachments<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+    ) -> Result<(), SyncError> {
+        let recovered =
+            tearleads_client::repos::documents::get_document(storage, app_kind, local_id)?
+                .is_some_and(|rec| {
+                    matches!(
+                        rec.sync_failure,
+                        tearleads_client::repos::documents::DocumentSyncFailure::None
+                    ) && rec.document_id.as_deref() == Some(document_id)
+                });
+        if recovered
+            && !tearleads_client::repos::attachments::list_pending_attachments(storage, local_id)?
+                .is_empty()
+        {
+            self.request_attachment_sync(local_id.to_owned(), document_id.to_owned());
+        }
+        Ok(())
+    }
 }
