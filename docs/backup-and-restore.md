@@ -135,7 +135,8 @@ and clears legacy `rotation` Loro window markers, schema step 23 adds
 typed refusal columns (`documents.sync_failure_code` and
 `local_intents.failure_code`) that travel with queued work in backups, schema
 step 24 adds the device-local `local_sync_notices` table (excluded from exports
-and restores alongside device enrollment state), and schema step 25 adds
+and restores alongside `folders_left_out` and device enrollment state), and
+schema step 25 adds
 `documents.restored_from_backup`. Backups leave out `local_repairs`, which
 notes the corrections made to rows that an earlier build stored wrongly: a
 restore empties it and corrects the restored rows again. Before committing the

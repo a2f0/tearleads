@@ -7,6 +7,7 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
@@ -25,7 +26,8 @@ use super::ack_persist::{
 };
 use super::ack_verify::parse_and_verify_container_mutation_ack;
 use super::ancestor_repair::{
-    fetch_single_container_projection, projection_for_rekey, projection_with_current_ancestors,
+    RotationLeaf, fetch_single_container_projection, projection_for_rotation,
+    projection_with_current_ancestors,
 };
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::carried_rekeys::submit_rotation_carrying_descendants;
@@ -35,6 +37,7 @@ use super::plan_rekey::{
 };
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
+use super::stale_levels::StaleLevels;
 use super::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerRotationAck, classify_container_mutation_http_error,
@@ -51,14 +54,12 @@ pub struct ContainerMutationContext<'a> {
     /// Caller ML-KEM-1024 secret keys for unwrapping container KEKs.
     pub caller_keys: &'a CallerUnwrapKeys,
     /// Verified current user encryption targets indexed by `userId`.
-    pub user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    pub user_targets: &'a StringMap<UserEncryptionTarget>,
     /// Verified user device-chain histories indexed by `userId`, when backed by a live executor.
-    pub user_chain_histories:
-        Option<&'a tearleads_core::canonical::StringMap<super::super::TrustedUserChainHistory>>,
+    pub user_chain_histories: Option<&'a StringMap<super::super::TrustedUserChainHistory>>,
     /// Verified current group principal policies indexed by `principalId`.
-    pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    /// Trusted ML-DSA-87 public keys indexed by `(userId, deviceId, fingerprint)`
-    /// for verifying fetched and caller-supplied container/document projections.
+    pub group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    /// Trusted ML-DSA-87 public keys for verifying projections.
     pub signer_public_keys: &'a super::super::WriterKeyMap,
     /// Current ISO-8601 UTC timestamp for signatures and SQLite rows.
     pub now_iso: &'a str,
@@ -70,7 +71,7 @@ impl ContainerMutationContext<'_> {
         projection: &'b Value,
         keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
         checkpoints: &'b RecipientCheckpoints,
-        known_keks: &'b tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+        known_keks: &'b StringMap<Zeroizing<[u8; 32]>>,
     ) -> ContainerRotationPlanInput<'b> {
         ContainerRotationPlanInput {
             projection,
@@ -342,8 +343,9 @@ where
     R: RngPort + ?Sized,
 {
     let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
-    let projection = &*projection_for_rekey(
-        storage, client, crypto, rng, held, accepted, ctx, known_keks,
+    let leaf = RotationLeaf::AncestorsOnly;
+    let projection = &*projection_for_rotation(
+        storage, client, crypto, rng, held, accepted, leaf, ctx, known_keks,
     )?;
     let checkpoints = ctx.load_checkpoints(storage)?;
     let input = ctx.rotation_input(
@@ -407,8 +409,15 @@ where
     if matches!(accepted, Cow::Owned(_)) {
         return Err(outdated());
     }
-    let projection = &*projection_for_rekey(
-        storage, client, crypto, rng, held, accepted, ctx, known_keks,
+    let except = (subject_type == "group").then_some(subject_id);
+    let leaf =
+        if StaleLevels::leaf_has_newer_group_key(storage, &accepted, ctx.group_policies, except)? {
+            RotationLeaf::RenewLeaf
+        } else {
+            RotationLeaf::ReportIfBehind
+        };
+    let projection = &*projection_for_rotation(
+        storage, client, crypto, rng, held, accepted, leaf, ctx, known_keks,
     )?;
     if direct_grants(projection) != direct_grants(chosen_for) {
         return Err(outdated());

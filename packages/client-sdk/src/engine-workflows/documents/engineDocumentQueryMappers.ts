@@ -14,6 +14,7 @@ import type {
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import {
   classifySyncRefusalCode,
+  isLocalSyncNoticeKind,
   type LocalSyncNotice,
   SYNC_REFUSAL_CODES,
   type SyncRefusalCode,
@@ -74,7 +75,8 @@ export function mapEngineDocumentSummary(
 export function mapEngineLocalSyncNotice(
   notice: EngineLocalSyncNoticeSummary,
 ): LocalSyncNotice | null {
-  if (notice.kind !== "container_move_reverted") {
+  const { kind } = notice;
+  if (!isLocalSyncNoticeKind(kind)) {
     return null;
   }
   const refusalCode = parseSyncRefusalCode(notice.refusalCode);
@@ -84,7 +86,7 @@ export function mapEngineLocalSyncNotice(
   return {
     createdAt: notice.createdAt,
     id: notice.id,
-    kind: "container_move_reverted",
+    kind,
     message: notice.message,
     objectId: notice.objectId,
     organizationId: notice.organizationId,

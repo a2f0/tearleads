@@ -21,11 +21,13 @@ use super::document_link_set_load::{load_current_document, load_target_container
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified_wrap_targets};
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
+use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
+use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
 use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
@@ -221,6 +223,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    // Loading or renewing `target_proj` may warm a newer group key, or the
+    // server may have returned a stale linked folder after repair.
+    let stale = StaleDocumentFolders::of(storage, doc_proj, exec.group_policies())?;
+    assert_linked_folder_keys_current(doc_proj, stale)?;
     let target_wrap = target_wrap_from_container_projection(target_proj)?;
     let target_path_refs = container_path_refs(target_proj)?;
     let kek_targets = doc_proj

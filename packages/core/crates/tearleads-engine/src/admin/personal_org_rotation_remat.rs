@@ -1,18 +1,19 @@
 //! Container KEK rematerialization, journaled compound policy submission, and
 //! ack persistence for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_set};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
+use super::granted_folders::report_returned_folders;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_rekey::{
-    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids,
+    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
 };
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, load_group_summary,
@@ -233,6 +234,7 @@ pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
     org_policy_req: &Value,
     caller_keys: &CallerUnwrapKeys,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    target_policy_before: &GroupPrincipalPolicyRef,
     trust: &ResolvedRotationTrust,
     now_iso: &str,
     effects: &mut PersonalOrgRotationEffects,
@@ -261,10 +263,43 @@ where
         now_iso,
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
+    let granted = collect_btree_set(ids.iter().cloned());
+    let mut served =
+        fetch_verified_projections(storage, client, held, &ids, &granted, &ctx, trust)?;
+    let mut before_policies = group_policies.clone();
+    let _ = before_policies.insert(
+        target_policy_before.principal_id.clone(),
+        target_policy_before.clone(),
+    );
+    let mut temp_keks = StringMap::new();
+    renew_returned_ancestors(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &ids,
+        &granted,
+        &ctx,
+        &before_policies,
+        trust,
+        &mut served,
+        &mut temp_keks,
+        &mut effects.evicted_container_ids,
+    )?;
+    report_returned_folders(
+        storage,
+        served.values(),
+        group_policies,
+        &[group_id],
+        client.as_sync_client().api_origin(),
+        now_iso,
+    );
+    let ids: Vec<String> = served.keys().cloned().collect();
     let mut plan_state = RekeyPlanState {
-        projections_by_id: fetch_verified_projections(storage, client, held, &ids, &ctx, trust)?,
+        projections_by_id: served,
         authored_paths: Vec::new(),
-        temp_keks: StringMap::new(),
+        temp_keks,
         heads: Vec::new(),
         requests: Vec::new(),
     };
@@ -377,8 +412,9 @@ where
                 {
                     return Err(error);
                 }
+                let none = BTreeSet::new();
                 let fetched =
-                    fetch_verified_projections(storage, client, held, &missing, ctx, trust)?;
+                    fetch_verified_projections(storage, client, held, &missing, &none, ctx, trust)?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;

@@ -186,7 +186,7 @@ pub(super) fn relabel(projection: &Value, rewrapped: Option<&[u8; 32]>) -> Value
 }
 
 /// The devices that folders name for `user`.
-fn devices_of(user: &UserActor) -> TrustedUserChainHistory {
+pub(in crate::sync) fn devices_of(user: &UserActor) -> TrustedUserChainHistory {
     TrustedUserChainHistory {
         user_id: user.target.user_id.clone(),
         root_signing_key_fingerprint: hex_lower(&sha256_bytes(&user.author.signer_public_key)),

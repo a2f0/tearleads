@@ -7,6 +7,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::repos::local_sync_notices::forget_folder_left_out;
 use tearleads_client::repos::verified_manifests::{
     KEK_LEVEL_OBJECT_KIND, VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
@@ -29,6 +30,7 @@ use super::wire_types::{
 /// 1. Advances `access_manifest_checkpoints` monotonically.
 /// 2. Persists verified manifest bundles and authored KEK-level citation rows.
 /// 3. Upserts `containers` rows preserving local display metadata.
+/// 4. Forgets that a key change left one of them out: it has the current keys now.
 ///
 /// # Errors
 /// Returns [`SyncError`] on rollback/equivocation or SQLite failure.
@@ -50,6 +52,7 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
     }
     run_in_savepoint(storage, "ack_container_mutations", |tx| {
         for &(plan, ack) in entries {
+            forget_folder_left_out(tx, &plan.container_id)?;
             let epoch_i64 = i64::try_from(plan.epoch).map_err(|_| {
                 RepoError::InvalidInput("container manifest epoch exceeds i64".to_owned())
             })?;

@@ -103,21 +103,24 @@ impl OrgWithFolders {
             pin: Some(IdentityPinProvenance::Link),
         };
         let mut org = SharedOrg::create(rng, &[member]);
+        // Carol is the only member of `Editors` so renewing Alice's key leaves
+        // `Editors` at epoch 1, matching the folders in memory (which
+        // `SharedOrgHttp` does not rewrite).
         let founded = build_initial_group_policy(
             rng,
-            &org.alice.root_signer(),
+            &carol.root_signer(),
             &InitialGroupPolicyInput {
                 group_id: EDITORS_GRP,
                 payload_ciphertext: "grp-ct",
-                initial_projection: &[org.alice.projection("admin"), carol.projection("member")],
-                initial_member_targets: &[org.alice.target(), carol.target()],
+                initial_projection: &[carol.projection("admin")],
+                initial_member_targets: &[carol.target()],
                 initial_grants: &[],
                 external_authority: None,
                 signed_at: NOW_ISO,
             },
         )
         .unwrap();
-        let editors = group_ref(&founded, &[&org.alice, &carol]);
+        let editors = group_ref(&founded, &[&carol]);
         let members = group_ref(&org.newest.members, &[&org.alice, &org.bob, &carol]);
         org.add_group(rng, &founded);
         Self {
