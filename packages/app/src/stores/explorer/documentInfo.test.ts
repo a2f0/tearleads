@@ -139,6 +139,7 @@ test("loadEngineLocalDocumentInfo reports voidUpdateCount for synced docs and sk
           return {
             kind: "pendingWrites",
             result: {
+              heldPlaces: [],
               localIntents: [],
               orphanedDocumentCount: 0,
               orphanedDocumentIds: [],
