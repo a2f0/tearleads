@@ -1,7 +1,7 @@
 //! Shared field readers, option-label formatters, search text helpers, and
 //! calendar item builders used across all 26 document projectors.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use tearleads_core::canonical::format_js_number;
 
@@ -73,8 +73,8 @@ pub(super) fn read_named_fields(
     source: &[(String, RawFieldValue)],
     keys: &[&str],
     issues: &mut Vec<DocumentFieldValidationIssue>,
-) -> BTreeMap<String, String> {
-    let mut fields = BTreeMap::new();
+) -> StringMap<String> {
+    let mut fields = StringMap::new();
     for &key in keys {
         fields.insert(key.to_owned(), read_string_field(source, key, issues));
     }
@@ -83,7 +83,7 @@ pub(super) fn read_named_fields(
 
 /// Returns a projected string field or `""` when absent.
 #[must_use]
-pub(super) fn field_str<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> &'a str {
+pub(super) fn field_str<'a>(fields: &'a StringMap<String>, key: &str) -> &'a str {
     fields.get(key).map_or("", String::as_str)
 }
 
@@ -318,7 +318,7 @@ pub fn extract_url_host(url: &str) -> String {
 /// Builds a single all-day expiration calendar item when the field is valid.
 #[must_use]
 pub fn build_expiration_calendar_item(
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     field_key: &str,
     is_year_month: bool,
     title: &str,
@@ -358,7 +358,7 @@ pub fn build_expiration_calendar_item(
 /// Builds a single yearly all-day birthday calendar item when valid.
 #[must_use]
 pub fn build_birthday_calendar_item(
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     field_key: &str,
     subject: &str,
 ) -> Vec<CalendarItemInput> {
@@ -392,11 +392,28 @@ pub fn build_birthday_calendar_item(
     }]
 }
 
+/// Validates a pair of `YYYY-MM-DD` fields (`start_field`, `end_field`) and
+/// checks that `end >= start`.
+#[inline(never)]
+pub(super) fn validate_date_range_fields(
+    fields: &StringMap<String>,
+    start_field: &str,
+    end_field: &str,
+    order_message: &str,
+    issues: &mut Vec<DocumentFieldValidationIssue>,
+) {
+    let start = field_str(fields, start_field);
+    let end = field_str(fields, end_field);
+    add_date_only_format_issue(issues, start_field, start);
+    add_date_only_format_issue(issues, end_field, end);
+    add_date_order_issue(issues, start, end, end_field, order_message);
+}
+
 /// Copies `avatarPhotoSlotId` into projected `fields` when present on photo-slot kinds.
 #[inline(never)]
 pub fn passthrough_avatar_photo_slot(
     raw_fields: &[(String, RawFieldValue)],
-    projected: &mut BTreeMap<String, String>,
+    projected: &mut StringMap<String>,
     issues: &mut Vec<DocumentFieldValidationIssue>,
 ) {
     if raw_fields.iter().any(|(k, _)| k == "avatarPhotoSlotId") {

@@ -3,7 +3,7 @@
 //! and realtime frame routing effects (`ContainerInterest.tla`,
 //! `RestartProbeConvergence.tla`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_core::canonical::StringMap;
 
@@ -127,7 +127,7 @@ pub struct RealtimeEffects {
     /// `true` when `organization_memberships_changed` arrived.
     pub refresh_organization_memberships: bool,
     /// Organization read-model cursors advanced (`org_id -> cursor`).
-    pub organization_read_model_cursors: BTreeMap<String, String>,
+    pub organization_read_model_cursors: StringMap<String>,
     /// Organizations whose read-model access was revoked.
     pub organization_read_model_revoked: BTreeSet<String>,
 }

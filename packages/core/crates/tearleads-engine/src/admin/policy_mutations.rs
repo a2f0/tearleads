@@ -71,9 +71,9 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
         compare_canonical_strings(&a.user_id, &b.user_id)
     });
     let mut seeds = Vec::with_capacity(ordered.len());
-    let mut seen_users = BTreeSet::new();
+    let mut seen_users = tearleads_core::canonical::StringSet::new();
     for target in &ordered {
-        if !seen_users.insert(target.user_id.as_str()) {
+        if !seen_users.insert_str(target.user_id.as_str()) {
             return Err(SyncError::Protocol(format!(
                 "duplicate member encryption target '{}'",
                 target.user_id

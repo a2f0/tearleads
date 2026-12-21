@@ -1,16 +1,16 @@
 //! Projectors for `insurance_policy`, `license`, and `organization_profile`,
 //! plus shared calendar extraction for identity/policy record kinds.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use crate::persistence::calendar::{
     NormalizedCalendarProjection, normalize_document_calendar_projection,
 };
 
 use super::helpers::{
-    DocumentFieldValidationIssue, FieldOption, add_date_only_format_issue, add_date_order_issue,
-    add_format_issue, build_birthday_calendar_item, build_expiration_calendar_item, concat2,
-    field_str, get_option_label, identifier_ending, read_named_fields, read_string_field,
+    DocumentFieldValidationIssue, FieldOption, add_format_issue, build_birthday_calendar_item,
+    build_expiration_calendar_item, concat2, field_str, get_option_label, identifier_ending,
+    read_named_fields, read_string_field, validate_date_range_fields,
 };
 use super::identity_records::extract_contact_calendar;
 use super::search_order::canonical_field_order;
@@ -97,16 +97,12 @@ pub(super) fn project_insurance_policy(
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
     let fields = read_named_fields(raw, canonical_field_order("insurance_policy"), &mut issues);
-    let eff = field_str(&fields, "effectiveDate");
-    let exp = field_str(&fields, "expirationDate");
-    add_date_only_format_issue(&mut issues, "effectiveDate", eff);
-    add_date_only_format_issue(&mut issues, "expirationDate", exp);
-    add_date_order_issue(
-        &mut issues,
-        eff,
-        exp,
+    validate_date_range_fields(
+        &fields,
+        "effectiveDate",
         "expirationDate",
         "Expected an expiration date on or after the effective date.",
+        &mut issues,
     );
     let rx_bin_raw = field_str(&fields, "rxBin");
     let rx_bin = rx_bin_raw.trim();
@@ -165,16 +161,12 @@ pub(super) fn project_license(
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
     let fields = read_named_fields(raw, canonical_field_order("license"), &mut issues);
-    let issue_date = field_str(&fields, "issueDate");
-    let exp_date = field_str(&fields, "expirationDate");
-    add_date_only_format_issue(&mut issues, "issueDate", issue_date);
-    add_date_only_format_issue(&mut issues, "expirationDate", exp_date);
-    add_date_order_issue(
-        &mut issues,
-        issue_date,
-        exp_date,
+    validate_date_range_fields(
+        &fields,
+        "issueDate",
         "expirationDate",
         "Expected an expiration date on or after the issue date.",
+        &mut issues,
     );
 
     let license_type = field_str(&fields, "licenseType").trim();
@@ -221,7 +213,7 @@ pub(super) fn project_organization_profile(
     raw: &[(String, RawFieldValue)],
 ) -> ProjectedDocumentState {
     let mut issues: Vec<DocumentFieldValidationIssue> = Vec::new();
-    let mut fields = BTreeMap::new();
+    let mut fields = StringMap::new();
     for (key, _) in raw {
         if !fields.contains_key(key) {
             fields.insert(key.clone(), read_string_field(raw, key, &mut issues));
@@ -246,7 +238,7 @@ pub(super) fn project_organization_profile(
 pub(super) fn extract_identity_calendar(
     kind: &str,
     title: &str,
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
 ) -> Option<NormalizedCalendarProjection> {
     match kind {
         "contact" => Some(extract_contact_calendar(fields)),

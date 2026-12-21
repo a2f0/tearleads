@@ -2,10 +2,9 @@
 //! independent of update chunking or snapshot compaction
 //! (`packages/loro/src/historyCanonicalization.ts`).
 
-use std::collections::BTreeMap;
-
 use loro::{JsonSchema, LoroDoc, VersionVector};
-use serde_json::{Value, json};
+use serde_json::Value;
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::EngineCrdtError;
 
@@ -44,14 +43,14 @@ impl OpenChange {
 
     fn close(mut self) -> Value {
         tearleads_core::canonical::sort_stable_by(&mut self.deps, std::cmp::Ord::cmp);
-        json!({
+        crate::json_obj! {
             "deps": self.deps,
             "id": self.id,
             "lamport": self.lamport,
             "msg": self.msg,
             "ops": self.encoder.finish(),
             "timestamp": self.timestamp,
-        })
+        }
     }
 }
 
@@ -129,22 +128,22 @@ fn canonical_peer_changes(peer: &str, mut changes: Vec<PeerChange>) -> Vec<Value
 
 fn canonicalize_value(value: &Value) -> Value {
     match value {
-        Value::Null => json!(["null"]),
-        Value::Bool(b) => json!(["boolean", b]),
-        Value::Number(n) => json!(["number", n.to_string()]),
-        Value::String(s) => json!(["string", s]),
+        Value::Null => crate::json_arr!["null"],
+        Value::Bool(b) => crate::json_arr!["boolean", *b],
+        Value::Number(n) => crate::json_arr!["number", n.to_string()],
+        Value::String(s) => crate::json_arr!["string", s],
         Value::Array(arr) => {
             let items: Vec<Value> = arr.iter().map(canonicalize_value).collect();
-            json!(["array", items])
+            crate::json_arr!["array", items]
         }
         Value::Object(map) => {
             let mut entries: Vec<(&String, &Value)> = map.iter().collect();
             tearleads_core::canonical::sort_stable_by(&mut entries, |(lk, _), (rk, _)| lk.cmp(rk));
             let pairs: Vec<Value> = entries
                 .into_iter()
-                .map(|(k, v)| json!([k, canonicalize_value(v)]))
+                .map(|(k, v)| crate::json_arr![k, canonicalize_value(v)])
                 .collect();
-            json!(["object", pairs])
+            crate::json_arr!["object", pairs]
         }
     }
 }
@@ -163,24 +162,26 @@ fn serialize_canonical_schema(schema: &JsonSchema) -> Result<String, EditingErro
         Some(Value::Array(arr)) => arr,
         _ => Vec::new(),
     };
-    let mut by_peer: BTreeMap<String, Vec<PeerChange>> = BTreeMap::new();
+    let mut by_peer: StringMap<Vec<PeerChange>> = StringMap::new();
     for raw in raw_changes {
         let Some((peer, parsed)) = parse_peer_change(raw) else {
             return Err(EditingError::Crdt(EngineCrdtError::Loro(
                 "malformed change in exported Loro JSON history".to_owned(),
             )));
         };
-        by_peer.entry(peer).or_default().push(parsed);
+        if let Some(changes) = by_peer.get_or_insert_default(&peer) {
+            changes.push(parsed);
+        }
     }
     let mut canonical_changes = Vec::new();
-    for (peer, peer_changes) in by_peer {
+    for (peer, peer_changes) in by_peer.into_sorted_vec() {
         canonical_changes.extend(canonical_peer_changes(&peer, peer_changes));
     }
-    let payload = json!({
+    let payload = crate::json_obj! {
         "changes": canonical_changes,
         "peers": peers,
         "schema_version": schema_version,
-    });
+    };
     serde_json::to_string(&canonicalize_value(&payload))
         .map_err(|err| EditingError::Crdt(EngineCrdtError::Loro(err.to_string())))
 }

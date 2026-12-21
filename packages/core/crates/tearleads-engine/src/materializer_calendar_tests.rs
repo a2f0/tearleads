@@ -3,8 +3,6 @@
 //! The calendar projection rewrites only the items that changed. These tests
 //! hold the materializer to what it stored when it rewrote them all.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
@@ -79,7 +77,7 @@ fn calendar() -> loro::LoroDoc {
     let mut patch = StringMap::new();
     patch.insert("calendarName".to_owned(), Some("Releases".to_owned()));
     write_structured_fields(&doc, &patch).unwrap();
-    let mut row = BTreeMap::new();
+    let mut row = tearleads_core::canonical::StringMap::new();
     row.insert("title".to_owned(), "Cutover".to_owned());
     row.insert("startDate".to_owned(), "2026-07-10".to_owned());
     upsert_document_row(

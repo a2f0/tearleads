@@ -1,8 +1,6 @@
 //! Founding-update replay and scratch-state history verification
 //! (`documentFoundingUpdate.ts` and `documentHistoryComparison.ts`).
 
-use std::collections::BTreeMap;
-
 use loro::{ExportMode, IdSpan, LoroDoc, VersionVector};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
@@ -300,7 +298,8 @@ fn cover_counter_span(covered: &[(i32, i32)], span: (i32, i32)) -> Vec<(i32, i32
 pub fn credit_document_history_updates(
     updates: &[CreditedHistoryUpdate],
 ) -> Result<Vec<DocumentHistoryVerifiedRange>, EngineCrdtError> {
-    let mut covered_by_peer: BTreeMap<String, Vec<(i32, i32)>> = BTreeMap::new();
+    let mut covered_by_peer: tearleads_core::canonical::StringMap<Vec<(i32, i32)>> =
+        tearleads_core::canonical::StringMap::new();
     let mut ranges = Vec::new();
     for update in updates {
         let spans = list_version_vector_spans(

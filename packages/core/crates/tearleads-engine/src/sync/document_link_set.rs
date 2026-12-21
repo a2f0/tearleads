@@ -3,8 +3,11 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::compare_canonical_strings;
 
+#[path = "document_link_set_attachments.rs"]
+pub(super) mod attachments;
+
+use self::attachments::LinkedAttachments;
 use super::SyncError;
 use super::document_link_set_authority::{Evidence, assert_link_set_author_access};
 use super::document_link_set_bundle::{
@@ -14,11 +17,13 @@ use super::document_link_set_bundle::{
 };
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
-    authorizing_path_refs_for_link_set, container_path_refs, persist_link_set_local_ack,
-    prepare_blob_rewraps, target_wrap_from_container_projection,
+    persist_link_set_local_ack, prepare_blob_rewraps, target_wrap_from_container_projection,
 };
-use super::document_link_set_load::{load_current_document, load_target_container_projection};
-use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified_wrap_targets};
+use super::document_link_set_load::{
+    authorizing_path_refs_for_link_set, container_path_refs, load_current_document,
+    load_target_container_projection, resolve_next_link_targets,
+};
+use super::document_stale_heal_support::VerifiedDocWrapTarget;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::folder_key_currency::assert_linked_folder_keys_current;
@@ -202,18 +207,15 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
 
 #[allow(clippy::too_many_arguments)]
 fn prepare_link_set_submission<S, H, K, C, R>(
-    exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     document_id: &str,
     target_container_id: &str,
     op: DocumentLinkSetOp,
     doc_proj: &Value,
-    target_proj: &Value,
+    target_proj: Value,
     parsed: &ParsedDocLinkState<'_>,
-    force_list_attachments: bool,
+    attachments: &mut LinkedAttachments,
+    ask_again: bool,
     now_iso: &str,
 ) -> Result<PreparedLinkSetSubmission, SyncError>
 where
@@ -223,43 +225,52 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let target_proj = match op {
+        // Nothing is encrypted for the folder that the document leaves.
+        DocumentLinkSetOp::Unlink => target_proj,
+        DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
+    };
     // Loading or renewing `target_proj` may warm a newer group key, or the
     // server may have returned a stale linked folder after repair.
-    let stale = StaleDocumentFolders::of(storage, doc_proj, exec.group_policies())?;
+    let stale = StaleDocumentFolders::of(ports.storage, doc_proj, ports.exec.group_policies())?;
     assert_linked_folder_keys_current(doc_proj, stale)?;
-    let target_wrap = target_wrap_from_container_projection(target_proj)?;
-    let target_path_refs = container_path_refs(target_proj)?;
-    let kek_targets = doc_proj
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
-    let mut next_targets: Vec<VerifiedDocWrapTarget> =
-        resolve_verified_wrap_targets(doc_proj, parsed.doc_state, kek_targets)?;
-    match op {
-        DocumentLinkSetOp::Link => next_targets.push(target_wrap.clone()),
-        DocumentLinkSetOp::Unlink => next_targets.retain(|t| t.id != target_container_id),
-    }
-    tearleads_core::canonical::sort_stable_by(&mut next_targets, |a, b| {
-        compare_canonical_strings(&a.id, &b.id)
-    });
-    let next_linked_ids: Vec<String> = next_targets.iter().map(|t| t.id.clone()).collect();
-    let mut collected_keks = collect_keks_for_link_set(exec, crypto, doc_proj, target_proj)?;
+    attachments.read(
+        ports,
+        document_id,
+        &parsed.org_id,
+        doc_proj,
+        ask_again,
+        now_iso,
+    )?;
+    let target_wrap = target_wrap_from_container_projection(&target_proj)?;
+    let target_path_refs = container_path_refs(&target_proj)?;
+    let (next_targets, next_linked_ids) = resolve_next_link_targets(
+        doc_proj,
+        parsed.doc_state,
+        op,
+        target_container_id,
+        &target_wrap,
+    )?;
+    let mut collected_keks =
+        collect_keks_for_link_set(ports.exec, ports.crypto, doc_proj, &target_proj)?;
     let blob_rewraps = prepare_blob_rewraps(
-        storage,
-        client,
-        crypto,
-        rng,
-        exec.caller_keys(),
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.exec.caller_keys(),
         doc_proj,
         document_id,
+        &parsed.org_id,
+        &parsed.current_linked,
         &next_targets,
         &mut collected_keks,
-        force_list_attachments,
+        attachments,
     )?;
     let (auth_path_refs, auth_hashes) =
         authorizing_path_refs_for_link_set(doc_proj, op, target_container_id)?;
     let (body, signed_event, next_manifest_hash, next_manifest_bundle) = sign_link_set_event(
-        exec,
-        rng,
+        ports.exec,
+        ports.rng,
         document_id,
         op,
         parsed,
@@ -271,9 +282,9 @@ where
         now_iso,
     )?;
     let (request_bundle, final_ck_epoch) = build_link_set_content_key_bundle(
-        client,
-        crypto,
-        rng,
+        ports.client,
+        ports.crypto,
+        ports.rng,
         LinkSetBundleSpec {
             document_id,
             org_id: &parsed.org_id,
@@ -286,7 +297,7 @@ where
             next_targets: &next_targets,
             collected_keks: &collected_keks,
             auth_hashes,
-            author: exec.author(),
+            author: ports.exec.author(),
             now_iso,
         },
     )?;
@@ -295,7 +306,7 @@ where
         target_container_id,
         op,
         doc_proj,
-        target_proj,
+        &target_proj,
         &next_manifest_bundle,
         &next_manifest_hash,
         &next_targets,
@@ -380,26 +391,30 @@ where
     let path = format!("/documents/{document_id}/{}", op.route());
     let mut conflicts = 0_usize;
     let mut evidence = Evidence::Cached;
+    let mut attachments = LinkedAttachments::default();
+    let evict = |exec: &mut DefaultSyncLaneExecutor| {
+        exec.remove_verified_doc_projection(document_id);
+        exec.remove_verified_container_projection(target_container_id);
+    };
+    let mut ports = MutationPorts {
+        exec,
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+    };
     loop {
         let may_use_cache = evidence == Evidence::Cached;
-        let checked = evidence.held(exec, document_id, target_container_id);
-        let doc_proj = load_current_document(
-            exec,
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            document_id,
-            may_use_cache,
-            now_iso,
-        )?;
+        let checked = evidence.held(ports.exec, document_id, target_container_id);
+        let (doc_proj, doc_from_cache) =
+            load_current_document(&mut ports, document_id, may_use_cache, now_iso)?;
         let parsed = parse_doc_link_state(&doc_proj)?;
-        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
+        if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
         if let Some(idempotent) = check_idempotent_link_set(
-            storage,
+            ports.storage,
             document_id,
             target_container_id,
             op,
@@ -409,68 +424,61 @@ where
             return Ok(idempotent);
         }
         let target_proj = load_target_container_projection(
-            exec,
-            storage,
-            client,
-            held,
+            &mut ports,
             target_container_id,
             may_use_cache,
             now_iso,
         )?;
-        let mut ports = MutationPorts {
-            exec: &mut *exec,
-            storage: &mut *storage,
-            client: &mut *client,
-            crypto,
-            rng: &mut *rng,
-            held: &mut *held,
-        };
         match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
             Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
                 let folders = [&doc_proj, &target_proj];
                 let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
                 evidence = next.ok_or(denied)?;
-                exec.remove_verified_doc_projection(document_id);
-                exec.remove_verified_container_projection(target_container_id);
+                evict(ports.exec);
                 continue;
             }
             access => access?,
         }
-        let target_proj = match op {
-            // Nothing is encrypted for the folder that the document leaves.
-            DocumentLinkSetOp::Unlink => target_proj,
-            DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
-        };
-        let sub = prepare_link_set_submission(
-            exec,
-            storage,
-            client,
-            crypto,
-            rng,
+        let sub = match prepare_link_set_submission(
+            &mut ports,
             document_id,
             target_container_id,
             op,
             &doc_proj,
-            &target_proj,
+            target_proj,
             &parsed,
+            &mut attachments,
             !may_use_cache,
             now_iso,
-        )?;
+        ) {
+            Ok(sub) => sub,
+            Err(SyncError::Crypto(_) | SyncError::Keying(_)) if doc_from_cache => {
+                evidence = evidence.max(Evidence::Served);
+                evict(ports.exec);
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         // Signing took reads, and the user goes on working meanwhile.
-        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
+        if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
-        match client.post_json(&path, Some(&sub.req_body), true) {
+        match ports.client.post_json(&path, Some(&sub.req_body), true) {
             Ok(_) => {
-                return commit_link_set_success(exec, storage, document_id, sub, now_iso);
+                return commit_link_set_success(
+                    ports.exec,
+                    ports.storage,
+                    document_id,
+                    sub,
+                    now_iso,
+                );
             }
             Err(SyncError::HttpStatus { status: 409, .. })
                 if conflicts + 1 < MAX_LINK_SET_ATTEMPTS =>
             {
                 conflicts += 1;
                 evidence = evidence.max(Evidence::Served);
-                exec.remove_verified_doc_projection(document_id);
-                exec.remove_verified_container_projection(target_container_id);
+                evict(ports.exec);
             }
             Err(err) => return Err(err),
         }

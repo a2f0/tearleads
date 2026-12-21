@@ -91,6 +91,7 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     parent_id: Option<String>,
     container_id: Option<String>,
     reset_backoff: bool,
+    retry_item_id: Option<&str>,
 ) -> Result<&'a WasmSyncRuntime, (&'static str, String)> {
     if parent_id.is_some() && container_id.is_some() {
         return Err(crate::cmd_errors::err_msg(
@@ -99,6 +100,9 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
         ));
     }
     let runtime = state.require_sync_mut()?;
+    if let Some(id) = retry_item_id {
+        runtime.wake_item_for_manual_retry(host, id)?;
+    }
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {

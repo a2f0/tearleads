@@ -3,7 +3,7 @@
 //! `BulkCryptoPort` + `RngPort` + `ClockPort` + `SeedAssetSource`, plus
 //! founding-seed verification (`foundingSeed.ts`).
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{
@@ -395,7 +395,7 @@ fn seed_folder_contents_local<S, B, A>(
     assets: &LoadedContinuityAssets,
     folders: &[ContinuityFolder],
     prefix: &str,
-    folder_ids_by_path: &BTreeMap<String, String>,
+    folder_ids_by_path: &StringMap<String>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,

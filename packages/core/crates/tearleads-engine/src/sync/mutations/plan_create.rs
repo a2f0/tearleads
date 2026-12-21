@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
@@ -158,18 +160,18 @@ pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: R
         &signed.event_hash,
         Some(parent.key_epoch_id),
     );
-    let request = json!({
-        "body": body,
-        "event": signed.event,
-        "expectedManifestHash": derived.manifest_hash,
-        "keyEpoch": key_epoch,
+    let request = crate::json_obj! {
+        "body": &body,
+        "event": &signed.event,
+        "expectedManifestHash": &derived.manifest_hash,
+        "keyEpoch": &key_epoch,
         "keyring": Value::Null,
         "parentContainerPathRefs": path_refs_from_bundles(parent.path)?,
         "parentKekRef": parent_kek_ref_from_level(parent.kek)?,
         "predecessorBridge": Value::Null,
         "principalPolicyRefs": collect_policy_refs_for_paths(&[parent.path], input.group_policies, &extra_policies),
-        "wraps": wraps,
-    });
+        "wraps": &wraps,
+    };
     assemble_create_plan(CreatePlanParts {
         container_id,
         organization_id: parent.organization_id.to_owned(),
@@ -199,11 +201,11 @@ pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: R
             .get("policyEvidence")
             .cloned()
             .unwrap_or_else(|| {
-                json!({
+                crate::json_obj! {
                     "organization": Value::Null,
-                    "organizationPayloads": [],
-                    "groups": [],
-                })
+                    "organizationPayloads": crate::json_arr![],
+                    "groups": crate::json_arr![],
+                }
             }),
     })
 }

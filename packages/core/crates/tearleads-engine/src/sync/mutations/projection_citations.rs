@@ -57,13 +57,13 @@ pub(super) fn node_descends_from(
     floor: &VerifiedContainerNode,
 ) -> bool {
     let mut current = Some(head);
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen = tearleads_core::canonical::StringSet::new();
     while let Some(node) = current {
         if node.manifest_hash == floor.manifest_hash {
             return true;
         }
         if node.epoch < floor.epoch
-            || !seen.insert(node.manifest_hash.as_str())
+            || !seen.insert_str(node.manifest_hash.as_str())
             || seen.len() >= MAX_HISTORY_CHAIN_STEPS
         {
             return false;
@@ -112,10 +112,10 @@ pub(super) fn resolve_cited_ancestor_nodes<'a>(
     memo: &'a VerificationMemo,
 ) -> Result<Vec<&'a VerifiedContainerNode>, SyncError> {
     let mut reversed: Vec<&'a VerifiedContainerNode> = Vec::new();
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen = tearleads_core::canonical::StringSet::new();
     let mut cursor: Option<&str> = Some(leaf_parent_id);
     while let Some(cid) = cursor {
-        if !seen.insert(cid) || reversed.len() >= MAX_CONTAINER_PATH_LENGTH {
+        if !seen.insert_str(cid) || reversed.len() >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::ObjectMismatch,
                 format!("cited container ancestor path is cyclic or too deep at {cid}"),

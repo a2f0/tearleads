@@ -413,7 +413,10 @@ fn build_validated_seed_loro<R: RngPort + ?Sized>(
     };
     for row in &spec.rows {
         let row_id = random_uuid_v4(rng)?;
-        upsert_document_row(&doc, &row_id, row, &attr)
+        let row_map = tearleads_core::canonical::StringMap::from_pairs(
+            row.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
+        upsert_document_row(&doc, &row_id, &row_map, &attr)
             .map_err(|e| CliError::Runtime(e.to_string()))?;
     }
     let raw_fields = read_raw_structured_fields(&doc);

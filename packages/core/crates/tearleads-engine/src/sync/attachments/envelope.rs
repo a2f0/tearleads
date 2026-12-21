@@ -383,6 +383,30 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
     expected_epoch: u32,
     encrypted_bytes: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, SyncError> {
+    let mut plaintext = Zeroizing::new(Vec::new());
+    open_blob_v2_chunks(
+        crypto,
+        blob_dek,
+        organization_id,
+        expected_blob_id,
+        expected_epoch,
+        encrypted_bytes,
+        Some(&mut plaintext),
+    )?;
+    Ok(plaintext)
+}
+
+/// Validates envelope metadata and opens every chunk, appending decrypted bytes to
+/// `plaintext` when provided (or discarding each chunk immediately when `None`).
+pub(crate) fn open_blob_v2_chunks<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    blob_dek: &[u8; 32],
+    organization_id: &str,
+    expected_blob_id: &str,
+    expected_epoch: u32,
+    encrypted_bytes: &[u8],
+    mut plaintext: Option<&mut Vec<u8>>,
+) -> Result<(), SyncError> {
     let parsed = parse_blob_v2_envelope(encrypted_bytes)?;
     let hdr = &parsed.header;
     if hdr.blob_id != expected_blob_id
@@ -416,9 +440,11 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
         hdr.content_key_epoch,
         &hdr.content_record_id,
     )?;
-    let plain_cap = usize::try_from(hdr.byte_length)
-        .map_err(|_| SyncError::crypto("blob plaintext size exceeds memory"))?;
-    let mut plaintext = Zeroizing::new(Vec::with_capacity(plain_cap));
+    if let Some(buf) = plaintext.as_deref_mut() {
+        let plain_cap = usize::try_from(hdr.byte_length)
+            .map_err(|_| SyncError::crypto("blob plaintext size exceeds memory"))?;
+        buf.reserve(plain_cap);
+    }
     let mut pos = parsed.payload_offset;
     let cs_u64 = u64::try_from(hdr.chunk_size).unwrap_or(1);
 
@@ -454,8 +480,10 @@ pub fn decrypt_blob_v2_bytes<C: BulkCryptoPort + ?Sized>(
         if u64::try_from(opened.len()).unwrap_or(u64::MAX) != chunk_plain_len {
             return Err(SyncError::crypto("decrypted blob chunk length mismatch"));
         }
-        plaintext.extend_from_slice(&opened);
+        if let Some(buf) = plaintext.as_deref_mut() {
+            buf.extend_from_slice(&opened);
+        }
         pos += ct_len;
     }
-    Ok(plaintext)
+    Ok(())
 }

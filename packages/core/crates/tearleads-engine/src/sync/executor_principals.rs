@@ -2,7 +2,9 @@
 //! and caller group ML-KEM-1024 unwrap keys from live container/document
 //! writer projections (`GET /principals/group/{id}/policy`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
@@ -50,13 +52,14 @@ pub(super) struct StagedGroupPolicyWarmup {
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
     /// Verified policies to store if their checkpoint is.
     pub(super) histories: Vec<PrincipalPolicyBundle>,
-    pub(super) authority_parents: BTreeMap<String, String>,
+    pub(super) authority_parents: StringMap<String>,
     /// For the root folders that this device has not seen before.
     pub(super) founders: Founders,
     /// Unpinned policy signers held until their policy is retained and committed.
     pub(super) policy_signers: HeldPeople,
-    /// Verified `(principal_type, principal_id)` -> held signer user IDs.
-    pub(super) policy_signer_refs: BTreeMap<(&'static str, String), BTreeSet<String>>,
+    /// Verified `"{principal_type}:{principal_id}"` -> held signer user IDs.
+    pub(super) policy_signer_refs:
+        tearleads_core::canonical::StringMap<tearleads_core::canonical::StringSet>,
 }
 
 impl StagedGroupPolicyWarmup {
@@ -186,7 +189,7 @@ pub(super) fn group_epoch_id(pid: &str, key_epoch: u64, state_hash: &str) -> Str
 
 fn missing_held_identities(
     member_user_ids: &[String],
-    member_identities: &BTreeMap<String, String>,
+    member_identities: &StringMap<String>,
     held: &HeldPeople,
 ) -> bool {
     held.iter().any(|person| {
@@ -399,12 +402,10 @@ pub(super) fn unwrap_matching_member_envelope(
     Ok(None)
 }
 
-type PolicyHeadKey = (u64, u64, String, String);
-
 fn head_json_from_policy_state(
     state: &Value,
     expected_principal_id: &str,
-) -> Result<(Value, PolicyHeadKey), SyncError> {
+) -> Result<(Value, String), SyncError> {
     let version = state
         .get("version")
         .and_then(Value::as_u64)
@@ -431,10 +432,11 @@ fn head_json_from_policy_state(
         "stateHash": state_hash,
         "keyFingerprint": key_fp,
     });
-    Ok((
-        head,
-        (version, key_epoch, state_hash.to_owned(), key_fp.to_owned()),
-    ))
+    let key = format!(
+        "{version}:{key_epoch}:{}:{state_hash}{key_fp}",
+        state_hash.len()
+    );
+    Ok((head, key))
 }
 
 /// Builds a `PrincipalPolicyExternalAuthority` JSON object from a verified
@@ -449,7 +451,7 @@ pub(super) fn build_external_authority_json(
     let cur_proj = bundle
         .get("currentProjection")
         .ok_or_else(|| SyncError::protocol("authority bundle missing currentProjection"))?;
-    let mut seen = BTreeSet::new();
+    let mut seen = tearleads_core::canonical::StringSet::new();
     let mut states = Vec::new();
     if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
         for entry in prev {

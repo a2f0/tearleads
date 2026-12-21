@@ -2,7 +2,7 @@
 //! history, blame, and backfill commands in `tearleads-engine-wasm`.
 
 #[cfg(test)]
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use serde_json::Value;
@@ -49,26 +49,26 @@ pub(crate) use json_parsers::{
 #[cfg(test)]
 mod json_parsers {
     use super::{
-        AttachmentBlobProjectionRecord, BTreeMap, DocumentAttachment, DocumentAttributionInterval,
-        DocumentRowAttribution, DocumentSessionCommitMode, DocumentSessionEdit, TextSpliceEncoding,
-        Value, opt_bool, opt_str, parse_byte_length, req_str,
+        AttachmentBlobProjectionRecord, DocumentAttachment, DocumentAttributionInterval,
+        DocumentRowAttribution, DocumentSessionCommitMode, DocumentSessionEdit, StringMap,
+        TextSpliceEncoding, Value, opt_bool, opt_str, parse_byte_length, req_str,
     };
 
     #[inline(never)]
     pub(crate) fn parse_string_map(
         raw: Option<&Value>,
         field: &str,
-    ) -> Result<BTreeMap<String, String>, (&'static str, String)> {
+    ) -> Result<StringMap<String>, (&'static str, String)> {
         let Some(val) = raw else {
-            return Ok(BTreeMap::new());
+            return Ok(StringMap::new());
         };
         if val.is_null() {
-            return Ok(BTreeMap::new());
+            return Ok(StringMap::new());
         }
         let Some(obj) = val.as_object() else {
             return Err(("invalid_params", format!("'{field}' must be an object")));
         };
-        let mut out = BTreeMap::new();
+        let mut out = StringMap::new();
         for (k, v) in obj {
             let Some(s) = v.as_str() else {
                 return Err(("invalid_params", format!("'{field}.{k}' must be a string")));

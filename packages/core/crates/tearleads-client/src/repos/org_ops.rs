@@ -2,7 +2,9 @@
 //! `organization_sync_pauses`, `organization_sync_resume_resets`, and
 //! `organization_data_usage_snapshots`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -333,7 +335,7 @@ pub struct OrgSyncPauseState {
     /// Currently paused organization ids.
     pub paused: BTreeSet<String>,
     /// Pending resume-reset nonces keyed by `organization_id`.
-    pub resume_resets: BTreeMap<String, String>,
+    pub resume_resets: StringMap<String>,
 }
 
 /// Reads both `organization_sync_pauses` and `organization_sync_resume_resets`.
@@ -362,7 +364,7 @@ pub fn read_org_sync_pause_state<S: StoragePort + ?Sized>(
             "organization_id",
         )?);
     }
-    let mut resume_resets = BTreeMap::new();
+    let mut resume_resets = StringMap::new();
     for row in &resets_res.rows {
         let org_id = req_text(row, "organization_sync_resume_resets", "organization_id")?;
         let nonce = req_text(row, "organization_sync_resume_resets", "resume_nonce")?;

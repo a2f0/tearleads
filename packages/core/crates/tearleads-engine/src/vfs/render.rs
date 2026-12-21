@@ -136,7 +136,8 @@ pub(super) fn list_attachment_entries<S: StoragePort + ?Sized>(
     doc: &DocumentProjectionRecord,
 ) -> Result<Vec<(String, AttachmentBlobProjectionRecord)>, VfsError> {
     let live = list_live_attachment_projections(storage, &doc.local_id)?;
-    let mut names_by_slot: BTreeMap<String, String> = BTreeMap::new();
+    let mut names_by_slot: tearleads_core::canonical::StringMap<String> =
+        tearleads_core::canonical::StringMap::new();
     let reconstructed = reconstruct_document_from_storage(storage, "documents", &doc.local_id, 1)?;
     for att in list_document_attachments(&reconstructed.doc) {
         names_by_slot.insert(att.slot_id, att.name);
@@ -174,7 +175,14 @@ pub(super) fn render_document_bytes<S: StoragePort + ?Sized>(
             let fields = raw_fields_to_json(read_raw_structured_fields(doc));
             let rows: Vec<Value> = list_document_rows(doc)
                 .into_iter()
-                .map(|r| json!({ "id": r.id, "fields": r.fields }))
+                .map(|r| {
+                    let row_fields: serde_json::Map<String, Value> = r
+                        .fields
+                        .into_iter()
+                        .map(|(k, v)| (k, Value::String(v)))
+                        .collect();
+                    json!({ "id": r.id, "fields": row_fields })
+                })
                 .collect();
             let attachments: Vec<Value> = list_document_attachments(doc)
                 .into_iter()

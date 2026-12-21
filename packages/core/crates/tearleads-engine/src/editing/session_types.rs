@@ -1,7 +1,7 @@
 //! Types and metadata helpers for interactive CRDT document editing sessions
 //! across all 26 registered Tearleads document kinds.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use loro::{LoroDoc, LoroValue, PeerID, ValueOrContainer};
 
@@ -180,9 +180,9 @@ pub struct OpenDocumentSessionOptions {
     /// Initial plain text written only on brand-new creation.
     pub initial_text: Option<String>,
     /// Initial structured fields written only on brand-new creation.
-    pub initial_fields: BTreeMap<String, String>,
+    pub initial_fields: StringMap<String>,
     /// Initial rows written only on brand-new creation.
-    pub initial_rows: Vec<(String, BTreeMap<String, String>, DocumentRowAttribution)>,
+    pub initial_rows: Vec<(String, StringMap<String>, DocumentRowAttribution)>,
     /// Initial custom icon written only on brand-new creation.
     pub initial_icon: Option<String>,
     /// Optional seed tag written only on brand-new creation.
@@ -209,7 +209,7 @@ impl OpenDocumentSessionOptions {
             create_if_missing: true,
             defer_initial_update: false,
             initial_text: None,
-            initial_fields: BTreeMap::new(),
+            initial_fields: StringMap::new(),
             initial_rows: Vec::new(),
             initial_icon: None,
             initial_seed_tag: None,
@@ -287,7 +287,7 @@ pub enum DocumentSessionEdit {
         /// Stable row identifier (`@id`).
         row_id: String,
         /// Non-metadata row cell values.
-        fields: BTreeMap<String, String>,
+        fields: StringMap<String>,
         /// When `true`, deletes user cells omitted from `fields` (matching `replaceDocumentRowFields`).
         replace_all_fields: bool,
         /// Writer attribution metadata (`user_id`, `at`).
@@ -388,7 +388,7 @@ pub struct DocumentSessionSnapshot {
     /// Plain body text from `LoroText("text")`.
     pub text: String,
     /// Normalized structured fields produced by the kind's projector.
-    pub structured_fields: BTreeMap<String, String>,
+    pub structured_fields: StringMap<String>,
     /// Ordered rows from `LoroList("rows")`.
     pub rows: Vec<DocumentRow>,
     /// Ordered attachments from `LoroMap("content")`.

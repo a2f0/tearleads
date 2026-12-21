@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_core::canonical::{StringMap, collect_btree_set};
+use tearleads_core::canonical::StringMap;
 
 use super::super::{SyncError, WriterKeyMap};
 use super::ack_verify::req_str;
@@ -137,10 +137,12 @@ impl Signatures {
     }
 
     /// The IDs of everybody who signed.
-    pub(in crate::sync) fn signers(&self) -> BTreeSet<&str> {
+    pub(in crate::sync) fn signers(&self) -> tearleads_core::canonical::StringSet {
         let folders = self.folders.iter();
         let of_folders = folders.map(|(_, state)| state.signer_user_id.as_str());
-        collect_btree_set(of_folders.chain(self.writers.iter().map(String::as_str)))
+        of_folders
+            .chain(self.writers.iter().map(String::as_str))
+            .collect()
     }
 
     /// What the folder states that somebody else signed say of `user_id`.
@@ -159,21 +161,10 @@ impl Signatures {
         groups: &'s StringMap<GroupPrincipalPolicyRef>,
         allow_signer: impl Fn(&str) -> bool,
     ) -> Vec<Named<'s>> {
-        let text = |value: &'s Value, field: &str| value.get(field).and_then(Value::as_str);
         let folders = self.folders.iter().map(|(_, folder)| folder);
         let mut named = Vec::new();
         for folder in folders.filter(|folder| allow_signer(&folder.signer_user_id)) {
-            for head in list_in(&folder.state, "referencedUserDeviceHeads") {
-                if text(head, "userId") == Some(user_id) {
-                    let state = text(head, "userDeviceStateHash").unwrap_or_default();
-                    named.push(Named::Devices(state));
-                }
-            }
-            for head in list_in(&folder.state, "referencedPrincipalHeads") {
-                let group = text(head, "principalId").and_then(|id| groups.get(id));
-                let identity = group.and_then(|it| it.identity_at_referenced_head(head, user_id));
-                named.extend(identity.map(Named::Identity));
-            }
+            collect_named_from_state(&folder.state, user_id, groups, &mut named);
         }
         named
     }
@@ -187,6 +178,131 @@ impl Signatures {
                 && folder.parent_id.is_none()
         })
     }
+}
+
+fn collect_named_from_state<'s>(
+    state: &'s Value,
+    user_id: &str,
+    groups: &'s StringMap<GroupPrincipalPolicyRef>,
+    named: &mut Vec<Named<'s>>,
+) {
+    let text = |value: &'s Value, field: &str| value.get(field).and_then(Value::as_str);
+    for head in list_in(state, "referencedUserDeviceHeads") {
+        if text(head, "userId") == Some(user_id) {
+            let device_state = text(head, "userDeviceStateHash").unwrap_or_default();
+            named.push(Named::Devices(device_state));
+        }
+    }
+    for head in list_in(state, "referencedPrincipalHeads") {
+        let group = text(head, "principalId").and_then(|id| groups.get(id));
+        let identity = group.and_then(|it| it.identity_at_referenced_head(head, user_id));
+        named.extend(identity.map(Named::Identity));
+    }
+}
+
+/// Folder manifest hashes cited directly by an already-verified document's
+/// `contentKeyBundle` and committed `documentManifest` -> `previousManifestHash` chain.
+pub(in crate::sync) fn collect_document_cited_folder_hashes<'s>(
+    document: &'s Value,
+    docs: &StringMap<&'s Value>,
+) -> Vec<&'s str> {
+    let mut hashes = Vec::new();
+    if let Some(bundle) = document.get("contentKeyBundle")
+        && let Ok(cited) = cited_folder_hashes(bundle)
+    {
+        hashes.extend(cited);
+    }
+    let mut doc_seen = tearleads_core::canonical::StringSet::new();
+    let mut next_doc = document.get("documentManifest").and_then(hash_of);
+    while let Some(mh) = next_doc.filter(|mh| doc_seen.insert_str(mh)) {
+        let Some(&doc_state) = docs.get(mh) else {
+            break;
+        };
+        if let Some(event) = doc_state.pointer("/event/event") {
+            for dep in list_in(event, "dependencyManifestHashes") {
+                if let Some(dep_mh) = dep.as_str().filter(|s| !s.is_empty()) {
+                    hashes.push(dep_mh);
+                }
+            }
+        }
+        if let Some(target_mh) = doc_state
+            .pointer("/event/body/containerManifestHash")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            hashes.push(target_mh);
+        }
+        next_doc = doc_state
+            .pointer("/state/previousManifestHash")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+    }
+    hashes
+}
+
+/// What the verified folder states that an already-verified document projection
+/// rests on (within `organization_id`, signed by somebody other than `user_id`)
+/// say of `user_id`.
+pub(in crate::sync) fn named_in_verified_document<'s>(
+    document: &'s Value,
+    organization_id: &str,
+    user_id: &str,
+    groups: &'s StringMap<GroupPrincipalPolicyRef>,
+) -> Vec<Named<'s>> {
+    let (docs, ctrs) = super::super::cited_paths::index_all_verified_projection_manifests(document);
+    let mut stack: Vec<&'s str> = PRESENT_FOLDERS
+        .into_iter()
+        .flat_map(|field| on_paths(document, field))
+        .filter_map(hash_of)
+        .collect();
+    stack.extend(collect_document_cited_folder_hashes(document, &docs));
+    let mut visited = tearleads_core::canonical::StringSet::new();
+    let mut named = Vec::new();
+    while let Some(mh) = stack.pop() {
+        if !visited.insert_str(mh) {
+            continue;
+        }
+        let Some(&bundle) = ctrs.get(mh) else {
+            continue;
+        };
+        if bundle
+            .pointer("/state/organizationId")
+            .and_then(Value::as_str)
+            != Some(organization_id)
+        {
+            continue;
+        }
+        let signer = bundle
+            .pointer("/event/event/signerUserId")
+            .and_then(Value::as_str);
+        if signer.is_some_and(|s| s != user_id)
+            && let Some(state) = bundle.get("state")
+        {
+            collect_named_from_state(state, user_id, groups, &mut named);
+        }
+        for edge in [
+            bundle.pointer("/event/event/previousManifestHash"),
+            bundle.pointer("/state/previousManifestHash"),
+            bundle.pointer("/event/body/parentManifestHash"),
+            bundle.pointer("/state/parentManifestHash"),
+        ] {
+            if let Some(dep) = edge.and_then(Value::as_str).filter(|s| !s.is_empty())
+                && !visited.contains(dep)
+            {
+                stack.push(dep);
+            }
+        }
+        if let Some(event) = bundle.pointer("/event/event") {
+            for dep in list_in(event, "dependencyManifestHashes") {
+                if let Some(dep_mh) = dep.as_str().filter(|s| !s.is_empty())
+                    && !visited.contains(dep_mh)
+                {
+                    stack.push(dep_mh);
+                }
+            }
+        }
+    }
+    named
 }
 
 /// Where a document names the present states of its folders.
@@ -246,8 +362,8 @@ fn mark_later_folders(projection: &Value, memo: &VerificationMemo, used: &mut BT
 
 /// Whether `hash` is in `used`, or came after a state in `used`.
 fn came_after(hash: &str, memo: &VerificationMemo, used: &BTreeSet<String>) -> bool {
-    let (mut at, mut seen) = (Some(hash), BTreeSet::new());
-    while let Some(hash) = at.filter(|hash| seen.insert(*hash)) {
+    let (mut at, mut seen) = (Some(hash), tearleads_core::canonical::StringSet::new());
+    while let Some(hash) = at.filter(|hash| seen.insert_str(hash)) {
         if used.contains(hash) {
             return true;
         }

@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_proto::Message as _;
@@ -410,7 +408,8 @@ fn security_incidents_reject_future_clock_forged_ids_and_duplicate_columns() {
             )
         })
         .collect();
-    let kept = retain_security_incident_rows(&many, &HashSet::new()).unwrap();
+    let kept =
+        retain_security_incident_rows(&many, &tearleads_core::canonical::StringSet::new()).unwrap();
     assert_eq!(kept.len(), 1_000);
 
     // Duplicate column in proto row is rejected at RPC decode boundary.

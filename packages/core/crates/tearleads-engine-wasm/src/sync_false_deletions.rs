@@ -1,9 +1,10 @@
 //! Session-scoped orchestration for checking contradicted deletion records.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::false_deletions::list_contradicted_deletions;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_engine::sync::false_deletions::{
@@ -31,17 +32,15 @@ impl WasmSyncRuntime {
         storage: &mut S,
         skip_orgs: &BTreeSet<String>,
     ) {
-        let mut by_org: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut by_org: StringMap<Vec<String>> = StringMap::new();
         for it in list_contradicted_deletions(storage).unwrap_or_default() {
             if !self
                 .unsettled_deletion_orgs
                 .contains(&it.known_organization_id)
                 && !skip_orgs.contains(&it.known_organization_id)
+                && let Some(docs) = by_org.get_or_insert_default(&it.known_organization_id)
             {
-                by_org
-                    .entry(it.known_organization_id)
-                    .or_default()
-                    .push(it.document_id);
+                docs.push(it.document_id);
             }
         }
         let mut used_docs = BTreeSet::new();

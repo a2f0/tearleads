@@ -40,8 +40,8 @@ pub use super::containers_docs::{
 use super::containers_membership::validate_root_ids_page_items;
 pub use super::containers_membership::{
     ParentLaneMode, ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweep,
-    RootMembershipSweepEvent, RootMembershipSweepPhase, needs_full_root_fallback_for_ids_item,
-    transition_root_membership_sweep,
+    RootMembershipSweepEvent, RootMembershipSweepPhase, RootSweepReconcileOutcome,
+    needs_full_root_fallback_for_ids_item, transition_root_membership_sweep,
 };
 pub use super::containers_root_crawl::{
     MembershipLanePageAction, RootMembershipStepCtx, apply_reconcile_outcome_to_crawl,

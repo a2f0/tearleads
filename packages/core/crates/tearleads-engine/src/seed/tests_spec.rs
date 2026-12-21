@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 use tearleads_client::repos::history::get_history_checkpoint;
 
@@ -316,7 +314,7 @@ fn collaborative_note_and_file_addition_helpers_are_idempotent() {
     assert_eq!(append_note_addition("Line 1\nLine 2", "Line 2"), None);
     assert_eq!(append_note_addition("", "First"), Some("First".to_owned()));
 
-    let mut current_fields = BTreeMap::new();
+    let mut current_fields = tearleads_core::canonical::StringMap::new();
     current_fields.insert("notes".to_owned(), "Final value".to_owned());
 
     let mut add1_fields = OrderedFields::new();

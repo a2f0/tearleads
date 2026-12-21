@@ -2,7 +2,7 @@
 //! `eyeglass_prescription`, `tool`, `appliance`, `vehicle`), `todo_list` due
 //! dates, and `calendar` event sources.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use crate::persistence::calendar::{
     CalendarItemInput, CalendarSourceMetadata, NormalizedCalendarProjection,
@@ -17,7 +17,7 @@ use super::secrets_health::row_cell;
 pub(super) fn extract_tracker_calendar(
     kind: &str,
     title: &str,
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     rows: &[ProjectorRow],
 ) -> Option<NormalizedCalendarProjection> {
     match kind {
@@ -192,7 +192,7 @@ fn build_calendar_event_item(
 }
 
 fn extract_calendar_source(
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     rows: &[ProjectorRow],
 ) -> NormalizedCalendarProjection {
     let raw_color = fields.get("color").map_or("", String::as_str).trim();

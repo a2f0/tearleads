@@ -17,7 +17,7 @@ use super::executor_principals::StagedGroupPolicyWarmup;
 use super::group_owners::check_stored_group_owners;
 use super::held_people::HeldPeople;
 use super::mutations::GroupPrincipalPolicyRef;
-use super::mutations::projection_signers::Signatures;
+use super::mutations::projection_signers::{Signatures, named_in_verified_document};
 use super::named_identity::have_had;
 use super::recipient_checkpoints::Recipient;
 use super::remote_reset::run_sync_savepoint;
@@ -108,6 +108,41 @@ impl VouchedUsers {
             if has_corroboration {
                 let _ = corroborated.insert(user_id.to_owned());
             }
+        }
+        Ok(Self {
+            users,
+            corroborated,
+        })
+    }
+
+    /// Those of `held` whom the verified folders of `document` vouch for (such as
+    /// unpinned attachment signers on an already-verified document). Every person in
+    /// `held` must be named by another signer in `document`'s folders and match every
+    /// reference; no first-sight root exception applies here.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Keying`] if nobody names one of them, or names somebody else.
+    pub(super) fn compared_for_document(
+        document: &Value,
+        organization_id: &str,
+        held: &HeldPeople,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<Self, SyncError> {
+        let mut users = BTreeSet::new();
+        let mut corroborated = BTreeSet::new();
+        for person in held.iter() {
+            let user_id = person.user_id();
+            let named = named_in_verified_document(document, organization_id, user_id, groups);
+            if named.is_empty() || !named.into_iter().all(|it| person.matches(it)) {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::HashMismatch,
+                    format!(
+                        "the identity served for user {user_id} is not the one that folders name"
+                    ),
+                )));
+            }
+            let _ = users.insert(user_id.to_owned());
+            let _ = corroborated.insert(user_id.to_owned());
         }
         Ok(Self {
             users,
@@ -206,7 +241,7 @@ pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
 /// Outcome of accepting a verified primary projection and its batch extras.
 pub(super) struct AcceptedServed {
     pub(super) extras: Vec<(String, Value)>,
-    pub(super) group_refs: BTreeSet<(String, String)>,
+    pub(super) group_refs: Vec<(String, String)>,
     pub(super) vouched: VouchedUsers,
     pub(super) disproved: BTreeSet<String>,
 }
@@ -242,7 +277,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         env.now_iso,
     )?;
     let mut vouched = VouchedUsers::compared_one(&primary, held, groups)?;
-    let mut group_refs: BTreeSet<(String, String)> = primary
+    let mut group_refs: Vec<(String, String)> = primary
         .group_refs()
         .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
         .collect();

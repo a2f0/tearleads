@@ -12,6 +12,8 @@ use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
 /// `local_intents.hold_kind` marker for a move cancelled by the user until verified.
 pub const CANCELLED_HOLD_KIND: &str = "cancelled";
+/// `local_intents.hold_kind` marker for a refused folder move woken for one retry.
+pub const WOKEN_REFUSED_MOVE_HOLD_KIND: &str = "woken_refused_move";
 
 /// Closed lane identifiers for `local_intents`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

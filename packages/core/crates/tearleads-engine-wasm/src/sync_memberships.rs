@@ -2,7 +2,9 @@
 //! application driven by `known_containers_ack` revision mismatches and
 //! `organization_memberships_changed` WebSocket hints.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use serde_json::Value;
 #[cfg(test)]
@@ -58,7 +60,7 @@ impl OrganizationMembershipsState {
 /// `organization_sync_pauses`.
 pub(crate) struct AppliedMembershipsPauses {
     pub(crate) paused: BTreeSet<String>,
-    pub(crate) resume_resets: BTreeMap<String, String>,
+    pub(crate) resume_resets: StringMap<String>,
     pub(crate) changed: bool,
     pub(crate) resumed_any: bool,
 }

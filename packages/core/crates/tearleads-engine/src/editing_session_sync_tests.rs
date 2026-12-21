@@ -164,7 +164,7 @@ fn batch_edit_rolls_back_atomically_on_partial_error() -> Result<(), Box<dyn std
             },
             DocumentSessionEdit::UpsertRow {
                 row_id: String::new(),
-                fields: std::collections::BTreeMap::new(),
+                fields: tearleads_core::canonical::StringMap::new(),
                 replace_all_fields: false,
                 attribution: DocumentRowAttribution {
                     user_id: "u1".to_owned(),

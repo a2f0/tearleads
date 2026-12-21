@@ -1,6 +1,7 @@
 //! Results for foreground workflows that end without their answer.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+use tearleads_engine::json_obj;
 
 use crate::commands_remote_rotation_marker::cleanup_refused_precommit;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -71,36 +72,36 @@ pub(crate) fn encode_cancelled_workflow<H: EngineHostCallbacks>(
     }
     let error = reason.message();
     match op {
-        PendingHttpOp::DocumentPullPage(p) => Some(json!({
+        PendingHttpOp::DocumentPullPage(p) => Some(json_obj! {
             "kind": "documentPullPage",
             "requestId": p.request_id,
             "ok": false,
             "error": error,
-        })),
-        PendingHttpOp::PurgeProofFetch(p) => Some(json!({
+        }),
+        PendingHttpOp::PurgeProofFetch(p) => Some(json_obj! {
             "kind": "purgeProofFetch",
             "requestId": p.request_id,
             "ok": false,
             "documentId": p.document_id,
             "error": error,
-        })),
-        PendingHttpOp::ContainerProjectionsQuery(p) => Some(json!({
+        }),
+        PendingHttpOp::ContainerProjectionsQuery(p) => Some(json_obj! {
             "kind": "containerProjectionsQuery",
             "requestId": p.workflow_request_id,
             "ok": false,
             "error": error,
-        })),
-        PendingHttpOp::DocumentAttachmentsList(p) => Some(json!({
+        }),
+        PendingHttpOp::DocumentAttachmentsList(p) => Some(json_obj! {
             "kind": "documentAttachmentsList",
             "requestId": p.request_id,
             "ok": false,
             "documentId": p.document_id,
             "error": error,
-        })),
+        }),
         PendingHttpOp::RemoteWorkflow(r) if r.is_background() => None,
         PendingHttpOp::RemoteWorkflow(r) => {
             let committed = r.server_may_have_committed();
-            Some(json!({
+            Some(json_obj! {
                 "kind": r.workflow_kind(),
                 "operation": r.operation_name(),
                 "requestId": r.workflow_id(),
@@ -108,7 +109,7 @@ pub(crate) fn encode_cancelled_workflow<H: EngineHostCallbacks>(
                 "error": error,
                 "errorCode": reason.error_code(committed),
                 "serverMayHaveCommitted": committed,
-            }))
+            })
         }
         PendingHttpOp::MintWsTicket { .. }
         | PendingHttpOp::ParentLanePage(_)

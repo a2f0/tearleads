@@ -375,10 +375,10 @@ fn assert_state_envelopes(
     let proj_arr = projection
         .as_array()
         .ok_or_else(|| SyncError::protocol("Members projection is not an array"))?;
-    let env_users: BTreeSet<&str> = tearleads_core::canonical::collect_btree_set(
-        envs.iter()
-            .filter_map(|e| e.get("userId").and_then(Value::as_str)),
-    );
+    let env_users: tearleads_core::canonical::StringSet = envs
+        .iter()
+        .filter_map(|e| e.get("userId").and_then(Value::as_str))
+        .collect();
     let exact_members = env_users.len() == proj_arr.len()
         && proj_arr.iter().all(|m| {
             m.get("userId")

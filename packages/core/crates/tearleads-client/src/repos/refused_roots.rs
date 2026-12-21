@@ -4,7 +4,7 @@
 //! has a row like any other. The row stays, because a server that is set right can
 //! serve the true folder under the same ID. Until then it is only not shown.
 
-use std::collections::{BTreeMap, BTreeSet};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::ports::StoragePort;
 
@@ -44,10 +44,16 @@ pub fn without_refused_roots<S: StoragePort + ?Sized>(
         r#"SELECT organization_id, object_id FROM "access_manifest_checkpoints"
            WHERE object_kind = 'container'"#,
     )?;
-    let organizations: BTreeSet<&str> = refused
-        .difference(&verified)
-        .map(|(organization_id, _)| organization_id.as_str())
-        .collect();
+    let mut organizations = StringSet::new();
+    for (org_id, folders) in &refused {
+        let verified_in_org = verified.get(org_id);
+        if folders
+            .iter()
+            .any(|folder_id| !verified_in_org.is_some_and(|v| v.contains(folder_id)))
+        {
+            let _ = organizations.insert(org_id.clone());
+        }
+    }
     if organizations.is_empty() {
         return Ok(containers);
     }
@@ -57,28 +63,30 @@ pub fn without_refused_roots<S: StoragePort + ?Sized>(
            WHERE document_id IS NULL AND container_id IS NOT NULL"#,
         Vec::new(),
     )?;
-    let mut with_notes = BTreeSet::new();
+    let mut with_notes = StringSet::new();
     for row in &notes.rows {
         let _ = with_notes.insert(req_text(row, "document_projection", "container_id")?);
     }
-    let parents: BTreeMap<&str, Option<&str>> = containers
-        .iter()
-        .map(|it| (it.id.as_str(), it.parent_id.as_deref()))
-        .collect();
-    let mut kept = BTreeSet::new();
+    let mut parents: StringMap<Option<&str>> = StringMap::new();
+    for container in &containers {
+        let _ = parents.insert(container.id.clone(), container.parent_id.as_deref());
+    }
+    let mut kept = StringSet::new();
     for container in &containers {
         if container.server_created_at.is_some() && !with_notes.contains(&container.id) {
             continue;
         }
         let mut next = Some(container.id.as_str());
-        while let Some(id) = next.filter(|id| kept.insert((*id).to_owned())) {
+        while let Some(id) = next.filter(|id| kept.insert_str(id)) {
             next = parents.get(id).copied().flatten();
         }
     }
     containers.retain(|it| {
-        !organizations.contains(it.organization_id.as_str())
+        !organizations.contains(&it.organization_id)
             || kept.contains(&it.id)
-            || verified.contains(&(it.organization_id.clone(), it.id.clone()))
+            || verified
+                .get(&it.organization_id)
+                .is_some_and(|folders| folders.contains(&it.id))
     });
     Ok(containers)
 }
@@ -87,12 +95,16 @@ pub fn without_refused_roots<S: StoragePort + ?Sized>(
 fn read_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
     sql: &str,
-) -> Result<BTreeSet<(String, String)>, RepoError> {
+) -> Result<StringMap<StringSet>, RepoError> {
     let found = exec_sql(storage, sql, Vec::new())?;
-    let mut folders = BTreeSet::new();
+    let mut folders: StringMap<StringSet> = StringMap::new();
     for row in &found.rows {
         let field = |name| req_text(row, "folders", name);
-        let _ = folders.insert((field("organization_id")?, field("object_id")?));
+        let org_id = field("organization_id")?;
+        let object_id = field("object_id")?;
+        if let Some(in_org) = folders.get_or_insert_default(&org_id) {
+            let _ = in_org.insert(object_id);
+        }
     }
     Ok(folders)
 }

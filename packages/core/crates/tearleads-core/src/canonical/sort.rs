@@ -102,7 +102,8 @@ where
     }
     #[cfg(target_arch = "wasm32")]
     {
-        sort_stable_by_compact(slice, cmp);
+        let mut cmp = cmp;
+        sort_stable_by_compact(slice, &mut cmp);
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -111,10 +112,8 @@ where
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
-fn sort_stable_by_compact<T, F>(slice: &mut [T], mut cmp: F)
-where
-    F: FnMut(&T, &T) -> Ordering,
-{
+#[inline(never)]
+fn sort_stable_by_compact<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
     if slice.len() <= 1 {
         return;
     }
@@ -210,12 +209,12 @@ mod tests {
         expected.sort_unstable();
         let mut compact = input.clone();
         sort_stable(&mut input);
-        sort_stable_by_compact(&mut compact, Ord::cmp);
+        sort_stable_by_compact(&mut compact, &mut Ord::cmp);
         assert_eq!(input, expected);
         assert_eq!(compact, expected);
 
         let mut stable_pairs = vec![(2, "a"), (1, "b"), (2, "c"), (1, "d")];
-        sort_stable_by_compact(&mut stable_pairs, |x, y| x.0.cmp(&y.0));
+        sort_stable_by_compact(&mut stable_pairs, &mut |x, y| x.0.cmp(&y.0));
         assert_eq!(stable_pairs, vec![(1, "b"), (1, "d"), (2, "a"), (2, "c")]);
     }
 
@@ -227,14 +226,14 @@ mod tests {
                     .map(|i| (format!("folder-{}", (i * 37 + 13) % kinds), i))
                     .collect();
                 let mut compact = edges.clone();
-                sort_stable_by_compact(&mut compact, |a, b| a.0.cmp(&b.0));
+                sort_stable_by_compact(&mut compact, &mut |a, b| a.0.cmp(&b.0));
                 let mut standard = edges.clone();
                 standard.sort_by(|a, b| a.0.cmp(&b.0));
                 assert_eq!(compact, standard);
 
                 let ids: Vec<&str> = edges.iter().map(|(id, _)| id.as_str()).collect();
                 let mut compact = ids.clone();
-                sort_stable_by_compact(&mut compact, Ord::cmp);
+                sort_stable_by_compact(&mut compact, &mut Ord::cmp);
                 let mut standard = ids.clone();
                 standard.sort_unstable();
                 assert_eq!(compact, standard);

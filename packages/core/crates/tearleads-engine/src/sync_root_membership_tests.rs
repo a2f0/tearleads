@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
@@ -176,7 +176,7 @@ fn make_authed_engine() -> SyncEngine {
             login_ws_ticket: None,
         })
         .unwrap();
-    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    engine.load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
     engine
 }
 

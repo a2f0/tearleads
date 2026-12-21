@@ -4,7 +4,7 @@
 //! `setRosterTwoFactorRequired`, `loadPolicyHistory`, and `importVerifiedUser`
 //! (delegating group commits to `commands_remote_org_groups`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
 use tearleads_engine::admin::org_create::remove_native_restore_provisioning_attempt;
@@ -21,6 +21,7 @@ use tearleads_engine::admin::org_grants::{
 use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
 use tearleads_engine::auth::register::{ProvisionOrganizationInput, provision_organization};
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -38,27 +39,27 @@ use crate::sync_effects::StepHttpPort;
 
 #[inline(never)]
 fn encode_create_org_response(resp: &CreateOrganizationResponse) -> Value {
-    json!({
-        "organizationId": resp.organization_id,
-        "userId": resp.user_id,
-        "rootContainerId": resp.root_container_id,
-        "rootMetadataDocumentId": resp.root_metadata_document_id,
+    json_obj! {
+        "organizationId": &resp.organization_id,
+        "userId": &resp.user_id,
+        "rootContainerId": &resp.root_container_id,
+        "rootMetadataDocumentId": &resp.root_metadata_document_id,
         "rootMetadataAccessEpoch": resp.root_metadata_access_epoch,
-        "rootMetadataAccessStateHash": resp.root_metadata_access_state_hash,
-        "rootBundleDigest": resp.root_bundle_digest,
-        "organizationMetadataContainerId": resp.organization_metadata_container_id,
-        "raw": resp.raw,
-    })
+        "rootMetadataAccessStateHash": &resp.root_metadata_access_state_hash,
+        "rootBundleDigest": &resp.root_bundle_digest,
+        "organizationMetadataContainerId": &resp.organization_metadata_container_id,
+        "raw": &resp.raw,
+    }
 }
 
 #[inline(never)]
 fn encode_membership(m: &OrganizationMembership) -> Value {
-    json!({
-        "organizationId": m.organization_id,
+    json_obj! {
+        "organizationId": &m.organization_id,
         "isPersonalOrganizationOwner": m.is_personal_organization_owner,
         "syncPaused": m.sync_paused,
-        "leaveRequestedAt": m.leave_requested_at,
-    })
+        "leaveRequestedAt": &m.leave_requested_at,
+    }
 }
 
 #[inline(never)]
@@ -112,21 +113,21 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             ..
         }) => {
             return Ok((
-                json!({
+                json_obj! {
                     "outcome": "failed",
                     "status": status,
                     "code": code,
                     "error": message,
-                }),
+                },
                 Vec::new(),
             ));
         }
         Err(SyncError::Port(err)) => {
             return Ok((
-                json!({
+                json_obj! {
                     "outcome": "failed",
                     "error": err.to_string(),
-                }),
+                },
                 Vec::new(),
             ));
         }
@@ -142,7 +143,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
         provisioned.primed.apply_to_executor(exec);
     }
     Ok((
-        json!({
+        json_obj! {
             "outcome": "created",
             "organizationId": provisioned.organization_id,
             "userId": provisioned.user_id,
@@ -153,7 +154,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             "rootBundleDigest": provisioned.root_bundle_digest,
             "adoptedReplacement": provisioned.adopted_replacement,
             "raw": provisioned.raw,
-        }),
+        },
         vec!["org-manager", "explorer", "system-monitor"],
     ))
 }
@@ -169,7 +170,7 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
             let list = list_organization_memberships(client)?;
             let items: Vec<Value> = list.memberships.iter().map(encode_membership).collect();
             Ok((
-                json!({ "memberships": items, "revision": list.revision }),
+                json_obj! { "memberships": items, "revision": list.revision },
                 Vec::new(),
             ))
         }
@@ -179,7 +180,7 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
         } => {
             let membership = update_organization_membership(client, organization_id, *sync_paused)?;
             Ok((
-                json!({ "membership": encode_membership(&membership) }),
+                json_obj! { "membership": encode_membership(&membership) },
                 vec!["org-manager", "system-monitor", "runtime"],
             ))
         }
@@ -193,10 +194,10 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
                 profile_document_id.as_deref(),
             )?;
             Ok((
-                json!({
+                json_obj! {
                     "organizationId": binding.organization_id,
                     "profileDocumentId": binding.profile_document_id,
-                }),
+                },
                 vec!["org-manager", "system-monitor"],
             ))
         }
@@ -213,7 +214,7 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
             )?;
             let encoded = encode_verified_roster_user(storage, organization_id, &roster)?;
             Ok((
-                json!({ "rosterUser": encoded }),
+                json_obj! { "rosterUser": encoded },
                 vec!["org-manager", "system-monitor"],
             ))
         }
@@ -226,7 +227,7 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
                 set_organization_roster_two_factor(client, organization_id, user_id, *required)?;
             let encoded = encode_verified_roster_user(storage, organization_id, &roster)?;
             Ok((
-                json!({ "rosterUser": encoded }),
+                json_obj! { "rosterUser": encoded },
                 vec!["org-manager", "system-monitor"],
             ))
         }
@@ -345,10 +346,10 @@ fn exec_org_creation<H: EngineHostCallbacks>(
                     (obj, vec!["org-manager", "explorer", "system-monitor"])
                 }
                 CreateOrganizationOutcome::StaleUserKeyEpoch => {
-                    (json!({ "outcome": "stale_user_key_epoch" }), Vec::new())
+                    (json_obj! { "outcome": "stale_user_key_epoch" }, Vec::new())
                 }
                 CreateOrganizationOutcome::CreationPurged => {
-                    (json!({ "outcome": "creation_purged" }), Vec::new())
+                    (json_obj! { "outcome": "creation_purged" }, Vec::new())
                 }
             };
             Ok((data, slices))
@@ -408,11 +409,11 @@ fn exec_complete_native_restore<H: EngineHostCallbacks>(
     }
     let removed = remove_native_restore_provisioning_attempt(storage, user_id, organization_id)?;
     Ok((
-        json!({
+        json_obj! {
             "outcome": "finalized",
             "organizationId": organization_id,
             "removed": removed,
-        }),
+        },
         Vec::new(),
     ))
 }
@@ -430,7 +431,7 @@ fn exec_leave_org<H: EngineHostCallbacks>(
         LeaveOrgPayload::Withdraw => {
             let membership = withdraw_organization_leave_request(client, organization_id)?;
             Ok((
-                json!({ "outcome": "withdrawn", "membership": encode_membership(&membership) }),
+                json_obj! { "outcome": "withdrawn", "membership": encode_membership(&membership) },
                 vec!["org-manager", "system-monitor"],
             ))
         }
@@ -438,11 +439,11 @@ fn exec_leave_org<H: EngineHostCallbacks>(
             let req = OrganizationLeaveRequest::from_json(raw)?;
             let membership = file_organization_leave_request(client, &req)?;
             Ok((
-                json!({
+                json_obj! {
                     "outcome": "filed",
                     "membership": encode_membership(&membership),
                     "leaveRequest": req.to_json(),
-                }),
+                },
                 vec!["org-manager", "system-monitor"],
             ))
         }
@@ -463,11 +464,11 @@ fn exec_leave_org<H: EngineHostCallbacks>(
             )?;
             let membership = file_organization_leave_request(client, &signed)?;
             Ok((
-                json!({
+                json_obj! {
                     "outcome": "filed",
                     "membership": encode_membership(&membership),
                     "leaveRequest": signed.to_json(),
-                }),
+                },
                 vec!["org-manager", "system-monitor"],
             ))
         }

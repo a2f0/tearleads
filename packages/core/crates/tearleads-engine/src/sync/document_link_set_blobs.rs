@@ -8,9 +8,9 @@ use zeroize::Zeroizing;
 
 use super::SyncError;
 use super::attachments::{
-    BlobAttachmentSummaryWire, BlobContentKeyTargetRef, unwrap_blob_content_key_from_targets,
-    wrap_blob_content_key_targets,
+    BlobContentKeyTargetRef, unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
 };
+use super::document_link_set::attachments::{BoundAttachment, ProvenKeys};
 use super::document_stale_heal_support::VerifiedDocWrapTarget;
 use super::http::SyncHttpClient;
 use super::mutations::wraps::CallerUnwrapKeys;
@@ -23,8 +23,11 @@ pub(super) fn wrap_missing_blob_targets<H, K, C, R>(
     caller_keys: &CallerUnwrapKeys,
     doc_proj: &Value,
     document_id: &str,
-    binding: &BlobAttachmentSummaryWire,
+    organization_id: &str,
+    attachment: &BoundAttachment,
+    proven: &mut ProvenKeys,
     missing_targets: &[&VerifiedDocWrapTarget],
+    retained_key: Option<&Zeroizing<[u8; 32]>>,
     collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     hydrated_history: &mut bool,
 ) -> Result<Vec<Value>, SyncError>
@@ -34,6 +37,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let binding = attachment.listed();
     let raw_targets = binding
         .content_key_bundle
         .get("targets")
@@ -76,6 +80,14 @@ where
         }
         Err(err) => return Err(err),
     };
+    if let Some(expected) = retained_key
+        && **expected != *blob_dek
+    {
+        return Err(SyncError::crypto(
+            "blob content-key targets unwrap to conflicting keys",
+        ));
+    }
+    proven.check(client, crypto, organization_id, attachment, &blob_dek)?;
     let mut target_refs = Vec::with_capacity(missing_targets.len());
     let mut pk_map = tearleads_core::canonical::StringMap::new();
     for t in missing_targets {
@@ -106,3 +118,7 @@ where
         &pk_map,
     )
 }
+
+#[cfg(test)]
+#[path = "document_link_set_blobs_tests.rs"]
+mod tests;

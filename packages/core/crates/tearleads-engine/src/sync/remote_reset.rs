@@ -1,10 +1,11 @@
 //! Atomic local SQLite remote-sync reset and purged personal-organization
 //! replacement rebind (`clear_remote_sync_state`), porting `remoteReset.ts`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::record_superseded_container_binding;
+use tearleads_core::canonical::StringMap;
 
 use super::remote_reset_clear::clear_derived_remote_tables;
 use super::remote_reset_plans::{
@@ -163,27 +164,26 @@ fn reset_document_server_identity<S, R>(
     target_org_id: &str,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
     existing_container_ids: Option<&BTreeSet<String>>,
-    merged_doc_targets: Option<&BTreeMap<String, String>>,
+    merged_doc_targets: Option<&StringMap<String>>,
     now_iso: &str,
-) -> Result<BTreeMap<String, MergedContainerMetadataProjection>, SyncError>
+) -> Result<StringMap<MergedContainerMetadataProjection>, SyncError>
 where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut by_kind: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut by_kind: StringMap<Vec<String>> = StringMap::new();
     for row in &snapshot.document_rows {
         if row.app_kind == DOCUMENTS_APP_KIND
             && merged_doc_targets.is_some_and(|m| m.contains_key(&row.local_id))
         {
             continue;
         }
-        by_kind
-            .entry(row.app_kind.as_str())
-            .or_default()
-            .push(row.local_id.clone());
+        if let Some(ids) = by_kind.get_or_insert_default(&row.app_kind) {
+            ids.push(row.local_id.clone());
+        }
     }
-    let mut merged_meta = BTreeMap::new();
-    for (app_kind, local_ids) in by_kind {
+    let mut merged_meta = StringMap::new();
+    for (app_kind, local_ids) in by_kind.into_sorted_vec() {
         if app_kind == CONTAINER_METADATA_APP_KIND
             && let Some(rep_ids) = replacement_ids
         {
@@ -206,7 +206,7 @@ where
                     r#""recovery_document_id" = ?4"#,
                     vec![
                         SqlValue::Text(now_iso.to_owned()),
-                        SqlValue::Text(app_kind.to_owned()),
+                        SqlValue::Text(app_kind.clone()),
                         SqlValue::Text(lid.clone()),
                         next_rec.map_or(SqlValue::Null, SqlValue::Text),
                     ],
@@ -216,7 +216,7 @@ where
                     r#""recovery_document_id" = COALESCE("document_id", "recovery_document_id")"#,
                     vec![
                         SqlValue::Text(now_iso.to_owned()),
-                        SqlValue::Text(app_kind.to_owned()),
+                        SqlValue::Text(app_kind.clone()),
                         SqlValue::Text(lid.clone()),
                     ],
                 )
@@ -244,7 +244,7 @@ fn reset_document_projection_rows<S: StoragePort + ?Sized>(
     snapshot: &RemoteSyncStateSnapshot,
     target_org_id: &str,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
-    merged_doc_targets: Option<&BTreeMap<String, String>>,
+    merged_doc_targets: Option<&StringMap<String>>,
 ) -> Result<(), SyncError> {
     for lid in &snapshot.document_local_ids {
         if merged_doc_targets.is_some_and(|m| m.contains_key(lid)) {
@@ -295,7 +295,7 @@ fn reset_container_server_identity<S: StoragePort + ?Sized>(
     snapshot: &RemoteSyncStateSnapshot,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
     existing_container_ids: Option<&BTreeSet<String>>,
-    merged_meta: &BTreeMap<String, MergedContainerMetadataProjection>,
+    merged_meta: &StringMap<MergedContainerMetadataProjection>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let Some((rep, rep_ids)) = input.replacement.as_ref().zip(replacement_ids) else {
@@ -377,7 +377,7 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     tx: &mut S,
     batch: &[&ResetContainerRow],
     replacement: &RemoteResetReplacement,
-    rep_container_ids: &BTreeMap<String, String>,
+    rep_container_ids: &StringMap<String>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if batch.is_empty() {

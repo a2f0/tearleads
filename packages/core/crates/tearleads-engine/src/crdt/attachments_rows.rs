@@ -1,7 +1,7 @@
 //! Structured attachment maps (`content["attachment:<slotId>"]`) and
 //! first-class row list (`rows`) accessors over [`loro::LoroDoc`].
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, PeerID, ValueOrContainer};
 use tearleads_client::projectors::ProjectorRow;
@@ -48,7 +48,7 @@ pub struct DocumentRow {
     /// Stable row identifier (`@id`).
     pub id: String,
     /// User-defined string fields (keys not starting with `'@'`).
-    pub fields: BTreeMap<String, String>,
+    pub fields: StringMap<String>,
     /// Self-attested creator user ID (`@createdBy`).
     pub created_by: String,
     /// Creation timestamp (`@createdAt`).
@@ -305,7 +305,7 @@ fn parse_document_row(row: &LoroMap) -> Option<DocumentRow> {
     if id.is_empty() {
         return None;
     }
-    let mut fields = BTreeMap::new();
+    let mut fields = StringMap::new();
     let mut field_editors = tearleads_core::canonical::StringMap::new();
     row.for_each(|key, value| {
         if key.starts_with(ROW_META_PREFIX) {
@@ -364,7 +364,7 @@ fn find_row_index(list: &LoroList, row_id: &str) -> Option<(usize, LoroMap)> {
 pub fn upsert_document_row(
     doc: &LoroDoc,
     row_id: &str,
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     attribution: &DocumentRowAttribution,
 ) -> Result<(), EngineCrdtError> {
     let list = doc.get_list(DOCUMENT_ROWS_LIST_KEY);

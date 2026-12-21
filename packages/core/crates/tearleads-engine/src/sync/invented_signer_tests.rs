@@ -2,8 +2,6 @@
 //! the name of somebody who has rights there. An earlier state names who that really is.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
@@ -358,7 +356,7 @@ fn somebody_whom_nothing_names_is_refused() {
     let vouched = VouchedUsers::compared(&signed, &held, &group.policies()).unwrap();
     assert!(vouched.contains(BOB));
     let silent = GroupPrincipalPolicyRef {
-        member_identities: BTreeMap::new(),
+        member_identities: tearleads_core::canonical::StringMap::new(),
         ..group.policy.clone()
     };
     let silent = StringMap::from([(TEAM.to_owned(), silent)]);

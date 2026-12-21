@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
+use tearleads_core::canonical::StringMap;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_org::{
@@ -54,12 +55,12 @@ fn encode_page(
     next_before_version: Option<u64>,
     entries: &Value,
 ) -> Value {
-    json!({
+    crate::json_obj! {
         "principalType": principal_type,
         "principalId": principal_id,
         "nextBeforeVersion": next_before_version,
         "entries": entries,
-    })
+    }
 }
 
 impl PageWindow {
@@ -204,15 +205,18 @@ fn describe_entry(
             .get("createdAt")
             .filter(|at| at.is_string())
             .cloned()
-            .unwrap_or_else(|| json!(signed_at)),
+            .unwrap_or_else(|| Value::String(signed_at.clone())),
     );
-    put("keyEpoch", json!(req_u64(state, "keyEpoch", ctx)?));
-    put("memberCount", json!(members.len()));
-    put("signedAt", json!(signed_at));
+    put("keyEpoch", Value::from(req_u64(state, "keyEpoch", ctx)?));
+    put("memberCount", Value::from(members.len()));
+    put("signedAt", Value::String(signed_at.clone()));
     for key in ["signerUserId", "signerUserKeyFingerprint", "stateHash"] {
-        put(key, json!(req_non_empty_str(state, key, ctx)?));
+        put(
+            key,
+            Value::String(req_non_empty_str(state, key, ctx)?.clone()),
+        );
     }
-    put("version", json!(req_u64(state, "version", ctx)?));
+    put("version", Value::from(req_u64(state, "version", ctx)?));
     Ok(described)
 }
 
@@ -225,12 +229,12 @@ fn describe_member_changes(previous: Option<&Value>, entry: &Value) -> Result<Va
     let diff = diff_principal_projection_members(&before, &after);
     let mut changes = BTreeMap::new();
     let mut put = |user_id: &str, kind: &str, previous: Option<&str>, next: Option<&str>| {
-        let change = json!({
+        let change = crate::json_obj! {
             "changeType": kind,
             "userId": user_id,
             "previousRole": previous,
             "nextRole": next,
-        });
+        };
         changes.insert(user_id.to_owned(), change);
     };
     for member in &diff.added {
@@ -246,24 +250,29 @@ fn describe_member_changes(previous: Option<&Value>, entry: &Value) -> Result<Va
 }
 
 fn describe_grant_changes(previous: Option<&Value>, entry: &Value) -> Result<Value, SyncError> {
-    let mut access: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+    let mut access: StringMap<(Option<String>, Option<String>)> = StringMap::new();
     if let Some(previous) = previous {
         for grant in parse_grant_entries(previous.get("grants"))? {
-            access.entry(grant.container_id).or_default().0 = Some(grant.access_level);
+            if let Some(slot) = access.get_or_insert_default(&grant.container_id) {
+                slot.0 = Some(grant.access_level);
+            }
         }
     }
     for grant in parse_grant_entries(entry.get("grants"))? {
-        access.entry(grant.container_id).or_default().1 = Some(grant.access_level);
+        if let Some(slot) = access.get_or_insert_default(&grant.container_id) {
+            slot.1 = Some(grant.access_level);
+        }
     }
     let changes = access
+        .into_sorted_vec()
         .into_iter()
         .filter(|(_, (previous, next))| previous != next)
         .map(|(container_id, (previous, next))| {
-            json!({
+            crate::json_obj! {
                 "containerId": container_id,
                 "previousAccess": previous,
                 "nextAccess": next,
-            })
+            }
         })
         .collect();
     Ok(Value::Array(changes))
@@ -276,16 +285,16 @@ fn describe_group_changes(
     let mut changes = BTreeMap::new();
     for head in &diff.added {
         let change = describe_group_change("created", None, head, Some(states))?;
-        changes.insert(head.principal_id.as_str(), change);
+        changes.insert(head.principal_id.clone(), change);
     }
     for (previous, head) in &diff.updated {
         let change = describe_group_change("updated", Some(previous), head, Some(states))?;
-        changes.insert(head.principal_id.as_str(), change);
+        changes.insert(head.principal_id.clone(), change);
     }
     for head in &diff.removed {
         // The directory dropped the group, whose own policy did not change.
         let change = describe_group_change("deleted", Some(head), head, None)?;
-        changes.insert(head.principal_id.as_str(), change);
+        changes.insert(head.principal_id.clone(), change);
     }
     Ok(Value::Array(changes.into_values().collect()))
 }
@@ -310,10 +319,10 @@ fn describe_group_change(
                 describe_grant_changes(before, after)?,
             )
         }
-        None => (json!([]), json!([])),
+        None => (crate::json_arr![], crate::json_arr![]),
     };
-    Ok(json!({
-        "groupId": head.principal_id,
+    Ok(crate::json_obj! {
+        "groupId": &head.principal_id,
         "changeType": kind,
         "previousVersion": previous.map(|head| head.version),
         "version": head.version,
@@ -321,5 +330,5 @@ fn describe_group_change(
         "keyEpoch": head.key_epoch,
         "changes": changes,
         "grantChanges": grant_changes,
-    }))
+    })
 }

@@ -6,10 +6,9 @@
 //! the start with the answers it has so far. It stores each result as soon as it
 //! has one, moves no trust checkpoint, and pins nobody.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
@@ -17,12 +16,14 @@ use tearleads_client::repos::leave_request_checks::{
     list_organizations_with_unchecked_leave_requests, load_verified_leave_request,
 };
 use tearleads_client::sync::http_slots::BackgroundPass;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::leave_request_check::{
     LeaveRequestCheckReport, check_pending_leave_requests,
 };
 use tearleads_engine::admin::org_grants::OrganizationRosterUser;
 use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::step_projection_checkpoints::{
     keying_incident_code, record_keying_security_incident,
@@ -54,22 +55,22 @@ pub(crate) fn encode_verified_roster_user<H: EngineHostCallbacks>(
             .map(|stored| stored.to_json()),
         None => None,
     };
-    Ok(json!({
-        "userId": u.user_id,
-        "status": u.status,
+    Ok(json_obj! {
+        "userId": &u.user_id,
+        "status": &u.status,
         "isPersonalOrganizationOwner": u.is_personal_organization_owner,
         "isSelf": u.is_self,
         "twoFactorRequired": u.two_factor_required,
-        "signingKeyFingerprint": u.signing_key_fingerprint,
-        "encapsulationKeyFingerprint": u.encapsulation_key_fingerprint,
-        "profileDocumentId": u.profile_document_id,
+        "signingKeyFingerprint": &u.signing_key_fingerprint,
+        "encapsulationKeyFingerprint": &u.encapsulation_key_fingerprint,
+        "profileDocumentId": &u.profile_document_id,
         "leaveRequest": leave_request,
-        "createdAt": u.created_at,
-        "joinedAt": u.joined_at,
-        "updatedAt": u.updated_at,
-        "disabledAt": u.disabled_at,
-        "disabledByUserId": u.disabled_by_user_id,
-    }))
+        "createdAt": &u.created_at,
+        "joinedAt": &u.joined_at,
+        "updatedAt": &u.updated_at,
+        "disabledAt": &u.disabled_at,
+        "disabledByUserId": &u.disabled_by_user_id,
+    })
 }
 
 /// The check of one organization's leave requests and the answers it has so far.
@@ -269,7 +270,7 @@ impl WasmSyncRuntime {
                         object_kind: "principal".to_owned(),
                         object_id: Some(run.organization_id.clone()),
                         organization_id: Some(run.organization_id.clone()),
-                        evidence_hashes: BTreeMap::new(),
+                        evidence_hashes: StringMap::new(),
                         detected_at: run.now_iso.clone(),
                         last_detected_at: run.now_iso.clone(),
                         occurrence_count: 1,

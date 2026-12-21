@@ -1,7 +1,7 @@
 //! Projectors for secrets and health trackers: `env_file`, `passcode`,
 //! `blood_pressure`, `eyeglass_prescription`, `medication`, and `weight`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use super::helpers::{
     add_date_only_format_issue, add_date_order_issue, concat2, concat3, extract_url_host,
@@ -162,7 +162,7 @@ pub(super) fn project_eyeglass_prescription(
     raw: &[(String, RawFieldValue)],
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
-    let mut fields = BTreeMap::new();
+    let mut fields = StringMap::new();
     for &key in canonical_field_order("eyeglass_prescription") {
         let val = read_string_field(raw, key, &mut issues);
         if key == "issueDate" || key == "expirationDate" {

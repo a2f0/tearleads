@@ -3,7 +3,7 @@
 //! `active_container_id`, `ReconcileSignalState`, remote container growth,
 //! and `discovered_document_primer` shell identification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::sync::reconciliation::{
@@ -31,7 +31,7 @@ pub struct LocalProjectionCoordinator {
     connection_generation: u64,
     document_revision: u64,
     containers: Vec<ProjectionContainerNode>,
-    summaries_by_container_id: BTreeMap<String, Vec<ProjectionDocumentSummary>>,
+    summaries_by_container_id: StringMap<Vec<ProjectionDocumentSummary>>,
     summary_generation_by_container_id: StringMap<u64>,
     primed_generation_by_container_id: StringMap<u64>,
     linked_container_ids_by_document_id: StringMap<Vec<String>>,
@@ -356,29 +356,29 @@ impl LocalProjectionCoordinator {
         self.document_revision = self.document_revision.saturating_add(1);
         let mut removed_doc_ids = BTreeSet::new();
         let mut changed = false;
-        for (cid, summaries) in &mut self.summaries_by_container_id {
-            let before_len = summaries.len();
-            summaries.retain(|s| {
-                if s.local_id != local_id {
-                    return true;
+        let summary_gens = &mut self.summary_generation_by_container_id;
+        self.summaries_by_container_id
+            .for_each_mut(|cid, summaries| {
+                let before_len = summaries.len();
+                summaries.retain(|s| {
+                    if s.local_id != local_id {
+                        return true;
+                    }
+                    if let Some(ref did) = s.document_id {
+                        removed_doc_ids.insert(did.clone());
+                    }
+                    false
+                });
+                if summaries.len() != before_len {
+                    changed = true;
+                    let next_gen = summary_gens
+                        .get(cid)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_add(1);
+                    summary_gens.insert(cid.to_owned(), next_gen);
                 }
-                if let Some(ref did) = s.document_id {
-                    removed_doc_ids.insert(did.clone());
-                }
-                false
             });
-            if summaries.len() != before_len {
-                changed = true;
-                let next_gen = self
-                    .summary_generation_by_container_id
-                    .get(cid)
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_add(1);
-                self.summary_generation_by_container_id
-                    .insert(cid.clone(), next_gen);
-            }
-        }
         for doc_id in removed_doc_ids {
             if self
                 .linked_container_ids_by_document_id

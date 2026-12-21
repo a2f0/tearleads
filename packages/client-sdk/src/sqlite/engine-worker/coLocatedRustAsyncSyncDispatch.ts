@@ -108,11 +108,12 @@ export async function dispatchAsyncSyncCommand(
       return { kind: "syncStatus", status };
     }
     case "syncNow": {
-      const { containerId, parentId, resetBackoff } = command;
+      const { containerId, parentId, resetBackoff, retryItemId } = command;
       await engine.syncRequestCrawl({
         ...(parentId !== undefined ? { parentId } : {}),
         ...(containerId !== undefined ? { containerId } : {}),
         ...(resetBackoff !== undefined ? { resetBackoff } : {}),
+        ...(retryItemId !== undefined ? { retryItemId } : {}),
       });
       const status = await engine.syncStep();
       applyIfOpen(status);

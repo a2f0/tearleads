@@ -114,6 +114,7 @@ export function createEngineSyncServiceClient(transport: CoreWasmTransport): Eng
     syncRequestCrawl(request) {
       assertWellFormedString("parent id", request?.parentId);
       assertWellFormedString("container id", request?.containerId);
+      assertWellFormedString("retry item id", request?.retryItemId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl", SyncRequestCrawlRequestSchema, SyncRequestCrawlResponseSchema, request);
     },
     syncRefreshRootLane(request) {
@@ -312,6 +313,7 @@ export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport
     async syncRequestCrawl(request) {
       assertWellFormedString("parent id", request?.parentId);
       assertWellFormedString("container id", request?.containerId);
+      assertWellFormedString("retry item id", request?.retryItemId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl", SyncRequestCrawlRequestSchema, SyncRequestCrawlResponseSchema, request);
     },
     async syncRefreshRootLane(request) {

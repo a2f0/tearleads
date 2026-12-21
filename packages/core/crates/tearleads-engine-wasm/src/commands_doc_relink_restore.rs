@@ -2,7 +2,7 @@
 //! and forward-only document content restore (`restoreDocumentContent`).
 
 #[cfg(test)]
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use serde_json::{Value, json};
@@ -101,7 +101,7 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
             "'content.text' must be a string",
         ));
     };
-    let mut structured_fields = BTreeMap::new();
+    let mut structured_fields = StringMap::new();
     if let Some(fields_raw) = obj.get("structuredFields").or_else(|| obj.get("fields"))
         && !fields_raw.is_null()
     {
@@ -133,7 +133,7 @@ fn parse_restore_payload(raw: &Value) -> Result<RestoreDocumentPayload, (&'stati
         };
         for entry in arr {
             let id = req_str(entry, "id")?.to_owned();
-            let mut rfields = BTreeMap::new();
+            let mut rfields = StringMap::new();
             if let Some(fields_val) = entry.get("fields")
                 && !fields_val.is_null()
             {

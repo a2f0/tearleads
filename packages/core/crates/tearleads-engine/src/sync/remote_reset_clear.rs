@@ -1,9 +1,8 @@
 //! Derived remote-table clearing phase for
 //! [`super::remote_reset::clear_remote_sync_state`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::remote_reset_plans::{
     ResetAttachmentUpload, ResetPlans, build_reset_plans, queue_document_content,
@@ -163,11 +162,12 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
     attachment_uploads: &[ResetAttachmentUpload],
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
-    let requeued: BTreeSet<(&str, &str)> = tearleads_core::canonical::collect_btree_set(
-        attachment_uploads
-            .iter()
-            .map(|a| (a.local_id.as_str(), a.slot_id.as_str())),
-    );
+    let mut requeued: StringMap<StringSet> = StringMap::new();
+    for attachment in attachment_uploads {
+        if let Some(slots) = requeued.get_or_insert_default(&attachment.local_id) {
+            let _ = slots.insert_str(&attachment.slot_id);
+        }
+    }
     for lid in &snapshot.document_local_ids {
         let rows = tx.exec(&SqlQuery {
             sql: r#"SELECT "slot_id", "storage_key" FROM "document_pending_attachments" WHERE "local_id" = ?1"#
@@ -177,7 +177,7 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
         for row in &rows.rows {
             if let (Some(slot), Some(storage_key)) =
                 (col_text(row, "slot_id"), col_text(row, "storage_key"))
-                && !requeued.contains(&(lid.as_str(), slot.as_str()))
+                && !requeued.get(lid).is_some_and(|slots| slots.contains(&slot))
             {
                 tx.exec(&SqlQuery {
                     sql: r#"INSERT OR IGNORE INTO "document_orphan_blob_reclaims" ("storage_key") VALUES (?1)"#

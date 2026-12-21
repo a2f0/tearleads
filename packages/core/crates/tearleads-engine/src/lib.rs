@@ -17,6 +17,8 @@ pub mod crdt;
 /// Interactive CRDT document editing sessions, history timeline replay & blame,
 /// bounded FTS5/calendar/container backfill, and device-first local projections.
 pub mod editing;
+/// Compact, infallible `serde_json::Value` object/array builders for WASM size.
+pub mod json_build;
 /// Local keyring persistence, HKDF purpose derivation, and PIN double-wrapping.
 pub mod keyring;
 /// Transactional SQLite projection materializer over `StoragePort`.

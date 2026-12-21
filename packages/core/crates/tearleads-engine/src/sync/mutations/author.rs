@@ -1,12 +1,11 @@
 //! Access event ML-DSA-87 signing and canonical container/document manifest
 //! derivation backed by `tearleads-core`.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::{compare_canonical_strings, parse_canonical_json};
+use tearleads_core::canonical::{StringMap, compare_canonical_strings, parse_canonical_json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::access::{
@@ -75,12 +74,12 @@ impl UserEncryptionTarget {
     /// Builds the `ReferencedUserDeviceHead` JSON cited in container manifests.
     #[must_use]
     pub fn referenced_user_device_head_json(&self) -> Value {
-        json!({
-            "userId": self.user_id,
-            "userDeviceStateHash": self.user_device_state_hash,
+        crate::json_obj! {
+            "userId": &self.user_id,
+            "userDeviceStateHash": &self.user_device_state_hash,
             "userKeyEpoch": self.user_key_epoch,
-            "keyFingerprint": self.key_fingerprint,
-        })
+            "keyFingerprint": &self.key_fingerprint,
+        }
     }
 }
 
@@ -101,7 +100,7 @@ pub struct HistoricalGroupPrincipalHead {
     pub member_user_ids: Vec<String>,
     /// What this version names as its members' identities, see
     /// [`GroupPrincipalPolicyRef::member_identities`].
-    pub member_identities: BTreeMap<String, String>,
+    pub member_identities: StringMap<String>,
 }
 
 /// Verified current group principal policy summary (plus any verified historical
@@ -124,7 +123,7 @@ pub struct GroupPrincipalPolicyRef {
     pub member_user_ids: Vec<String>,
     /// The `identityBundleFingerprint` of each member by user ID, as the policy names it.
     /// Somebody who is missing here is not named: that never counts as a match.
-    pub member_identities: BTreeMap<String, String>,
+    pub member_identities: StringMap<String>,
     /// Verified historical heads and membership snapshots for referenced-version replay.
     pub historical_heads: Vec<HistoricalGroupPrincipalHead>,
 }
@@ -160,7 +159,7 @@ impl GroupPrincipalPolicyRef {
             };
             if let Some(identities) = target {
                 for (uid, fp) in state.member_identities {
-                    let _ = identities.entry(uid).or_insert(fp);
+                    let _ = identities.get_or_insert_with(&uid, || fp);
                 }
             } else {
                 newest.historical_heads.push(state);
@@ -172,25 +171,25 @@ impl GroupPrincipalPolicyRef {
     /// Builds the `ReferencedPrincipalHead` JSON cited inside container manifests.
     #[must_use]
     pub fn referenced_principal_head_json(&self) -> Value {
-        json!({
+        crate::json_obj! {
             "principalType": "group",
-            "principalId": self.principal_id,
+            "principalId": &self.principal_id,
             "version": self.version,
             "keyEpoch": self.key_epoch,
-            "stateHash": self.state_hash,
-            "keyFingerprint": self.key_fingerprint,
-        })
+            "stateHash": &self.state_hash,
+            "keyFingerprint": &self.key_fingerprint,
+        }
     }
 
     /// Builds the `PrincipalPolicyRef` JSON sent in mutation `principalPolicyRefs`.
     #[must_use]
     pub fn policy_ref_json(&self) -> Value {
-        json!({
+        crate::json_obj! {
             "principalType": "group",
-            "principalId": self.principal_id,
+            "principalId": &self.principal_id,
             "version": self.version,
-            "stateHash": self.state_hash,
-        })
+            "stateHash": &self.state_hash,
+        }
     }
 
     /// Builds one `PrincipalPolicyDirectory` entry for `tearleads-core` verification.
@@ -199,24 +198,24 @@ impl GroupPrincipalPolicyRef {
             .historical_heads
             .iter()
             .map(|h| {
-                json!({
-                    "head": {
+                crate::json_obj! {
+                    "head": crate::json_obj! {
                         "principalType": "group",
-                        "principalId": self.principal_id,
+                        "principalId": &self.principal_id,
                         "version": h.version,
                         "keyEpoch": h.key_epoch,
-                        "stateHash": h.state_hash,
-                        "keyFingerprint": h.key_fingerprint,
+                        "stateHash": &h.state_hash,
+                        "keyFingerprint": &h.key_fingerprint,
                     },
-                    "members": h.member_user_ids,
-                })
+                    "members": &h.member_user_ids,
+                }
             })
             .collect();
-        json!({
+        crate::json_obj! {
             "current": self.referenced_principal_head_json(),
-            "currentMembers": self.member_user_ids,
+            "currentMembers": &self.member_user_ids,
             "history": history,
-        })
+        }
     }
 
     /// Returns `true` iff `head` matches `self` (current or a verified historical
@@ -234,10 +233,7 @@ impl GroupPrincipalPolicyRef {
     }
 
     /// The members and their identities in the state that `head` refers to.
-    fn state_at_referenced_head(
-        &self,
-        head: &Value,
-    ) -> Option<(&[String], &BTreeMap<String, String>)> {
+    fn state_at_referenced_head(&self, head: &Value) -> Option<(&[String], &StringMap<String>)> {
         if head.get("principalType").and_then(Value::as_str) != Some("group")
             || head.get("principalId").and_then(Value::as_str) != Some(self.principal_id.as_str())
         {
@@ -274,10 +270,10 @@ pub(crate) fn build_referenced_principal_policies_json(
         .values()
         .map(GroupPrincipalPolicyRef::policy_directory_entry_json)
         .collect();
-    json!({
+    crate::json_obj! {
         "membershipAt": "referenced",
         "policies": policies,
-    })
+    }
 }
 
 /// Direct grant subject and access level for share/create/revoke operations.
@@ -295,11 +291,11 @@ impl ContainerDirectGrantInput {
     /// Serializes this grant into canonical JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "subjectType": self.subject_type,
-            "subjectId": self.subject_id,
-            "accessLevel": self.access_level,
-        })
+        crate::json_obj! {
+            "subjectType": &self.subject_type,
+            "subjectId": &self.subject_id,
+            "accessLevel": &self.access_level,
+        }
     }
 }
 
@@ -367,7 +363,7 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
     tearleads_core::canonical::sort_stable_by(&mut deps, |a, b| compare_canonical_strings(a, b));
     deps.dedup();
 
-    let unsigned = json!({
+    let unsigned = crate::json_obj! {
         "version": 1,
         "eventId": input.event_id,
         "eventType": input.event_type,
@@ -377,11 +373,11 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
         "previousManifestHash": input.previous_manifest_hash,
         "dependencyManifestHashes": deps,
         "bodyHash": body_hash,
-        "signerUserId": author.signer_user_id,
-        "signerDeviceId": author.signer_device_id,
+        "signerUserId": &author.signer_user_id,
+        "signerDeviceId": &author.signer_device_id,
         "signerKeyFingerprint": author.signer_key_fingerprint(),
         "signedAt": input.signed_at,
-    });
+    };
     let unsigned_art = artifact_from_json(&unsigned)?;
     let signing_bytes = read_artifact(Some(&unsigned_art), "unsignedAccessEvent", |v| {
         let ev = UnsignedAccessEvent::normalize(v)?;
@@ -488,7 +484,7 @@ pub fn build_container_key_epoch_json(
     event_hash: &str,
     parent_container_key_epoch_id: Option<&str>,
 ) -> Value {
-    json!({
+    crate::json_obj! {
         "id": container_key_epoch_id,
         "containerId": container_id,
         "keyEpoch": key_epoch,
@@ -496,5 +492,5 @@ pub fn build_container_key_epoch_json(
         "parentContainerKeyEpochId": parent_container_key_epoch_id,
         "createdByEventHash": event_hash,
         "createdByManifestHash": manifest_hash,
-    })
+    }
 }
