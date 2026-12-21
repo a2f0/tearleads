@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -25,7 +25,8 @@ use crate::sync_container_stale_projection_helpers::{
     NOW, World, assert_refused, folder_in, rekeyed,
 };
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, status_resp,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, signer_keys_for,
+    status_resp,
 };
 use crate::test_support::{FixedClock, TestRng, seed_container};
 
@@ -330,5 +331,57 @@ fn a_queued_move_asks_for_both_folders_at_once() {
         let urls: Vec<_> = sent.iter().map(|r| r.url.as_str()).collect();
         assert_eq!(urls.len(), 2, "{label}: {urls:?} {result:?}");
         assert!(urls[1].contains(then), "{label}: {urls:?} {result:?}");
+    }
+}
+
+/// Bob may write in `ctr-next`, but needs `admin` on `ctr-child` to move it. His
+/// lane refuses the move by itself, and only on what the server shows him now.
+#[test]
+fn a_queued_move_is_refused_on_new_copies_only() {
+    let made = World::new();
+    let writer = made.child_shared.clone();
+    let share = |seed, folder: &Value, level| {
+        let rng = &mut SplitMixRng(seed);
+        share_container_at(rng, folder, &made.alice, &made.bob, level, NOW).0
+    };
+    let admin = share(11, &writer, "admin");
+    let other = &made.other.writer_projection;
+    let next = folder_in(&mut TestRng(77), other, "ctr-next", &made.alice);
+    let next = share(12, &next, "write");
+    for (label, held, child_now, sent_move) in [
+        ("refused", None, &writer, false),
+        ("refused twice", Some(&writer), &writer, false),
+        ("allowed since", Some(&writer), &admin, true),
+    ] {
+        let mut world = World::new();
+        let mut exec = lane_of(&world.bob);
+        exec.signer_public_keys = signer_keys_for(&[&world.alice, &world.bob]);
+        for user in [&world.alice, &world.bob] {
+            exec.register_user_target(user.target.clone());
+        }
+        accept_container_projection(
+            &mut world.db,
+            &world.other.writer_projection,
+            &world.alice.author,
+            &exec.signer_public_keys,
+            &StringMap::new(),
+            NOW,
+        )
+        .unwrap();
+        if let Some(child) = held {
+            exec.prime_verified_container_projection("ctr-child".to_owned(), child.clone());
+            exec.prime_verified_container_projection("ctr-next".to_owned(), next.clone());
+        }
+        let (sent, result) = replay_move(&mut world, &mut exec, &[child_now, &next]);
+        let moves = sent.iter().filter(|r| r.url.ends_with("/move")).count();
+        assert_eq!(moves, usize::from(sent_move), "{label}: {result:?}");
+        let queued = get_local_intent(&mut world.db, LocalIntentLane::ContainerMove, "ctr-child");
+        let queued = queued.unwrap().unwrap();
+        let parked = queued.sync_status == LocalIntentSyncStatus::Denied;
+        assert_eq!(parked, !sent_move, "{label}: {result:?} {queued:?}");
+        if parked {
+            assert!(result.is_ok(), "{label}: {result:?}");
+            assert_eq!(queued.failure_code.as_deref(), Some("move_access_denied"));
+        }
     }
 }

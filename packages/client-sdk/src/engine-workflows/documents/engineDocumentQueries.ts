@@ -308,6 +308,19 @@ async function loadEngineDocumentSyncState(
   };
 }
 
+/**
+ * Syncs now, and has the engine send the item's refused folder move once more.
+ * Refused moves of other items stay parked.
+ */
+async function retryEnginePendingWrite(
+  client: EngineClient,
+  input: Parameters<ContainerDocumentQueries["retryPendingWriteItem"]>[0],
+): Promise<void> {
+  await client
+    .dispatch({ method: "syncNow", retryItemId: input.localId })
+    .catch(() => undefined);
+}
+
 function createEngineRecoveryQueryMethods(
   client: EngineClient,
 ): Pick<
@@ -392,9 +405,7 @@ function createEngineRecoveryQueryMethods(
         ? response.recoveryFolders.map(mapEngineRecoveryFolder)
         : [];
     },
-    async retryPendingWriteItem() {
-      await client.dispatch({ method: "syncNow" }).catch(() => undefined);
-    },
+    retryPendingWriteItem: (input) => retryEnginePendingWrite(client, input),
   };
 }
 
@@ -405,12 +416,10 @@ export function createEngineDocumentQueries(
   return {
     ...fallback,
     ...createEngineRecoveryQueryMethods(client),
-    listContainerDocumentSidebarWindow(input) {
-      return listEngineContainerDocumentSidebarWindow(client, input);
-    },
-    listContainerItemWindow(input) {
-      return listEngineContainerItemWindow(client, input);
-    },
+    listContainerDocumentSidebarWindow: (input) =>
+      listEngineContainerDocumentSidebarWindow(client, input),
+    listContainerItemWindow: (input) =>
+      listEngineContainerItemWindow(client, input),
     async listLinkedContainerIdsByDocumentIds(documentIds) {
       const entries = await Promise.all(
         documentIds.map(async (id) => {
@@ -435,12 +444,10 @@ export function createEngineDocumentQueries(
         requireHydrated: true,
       });
     },
-    loadDocumentSummary(localId, options) {
-      return loadEngineDocumentSummary(client, localId, options);
-    },
-    loadDocumentSyncState(localId) {
-      return loadEngineDocumentSyncState(client, localId);
-    },
+    loadDocumentSummary: (localId, options) =>
+      loadEngineDocumentSummary(client, localId, options),
+    loadDocumentSyncState: (localId) =>
+      loadEngineDocumentSyncState(client, localId),
     async loadOrphanedDocumentSummary(input) {
       const pending = await client.dispatch({ method: "listPendingWrites" });
       if (
@@ -454,9 +461,6 @@ export function createEngineDocumentQueries(
           ? { requireHydrated: input.requireHydrated }
           : {}),
       });
-    },
-    async retryPendingWriteItem() {
-      await client.dispatch({ method: "syncNow" }).catch(() => undefined);
     },
   };
 }

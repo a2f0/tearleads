@@ -166,10 +166,12 @@ export function validateLifecycleOrSyncPayload(
       const parentId = prop(obj, "parentId");
       const containerId = prop(obj, "containerId");
       const resetBackoff = prop(obj, "resetBackoff");
+      const retryItemId = prop(obj, "retryItemId");
       return (
         !(parentId !== undefined && containerId !== undefined) &&
         isOptionalNonEmptyString(parentId) &&
         isOptionalNonEmptyString(containerId) &&
+        isOptionalNonEmptyString(retryItemId) &&
         (resetBackoff === undefined || typeof resetBackoff === "boolean")
       );
     }

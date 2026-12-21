@@ -33,12 +33,14 @@ function buildSyncCrawlRequest(
     containerId?: string;
     parentId?: string;
     resetBackoff?: boolean;
+    retryItemId?: string;
   } = {};
   if (options?.containerId !== undefined) req.containerId = options.containerId;
   if (options?.parentId !== undefined) req.parentId = options.parentId;
   if (options?.resetBackoff !== undefined) {
     req.resetBackoff = options.resetBackoff;
   }
+  if (options?.retryItemId !== undefined) req.retryItemId = options.retryItemId;
   return req;
 }
 

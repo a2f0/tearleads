@@ -335,7 +335,7 @@ impl WasmSyncRuntime {
         }
         if matches!(
             payload.get("outcome").and_then(Value::as_str),
-            Some("parked" | "settled" | "create_conflict")
+            Some("parked" | "settled" | "superseded" | "create_conflict")
         ) {
             self.enqueue_owed_document_lanes(host);
         }

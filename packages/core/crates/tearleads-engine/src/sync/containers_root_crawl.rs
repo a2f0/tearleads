@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::container_access::RootAccessReconcileOutcome;
 use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_core::canonical::StringMap;
@@ -16,6 +15,7 @@ use super::containers::{
 };
 use super::containers_membership::{
     ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweep,
+    RootSweepReconcileOutcome,
 };
 use super::containers_types::{MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome, SyncWatermarkWire};
 use super::http::SyncHttpClient;
@@ -83,18 +83,19 @@ pub fn record_fenced_root_fallback_results<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Merges a [`RootAccessReconcileOutcome`] into `target`.
+/// Merges a [`RootSweepReconcileOutcome`] into `target`.
 pub fn apply_reconcile_outcome_to_crawl(
     target: &mut ParentLaneCrawlOutcome,
-    reconciled: RootAccessReconcileOutcome,
+    reconciled: RootSweepReconcileOutcome,
 ) {
-    if reconciled.any_changed() {
+    if reconciled.access.any_changed() {
         target.access_changed = true;
     }
+    target.woken_create_intents |= reconciled.woken_folder_moves;
     target.updated_document_count = target
         .updated_document_count
-        .saturating_add(reconciled.updated_document_count);
-    for cid in reconciled.roster_profile_admin_promoted_ids {
+        .saturating_add(reconciled.access.updated_document_count);
+    for cid in reconciled.access.roster_profile_admin_promoted_ids {
         if !target.roster_profile_admin_promoted_ids.contains(&cid) {
             target.roster_profile_admin_promoted_ids.push(cid);
         }

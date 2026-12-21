@@ -386,11 +386,13 @@ pub fn update_unsynced_container_move_source<S: StoragePort + ?Sized>(
            SET source_container_id = ?2
            WHERE lane = 'container.move'
              AND subject_id = ?1
-             AND sync_status <> 'synced'
+             AND sync_status NOT IN ('synced', 'denied')
+             AND COALESCE(hold_kind, '') <> ?3
              AND source_container_id IS NOT ?2"#,
         vec![
             SqlValue::Text(container_id.to_owned()),
             super::opt_text_bind(server_parent_id),
+            SqlValue::Text(super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND.to_owned()),
         ],
     )?;
     Ok(res.rows_affected > 0)

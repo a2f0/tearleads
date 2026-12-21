@@ -28,8 +28,9 @@ pub struct ParkCancelledMoveForParentCas<'a> {
     pub now_iso: &'a str,
 }
 
-/// Parks a cancelled `container.move` intent as `Blocked` while recording
-/// `server_parent_id` in `target_container_id` and preserving `hold_kind = 'cancelled'`.
+/// Parks a cancelled or superseded `container.move` intent as `Blocked` while
+/// recording `server_parent_id` in `target_container_id` and ensuring
+/// `hold_kind = 'cancelled'` so writes stay held until reparenting succeeds.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -48,12 +49,15 @@ pub fn park_cancelled_container_move_for_parent_cas<S: StoragePort + ?Sized>(
         SqlValue::Text(input.failure_code.to_owned()),
         SqlValue::Text(input.last_error.to_owned()),
         SqlValue::Text(input.now_iso.to_owned()),
+        SqlValue::Text(CANCELLED_HOLD_KIND.to_owned()),
     ]);
     let res = exec_sql(
         storage,
         r#"UPDATE "local_intents"
            SET target_container_id = ?5,
                sync_status = 'blocked',
+               hold_kind = ?9,
+               hold_since = CASE WHEN hold_kind = ?9 THEN hold_since ELSE ?8 END,
                failure_code = ?6,
                last_error = ?7,
                last_attempted_at = ?8,

@@ -275,6 +275,9 @@ pub(super) fn exec_sql_text3<S: StoragePort + ?Sized>(
 /// Retry. Reconciled `document.placement` intents (`placement_reconciled`, whose
 /// link targets have already been cleared) stay parked.
 ///
+/// A folder move keeps its refusal, which marks it as woken: its replay fetches
+/// both folders again and looks for a newer move. Other intents lose theirs.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
@@ -285,8 +288,10 @@ pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
         storage,
         r#"UPDATE "local_intents"
            SET sync_status = 'pending',
-               failure_code = NULL,
-               last_error = NULL,
+               failure_code = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> ?3 THEN failure_code END,
+               last_error = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> ?3 THEN last_error END,
+               hold_kind = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> ?3 THEN ?4 ELSE hold_kind END,
+               hold_since = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> ?3 THEN ?1 ELSE hold_since END,
                updated_at = ?1
            WHERE sync_status = 'denied'
              AND failure_code = 'two_factor_required'
@@ -294,6 +299,8 @@ pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
         vec![
             SqlValue::Text(now_iso.to_owned()),
             SqlValue::Text(super::intents::PLACEMENT_RECONCILED_HOLD_KIND.to_owned()),
+            SqlValue::Text(super::intents::CANCELLED_HOLD_KIND.to_owned()),
+            SqlValue::Text(super::intents::WOKEN_REFUSED_MOVE_HOLD_KIND.to_owned()),
         ],
     )?
     .rows_affected)
