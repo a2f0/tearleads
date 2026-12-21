@@ -1,5 +1,6 @@
 //! Stateful Protobuf handler implementation for `EngineQueryService`.
 
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{DocumentProjectionRecord, list_contact_projections};
 use tearleads_client::repos::intents::delete_local_sync_notice;
 use tearleads_client::repos::verdicts::list_final_void_update_ids;
@@ -67,6 +68,26 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             .into_iter()
             .next())
     }
+
+    fn run_repo_query<T>(
+        &self,
+        query: impl FnOnce(&mut HostStoragePort<'_, H>) -> Result<T, RepoError>,
+    ) -> Result<T, EngineProtoError> {
+        let mut storage = HostStoragePort::new(self.host);
+        query(&mut storage)
+            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))
+    }
+}
+
+fn decode_document_filter<'a>(
+    container_id: Option<&'a str>,
+    document_kind: Option<&'a str>,
+) -> Result<ListAllDocumentsCoreInput<'a>, EngineProtoError> {
+    Ok(ListAllDocumentsCoreInput {
+        container_id: validate_opt_non_empty(container_id, "containerId")?,
+        document_kind: validate_opt_non_empty(document_kind, "documentKind")?,
+        ..ListAllDocumentsCoreInput::default()
+    })
 }
 
 impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_, H> {
@@ -77,22 +98,17 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: ListAllDocumentsRequest,
     ) -> Result<ListAllDocumentsResponse, Self::Error> {
         let shards = decode_opt_string_list(request.shards.as_ref(), "shards")?;
-        let input = ListAllDocumentsCoreInput {
-            container_id: validate_opt_non_empty(request.container_id.as_deref(), "containerId")?,
-            document_kind: validate_opt_non_empty(
-                request.document_kind.as_deref(),
-                "documentKind",
-            )?,
-            organization_id: validate_opt_non_empty(
-                request.organization_id.as_deref(),
-                "organizationId",
-            )?,
-            require_hydrated: request.require_hydrated,
-            shards: shards.as_deref(),
-            sort: decode_list_all_documents_sort(request.sort)?,
-            offset: decode_opt_offset(request.offset)?,
-            limit: validate_opt_limit(request.limit, "limit", 200, 2000)?,
-        };
+        let mut input = decode_document_filter(
+            request.container_id.as_deref(),
+            request.document_kind.as_deref(),
+        )?;
+        input.organization_id =
+            validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?;
+        input.require_hydrated = request.require_hydrated;
+        input.shards = shards.as_deref();
+        input.sort = decode_list_all_documents_sort(request.sort)?;
+        input.offset = decode_opt_offset(request.offset)?;
+        input.limit = validate_opt_limit(request.limit, "limit", 200, 2000)?;
         // The fingerprints have to be those of the rows that go with them.
         let _read = ReadTransaction::begin(self.host);
         let (projs, total_count) =
@@ -117,14 +133,10 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         &mut self,
         request: DigestDocumentsRequest,
     ) -> Result<DigestDocumentsResponse, Self::Error> {
-        let input = ListAllDocumentsCoreInput {
-            container_id: validate_opt_non_empty(request.container_id.as_deref(), "containerId")?,
-            document_kind: validate_opt_non_empty(
-                request.document_kind.as_deref(),
-                "documentKind",
-            )?,
-            ..ListAllDocumentsCoreInput::default()
-        };
+        let input = decode_document_filter(
+            request.container_id.as_deref(),
+            request.document_kind.as_deref(),
+        )?;
         let mut storage = HostStoragePort::new(self.host);
         let shards =
             digest_documents(&mut storage, &input).map_err(EngineProtoError::from_cmd_err)?;
@@ -176,10 +188,9 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: ListDocumentFinalVoidUpdateIdsRequest,
     ) -> Result<ListDocumentFinalVoidUpdateIdsResponse, Self::Error> {
         let document_id = require_non_empty(&request.document_id, "documentId")?;
-        let mut storage = HostStoragePort::new(self.host);
-        let update_ids =
-            list_final_void_update_ids(&mut storage, document_id, DOCUMENT_VERDICT_JUDGE)
-                .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let update_ids = self.run_repo_query(|storage| {
+            list_final_void_update_ids(storage, document_id, DOCUMENT_VERDICT_JUDGE)
+        })?;
         Ok(ListDocumentFinalVoidUpdateIdsResponse { update_ids })
     }
 
@@ -439,9 +450,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: DismissLocalSyncNoticeRequest,
     ) -> Result<DismissLocalSyncNoticeResponse, Self::Error> {
         let id = require_non_empty(&request.id, "id")?;
-        let mut storage = HostStoragePort::new(self.host);
-        let dismissed = delete_local_sync_notice(&mut storage, id)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let dismissed = self.run_repo_query(|storage| delete_local_sync_notice(storage, id))?;
         if dismissed {
             self.state
                 .bump_slices(&[SliceId::SyncQueues, SliceId::SystemMonitor]);

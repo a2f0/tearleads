@@ -23,15 +23,16 @@ export function useEngineDocumentAttributionVoids(
 ): void {
   const tearleads = useTearleads();
   const engineHost = useOptionalEngineHost();
+  const getHostSnapshot = engineHost?.getHostSnapshot;
   const activeClientRef = useRef<EngineClient | null>(activeEngineClient);
   useLayoutEffect(() => {
     activeClientRef.current = activeEngineClient;
   }, [activeEngineClient]);
   const loader = useCallback(
     async (documentId: string) => {
-      const liveClient = engineHost
+      const liveClient = getHostSnapshot
         ? resolveReadyEngineClientForIdentity(
-            engineHost.getHostSnapshot(),
+            getHostSnapshot(),
             tearleads.identity.signingFingerprint,
           )
         : activeClientRef.current;
@@ -40,7 +41,7 @@ export function useEngineDocumentAttributionVoids(
       }
       return listEngineDocumentFinalVoidUpdateIds(liveClient, documentId);
     },
-    [engineHost, tearleads],
+    [getHostSnapshot, tearleads],
   );
   useRegisterDocumentFinalVoidUpdateIdsLoader(loader);
 }
