@@ -131,12 +131,17 @@ function renderWasmPanel(
     id: "nightly-probes-chart-wasm",
     ...buildRunSeries(
       runs,
-      (run) => run.wasmSize.crypto !== null || run.wasmSize.engine !== null,
-      (run) => Math.round((run.wasmSize.engine?.gzipBytes ?? 0) / 1_000),
-      (run) => Math.round((run.wasmSize.crypto?.gzipBytes ?? 0) / 1_000),
+      (run) =>
+        run.wasmSize.engine === null
+          ? null
+          : Math.round(run.wasmSize.engine.gzipBytes / 1_000),
+      (run) =>
+        run.wasmSize.crypto === null
+          ? null
+          : Math.round(run.wasmSize.crypto.gzipBytes / 1_000),
+      "Engine WASM gzip",
+      "Crypto WASM gzip",
     ),
-    primaryLabel: "Engine WASM gzip",
-    secondaryLabel: "Crypto WASM gzip",
     unit: "KB",
     emptyMessage: "No WASM size measurements recorded yet.",
   });
@@ -173,21 +178,22 @@ function renderEngineWorkerPanel(
   runs: readonly NightlyProbeRun[],
   latest: NightlyProbeRun,
 ): string {
-  const coldOf = (run: NightlyProbeRun, browser: NightlyBrowserName) =>
-    Math.round(
+  const coldOf = (run: NightlyProbeRun, browser: NightlyBrowserName) => {
+    const ms =
       run.engineWorker.browsers.find((b) => b.browser === browser)
-        ?.coldOpenMigrateMs ?? 0,
-    );
+        ?.coldOpenMigrateMs ?? null;
+    return ms === null ? null : Math.round(ms);
+  };
   const stackPill =
     latest.engineWorker.bundleGzipBytes !== null
       ? `<span class="badge badge-neutral">Stack ${escapeHtml(formatMbOrKb(latest.engineWorker.bundleGzipBytes))} gzip</span>`
       : "";
   const series = buildRunSeries(
     runs,
-    (run) =>
-      run.engineWorker.browsers.some((b) => b.coldOpenMigrateMs !== null),
     (run) => coldOf(run, "chromium"),
     (run) => coldOf(run, "firefox"),
+    "Chromium cold open+migrate",
+    "Firefox cold open+migrate",
   );
   return renderProbeSeriesSubpanel({
     id: "nightly-probes-engine-worker",
@@ -198,8 +204,6 @@ function renderEngineWorkerPanel(
     chart: {
       id: "nightly-probes-chart-engine-worker",
       ...series,
-      primaryLabel: "Chromium cold open+migrate",
-      secondaryLabel: "Firefox cold open+migrate",
       unit: "ms",
       emptyMessage: "No engine-worker latency runs recorded yet.",
     },
@@ -237,21 +241,21 @@ function renderLiveSitesPanel(
   runs: readonly NightlyProbeRun[],
   latest: NightlyProbeRun,
 ): string {
-  const readyOf = (run: NightlyProbeRun, url: NightlyLiveSiteUrl) =>
-    Math.round(
-      run.liveSites.sites.find((s) => s.url === url)?.readyMedianMs ?? 0,
-    );
+  const readyOf = (run: NightlyProbeRun, url: NightlyLiveSiteUrl) => {
+    const ms =
+      run.liveSites.sites.find((s) => s.url === url)?.readyMedianMs ?? null;
+    return ms === null ? null : Math.round(ms);
+  };
   const series = buildRunSeries(
     runs,
-    (run) => run.liveSites.sites.some((s) => s.readyMedianMs !== null),
     (run) => readyOf(run, "https://app.tearleads.com"),
     (run) => readyOf(run, "https://tearleads.com"),
+    "app.tearleads.com ready",
+    "tearleads.com ready",
   );
   const body = `${renderNightlyTrendChart({
     id: "nightly-probes-chart-live-sites",
     ...series,
-    primaryLabel: "app.tearleads.com ready",
-    secondaryLabel: "tearleads.com ready",
     unit: "ms",
     emptyMessage: "No live-site measurements recorded yet.",
   })}\n${renderDataTable(

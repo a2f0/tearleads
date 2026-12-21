@@ -215,7 +215,7 @@ function buildSizeAndCanaryRules(): StepRule[] {
     unit,
     warnPct: T.canariesWarnPct,
     alertPct: T.canariesAlertPct,
-    pick: (run) => run.canaries[field],
+    pick: (run) => (run.canaries.status === "ok" ? run.canaries[field] : null),
   }));
   return [...sizeRules, ...canaryRules];
 }

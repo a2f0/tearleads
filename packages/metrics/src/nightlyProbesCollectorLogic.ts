@@ -128,12 +128,12 @@ const BOOL_FLAGS: ReadonlyMap<string, (o: MutableCollectOptions) => void> =
 
 const VALUE_FLAGS: ReadonlyMap<
   string,
-  (o: MutableCollectOptions, value: string) => void
+  (o: MutableCollectOptions, value: string, outBaseDir: string) => void
 > = new Map([
   [
     "--out",
-    (o, v) => {
-      o.outPath = resolve(v);
+    (o, v, outBaseDir) => {
+      o.outPath = resolve(outBaseDir, v);
     },
   ],
   [
@@ -155,6 +155,9 @@ export function parseCollectNightlyProbesArgs(
   repoRoot: string,
   env: NodeJS.ProcessEnv = process.env,
 ): CollectNightlyProbesOptions {
+  const { INIT_CWD } = env;
+  const initCwd = INIT_CWD?.trim();
+  const outBaseDir = initCwd || repoRoot;
   const opts: MutableCollectOptions = {
     outPath: defaultNightlyProbesPath(repoRoot, env),
     force: false,
@@ -177,7 +180,7 @@ export function parseCollectNightlyProbesArgs(
     if (!value || value.startsWith("--")) {
       throw new Error(`${arg} requires a value`);
     }
-    valueSetter(opts, value);
+    valueSetter(opts, value, outBaseDir);
   }
   return opts;
 }
@@ -211,12 +214,27 @@ export function shouldSkipUnchangedRevision(
   existing: NightlyProbesHistory | null,
   headRevision: string,
   force: boolean,
+  selectedProbes: readonly NightlyProbeName[] = NIGHTLY_PROBE_NAMES,
 ): boolean {
-  return (
-    !force &&
-    existing !== null &&
-    existing.runs.at(-1)?.revision === headRevision
-  );
+  if (force || existing === null) return false;
+  const latest = existing.runs.at(-1);
+  if (!latest || latest.revision !== headRevision || latest.status !== "ok") {
+    return false;
+  }
+  return selectedProbes.every((probe) => latest[probe].status === "ok");
+}
+
+/** Ensures newly appended `recordedAt` stays strictly monotonic even under clock skew. */
+export function computeNextRecordedAt(
+  existing: NightlyProbesHistory | null,
+  nowMs: number = Date.now(),
+): string {
+  const prevRaw = existing?.runs.at(-1)?.recordedAt;
+  const prevMs = prevRaw ? Date.parse(prevRaw) : Number.NaN;
+  const nextMs = Number.isFinite(prevMs)
+    ? Math.max(nowMs, prevMs + 1_000)
+    : nowMs;
+  return new Date(nextMs).toISOString();
 }
 
 export function computeRunStatus(

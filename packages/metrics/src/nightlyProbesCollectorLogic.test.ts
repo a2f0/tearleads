@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { detectNightlyRegressions } from "./nightlyProbes";
 import {
   assertMatchingHardware,
+  computeNextRecordedAt,
   computeRunStatus,
   DEFAULT_NIGHTLY_PROBE_TIMEOUT_MS,
   defaultNightlyProbesPath,
@@ -84,6 +86,17 @@ describe("nightlyProbesCollectorLogic", () => {
     expect(parsed.timeoutMs).toBe(60_000);
     expect(parsed.json).toBe(true);
 
+    // Relative --out resolves against INIT_CWD (or repoRoot), not packages/metrics.
+    expect(
+      parseCollectNightlyProbesArgs(["--out", "out/probes.json"], repo, {})
+        .outPath,
+    ).toBe(resolve(repo, "out/probes.json"));
+    expect(
+      parseCollectNightlyProbesArgs(["--out", "out/probes.json"], repo, {
+        INIT_CWD: "/caller/dir",
+      }).outPath,
+    ).toBe(resolve("/caller/dir", "out/probes.json"));
+
     expect(() =>
       parseCollectNightlyProbesArgs(["--probes", "bogus"], repo, {}),
     ).toThrow(/Unknown probe/);
@@ -125,20 +138,20 @@ describe("nightlyProbesCollectorLogic", () => {
     expect(computeRunStatus(["failed", "skipped"])).toBe("failed");
     expect(computeRunStatus(["skipped", "skipped"])).toBe("failed");
 
-    const baseRun: NightlyProbeRun = {
+    const okAllRun: NightlyProbeRun = {
       date: "2026-12-20",
       recordedAt: "2026-12-20T08:00:00.000Z",
       revision: REV_A,
       status: "ok",
-      wasmSize: { status: "skipped", crypto: null, engine: null },
-      engineWorker: { status: "skipped", bundleGzipBytes: null, browsers: [] },
-      liveSites: { status: "skipped", sites: [] },
-      inventory: emptyInventoryProbe("skipped"),
-      canaries: emptyCanariesProbe("skipped"),
+      wasmSize: { status: "ok", crypto: null, engine: null },
+      engineWorker: { status: "ok", bundleGzipBytes: null, browsers: [] },
+      liveSites: { status: "ok", sites: [] },
+      inventory: emptyInventoryProbe("ok"),
+      canaries: emptyCanariesProbe("ok"),
     };
     const history = mergeNightlyProbesHistory(
       null,
-      baseRun,
+      okAllRun,
       { platform: "darwin", arch: "arm64", cpuModel: "Apple M2 Pro" },
       "2026-12-20T08:00:00.000Z",
     );
@@ -147,8 +160,34 @@ describe("nightlyProbesCollectorLogic", () => {
     expect(shouldSkipUnchangedRevision(history, REV_B, false)).toBe(false);
     expect(shouldSkipUnchangedRevision(null, REV_A, false)).toBe(false);
 
+    // Subset or failed runs must not suppress a full nightly run on the same HEAD.
+    const subsetHistory = mergeNightlyProbesHistory(
+      null,
+      { ...okAllRun, canaries: emptyCanariesProbe("skipped") },
+      history.hardware,
+      okAllRun.recordedAt,
+    );
+    expect(
+      shouldSkipUnchangedRevision(subsetHistory, REV_A, false, ["wasmSize"]),
+    ).toBe(true);
+    expect(shouldSkipUnchangedRevision(subsetHistory, REV_A, false)).toBe(
+      false,
+    );
+    const failedHistory = mergeNightlyProbesHistory(
+      null,
+      { ...okAllRun, status: "failed" },
+      history.hardware,
+      okAllRun.recordedAt,
+    );
+    expect(shouldSkipUnchangedRevision(failedHistory, REV_A, false)).toBe(
+      false,
+    );
+    expect(
+      computeNextRecordedAt(history, Date.parse("2026-12-20T07:59:59.000Z")),
+    ).toBe("2026-12-20T08:00:01.000Z");
+
     const nextRun: NightlyProbeRun = {
-      ...baseRun,
+      ...okAllRun,
       date: "2026-12-21",
       recordedAt: "2026-12-21T08:00:00.000Z",
       revision: REV_B,
@@ -329,7 +368,7 @@ describe("nightlyProbesCollectorLogic", () => {
       canaryBudgetViolations: 1,
     });
 
-    // Failed canary run counts failing tests (not every phase) and avoids bogus budget violations.
+    // Failed canary run returns null totals (never 0) and does not poison subsequent step baselines.
     const failedCanaryReport = {
       status: "failed",
       runs: [
@@ -342,12 +381,58 @@ describe("nightlyProbesCollectorLogic", () => {
       ],
       summary: [],
     };
-    expect(extractCanariesProbe(failedCanaryReport)).toMatchObject({
+    const failedCanary = extractCanariesProbe(failedCanaryReport);
+    expect(failedCanary).toEqual({
       status: "failed",
       passedPhases: 0,
       failedPhases: 1,
+      totalRequests: null,
+      totalRequestBytes: null,
+      totalResponseBytes: null,
+      totalStatements: null,
       totalWallMs: 4100,
     });
+    const makeCanaryRun = (
+      date: string,
+      recordedAt: string,
+      canariesProbe: NightlyProbeRun["canaries"],
+    ): NightlyProbeRun => ({
+      date,
+      recordedAt,
+      revision: REV_A,
+      status: canariesProbe.status === "ok" ? "ok" : "partial",
+      wasmSize: { status: "skipped", crypto: null, engine: null },
+      engineWorker: { status: "skipped", bundleGzipBytes: null, browsers: [] },
+      liveSites: { status: "skipped", sites: [] },
+      inventory: emptyInventoryProbe("skipped"),
+      canaries: canariesProbe,
+    });
+    const regressedCanary = extractCanariesProbe({
+      ...canaryReport,
+      summary: [
+        {
+          requests: { min: 40, max: 40 },
+          requestBytes: { min: 7000, max: 7000 },
+          responseBytes: { min: 18_000, max: 18_000 },
+          statements: { min: 90, max: 90 },
+        },
+      ],
+    });
+    const canaryRegs = detectNightlyRegressions([
+      makeCanaryRun("2026-12-19", "2026-12-19T08:00:00.000Z", canaries),
+      makeCanaryRun("2026-12-20", "2026-12-20T08:00:00.000Z", failedCanary),
+      makeCanaryRun("2026-12-21", "2026-12-21T08:00:00.000Z", regressedCanary),
+    ]);
+    expect(
+      canaryRegs.find((r) => r.metric === "canaries.totalRequests")
+        ?.previousDate,
+    ).toBe("2026-12-19");
+
+    // Empty inventory and null-median live site fail closed.
+    expect(extractInventoryProbe({}).status).toBe("failed");
+    expect(() =>
+      extractLiveSiteResult("https://tearleads.com", { readyMs: {} }),
+    ).toThrow(/Missing readyMs\.median/);
     expect(
       extractInventoryProbe(
         {

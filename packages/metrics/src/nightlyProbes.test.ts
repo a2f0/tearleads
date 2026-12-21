@@ -342,9 +342,9 @@ describe("detectNightlyRegressions", () => {
         canaryBudgetViolations: 2,
       },
       canaries: {
-        status: "failed",
-        passedPhases: 11,
-        failedPhases: 1,
+        status: "ok",
+        passedPhases: 12,
+        failedPhases: 0,
         totalRequests: 157, // vs run0 140 (skipping failed run1): +12.1% -> warn
         totalRequestBytes: 48_000, // vs run0 42_000: +14.3% -> warn
         totalResponseBytes: 240_000, // vs run0 185_000: +29.7% -> alert
@@ -359,7 +359,6 @@ describe("detectNightlyRegressions", () => {
     expect(byMetric.get("inventory.canaryBudgetViolations")?.severity).toBe(
       "alert",
     );
-    expect(byMetric.get("canaries.failedPhases")?.severity).toBe("alert");
     expect(byMetric.get("wasmSize.crypto.gzipBytes")?.severity).toBe("warn");
     expect(byMetric.get("wasmSize.engine.gzipBytes")?.severity).toBe("warn");
     expect(byMetric.get("engineWorker.bundleGzipBytes")?.severity).toBe(
@@ -387,8 +386,12 @@ describe("detectNightlyRegressions", () => {
     expect(byMetric.get("canaries.totalResponseBytes")?.severity).toBe("alert");
     expect(byMetric.get("canaries.totalStatements")?.severity).toBe("warn");
 
-    // Single run still triggers absolute alerts, never step deltas.
-    const single = detectNightlyRegressions([regressed]);
+    // Single failed-canary run triggers both absolute alerts, never step deltas.
+    const failedLatest: NightlyProbeRun = {
+      ...regressed,
+      canaries: { ...regressed.canaries, status: "failed", failedPhases: 1 },
+    };
+    const single = detectNightlyRegressions([failedLatest]);
     expect(single.map((f) => f.metric)).toEqual([
       "inventory.canaryBudgetViolations",
       "canaries.failedPhases",
@@ -451,5 +454,38 @@ describe("renderNightlyProbesSection", () => {
 
     const emptyHtml = renderNightlyProbesSection({ ...history, runs: [] });
     expect(emptyHtml).toContain("No nightly probe runs recorded yet");
+
+    // Partial probe runs omit missing secondary series instead of plotting false zeros.
+    const partial = parseNightlyProbesHistory({
+      ...history,
+      runs: [
+        {
+          ...lastRun,
+          wasmSize: {
+            status: "failed",
+            crypto: lastRun.wasmSize.crypto,
+            engine: null,
+          },
+          engineWorker: {
+            status: "failed",
+            bundleGzipBytes: lastRun.engineWorker.bundleGzipBytes,
+            browsers: lastRun.engineWorker.browsers.slice(0, 1),
+          },
+          liveSites: {
+            status: "failed",
+            sites: lastRun.liveSites.sites.slice(0, 1),
+          },
+          canaries: {
+            ...lastRun.canaries,
+            status: "failed",
+            failedPhases: 1,
+            totalRequests: null,
+          },
+        },
+      ],
+    });
+    const partialHtml = renderNightlyProbesSection(partial);
+    expect(partialHtml).not.toContain("cb-line-secondary");
+    expect(partialHtml).not.toContain("0 (1 fail)");
   });
 });

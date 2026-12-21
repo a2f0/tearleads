@@ -183,9 +183,13 @@ export function extractLiveSiteResult(
   if (!root || !readyMs) {
     throw new Error(`Malformed perf measure JSON for ${url}`);
   }
+  const readyMedianMs = nonNegNumOrNull(prop(readyMs, "median"));
+  if (readyMedianMs === null) {
+    throw new Error(`Missing readyMs.median in perf measure JSON for ${url}`);
+  }
   return {
     url,
-    readyMedianMs: nonNegNumOrNull(prop(readyMs, "median")),
+    readyMedianMs,
     readyMinMs: nonNegNumOrNull(prop(readyMs, "min")),
     readyMaxMs: nonNegNumOrNull(prop(readyMs, "max")),
     requests: nonNegIntOrNull(prop(root, "requests")),
@@ -293,12 +297,21 @@ export function extractInventoryProbe(
     canaryBudgetViolations = negativeHeadroom;
     canaryBudgetsPassing = negativeHeadroom === 0;
   }
+  const postgresTables = nonNegIntOrNull(prop(postgres, "tableCount"));
+  const postgresIndexes = nonNegIntOrNull(prop(postgres, "indexCount"));
+  const sqliteTables = nonNegIntOrNull(prop(sqlite, "totalTableCount"));
+  const openApiOperations = nonNegIntOrNull(prop(openapi, "operationCount"));
+  const hasAnyCount =
+    postgresTables !== null ||
+    postgresIndexes !== null ||
+    sqliteTables !== null ||
+    openApiOperations !== null;
   return {
-    status: "ok",
-    postgresTables: nonNegIntOrNull(prop(postgres, "tableCount")),
-    postgresIndexes: nonNegIntOrNull(prop(postgres, "indexCount")),
-    sqliteTables: nonNegIntOrNull(prop(sqlite, "totalTableCount")),
-    openApiOperations: nonNegIntOrNull(prop(openapi, "operationCount")),
+    status: hasAnyCount ? "ok" : "failed",
+    postgresTables,
+    postgresIndexes,
+    sqliteTables,
+    openApiOperations,
     canaryBudgetsPassing,
     canaryBudgetViolations,
   };
@@ -352,6 +365,13 @@ function sumCanarySummary(summary: readonly unknown[]) {
   };
 }
 
+const EMPTY_CANARY_SUMMARY = {
+  totalRequests: null,
+  totalRequestBytes: null,
+  totalResponseBytes: null,
+  totalStatements: null,
+} as const;
+
 export function extractCanariesProbe(raw: unknown): NightlyCanariesProbe {
   if (!isRecord(raw)) {
     throw new Error("Expected perf:canaries report JSON object");
@@ -359,14 +379,15 @@ export function extractCanariesProbe(raw: unknown): NightlyCanariesProbe {
   const rawRuns = prop(raw, "runs");
   const rawSummary = prop(raw, "summary");
   const runTotals = tallyCanaryRuns(Array.isArray(rawRuns) ? rawRuns : []);
-  const summaryTotals = sumCanarySummary(
-    Array.isArray(rawSummary) ? rawSummary : [],
-  );
+  const complete =
+    prop(raw, "status") === "complete" && runTotals.failedPhases === 0;
+  const summaryList = Array.isArray(rawSummary) ? rawSummary : [];
+  const summaryTotals =
+    complete && summaryList.length > 0
+      ? sumCanarySummary(summaryList)
+      : EMPTY_CANARY_SUMMARY;
   return {
-    status:
-      prop(raw, "status") === "complete" && runTotals.failedPhases === 0
-        ? "ok"
-        : "failed",
+    status: complete ? "ok" : "failed",
     ...runTotals,
     ...summaryTotals,
   };

@@ -26,6 +26,7 @@ import {
 import {
   assertMatchingHardware,
   COLLECT_NIGHTLY_PROBES_USAGE,
+  computeNextRecordedAt,
   computeRunStatus,
   extractCanaryReportPath,
   extractJsonFromOutput,
@@ -393,7 +394,12 @@ async function main(): Promise<void> {
 
   if (
     existing &&
-    shouldSkipUnchangedRevision(existing, revision, options.force)
+    shouldSkipUnchangedRevision(
+      existing,
+      revision,
+      options.force,
+      options.probes,
+    )
   ) {
     const refreshedAt = new Date().toISOString();
     await writeAtomicJson(
@@ -421,12 +427,7 @@ async function main(): Promise<void> {
       scratchDir,
       options.timeoutMs,
     );
-    const prevLatestMs = existing?.runs.at(-1)
-      ? Date.parse(existing.runs.at(-1)?.recordedAt ?? "")
-      : 0;
-    const recordedAt = new Date(
-      Math.max(Date.now(), prevLatestMs + 1000),
-    ).toISOString();
+    const recordedAt = computeNextRecordedAt(existing);
     const run: NightlyProbeRun = {
       date: recordedAt.slice(0, 10),
       recordedAt,

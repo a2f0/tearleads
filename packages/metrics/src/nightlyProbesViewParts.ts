@@ -71,24 +71,62 @@ export function renderNightlyTrendChart(input: TrendChartInput): string {
   if (input.dates.length === 0) {
     return `<p class="muted">${escapeHtml(input.emptyMessage)}</p>`;
   }
-  const key = renderCodebaseSeriesKey({
-    primaryLabel: `${input.primaryLabel} (${input.unit})`,
-    secondaryLabel: `${input.secondaryLabel ?? ""} (${input.unit})`,
-  });
+  const key =
+    input.secondary !== undefined && input.secondaryLabel
+      ? renderCodebaseSeriesKey({
+          primaryLabel: `${input.primaryLabel} (${input.unit})`,
+          secondaryLabel: `${input.secondaryLabel} (${input.unit})`,
+        })
+      : `<ul class="cb-key"><li><svg class="cb-key-swatch" viewBox="0 0 22 6" aria-hidden="true"><line x1="1" y1="3" x2="21" y2="3" stroke="var(--accent)" stroke-width="2" /></svg>${escapeHtml(`${input.primaryLabel} (${input.unit})`)}</li></ul>`;
   return `${key}\n${renderCodebaseDualSvg(input)}`;
 }
 
 export function buildRunSeries(
   runs: readonly NightlyProbeRun[],
-  include: (run: NightlyProbeRun) => boolean,
-  pickPrimary: (run: NightlyProbeRun) => number,
-  pickSecondary: (run: NightlyProbeRun) => number,
-) {
-  const matched = runs.filter(include);
+  pickPrimary: (run: NightlyProbeRun) => number | null,
+  pickSecondary: (run: NightlyProbeRun) => number | null,
+  primaryLabel: string,
+  secondaryLabel: string,
+): {
+  readonly dates: readonly string[];
+  readonly primary: readonly number[];
+  readonly secondary?: readonly number[];
+  readonly primaryLabel: string;
+  readonly secondaryLabel?: string;
+} {
+  const both = runs.flatMap((run) => {
+    const p = pickPrimary(run);
+    const s = pickSecondary(run);
+    return p !== null && s !== null ? [{ date: run.date, p, s }] : [];
+  });
+  if (both.length > 0) {
+    return {
+      dates: both.map((item) => item.date),
+      primary: both.map((item) => item.p),
+      secondary: both.map((item) => item.s),
+      primaryLabel,
+      secondaryLabel,
+    };
+  }
+  const primaryOnly = runs.flatMap((run) => {
+    const p = pickPrimary(run);
+    return p !== null ? [{ date: run.date, p }] : [];
+  });
+  if (primaryOnly.length > 0) {
+    return {
+      dates: primaryOnly.map((item) => item.date),
+      primary: primaryOnly.map((item) => item.p),
+      primaryLabel,
+    };
+  }
+  const secondaryOnly = runs.flatMap((run) => {
+    const s = pickSecondary(run);
+    return s !== null ? [{ date: run.date, s }] : [];
+  });
   return {
-    dates: matched.map((run) => run.date),
-    primary: matched.map(pickPrimary),
-    secondary: matched.map(pickSecondary),
+    dates: secondaryOnly.map((item) => item.date),
+    primary: secondaryOnly.map((item) => item.s),
+    primaryLabel: secondaryLabel,
   };
 }
 

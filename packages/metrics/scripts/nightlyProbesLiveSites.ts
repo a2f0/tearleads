@@ -85,6 +85,25 @@ async function readStreamWithAbort(
   }
 }
 
+function killProcessGroup(
+  proc: { readonly pid: number; kill(signal?: NodeJS.Signals): void },
+  signal: NodeJS.Signals,
+): void {
+  if (process.platform !== "win32" && proc.pid > 0) {
+    try {
+      process.kill(-proc.pid, signal);
+      return;
+    } catch {
+      // Fall back to signaling the direct child if the group already exited.
+    }
+  }
+  try {
+    proc.kill(signal);
+  } catch {
+    // Ignore already-exited child.
+  }
+}
+
 export async function runSubprocess(
   command: readonly string[],
   cwd: string,
@@ -98,6 +117,7 @@ export async function runSubprocess(
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
+    detached: process.platform !== "win32",
   });
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   let resolveTimeout: ((code: number) => void) | undefined;
@@ -106,23 +126,18 @@ export async function runSubprocess(
   });
   const timer = setTimeout(() => {
     timedOut = true;
-    try {
-      proc.kill("SIGTERM");
-    } catch {
-      // Ignore already-exited child.
-    }
+    killProcessGroup(proc, "SIGTERM");
     killTimer = setTimeout(() => {
-      try {
-        proc.kill("SIGKILL");
-      } catch {
-        // Ignore already-exited child.
-      }
+      killProcessGroup(proc, "SIGKILL");
       abort.abort();
       resolveTimeout?.(-1);
     }, 1_000);
   }, timeoutMs);
   void proc.exited.finally(() => {
-    if (timedOut) abort.abort();
+    if (timedOut) {
+      killProcessGroup(proc, "SIGKILL");
+      abort.abort();
+    }
   });
   try {
     const [exitCode, stdout, stderr] = await Promise.all([
@@ -191,7 +206,10 @@ function summarizeSamples(samples: readonly number[]): {
 interface PlaywrightLocatorBrowser {
   newContext(opts: { viewport: { width: number; height: number } }): Promise<{
     newPage(): Promise<{
-      goto(url: string, opts: { waitUntil: "commit" }): Promise<unknown>;
+      goto(
+        url: string,
+        opts: { waitUntil: "commit"; timeout: number },
+      ): Promise<unknown>;
       locator(selector: string): {
         first(): {
           waitFor(opts: { state: "visible"; timeout: number }): Promise<void>;
@@ -216,11 +234,19 @@ interface TrackedReq {
   bytes?: number;
 }
 
+function remainingBudgetMs(deadlineMs: number): number {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) {
+    throw new Error("Live site measurement exceeded timeout budget");
+  }
+  return remaining;
+}
+
 async function measureOneLocatorRun(
   browser: PlaywrightLocatorBrowser,
   url: NightlyLiveSiteUrl,
   readySelector: string,
-  perRunTimeout: number,
+  deadlineMs: number,
 ): Promise<{ readonly readyMs: number; readonly requests: TrackedReq[] }> {
   const ctx = await browser.newContext({
     viewport: { width: 1600, height: 900 },
@@ -253,11 +279,17 @@ async function measureOneLocatorRun(
       }
     });
     const started = performance.now();
-    await page.goto(url, { waitUntil: "commit" });
+    await page.goto(url, {
+      waitUntil: "commit",
+      timeout: remainingBudgetMs(deadlineMs),
+    });
     await page
       .locator(readySelector)
       .first()
-      .waitFor({ state: "visible", timeout: perRunTimeout });
+      .waitFor({
+        state: "visible",
+        timeout: remainingBudgetMs(deadlineMs),
+      });
     return {
       readyMs: Math.round(performance.now() - started),
       requests: [...reqs.values()].map((item) => ({ ...item })),
@@ -270,8 +302,10 @@ async function measureOneLocatorRun(
 /**
  * Utility-world Playwright locator fallback for strict-CSP sites (`script-src`
  * without `'unsafe-eval'`) where `agent-tool perf measure`'s string
- * `waitForFunction` triggers CSP `EvalError`. Matches network conditions
- * (40 ms RTT, 20 Mbps, cache disabled, 1600x900) while respecting CSP.
+ * `waitForFunction` triggers CSP `EvalError`. Matches `agent-tool perf measure`
+ * browser launch (`channel: "chrome"`, `--ignore-gpu-blocklist`, `--enable-gpu`)
+ * and CDP network conditions (40 ms RTT, 20 Mbps, cache disabled, 1600x900)
+ * under the same total `--timeout-ms` deadline while respecting CSP.
  */
 async function measureSiteWithLocatorFallback(
   url: NightlyLiveSiteUrl,
@@ -279,6 +313,7 @@ async function measureSiteWithLocatorFallback(
   pwFromDir: string,
   timeoutMs: number,
 ): Promise<NightlyLiveSiteResult> {
+  const deadlineMs = Date.now() + timeoutMs;
   const resolved = createRequire(join(pwFromDir, "package.json")).resolve(
     "playwright",
   );
@@ -299,47 +334,55 @@ async function measureSiteWithLocatorFallback(
   const browser = await chromium.launch({
     channel: "chrome",
     args: ["--ignore-gpu-blocklist", "--enable-gpu"],
+    timeout: remainingBudgetMs(deadlineMs),
+  });
+  let hardTimer: ReturnType<typeof setTimeout> | undefined;
+  const hardTimeout = new Promise<never>((_, reject) => {
+    hardTimer = setTimeout(() => {
+      void browser.close().catch(() => undefined);
+      reject(new Error("Live site measurement exceeded timeout budget"));
+    }, remainingBudgetMs(deadlineMs));
   });
   try {
-    const perRunTimeout = Math.max(
-      15_000,
-      Math.floor(timeoutMs / LIVE_SITE_RUNS),
-    );
-    const samples: number[] = [];
-    let firstReqs: TrackedReq[] | null = null;
-    for (let run = 0; run < LIVE_SITE_RUNS; run += 1) {
-      const one = await measureOneLocatorRun(
-        browser,
-        url,
-        readySelector,
-        perRunTimeout,
+    const runAll = async (): Promise<NightlyLiveSiteResult> => {
+      const samples: number[] = [];
+      let firstReqs: TrackedReq[] | null = null;
+      for (let run = 0; run < LIVE_SITE_RUNS; run += 1) {
+        const one = await measureOneLocatorRun(
+          browser,
+          url,
+          readySelector,
+          deadlineMs,
+        );
+        samples.push(one.readyMs);
+        firstReqs ??= one.requests;
+      }
+      const reqList = firstReqs ?? [];
+      const origin =
+        reqList.length > 0 ? Math.min(...reqList.map((r) => r.start)) : 0;
+      const endTimes = reqList.flatMap((r) =>
+        r.end === undefined ? [] : [r.end],
       );
-      samples.push(one.readyMs);
-      firstReqs ??= one.requests;
-    }
-    const reqList = firstReqs ?? [];
-    const origin =
-      reqList.length > 0 ? Math.min(...reqList.map((r) => r.start)) : 0;
-    const endTimes = reqList.flatMap((r) =>
-      r.end === undefined ? [] : [r.end],
-    );
-    const networkDoneMs =
-      reqList.length > 0
-        ? Math.round((Math.max(origin, ...endTimes) - origin) * 1000)
-        : 0;
-    const summary = summarizeSamples(samples);
-    return {
-      url,
-      readyMedianMs: summary.median,
-      readyMinMs: summary.min,
-      readyMaxMs: summary.max,
-      requests: reqList.length,
-      transferredBytes: reqList.reduce((sum, r) => sum + (r.bytes ?? 0), 0),
-      networkDoneMs,
-      runs: summary.runs,
+      const networkDoneMs =
+        reqList.length > 0
+          ? Math.round((Math.max(origin, ...endTimes) - origin) * 1000)
+          : 0;
+      const summary = summarizeSamples(samples);
+      return {
+        url,
+        readyMedianMs: summary.median,
+        readyMinMs: summary.min,
+        readyMaxMs: summary.max,
+        requests: reqList.length,
+        transferredBytes: reqList.reduce((sum, r) => sum + (r.bytes ?? 0), 0),
+        networkDoneMs,
+        runs: summary.runs,
+      };
     };
+    return await Promise.race([runAll(), hardTimeout]);
   } finally {
-    await browser.close();
+    if (hardTimer) clearTimeout(hardTimer);
+    await browser.close().catch(() => undefined);
   }
 }
 
