@@ -17,6 +17,7 @@ use tearleads_client::repos::intent_ops::{
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::canonical::compare_canonical_strings;
 use zeroize::Zeroizing;
 
 use crate::editing::cancelled_moves::is_cancelled;
@@ -29,7 +30,9 @@ use super::cancelled_moves::{placement_needs_fresh_head, settle_cancelled_placem
 use super::document_link_set::attachments::LinkedAttachments;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_blob_targets;
-use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
+use super::document_stale_heal_support::{
+    VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
+};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
@@ -132,6 +135,28 @@ pub(super) fn target_wrap_from_container_projection(
         key_epoch,
         public_key,
     })
+}
+
+pub(super) fn resolve_next_link_targets(
+    doc_proj: &Value,
+    doc_state: &Value,
+    op: DocumentLinkSetOp,
+    target_container_id: &str,
+    target_wrap: &VerifiedDocWrapTarget,
+) -> Result<(Vec<VerifiedDocWrapTarget>, Vec<String>), SyncError> {
+    let kek_targets = doc_proj
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
+    let mut next_targets = resolve_verified_wrap_targets(doc_proj, doc_state, kek_targets)?;
+    match op {
+        DocumentLinkSetOp::Link => next_targets.push(target_wrap.clone()),
+        DocumentLinkSetOp::Unlink => next_targets.retain(|t| t.id != target_container_id),
+    }
+    tearleads_core::canonical::sort_stable_by(&mut next_targets, |a, b| {
+        compare_canonical_strings(&a.id, &b.id)
+    });
+    let next_linked_ids = next_targets.iter().map(|t| t.id.clone()).collect();
+    Ok((next_targets, next_linked_ids))
 }
 
 #[allow(clippy::too_many_arguments)]

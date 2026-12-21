@@ -277,3 +277,24 @@ fn a_link_accepts_an_attachment_bound_through_a_co_linked_public_folder() {
     assert_eq!(keys_for(&case, &target), [KEY]);
     assert_eq!(keys_for(&case, &public_plan), [KEY]);
 }
+
+/// A live attachment bound at a newer folder/document manifest or by a newly granted
+/// collaborator must evict a stale cached `doc_proj` and retry once against the served head.
+#[test]
+fn a_link_refreshes_a_cached_document_for_a_newer_attachment() {
+    let (mut case, target) = case();
+    let [dana, _] = two_danas(HOME);
+    // Prime the executor cache with the OLDER document projection (before Dana was granted access).
+    let stale_doc = case.document.clone();
+    case.exec
+        .prime_verified_doc_projection(DOCUMENT.to_owned(), stale_doc);
+    // The server now holds the NEWER folder + document projection where Dana has write access
+    // and has bound BLOB citing that newer manifest.
+    let shared = share_home_with(&mut case, &dana);
+    let manifest = manifest_hash(&case);
+    case.listed = attached_by(&mut case, &dana.actor.author, &shared, DOCUMENT, &manifest);
+    case.introduce = Some(Box::new(move |req| dana.introduce(req)));
+    let result = case.link();
+    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
+    assert_eq!(keys_for(&case, &target), [KEY]);
+}

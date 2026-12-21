@@ -209,7 +209,7 @@ where
                 let pinned = unknown(deps.exec.signer_public_keys());
                 warm_pinned_root_signers_from_storage(deps, &pinned)?;
                 let missing = unknown(deps.exec.signer_public_keys());
-                warmup.insert(PeerChainWarmupStep::new(missing, &asked).holding())
+                warmup.insert(PeerChainWarmupStep::of_all(missing, &asked).holding())
             };
             step.step(deps, incoming, &mut asked)
         },

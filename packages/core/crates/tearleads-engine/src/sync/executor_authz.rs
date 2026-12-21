@@ -26,14 +26,20 @@ pub(super) fn build_current_document_authorization(
     doc_projection: &Value,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
-    build_document_authorization(doc_projection, group_policies, false)
+    build_document_authorization(doc_projection, group_policies, false).map(|(auth, _)| auth)
 }
 
-fn build_document_authorization(
-    doc_projection: &Value,
+fn build_document_authorization<'a>(
+    doc_projection: &'a Value,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     include_public: bool,
-) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+) -> Result<
+    (
+        DocumentWriteAuthorizationEvidence,
+        tearleads_core::canonical::StringMap<&'a Value>,
+    ),
+    SyncError,
+> {
     let doc_manifest = doc_projection
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?;
@@ -83,20 +89,23 @@ fn build_document_authorization(
     let floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_manifest, &doc_by_hash)?;
     let container_event_dependencies = collect_container_event_dependencies(&ctr_by_hash);
     let principal_policies = build_optional_policies(group_policies);
-    Ok(DocumentWriteAuthorizationEvidence {
-        document_manifest: json!({
-            "manifestHash": manifest_hash,
-            "state": state,
-        }),
-        document_kek_targets: kek_targets.clone(),
-        containers,
-        chains,
-        authorizing_container_paths: flat_paths,
-        principal_policies,
-        historical: false,
-        floor_manifest_hashes,
-        container_event_dependencies,
-    })
+    Ok((
+        DocumentWriteAuthorizationEvidence {
+            document_manifest: json!({
+                "manifestHash": manifest_hash,
+                "state": state,
+            }),
+            document_kek_targets: kek_targets.clone(),
+            containers,
+            chains,
+            authorizing_container_paths: flat_paths,
+            principal_policies,
+            historical: false,
+            floor_manifest_hashes,
+            container_event_dependencies,
+        },
+        doc_by_hash,
+    ))
 }
 
 /// Builds verified `DocumentWriteAuthorizationEvidence` anchored to a specific
@@ -110,7 +119,8 @@ pub(super) fn build_attachment_document_authorization(
     document_manifest_hash: &str,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
-    let mut base = build_document_authorization(doc_projection, group_policies, true)?;
+    let (mut base, doc_by_hash) =
+        build_document_authorization(doc_projection, group_policies, true)?;
     base.historical = true;
     if base
         .document_manifest
@@ -120,7 +130,6 @@ pub(super) fn build_attachment_document_authorization(
     {
         return Ok(base);
     }
-    let (doc_by_hash, _ctr_by_hash) = index_all_verified_projection_manifests(doc_projection);
     let doc_bundle = doc_by_hash
         .get(document_manifest_hash)
         .copied()
