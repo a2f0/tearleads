@@ -1,36 +1,22 @@
 import { expect, test } from "bun:test";
-import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  utimes,
-} from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
-
-const repoRoot = resolve(import.meta.dir, "../../..");
-const fixtureSummary = JSON.parse(
-  await Bun.file(
-    resolve(repoRoot, "packages/metrics/src/fixtures/reviewsSummary.json"),
-  ).text(),
-) as Record<string, unknown>;
-
-type ReviewsSummaryMode =
-  | "fresh"
-  | "missing"
-  | "stale"
-  | "stale-generated-at"
-  | "malformed";
+import { resolve } from "node:path";
+import {
+  copyRepoPaths,
+  METRICS_FEED_FIXTURES,
+  METRICS_PREFLIGHT_PATHS,
+  seedExternalFeed,
+  type TestFeedMode,
+  writeExecutableScript,
+} from "../src/metricsDeploy.testUtils";
 
 async function runMetricsScript(
   script: string,
   args: readonly string[] = [],
   failure = "",
   teardownAuthorization = "",
-  reviewsSummaryMode: ReviewsSummaryMode = "fresh",
+  reviewsSummaryMode: TestFeedMode = "fresh",
   extraEnv: Record<string, string> = {},
 ) {
   const matrix = await realpath(
@@ -38,40 +24,24 @@ async function runMetricsScript(
   );
   const root = resolve(matrix, "checkouts/tearleads");
 
-  async function executable(path: string, source: string) {
-    await mkdir(dirname(path), { recursive: true });
-    await Bun.write(path, source);
-    await chmod(path, 0o755);
-  }
-
   try {
-    if (reviewsSummaryMode !== "missing") {
-      const summaryPath = resolve(
-        matrix,
-        "matrix-artifacts/reviews/summary.json",
-      );
-      await mkdir(dirname(summaryPath), { recursive: true });
-      const generatedAt =
-        reviewsSummaryMode === "stale-generated-at"
-          ? new Date(Date.now() - 48 * 3_600_000).toISOString()
-          : new Date().toISOString();
-      const payload =
-        reviewsSummaryMode === "malformed"
-          ? '{"schemaVersion":1,"extraField":true}'
-          : JSON.stringify({ ...fixtureSummary, generatedAt });
-      await Bun.write(summaryPath, payload);
-      if (reviewsSummaryMode === "stale") {
-        const old = new Date(Date.now() - 48 * 3_600_000);
-        await utimes(summaryPath, old, old);
-      }
-    }
-    for (const path of [
-      "packages/metrics/scripts/checkReviewsSummary.sh",
-      "packages/metrics/scripts/validateReviewsSummary.ts",
-      "packages/metrics/src/reviews.ts",
-      "packages/metrics/src/reviewsFields.ts",
-      "packages/metrics/src/reviewsTypes.ts",
-      "packages/metrics/src/reviewsV2.ts",
+    await seedExternalFeed(
+      resolve(matrix, "matrix-artifacts/reviews/summary.json"),
+      reviewsSummaryMode,
+      METRICS_FEED_FIXTURES.reviews,
+    );
+    await seedExternalFeed(
+      resolve(matrix, "matrix-artifacts/tearleads/ci-timings.json"),
+      "fresh",
+      METRICS_FEED_FIXTURES.ci,
+    );
+    await seedExternalFeed(
+      resolve(matrix, "matrix-artifacts/tearleads/delivery.json"),
+      "fresh",
+      METRICS_FEED_FIXTURES.delivery,
+    );
+    await copyRepoPaths(root, [
+      ...METRICS_PREFLIGHT_PATHS,
       "packages/metrics/scripts/deployMetrics.sh",
       "packages/metrics/scripts/destroyMetrics.sh",
       "scripts/deploy/deployStagingMetrics.sh",
@@ -82,13 +52,7 @@ async function runMetricsScript(
       "terraform/scripts/run-metrics-stack.sh",
       "terraform/stacks/staging/metrics",
       "terraform/stacks/prod/metrics",
-    ]) {
-      await mkdir(dirname(resolve(root, path)), { recursive: true });
-      await cp(resolve(repoRoot, path), resolve(root, path), {
-        recursive: true,
-        filter: (source) => !source.includes("/.terraform"),
-      });
-    }
+    ]);
     for (const cwd of [matrix, root]) {
       expect(
         Bun.spawnSync(["git", "init", "--quiet"], {
@@ -97,7 +61,7 @@ async function runMetricsScript(
         }).exitCode,
       ).toBe(0);
     }
-    await executable(
+    await writeExecutableScript(
       resolve(root, "terraform/scripts/common.sh"),
       [
         'load_secrets_env() { echo "secrets|$1" >> "$METRICS_TEST_LOG"; }',
@@ -107,11 +71,11 @@ async function runMetricsScript(
         'export_tf_state_env() { echo state >> "$METRICS_TEST_LOG"; }',
       ].join("\n"),
     );
-    await executable(
+    await writeExecutableScript(
       resolve(root, "bin/bun"),
       [
         "#!/bin/sh",
-        'case "$1" in *validateReviewsSummary.ts) exec "$REAL_BUN" "$@" ;; esac',
+        'case "$1" in *validateReviewsSummary.ts|*validateExternalFeed.ts) exec "$REAL_BUN" "$@" ;; esac',
         '[ "$CLOUDFLARE_API_TOKEN" = fixture-token ] || exit 11',
         '[ "$CLOUDFLARE_ACCOUNT_ID" = fixture-account ] || exit 12',
         'printf "bun|%s|%s\\n" "$*" "$PUBLIC_ENVIRONMENT" >> "$METRICS_TEST_LOG"',
@@ -119,7 +83,7 @@ async function runMetricsScript(
         'case "$METRICS_TEST_FAILURE:$*" in "build:run build"|"upload:run deploy:assets"*) exit 8 ;; esac',
       ].join("\n"),
     );
-    await executable(
+    await writeExecutableScript(
       resolve(root, "bin/terraform"),
       [
         "#!/bin/sh",

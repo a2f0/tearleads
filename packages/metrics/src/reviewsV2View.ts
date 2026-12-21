@@ -18,6 +18,8 @@ import type {
 import {
   formatDuration,
   formatRate,
+  formatRatioPct,
+  formatSpan,
   renderDataTable,
   renderPanel,
   tableRow,
@@ -48,24 +50,8 @@ function cacheHitRatio(usage: UsageTotals): number | null {
   return denominator > 0 ? usage.cacheReadTokens / denominator : null;
 }
 
-function formatRatio(ratio: number | null): string {
-  return ratio === null
-    ? "n/a"
-    : `${(Math.round(ratio * 1000) / 10).toFixed(1)}%`;
-}
-
 function plural(count: number, noun: string): string {
   return `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
-}
-
-/** Durations that can run to hours or days: "45.0 s", "2h 20m", "3d 4h". */
-function formatSpan(ms: number | null): string {
-  if (ms === null || ms < 3_600_000) return formatDuration(ms);
-  const totalMinutes = Math.round(ms / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  if (hours < 48)
-    return `${hours}h ${String(totalMinutes % 60).padStart(2, "0")}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 function option(value: string, label: string): string {
@@ -219,7 +205,7 @@ function usageCells(usage: UsageTotals): string[] {
     formatNumber(usage.outputTokens),
     formatNumber(usage.cacheReadTokens),
     formatNumber(usage.cacheCreationTokens),
-    formatRatio(cacheHitRatio(usage)),
+    formatRatioPct(cacheHitRatio(usage)),
   ].map((text) => `<code>${escapeHtml(text)}</code>`);
 }
 
@@ -277,7 +263,7 @@ function renderRetriesAndTurnaround(summary: ReviewsSummaryV2): string {
     ],
     [
       "Median share of PR lifetime spent in review",
-      formatRatio(turn.medianReviewShareOfLifetime),
+      formatRatioPct(turn.medianReviewShareOfLifetime),
     ],
   ];
   return renderDataTable(

@@ -63,27 +63,45 @@ The static engineering, performance, and API surface metrics site at
   changes and rejects any day whose count disagrees. When a recorded day no
   longer matches HEAD's last commit for that date, it and every later day are
   measured again, since each day's changes depend on the day before.
-- **Agent reviews**: optional static tab rendered when `REVIEWS_SUMMARY_PATH`
-  points to the closed-schema `summary.json` generated outside Git by
-  `matrix`'s nightly `bun run reviews:report` job. During deploy,
-  `checkReviewsSummary.sh` resolves `REVIEWS_SUMMARY_PATH`, then
-  `MATRIX_ARTIFACTS_DIR/reviews/summary.json`, then up to three parent
-  directories for `matrix-artifacts/reviews/summary.json`. CI builds leave
-  `REVIEWS_SUMMARY_PATH` unset so they omit the tab cleanly. Deployment scripts
-  fail closed when the summary is missing, malformed, or older than 36 hours
-  (`REVIEWS_SUMMARY_MAX_AGE_HOURS`) unless `--without-reviews` is passed.
-  The reader accepts `schemaVersion` 1 and 2, each against its own exact key
-  set. A version 2 summary also renders the author harness × reviewer matrix,
-  diff-size buckets, token and cache efficiency, retries and turnaround, the
-  per-repository breakdown, and a run explorer: its repository (including
-  `a2f0/tearleads` against every public repo), reviewer, effort, and
-  live/backfill filters recount totals, daily volume, and reviewer counts in
-  the browser from the summary's embedded `runRows`, through the pure
-  [`reviewsExplorer.ts`](src/reviewsExplorer.ts) and the
-  [`reviewsExplorerState.ts`](src/reviewsExplorerState.ts) state machine.
-  `src/fixtures/reviewsSummary.json` (v1) and `reviewsSummaryV2.json` are the
-  test fixtures; point `REVIEWS_SUMMARY_PATH` at one (an absolute path)
-  before `bun run build:metrics` to preview either version locally.
+- **External feeds (Agent Reviews, CI & Delivery, and Nightly Probes)**:
+  optional static feeds generated outside Git into `matrix-artifacts` and
+  preflighted before deploys by
+  [`checkExternalFeed.sh`](scripts/checkExternalFeed.sh) +
+  [`validateExternalFeed.ts`](scripts/validateExternalFeed.ts)
+  (`checkReviewsSummary.sh` and `validateReviewsSummary.ts` remain as wrappers
+  for `reviews`). Each feed resolves its `*_PATH` env var, then
+  `MATRIX_ARTIFACTS_DIR/<relative-path>`, then up to three parent directories
+  for `matrix-artifacts/<relative-path>`, enforcing a default 36-hour max age
+  (`*_MAX_AGE_HOURS`):
+  - `reviews`: `REVIEWS_SUMMARY_PATH` (`reviews/summary.json`, override
+    `--without-reviews`) — renders the `#reviews` tab. The reader accepts
+    `schemaVersion` 1 and 2, each against its own exact key set. A version 2
+    summary also renders the author harness × reviewer matrix, diff-size
+    buckets, token and cache efficiency, retries and turnaround, the
+    per-repository breakdown, and a run explorer through
+    [`reviewsExplorer.ts`](src/reviewsExplorer.ts) and
+    [`reviewsExplorerState.ts`](src/reviewsExplorerState.ts).
+  - `ci`: `CI_TIMINGS_PATH` (`tearleads/ci-timings.json`, override
+    `--without-ci`) — renders CI wall-clock and queue start-lag trends,
+    workflow summaries, critical-path (`lastToFinish`) shares, Turbo cache hit
+    rates, rerun/flakiness trends, and nightly verification streaks on the
+    `#ci` (**CI & Delivery**) tab.
+  - `delivery`: `DELIVERY_SUMMARY_PATH` (`tearleads/delivery.json`, override
+    `--without-delivery`) — renders merged PR throughput, open-to-merge lead
+    time, PR size distribution, Conventional Commit type mix, and optional
+    public repository traffic on `#ci`. The `#ci` tab appears whenever either
+    `ci` or `delivery` is loaded.
+  - `nightly-probes`: `NIGHTLY_PROBES_PATH` (`tearleads/nightly-probes.json`,
+    override `--without-nightly-probes`) — optional when absent on disk,
+    validated for JSON shape and freshness when present or explicitly set.
+  CI builds (`bun run build:metrics` with all feed env vars unset) omit the
+  external tabs cleanly. Deployment scripts fail closed when `reviews`, `ci`,
+  or `delivery` is missing, malformed, or stale unless the corresponding
+  `--without-*` flag is passed. `src/fixtures/reviewsSummary.json` (v1),
+  `src/fixtures/reviewsSummaryV2.json`, `src/fixtures/ciTimings.json`, and
+  `src/fixtures/deliverySummary.json` are the committed test fixtures; point
+  their env vars at absolute fixture paths before `bun run build:metrics` to
+  preview locally.
 
 The Codebase Lines tab's module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar
@@ -168,8 +186,8 @@ Terraform custom-domain stacks:
 ```sh
 scripts/deploy/deployStagingMetrics.sh
 scripts/deploy/deployProductionMetrics.sh
-# Deploy without the optional external agent-reviews summary:
-scripts/deploy/deployProductionMetrics.sh --without-reviews
+# Deploy without specific optional external feeds:
+scripts/deploy/deployProductionMetrics.sh --without-reviews --without-ci --without-delivery
 ```
 
 Production builds (`PUBLIC_ENVIRONMENT=production`) emit canonical URLs,

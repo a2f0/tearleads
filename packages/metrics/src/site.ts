@@ -5,6 +5,12 @@
 
 import type { ApiSurfaceHistory } from "./apiSurface";
 import { apiSurfaceTabLabel, renderApiSurfaceView } from "./apiSurfaceView";
+import type { CiTimingsSummary, DeliverySummary } from "./ciDeliveryTypes";
+import {
+  ciDeliverySubtitleClause,
+  ciDeliveryTabLabel,
+  renderCiDeliveryView,
+} from "./ciDeliveryView";
 import { buildClientScript } from "./clientScript";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
@@ -51,6 +57,8 @@ export interface RenderSiteInput {
   readonly apiSurface: ApiSurfaceHistory;
   readonly rustCore: RustCoreBenchmarkLedger;
   readonly engineWorker?: EngineWorkerLedger | undefined;
+  readonly ciTimings?: CiTimingsSummary | undefined;
+  readonly delivery?: DeliverySummary | undefined;
   readonly reviews?: ReviewsSummary | undefined;
   readonly environment: DeployEnvironment;
 }
@@ -111,10 +119,7 @@ function joinClauses(clauses: readonly string[]): string {
   return `${clauses.slice(0, -1).join(", ")}, and ${clauses.at(-1)}`;
 }
 
-function renderIndexPage(input: RenderSiteInput): string {
-  const epochsRendered = renderEpochsView(input.epochs);
-  const codebaseHtml = renderCodebaseView(input.codebase);
-  const styles = renderStyles(epochsRendered.scopes);
+function buildSiteSubtitle(input: RenderSiteInput): string {
   const latestEpoch = input.epochs.epochs.at(-1);
   const latestDay = input.codebase.days.at(-1);
   const latestApiDay = input.apiSurface.days.at(-1);
@@ -136,21 +141,71 @@ function renderIndexPage(input: RenderSiteInput): string {
     latestApiDay
       ? `${formatNumber(latestApiDay.endpoints)} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
       : "",
+    input.ciTimings || input.delivery
+      ? ciDeliverySubtitleClause(input.ciTimings, input.delivery)
+      : "",
     input.reviews ? reviewsSubtitleClause(input.reviews) : "",
   ].filter(Boolean);
-  const subtitle = `Tracking ${joinClauses(clauses)}.`;
-  const reviewsRadio = input.reviews
-    ? '\n<input type="radio" class="tab-radio" name="primary-tab" id="tab-reviews">'
-    : "";
-  const reviewsTab = input.reviews
-    ? `\n<label for="tab-reviews" class="primary-tab">${escapeHtml(reviewsTabLabel(input.reviews))}</label>`
-    : "";
-  const reviewsSection = input.reviews
-    ? `\n${renderReviewsView(input.reviews)}`
-    : "";
-  const reviewsFooterNote = input.reviews
-    ? " Plus external nightly review summary."
-    : "";
+  return `Tracking ${joinClauses(clauses)}.`;
+}
+
+function buildExternalTabs(input: RenderSiteInput): {
+  readonly radios: string;
+  readonly tabs: string;
+  readonly sections: string;
+  readonly footerNote: string;
+} {
+  const items: Array<{
+    readonly id: string;
+    readonly label: string;
+    readonly section: string;
+  }> = [];
+  if (input.ciTimings || input.delivery) {
+    items.push({
+      id: "tab-ci",
+      label: ciDeliveryTabLabel(input.ciTimings, input.delivery),
+      section: renderCiDeliveryView(input.ciTimings, input.delivery),
+    });
+  }
+  if (input.reviews) {
+    items.push({
+      id: "tab-reviews",
+      label: reviewsTabLabel(input.reviews),
+      section: renderReviewsView(input.reviews),
+    });
+  }
+  const notes = [
+    input.ciTimings ? "CI timings" : "",
+    input.delivery ? "delivery" : "",
+    input.reviews ? "nightly review" : "",
+  ].filter(Boolean);
+  return {
+    radios: items
+      .map(
+        (item) =>
+          `\n<input type="radio" class="tab-radio" name="primary-tab" id="${item.id}">`,
+      )
+      .join(""),
+    tabs: items
+      .map(
+        (item) =>
+          `\n<label for="${item.id}" class="primary-tab">${escapeHtml(item.label)}</label>`,
+      )
+      .join(""),
+    sections: items.map((item) => `\n${item.section}`).join(""),
+    footerNote:
+      notes.length > 0
+        ? ` Plus external ${joinClauses(notes)} ${notes.length === 1 ? "summary" : "summaries"}.`
+        : "",
+  };
+}
+
+function renderIndexPage(input: RenderSiteInput): string {
+  const epochsRendered = renderEpochsView(input.epochs);
+  const codebaseHtml = renderCodebaseView(input.codebase);
+  const styles = renderStyles(epochsRendered.scopes);
+  const subtitle = buildSiteSubtitle(input);
+  const external = buildExternalTabs(input);
 
   return `<!doctype html>
 <html lang="en">
@@ -161,7 +216,7 @@ ${renderHead(input.environment, styles)}
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-epochs" checked>
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-core">
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-codebase">
-<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${reviewsRadio}
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${external.radios}
 ${epochsRendered.radios}
 <div class="shell">
 <header class="topbar">
@@ -182,15 +237,15 @@ ${epochsRendered.radios}
 <label for="tab-epochs" class="primary-tab">Performance Epochs (${input.epochs.checkpoints.length})</label>
 <label for="tab-core" class="primary-tab">${escapeHtml(rustCoreTabLabel(input.rustCore))}</label>
 <label for="tab-codebase" class="primary-tab">Codebase Lines (${input.codebase.days.length} days)</label>
-<label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${reviewsTab}
+<label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${external.tabs}
 </nav>
 ${epochsRendered.html}
 ${renderRustCoreView(input.rustCore, input.engineWorker)}
 ${codebaseHtml}
-${renderApiSurfaceView(input.apiSurface)}${reviewsSection}
+${renderApiSurfaceView(input.apiSurface)}${external.sections}
 </main>
 <footer>
-<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, and <code>packages/metrics/data/apiSurface.json</code>.${reviewsFooterNote}</span>
+<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, and <code>packages/metrics/data/apiSurface.json</code>.${external.footerNote}</span>
 <span><a href="${WEBSITE_ORIGIN}/">tearleads.com</a> · <a href="${GITHUB_REPO_URL}">github.com/a2f0/tearleads</a></span>
 </footer>
 </div>
@@ -234,6 +289,8 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     input.apiSurface.generatedAt,
     input.rustCore.updatedAt,
     ...(input.engineWorker ? [input.engineWorker.updatedAt] : []),
+    ...(input.ciTimings ? [input.ciTimings.generatedAt] : []),
+    ...(input.delivery ? [input.delivery.generatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),
   ].reduce((latest, value) => (value > latest ? value : latest));
   const files = new Map<string, string>([

@@ -15,7 +15,9 @@ import { renderReviewsV2Panels } from "./reviewsV2View";
 import {
   formatDuration,
   formatRate,
+  type KpiTuple,
   renderDataTable,
+  renderKpiCard,
   renderPanel,
   tableRow,
 } from "./reviewsViewParts";
@@ -47,18 +49,6 @@ export function reviewsTabLabel(summary: ReviewsSummary): string {
 export function reviewsSubtitleClause(summary: ReviewsSummary): string {
   const through = summary.newestEventAt ?? summary.generatedAt;
   return `${formatNumber(summary.totals.runs)} agent review runs across ${summary.repositories.length} repositories through ${formatIsoDate(through)}`;
-}
-
-type KpiTuple = readonly [
-  dim: string,
-  label: string,
-  value: string,
-  sub: string,
-  badge?: string,
-];
-
-function kpiCard([dim, label, value, sub, badge = ""]: KpiTuple): string {
-  return `<article class="kpi-card"><div class="kpi-head"><span class="kpi-dim">${escapeHtml(dim)}</span>${badge}</div><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-row"><strong class="kpi-val">${escapeHtml(value)}</strong></div><div class="kpi-sub">${escapeHtml(sub)}</div></article>`;
 }
 
 function renderKpis(summary: ReviewsSummary): string {
@@ -109,7 +99,7 @@ function renderKpis(summary: ReviewsSummary): string {
       `Generated ${summary.generatedAt.slice(0, 16).replace("T", " ")} UTC · ${covText}`,
     ],
   ];
-  return `<div class="kpi-grid">${cards.map(kpiCard).join("\n")}</div>`;
+  return `<div class="kpi-grid">${cards.map(renderKpiCard).join("\n")}</div>`;
 }
 
 function svgBarSegment(

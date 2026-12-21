@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-21T12:00:00.000Z",
+  "repo": "a2f0/tearleads",
+  "since": null,
+  "firstMergedDate": "2026-12-07",
+  "lastMergedDate": "2026-12-21",
+  "sizeBuckets": [
+    { "bucket": "xs", "minLines": 0, "maxLines": 9 },
+    { "bucket": "s", "minLines": 10, "maxLines": 49 },
+    { "bucket": "m", "minLines": 50, "maxLines": 249 },
+    { "bucket": "l", "minLines": 250, "maxLines": 999 },
+    { "bucket": "xl", "minLines": 1000, "maxLines": null }
+  ],
+  "totals": {
+    "mergedPrs": 40,
+    "medianLeadTimeMs": 900000,
+    "p90LeadTimeMs": 5400000,
+    "medianLinesChanged": 180,
+    "sizes": {
+      "xs": 4,
+      "s": 8,
+      "m": 12,
+      "l": 10,
+      "xl": 6
+    },
+    "types": {
+      "feat": 14,
+      "fix": 12,
+      "perf": 3,
+      "refactor": 5,
+      "test": 3,
+      "chore": 2,
+      "other": 1
+    }
+  },
+  "daily": [
+    {
+      "date": "2026-12-07",
+      "mergedPrs": 12,
+      "medianLeadTimeMs": 720000,
+      "p90LeadTimeMs": 3600000,
+      "medianLinesChanged": 150,
+      "sizes": { "xs": 1, "s": 3, "m": 4, "l": 3, "xl": 1 },
+      "types": {
+        "feat": 5,
+        "fix": 3,
+        "perf": 1,
+        "refactor": 1,
+        "test": 1,
+        "chore": 1,
+        "other": 0
+      }
+    },
+    {
+      "date": "2026-12-14",
+      "mergedPrs": 18,
+      "medianLeadTimeMs": 960000,
+      "p90LeadTimeMs": 4800000,
+      "medianLinesChanged": 210,
+      "sizes": { "xs": 2, "s": 3, "m": 5, "l": 5, "xl": 3 },
+      "types": {
+        "feat": 6,
+        "fix": 5,
+        "perf": 1,
+        "refactor": 3,
+        "test": 2,
+        "chore": 1,
+        "other": 0
+      }
+    },
+    {
+      "date": "2026-12-21",
+      "mergedPrs": 10,
+      "medianLeadTimeMs": 1200000,
+      "p90LeadTimeMs": 6000000,
+      "medianLinesChanged": 240,
+      "sizes": { "xs": 1, "s": 2, "m": 3, "l": 2, "xl": 2 },
+      "types": {
+        "feat": 3,
+        "fix": 4,
+        "perf": 1,
+        "refactor": 1,
+        "test": 0,
+        "chore": 0,
+        "other": 1
+      }
+    }
+  ],
+  "weekly": [
+    {
+      "week": "2026-12-07",
+      "mergedPrs": 12,
+      "medianLeadTimeMs": 720000,
+      "p90LeadTimeMs": 3600000,
+      "medianLinesChanged": 150,
+      "sizes": { "xs": 1, "s": 3, "m": 4, "l": 3, "xl": 1 },
+      "types": {
+        "feat": 5,
+        "fix": 3,
+        "perf": 1,
+        "refactor": 1,
+        "test": 1,
+        "chore": 1,
+        "other": 0
+      }
+    },
+    {
+      "week": "2026-12-14",
+      "mergedPrs": 18,
+      "medianLeadTimeMs": 960000,
+      "p90LeadTimeMs": 4800000,
+      "medianLinesChanged": 210,
+      "sizes": { "xs": 2, "s": 3, "m": 5, "l": 5, "xl": 3 },
+      "types": {
+        "feat": 6,
+        "fix": 5,
+        "perf": 1,
+        "refactor": 3,
+        "test": 2,
+        "chore": 1,
+        "other": 0
+      }
+    },
+    {
+      "week": "2026-12-21",
+      "mergedPrs": 10,
+      "medianLeadTimeMs": 1200000,
+      "p90LeadTimeMs": 6000000,
+      "medianLinesChanged": 240,
+      "sizes": { "xs": 1, "s": 2, "m": 3, "l": 2, "xl": 2 },
+      "types": {
+        "feat": 3,
+        "fix": 4,
+        "perf": 1,
+        "refactor": 1,
+        "test": 0,
+        "chore": 0,
+        "other": 1
+      }
+    }
+  ],
+  "traffic": {
+    "asOf": "2026-12-21T12:00:00.000Z",
+    "firstDate": "2026-12-19",
+    "lastDate": "2026-12-21",
+    "daily": [
+      { "date": "2026-12-19", "views": 180, "uniques": 12 },
+      { "date": "2026-12-20", "views": 210, "uniques": 15 },
+      { "date": "2026-12-21", "views": 195, "uniques": 11 }
+    ],
+    "weekly": [
+      { "week": "2026-12-14", "days": 2, "views": 390, "uniques": 27 },
+      { "week": "2026-12-21", "days": 1, "views": 195, "uniques": 11 }
+    ]
+  }
+}

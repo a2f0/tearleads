@@ -10,6 +10,11 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
+import {
+  loadOptionalCiTimingsSummary,
+  loadOptionalDeliverySummary,
+  loadOptionalNightlyProbesPlaceholder,
+} from "../src/ciDelivery";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import { loadEngineWorkerLedger } from "../src/engineWorker";
 import { loadEpochLedger } from "../src/epochs";
@@ -60,18 +65,34 @@ export async function buildSite(): Promise<{
     PUBLIC_ENVIRONMENT,
     REVIEWS_SUMMARY_PATH,
     REVIEWS_SUMMARY_MAX_AGE_HOURS,
+    CI_TIMINGS_PATH,
+    CI_TIMINGS_MAX_AGE_HOURS,
+    DELIVERY_SUMMARY_PATH,
+    DELIVERY_SUMMARY_MAX_AGE_HOURS,
+    NIGHTLY_PROBES_PATH,
+    NIGHTLY_PROBES_MAX_AGE_HOURS,
   } = process.env;
   const environment = parseDeployEnvironment(PUBLIC_ENVIRONMENT);
-  const [epochs, codebase, apiSurface, rustCore, reviews] = await Promise.all([
-    loadEpochLedger(resultsDir),
-    loadCodebaseLinesHistory(codebaseLinesPath),
-    loadApiSurfaceHistory(apiSurfacePath),
-    loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-    loadOptionalReviewsSummary(
-      REVIEWS_SUMMARY_PATH,
-      REVIEWS_SUMMARY_MAX_AGE_HOURS,
-    ),
-  ]);
+  const [epochs, codebase, apiSurface, rustCore, reviews, ciTimings, delivery] =
+    await Promise.all([
+      loadEpochLedger(resultsDir),
+      loadCodebaseLinesHistory(codebaseLinesPath),
+      loadApiSurfaceHistory(apiSurfacePath),
+      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+      loadOptionalReviewsSummary(
+        REVIEWS_SUMMARY_PATH,
+        REVIEWS_SUMMARY_MAX_AGE_HOURS,
+      ),
+      loadOptionalCiTimingsSummary(CI_TIMINGS_PATH, CI_TIMINGS_MAX_AGE_HOURS),
+      loadOptionalDeliverySummary(
+        DELIVERY_SUMMARY_PATH,
+        DELIVERY_SUMMARY_MAX_AGE_HOURS,
+      ),
+    ]);
+  await loadOptionalNightlyProbesPlaceholder(
+    NIGHTLY_PROBES_PATH,
+    NIGHTLY_PROBES_MAX_AGE_HOURS,
+  );
   const engineWorker = await loadEngineWorkerLedger(engineWorkerLedgerPath);
   const rendered = renderSite({
     epochs,
@@ -79,6 +100,8 @@ export async function buildSite(): Promise<{
     apiSurface,
     rustCore,
     engineWorker,
+    ciTimings,
+    delivery,
     reviews,
     environment,
   });
