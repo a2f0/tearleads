@@ -53,6 +53,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "digestDocumentFolders",
   "loadDocumentSummary",
   "findDocumentSummary",
+  "listDocumentFinalVoidUpdateIds",
   "searchDocumentsDetailed",
   "queryCalendarDetailed",
   "listCalendarSources",

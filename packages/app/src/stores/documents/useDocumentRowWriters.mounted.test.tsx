@@ -44,6 +44,7 @@ function setup() {
       userId: "reader-1",
     },
     crypto: { signingFingerprint: "reader-fp-1" },
+    infra: { dbId: "db-1" as string | null, dbStatus: "ready" as string },
     state: { online: true, domainScope: createDomainScope() },
   };
   const requests: Array<{
@@ -240,7 +241,13 @@ test.each(["document", "account", "signer"] as const)(
   },
 );
 
-test.each(["disabled", "local-only", "offline", "unauthenticated"] as const)(
+test.each([
+  "disabled",
+  "local-only",
+  "offline",
+  "unauthenticated",
+  "db-not-ready",
+] as const)(
   "%s attribution stays unknown, clears immediately, and ignores late responses",
   async (reason) => {
     const fixture = setup();
@@ -251,6 +258,10 @@ test.each(["disabled", "local-only", "offline", "unauthenticated"] as const)(
       fixture.runtime.state.online = reason !== "offline" || allowed;
       fixture.runtime.auth.isAuthenticated =
         reason !== "unauthenticated" || allowed;
+      fixture.runtime.infra.dbStatus =
+        reason === "db-not-ready" && !allowed ? "idle" : "ready";
+      fixture.runtime.infra.dbId =
+        reason === "db-not-ready" && !allowed ? null : "db-1";
     }
     setAllowed(false);
     const view = fixture.mount();

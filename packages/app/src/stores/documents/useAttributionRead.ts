@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import { resolveReadyEngineClientForIdentity } from "../../providers/engine/resolveReadyEngineClientForIdentity";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -11,10 +13,11 @@ import {
   transitionAttributionRead,
 } from "./attributionReadMachine";
 
-// Attribution is a synced-remote, authenticated, online concern. A local-only
-// document (no documentId), an offline/unauthenticated session, or a caller that
-// will not render row attribution has nothing worth fetching.
+// Attribution is a synced-remote, authenticated, online concern that also
+// depends on the local engine/DB being ready to supply final void verdicts so
+// reads never fail closed into a permanent "unavailable" state while opening.
 export function shouldFetchAttribution(input: {
+  dbReady: boolean;
   documentId: string | null;
   enabled: boolean;
   isAuthenticated: boolean;
@@ -24,7 +27,8 @@ export function shouldFetchAttribution(input: {
     input.enabled &&
     input.documentId !== null &&
     input.isAuthenticated &&
-    input.online
+    input.online &&
+    input.dbReady
   );
 }
 
@@ -45,9 +49,22 @@ export function useAttributionRequest({
 }): AttributionReadRequest | null {
   const { containerContents } = useTearleads();
   const runtime = useTearleadsRuntime();
+  const engineHost = useOptionalEngineHost();
   const { isAuthenticated, organizationId, userId, authToken } = runtime.auth;
   const { signingFingerprint } = runtime.crypto;
+  const { dbId, dbStatus } = runtime.infra;
   const { online, domainScope } = runtime.state;
+  const engineClient = engineHost
+    ? resolveReadyEngineClientForIdentity(
+        {
+          engineState: engineHost.state,
+          lifecycle: engineHost.lifecycleSnapshot,
+        },
+        signingFingerprint,
+      )
+    : null;
+  const dbReady =
+    dbStatus === "ready" && (engineHost === null || engineClient !== null);
 
   // Re-fetch after each sync cycle completes: a sync can pull in rows written by
   // peers the current segment set does not yet cover, whose server attribution
@@ -62,6 +79,7 @@ export function useAttributionRequest({
   }, [syncing]);
 
   const canFetch = shouldFetchAttribution({
+    dbReady,
     documentId,
     enabled,
     isAuthenticated,
@@ -74,6 +92,8 @@ export function useAttributionRequest({
         ? {
             documentId,
             containerContents,
+            dbId,
+            engineClient,
             organizationId,
             userId,
             authToken,
@@ -84,6 +104,8 @@ export function useAttributionRequest({
     [
       canFetch,
       containerContents,
+      dbId,
+      engineClient,
       documentId,
       organizationId,
       userId,

@@ -312,6 +312,22 @@ export async function inspectEngineDocumentBlame(
   return response.kind === "documentBlame" ? response.result : null;
 }
 
+export async function listEngineDocumentFinalVoidUpdateIds(
+  client: EngineClient,
+  documentId: string,
+): Promise<ReadonlyArray<string>> {
+  const response = await client.dispatch({
+    documentId,
+    method: "listDocumentFinalVoidUpdateIds",
+  });
+  if (response.kind !== "documentFinalVoidUpdateIds") {
+    throw new Error(
+      `Unexpected engine response kind for listDocumentFinalVoidUpdateIds: ${response.kind}`,
+    );
+  }
+  return response.updateIds;
+}
+
 export async function listEngineDocumentHistoryEntries(
   client: EngineClient,
   localId: string,

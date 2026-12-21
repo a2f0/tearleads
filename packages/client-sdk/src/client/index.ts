@@ -218,6 +218,7 @@ export {
   createEngineRuntimeShell,
   type EngineRuntimeShellOptions,
 } from "./runtime/engineRuntimeShell";
+export type { EngineShellDocumentFinalVoidUpdateIdsLoader } from "./runtime/engineRuntimeShellAttribution";
 export { Events } from "./runtime/events";
 export {
   createBrowserNetworkStatusSource,
