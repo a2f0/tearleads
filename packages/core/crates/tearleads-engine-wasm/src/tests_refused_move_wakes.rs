@@ -6,7 +6,9 @@
 use serde_json::json;
 
 use crate::tests_mutations::ROOT_ID;
-use crate::tests_refused_move_world::{DEST, FOLDER, NOTHING, OTHER, World, listed, sent};
+use crate::tests_refused_move_world::{
+    DEST, FOLDER, NOTHING, OTHER, World, listed, root_ids_item, sent,
+};
 
 #[test]
 fn retry_sends_the_refused_move_of_that_item_only() {
@@ -92,4 +94,64 @@ fn a_woken_move_fetches_both_folders_again() {
             .any(|path| path.ends_with("/containers/writer-projections/query")),
         "no fresh copies before the move: {sent:?}"
     );
+}
+
+#[test]
+fn a_warm_root_membership_sweep_restoring_access_wakes_a_refused_move() {
+    let mut world = World::with_refused_move();
+    // Downgrade `ROOT_ID` (propagating `"read"` to `FOLDER` and `DEST`) via full
+    // root listing, then run a warm paired `idsOnly` root-membership sweep that
+    // restores `ROOT_ID` to `"admin"` without emitting a full container summary.
+    let mut root_read = listed(ROOT_ID, ROOT_ID, "read");
+    root_read["parentId"] = serde_json::Value::Null;
+    world.server.listed = vec![root_read];
+    let _ = world.call("syncRequestCrawl", &json!({}));
+    assert_eq!(world.run(), NOTHING, "downgrading access sends nothing");
+    world.assert_parked(FOLDER);
+
+    world.save_root_watermark();
+    world.server.root_ids_items = vec![root_ids_item(ROOT_ID, "admin")];
+    let _ = world.call("syncRequestCrawl", &json!({}));
+    assert_eq!(
+        world.run(),
+        [sent(FOLDER)],
+        "warm idsOnly root-membership sweep restoring access must wake refused move"
+    );
+    world.assert_parked(FOLDER);
+
+    let _ = world.call("syncRequestCrawl", &json!({}));
+    assert_eq!(
+        world.run(),
+        NOTHING,
+        "repeating the same restored level wakes nothing"
+    );
+}
+
+#[test]
+fn a_launch_with_credentials_before_session_still_wakes_once() {
+    let mut world = World::with_refused_move();
+    assert_eq!(world.relaunch_credentials_first(), [sent(FOLDER)]);
+    world.assert_parked(FOLDER);
+
+    world.set_session("bearer-renewed");
+    assert_eq!(world.run(), NOTHING);
+    world.assert_parked(FOLDER);
+}
+
+#[test]
+fn retry_clears_intent_backoff_immediately() {
+    let mut world = World::with_refused_move();
+    world.server.move_status = 503;
+    world.retry(FOLDER);
+    assert_eq!(world.run(), [sent(FOLDER)], "first retry hits 503 backoff");
+    assert_eq!(world.run(), NOTHING, "still waiting in intent backoff");
+
+    world.server.move_status = 403;
+    world.retry(FOLDER);
+    assert_eq!(
+        world.run(),
+        [sent(FOLDER)],
+        "explicit retry clears struct:intents backoff immediately"
+    );
+    world.assert_parked(FOLDER);
 }

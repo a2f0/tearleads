@@ -45,10 +45,15 @@ fn encode_move_replay_outcome(out: ContainerMoveReplayOutcome) -> Value {
             "crawlParentContainerIds": parent_container_ids,
             "crawlRoot": parent_container_ids.is_empty(),
         }),
+        ContainerMoveReplayOutcome::SupersededCrawlNeeded => json!({
+            "outcome": "superseded",
+            "crawlRoot": true,
+        }),
         other => {
             let tag = match other {
                 ContainerMoveReplayOutcome::Settled => "settled",
-                ContainerMoveReplayOutcome::Superseded => "superseded",
+                ContainerMoveReplayOutcome::Superseded
+                | ContainerMoveReplayOutcome::SupersededCrawlNeeded => "superseded",
                 ContainerMoveReplayOutcome::Deferred => "deferred",
                 ContainerMoveReplayOutcome::Reverted => "reverted",
                 ContainerMoveReplayOutcome::Parked
@@ -358,13 +363,19 @@ impl WasmSyncRuntime {
             &now_iso,
         )
         .map_err(crate::cmd_errors::repo_err)?;
-        // Only a launch or a sign-in sets a session before there is an executor; a
-        // renewed session keeps it, and must not send a refused move every time.
-        // The replay that credentials start sends what this wakes.
-        if !manual_retry && self.executor.is_none() {
-            let _ = wake_refused_folder_moves(&mut storage, None, &now_iso)
-                .map_err(crate::cmd_errors::repo_err)?;
-        }
+        // Wake refused folder moves once per launch/sign-in (regardless of
+        // whether credentials were installed before or after initial
+        // `syncSetSession`); renewed sessions keep `LaunchMoveWakeState::Done`
+        // so they never resend refused moves.
+        let woken_moves = if !manual_retry
+            && self.launch_move_wake == crate::sync_runtime::LaunchMoveWakeState::Pending
+        {
+            self.launch_move_wake = crate::sync_runtime::LaunchMoveWakeState::Done;
+            wake_refused_folder_moves(&mut storage, None, &now_iso)
+                .map_err(crate::cmd_errors::repo_err)?
+        } else {
+            false
+        };
         self.clear_adoption_retry_backoff();
         self.engine.scheduler_mut().retry_failed_lanes_first();
         self.engine.realtime_mut().clear_reconnect_backoff();
@@ -372,7 +383,7 @@ impl WasmSyncRuntime {
             self.session_renewal
                 .apply(crate::session_renewal::SessionEvent::RetryNow);
         }
-        if manual_retry || woken > 0 {
+        if manual_retry || woken > 0 || woken_moves {
             self.engine.request_local_intents_replay();
         }
         Ok(())

@@ -181,7 +181,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
     let is_root_lane = opts.expected_parent_id.is_none();
     let mut owed = Vec::new();
     let mut changed_existing: Vec<(String, String)> = Vec::new();
-    let refused = refused_moves::list_refused_folder_moves(tx)?;
+    let refused = refused_moves::list_parked_refused_folder_moves(tx)?;
 
     for listed in items {
         match take_listed_container(tx, listed, is_root_lane)? {
@@ -195,7 +195,8 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         if is_root_lane {
             buf.observe_root(listed);
         }
-        refused_moves::cancel_if_listed_elsewhere(tx, &refused, listed)?;
+        buf.woken_creates |=
+            refused_moves::wake_if_listed_elsewhere(tx, &refused, listed, opts.now_iso)?;
         let existing = get_container(tx, &listed.id)?;
         let has_unsynced_create = existing.is_some()
             && get_local_intent(tx, LocalIntentLane::ContainerCreate, &listed.id)?
@@ -431,9 +432,6 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                     .updated_docs
                     .saturating_add(quarantined.updated_document_count);
             }
-        }
-        if !opts.skip_watermark_write && !tombstones.is_empty() {
-            refused_moves::cancel_if_deleted_since(tx, tombstones)?;
         }
         if late.is_empty() {
             apply_listed_containers_in_tx(tx, opts, items, &mut buf)?;

@@ -12,6 +12,8 @@ pub const MAX_LOCAL_SYNC_NOTICES: usize = 200;
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
 /// `local_intents.hold_kind` marker for a move cancelled by the user until verified.
 pub const CANCELLED_HOLD_KIND: &str = "cancelled";
+/// `local_intents.hold_kind` marker for a refused folder move woken for one retry.
+pub const WOKEN_REFUSED_MOVE_HOLD_KIND: &str = "woken_refused_move";
 
 /// Closed lane identifiers for `local_intents`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -461,7 +463,6 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
 }
 
 /// Lists all raw `local_sync_notices` rows newest-first verbatim.
-///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
@@ -469,8 +470,8 @@ pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
 ) -> Result<Vec<LocalSyncNoticeRecord>, RepoError> {
     let sql = r#"SELECT id, kind, organization_id, object_id, refusal_code, message, created_at
            FROM "local_sync_notices" ORDER BY created_at DESC, id DESC"#;
-    let res = exec_sql(storage, sql, Vec::new())?;
-    res.rows
+    exec_sql(storage, sql, Vec::new())?
+        .rows
         .iter()
         .map(|row| {
             Ok(LocalSyncNoticeRecord {

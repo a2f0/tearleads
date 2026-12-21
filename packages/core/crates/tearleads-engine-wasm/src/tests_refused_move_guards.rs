@@ -11,6 +11,8 @@ use crate::tests_refused_move_world::{
     DEST, ELSEWHERE, FOLDER, NOTHING, World, listed, removed, restored, sent,
 };
 
+const UNHELD_PARENT: &str = "20000000-0000-4000-8000-000000000099";
+
 #[test]
 fn moving_the_folder_again_replaces_the_refused_move() {
     let mut world = World::with_refused_move();
@@ -26,7 +28,9 @@ fn moving_the_folder_again_replaces_the_refused_move() {
 
 #[test]
 fn a_listing_of_a_newer_move_cancels_the_refused_one() {
-    let mut world = World::with_refused_move();
+    let mut world = World::new();
+    move_elsewhere_unseen(&mut world);
+    world.assert_parked(FOLDER);
     let moved = listed(FOLDER, ELSEWHERE, "admin");
     world.server.listed = vec![moved];
     let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
@@ -37,6 +41,44 @@ fn a_listing_of_a_newer_move_cancels_the_refused_one() {
     world.retry(FOLDER);
     world.relaunch();
     assert_eq!(world.run(), NOTHING);
+}
+
+#[test]
+fn a_false_unsigned_listing_cannot_cancel_a_refused_move() {
+    let mut world = World::with_refused_move();
+    // Server lies in an unsigned listing while the signed projection still puts
+    // `FOLDER` under `ROOT_ID`.
+    world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
+    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    let _ = world.run();
+    world.assert_parked(FOLDER);
+    assert_eq!(
+        world
+            .queued_move(FOLDER)
+            .unwrap()
+            .source_container_id
+            .as_deref(),
+        Some(ROOT_ID),
+        "unsigned listing must not overwrite source_container_id"
+    );
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
+
+    // Dishonest listing claiming `FOLDER` is already in `DEST` while refusing its
+    // signed projection must neither send `/move` nor drop the parked move.
+    let _ = world.server.folders.remove(FOLDER);
+    world.server.listed = vec![listed(FOLDER, DEST, "admin")];
+    let _ = world.call("syncRequestCrawl", &json!({ "parentId": DEST }));
+    assert_eq!(world.run(), NOTHING);
+    world.assert_parked(FOLDER);
+    assert_eq!(
+        world
+            .queued_move(FOLDER)
+            .unwrap()
+            .source_container_id
+            .as_deref(),
+        Some(ROOT_ID)
+    );
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
 }
 
 #[test]
@@ -73,7 +115,9 @@ fn a_refused_move_stays_visible_when_its_destination_cannot_be_read() {
 
 #[test]
 fn a_newer_move_listed_after_the_wake_still_wins() {
-    let mut world = World::with_refused_move();
+    let mut world = World::new();
+    move_elsewhere_unseen(&mut world);
+    world.assert_parked(FOLDER);
     world.start();
     let woken = world.queued_move(FOLDER).unwrap();
     assert_eq!(woken.sync_status, LocalIntentSyncStatus::Pending);
@@ -82,30 +126,72 @@ fn a_newer_move_listed_after_the_wake_still_wins() {
     let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
     let _ = world.run();
     assert!(world.server.listed.is_empty(), "the listing was asked for");
+    assert_eq!(
+        world
+            .queued_move(FOLDER)
+            .unwrap()
+            .source_container_id
+            .as_deref(),
+        Some(ROOT_ID),
+        "listing must not overwrite woken move source before verified check"
+    );
     world.install_credentials();
     assert_eq!(world.run(), NOTHING);
     assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
 }
 
 #[test]
-fn a_refused_move_of_a_deleted_folder_is_cancelled() {
+fn an_unsigned_deletion_tombstone_keeps_a_refused_move_intact() {
     let mut world = World::with_refused_move();
     world.server.removed = vec![removed(FOLDER, "deleted")];
     assert_eq!(world.list(Vec::new()), NOTHING);
-    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER), None);
+    world.assert_parked(FOLDER);
     world.relaunch();
     assert_eq!(world.run(), NOTHING);
+    world.assert_parked(FOLDER);
 }
 
 #[test]
-fn a_new_move_of_a_deleted_folder_is_cancelled() {
+fn an_unsigned_deletion_tombstone_keeps_a_new_move_intact() {
     let mut world = World::new();
     world.start();
     world.move_folder(FOLDER, DEST);
     world.remove(FOLDER, "deleted");
     world.install_credentials();
     assert_eq!(world.run(), NOTHING);
+    let waiting = world
+        .queued_move(FOLDER)
+        .expect("unsigned deletion tombstone must not drop queued move");
+    assert_eq!(
+        (waiting.sync_status, waiting.failure_code.as_deref()),
+        (
+            LocalIntentSyncStatus::Denied,
+            Some("missing_local_container")
+        )
+    );
+}
+
+#[test]
+fn a_superseded_move_under_an_unheld_parent_triggers_a_root_crawl() {
+    let mut world = World::new();
+    let _ = world.server.folders.remove(FOLDER);
+    world.move_folder(FOLDER, DEST);
+    assert_eq!(world.run(), NOTHING, "refused before it could be sent");
+    world.assert_parked(FOLDER);
+    world.serve_under(FOLDER, UNHELD_PARENT);
+    world.retry(FOLDER);
+    let before = world.server.requests.len();
+    assert_eq!(world.run(), NOTHING);
     assert_eq!(world.queued_move(FOLDER), None);
+    assert!(
+        world.server.requests[before..]
+            .iter()
+            .any(|path| path.ends_with("/containers/parent-lanes/query")),
+        "unheld verified parent must trigger a root crawl: {:?}",
+        &world.server.requests[before..]
+    );
 }
 
 /// `FOLDER` is moved elsewhere after its own move was refused, and no listing has

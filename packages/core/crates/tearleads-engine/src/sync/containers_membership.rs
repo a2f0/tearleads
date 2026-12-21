@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::{
     RootAccessReconcileOutcome, normalize_effective_access_level,
     reconcile_root_membership_and_effective_access,
@@ -14,10 +13,22 @@ use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
     has_unsynced_container_structural_intent,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
 use super::containers::container_roles::is_listed_role_known;
 use super::containers_types::ContainerParentIdItemWire;
+use super::refused_moves;
+
+/// Result of reconciling a completed root-membership sweep, including whether
+/// any parked refused folder move was woken by restored effective access.
+#[derive(Debug, Default)]
+pub struct RootSweepReconcileOutcome {
+    /// Underlying root-membership and effective-access reconciliation summary.
+    pub access: RootAccessReconcileOutcome,
+    /// `true` when restored effective access woke at least one refused folder move.
+    pub woken_folder_moves: bool,
+}
 
 /// Closed execution mode for one container parent lane in `step_container_parent_lanes_batch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -318,17 +329,25 @@ impl RootMembershipSweep {
         paused_org_ids: &BTreeSet<String>,
         revalidation_revision: &str,
         now_iso: &str,
-    ) -> Result<Option<RootAccessReconcileOutcome>, RepoError> {
+    ) -> Result<Option<RootSweepReconcileOutcome>, RepoError> {
         if !self.is_completed() {
             return Ok(None);
         }
-        reconcile_root_membership_and_effective_access(
-            storage,
-            &self.observed_access_by_id,
-            paused_org_ids,
-            revalidation_revision,
-            now_iso,
-        )
-        .map(Some)
+        run_in_savepoint(storage, "reconcile_root_membership_and_wakes", |tx| {
+            let waiting = refused_moves::list_moves_without_access(tx)?;
+            let access = reconcile_root_membership_and_effective_access(
+                tx,
+                &self.observed_access_by_id,
+                paused_org_ids,
+                revalidation_revision,
+                now_iso,
+            )?;
+            let woken_folder_moves =
+                refused_moves::wake_for_restored_access(tx, &waiting, now_iso)?;
+            Ok(Some(RootSweepReconcileOutcome {
+                access,
+                woken_folder_moves,
+            }))
+        })
     }
 }

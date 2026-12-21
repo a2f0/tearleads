@@ -104,11 +104,22 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     if let Some(id) = retry_item_id {
         let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        if wake_refused_folder_moves(&mut storage, Some(id), &now_iso)
-            .map_err(crate::cmd_errors::repo_err)?
-        {
-            runtime.engine.request_local_intents_replay();
-        }
+        let _ = wake_refused_folder_moves(&mut storage, Some(id), &now_iso)
+            .map_err(crate::cmd_errors::repo_err)?;
+        runtime.clear_adoption_retry_for(id);
+        runtime.clear_refused_move_retry(
+            tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+            id,
+        );
+        runtime.clear_refused_move_retry(
+            tearleads_client::repos::intents::LocalIntentLane::DocumentPlacement,
+            id,
+        );
+        runtime
+            .engine
+            .scheduler_mut()
+            .clear_backoff("struct:intents");
+        runtime.engine.request_local_intents_replay();
     }
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);

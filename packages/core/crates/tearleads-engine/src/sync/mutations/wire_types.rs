@@ -5,7 +5,10 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    WOKEN_REFUSED_MOVE_HOLD_KIND,
+};
 
 use super::super::SyncError;
 use super::super::document_write::DocumentCreateAck;
@@ -323,6 +326,10 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
         return Err(err);
     };
     let msg = err.to_string();
+    let clear_woken_hold = matches!(
+        &intent.hold,
+        LocalIntentHold::Held { kind, .. } if kind == WOKEN_REFUSED_MOVE_HOLD_KIND
+    );
     let parked = record_local_intent_error_cas(
         storage,
         &RecordIntentErrorCas {
@@ -333,7 +340,7 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
             sync_status: status,
             failure_code: Some(code),
             last_error: &msg,
-            hold: None,
+            hold: clear_woken_hold.then_some(&LocalIntentHold::None),
             now_iso,
         },
     )?;

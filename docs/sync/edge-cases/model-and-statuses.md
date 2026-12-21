@@ -87,26 +87,36 @@ or after the verified folders showed that the user may not make the move (row
 
 A refused folder move goes back to `pending` for one more try on each of these:
 
-- **The access returns.** A folder listing gives the user `admin` on the folder
-  and write access on its destination, where they lacked one of them before. A
-  listing that repeats the same levels wakes nothing.
-- **"Retry sync" on that item.** The other refused moves stay parked.
+- **The access returns.** A folder listing, verified restoration, or warm root
+  membership sweep gives the user `admin` on the folder and write access on its
+  destination, where they lacked one of them before. Repeating the same levels
+  wakes nothing.
+- **"Retry sync" on that item.** Clears any retry backoff for that item while
+  other refused moves stay parked.
 - **An app launch or a sign-in.** A renewed session is neither.
 
-Nothing else wakes a move refused for its access. A move refused because the
-organization requires two-factor authentication (`two_factor_required`) also goes
-back on every new session, a renewed one included, and on "Sync now". The engine
-cannot tell whether a session has passed the second factor, so it tries.
+Nothing else wakes a move refused for its access, except an unsigned listing
+reporting the folder under a different parent, which wakes one verified
+projection check (never cancelling on an unsigned listing). A move refused
+because the organization requires two-factor authentication
+(`two_factor_required`) also goes back on every new session, a renewed one
+included, and on "Sync now". The engine cannot tell whether a session has passed
+the second factor, so it tries.
 
-A woken move keeps its refusal code until it settles, so the write queue goes on
-showing it. It is written afresh from newly fetched folders, never from copies
-held since the refusal. A second refusal parks it again, so a move that is
-refused every time adds no requests to an idle sync.
+A woken move keeps its refusal code under an explicit `woken_refused_move` hold
+until it settles, so the write queue goes on showing it without colliding with
+moves put aside on backoff. It is written afresh from newly fetched folders,
+never from copies held since the refusal. A second refusal parks it again (and
+a permission refusal overwrites any stale refusal code with
+`move_access_denied`), so a move that is refused every time adds no requests to
+an idle sync.
 
-The newest intention wins. Moving the folder again replaces the refused move. A
-listing, or the verified folder fetched for the retry, that shows the folder
-moved elsewhere since cancels it, and so does a listing that shows it deleted. If
-the folder or its destination cannot be reached, the move stays parked with its
+The newest intention wins. Moving the folder again replaces the refused move.
+When the verified folder fetched for a retry shows the folder moved elsewhere
+since, the older move is dropped unsent and the folder is placed under its
+verified parent (crawling if that parent is not held locally yet). Unsigned
+discovery tombstones never delete queued moves (`LocalWorkSurvives`): if the
+folder or its destination cannot be reached, the move stays parked with its
 reason.
 
 A refused document move has no wake yet, and stays parked until the user moves

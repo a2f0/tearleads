@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_client::repos::watermarks::{
+    ContainerSyncLane, ContainerSyncWatermark, save_container_sync_watermark,
+};
 
 use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks as _, HostRng, HostStoragePort};
@@ -40,9 +43,13 @@ pub(crate) struct Server {
     pub(crate) folders: BTreeMap<String, Value>,
     /// Its answer to a move, and to a question about a folder it does not serve.
     pub(crate) refusal: Value,
+    /// HTTP status returned for `/move` requests (defaults to 403).
+    pub(crate) move_status: u16,
     /// What the next listing of each parent reports.
     pub(crate) listed: Vec<Value>,
     pub(crate) removed: Vec<Value>,
+    /// Compact `idsPage` items returned for `idsOnly: true` root-membership sweeps.
+    pub(crate) root_ids_items: Vec<Value>,
     pub(crate) requests: Vec<String>,
 }
 
@@ -51,7 +58,7 @@ impl Server {
         let path = url.strip_prefix("https://api.example").unwrap_or(url);
         self.requests.push(path.to_owned());
         if path.ends_with("/move") {
-            return (403, self.refusal.clone());
+            return (self.move_status, self.refusal.clone());
         }
         if path.ends_with("/containers/writer-projections/query") {
             return self.projections(body);
@@ -100,7 +107,11 @@ impl Server {
                 if lane["idsOnly"].as_bool().unwrap_or(false) {
                     return json!({
                         "laneId": lane["laneId"],
-                        "idsPage": { "items": [], "hasMore": false, "nextWatermark": null }
+                        "idsPage": {
+                            "items": self.root_ids_items,
+                            "hasMore": false,
+                            "nextWatermark": null
+                        }
                     });
                 }
                 json!({
@@ -137,8 +148,10 @@ impl World {
         let server = Server {
             folders: BTreeMap::new(),
             refusal: json!({ "error": "denied" }),
+            move_status: 403,
             listed: Vec::new(),
             removed: Vec::new(),
+            root_ids_items: Vec::new(),
             requests: Vec::new(),
         };
         let mut world = Self {
@@ -168,6 +181,23 @@ impl World {
             build_container_fixture_impl(rng, ORG_ID, folder, within, None, &self.actor, None);
         let batch = projection_batch(ORG_ID, &[above, &made]);
         let _ = self.server.folders.insert(folder.to_owned(), batch);
+    }
+
+    /// Persists a root watermark so the next root crawl pairs an `idsOnly` sweep.
+    pub(crate) fn save_root_watermark(&mut self) {
+        let mut storage = HostStoragePort::new(&self.host);
+        let wm = ContainerSyncWatermark {
+            watermark_updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+            watermark_id: ROOT_ID.to_owned(),
+            updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+        };
+        let _ = save_container_sync_watermark(
+            &mut storage,
+            &ContainerSyncLane::Parent(None),
+            &wm,
+            None,
+        )
+        .unwrap();
     }
 
     /// A world where the server has refused to move `FOLDER` into `DEST`.
@@ -226,6 +256,23 @@ impl World {
         self.set_session("bearer-relaunch");
         let _ = self.run();
         let _ = self.call("syncOnWsOpen", &json!({}));
+    }
+
+    /// Launch ordering where credentials are installed before the first session.
+    pub(crate) fn relaunch_credentials_first(&mut self) -> Vec<String> {
+        self.state = WasmEngineState::new();
+        let _ = self.call("migrateSchema", &json!({}));
+        let init = json!({
+            "apiOrigin": "https://api.example", "appKind": "documents",
+            "userId": USER_ID, "deviceId": DEV_ID,
+        });
+        let _ = self.call("syncInit", &init);
+        self.install_credentials();
+        self.set_session("bearer-relaunch");
+        let mut moves = self.run();
+        let _ = self.call("syncOnWsOpen", &json!({}));
+        moves.extend(self.run());
+        moves
     }
 
     pub(crate) fn install_credentials(&mut self) {
@@ -319,6 +366,17 @@ pub(crate) fn removed(folder: &str, reason: &str) -> Value {
     json!({
         "containerId": folder, "parentId": ROOT_ID, "reason": reason,
         "updatedAt": "2026-04-09T00:00:00.000Z",
+    })
+}
+
+/// Compact `idsPage` root item returned by an `idsOnly: true` membership sweep.
+pub(crate) fn root_ids_item(folder: &str, level: &str) -> Value {
+    json!({
+        "id": folder,
+        "organizationId": ORG_ID,
+        "parentId": Value::Null,
+        "effectiveAccessLevel": level,
+        "systemSlot": Value::Null,
     })
 }
 

@@ -239,6 +239,8 @@ mod realtime_interest;
 pub mod recipient_checkpoints;
 #[cfg(test)]
 mod refused_extras_tests;
+#[cfg(test)]
+mod refused_moves_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;

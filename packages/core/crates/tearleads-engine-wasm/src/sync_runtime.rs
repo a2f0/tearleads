@@ -37,6 +37,14 @@ pub(crate) struct AdoptionRetry {
     pub(crate) retry_at_ms: u64,
 }
 
+/// Closed once-per-launch refused-folder-move wake state for a session lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LaunchMoveWakeState {
+    #[default]
+    Pending,
+    Done,
+}
+
 /// Persistent per-instance step-driven sync runtime stored in `WasmEngineState`.
 #[derive(Debug)]
 pub(crate) struct WasmSyncRuntime {
@@ -96,6 +104,9 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) cancelled_workflow_results: Vec<Value>,
     /// Standing of the installed session and its automatic replacement.
     pub(crate) session_renewal: SessionRenewal,
+    /// Once-per-launch refused-folder-move wake state for this session lifetime
+    /// (reset on logout so a fresh sign-in wakes once).
+    pub(crate) launch_move_wake: LaunchMoveWakeState,
 }
 
 impl WasmSyncRuntime {
@@ -132,6 +143,7 @@ impl WasmSyncRuntime {
             verified_read_commits: 0,
             cancelled_workflow_results: Vec::new(),
             session_renewal: SessionRenewal::default(),
+            launch_move_wake: LaunchMoveWakeState::Pending,
         }
     }
 

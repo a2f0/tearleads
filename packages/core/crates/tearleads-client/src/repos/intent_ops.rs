@@ -290,6 +290,8 @@ pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
            SET sync_status = 'pending',
                failure_code = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> 'cancelled' THEN failure_code END,
                last_error = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> 'cancelled' THEN last_error END,
+               hold_kind = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> 'cancelled' THEN 'woken_refused_move' ELSE hold_kind END,
+               hold_since = CASE WHEN lane = 'container.move' AND COALESCE(hold_kind, '') <> 'cancelled' THEN ?1 ELSE hold_since END,
                updated_at = ?1
            WHERE sync_status = 'denied'
              AND failure_code = 'two_factor_required'

@@ -10,7 +10,8 @@ use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas, delete_local_intent_cas,
 };
 use tearleads_client::repos::intents::{
-    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, LocalSyncNoticeRecord,
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    LocalSyncNoticeRecord,
 };
 
 use super::super::SyncError;
@@ -23,14 +24,11 @@ use super::super::executor_trust::{
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::refused_moves::{
-    cancel_as_moved_since, is_moved_since, is_woken, park_unsendable, set_status,
-    structural_move_refusal_code,
+    MovedSinceSettlement, cancel_as_moved_since, is_moved_since, is_woken, park_unsendable,
+    set_status, structural_move_refusal_code, structural_move_refusal_message,
 };
 use super::plan_helpers::read_projection_leaf;
-use super::wire_types::{
-    CODE_CONTAINER_MUTATION_STATE_STALE, CODE_CONTAINER_PATH_TOO_DEEP,
-    park_or_propagate_intent_http_error,
-};
+use super::wire_types::{CODE_CONTAINER_MUTATION_STATE_STALE, park_or_propagate_intent_http_error};
 use super::workflows_move_recite::{MovedContainerOutcome, move_container};
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::step_recipient_refresh::MutationPorts;
@@ -42,6 +40,8 @@ pub enum ContainerMoveReplayOutcome {
     Settled,
     /// The folder has been moved since the refusal; the older move was dropped unsent.
     Superseded,
+    /// Same as `Superseded`, but the verified server parent is not held locally yet.
+    SupersededCrawlNeeded,
     /// Target parent is still local-only; wait for its create to settle.
     Deferred,
     /// Server refused move on a structural bound; local parent reverted with notice.
@@ -85,8 +85,8 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
             )?;
             return Ok(MoveReplayPrep::Outcome(ContainerMoveReplayOutcome::Settled));
         }
-        // A folder that was deleted took its moves along when that was listed, so
-        // this one is only out of reach. Its move waits for it, in sight.
+        // Unsigned discovery tombstones leave queued moves intact (LocalWorkSurvives),
+        // so a missing local container parks the move in sight instead of dropping it.
         let _ = park_unsendable(
             storage,
             intent,
@@ -117,6 +117,7 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
                 LocalIntentSyncStatus::Unavailable,
                 "missing_local_container",
                 reason,
+                None,
                 now_iso,
             )?;
         }
@@ -349,8 +350,12 @@ where
             settle_move_outcome(ports.exec, ports.storage, ports.held, intent, outcome)
         }
         Ok(MoveAttempt::MovedSince(parent_id)) => {
-            cancel_as_moved_since(ports.storage, intent, parent_id.as_deref(), now_iso)?;
-            Ok(ContainerMoveReplayOutcome::Superseded)
+            match cancel_as_moved_since(ports.storage, intent, parent_id.as_deref(), now_iso)? {
+                MovedSinceSettlement::Reparented => Ok(ContainerMoveReplayOutcome::Superseded),
+                MovedSinceSettlement::CrawlNeeded => {
+                    Ok(ContainerMoveReplayOutcome::SupersededCrawlNeeded)
+                }
+            }
         }
         Err(failed) => {
             let (err, verified_server_parent) = *failed;
@@ -388,9 +393,19 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         );
     }
     match err {
-        // Left queued, it would be tried again on every pass.
+        // Left queued, it would be tried again on every pass. Always record
+        // `"move_access_denied"` directly (and clear any woken hold) so stale
+        // codes such as `"two_factor_required"` never survive a permission loss.
         SyncError::ContainerAuthorAccess(reason) => {
-            let _ = park_unsendable(storage, intent, "move_access_denied", &reason, now_iso)?;
+            let _ = set_status(
+                storage,
+                intent,
+                LocalIntentSyncStatus::Denied,
+                "move_access_denied",
+                &reason,
+                Some(&LocalIntentHold::None),
+                now_iso,
+            )?;
             Ok(ContainerMoveReplayOutcome::Parked)
         }
         other => park_or_propagate_move_error(storage, intent, other, now_iso),
@@ -406,20 +421,7 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     verified_server_parent: Option<&str>,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
-    let (refusal_code, reason) = match code {
-        CODE_CONTAINER_PATH_TOO_DEEP => (
-            "path_too_deep",
-            "the destination exceeds maximum folder nesting depth",
-        ),
-        "container_cycle" => (
-            "container_cycle",
-            "moving this folder would create a hierarchy cycle",
-        ),
-        _ => (
-            "carried_rekey_limit_reached",
-            "moving this folder exceeds the maximum descendant rekey limit",
-        ),
-    };
+    let (refusal_code, reason) = structural_move_refusal_message(code);
     let mut park_message = reason.to_owned();
     // Only revert locally when a fresh server projection still puts the folder
     // under `prev_parent`; otherwise an earlier move may have landed elsewhere.
@@ -454,12 +456,14 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             Err(other) => return Err(other.into()),
         }
     }
+    let clear_woken = is_woken(intent).then_some(&LocalIntentHold::None);
     let _ = set_status(
         storage,
         intent,
         LocalIntentSyncStatus::Blocked,
         refusal_code,
         &park_message,
+        clear_woken,
         now_iso,
     )?;
     Ok(ContainerMoveReplayOutcome::Parked)
