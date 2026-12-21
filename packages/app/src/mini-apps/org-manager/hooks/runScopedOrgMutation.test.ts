@@ -57,6 +57,27 @@ test("scoped org mutation owns current-scope busy and error state", async () => 
   // The failure is reported with the original Error as the cause, so the
   // diagnostics adapter (the only path to Sentry) receives it.
   expect(logged).toEqual([["Organization mutation failed", failure]]);
+
+  events.length = 0;
+  logged.length = 0;
+  await runScopedOrgMutation({
+    formatError: () => "Bob still has access to this folder. Try again.",
+    isOperationActive: () => true,
+    logError,
+    operationOrganizationId: "org-1",
+    run: async () => {
+      throw failure;
+    },
+    setError,
+    setMutating,
+  });
+  expect(events).toEqual([
+    "mutating:true",
+    "error:null",
+    "error:Bob still has access to this folder. Try again.",
+    "mutating:false",
+  ]);
+  expect(logged).toEqual([["Organization mutation failed", failure]]);
 });
 
 test("scoped org mutation leaves stale or unavailable scopes untouched", async () => {

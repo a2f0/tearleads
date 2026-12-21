@@ -239,7 +239,10 @@ export {
   runTypedRemoteWorkflow,
   runWithPolicy,
 } from "./engineRemoteWorkflow";
-export { isEngineSyncHttpBusyError } from "./engineRemoteWorkflowError";
+export {
+  isEngineSyncHttpBusyError,
+  isRemoteWorkflowOutcomeAmbiguous,
+} from "./engineRemoteWorkflowError";
 export {
   awaitWorkflowCompletion,
   extractStartedWorkflowId,
@@ -252,6 +255,7 @@ export {
 } from "./engineRemoteWorkflowMatch";
 export { subscribeEngineSliceUpdates } from "./engineSliceUpdates";
 export { isEngineSyncRetrying } from "./engineSyncStatus";
+export { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 export {
   type ContainerDeletePurgeOperation,
   runEngineContainerDeletePurge,
