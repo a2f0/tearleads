@@ -41,6 +41,7 @@ export type EngineEnrollmentRetryEvent =
       readonly maxAttempts: number;
       readonly nextRequestId: number;
       readonly online: boolean;
+      readonly restartParked?: boolean | undefined;
       readonly scopeKey: string;
       readonly target: DeferredEnrollmentTarget;
       readonly type: "schedule";
@@ -158,10 +159,11 @@ function transitionSchedule(
   state: EngineEnrollmentRetryState,
   event: Extract<EngineEnrollmentRetryEvent, { readonly type: "schedule" }>,
 ): EngineEnrollmentRetryState {
-  if (
-    (state.status === "waiting" || state.status === "retrying") &&
-    state.scopeKey === event.scopeKey
-  ) {
+  const alreadyTracked =
+    state.status === "waiting" ||
+    state.status === "retrying" ||
+    (state.status === "awaitingOnline" && !event.restartParked);
+  if (alreadyTracked && state.scopeKey === event.scopeKey) {
     return sameTargetHead(state.target, event.target)
       ? state
       : { ...state, target: event.target };

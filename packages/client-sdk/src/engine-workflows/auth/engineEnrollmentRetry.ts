@@ -128,8 +128,8 @@ async function executeEnrollmentRetryAttempt(input: {
       { operation: "enrollDevice", rootKeys, userId: target.userId },
       { signal },
     );
-    if (!isCurrent()) return "superseded";
     clearDeferredEnrollmentNeeded(client, target.userId);
+    if (!isCurrent()) return "superseded";
     return readNonEmptyString(readRecordField(data, "outcome")) === "removed"
       ? "removed"
       : "enrolled";
@@ -261,7 +261,10 @@ export function bindEngineDeferredEnrollmentRetry(
   let wasAuthenticated = tearleads.session.isAuthenticated;
   let wasOnline = tearleads.network.online;
 
-  const reconcile = (target: DeferredEnrollmentTarget | null) => {
+  const reconcile = (
+    target: DeferredEnrollmentTarget | null,
+    restartParked = false,
+  ) => {
     if (!target || !matchesLiveSession(target, apiOrigin, tearleads)) {
       if (!driver.isIdle()) driver.apply({ type: "reset" });
       return;
@@ -270,6 +273,7 @@ export function bindEngineDeferredEnrollmentRetry(
       maxAttempts: delays.length,
       nextRequestId: driver.nextId(),
       online: tearleads.network.online,
+      restartParked,
       scopeKey: targetScopeKey(target),
       target,
       type: "schedule",
@@ -313,7 +317,9 @@ export function bindEngineDeferredEnrollmentRetry(
   };
 
   const unsubscribes = [
-    subscribeDeferredEnrollmentNeeded(client, (target) => reconcile(target)),
+    subscribeDeferredEnrollmentNeeded(client, (target) =>
+      reconcile(target, true),
+    ),
     tearleads.session.subscribe(onSessionOrIdentityChange),
     tearleads.identity.subscribe(onSessionOrIdentityChange),
     tearleads.network.subscribe(onNetworkChange),

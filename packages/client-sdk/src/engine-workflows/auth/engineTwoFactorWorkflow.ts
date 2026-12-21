@@ -225,8 +225,9 @@ export async function enableEngineTwoFactor(
       tearleads.session.setContext({ twoFactorDeviceToken: deviceToken });
     }
     notifyTwoFactorCache(client);
-    // Turning on two-factor verifies the live session, so wake any folder
-    // writes parked behind `two_factor_required` and clear lane backoff now.
+    // Turning on two-factor verifies the live session in place (no credential
+    // reinstall needed), so wake any folder writes parked behind
+    // `two_factor_required` and clear lane backoff now.
     void client
       .dispatch({ method: "syncNow", resetBackoff: true })
       .catch(() => undefined);

@@ -89,6 +89,51 @@ describe("transitionEngineEnrollmentRetry", () => {
       status: "awaitingOnline",
       target,
     });
+
+    // Unrelated session/identity reconciles while parked must not restart backoff.
+    expect(
+      transitionEngineEnrollmentRetry(state, {
+        maxAttempts: 3,
+        nextRequestId: 99,
+        online: true,
+        scopeKey: "scope-a",
+        target,
+        type: "schedule",
+      }),
+    ).toBe(state);
+    const newerTarget = makeTarget("alice", "head-2", 2);
+    expect(
+      transitionEngineEnrollmentRetry(state, {
+        maxAttempts: 3,
+        nextRequestId: 100,
+        online: true,
+        scopeKey: "scope-a",
+        target: newerTarget,
+        type: "schedule",
+      }),
+    ).toEqual({
+      scopeKey: "scope-a",
+      status: "awaitingOnline",
+      target: newerTarget,
+    });
+    // An explicit new login failure (`restartParked: true`) restarts backoff.
+    expect(
+      transitionEngineEnrollmentRetry(state, {
+        maxAttempts: 3,
+        nextRequestId: 101,
+        online: true,
+        restartParked: true,
+        scopeKey: "scope-a",
+        target: newerTarget,
+        type: "schedule",
+      }),
+    ).toEqual({
+      attempt: 1,
+      requestId: 101,
+      scopeKey: "scope-a",
+      status: "waiting",
+      target: newerTarget,
+    });
   });
 
   test("deduplicates concurrent schedules, updates newer heads, and ignores stale completions", () => {

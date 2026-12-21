@@ -266,6 +266,9 @@ describe("bindEngineDeferredEnrollmentRetry", () => {
       "single timed retry to finish",
     );
     await pause(50);
+    // Unrelated session context updates while parked must not restart backoff.
+    tearleads.session.setContext({ twoFactorDeviceToken: "tok-2fa" });
+    await pause(50);
     expect(engine.enrollCalls).toBe(2);
     expect(engine.enrollmentStatus).toBeNull();
 
@@ -355,7 +358,7 @@ describe("bindEngineDeferredEnrollmentRetry", () => {
     let failLog = true;
     const flakyLogger = {
       ...quietLogger,
-      error: () => {
+      logError: () => {
         if (!failLog) return;
         failLog = false;
         throw new Error("logger exploded");
