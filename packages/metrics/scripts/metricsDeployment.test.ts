@@ -251,7 +251,9 @@ test("deployMetrics fails closed on missing or stale reviews summary unless --wi
   expect(relRun.seenReviewsSummaryPath).toBe(
     `${relRun.matrix}/matrix-artifacts/reviews/summary.json`,
   );
+});
 
+test("deployMetrics rejects stale generatedAt, malformed JSON, bad MATRIX_ARTIFACTS_DIR, and honors --verified-reviews-summary", async () => {
   // Fresh mtime with stale generatedAt fails closed during preflight before secrets or build.
   const staleGeneratedAt = await runMetricsScript(
     "scripts/deploy/deployProductionMetrics.sh",

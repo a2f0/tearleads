@@ -156,7 +156,9 @@ test("deployMetrics resolves and validates ci and delivery fail-closed and honor
   expect(withoutBoth.exitCode, withoutBoth.stderr).toBe(0);
   expect(withoutBoth.seen?.ci).toBe("");
   expect(withoutBoth.seen?.delivery).toBe("");
+});
 
+test("deployMetrics rejects stale, malformed, or invalid JSON for ci and delivery and supports --verified-*", async () => {
   const staleCi = await runDeployFeedsTest({ modes: { ci: "stale" } });
   expect(staleCi.exitCode).toBe(1);
   expect(staleCi.stderr).toContain("is stale");
