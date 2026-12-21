@@ -126,3 +126,27 @@ test("contacts projection selects the ordinary root after a metadata root", () =
     }),
   ).toBeNull();
 });
+
+test("contacts projection keeps the verified/local active root over an unverified listed root", () => {
+  expect(
+    resolveContactsProjectionRootContainerId({
+      activeOrganizationId: "personal-org",
+      activeRootContainerId: "local-root",
+      nodes: [
+        {
+          id: "unverified-remote-root",
+          organizationId: "personal-org",
+          parentId: null,
+          systemSlot: null,
+        },
+        {
+          id: "local-root",
+          organizationId: "",
+          parentId: null,
+          systemSlot: null,
+        },
+      ],
+      projectionOrganizationId: "personal-org",
+    }),
+  ).toBe("local-root");
+});

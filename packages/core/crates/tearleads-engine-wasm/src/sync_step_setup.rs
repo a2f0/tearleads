@@ -77,6 +77,7 @@ impl WasmSyncRuntime {
             primed.apply_to_held_citations(self.engine.held_citations_mut());
         }
         let org_id = executor.author().organization_id.clone();
+        self.forget_refusals_on_switch(&org_id);
         self.executor = Some(executor);
         let mut storage = HostStoragePort::new(host);
         let mut rng = HostRng::new(host);

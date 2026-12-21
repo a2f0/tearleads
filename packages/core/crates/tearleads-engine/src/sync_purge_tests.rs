@@ -1,11 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_document_purge_checkpoint,
+};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
     list_document_projections_in_container, replace_document_container_links, upsert_document,
 };
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
@@ -38,13 +42,38 @@ struct PurgeFixture {
     admin_ev_hash: String,
 }
 
-fn seed_local_doc_and_projection(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+/// This device has verified `bundle` as the head of its document or folder.
+pub(crate) fn pin_head(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    object_kind: &str,
+    bundle: &Value,
+) {
+    let state = &bundle["state"];
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let pin = AccessManifestCheckpoint {
+        object_kind: object_kind.to_owned(),
+        organization_id: text(&state["organizationId"]),
+        object_id: text(&state[format!("{object_kind}Id")]),
+        epoch: state["epoch"].as_i64().unwrap(),
+        manifest_hash: text(&bundle["manifestHash"]),
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    };
+    let _ = advance_access_manifest_checkpoint(db, &pin).unwrap();
+}
+
+/// A note in a folder that this device has synced and not changed since.
+pub(crate) fn seed_local_note(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    local_id: &str,
+    document_id: &str,
+    (organization_id, container_id): (&str, &str),
+) {
     let _ = upsert_document(
         db,
         &DocumentRecord {
             app_kind: "notes".to_owned(),
-            local_id: "loc-p".to_owned(),
-            document_id: Some("doc-p".to_owned()),
+            local_id: local_id.to_owned(),
+            document_id: Some(document_id.to_owned()),
             access_epoch: 1,
             access_state_hash: None,
             effective_access_level: "admin".to_owned(),
@@ -69,20 +98,21 @@ fn seed_local_doc_and_projection(db: &mut tearleads_sqlite::NativeSqliteConnecti
         db,
         &note,
         &DocumentMaterializationInput {
-            local_id: "loc-p",
-            document_id: Some("doc-p"),
-            container_id: Some("ctr-p"),
-            organization_id: Some("org-p"),
+            local_id,
+            document_id: Some(document_id),
+            container_id: Some(container_id),
+            organization_id: Some(organization_id),
             icon: None,
             updated_at: "2026-04-01T00:00:00Z",
         },
     )
     .unwrap();
-    replace_document_container_links(db, "doc-p", &["ctr-p"], "2026-04-01T00:00:00Z").unwrap();
+    replace_document_container_links(db, document_id, &[container_id], "2026-04-01T00:00:00Z")
+        .unwrap();
 }
 
 fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> PurgeFixture {
-    seed_local_doc_and_projection(db);
+    seed_local_note(db, "loc-p", "doc-p", ("org-p", "ctr-p"));
     let (admin_pub, admin_priv) = ml_dsa87_keygen(&[0x71_u8; 32]).unwrap();
     let (writer_pub, writer_priv) = ml_dsa87_keygen(&[0x72_u8; 32]).unwrap();
 
@@ -108,6 +138,8 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
         &admin_priv,
     );
     let doc_hash = doc_bundle["manifestHash"].as_str().unwrap();
+    pin_head(db, "container", &ctr_bundle);
+    pin_head(db, "document", &doc_bundle);
     let auth_path = json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]);
     let purge_body = json!({
         "eventType": "document.purge",
@@ -394,4 +426,69 @@ fn fetch_and_submit_document_purge_http_helpers_validate_paths_and_round_trip() 
         "/documents/doc-p/purge?documentCheckpointManifestHash={cp_hash}"
     )));
     assert!(http.seen[1].url.ends_with("/documents/doc-p/purge"));
+}
+
+#[test]
+fn unverified_authorizing_path_in_purge_proof_cannot_mutate_local_containers() {
+    let dir = TempTestDir::new("sync-purge-injected-path");
+    let mut db = open_chacha_db(&dir, "purge-injected.db", 0x6c);
+    let fx = build_purge_fixture(&mut db);
+    upsert_container(
+        &mut db,
+        &ContainerRecord {
+            id: "ctr-victim".to_owned(),
+            organization_id: "org-victim-listed".to_owned(),
+            parent_id: Some("orig-parent".to_owned()),
+            system_slot: None,
+            metadata_document_id: Some("orig-meta".to_owned()),
+            display_name: Some("Victim".to_owned()),
+            icon: None,
+            effective_access_level: "admin".to_owned(),
+            root_lane_member: true,
+            server_created_at: Some("2026-04-01T00:00:05Z".to_owned()),
+            server_updated_at: Some("2026-04-01T00:00:05Z".to_owned()),
+            local_created_at: "2026-04-01T00:00:05Z".to_owned(),
+            local_updated_at: "2026-04-01T00:00:05Z".to_owned(),
+        },
+    )
+    .unwrap();
+    let _ = advance_access_manifest_checkpoint(
+        &mut db,
+        &AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: "org-victim-real".to_owned(),
+            object_id: "ctr-victim".to_owned(),
+            epoch: 1,
+            manifest_hash: "1".repeat(64),
+            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+    let mut injected = fx.admin_proof.clone();
+    injected["authorizingContainerPath"] = json!([{
+        "manifestHash": "e".repeat(64),
+        "state": {
+            "containerId": "ctr-victim", "organizationId": "org-victim-real",
+            "parentContainerId": "attacker-parent", "metadataDocumentId": "attacker-meta",
+            "systemSlot": Value::Null,
+        }
+    }]);
+    let _ = verify_and_commit_document_purge_proof(
+        &mut db,
+        &injected,
+        "doc-p",
+        "org-p",
+        &fx.admin_pub,
+        &fx.auth_path,
+        None,
+        None,
+        "notes",
+        "2026-04-01T00:00:10Z",
+    )
+    .expect("verified authorizing path must commit despite injected proof path");
+    let victim = get_container(&mut db, "ctr-victim").unwrap().unwrap();
+    assert_eq!(victim.organization_id, "org-victim-listed");
+    assert_eq!(victim.parent_id.as_deref(), Some("orig-parent"));
+    assert_eq!(victim.metadata_document_id.as_deref(), Some("orig-meta"));
+    assert_eq!(list_security_incidents(&mut db, 20).unwrap().len(), 0);
 }

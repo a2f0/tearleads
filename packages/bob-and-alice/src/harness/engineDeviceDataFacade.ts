@@ -383,17 +383,17 @@ export function createEngineDataFacades(
       const store: ContainerContentsStore = {
         ...base,
         async ensureSystemContainer(systemSlot, name, options) {
-          const rootId = shell.session.containerId;
+          const rootId = shell.session.documentContainerId;
           if (
             !options?.deferRemoteSync &&
-            rootId &&
             shell.session.isAuthenticated &&
             shell.network.online &&
-            !base.getSnapshot().nodes.some((n) => n.id === rootId)
+            (!rootId || !base.getSnapshot().nodes.some((n) => n.id === rootId))
           ) {
             await base.refresh().catch(() => false);
             await waitForEngineIdle(engine).catch(() => undefined);
             await base.refreshLocalContainers().catch(() => undefined);
+            base.updateRuntime(buildContainerRuntime());
           }
           return base.ensureSystemContainer(systemSlot, name, options);
         },

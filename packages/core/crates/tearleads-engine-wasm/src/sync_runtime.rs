@@ -67,8 +67,9 @@ pub(crate) struct WasmSyncRuntime {
     /// used only as a candidate selector; local root folding still requires cryptographic
     /// epoch-1 `container.create` verification.
     pub(crate) session_root_binding: Option<(String, String, String)>,
-    /// Container IDs rejected by cryptographic creator verification in this session.
-    pub(crate) rejected_reconcile_targets: BTreeSet<String>,
+    /// The organization and the container that verification rejected in this
+    /// session, and whether they had to be the user's own.
+    pub(crate) rejected_reconcile_targets: BTreeSet<(String, String, bool)>,
     /// Organizations whose contradicted deletion check ended unsettled in this session.
     pub(crate) unsettled_deletion_orgs: BTreeSet<String>,
     /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
@@ -77,7 +78,8 @@ pub(crate) struct WasmSyncRuntime {
     /// Folders whose listed role waits for their signed head. A create of the
     /// same system folder is held back until then.
     pub(crate) claimed_role_ids: BTreeSet<String>,
-    /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
+    /// Explicit completion-time backoff by folder id, for recoverable adoption
+    /// read refusals and for checks of listed roots that got no verdict.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
     /// Per-(lane, subject) backoff for refused moves, tagged with active intent id.
     pub(crate) refused_move_retry_state: StringMap<(String, AdoptionRetry)>,
@@ -198,7 +200,7 @@ impl WasmSyncRuntime {
             self.pending_deleted_create_widening.clear();
             self.held_by_moves.clear();
             self.claimed_role_ids.clear();
-            self.clear_adoption_retry_backoff();
+            let _ = self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.pending_leave_request_checks.clear();
             self.leave_check_trust_epoch = None;

@@ -302,6 +302,23 @@ export interface EngineContactIdentityCandidate {
   readonly updatedAt: string | null;
 }
 
+export interface EngineOrganizationRootInput {
+  readonly identityTrustDomain: string;
+  readonly organizationId: string | null;
+  /** Set for the user's own organization: only a root this user signed counts. */
+  readonly ownerUserId: string | null;
+}
+
+export interface EngineOrganizationRootResult {
+  /** The organization's root as this install has verified it, or null. */
+  readonly rootContainerId: string | null;
+  /**
+   * The root made on this install before it belonged to an organization. When
+   * none is asked for, the verified root of this install's user goes first.
+   */
+  readonly localRootContainerId: string | null;
+}
+
 export interface EngineQueryMethods {
   bootstrapLocalRootContainer(options?: {
     readonly containerId?: string;
@@ -311,6 +328,9 @@ export interface EngineQueryMethods {
     identityTrustDomain: string,
     signingKeyFingerprint: string,
   ): string | null;
+  getOrganizationRoot(
+    input: EngineOrganizationRootInput,
+  ): EngineOrganizationRootResult;
   setIdentityAccountBinding(
     input: EngineSetIdentityAccountBindingInput,
   ): EngineIdentityAccountBindingResult;

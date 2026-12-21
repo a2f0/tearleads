@@ -15,7 +15,7 @@ use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
-use crate::sync_refused_moves::release_held_for_folder;
+use crate::sync_refuted_roles::release_held_for_folder;
 use crate::sync_root_membership::{ParentLaneAdmittedEntry, ParentLaneSlotKind};
 use crate::sync_root_refresh::{RootListingRefreshEvent, RootListingRefreshState};
 use crate::sync_runtime::WasmSyncRuntime;

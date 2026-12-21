@@ -49,8 +49,7 @@ function resolvePersonalRootShareTarget(input: {
 }): PersonalRootShareTarget | null {
   const { peerUserId, rootReady, rosterSettledScope, runtime, side } = input;
   const organizationId = runtime.auth.organizationId;
-  const rootContainerId =
-    runtime.auth.rootContainerId ?? runtime.state.containerId;
+  const rootContainerId = runtime.auth.rootContainerId ?? null;
   const isPersonalOrganization = Boolean(
     organizationId && organizationId === runtime.auth.defaultOrganizationId,
   );
@@ -227,7 +226,7 @@ export function DemoPeerRootShareSeeder({
     nodes: containerSnapshot.nodes,
     organizationId: runtime.auth.organizationId,
     ready: containerSnapshot.ready,
-    rootContainerId: runtime.auth.rootContainerId ?? runtime.state.containerId,
+    rootContainerId: runtime.auth.rootContainerId ?? null,
   });
   const target = resolvePersonalRootShareTarget({
     peerUserId,

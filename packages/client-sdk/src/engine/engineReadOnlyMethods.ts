@@ -45,6 +45,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "listSecurityIncidents",
   "getDeviceEnrollment",
   "getBoundUserId",
+  "getOrganizationRoot",
   "getDatabaseCharacteristics",
   "listLocalOrganizations",
   "listAllDocuments",

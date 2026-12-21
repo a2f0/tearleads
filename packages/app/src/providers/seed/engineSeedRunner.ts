@@ -52,18 +52,9 @@ async function resolveEngineSeedScope(
   });
   const containers =
     containersRes.kind === "containers" ? containersRes.containers : [];
-  const preferredRootId =
-    runtime.auth.rootContainerId ?? sdk.session.containerId;
-  const rootNode =
-    (preferredRootId
-      ? containers.find((c) => c.id === preferredRootId)
-      : undefined) ??
-    containers.find(
-      (c) =>
-        c.parentId === null &&
-        (!defaultOrgId || c.organizationId === defaultOrgId),
-    ) ??
-    containers.find((c) => c.parentId === null);
+  // No other root is tried: seeded documents go where the user's own would.
+  const documentRootId = sdk.session.documentContainerId;
+  const rootNode = containers.find((c) => c.id === documentRootId);
   const rootId = rootNode?.id ?? null;
   const organizationId =
     defaultOrgId ?? activeOrgId ?? rootNode?.organizationId ?? null;

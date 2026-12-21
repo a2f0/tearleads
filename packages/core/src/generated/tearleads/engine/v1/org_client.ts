@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { AbandonPolicyJournalResponse, DiscardUnreadablePolicyJournalResponse, GetBoundUserIdResponse, GetDeviceEnrollmentResponse, GetOrgReadModelResponse, GetPolicyJournalStatusResponse, ListLocalIntentsResponse, ListLocalOrganizationsResponse, ListLocalSyncNoticesResponse, ListOrgSyncPausesResponse, ListSecurityIncidentsResponse, MeasureOrgDeviceDataUsageResponse, RecordSecurityIncidentResponse, SetIdentityAccountBindingResponse, SetOrgSyncPauseResponse } from "./org_pb";
-import { AbandonPolicyJournalRequestSchema, AbandonPolicyJournalResponseSchema, DiscardUnreadablePolicyJournalRequestSchema, DiscardUnreadablePolicyJournalResponseSchema, GetBoundUserIdRequestSchema, GetBoundUserIdResponseSchema, GetDeviceEnrollmentRequestSchema, GetDeviceEnrollmentResponseSchema, GetOrgReadModelRequestSchema, GetOrgReadModelResponseSchema, GetPolicyJournalStatusRequestSchema, GetPolicyJournalStatusResponseSchema, ListLocalIntentsRequestSchema, ListLocalIntentsResponseSchema, ListLocalOrganizationsRequestSchema, ListLocalOrganizationsResponseSchema, ListLocalSyncNoticesRequestSchema, ListLocalSyncNoticesResponseSchema, ListOrgSyncPausesRequestSchema, ListOrgSyncPausesResponseSchema, ListSecurityIncidentsRequestSchema, ListSecurityIncidentsResponseSchema, MeasureOrgDeviceDataUsageRequestSchema, MeasureOrgDeviceDataUsageResponseSchema, RecordSecurityIncidentRequestSchema, RecordSecurityIncidentResponseSchema, SetIdentityAccountBindingRequestSchema, SetIdentityAccountBindingResponseSchema, SetOrgSyncPauseRequestSchema, SetOrgSyncPauseResponseSchema } from "./org_pb";
+import type { AbandonPolicyJournalResponse, DiscardUnreadablePolicyJournalResponse, GetBoundUserIdResponse, GetDeviceEnrollmentResponse, GetOrganizationRootResponse, GetOrgReadModelResponse, GetPolicyJournalStatusResponse, ListLocalIntentsResponse, ListLocalOrganizationsResponse, ListLocalSyncNoticesResponse, ListOrgSyncPausesResponse, ListSecurityIncidentsResponse, MeasureOrgDeviceDataUsageResponse, RecordSecurityIncidentResponse, SetIdentityAccountBindingResponse, SetOrgSyncPauseResponse } from "./org_pb";
+import { AbandonPolicyJournalRequestSchema, AbandonPolicyJournalResponseSchema, DiscardUnreadablePolicyJournalRequestSchema, DiscardUnreadablePolicyJournalResponseSchema, GetBoundUserIdRequestSchema, GetBoundUserIdResponseSchema, GetDeviceEnrollmentRequestSchema, GetDeviceEnrollmentResponseSchema, GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, GetOrgReadModelRequestSchema, GetOrgReadModelResponseSchema, GetPolicyJournalStatusRequestSchema, GetPolicyJournalStatusResponseSchema, ListLocalIntentsRequestSchema, ListLocalIntentsResponseSchema, ListLocalOrganizationsRequestSchema, ListLocalOrganizationsResponseSchema, ListLocalSyncNoticesRequestSchema, ListLocalSyncNoticesResponseSchema, ListOrgSyncPausesRequestSchema, ListOrgSyncPausesResponseSchema, ListSecurityIncidentsRequestSchema, ListSecurityIncidentsResponseSchema, MeasureOrgDeviceDataUsageRequestSchema, MeasureOrgDeviceDataUsageResponseSchema, RecordSecurityIncidentRequestSchema, RecordSecurityIncidentResponseSchema, SetIdentityAccountBindingRequestSchema, SetIdentityAccountBindingResponseSchema, SetOrgSyncPauseRequestSchema, SetOrgSyncPauseResponseSchema } from "./org_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -18,6 +18,7 @@ import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../
 export interface EngineOrgServiceClient {
   readonly getBoundUserId: (request?: MessageInitShape<typeof GetBoundUserIdRequestSchema>) => GetBoundUserIdResponse;
   readonly setIdentityAccountBinding: (request?: MessageInitShape<typeof SetIdentityAccountBindingRequestSchema>) => SetIdentityAccountBindingResponse;
+  readonly getOrganizationRoot: (request?: MessageInitShape<typeof GetOrganizationRootRequestSchema>) => GetOrganizationRootResponse;
   readonly listLocalOrganizations: (request?: MessageInitShape<typeof ListLocalOrganizationsRequestSchema>) => ListLocalOrganizationsResponse;
   readonly getOrgReadModel: (request?: MessageInitShape<typeof GetOrgReadModelRequestSchema>) => GetOrgReadModelResponse;
   readonly listOrgSyncPauses: (request?: MessageInitShape<typeof ListOrgSyncPausesRequestSchema>) => ListOrgSyncPausesResponse;
@@ -45,6 +46,12 @@ export function createEngineOrgServiceClient(transport: CoreWasmTransport): Engi
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("first seen at", request?.firstSeenAt);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding", SetIdentityAccountBindingRequestSchema, SetIdentityAccountBindingResponseSchema, request);
+    },
+    getOrganizationRoot(request) {
+      assertWellFormedString("identity trust domain", request?.identityTrustDomain);
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("owner user id", request?.ownerUserId);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/GetOrganizationRoot", GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, request);
     },
     listLocalOrganizations(request) {
       assertWellFormedString("requester user id", request?.requesterUserId);
@@ -137,6 +144,7 @@ export function createEngineOrgServiceClient(transport: CoreWasmTransport): Engi
 export interface AsyncEngineOrgServiceClient {
   readonly getBoundUserId: (request?: MessageInitShape<typeof GetBoundUserIdRequestSchema>) => Promise<GetBoundUserIdResponse>;
   readonly setIdentityAccountBinding: (request?: MessageInitShape<typeof SetIdentityAccountBindingRequestSchema>) => Promise<SetIdentityAccountBindingResponse>;
+  readonly getOrganizationRoot: (request?: MessageInitShape<typeof GetOrganizationRootRequestSchema>) => Promise<GetOrganizationRootResponse>;
   readonly listLocalOrganizations: (request?: MessageInitShape<typeof ListLocalOrganizationsRequestSchema>) => Promise<ListLocalOrganizationsResponse>;
   readonly getOrgReadModel: (request?: MessageInitShape<typeof GetOrgReadModelRequestSchema>) => Promise<GetOrgReadModelResponse>;
   readonly listOrgSyncPauses: (request?: MessageInitShape<typeof ListOrgSyncPausesRequestSchema>) => Promise<ListOrgSyncPausesResponse>;
@@ -164,6 +172,12 @@ export function createAsyncEngineOrgServiceClient(transport: CoreAsyncTransport)
       assertWellFormedString("user id", request?.userId);
       assertWellFormedString("first seen at", request?.firstSeenAt);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding", SetIdentityAccountBindingRequestSchema, SetIdentityAccountBindingResponseSchema, request);
+    },
+    async getOrganizationRoot(request) {
+      assertWellFormedString("identity trust domain", request?.identityTrustDomain);
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("owner user id", request?.ownerUserId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/GetOrganizationRoot", GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, request);
     },
     async listLocalOrganizations(request) {
       assertWellFormedString("requester user id", request?.requesterUserId);

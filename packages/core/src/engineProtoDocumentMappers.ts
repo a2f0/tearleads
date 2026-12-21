@@ -1,6 +1,7 @@
 import type {
   EngineDeleteDocumentResult,
   EngineDocumentHistoryItem,
+  EngineLocalCopyCondition,
 } from "./engineCommandTypes";
 import type {
   EnginePurgeDocumentResult,
@@ -29,17 +30,18 @@ import type {
   EngineInspectDocumentBlameResult,
 } from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
-import type {
-  DeleteDocumentResponse,
-  DocumentHistoryItem,
-  DocumentRawFieldValue,
-  InspectDocumentBlameResponse,
-  PurgeDocumentResponse,
-  ReadDocumentResponse,
-  RelinkDocumentResponse,
-  RestoreDocumentContentResponse,
-  RunIndexBackfillBatchResponse,
-  SaveDocumentResponse,
+import {
+  type DeleteDocumentResponse,
+  type DocumentHistoryItem,
+  type DocumentRawFieldValue,
+  type InspectDocumentBlameResponse,
+  LocalCopyCondition,
+  type PurgeDocumentResponse,
+  type ReadDocumentResponse,
+  type RelinkDocumentResponse,
+  type RestoreDocumentContentResponse,
+  type RunIndexBackfillBatchResponse,
+  type SaveDocumentResponse,
 } from "./generated/tearleads/engine/v1/documents_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
@@ -139,6 +141,19 @@ export function mapReadDocumentResponse(
     text: res.text,
     versionVector: res.versionVector,
   };
+}
+
+export function toProtoLocalCopyCondition(
+  condition: EngineLocalCopyCondition | undefined,
+): LocalCopyCondition {
+  switch (condition) {
+    case undefined:
+      return LocalCopyCondition.UNSPECIFIED;
+    case "never-sent":
+      return LocalCopyCondition.NEVER_SENT;
+    case "without-folder":
+      return LocalCopyCondition.WITHOUT_FOLDER;
+  }
 }
 
 export function mapDeleteDocumentResponse(

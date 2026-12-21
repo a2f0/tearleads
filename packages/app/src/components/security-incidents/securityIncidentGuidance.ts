@@ -124,35 +124,43 @@ function acceptedFalseData(
   return { explanation, recovery: "disclosed", title };
 }
 
-/** The operations of incidents about false data that this device had accepted. */
-const ACCEPTED_FALSE_DATA_GUIDANCE: ReadonlyMap<
-  string,
-  SecurityIncidentGuidance
-> = new Map(
-  Object.entries<SecurityIncidentGuidance>({
-    "group.accepted": acceptedFalseData(
-      "False group accepted",
-      "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key. Do not restore a backup made on this device. It would bring the false version back.",
-    ),
-    "organization.accepted": acceptedFalseData(
-      "False organization accepted",
-      "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
-    ),
-    "organization.founder": {
-      explanation:
-        "The server offered a folder as part of an organization, but the organization's founder did not make it. This device does not use or show the folder.",
-      recovery: "report",
-      title: "Folder not from this organization",
-    },
-    "organization.undecided": {
-      ...acceptedFalseData(
-        "Two organizations",
-        "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
+/** What to say if this device refused data and kept its copy. */
+function refusedData(
+  title: string,
+  explanation: string,
+): SecurityIncidentGuidance {
+  return { explanation, recovery: "report", title };
+}
+
+/** The operations that the engine names when the code alone does not tell what to do. */
+const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
+  new Map(
+    Object.entries<SecurityIncidentGuidance>({
+      "document.deletion": refusedData(
+        "False deletion refused",
+        "The server says that this document was deleted, but its proof contradicts what this device has verified. This device keeps its copy. You can still read and edit it here, but it no longer syncs.",
       ),
-      startsOver: true,
-    },
-  }),
-);
+      "group.accepted": acceptedFalseData(
+        "False group accepted",
+        "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key. Do not restore a backup made on this device. It would bring the false version back.",
+      ),
+      "organization.accepted": acceptedFalseData(
+        "False organization accepted",
+        "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
+      ),
+      "organization.founder": refusedData(
+        "Folder not from this organization",
+        "The server offered a folder as part of an organization, but the organization's founder did not make it. This device does not use or show the folder.",
+      ),
+      "organization.undecided": {
+        ...acceptedFalseData(
+          "Two organizations",
+          "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
+        ),
+        startsOver: true,
+      },
+    }),
+  );
 
 /** Incidents that only their operation and code together explain. */
 const FOREIGN_ITEM_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
@@ -172,7 +180,7 @@ export function getSecurityIncidentGuidance({
   operation,
 }: SecurityIncidentKind): SecurityIncidentGuidance {
   return (
-    ACCEPTED_FALSE_DATA_GUIDANCE.get(operation) ??
+    OPERATION_GUIDANCE.get(operation) ??
     FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
     INCIDENT_GUIDANCE[code]
   );

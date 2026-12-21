@@ -295,6 +295,16 @@ pub fn collect_document_chain_genesis_first<'a>(
     head: &'a Value,
     history: &'a [Value],
 ) -> Result<Vec<&'a Value>, SyncError> {
+    collect_document_chain_since(head, history, None)
+}
+
+/// [`collect_document_chain_genesis_first`], but only from the manifest `since` on
+/// if there is one.
+pub(super) fn collect_document_chain_since<'a>(
+    head: &'a Value,
+    history: &'a [Value],
+    since: Option<&str>,
+) -> Result<Vec<&'a Value>, SyncError> {
     let head_hash = req_field(head, "manifestHash", "document manifest")?;
     let mut by_hash: StringMap<&Value> = StringMap::new();
     for bundle in history {
@@ -324,11 +334,20 @@ pub fn collect_document_chain_genesis_first<'a>(
             ));
         }
         chain.push(current);
+        if since == Some(mh) {
+            break;
+        }
         match current
             .pointer("/event/event/previousManifestHash")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
         {
+            None if since.is_some() => {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::Equivocation,
+                    "document manifest history does not lead to the verified manifest",
+                )));
+            }
             None => break,
             Some(prev_mh) => {
                 current = by_hash.get(prev_mh).copied().ok_or_else(|| {
@@ -339,7 +358,30 @@ pub fn collect_document_chain_genesis_first<'a>(
             }
         }
     }
-    if chain.len() != history.len() + 1 {
+    // When `since` is set, an honest server may still include ancestors older
+    // than `since` (e.g. a full-history proof fetched without a checkpoint hint
+    // or racing with a local checkpoint advance). Walk those ancestors so they
+    // are accounted for while still rejecting unreferenced/stray bundles.
+    let mut tail = current;
+    if since.is_some() {
+        while let Some(prev_mh) = tail
+            .pointer("/event/event/previousManifestHash")
+            .or_else(|| tail.pointer("/state/previousManifestHash"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let Some(prev) = by_hash.get(prev_mh).copied() else {
+                break;
+            };
+            if !seen.insert(prev_mh.to_owned()) || seen.len() > MAX_LINEAGE_STEPS {
+                return Err(SyncError::crypto(
+                    "document manifest history chain cycle or depth limit exceeded",
+                ));
+            }
+            tail = prev;
+        }
+    }
+    if seen.len() != history.len() + 1 {
         return Err(SyncError::crypto(
             "document manifest history contains unreferenced bundle",
         ));

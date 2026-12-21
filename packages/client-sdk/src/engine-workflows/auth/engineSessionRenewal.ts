@@ -33,26 +33,20 @@ export function buildRenewedSessionContext(
   const serverDefault = readNonEmptyString(
     readRecordField(data, "organizationId"),
   );
-  const rootContainerId = readNonEmptyString(
-    readRecordField(data, "rootContainerId"),
-  );
   const twoFactorDeviceToken = readNonEmptyString(
     readRecordField(data, "twoFactorDeviceToken"),
   );
-  const selected = previous.organizationId;
-  const organizationId =
-    selected && selected !== previous.defaultOrganizationId
-      ? selected
-      : (serverDefault ??
-        previous.organizationId ??
-        previous.defaultOrganizationId);
   return {
     authToken: token,
-    containerId: rootContainerId ?? previous.containerId,
-    defaultOrganizationId: serverDefault ?? previous.defaultOrganizationId,
+    defaultOrganizationId: previous.defaultOrganizationId ?? serverDefault,
     isAuthenticated: true,
     isRoot: readRecordField(data, "isRoot") === true,
-    organizationId,
+    // A renewal never moves the user to another organization or folder, nor
+    // says which organization is the user's own: nobody signs its answer.
+    organizationId:
+      previous.organizationId ??
+      previous.defaultOrganizationId ??
+      serverDefault,
     pendingInitialSignIn: false,
     ...(twoFactorDeviceToken !== null ? { twoFactorDeviceToken } : {}),
     userId,

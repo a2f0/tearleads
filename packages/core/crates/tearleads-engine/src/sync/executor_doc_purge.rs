@@ -19,7 +19,6 @@ use super::SyncError;
 use super::document_pull::read_sendable_processed_cursor;
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::req_field;
-use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::DocumentPullFrontier;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
@@ -32,9 +31,9 @@ use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{AccessEventSignInput, sign_access_event};
 use super::mutations::wire_types::is_already_purged_or_missing_doc_error;
 use super::purge::{
-    CommittedDocumentPurge, fetch_document_purge_proof, submit_document_purge,
-    verify_and_commit_document_purge_proof,
+    CommittedDocumentPurge, submit_document_purge, verify_and_commit_document_purge_proof,
 };
+use super::purge_claim::fetch_and_commit_claim;
 use super::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use super::tail_settlement::reconstruct_document_from_storage;
 
@@ -392,33 +391,15 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let proof = fetch_document_purge_proof(client, document_id, checkpoint_manifest_hash)?;
-    let raw_event = proof
-        .get("purgeEvent")
-        .and_then(|p| p.get("event"))
-        .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
-    let uid = req_field(raw_event, "signerUserId", "purge event")?;
-    let did = req_field(raw_event, "signerDeviceId", "purge event")?;
-    let fp = req_field(raw_event, "signerKeyFingerprint", "purge event")?;
-    let signer_pk = exec
-        .signer_public_keys()
-        .get(&WriterKeyIdentity::new(uid, did, fp))
-        .ok_or_else(|| {
-            SyncError::Crypto(format!(
-                "missing trusted signer public key for purge signer {uid}/{did}/{fp}"
-            ))
-        })?;
-    let verified_path = extract_verified_container_path_json(verified_container_projection)?;
-    let policies = build_optional_policies(exec.group_policies());
-    verify_and_commit_document_purge_proof(
+    fetch_and_commit_claim(
         storage,
-        &proof,
+        client,
+        exec.signer_public_keys(),
+        exec.group_policies(),
         document_id,
         organization_id,
-        signer_pk,
-        &verified_path,
-        policies.as_ref(),
-        None,
+        verified_container_projection,
+        checkpoint_manifest_hash,
         app_kind,
         now_iso,
     )

@@ -17,7 +17,7 @@ use super::tests::{make_ctr, seed_create_intent_only};
 use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
-use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_intent_roots::ReplayWorkItem;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::build_adopted_child_projection_batch;
 use crate::tests_intent_replay_extra::{

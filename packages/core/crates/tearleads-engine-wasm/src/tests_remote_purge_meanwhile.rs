@@ -18,7 +18,9 @@ use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::ORG_ID;
 use crate::tests_live_sync_fixtures::call_ok;
 use crate::tests_mutations::ROOT_ID;
-use crate::tests_remote_purge::{CHILD, Meanwhile, ONLY, PARENT, PurgeMock, SHARED, TRASH};
+use crate::tests_remote_purge::{
+    CHILD, Meanwhile, ONLY, PARENT, PurgeMock, SHARED, TRASH, pin_container_path,
+};
 use crate::tests_remote_purge_continuation::{
     LargeTrash, doomed_id, kept_id, move_between, move_home, save_in,
 };
@@ -273,6 +275,7 @@ fn a_forged_proof_keeps_the_document_and_is_recorded_as_in_its_own_sync() {
     // The purge commits; the failure after it undoes the local changes.
     let (result, _) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
     assert_eq!(result["ok"], false);
+    pin_container_path(&host, &projs.child_path);
     if let Some(proof) = proof.borrow_mut().as_mut() {
         proof["purgeEvent"]["event"]["signedAt"] = json!("2026-04-07T00:05:09.000Z");
     }
@@ -291,7 +294,7 @@ fn a_forged_proof_keeps_the_document_and_is_recorded_as_in_its_own_sync() {
         .iter()
         .map(|incident| (incident.operation.as_str(), incident.object_id.as_deref()))
         .collect();
-    assert_eq!(recorded, [("document.sync", Some(ONLY))]);
+    assert_eq!(recorded, [("document.deletion", Some(ONLY))]);
 }
 
 #[test]

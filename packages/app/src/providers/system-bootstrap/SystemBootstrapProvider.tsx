@@ -99,7 +99,7 @@ function useSystemBootstrapInput(input: {
         input.storeNodes,
         contactsSystemContainer,
         appData.auth.organizationId,
-        appData.state.containerId,
+        appData.state.documentContainerId,
         { allowLegacyPersonalContacts: input.bootstrapContacts === true },
       )
     : null;
@@ -114,14 +114,14 @@ function useSystemBootstrapInput(input: {
       input.storeNodes,
       contactsSystemContainer,
       appData.auth.organizationId,
-      appData.state.containerId,
+      appData.state.documentContainerId,
     );
   useLogFolderNameHold(awaitingFolderNames, input.tearleads.log);
   const canProvisionSystemContainers = canProvisionExplorerSystemContainers({
     isAuthenticated: appData.auth.isAuthenticated,
     nodes: input.storeNodes,
     organizationId: appData.auth.organizationId,
-    rootContainerId: appData.state.containerId,
+    rootContainerId: appData.state.documentContainerId ?? null,
   });
 
   const contactsContainerId = contactsContainer?.id ?? null;
@@ -137,7 +137,7 @@ function useSystemBootstrapInput(input: {
     input.bootstrapContacts !== null &&
     hasIdentity &&
     appData.infra.dbStatus === "ready" &&
-    Boolean(appData.state.containerId) &&
+    Boolean(appData.state.documentContainerId) &&
     input.storeReady &&
     (!input.bootstrapContacts || hasContactsSystemContainer) &&
     input.systemContainers.length > 0 &&
@@ -191,7 +191,7 @@ function useSystemContainerSyncPasses(input: {
   const online = appData.state.online && appData.infra.dbStatus === "ready";
   const scope = {
     currentOrganizationId: appData.auth.organizationId,
-    currentRootContainerId: appData.state.containerId,
+    currentRootContainerId: appData.state.documentContainerId,
     enabled,
     isAuthenticated: appData.auth.isAuthenticated,
     logError: tearleads.logError,

@@ -57,7 +57,7 @@ function computeSeedBlockReasons(input: {
   readonly localSeedingAllowed: boolean;
   readonly runtime: ReturnType<typeof useTearleadsRuntime>;
   readonly rustEngineBacked: boolean;
-  readonly sdkContainerId: string | null;
+  readonly documentContainerId: string | null;
   readonly syncEnabled: boolean;
 }) {
   const { auth, crypto, state } = input.runtime;
@@ -101,7 +101,7 @@ function computeSeedBlockReasons(input: {
         hasOrganization: Boolean(
           auth.defaultOrganizationId ?? auth.organizationId,
         ),
-        hasRoot: Boolean(auth.rootContainerId ?? input.sdkContainerId),
+        hasRoot: Boolean(input.documentContainerId),
         inOtherOrganization,
         signingIn,
       }),
@@ -130,7 +130,7 @@ export function useSeedPreconditions(state: SeedRunnerState) {
     localSeedingAllowed: hostConfig.allowLocalSeeding === true,
     runtime,
     rustEngineBacked,
-    sdkContainerId: sdk.session.containerId,
+    documentContainerId: sdk.session.documentContainerId,
     syncEnabled,
   });
   const isBusy = isSeedRunnerBusy(state);

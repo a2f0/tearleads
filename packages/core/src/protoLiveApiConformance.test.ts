@@ -26,7 +26,6 @@ interface AliceProvision {
     readonly signingSk: Uint8Array;
   };
   readonly organizationId: string;
-  readonly rootContainerId: string;
   readonly userId: string;
 }
 
@@ -79,7 +78,6 @@ function loadAliceProvision(): AliceProvision {
       signingSk: decodeBase64(readStringField(dev, "signingSecretKeyB64")),
     },
     organizationId: readStringField(aliceRaw, "organizationId"),
-    rootContainerId: readStringField(aliceRaw, "rootContainerId"),
     userId: readStringField(aliceRaw, "userId"),
   };
 }
@@ -178,9 +176,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
           expect(getProp(unredacted, "organizationId")).toBe(
             alice.organizationId,
           );
-          expect(getProp(unredacted, "rootContainerId")).toBe(
-            alice.rootContainerId,
-          );
+          expect(getProp(unredacted, "rootContainerId")).toBeNull();
           expect(typeof getProp(unredacted, "token")).toBe("string");
         }
         const replayed = clients.remote.takeRemoteWorkflowResult({

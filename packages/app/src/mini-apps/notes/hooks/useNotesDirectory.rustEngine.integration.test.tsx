@@ -96,3 +96,32 @@ test("Notes lists every note, and follows a rename of the oldest one", async () 
     booted.unmount();
   }
 }, 60_000);
+
+test("a new note goes to the verified root, not to the selected folder", async () => {
+  const seen: Array<ReturnType<typeof useNotesDirectory>> = [];
+  function Probe() {
+    seen.push(
+      useNotesDirectory({
+        autoSelectInitialNote: false,
+        explicitSelection: null,
+        selectNoteRoute,
+      }),
+    );
+    return null;
+  }
+  const booted = await bootRealEngineAppRuntime({
+    children: <Probe />,
+    rootContainerId: ROOT,
+  });
+  try {
+    // What an unsigned answer to a sign-in could once do.
+    act(() =>
+      booted.tearleads.session.setContext({ containerId: "shared-folder" }),
+    );
+    expect(booted.tearleads.session.containerId).toBe("shared-folder");
+    act(() => seen.at(-1)?.createNote());
+    expect(seen.at(-1)?.notes.map((note) => note.containerId)).toEqual([ROOT]);
+  } finally {
+    booted.unmount();
+  }
+});

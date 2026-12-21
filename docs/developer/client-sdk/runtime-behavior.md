@@ -29,6 +29,14 @@ stays signed in. A read that the renewal cut short
 [runs once more](./co-located-engine-worker.md#workflow-policies) when the
 renewal has ended.
 
+Nobody signs the answer to a sign-in or a renewal, so neither one changes where
+new documents go. A host calls
+[`bindEngineSessionRoot`](../../../packages/client-sdk/src/engine-workflows/auth/engineSessionRoot.ts)
+to follow the root folder that the engine has verified for the selected
+organization, and passes `session.documentContainerId` to everything that
+creates documents or system folders. A renewal also leaves the user in the
+organization they work in.
+
 A host can call `session.captureSignIn()` before asynchronous work and check
 the returned predicate before applying its result. Passive restores pass
 `"restore"` so an explicit login takes precedence. For confirmed logout,

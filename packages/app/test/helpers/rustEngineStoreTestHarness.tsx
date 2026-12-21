@@ -24,6 +24,45 @@ export interface BootedRustEngineApp {
 }
 
 /**
+ * The harness writes its root folder without a signed history, which the engine
+ * would rightly never report as verified. The client answers for it instead;
+ * the check itself is tested in Rust and in `bob-and-alice`.
+ */
+function withVerifiedRoot(
+  client: EngineClient,
+  organizationId: string,
+  rootContainerId: string,
+): EngineClient {
+  const original = client.dispatch.bind(client);
+  const dispatch = ((command: Parameters<EngineClient["dispatch"]>[0]) => {
+    if (command.method === "getOrganizationRoot") {
+      if (command.input.organizationId === organizationId) {
+        return Promise.resolve({
+          kind: "organizationRoot",
+          root: { localRootContainerId: null, rootContainerId },
+        });
+      }
+      if (command.input.organizationId === null) {
+        return Promise.resolve({
+          kind: "organizationRoot",
+          root: {
+            localRootContainerId: rootContainerId,
+            rootContainerId: null,
+          },
+        });
+      }
+    }
+    return original(command);
+  }) as EngineClient["dispatch"];
+  return Object.defineProperty(client, "dispatch", {
+    configurable: true,
+    enumerable: true,
+    value: dispatch,
+    writable: true,
+  });
+}
+
+/**
  * Renders `<AppRuntimeProvider>` backed by a real native Rust engine,
  * generates an identity, waits for `dbStatus === "ready"`, bootstraps a local
  * root container in Rust SQLite, and returns the live handles + cleanup
@@ -58,12 +97,16 @@ export async function bootRealEngineAppRuntime(options: {
       migrate: false,
       runtimePeerSeed: options.runtimePeerSeed ?? "wave8a-wasm-peer",
     };
-    openedClient = options.wasmDatabase
-      ? await createWasmTestEngineClient({
-          ...openOptions,
-          database: options.wasmDatabase,
-        })
-      : await openEngineClientForTest(openOptions);
+    openedClient = withVerifiedRoot(
+      options.wasmDatabase
+        ? await createWasmTestEngineClient({
+            ...openOptions,
+            database: options.wasmDatabase,
+          })
+        : await openEngineClientForTest(openOptions),
+      organizationId,
+      rootContainerId,
+    );
     return openedClient;
   });
   const hostConfig = baseConfig.withOverrides({
@@ -150,6 +193,22 @@ export async function bootRealEngineAppRuntime(options: {
       organizationId,
       userId: options.authenticated ? userId : null,
     });
+  });
+  await waitFor(() => {
+    if (tearleads.session.documentContainerId !== rootContainerId) {
+      throw new Error("Waiting for the session to take the root folder");
+    }
+    if (
+      options.authenticated &&
+      !tearleads.session.snapshot.rootAcknowledgments.some(
+        (entry) =>
+          entry.confirmed === true &&
+          entry.organizationId === organizationId &&
+          entry.rootContainerId === rootContainerId,
+      )
+    ) {
+      throw new Error("Waiting for the session to confirm the root folder");
+    }
   });
 
   if (options.autoProvisionEnabled) {

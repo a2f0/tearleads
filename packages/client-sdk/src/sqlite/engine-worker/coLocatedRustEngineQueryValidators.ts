@@ -4,6 +4,7 @@ const MAX_PROJECTION_QUERY_CONTAINERS = 1_000;
 export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "bootstrapLocalRootContainer",
   "getBoundUserId",
+  "getOrganizationRoot",
   "setIdentityAccountBinding",
   "getDatabaseCharacteristics",
   "listLocalOrganizations",
@@ -44,6 +45,10 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isOptStr(value: unknown): boolean {
   return value === undefined || isNonEmptyString(value);
+}
+
+function isNullableStr(value: unknown): boolean {
+  return value === null || isNonEmptyString(value);
 }
 
 function isOptNullableStr(value: unknown): boolean {
@@ -122,6 +127,15 @@ function isValidScopeFields(obj: Record<string, unknown>): boolean {
   );
 }
 
+function isValidOrganizationRootInput(value: unknown): boolean {
+  return (
+    isPlainRecord(value) &&
+    isNonEmptyString(prop(value, "identityTrustDomain")) &&
+    isNullableStr(prop(value, "organizationId")) &&
+    isNullableStr(prop(value, "ownerUserId"))
+  );
+}
+
 function isValidPullFrontier(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
   const epoch = prop(value, "contentKeyEpoch");
@@ -156,6 +170,10 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     (obj) =>
       isNonEmptyString(prop(obj, "identityTrustDomain")) &&
       isNonEmptyString(prop(obj, "signingKeyFingerprint")),
+  ],
+  [
+    "getOrganizationRoot",
+    (obj) => isValidOrganizationRootInput(prop(obj, "input")),
   ],
   [
     "setIdentityAccountBinding",

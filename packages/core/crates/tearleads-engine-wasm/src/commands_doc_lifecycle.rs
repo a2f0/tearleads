@@ -11,7 +11,8 @@ use tearleads_client::repos::attachments::{
 #[cfg(test)]
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::documents::{
-    delete_document_local_records, get_document, is_storage_key_referenced_by_any_attachment,
+    delete_document_local_records, get_document, get_document_projection,
+    is_storage_key_referenced_by_any_attachment,
 };
 #[cfg(test)]
 use tearleads_client::repos::history::list_history_tail_updates_bounded;
@@ -20,6 +21,7 @@ use tearleads_client::repos::intents::count_document_local_intents;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
+use tearleads_proto::engine::v1::LocalCopyCondition;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, req_str};
@@ -34,6 +36,8 @@ pub(crate) struct DeleteDocumentCoreOutput {
 }
 
 enum DocDeleteOutcome {
+    /// It is no longer what the caller was shown.
+    Changed,
     PendingWrites {
         updates: usize,
         intents: u64,
@@ -46,17 +50,25 @@ enum DocDeleteOutcome {
     },
 }
 
-fn delete_document_with_store<H: EngineHostCallbacks>(
+fn delete_document_records_in_savepoint<H: EngineHostCallbacks>(
     host: &H,
-    state: &mut WasmEngineState,
     local_id: &str,
     purge_blobs: bool,
     force: bool,
-    mut blob_store: Option<HostEncryptedBlobStore<'_, H>>,
-) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
+    only_if: LocalCopyCondition,
+) -> Result<DocDeleteOutcome, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let outcome = run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
+    run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
         let server_id = get_document(tx, "documents", local_id)?.and_then(|doc| doc.document_id);
+        let is_as_shown = match only_if {
+            LocalCopyCondition::Unspecified => true,
+            LocalCopyCondition::NeverSent => server_id.is_none(),
+            LocalCopyCondition::WithoutFolder => get_document_projection(tx, local_id)?
+                .is_none_or(|shown| shown.container_id.is_none()),
+        };
+        if !is_as_shown {
+            return Ok(DocDeleteOutcome::Changed);
+        }
         let pending_atts = list_pending_attachments(tx, local_id)?;
         if !force {
             let queued = list_queued_history_updates(tx, "documents", local_id)?;
@@ -96,9 +108,30 @@ fn delete_document_with_store<H: EngineHostCallbacks>(
             reclaimable,
         })
     })
-    .map_err(crate::cmd_errors::repo_err)?;
+    .map_err(crate::cmd_errors::repo_err)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn delete_document_with_store<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    purge_blobs: bool,
+    force: bool,
+    only_if: LocalCopyCondition,
+    mut blob_store: Option<HostEncryptedBlobStore<'_, H>>,
+) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
+    let outcome =
+        delete_document_records_in_savepoint(host, local_id, purge_blobs, force, only_if)?;
 
     let (deleted, server_doc_id, unreferenced_keys) = match outcome {
+        DocDeleteOutcome::Changed => {
+            return Ok(DeleteDocumentCoreOutput {
+                deleted: false,
+                purged_blob_count: 0,
+                failed_blob_keys: Vec::new(),
+            });
+        }
         DocDeleteOutcome::PendingWrites {
             updates,
             intents,
@@ -151,12 +184,16 @@ fn delete_document_with_store<H: EngineHostCallbacks>(
     })
 }
 
+/// With `only_if` a copy that has changed since the caller read it stays, and
+/// counts as not deleted.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     local_id: &str,
     purge_blobs: bool,
     force: bool,
+    only_if: LocalCopyCondition,
     encryption: Option<(&[u8], &str)>,
 ) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
     let blob_store = if purge_blobs {
@@ -168,7 +205,15 @@ pub(crate) fn delete_document_core<H: EngineHostCallbacks>(
     } else {
         None
     };
-    delete_document_with_store(host, state, local_id, purge_blobs, force, blob_store)
+    delete_document_with_store(
+        host,
+        state,
+        local_id,
+        purge_blobs,
+        force,
+        only_if,
+        blob_store,
+    )
 }
 
 /// Local-only document purge (removes local SQLite document, projection,
@@ -188,7 +233,15 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
     } else {
         None
     };
-    let out = delete_document_with_store(host, state, local_id, purge_blobs, force, blob_store)?;
+    let out = delete_document_with_store(
+        host,
+        state,
+        local_id,
+        purge_blobs,
+        force,
+        LocalCopyCondition::Unspecified,
+        blob_store,
+    )?;
     Ok(json!({
         "localId": local_id,
         "deleted": out.deleted,

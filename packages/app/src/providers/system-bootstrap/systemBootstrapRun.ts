@@ -145,7 +145,8 @@ function sameSession(input: SystemBootstrapRunInput): boolean {
     session === undefined ||
     (session.userId === (auth.userId ?? null) &&
       session.organizationId === (auth.organizationId ?? null) &&
-      session.containerId === (input.appData.state.containerId ?? null))
+      session.documentContainerId ===
+        (input.appData.state.documentContainerId ?? null))
   );
 }
 
@@ -177,7 +178,7 @@ async function ensureDeviceFirstContainers(
     }
     const ensuredContainer = await ensureSystemBootstrapContainer({
       currentOrganizationId: input.appData.auth.organizationId,
-      currentRootContainerId: input.appData.state.containerId,
+      currentRootContainerId: input.appData.state.documentContainerId,
       isAuthenticated: input.appData.auth.isAuthenticated,
       isCurrent: () => sameSession(input),
       logError: input.tearleads.logError,
@@ -222,7 +223,7 @@ export function createSystemBootstrapTargetKey(input: {
   return [
     input.appData.infra.dbId ?? "db",
     input.appData.crypto.signingFingerprint ?? "key",
-    input.appData.state.containerId ?? "root",
+    input.appData.state.documentContainerId ?? "root",
     input.appData.auth.organizationId ?? "local-org",
     input.appData.auth.userId ?? "local-user",
     // Key on the contacts container identity plus only the distinction that

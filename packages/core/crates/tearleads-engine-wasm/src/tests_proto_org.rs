@@ -57,6 +57,7 @@ fn org_service_identity_binding_and_equivocation() -> TestRes<()> {
     assert!(missing_bound.user_id.is_none());
 
     let runtime_rev = h.state.slice_revision(SliceId::Runtime).0;
+    let folders_rev = h.state.slice_revision(SliceId::Explorer).0;
     let bound: SetIdentityAccountBindingResponse = h.call(
         &org_rpc("SetIdentityAccountBinding"),
         &SetIdentityAccountBindingRequest {
@@ -71,6 +72,8 @@ fn org_service_identity_binding_and_equivocation() -> TestRes<()> {
     assert_eq!(bound.signing_key_fingerprint, sig_fp);
     assert_eq!(bound.provenance, IdentityPinProvenance::Observed as i32);
     assert!(h.state.slice_revision(SliceId::Runtime).0 > runtime_rev);
+    // A page that waits for its root asks again.
+    assert!(h.state.slice_revision(SliceId::Explorer).0 > folders_rev);
 
     let lookup: GetBoundUserIdResponse = h.call(
         &org_rpc("GetBoundUserId"),

@@ -241,7 +241,7 @@ impl WasmSyncRuntime {
         self.unsettled_deletion_orgs.clear();
         self.pending_deleted_create_widening.clear();
         self.claimed_role_ids.clear();
-        self.clear_adoption_retry_backoff();
+        let _ = self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
         self.pending_org_read_model_syncs.clear();
@@ -279,7 +279,9 @@ impl WasmSyncRuntime {
             effects.extend(ws_effects);
             return (effects, self.cancelled_workflow_results.first().cloned());
         }
-        self.clear_adoption_retry_backoff();
+        if self.clear_adoption_retry_backoff() {
+            self.engine.request_local_intents_replay();
+        }
         self.engine.scheduler_mut().retry_failed_lanes_first();
         if self.executor.is_some() {
             let mut storage = HostStoragePort::new(host);

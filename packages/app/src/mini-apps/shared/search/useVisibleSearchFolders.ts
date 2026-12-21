@@ -64,7 +64,7 @@ export function useVisibleSearchFolders(
     logError: appData.util.logError,
     nodes: containerSnapshot.nodes,
     organizationId: appData.auth.organizationId,
-    rootContainerId: appData.state.containerId,
+    rootContainerId: appData.state.documentContainerId,
     showBuiltInSystemContainers: false,
   });
   const { trashSystemSlot } = provisioning;

@@ -27,6 +27,7 @@ use super::SyncError;
 use super::containers_types::iso_timestamp_is_strictly_newer;
 use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
+use super::purge_standing::{DELETION_REFUSED, is_refused_deletion};
 use super::step_projection_checkpoints::linked_folder_paths;
 
 /// The operation of an incident about a false organization that this device once
@@ -204,8 +205,11 @@ pub(super) fn incident_subject<'a>(
 ) -> IncidentSubject<'a> {
     let (_, kind, id, organization) = subject;
     match err {
-        SyncError::Keying(refusal) if refusal.message == UNDECIDED => {
+        SyncError::Keying(refusal) if refusal.message.ends_with(UNDECIDED) => {
             (ORGANIZATION_UNDECIDED, kind, id, organization)
+        }
+        SyncError::Keying(refusal) if is_refused_deletion(&refusal.message) => {
+            (DELETION_REFUSED, kind, id, organization)
         }
         SyncError::Repo(RepoError::FalseGroupPolicy {
             organization_id,

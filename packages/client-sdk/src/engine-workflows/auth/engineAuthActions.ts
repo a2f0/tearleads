@@ -37,6 +37,7 @@ import {
   type RemoteEngineLogoutOutcome,
   trackSubsequentAuthenticatedSignIn,
 } from "./engineDeviceLogout";
+import { engineLocalRootContainerId } from "./engineSessionRoot";
 
 function asStringArray(value: unknown): string[] {
   return Array.isArray(value)
@@ -294,9 +295,6 @@ async function applyRegisteredEngineOutcome(
   const organizationId = readNonEmptyString(
     readRecordField(data, "organizationId"),
   );
-  const registeredRootId = readNonEmptyString(
-    readRecordField(data, "rootContainerId"),
-  );
   const loginChallenge = readNonEmptyString(
     readRecordField(data, "loginChallenge"),
   );
@@ -304,7 +302,6 @@ async function applyRegisteredEngineOutcome(
     return null;
   }
   tearleads.session.setContext({
-    containerId: registeredRootId ?? tearleads.session.containerId,
     defaultOrganizationId: organizationId,
     organizationId,
     pendingInitialSignIn: true,
@@ -398,7 +395,7 @@ export async function registerViaEngine(
       buildRegisterWorkflowRequest(
         input,
         rootKeys,
-        tearleads.session.containerId,
+        engineLocalRootContainerId(tearleads),
       ),
     );
   } catch (error: unknown) {

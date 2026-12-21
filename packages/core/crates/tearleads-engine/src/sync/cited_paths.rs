@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
+pub(super) use super::cited_paths_floors::collect_document_chain_since;
 pub use super::cited_paths_floors::{
     CitedPathFloors, collect_container_event_dependencies, collect_document_chain_genesis_first,
     collect_document_manifest_floor_hashes, descends_from,

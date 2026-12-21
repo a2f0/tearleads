@@ -255,7 +255,7 @@ export function useDocumentSummaries({
   );
   const resolvedSubscriptionContainerId =
     subscriptionContainerId === undefined
-      ? appData.state.containerId
+      ? (appData.state.documentContainerId ?? null)
       : subscriptionContainerId;
 
   const { mergeSummary } = useDocumentSummaryMutations({

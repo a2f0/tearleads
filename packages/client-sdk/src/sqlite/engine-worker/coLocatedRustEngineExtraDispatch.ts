@@ -169,6 +169,7 @@ function dispatchContainerDocExtra(
         kind: "documentDeleted",
         result: engine.deleteDocument(request.localId, {
           ...(request.force !== undefined ? { force: request.force } : {}),
+          ...(request.onlyIf !== undefined ? { onlyIf: request.onlyIf } : {}),
           ...(request.purgeBlobs !== undefined
             ? { purgeBlobs: request.purgeBlobs }
             : {}),

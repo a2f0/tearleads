@@ -190,7 +190,7 @@ function createShellWorkflowRuntimeBuilder(input: {
       isRoot: sessionSnapshot.isRoot,
       organizationId: sessionSnapshot.organizationId,
       rootContainerId: acknowledgedSessionRoot(
-        input.session,
+        sessionSnapshot,
         identitySnapshot.signingFingerprint,
       ),
       userId: sessionSnapshot.userId,
@@ -210,6 +210,10 @@ function createShellWorkflowRuntimeBuilder(input: {
     const nextState: WorkflowRuntimeStateInput = {
       containerId:
         containerId === undefined ? sessionSnapshot.containerId : containerId,
+      documentContainerId:
+        containerId === undefined
+          ? input.session.documentContainerId
+          : containerId,
       domainScope: input.syncDomainScope(),
       events: eventsSnapshot.events,
       online: input.network.online && input.session.syncEnabled,

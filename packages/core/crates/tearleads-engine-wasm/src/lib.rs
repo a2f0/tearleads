@@ -83,6 +83,7 @@ mod commands_remote_verify_history;
 mod commands_search;
 #[cfg(feature = "dev-services")]
 mod commands_seed;
+mod commands_session_root;
 mod commands_sessions;
 #[cfg(test)]
 mod commands_sessions_encode;
@@ -163,12 +164,14 @@ mod sync_intent_documents;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
 mod sync_intent_reconcile;
+mod sync_intent_roots;
 mod sync_intent_select;
 mod sync_lanes;
 mod sync_memberships;
 mod sync_parent_lane_finish;
 mod sync_realtime;
 mod sync_refused_moves;
+mod sync_refuted_roles;
 mod sync_requeue;
 mod sync_root_membership;
 mod sync_root_refresh;
@@ -212,6 +215,8 @@ mod tests_failed_folder_changes;
 mod tests_false_deletions;
 #[cfg(test)]
 mod tests_foreign_doc_create;
+#[cfg(test)]
+mod tests_foreign_purge_proof;
 #[cfg(test)]
 mod tests_group_names_root;
 #[cfg(test)]
@@ -423,6 +428,12 @@ mod tests_session_renewal;
 #[cfg(test)]
 mod tests_session_renewal_machine;
 #[cfg(test)]
+mod tests_session_root;
+#[cfg(test)]
+mod tests_session_root_answers;
+#[cfg(test)]
+mod tests_session_root_policies;
+#[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]
 mod tests_sessions_guards;
@@ -448,6 +459,8 @@ mod tests_sync_transport;
 mod tests_sync_workflows;
 #[cfg(test)]
 mod tests_system_slot_fold;
+#[cfg(test)]
+mod tests_unfiled_documents;
 #[cfg(test)]
 mod tests_wave8b_runtime;
 #[cfg(test)]

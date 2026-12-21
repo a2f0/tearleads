@@ -1,12 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
-import * as DatabaseProvider from "../db/DatabaseProvider";
-import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as IdentityProvider from "../identity/IdentityProvider";
-import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
-import * as LogProvider from "../logging/LogProvider";
-import * as TearleadsProvider from "../sdk/TearleadsProvider";
+import type * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
+import { mockProviderSurroundings } from "./cryptoSessionProvider.testFixtures";
 import * as SessionPersistence from "./localCryptoSessionPersistence";
 
 type IdentityContext = ReturnType<typeof IdentityProvider.useIdentity>;
@@ -53,6 +50,12 @@ function mockSignedInProvider(localIdentities = STORED_IDENTITIES) {
     session,
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>;
   const persisted: Array<string | null> = [];
+  const undo = mockProviderSurroundings({
+    client: null,
+    database: "idle",
+    identity: null,
+    tearleads,
+  });
   const identity = spyOn(IdentityProvider, "useIdentity");
   const useLocalIdentities = (identities: typeof localIdentities) =>
     identity.mockReturnValue({
@@ -63,23 +66,6 @@ function mockSignedInProvider(localIdentities = STORED_IDENTITIES) {
   useLocalIdentities(localIdentities);
   const spies = [
     identity,
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
-    spyOn(LogProvider, "useLog").mockReturnValue({
-      log: () => undefined,
-      logError: () => undefined,
-    }),
-    spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue(
-      {} as ReturnType<typeof AppHostConfigProvider.useAppHostConfig>,
-    ),
-    spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
-      client: null,
-      ensureIdentityReady: () => Promise.resolve(),
-      status: "idle",
-    } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(LocalKeyringLockProvider, "useLocalKeyringLock").mockReturnValue({
-      createLocalKeyring: undefined,
-      isLocked: true,
-    } as ReturnType<typeof LocalKeyringLockProvider.useLocalKeyringLock>),
     spyOn(
       SessionPersistence,
       "useLocalCryptoSessionPersistence",
@@ -111,6 +97,7 @@ function mockSignedInProvider(localIdentities = STORED_IDENTITIES) {
     restore: () => {
       cleanup();
       for (const spy of spies) spy.mockRestore();
+      for (const undoOne of undo) undoOne();
     },
     session,
     useLocalIdentities,

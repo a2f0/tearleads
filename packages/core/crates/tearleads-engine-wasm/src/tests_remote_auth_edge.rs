@@ -234,6 +234,8 @@ fn remote_auth_recover_with_seed_phrase_succeeds_redacts_secrets_and_enrolls_dev
             .unwrap()
             .starts_with("secret-ws-")
     );
+    // The served root waits for its verification.
+    assert!(claimed["data"]["rootContainerId"].is_null());
 
     let mut storage = HostStoragePort::new(&host);
     let row = get_user_device_enrollment(&mut storage, "https://api.tearleads.test", TEST_USER_ID)

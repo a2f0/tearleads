@@ -81,6 +81,7 @@ export {
   startEngineDevicePairing,
 } from "./auth/enginePairingAndDevices";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
+export { bindEngineSessionRoot } from "./auth/engineSessionRoot";
 export {
   createEngineContainerStoreOperations,
   type EngineContainerOpsContext,

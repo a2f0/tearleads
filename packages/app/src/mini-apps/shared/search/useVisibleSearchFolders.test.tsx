@@ -63,6 +63,7 @@ test("useVisibleSearchFolders keeps trashContainerIds stable across unrelated co
     },
     state: {
       containerId: "root-1",
+      documentContainerId: "root-1",
       domainScope,
     },
     util: {

@@ -7,22 +7,16 @@ use tearleads_client::ports::PortError;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
-use tearleads_client::repos::refuted_container_roles::{
-    list_confirmed_system_folders_with_held_documents, list_parents_seeking_refuted_roles,
-};
 use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_engine::editing::{SystemFolder, release_held_documents};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::classify_sync_error;
 
 use crate::WasmEngineState;
-use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_effects::IntentReplayOpState;
 use crate::sync_intent_lanes::{INTENT_REPLAY_SLICES, ReplayWorkItem};
 use crate::sync_intent_select::ReplayFollowup;
 use crate::sync_runtime::{AdoptionRetry, WasmSyncRuntime};
-use crate::sync_state::IntentReplayWaitState;
-use crate::sync_step_lanes::live_sync_invalidation_effect;
 
 /// Whether other changes would fail as well, so that the whole queue waits.
 fn stops_everything(err: &SyncError) -> bool {
@@ -90,26 +84,6 @@ pub(crate) fn clear_refused_move_for_state(
     if let Some(sync) = state.sync.as_mut() {
         sync.clear_refused_move_retry(lane, subject_id);
     }
-}
-
-pub(crate) fn release_held_for_folder<H: EngineHostCallbacks>(
-    host: &H,
-    storage: &mut HostStoragePort<'_, H>,
-    container_id: &str,
-    organization_id: &str,
-    system_slot: &str,
-    now_iso: &str,
-) -> bool {
-    let mut rng = HostRng::new(host);
-    let folder = SystemFolder {
-        container_id,
-        organization_id,
-        system_slot,
-    };
-    matches!(
-        release_held_documents(storage, &mut rng, &folder, now_iso),
-        Ok(true)
-    )
 }
 
 /// Entries that a selection passes over for now, because their last try was refused.
@@ -244,49 +218,83 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Releases held documents once any confirmed system folder matches a
-    /// refuted role (even if confirmed outside metadata sync or across restarts).
-    pub(crate) fn release_held_documents_for_confirmed_folders<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        now_ms: u64,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        let mut storage = HostStoragePort::new(host);
-        let app_kind = self.engine.config().app_kind.clone();
-        let owners = list_confirmed_system_folders_with_held_documents(&mut storage, &app_kind)
-            .unwrap_or_default();
-        if owners.is_empty() {
-            return;
-        }
-        let now_iso = format_epoch_ms_iso(now_ms);
-        let mut released_any = false;
-        for (cid, org_id, slot) in &owners {
-            released_any |=
-                release_held_for_folder(host, &mut storage, cid, org_id, slot, &now_iso);
-        }
-        if released_any {
-            self.intent_replay_wait = IntentReplayWaitState::Idle;
-            self.engine.request_local_intents_replay();
-            effects.push(live_sync_invalidation_effect());
+    /// Clears every waiting time, and says whether anything was waiting.
+    pub(crate) fn clear_adoption_retry_backoff(&mut self) -> bool {
+        let had_adoption = !std::mem::take(&mut self.adoption_retry_state).is_empty();
+        let had_moves = !std::mem::take(&mut self.refused_move_retry_state).is_empty();
+        had_adoption || had_moves
+    }
+
+    pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {
+        self.adoption_retry_state
+            .get(subject_id)
+            .map(|r| r.retry_at_ms)
+    }
+
+    pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) -> u64 {
+        let prev = self
+            .adoption_retry_state
+            .get(subject_id)
+            .map_or(0_u8, |r| r.attempts);
+        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
+        let retry_at_ms = now_ms.saturating_add(delay);
+        self.adoption_retry_state.insert(
+            subject_id.to_owned(),
+            AdoptionRetry {
+                attempts: prev.saturating_add(1).min(5),
+                retry_at_ms,
+            },
+        );
+        retry_at_ms
+    }
+
+    pub(crate) fn defer_adoption_retry_until(&mut self, subject_id: &str, min_retry_at_ms: u64) {
+        if let Some(entry) = self.adoption_retry_state.get_mut(subject_id) {
+            entry.retry_at_ms = entry.retry_at_ms.max(min_retry_at_ms);
         }
     }
 
-    /// Schedules parent-lane crawls for refuted roles still seeking a signed
-    /// owner, and releases held documents once any confirmed system folder
-    /// matches a refuted role (even if confirmed outside metadata sync).
-    pub(crate) fn settle_refuted_role_followups<H: EngineHostCallbacks>(
+    pub(crate) fn earliest_adoption_retry_after(&self) -> Option<u64> {
+        self.adoption_retry_state
+            .values()
+            .map(|r| r.retry_at_ms)
+            .min()
+    }
+
+    pub(crate) fn clear_adoption_retry_for(&mut self, subject_id: &str) {
+        self.adoption_retry_state.remove(subject_id);
+    }
+
+    pub(crate) fn defer_or_schedule_refused_adoption(
         &mut self,
-        host: &H,
+        next: Option<&ReplayWorkItem>,
         now_ms: u64,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        let mut storage = HostStoragePort::new(host);
-        for parent_id in list_parents_seeking_refuted_roles(&mut storage).unwrap_or_default() {
-            self.engine.request_container_crawl(Some(parent_id));
+    ) -> bool {
+        let min_retry = now_ms.saturating_add(2_000);
+        if let Some(work) = next {
+            let Some(next_id) = self.adoption_retry_subject_id(work) else {
+                return false;
+            };
+            self.defer_adoption_retry_until(&next_id, min_retry);
         }
-        self.enqueue_owed_document_lanes(host);
-        self.release_held_documents_for_confirmed_folders(host, now_ms, effects);
+        let wakeup = self
+            .earliest_adoption_retry_after()
+            .unwrap_or(min_retry)
+            .max(min_retry);
+        self.engine.request_local_intents_replay_after(wakeup);
+        true
+    }
+
+    pub(crate) fn adoption_retry_subject_id(&self, work: &ReplayWorkItem) -> Option<String> {
+        match work {
+            ReplayWorkItem::Intent(i)
+                if i.lane == LocalIntentLane::ContainerCreate
+                    && self.adoption_retry_state.contains_key(&i.subject_id) =>
+            {
+                Some(i.subject_id.clone())
+            }
+            _ => None,
+        }
     }
 }
 

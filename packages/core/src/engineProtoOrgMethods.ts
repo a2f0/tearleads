@@ -11,6 +11,7 @@ import {
   mapPolicyJournalStatusResponse,
 } from "./engineProtoOrgJournalMappers";
 import {
+  buildGetOrganizationRootRequest,
   buildLimitOnlyRequest,
   buildListLocalIntentsRequest,
   buildRecordSecurityIncidentRequest,
@@ -20,6 +21,7 @@ import {
   mapLocalIntent,
   mapLocalOrganizationsResponse,
   mapLocalSyncNotice,
+  mapOrganizationRootResponse,
   mapOrgReadModelResponse,
   mapOrgSyncPausesResponse,
   mapSecurityIncident,
@@ -29,6 +31,7 @@ import type { AsyncifyMethods } from "./transport";
 type OrgReadMethodKey =
   | "getBoundUserId"
   | "getDeviceEnrollment"
+  | "getOrganizationRoot"
   | "getOrgReadModel"
   | "getPolicyJournalStatus"
   | "listLocalIntents"
@@ -68,6 +71,11 @@ function createOrgReadMethods(
         userId,
       });
       return res.enrollment ? mapDeviceEnrollment(res.enrollment) : null;
+    },
+    getOrganizationRoot(input) {
+      return mapOrganizationRootResponse(
+        clients.org.getOrganizationRoot(buildGetOrganizationRootRequest(input)),
+      );
     },
     getOrgReadModel(organizationId, requesterUserId) {
       return mapOrgReadModelResponse(
@@ -187,6 +195,13 @@ function createAsyncOrgReadMethods(
         userId,
       });
       return res.enrollment ? mapDeviceEnrollment(res.enrollment) : null;
+    },
+    async getOrganizationRoot(input) {
+      return mapOrganizationRootResponse(
+        await clients.org.getOrganizationRoot(
+          buildGetOrganizationRootRequest(input),
+        ),
+      );
     },
     async getOrgReadModel(organizationId, requesterUserId) {
       return mapOrgReadModelResponse(

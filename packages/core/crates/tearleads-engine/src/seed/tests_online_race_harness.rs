@@ -474,10 +474,7 @@ pub(super) fn build_valid_purge_proof(
     .unwrap();
     json!({
         "documentId": doc_id,
-        "documentManifest": {
-            "manifestHash": doc_mh,
-            "state": doc_proj["documentManifest"]["state"],
-        },
+        "documentManifest": doc_proj["documentManifest"],
         "authorizingContainerPath": root_proj["path"],
         "purgeEvent": { "event": signed.event, "body": body },
     })

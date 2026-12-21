@@ -120,35 +120,6 @@ pub(super) fn verify_container_writer_projection_with_memo(
     Ok(())
 }
 
-/// Cryptographically verifies a standalone container manifest path array
-/// (without `containerKeks`, e.g. `DocumentPurgeProof.authorizingContainerPath`).
-pub(crate) fn verify_container_manifest_path_bundles(
-    path: &[Value],
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-) -> Result<(), SyncError> {
-    if path.is_empty() {
-        return Err(SyncError::protocol(
-            "authorizing container path must be non-empty",
-        ));
-    }
-    let mut bundles_by_hash = tearleads_core::canonical::StringMap::new();
-    for bundle in path {
-        let mh = req_str(bundle, "manifestHash", "path bundle")?;
-        let _ = bundles_by_hash.insert(mh.to_owned(), bundle);
-    }
-    let mut memo = VerificationMemo::default();
-    let _ = verify_container_manifest_path(
-        path,
-        &bundles_by_hash,
-        true,
-        signer_public_keys,
-        group_policies,
-        &mut memo,
-    )?;
-    Ok(())
-}
-
 pub(super) fn verify_container_manifest_path(
     path: &[Value],
     bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,

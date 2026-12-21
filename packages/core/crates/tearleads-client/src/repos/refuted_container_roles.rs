@@ -311,7 +311,7 @@ pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized
                    WHERE l.document_id = d.local_id
                    ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1)) = r.container_id
              )
-           ORDER BY owner.id ASC"#,
+           ORDER BY (owner.server_created_at IS NULL) ASC, owner.id ASC"#,
         text_binds(&[
             app_kind,
             REFUTED_FOLDER_ROLE_REFUSAL_CODE,
@@ -350,6 +350,7 @@ pub fn list_parents_seeking_refuted_roles<S: StoragePort + ?Sized>(
              OR (p.parent_id IS NULL
                  AND p.organization_id = COALESCE(NULLIF(c.organization_id, ''), co.watermark_id))
            WHERE r.is_believed = 1
+             AND p.server_created_at IS NOT NULL
              AND NOT EXISTS (
                SELECT 1 FROM "containers" owner
                WHERE owner.organization_id = p.organization_id

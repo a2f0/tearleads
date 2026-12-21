@@ -52,7 +52,7 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const signingPrivateKey =
     runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
   const organizationId = runtime.auth.organizationId;
-  const rootContainerId = runtime.state.containerId;
+  const rootContainerId = runtime.state.documentContainerId ?? null;
   const awaitingEngineEnrollment =
     Boolean(
       engineClient &&

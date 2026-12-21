@@ -29,10 +29,9 @@ fn a_recovered_device_reads_notes_and_files() -> Result<(), SimError> {
         .exactly(FOLDER_LISTING, 2)
         .exactly(FOLDER_PROJECTION, 2)
         .exactly(DOCUMENT_LISTING, 1)
-        // The names of both folders, then both notes at once.
-        .exactly(DOCUMENT_SYNC, 2)
+        // Both folder names at once, then both notes at once.
         .exactly(DOCUMENT_PROJECTION, 1)
-        .exactly(DOCUMENT_PULLS, 1)
+        .exactly(DOCUMENT_PULLS, 2)
         .exactly(FILE_LISTING, 1)
         .exactly(LOCATE, 1)
         .exactly(DOWNLOAD, 1);

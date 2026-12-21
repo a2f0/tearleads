@@ -141,7 +141,7 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
         isAuthenticated: true,
         organizationId: "org-1",
       },
-      state: { containerId: "legacy-root" },
+      state: { containerId: "legacy-root", documentContainerId: "legacy-root" },
     } as never,
     view: {} as never,
   });
@@ -303,7 +303,13 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
         return { kind: "sliceSnapshot", snapshot };
       }
       if (command.method === "listContainers") {
-        return { containers: [projectsSummary], kind: "containers" };
+        return {
+          containers: [
+            { ...projectsSummary, displayName: "/", id: "root" },
+            projectsSummary,
+          ],
+          kind: "containers",
+        };
       }
       if (command.method === "ensureSystemContainer") {
         ensuredSlots.push(command.params.systemSlot);
@@ -376,7 +382,7 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
         organizationId: "org-1",
         userId: "user-1",
       },
-      state: { containerId: "root" },
+      state: { containerId: "root", documentContainerId: "root" },
       util: { logError: () => undefined },
     } as never,
     view: {} as never,

@@ -8,6 +8,7 @@ type EngineMethod = Parameters<EngineClient["dispatch"]>[0]["method"];
 const LOCAL_READS: ReadonlySet<EngineMethod> = new Set<EngineMethod>([
   "digestDocumentFolders",
   "digestDocuments",
+  "getOrganizationRoot",
   "listAllDocuments",
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",

@@ -1,0 +1,438 @@
+//! Which folder is the root of an organization, as this install has verified it.
+//!
+//! The answer to a sign-in or a session renewal names a root folder, and nobody
+//! signs that answer. New documents go to the root, so a served id counts only
+//! when the signed history of that folder proves it
+//! (`SystemDestination.tla::RefuseRootSwap`). This module is the one place that
+//! decides which signature an organization's root needs.
+
+use serde_json::Value;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+use tearleads_client::repos::containers::{
+    ContainerRecord, VerifiedSessionRoot, get_verified_organization_root, get_verified_root_signer,
+    list_all_containers, upsert_verified_session_root,
+};
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, get_trusted_user_identity_pin,
+};
+use tearleads_client::repos::incidents::{
+    SecurityIncidentWrite, append_security_incident, has_security_incident,
+};
+use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
+use tearleads_core::canonical::StringMap;
+
+use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_trust::fetch_and_verify_available_container_projection;
+use super::http::SyncHttpClient;
+use super::local_root_reconcile::{
+    organization_root, root_creator_in_history, verify_root_projection,
+    verify_root_reconciliation_target,
+};
+use super::projections_wire::{
+    HeldProjectionCitations, complete_served_access_manifest_bundle,
+    compute_access_manifest_bundle_digest,
+};
+use super::step_projection_checkpoints::keying_incident_code;
+
+const ROOT_INCIDENT_OPERATION: &str = "session.root.acknowledge";
+const MAX_ROOT_HISTORY: i64 = 2_048;
+
+/// Whose signature the creation of an organization's root has to carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootAuthority<'a> {
+    /// The user's own organization. The user signed the root, and this install
+    /// pinned that user's identity from keys of its own, not from the server.
+    Owner(&'a str),
+    /// An organization that somebody else may have founded. The root verified
+    /// first is kept. A rule about who may sign it belongs here.
+    FirstVerified,
+}
+
+/// Whether this install pinned the identity of `user_id` from its own keys. A
+/// pin that only repeats what the server said proves nothing about a signer.
+///
+/// # Errors
+/// Returns [`SyncError`] when the pin cannot be read.
+pub fn own_identity_is_pinned<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    user_id: &str,
+) -> Result<bool, SyncError> {
+    Ok(
+        get_trusted_user_identity_pin(storage, trust_domain, user_id)?
+            .is_some_and(|pin| pin.provenance == IdentityPinProvenance::SelfPin),
+    )
+}
+
+/// Refuses to act on a user's own signature before that identity is pinned.
+pub(super) fn require_own_identity_pin<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    user_id: &str,
+) -> Result<(), SyncError> {
+    if own_identity_is_pinned(storage, trust_domain, user_id)? {
+        return Ok(());
+    }
+    // Not a refusal: it says nothing about the folder the server named.
+    Err(SyncError::protocol(
+        "the user's own identity is not pinned on this install",
+    ))
+}
+
+/// Whether the row stands at the top of the tree and is no system folder.
+fn is_root_row(container: &ContainerRecord) -> bool {
+    container.parent_id.is_none() && container.system_slot.as_deref().is_none_or(str::is_empty)
+}
+
+/// Where this install knows a verified root from.
+enum KnownRoot {
+    Recorded(String),
+    /// Only from the manifests it verified in earlier work. Old ones are dropped.
+    InHistory(VerifiedSessionRoot),
+}
+
+/// The verified root of `organization_id`, or `None` while this install has not
+/// verified one. It needs no network and writes nothing.
+///
+/// # Errors
+/// Returns [`SyncError`] when the local records cannot be read.
+pub fn known_organization_root<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    organization_id: &str,
+    authority: RootAuthority<'_>,
+) -> Result<Option<String>, SyncError> {
+    let known = find_known_root(storage, trust_domain, organization_id, authority)?;
+    Ok(known.map(|known| match known {
+        KnownRoot::Recorded(root_id) => root_id,
+        KnownRoot::InHistory(root) => root.container_id,
+    }))
+}
+
+/// Like [`known_organization_root`]. It also records a root that is only known
+/// from the stored history, so that the history may go.
+///
+/// # Errors
+/// Returns [`SyncError`] when the local records cannot be read or written.
+pub fn keep_known_organization_root<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    organization_id: &str,
+    authority: RootAuthority<'_>,
+) -> Result<Option<String>, SyncError> {
+    Ok(
+        match find_known_root(storage, trust_domain, organization_id, authority)? {
+            Some(KnownRoot::Recorded(root_id)) => Some(root_id),
+            Some(KnownRoot::InHistory(root)) => {
+                upsert_verified_session_root(storage, &root)?;
+                Some(root.container_id)
+            }
+            None => None,
+        },
+    )
+}
+
+fn find_known_root<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    organization_id: &str,
+    authority: RootAuthority<'_>,
+) -> Result<Option<KnownRoot>, SyncError> {
+    let owner = match authority {
+        RootAuthority::Owner(user_id) => {
+            if !own_identity_is_pinned(storage, trust_domain, user_id)? {
+                return Ok(None);
+            }
+            Some(user_id)
+        }
+        RootAuthority::FirstVerified => None,
+    };
+    if let Some(root) = get_verified_organization_root(storage, organization_id, owner)? {
+        return Ok(Some(KnownRoot::Recorded(root)));
+    }
+    for container in list_all_containers(storage)? {
+        if container.organization_id == organization_id
+            && is_root_row(&container)
+            && let Some(creator) = root_creator_on_record(storage, organization_id, &container.id)?
+            && owner.is_none_or(|user_id| user_id == creator)
+        {
+            let root = organization_root(organization_id, &container.id, &creator);
+            return Ok(Some(KnownRoot::InHistory(root)));
+        }
+    }
+    Ok(None)
+}
+
+/// The root of the organization that this install's own user founded, for a page
+/// without a session. A returning user finds their documents again before the
+/// next sign-in. `None` when the user founded several: nothing on record says
+/// which one is personal, and the others may be shared.
+///
+/// # Errors
+/// Returns [`SyncError`] when the local records cannot be read.
+pub fn own_root_on_record<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+) -> Result<Option<String>, SyncError> {
+    let mut own_root = None;
+    for container in list_all_containers(storage)? {
+        if container.organization_id.is_empty() || !is_root_row(&container) {
+            continue;
+        }
+        let creator =
+            match get_verified_root_signer(storage, &container.organization_id, &container.id)? {
+                Some(creator) => Some(creator),
+                None => root_creator_on_record(storage, &container.organization_id, &container.id)?,
+            };
+        if let Some(creator) = creator
+            && own_identity_is_pinned(storage, trust_domain, &creator)?
+            && own_root.replace(container.id).is_some()
+        {
+            return Ok(None);
+        }
+    }
+    Ok(own_root)
+}
+
+/// Who created a root that this install verified in earlier work, read from its
+/// pinned manifest back to the first one. An install of an earlier version has
+/// this history, but no verified root.
+fn root_creator_on_record<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    container_id: &str,
+) -> Result<Option<String>, SyncError> {
+    let Some(pinned) =
+        get_access_manifest_checkpoint(storage, "container", organization_id, container_id)?
+    else {
+        return Ok(None);
+    };
+    let rows = list_object_manifest_bundles(
+        storage,
+        organization_id,
+        "container",
+        container_id,
+        MAX_ROOT_HISTORY,
+    )?;
+    let mut bundles: StringMap<Value> = StringMap::new();
+    for row in rows {
+        // Stored as the server sends it, without what can be computed again.
+        if let Ok(served) = serde_json::from_str::<Value>(&row.bundle_json)
+            && compute_access_manifest_bundle_digest(&served)
+                .is_ok_and(|digest| digest == row.bundle_digest)
+            && let Ok(bundle) = complete_served_access_manifest_bundle(&served)
+            && bundle.get("manifestHash").and_then(Value::as_str)
+                == Some(row.manifest_hash.as_str())
+        {
+            let _ = bundles.insert(row.manifest_hash, bundle);
+        }
+    }
+    // A missing or damaged row only means that the server has to be asked.
+    Ok(bundles.get(&pinned.manifest_hash).and_then(|head| {
+        root_creator_in_history(head, &bundles, container_id, organization_id).ok()
+    }))
+}
+
+/// Decides which root the answer to a sign-in may name: the verified one, or
+/// `None` while there is none. Another root than the verified one is refused and
+/// recorded; an organization's root never changes.
+///
+/// # Errors
+/// Returns [`SyncError`] when the local records cannot be read or written.
+pub fn accept_served_root<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    user_id: &str,
+    organization_id: &str,
+    served_root_id: &str,
+    now_iso: &str,
+) -> Result<Option<String>, SyncError> {
+    let known = keep_known_organization_root(
+        storage,
+        trust_domain,
+        organization_id,
+        RootAuthority::Owner(user_id),
+    )?;
+    if known.as_deref().is_some_and(|root| root != served_root_id) {
+        record_refused_root(
+            storage,
+            trust_domain,
+            organization_id,
+            served_root_id,
+            None,
+            now_iso,
+        )?;
+    }
+    Ok(known)
+}
+
+/// Records a refused root, once per folder: a server that names it again at
+/// every renewal does not make it a new incident.
+///
+/// # Errors
+/// Returns [`SyncError`] when the incident cannot be read or written.
+pub fn record_refused_root<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    organization_id: &str,
+    root_id: &str,
+    code: Option<&str>,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    if has_security_incident(
+        storage,
+        trust_domain,
+        ROOT_INCIDENT_OPERATION,
+        root_id,
+        organization_id,
+    )? {
+        return Ok(());
+    }
+    let _ = append_security_incident(
+        storage,
+        &SecurityIncidentWrite {
+            trust_domain: Some(trust_domain.to_owned()),
+            code: code.unwrap_or("object_mismatch").to_owned(),
+            operation: ROOT_INCIDENT_OPERATION.to_owned(),
+            object_kind: "container".to_owned(),
+            object_id: Some(root_id.to_owned()),
+            organization_id: Some(organization_id.to_owned()),
+            evidence_hashes: StringMap::new(),
+            detected_at: now_iso.to_owned(),
+            last_detected_at: now_iso.to_owned(),
+            occurrence_count: 1,
+        },
+    )?;
+    Ok(())
+}
+
+/// The incident code of an error that proves a served root wrong, or `None` for
+/// an error that says nothing about it, such as a lost connection.
+#[must_use]
+pub fn root_refusal_code(err: &SyncError) -> Option<&'static str> {
+    keying_incident_code(err).or(match err {
+        SyncError::Crypto(_) => Some("object_mismatch"),
+        _ => None,
+    })
+}
+
+/// What the check of a root came to when nothing proved it wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootCheck {
+    /// It is the organization's root, and this install remembers that.
+    Verified,
+    /// The server does not hand out the folder, which proves nothing about it.
+    Unavailable,
+}
+
+/// Fetches and verifies `root_id` and records it as the root of
+/// `organization_id` when `authority` is satisfied.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] or [`SyncError::Keying`] when the folder is not
+/// that root, or another [`SyncError`] on transport or storage failure.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_organization_root<S, H, K>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    root_id: &str,
+    organization_id: &str,
+    authority: RootAuthority<'_>,
+    now_iso: &str,
+) -> Result<RootCheck, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let signer_user_id = exec.author().signer_user_id.clone();
+    require_own_identity_pin(storage, client.api_origin(), &signer_user_id)?;
+    if let RootAuthority::Owner(user_id) = authority
+        && user_id != signer_user_id
+    {
+        require_own_identity_pin(storage, client.api_origin(), user_id)?;
+    }
+    let Some(projection) = fetch_and_verify_available_container_projection(
+        exec, storage, client, held, root_id, now_iso,
+    )?
+    else {
+        return Ok(RootCheck::Unavailable);
+    };
+    let verified = match authority {
+        RootAuthority::Owner(user_id) => {
+            verify_root_reconciliation_target(&projection, root_id, organization_id, user_id)?
+        }
+        RootAuthority::FirstVerified => {
+            verify_root_projection(&projection, root_id, organization_id)?
+        }
+    };
+    upsert_verified_session_root(storage, &verified)?;
+    Ok(RootCheck::Verified)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
+    use tearleads_client::repos::RepoError;
+    use tearleads_client::schema::ensure_full_database_schema;
+    use tearleads_sqlite::NativeSqliteConnection;
+
+    use super::{RootAuthority, root_refusal_code, verify_organization_root};
+    use crate::sync::SyncError;
+    use crate::sync::executor::DefaultSyncLaneExecutor;
+    use crate::sync::http::SyncHttpClient;
+    use crate::sync::mutations::wraps::CallerUnwrapKeys;
+    use crate::sync::projections_wire::HeldProjectionCitations;
+    use crate::sync::step_machine_repair_fixture::TestActor;
+    use crate::test_support::FixedClock;
+
+    struct NoHttp;
+
+    impl HttpPort for NoHttp {
+        fn send(&mut self, _req: &HttpRequest) -> Result<HttpResponse, PortError> {
+            Err(PortError::Network("unexpected HTTP call".to_owned()))
+        }
+    }
+
+    #[test]
+    fn false_group_policy_is_classified_as_a_root_refusal() {
+        let err = SyncError::Repo(RepoError::FalseGroupPolicy {
+            organization_id: "org-1".to_owned(),
+            group_id: "grp-1".to_owned(),
+        });
+        assert_eq!(root_refusal_code(&err), Some("unauthorized"));
+    }
+
+    #[test]
+    fn verify_organization_root_requires_own_identity_pin_for_first_verified() {
+        let mut storage = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut storage, 1_000).unwrap();
+        let actor = TestActor::new(91, "org-own", "user-own", "dev-own");
+        let mut exec =
+            DefaultSyncLaneExecutor::new(actor.author, CallerUnwrapKeys::default(), "documents", 1);
+        let mut http = NoHttp;
+        let clock = FixedClock(1_000);
+        let mut client = SyncHttpClient::new("https://api.example", &mut http, &clock).unwrap();
+        let mut held = HeldProjectionCitations::default();
+        let err = verify_organization_root(
+            &mut exec,
+            &mut storage,
+            &mut client,
+            &mut held,
+            "root-other",
+            "org-other",
+            RootAuthority::FirstVerified,
+            "2026-04-01T00:00:00.000Z",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, SyncError::Protocol(ref msg) if msg.contains("not pinned")),
+            "got {err:?}"
+        );
+    }
+}

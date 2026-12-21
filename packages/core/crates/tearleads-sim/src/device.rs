@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tearleads_client::ports::{ClockPort, WebSocketFrame};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_engine::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use tearleads_engine::crdt::document_shape::read_document_text;
@@ -287,7 +290,31 @@ impl SimDevice {
             client.set_session(sess)?;
         }
         let proof = fetch_document_purge_proof(&mut client, doc_id, None)?;
-        let auth_path = self.executor.trust.authorizing_container_path_json();
+        let trust = &self.executor.trust;
+        let auth_path = trust.authorizing_container_path_json();
+        // A purge counts only for heads that the device has verified. It reads no
+        // writer projections here, so it takes over those that it trusts anyway.
+        let head = trust.doc_manifest_hashes.get(doc_id);
+        for (object_kind, object_id, manifest_hash) in [
+            (
+                "container",
+                trust.container_id.as_str(),
+                Some(&trust.container_manifest_hash),
+            ),
+            ("document", doc_id, head),
+        ] {
+            let manifest_hash = manifest_hash
+                .ok_or_else(|| SimError::Internal(format!("unknown {object_kind} {object_id}")))?;
+            let pin = AccessManifestCheckpoint {
+                object_kind: object_kind.to_owned(),
+                organization_id: trust.organization_id.clone(),
+                object_id: object_id.to_owned(),
+                epoch: 1,
+                manifest_hash: manifest_hash.clone(),
+                updated_at: now.clone(),
+            };
+            let _ = advance_access_manifest_checkpoint(&mut self.db, &pin)?;
+        }
         let _ = verify_and_commit_document_purge_proof(
             &mut self.db,
             &proof,

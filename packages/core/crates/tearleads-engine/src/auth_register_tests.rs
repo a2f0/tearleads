@@ -41,7 +41,7 @@ use crate::sync::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_lor
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, assert_own_root, open_chacha_db};
 
 struct RegisterCaptureHttp {
     captured_body: Option<Value>,
@@ -344,6 +344,7 @@ fn assert_registration_sqlite_state(
         .unwrap()
         .unwrap();
     assert_eq!(pin.provenance, IdentityPinProvenance::SelfPin);
+    assert_own_root(db, registered);
     let dev_cp = get_user_device_chain_checkpoint(
         db,
         origin,

@@ -32,7 +32,7 @@ use crate::test_host::NativeCallbackHost;
 
 const ORG: &str = "org-1";
 
-struct QueueHttp(VecDeque<HttpResponse>);
+pub(crate) struct QueueHttp(pub(crate) VecDeque<HttpResponse>);
 
 impl HttpPort for QueueHttp {
     fn send(&mut self, _req: &HttpRequest) -> Result<HttpResponse, PortError> {
@@ -42,7 +42,7 @@ impl HttpPort for QueueHttp {
     }
 }
 
-fn json_http(status: u16, body: &Value) -> HttpResponse {
+pub(crate) fn json_http(status: u16, body: &Value) -> HttpResponse {
     HttpResponse {
         status,
         headers: vec![HttpHeader {

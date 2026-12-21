@@ -171,6 +171,7 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
     ).toEqual([]);
     expect(dirtyEngineSlicesForMethod("setIdentityAccountBinding")).toEqual([
       "runtime",
+      "explorer",
       "system-monitor",
     ]);
     expect(dirtyEngineSlicesForMethod("recordBlobThumbnail")).toEqual([

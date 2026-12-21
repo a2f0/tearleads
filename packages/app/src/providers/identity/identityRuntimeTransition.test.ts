@@ -11,6 +11,7 @@ test("identity transition clears the full session and prior server events", () =
     isAuthenticated: true,
     // Start from a root session so the transition provably clears the flag.
     isRoot: true,
+    localRoot: { containerId: "root-a", signingFingerprint: "identity-a" },
     rootAcknowledgments: [],
     organizationId: "org-a",
     // Identity A's remembered device must not follow the switch.
@@ -27,6 +28,7 @@ test("identity transition clears the full session and prior server events", () =
     defaultOrganizationId: null,
     isAuthenticated: false,
     isRoot: false,
+    localRoot: null,
     rootAcknowledgments: [],
     organizationId: null,
     pendingInitialSignIn: false,

@@ -22,6 +22,7 @@ use super::container_restorations::{ContainerRestorationOutcome, ContainerRestor
 use super::coordinator_lanes::SyncLaneKind;
 use super::http::SyncHttpClient;
 use super::projections_wire::HeldProjectionCitations;
+use super::purge_standing::is_refused_deletion;
 use super::realtime_interest::InterestContainerNode;
 
 /// Closed lifecycle state of one [`super::coordinator::SyncEngine`] instance.
@@ -241,6 +242,11 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
             message,
             ..
         } => classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
+        // The server calls the document gone, and this device keeps its copy.
+        SyncError::MissingPurgeProof => SyncRefusalCode::RemoteNotFoundUncoded,
+        SyncError::Keying(refusal) if is_refused_deletion(&refusal.message) => {
+            SyncRefusalCode::RemoteNotFoundUncoded
+        }
         SyncError::ContainerKekRepairInaccessible { .. } => {
             SyncRefusalCode::AncestorRepairInaccessible
         }

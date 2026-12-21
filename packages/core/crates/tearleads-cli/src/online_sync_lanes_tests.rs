@@ -330,6 +330,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
             "state": derived.state,
             "event": { "event": signed_link.event, "body": link_body, "eventHash": signed_link.event_hash },
         },
+        "authorizingContainerPath": [root.bundle.clone()],
         "purgeEvent": {
             "event": signed_purge.event,
             "body": purge_body,
@@ -355,15 +356,28 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
     .unwrap();
     let mut session = make_session_for_fixture(0x65, &fx);
     let mut http = QueueHttp::new(vec![
+        (200, container_batch_response(&root, None)),
+        (200, coded_404_batch.clone()),
         (200, coded_404_batch.clone()),
         (200, purge_proof),
-        (200, container_batch_response(&root, None)),
     ]);
     let clock = NativeClock;
     let tracer = Tracer::disabled();
     let targets = vec![(doc_id.to_owned(), doc_id.to_owned())];
     {
         let mut client = make_authed_client(&mut http, &clock);
+        let _ = session
+            .executor
+            .verify_and_unwrap_container(
+                store.db_mut(),
+                &mut client,
+                &PureRustBulkCrypto,
+                &mut session.held_citations,
+                CTR_ROOT,
+                false,
+                NOW,
+            )
+            .expect("verify root container before syncing documents");
         let (docs, blobs) = session
             .sync_documents_batch(
                 &mut store,

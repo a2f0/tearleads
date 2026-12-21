@@ -226,6 +226,9 @@ pub mod projections_verify;
 pub mod projections_wire;
 /// Verified document purge proof fetching, cryptographic verification, and terminal teardown.
 pub mod purge;
+mod purge_claim;
+pub(crate) use purge_claim::fetch_and_commit_claim;
+mod purge_path;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
 #[cfg(test)]
@@ -234,6 +237,12 @@ mod purge_placement_tests;
 pub mod purge_run;
 /// What a confirmed permanent deletion covers, across all of its runs.
 pub mod purge_selection;
+mod purge_signers;
+mod purge_standing;
+#[cfg(test)]
+mod purge_world;
+#[cfg(test)]
+mod purge_world_people;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;
@@ -264,6 +273,8 @@ mod served_organization_rule_tests;
 mod served_organization_server;
 #[cfg(test)]
 mod served_organization_tests;
+/// The root of an organization, as this install has verified it.
+pub mod session_root;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;
@@ -292,6 +303,12 @@ mod step_doc_pull;
 mod step_doc_pull_apply;
 mod step_doc_pull_dek;
 mod step_doc_purge;
+#[cfg(test)]
+mod step_doc_purge_kept_tests;
+#[cfg(test)]
+mod step_doc_purge_security_tests;
+#[cfg(test)]
+mod step_doc_purge_tests;
 mod step_doc_push;
 mod step_doc_refused;
 #[cfg(test)]
@@ -409,9 +426,6 @@ mod primitives;
 pub mod refused_moves;
 mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
-pub(crate) use self::executor_authz::{
-    build_optional_policies, extract_verified_container_path_json,
-};
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
 pub use self::executor_doc_pull::{
     RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
