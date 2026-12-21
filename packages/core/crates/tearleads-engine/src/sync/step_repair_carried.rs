@@ -38,6 +38,7 @@ use super::step_projection_checkpoints::{
 use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
 use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
+use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 use super::vouched_users::VouchedUsers;
 use super::{SyncError, validate_path_segment};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -109,7 +110,6 @@ pub(super) fn rekey_error(err: SyncError, stale_level_id: &str) -> SyncError {
 pub(super) fn build_primary_rekey_request<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     stale_proj: &Value,
-    stale_level_id: &str,
 ) -> Result<(String, ContainerRotationPlan, HttpRequest), SyncError> {
     let stale_leaf = stale_proj
         .get("path")
@@ -129,8 +129,7 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
             deps.rng,
             &ctx.rotation_input(stale_proj, None, &checkpoints, known_keks),
         )
-    }
-    .map_err(|err| rekey_error(err, stale_level_id))?;
+    }?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
     let req =
@@ -145,10 +144,8 @@ pub(super) fn build_carried_rekey_request<P: StepPorts>(
     primary_plan: &ContainerRotationPlan,
     unique_ids: &[String],
     served_by_id: &BTreeMap<String, Value>,
-    stale_level_id: &str,
 ) -> Result<(Vec<ContainerRotationPlan>, HttpRequest), SyncError> {
-    let carried_plans = plan_carried_rekeys_local(deps, primary_plan, unique_ids, served_by_id)
-        .map_err(|err| rekey_error(err, stale_level_id))?;
+    let carried_plans = plan_carried_rekeys_local(deps, primary_plan, unique_ids, served_by_id)?;
     let mut body = primary_plan.request.clone();
     let carried_reqs: Vec<Value> = carried_plans.iter().map(|p| p.request.clone()).collect();
     if let Some(obj) = body.as_object_mut() {
@@ -286,7 +283,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
         raw: Result<HttpResponse, PortError>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         match decode_step_json_response(raw) {
             Ok(resp) => {
                 let ack =
@@ -306,7 +303,7 @@ impl RepairDocumentAncestorsStep {
                     && !required_ids.is_empty()
                 {
                     let unique_ids = validate_descendant_ids(&required_ids)?;
-                    return self.query_descendants(deps, ctx, unique_ids).map(Some);
+                    return Ok(Some(self.query_descendants(deps, ctx, unique_ids)?));
                 }
                 self.handle_rekey_refusal(deps, ctx, err)?;
                 Ok(None)
@@ -332,7 +329,7 @@ impl RepairDocumentAncestorsStep {
         mut ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: &BTreeMap<String, Value>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         // The server was asked for the folders below since the rekey was planned.
         if !container_projection_is_current(deps.storage, &ctx.stale_proj)?
             || !OutdatedRecipients::of_folder(deps, &ctx.stale_proj)?.is_empty()
@@ -340,19 +337,9 @@ impl RepairDocumentAncestorsStep {
             self.read_target_again(ctx.target, &ctx.stale_level_id);
             return Ok(None);
         }
-        let (_, plan, _) =
-            match build_primary_rekey_request(deps, &ctx.stale_proj, &ctx.stale_level_id) {
-                Ok(built) => built,
-                Err(err) => {
-                    self.note_inaccessible_rekey_error(
-                        deps.exec,
-                        &ctx.target.projection,
-                        &ctx.stale_level_id,
-                        &err,
-                    );
-                    return Err(err);
-                }
-            };
+        let (_, plan, _) = build_primary_rekey_request(deps, &ctx.stale_proj).map_err(|err| {
+            classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.stale_level_id, err)
+        })?;
         *ctx.primary_plan = plan;
         let planned = build_carried_rekey_request(
             deps,
@@ -360,7 +347,6 @@ impl RepairDocumentAncestorsStep {
             &ctx.primary_plan,
             &unique_ids,
             served_by_id,
-            &ctx.stale_level_id,
         );
         // Planning moved the checkpoints of the folders it accepted.
         deps.exec.note_trust_commit();
@@ -370,17 +356,14 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             Err(err) if self.rollback.excuses(&err) => {
-                self.query_descendants(deps, ctx, unique_ids).map(Some)
+                Ok(Some(self.query_descendants(deps, ctx, unique_ids)?))
             }
-            Err(err) => {
-                self.note_inaccessible_rekey_error(
-                    deps.exec,
-                    &ctx.target.projection,
-                    &ctx.stale_level_id,
-                    &err,
-                );
-                Err(err)
-            }
+            Err(err) => Err(classify_rekey_error(
+                deps.exec,
+                &ctx.target.projection,
+                &ctx.stale_level_id,
+                err,
+            )),
         }
     }
 
@@ -390,7 +373,7 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         carried_plans: &[ContainerRotationPlan],
         raw: Result<HttpResponse, PortError>,
-    ) -> Result<(), SyncError> {
+    ) -> Result<(), RepairStepError> {
         match decode_step_json_response(raw) {
             Ok(resp) => {
                 let carried_heads: Vec<ContainerMutationPlanHead> =

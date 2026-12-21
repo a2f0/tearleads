@@ -16,6 +16,32 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
+use super::step_repair_carried::rekey_error;
+
+/// Failure from [`RepairDocumentAncestorsStep`], separating access refusals that
+/// may indicate lost write access on the document from all other errors.
+pub(super) enum RepairStepError {
+    /// Access refusal on a stale container where the author has no direct write
+    /// grant below it; document sync should re-check write access.
+    PossibleWriteRefusal(SyncError),
+    /// Any other repair error (including missing KEK material or direct write
+    /// access below the inaccessible ancestor).
+    Other(SyncError),
+}
+
+impl RepairStepError {
+    pub(super) fn into_sync_error(self) -> SyncError {
+        match self {
+            Self::PossibleWriteRefusal(err) | Self::Other(err) => err,
+        }
+    }
+}
+
+impl From<SyncError> for RepairStepError {
+    fn from(err: SyncError) -> Self {
+        Self::Other(err)
+    }
+}
 
 /// Whether the folders of a document need a repair before anything is sealed for them.
 pub(super) fn needs_repair<P: StepPorts>(
@@ -80,28 +106,35 @@ pub(super) fn is_possible_write_refusal(
         && !has_write_grant_below(exec, target_proj, stale_level_id)
 }
 
+/// Classifies a pre-collapse rekey planning or HTTP refusal error before mapping
+/// it through [`rekey_error`]. `ContainerKekTargetUnreachable` stays
+/// [`RepairStepError::Other`] because missing KEK unwrap material is not a
+/// write-access refusal.
+pub(super) fn classify_rekey_error(
+    exec: &super::executor::DefaultSyncLaneExecutor,
+    target_proj: &Value,
+    stale_level_id: &str,
+    err: SyncError,
+) -> RepairStepError {
+    let write_refusal = is_possible_write_refusal(exec, target_proj, stale_level_id, &err);
+    let mapped = rekey_error(err, stale_level_id);
+    if write_refusal {
+        RepairStepError::PossibleWriteRefusal(mapped)
+    } else {
+        RepairStepError::Other(mapped)
+    }
+}
+
+fn inaccessible_fetch_error(container_id: String, write_refusal: bool) -> RepairStepError {
+    let err = SyncError::ContainerKekRepairInaccessible { container_id };
+    if write_refusal {
+        RepairStepError::PossibleWriteRefusal(err)
+    } else {
+        RepairStepError::Other(err)
+    }
+}
+
 impl RepairDocumentAncestorsStep {
-    pub(super) fn note_inaccessible_rekey_error(
-        &mut self,
-        exec: &super::executor::DefaultSyncLaneExecutor,
-        target_proj: &Value,
-        stale_level_id: &str,
-        err: &SyncError,
-    ) {
-        if matches!(err, SyncError::ContainerKekRepairInaccessible { .. })
-            && !has_write_grant_below(exec, target_proj, stale_level_id)
-        {
-            self.may_be_write_refusal = true;
-        }
-    }
-
-    fn fail_inaccessible_fetch(&mut self, container_id: String, write_refusal: bool) -> SyncError {
-        if write_refusal {
-            self.may_be_write_refusal = true;
-        }
-        SyncError::ContainerKekRepairInaccessible { container_id }
-    }
-
     /// Finds the folders to repair. Reads the document again first if one of them lacks
     /// the newer key of a group: the copy held here may be from before the change.
     pub(super) fn find_targets<P: StepPorts>(
@@ -173,7 +206,7 @@ impl RepairDocumentAncestorsStep {
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefetchFolder { target, known, sub };
@@ -196,9 +229,9 @@ impl RepairDocumentAncestorsStep {
             Err(err) if is_fetch_inaccessible_error(&err) => {
                 let write_refusal =
                     is_forbidden_error(&err) || matches!(err, SyncError::ContainerAuthorAccess(_));
-                Err(self.fail_inaccessible_fetch(target.container_id, write_refusal))
+                Err(inaccessible_fetch_error(target.container_id, write_refusal))
             }
-            Err(err) => Err(err),
+            Err(err) => Err(err.into()),
         }
     }
 
@@ -209,7 +242,7 @@ impl RepairDocumentAncestorsStep {
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::FetchTargetContainer { container_id, sub };
@@ -225,9 +258,9 @@ impl RepairDocumentAncestorsStep {
             Err(err) if is_fetch_inaccessible_error(&err) => {
                 let write_refusal =
                     is_forbidden_error(&err) || matches!(err, SyncError::ContainerAuthorAccess(_));
-                Err(self.fail_inaccessible_fetch(container_id, write_refusal))
+                Err(inaccessible_fetch_error(container_id, write_refusal))
             }
-            Err(err) => Err(err),
+            Err(err) => Err(err.into()),
         }
     }
 
@@ -240,7 +273,7 @@ impl RepairDocumentAncestorsStep {
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::FetchStaleLevelContainer {
@@ -257,9 +290,9 @@ impl RepairDocumentAncestorsStep {
             Err(err) if is_fetch_inaccessible_error(&err) => {
                 let write_refusal =
                     is_possible_write_refusal(deps.exec, &target.projection, &stale_level_id, &err);
-                Err(self.fail_inaccessible_fetch(stale_level_id, write_refusal))
+                Err(inaccessible_fetch_error(stale_level_id, write_refusal))
             }
-            Err(err) => Err(err),
+            Err(err) => Err(err.into()),
         }
     }
 

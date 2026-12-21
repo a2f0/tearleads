@@ -26,6 +26,7 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::linked_folder_paths;
 use super::step_recipient_refresh::RecipientRefreshStep;
 use super::step_repair::RepairDocumentAncestorsStep;
+use super::step_repair_targets::RepairStepError;
 
 /// Finds out whether the user may still write to a document.
 pub(super) struct WriteAccessCheck {
@@ -59,7 +60,10 @@ fn is_unread_group_error(err: &SyncError) -> bool {
         SyncError::HttpStatus {
             status: 403, code, ..
         } if code.as_deref() == Some("organization_two_factor_required") => false,
-        SyncError::Port(PortError::Network(_)) | SyncError::HttpStatus { .. } => true,
+        SyncError::Port(PortError::Network(_))
+        | SyncError::HttpStatus { .. }
+        | SyncError::PreparationExhausted { .. }
+        | SyncError::AmbiguousPreparationOutcome(_) => true,
         _ => false,
     }
 }
@@ -110,14 +114,13 @@ impl DocumentSyncStepMachine {
         mut sub: Box<RepairDocumentAncestorsStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let repaired = match sub.step(deps, incoming, &mut self.warmed_users) {
-            Err(err @ SyncError::ContainerKekRepairInaccessible { .. })
-                if sub.may_be_write_refusal() =>
-            {
+        let repaired = match sub.step_classified(deps, incoming, &mut self.warmed_users) {
+            Err(RepairStepError::PossibleWriteRefusal(err)) => {
                 self.check_write_access(Some(err));
                 return Ok(None);
             }
-            other => other,
+            Err(RepairStepError::Other(err)) => Err(err),
+            Ok(progress) => Ok(progress),
         };
         let Some(progress) = self.unless_refused(repaired)? else {
             return Ok(None);

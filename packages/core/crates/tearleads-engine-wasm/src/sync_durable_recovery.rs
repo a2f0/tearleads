@@ -257,15 +257,6 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn enqueue_pending_attachments<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        app_kind: &str,
-    ) {
-        self.engine
-            .enqueue_pending_attachments(storage, app_kind, RECOVERY_SCAN_LIMIT);
-    }
-
     /// Asks for the names that were never read, and for those of folders whose
     /// listed role no signed head settled before the last session ended. Those
     /// come first, and also if an earlier read failed: until the role is settled,

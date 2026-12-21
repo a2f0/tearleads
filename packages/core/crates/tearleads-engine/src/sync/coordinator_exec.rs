@@ -219,8 +219,13 @@ impl SyncEngine {
                         local_id,
                     )?
                     .is_some_and(|rec| !rec.sync_failure.is_write_access_denied())
+                    && !tearleads_client::repos::attachments::list_pending_attachments(
+                        deps.storage,
+                        local_id,
+                    )?
+                    .is_empty()
                 {
-                    self.enqueue_pending_attachments(deps.storage, &app_kind, 256);
+                    self.request_attachment_sync(local_id.clone(), document_id.clone());
                 }
                 Ok(ran)
             }

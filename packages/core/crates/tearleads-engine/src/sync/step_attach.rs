@@ -24,6 +24,7 @@ use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
 pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
 use super::step_attach_upload::UploadPendingAttachmentsStep;
+use super::step_doc_refused::may_write;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -221,12 +222,11 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
     ) -> Result<(), SyncError> {
         // New files reach a reader also while an own one waits to be sent.
-        let may_only_read = get_document(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
-            .is_some_and(|note| {
-                note.sync_failure.is_write_access_denied()
-                    && !matches!(note.effective_access_level.as_str(), "write" | "admin")
-            });
-        if may_only_read {
+        // Decide write access from the verified projection, not the unsigned
+        // SQLite `effective_access_level` listing column.
+        let is_refused = get_document(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
+            .is_some_and(|note| note.sync_failure.is_write_access_denied());
+        if is_refused && matches!(may_write(deps.exec, &doc_projection), Ok(false)) {
             self.outgoing = OutgoingWrites::ReadOnly;
         }
         if self.outgoing == OutgoingWrites::ReadOnly {
