@@ -177,6 +177,9 @@ impl WasmSyncRuntime {
             }
             OrgReadModelPageOutcome::Finished { result, invalidate } => {
                 push_invalidation_effect(effects, invalidate);
+                if !invalidate.is_empty() {
+                    self.plan_leave_request_checks(host);
+                }
                 if is_bg { None } else { Some(result) }
             }
         }

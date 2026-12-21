@@ -1,15 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
+import { StrictMode } from "react";
 import type {
   GroupDetailsEffectKey,
   GroupDetailsRefreshOptions,
 } from "../refresh";
 import type { OrgManagerView } from "../routes";
-import { useOrgManagerDetailRefreshEffects } from "./useOrgManagerDetailRefreshEffects";
+import {
+  type LeaveRequestDirectory,
+  useOrgManagerDetailRefreshEffects,
+} from "./useOrgManagerDetailRefreshEffects";
 
 afterEach(() => cleanup());
 
 interface DetailRefreshProbeProps {
+  readonly directory?: LeaveRequestDirectory | null;
   readonly readModelCursor: string | null;
   readonly refreshSelectedGroupContainers: (
     groupId: string | null,
@@ -32,7 +37,7 @@ interface DetailRefreshProbeProps {
 }
 
 function DetailRefreshProbe(props: DetailRefreshProbeProps) {
-  useOrgManagerDetailRefreshEffects(props);
+  useOrgManagerDetailRefreshEffects({ directory: null, ...props });
   return null;
 }
 
@@ -379,4 +384,67 @@ test("cursor updates on directory refresh selected user quietly and skip when no
     );
   });
   expect(userCalls).toHaveLength(3);
+});
+
+test("an open member shows a leave request that was checked after the directory was read", () => {
+  const quiet: boolean[] = [];
+  const stableProps = {
+    readModelCursor: "cursor-1",
+    refreshSelectedGroupContainers: async () => {},
+    refreshSelectedGroupDetails: async () => {},
+    refreshSelectedUserDetail: async (
+      _userId: string | null,
+      options?: GroupDetailsRefreshOptions,
+    ) => {
+      quiet.push(options?.manageLoading === false);
+    },
+    selectedGroupAvailable: false,
+    selectedGroupId: null,
+    selectedGroupStateHash: null,
+    selectedUserId: "user-a",
+    skippedGroupDetailsEffectRef: { current: null },
+    view: "directory" as const,
+  };
+  const directory = (requestedAt: string | null): LeaveRequestDirectory => ({
+    users: [
+      { leaveRequest: requestedAt ? { requestedAt } : null, userId: "user-a" },
+    ],
+  });
+  const view = render(
+    <DetailRefreshProbe {...stableProps} directory={directory(null)} />,
+  );
+  const show = (next: LeaveRequestDirectory) =>
+    act(() => {
+      view.rerender(<DetailRefreshProbe {...stableProps} directory={next} />);
+    });
+
+  show(directory(null));
+  expect(quiet).toEqual([false]);
+  show(directory("2026-12-19T00:00:00.000Z"));
+  expect(quiet).toEqual([false, true]);
+});
+
+test("StrictMode double-effect mount keeps the initial directory load foreground", () => {
+  const optionsSeen: Array<GroupDetailsRefreshOptions | undefined> = [];
+  render(
+    <StrictMode>
+      <DetailRefreshProbe
+        directory={{ users: [{ leaveRequest: null, userId: "user-a" }] }}
+        readModelCursor="cursor-1"
+        refreshSelectedGroupContainers={async () => {}}
+        refreshSelectedGroupDetails={async () => {}}
+        refreshSelectedUserDetail={async (_userId, options) => {
+          optionsSeen.push(options);
+        }}
+        selectedGroupAvailable={false}
+        selectedGroupId={null}
+        selectedGroupStateHash={null}
+        selectedUserId="user-a"
+        skippedGroupDetailsEffectRef={{ current: null }}
+        view="directory"
+      />
+    </StrictMode>,
+  );
+
+  expect(optionsSeen).toEqual([undefined, undefined]);
 });

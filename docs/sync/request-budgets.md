@@ -284,6 +284,12 @@ nothing moved; Rebuild Sync State then reads every listed document. Their
 pinned counts, and how each scales to 1,000 notes, are in
 [Explorer refresh and rebuild](request-budgets/explorer-refresh.md).
 
+A directory without an open [leave
+request](../principals/organization-memberships.md#asking-to-leave) costs nothing
+more. An open one costs its check, once per Members head: the reads of the
+verified Members history, the member's identity if this device has not pinned it,
+and one `GET /auth/device-states/:userId` if a device signed the request.
+
 ## Design decisions
 
 These choices keep request counts above the minimum on purpose.

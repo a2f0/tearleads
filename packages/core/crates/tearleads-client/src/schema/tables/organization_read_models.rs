@@ -97,8 +97,8 @@ const ORGANIZATION_READ_MODEL_CONTAINER_GRANTS: TableDefinition = TableDefinitio
 /// - `disabled_at`: ISO-8601 time the member was disabled; null while active.
 /// - `disabled_by_user_id`: User who disabled the member; null while active or when the server
 ///   recorded none.
-/// - `leave_request`: A pending leave request, as JSON, kept only once its signature
-///   verified.
+/// - `leave_request`: A pending leave request, as JSON, exactly as the server sent it. It is
+///   shown only while `organization_leave_request_checks` holds a current check for it.
 /// - `two_factor_required`: An administrator requires this member to sign in with two-factor.
 const ORGANIZATION_READ_MODEL_DIRECTORY_USERS: TableDefinition = TableDefinition {
     name: "organization_read_model_directory_users",
@@ -266,7 +266,39 @@ const ORGANIZATION_READ_MODEL_STATE: TableDefinition = TableDefinition {
     required_columns: &["member_group_state_hash", "organization_state_hash"],
 };
 
+/// What this device found when it checked a member's pending leave request. The
+/// check counts only for the same request, the same Members head, and as long as
+/// no newer device chain of the member is known.
+///
+/// Columns:
+/// - `organization_id`: Organization the member asked to leave.
+/// - `user_id`: Member whose directory entry carries the request.
+/// - `request`: The request as JSON, exactly as it was checked.
+/// - `members_state_hash`: State hash of the verified Members head it was judged against.
+/// - `identity_trust_domain`: API origin the member's identity belongs to.
+/// - `device_chain_version`: Version of the member's verified device chain it was judged
+///   against; null when the root key signed the request.
+/// - `genuine`: The member signed it during their current membership.
+const ORGANIZATION_LEAVE_REQUEST_CHECKS: TableDefinition = TableDefinition {
+    name: "organization_leave_request_checks",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "organization_leave_request_checks" (
+  "organization_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL,
+  "request" TEXT NOT NULL,
+  "members_state_hash" TEXT NOT NULL,
+  "identity_trust_domain" TEXT NOT NULL,
+  "device_chain_version" INTEGER,
+  "genuine" INTEGER NOT NULL,
+  PRIMARY KEY ("organization_id", "user_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
+    ORGANIZATION_LEAVE_REQUEST_CHECKS,
     ORGANIZATION_PRESENTATION_DENIALS,
     ORGANIZATION_READ_MODEL_CONTAINER_GRANTS,
     ORGANIZATION_READ_MODEL_DIRECTORY_USERS,

@@ -177,8 +177,10 @@ lane, which the filing stamps. Only administrators and the member themselves are
 served it; other members see the roster entry without it. Because the lane's
 content depends on the viewer's role, a change to `Admins` stamps the
 `directory` lane too, so a newly promoted administrator's next delta carries
-pending requests. Each administrator's client stores the request only if it
-names the organization and member, and shows it only if it verifies against the
+pending requests. Each administrator's client stores the request with the
+directory and shows it only after its own check
+([`leave_request_check.rs`](../../packages/core/crates/tearleads-engine/src/admin/leave_request_check.rs)).
+The request must name the organization and member, and verify against the
 member's [trusted](../developer/client-sdk/trusted-user-identity.md),
 [pinned](../glossary/principals.md#identity-pin) root identity and verified
 [user device chain](../developer/user-device-state.md) (requiring the signing
@@ -200,11 +202,27 @@ history, read through the
 every state from the cited one on, with the cited state matching exactly. A
 server that serves a request again from a membership the member left, after the
 member rejoins, therefore cannot make it look current: the member's removal is
-in that history. A request the client cannot place, for instance offline with an
-earlier epoch, is shown as no request. Directory users a roster update returns
-pass the same checks, and a pinned identity and a current-epoch request verify
-offline. Org Manager shows the member as having asked to leave and offers to
-approve the request.
+in that history. Org Manager shows the member as having asked to leave and
+offers to approve the request.
+
+The check runs in the background after a directory arrived, with a read or with
+the answer to a change, so a request appears a moment after the member does.
+Direct roster updates (`updateRosterEntry`, `setRosterTwoFactorRequired`) also
+omit any unverified `leaveRequest` from the server's response and return it only
+when it matches a current genuine check. The client stores the result in
+`organization_leave_request_checks` and does not check again until something it
+depends on changes: the request, the Members head, or a newer device chain of
+the member that this client has verified, for example one that removes the
+signing device. A stored result is used offline.
+
+- **Not genuine:** the result is stored and the request is not shown.
+- **Not checked,** because the evidence did not arrive or the directory is older
+  than the verified Members head: nothing is stored, the request is not shown,
+  and the next read of the directory checks again. An outage therefore does not
+  hide an honest request for good.
+- **Refused evidence,** such as another identity than the one the signed member
+  list names: nothing is stored, the request is not shown, and the client records
+  a security incident. The other members' requests are still checked.
 
 Approving is the ordinary removal: the administrator signs the member out of
 each group and then out of `Members`, rotating keys as any removal does.

@@ -4,8 +4,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
-use tearleads_core::keying::device::progress::HeldSigningKey;
+use tearleads_client::repos::org_anchors::{OrganizationFounderPin, get_organization_founder};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
@@ -18,7 +17,8 @@ use super::policy_history_walk::{
 };
 use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 pub(super) use super::roster_vouching_cache::{
-    StagedAdmissionCache, decode_pin_root_keys, pin_bundle_fingerprint,
+    StagedAdmissionCache, pin_bundle_fingerprint, populate_staged_signers_for_entries,
+    verify_org_genesis_founder,
 };
 use super::wire::push_query_param;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -35,6 +35,9 @@ pub(super) struct VerifiedMembersHistory {
     pub(super) entries: Vec<Value>,
     pub(super) current_projection: Value,
     pub(super) current_member_envelopes: Value,
+    /// Verified `(user_id, root_signing_key_fingerprint)` when `organization_founders`
+    /// was checked against the organization genesis policy during this load.
+    pub(super) verified_founder: Option<(String, String)>,
 }
 
 struct VerifiedStagedPolicy {
@@ -51,7 +54,7 @@ fn fetch_staged_org_authority_descriptor<S, H, K>(
     cache: &mut StagedAdmissionCache,
     signers: &mut Vec<PrincipalPolicySignerKey>,
     organization_id: &str,
-) -> Result<OrganizationAuthorityDescriptor, SyncError>
+) -> Result<(OrganizationAuthorityDescriptor, Option<(String, String)>), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -67,13 +70,51 @@ where
         None,
         None,
     )?;
+    let verified_founder = match get_organization_founder(storage, organization_id)? {
+        Some(founder) => Some(verify_org_genesis_founder(
+            storage,
+            client,
+            cache,
+            org_policy.entries.first(),
+            &founder,
+        )?),
+        None => None,
+    };
     let payload_ct = org_policy
         .current_payload
         .as_ref()
         .and_then(|p| p.get("ciphertext"))
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::protocol("org policy missing currentPayload.ciphertext"))?;
-    directory_in(payload_ct, organization_id)
+    Ok((directory_in(payload_ct, organization_id)?, verified_founder))
+}
+
+/// Resolves the founder's verified `(user_id, root_signing_key_fingerprint)` by
+/// checking the organization genesis policy against `founder`.
+pub(super) fn resolve_verified_founder_root<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    organization_id: &str,
+    founder: &OrganizationFounderPin,
+) -> Result<(String, String), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let mut signers = Vec::new();
+    let org_policy = fetch_and_verify_staged_policy(
+        storage,
+        client,
+        cache,
+        &mut signers,
+        "organization",
+        organization_id,
+        None,
+        None,
+    )?;
+    verify_org_genesis_founder(storage, client, cache, org_policy.entries.first(), founder)
 }
 
 /// The state that `directory` names for a group.
@@ -146,13 +187,13 @@ fn read_members_again<S, H, K>(
     signers: &mut Vec<PrincipalPolicySignerKey>,
     organization_id: &str,
     explicit: Option<&str>,
-) -> Result<VerifiedStagedPolicy, SyncError>
+) -> Result<(VerifiedStagedPolicy, Option<(String, String)>), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let directory =
+    let (directory, verified_founder) =
         fetch_staged_org_authority_descriptor(storage, client, cache, signers, organization_id)?;
     check_members_group_id(explicit, &directory.member_group_id)?;
     let admins = fetch_and_verify_staged_policy(
@@ -166,7 +207,7 @@ where
         None,
     )?;
     let authority = build_external_authority_from_entries(&admins.head, &admins.entries)?;
-    read_members(
+    let members = read_members(
         storage,
         client,
         cache,
@@ -174,7 +215,8 @@ where
         &directory,
         named_state(&directory, &directory.member_group_id),
         Some(&authority),
-    )
+    )?;
+    Ok((members, verified_founder))
 }
 
 /// Resolves and cryptographically verifies the organization's `Members` group
@@ -197,8 +239,8 @@ where
 {
     validate_path_segment(organization_id, "organizationId")?;
     let mut signers = seed_signers.to_vec();
-    let directory = match held_directory(storage, organization_id)? {
-        Some(held) => held,
+    let (directory, mut verified_founder) = match held_directory(storage, organization_id)? {
+        Some(held) => (held, None),
         None => fetch_staged_org_authority_descriptor(
             storage,
             client,
@@ -225,7 +267,7 @@ where
             if contradicts_checkpoint(&err) && listed.is_none() {
                 return Err(err);
             }
-            let members = read_members_again(
+            let (members, founder_anchor) = read_members_again(
                 storage,
                 client,
                 cache,
@@ -233,6 +275,7 @@ where
                 organization_id,
                 explicit_members_group_id,
             )?;
+            verified_founder = verified_founder.or(founder_anchor);
             if listed.is_some() && !has_state(&members, listed) {
                 return Err(err);
             }
@@ -249,6 +292,7 @@ where
         entries: members.entries,
         current_projection: members.current_projection,
         current_member_envelopes,
+        verified_founder,
     })
 }
 
@@ -313,7 +357,14 @@ where
         } else {
             active_pin = Some(page_hash);
         }
-        populate_staged_signers_for_entries(storage, client, cache, signers, &slice.entries)?;
+        populate_staged_signers_for_entries(
+            storage,
+            client,
+            cache,
+            signers,
+            &walk.leaf_entries,
+            &slice.entries,
+        )?;
         walk_and_verify_page(
             &mut walk,
             &slice.entries,
@@ -362,73 +413,6 @@ where
     Err(SyncError::protocol(
         "principal policy history exceeded maximum page cap",
     ))
-}
-
-fn populate_staged_signers_for_entries<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    signers: &mut Vec<PrincipalPolicySignerKey>,
-    entries: &[Value],
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let dedup_key = |uid: &str, fp: &str| format!("{}:{uid}:{fp}", uid.len());
-    let mut existing: tearleads_core::canonical::StringSet = signers
-        .iter()
-        .map(|s| dedup_key(&s.user_id, &s.signing_key_fingerprint))
-        .collect();
-    for entry in entries {
-        let Some(state) = entry.get("state") else {
-            continue;
-        };
-        let (Some(uid), Some(dev_id), Some(fp)) = (
-            state.get("signerUserId").and_then(Value::as_str),
-            state.get("signerDeviceId").and_then(Value::as_str),
-            state
-                .get("signerUserKeyFingerprint")
-                .and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let signer_key = dedup_key(uid, fp);
-        if existing.contains(&signer_key) {
-            continue;
-        }
-        let Some(pin) = cache.load_pin(storage, client, uid)? else {
-            continue;
-        };
-        let maybe_pk = match parse_artifact_signer(dev_id) {
-            ArtifactSigner::Root if pin.signing_key_fingerprint == fp => {
-                decode_pin_root_keys(&pin).ok().map(|(sig, _)| sig)
-            }
-            ArtifactSigner::Device {
-                device_id,
-                state_hash,
-            } => cache
-                .load_chain(storage, client, uid, &pin)?
-                .and_then(|sc| {
-                    let resolved = sc.history.resolve_signer(state_hash, device_id, fp).ok()?;
-                    match sc.chain.devices.get(resolved.device)?.signing_public_key {
-                        HeldSigningKey::Bytes(ref bytes) => Some(bytes.clone()),
-                        _ => None,
-                    }
-                }),
-            ArtifactSigner::Root => None,
-        };
-        if let Some(pk) = maybe_pk {
-            let _ = existing.insert(signer_key);
-            signers.push(PrincipalPolicySignerKey {
-                user_id: uid.to_owned(),
-                signing_key_fingerprint: fp.to_owned(),
-                signing_public_key: pk,
-            });
-        }
-    }
-    Ok(())
 }
 
 fn build_external_authority_from_entries(

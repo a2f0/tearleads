@@ -245,6 +245,8 @@ impl WasmSyncRuntime {
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
         self.pending_org_read_model_syncs.clear();
+        self.pending_leave_request_checks.clear();
+        self.leave_check_trust_epoch = None;
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;
         self.memberships.clear();

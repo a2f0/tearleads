@@ -59,8 +59,11 @@ test("enrolled devices sign group policies, leave requests, org-manager revokes,
       true,
     );
   expect(leaveResult.status).toBe("updated");
+  // The device checks the request after it read the directory.
+  await aliceLaptop.sdk.organizations.loadDirectoryAndGroups();
+  await aliceLaptop.idle();
   const directory =
-    await aliceLaptop.sdk.organizations.loadDirectoryAndGroups();
+    await aliceLaptop.sdk.organizations.loadLocalDirectoryAndGroups();
   const bobEntry = directory?.directory.users.find(
     (entry) => entry.userId === bob.userId,
   );

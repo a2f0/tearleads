@@ -18,6 +18,31 @@ pub struct OrganizationFounderPin {
     pub genesis_state_hash: String,
 }
 
+/// Loads the immutable `organization_founders` pin for `organization_id`, if any.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_organization_founder<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+) -> Result<Option<OrganizationFounderPin>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT organization_id, user_id, signing_key_fingerprint, genesis_state_hash
+           FROM "organization_founders" WHERE organization_id = ?1"#,
+        vec![SqlValue::Text(organization_id.to_owned())],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(OrganizationFounderPin {
+        organization_id: req_text(row, "organization_founders", "organization_id")?,
+        user_id: req_text(row, "organization_founders", "user_id")?,
+        signing_key_fingerprint: req_text(row, "organization_founders", "signing_key_fingerprint")?,
+        genesis_state_hash: req_text(row, "organization_founders", "genesis_state_hash")?,
+    }))
+}
+
 /// Pins an immutable organization founder row; repeats must match verbatim.
 ///
 /// # Errors
@@ -27,23 +52,7 @@ pub fn pin_organization_founder<S: StoragePort + ?Sized>(
     pin: &OrganizationFounderPin,
 ) -> Result<OrganizationFounderPin, RepoError> {
     run_in_savepoint(storage, "pin_org_founder", |tx| {
-        let res = exec_sql(
-            tx,
-            r#"SELECT organization_id, user_id, signing_key_fingerprint, genesis_state_hash
-               FROM "organization_founders" WHERE organization_id = ?1"#,
-            vec![SqlValue::Text(pin.organization_id.clone())],
-        )?;
-        if let Some(row) = res.rows.first() {
-            let existing = OrganizationFounderPin {
-                organization_id: req_text(row, "organization_founders", "organization_id")?,
-                user_id: req_text(row, "organization_founders", "user_id")?,
-                signing_key_fingerprint: req_text(
-                    row,
-                    "organization_founders",
-                    "signing_key_fingerprint",
-                )?,
-                genesis_state_hash: req_text(row, "organization_founders", "genesis_state_hash")?,
-            };
+        if let Some(existing) = get_organization_founder(tx, &pin.organization_id)? {
             if existing != *pin {
                 return Err(RepoError::EquivocationDetected {
                     scope: format!("organization_founder:{}", pin.organization_id),

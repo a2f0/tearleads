@@ -13,6 +13,8 @@ pub mod group_metadata;
 pub mod http;
 /// Whether an organization's member keys should be looked at now.
 pub mod key_look_schedule;
+/// Verification of pending leave requests before the directory shows them.
+pub mod leave_request_check;
 /// What a look at an organization's member keys already read.
 pub mod member_key_look;
 pub mod metadata_container;

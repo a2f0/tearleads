@@ -4762,6 +4762,101 @@
       ]
     },
     {
+      "name": "organization_leave_request_checks",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
+      "description": "What this device found when it checked a member's pending leave request. The\ncheck counts only for the same request, the same Members head, and as long as\nno newer device chain of the member is known.",
+      "columns": [
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization the member asked to leave."
+        },
+        {
+          "name": "user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Member whose directory entry carries the request."
+        },
+        {
+          "name": "request",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The request as JSON, exactly as it was checked."
+        },
+        {
+          "name": "members_state_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "State hash of the verified Members head it was judged against."
+        },
+        {
+          "name": "identity_trust_domain",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "API origin the member's identity belongs to."
+        },
+        {
+          "name": "device_chain_version",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Version of the member's verified device chain it was judged\nagainst; null when the root key signed the request."
+        },
+        {
+          "name": "genuine",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The member signed it during their current membership."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "organization_leave_request_checks_organization_id_user_id_pk",
+          "columns": [
+            "organization_id",
+            "user_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"organization_leave_request_checks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"request\" TEXT NOT NULL,\n  \"members_state_hash\" TEXT NOT NULL,\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"device_chain_version\" INTEGER,\n  \"genuine\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+      ]
+    },
+    {
       "name": "organization_presentation_denials",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
@@ -5277,7 +5372,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "A pending leave request, as JSON, kept only once its signature\nverified."
+          "description": "A pending leave request, as JSON, exactly as the server sent it. It is\nshown only while `organization_leave_request_checks` holds a current check for it."
         },
         {
           "name": "two_factor_required",

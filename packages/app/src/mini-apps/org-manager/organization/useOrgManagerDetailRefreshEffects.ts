@@ -5,7 +5,15 @@ import type {
 } from "../refresh";
 import type { OrgManagerView } from "../routes";
 
+export interface LeaveRequestDirectory {
+  readonly users: readonly {
+    readonly leaveRequest?: { readonly requestedAt: string } | null | undefined;
+    readonly userId: string;
+  }[];
+}
+
 interface OrgManagerDetailRefreshEffectsInput {
+  readonly directory: LeaveRequestDirectory | null;
   readonly readModelCursor: string | null;
   readonly refreshSelectedGroupContainers: (
     groupId: string | null,
@@ -74,7 +82,12 @@ export function useOrgManagerDetailRefreshEffects(
     input.view,
   ]);
 
+  // Arrives after the directory itself, once this device has checked it.
+  const leaveRequestedAt =
+    input.directory?.users.find((user) => user.userId === input.selectedUserId)
+      ?.leaveRequest?.requestedAt ?? null;
   const previousUserDetailTriggerRef = useRef<{
+    leaveRequestedAt: string | null;
     readModelCursor: string | null;
     refreshSelectedUserDetail: OrgManagerDetailRefreshEffectsInput["refreshSelectedUserDetail"];
     selectedUserId: string | null;
@@ -84,6 +97,7 @@ export function useOrgManagerDetailRefreshEffects(
   useEffect(() => {
     const previous = previousUserDetailTriggerRef.current;
     previousUserDetailTriggerRef.current = {
+      leaveRequestedAt,
       readModelCursor: input.readModelCursor,
       refreshSelectedUserDetail: input.refreshSelectedUserDetail,
       selectedUserId: input.selectedUserId,
@@ -94,13 +108,15 @@ export function useOrgManagerDetailRefreshEffects(
       return;
     }
 
-    const isCursorOnlyRefresh =
+    // Only the directory changed below the same selection.
+    const isBackgroundRefresh =
       previous !== null &&
       previous.view === "directory" &&
       previous.selectedUserId === input.selectedUserId &&
       previous.refreshSelectedUserDetail === input.refreshSelectedUserDetail &&
-      previous.readModelCursor !== input.readModelCursor;
-    if (isCursorOnlyRefresh) {
+      (previous.readModelCursor !== input.readModelCursor ||
+        previous.leaveRequestedAt !== leaveRequestedAt);
+    if (isBackgroundRefresh) {
       if (input.selectedUserId === null) {
         return;
       }
@@ -116,6 +132,7 @@ export function useOrgManagerDetailRefreshEffects(
     input.readModelCursor,
     input.refreshSelectedUserDetail,
     input.selectedUserId,
+    leaveRequestedAt,
     input.view,
   ]);
 }

@@ -63,6 +63,8 @@ pub(crate) struct RosterUser {
     pub(crate) bundle_fp: String,
     pub(crate) device_links: Vec<Value>,
     pub(crate) device_head: Value,
+    pub(crate) device_key_envelopes: Value,
+    pub(crate) sealed_keyring: Value,
 }
 
 /// The database and the server's chain behind a [`RosterUser`]'s device.
@@ -188,6 +190,8 @@ impl RosterUser {
                 bundle_fp,
                 device_links: chain_http.links.clone(),
                 device_head: chain_http.head.clone().unwrap(),
+                device_key_envelopes: chain_http.key_envelopes.clone(),
+                sealed_keyring: chain_http.sealed_keyring.clone(),
             },
             RosterDevice {
                 _dir: dir,
@@ -221,6 +225,9 @@ impl RosterUser {
         .unwrap();
         self.device_links.clone_from(&device.chain.links);
         self.device_head = device.chain.head.clone().unwrap();
+        self.device_key_envelopes
+            .clone_from(&device.chain.key_envelopes);
+        self.sealed_keyring.clone_from(&device.chain.sealed_keyring);
     }
 
     pub(crate) fn root_signer(&self) -> PrincipalSigner<'_> {
@@ -254,27 +261,33 @@ impl RosterUser {
         }
     }
 
+    pub(crate) fn root_key_strings(&self) -> (String, String, String, String) {
+        (
+            encode_canonical_base64(&self.root.signing_public_key),
+            hex_lower(&sha256_bytes(&self.root.signing_public_key)),
+            encode_canonical_base64(&self.root.recovery_public_key),
+            hex_lower(&sha256_bytes(&self.root.recovery_public_key)),
+        )
+    }
+
     pub(crate) fn identity_response(&self) -> Value {
-        json!({
-            "userId": self.user_id,
-            "signingPublicKey": encode_canonical_base64(&self.root.signing_public_key),
-            "signingKeyFingerprint": hex_lower(&sha256_bytes(&self.root.signing_public_key)),
-            "encapsulationPublicKey": encode_canonical_base64(&self.root.recovery_public_key),
-            "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&self.root.recovery_public_key)),
-        })
+        let (sp, sf, ep, ef) = self.root_key_strings();
+        json!({ "userId": self.user_id, "signingPublicKey": sp, "signingKeyFingerprint": sf,
+                "encapsulationPublicKey": ep, "encapsulationKeyFingerprint": ef })
     }
 
     pub(crate) fn pin(&self, provenance: IdentityPinProvenance) -> TrustedUserIdentityPin {
+        let (sp, sf, ep, ef) = self.root_key_strings();
         TrustedUserIdentityPin {
             identity_trust_domain: ORIGIN.to_owned(),
             user_id: self.user_id.to_owned(),
             format_version: 1,
             signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&self.root.signing_public_key),
-            signing_key_fingerprint: hex_lower(&sha256_bytes(&self.root.signing_public_key)),
+            signing_public_key: sp,
+            signing_key_fingerprint: sf,
             encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&self.root.recovery_public_key),
-            encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&self.root.recovery_public_key)),
+            encapsulation_public_key: ep,
+            encapsulation_key_fingerprint: ef,
             first_seen_at: NOW_ISO.to_owned(),
             provenance,
         }
@@ -303,13 +316,12 @@ impl MockRosterHttp {
     }
 
     pub(crate) fn register_user(&mut self, user: &RosterUser) {
+        let uid = user.user_id.to_owned();
         let _ = self
             .identities
-            .insert(user.user_id.to_owned(), user.identity_response());
-        let _ = self.device_states.insert(
-            user.user_id.to_owned(),
-            json!({ "head": user.device_head, "links": user.device_links }),
-        );
+            .insert(uid.clone(), user.identity_response());
+        let dev = json!({ "head": user.device_head, "links": user.device_links });
+        let _ = self.device_states.insert(uid, dev);
     }
 
     pub(crate) fn register_policy(
@@ -318,52 +330,41 @@ impl MockRosterHttp {
         principal_id: &str,
         states: &[&SignedPrincipalPolicyOutput],
     ) {
+        let envelopes_json = |st: &SignedPrincipalPolicyOutput| {
+            json!({
+                "principalType": principal_type, "principalId": principal_id,
+                "epoch": st.head.key_epoch, "stateHash": st.head.state_hash,
+                "envelopes": st.request_json["memberEnvelopes"],
+            })
+        };
         let latest = states.last().unwrap();
         let prev_entries: Vec<Value> = states[..states.len() - 1]
             .iter()
             .map(|s| chain_entry(s))
             .collect();
-        let current_envelopes = json!({
-            "principalType": principal_type,
-            "principalId": principal_id,
-            "epoch": latest.head.key_epoch,
-            "stateHash": latest.head.state_hash,
-            "envelopes": latest.request_json["memberEnvelopes"],
-        });
         let page = json!({
-            "principalType": principal_type,
-            "principalId": principal_id,
+            "principalType": principal_type, "principalId": principal_id,
             "currentState": wire_state(latest),
             "currentProjection": latest.request_json["projection"],
             "currentGrants": latest.request_json["grants"],
             "currentPayload": latest.request_json["encryptedPayload"],
-            "currentMemberEnvelopes": current_envelopes,
+            "currentMemberEnvelopes": envelopes_json(latest),
             "previousStates": prev_entries,
         });
         let path = format!("/principals/{principal_type}/{principal_id}/policy");
-        let pin = (path.clone(), latest.head.state_hash.clone());
-        let _ = self.pinned_policies.insert(pin, page.clone());
+        let _ = self
+            .pinned_policies
+            .insert((path.clone(), latest.head.state_hash.clone()), page.clone());
         let _ = self.policies.insert(path, page);
         for st in states {
-            let env_resp = json!({
-                "principalType": principal_type,
-                "principalId": principal_id,
-                "epoch": st.head.key_epoch,
-                "stateHash": st.head.state_hash,
-                "envelopes": st.request_json["memberEnvelopes"],
-            });
-            let _ = self.member_envelopes.insert(
-                format!(
-                    "/principals/{principal_type}/{principal_id}/policy/member-envelopes?stateHash={}",
-                    st.head.state_hash
-                ),
-                env_resp,
+            let key = format!(
+                "/principals/{principal_type}/{principal_id}/policy/member-envelopes?stateHash={}",
+                st.head.state_hash
             );
+            let _ = self.member_envelopes.insert(key, envelopes_json(st));
         }
     }
-}
 
-impl MockRosterHttp {
     /// Cuts a policy's history as the API does.
     fn policy_page(&self, path: &str, query: &str, current: &Value) -> HttpResponse {
         let asked = |name: &str| {
@@ -389,21 +390,21 @@ impl HttpPort for MockRosterHttp {
         assert_eq!(request.method, HttpMethod::Get);
         let path = request.url.strip_prefix(ORIGIN).unwrap_or(&request.url);
         self.requests.push(path.to_owned());
-        if let Some(uid) = path.strip_prefix("/auth/user-identity/") {
-            return Ok(self.identities.get(uid).map_or_else(
+        let found = |v: Option<&Value>| {
+            v.map_or_else(
                 || json_resp(404, &json!({ "error": "not found" })),
                 |v| json_resp(200, v),
-            ));
+            )
+        };
+        if let Some(uid) = path.strip_prefix("/auth/user-identity/") {
+            return Ok(found(self.identities.get(uid)));
         }
         if let Some(rest) = path.strip_prefix("/auth/device-states/") {
             let uid = rest.split('?').next().unwrap_or(rest);
             if let Some(first) = self.shown_first.remove(uid) {
                 return Ok(json_resp(200, &first));
             }
-            return Ok(self.device_states.get(uid).map_or_else(
-                || json_resp(404, &json!({ "error": "not found" })),
-                |v| json_resp(200, v),
-            ));
+            return Ok(found(self.device_states.get(uid)));
         }
         if let Some(val) = self.member_envelopes.get(path) {
             return Ok(json_resp(200, val));

@@ -130,6 +130,9 @@ impl WasmSyncRuntime {
                 invalidate_slices,
             } => {
                 push_invalidation_effect(effects, &invalidate_slices);
+                if invalidate_slices.contains(&"org-manager") {
+                    self.plan_leave_request_checks(host);
+                }
                 Some(self.sensitive_workflow_results.finalize_result(
                     || self.driver.alloc_request_id(),
                     RemoteResultMeta {
@@ -339,6 +342,13 @@ impl WasmSyncRuntime {
                         )
                 ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
+                    self.note_trust_commit();
+                } else if matches!(
+                    input.spec,
+                    RemoteTapeSpec::OrgWorkflow(spec)
+                        if matches!(**spec, OrgWorkflowSpec::FlushPersonalOrgRotation(_))
+                ) {
+                    self.note_trust_commit();
                 }
             }
             RemoteStepOutcome::Finished {
