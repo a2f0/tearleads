@@ -192,6 +192,7 @@ describe("checkNativeCoreLibraryFresh", () => {
       50,
     );
     writeTimedFile(coreDir, "crates/.DS_Store", 50);
+    writeTimedFile(coreDir, "crates/tearleads-cli/README.md", 50);
     writeTimedFile(coreDir, "src/nativeLibrary.ts", 50);
     writeTimedFile(coreDir, "scripts/buildNative.sh", 50);
     writeTimedFile(coreDir, "pkg/inline.js", 50);
@@ -280,21 +281,27 @@ describe("checkNativeCoreLibraryFresh", () => {
       }),
     ).toEqual({ reason: "custom native library path", status: "skipped" });
 
-    // Missing custom override always fails fast (even when allowMissing: true)
-    // and points at TEARLEADS_NATIVE_LIBRARY_PATH rather than build:native.
-    for (const allowMissing of [false, true]) {
-      expectGuardFailed(
-        checkNativeCoreLibraryFresh({
-          allowMissing,
-          coreDir,
-          env: {
-            TEARLEADS_NATIVE_LIBRARY_PATH: join(customDir, "nonexistent.dylib"),
-          },
-          platform: "darwin",
-        }),
-        "missing",
-        ["TEARLEADS_NATIVE_LIBRARY_PATH"],
-      );
+    // Missing custom override (outside pkg/native or a custom filename inside
+    // pkg/native) always fails fast, even when allowMissing: true, and points
+    // at TEARLEADS_NATIVE_LIBRARY_PATH rather than build:native.
+    for (const missingPath of [
+      join(customDir, "nonexistent.dylib"),
+      join(coreDir, "pkg", "native", "custom_native.dylib"),
+    ]) {
+      for (const allowMissing of [false, true]) {
+        expectGuardFailed(
+          checkNativeCoreLibraryFresh({
+            allowMissing,
+            coreDir,
+            env: {
+              TEARLEADS_NATIVE_LIBRARY_PATH: missingPath,
+            },
+            platform: "darwin",
+          }),
+          "missing",
+          ["TEARLEADS_NATIVE_LIBRARY_PATH"],
+        );
+      }
     }
   });
 });

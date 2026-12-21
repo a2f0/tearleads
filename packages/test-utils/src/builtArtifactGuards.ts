@@ -21,6 +21,7 @@ const IGNORED_DIRECTORY_NAMES = new Set([
   "target",
 ]);
 const IGNORED_FILE_NAMES = new Set([".DS_Store"]);
+const MARKDOWN_FILE_PATTERN = /\.md$/;
 // Matches packages/client-sdk/tsconfig.build.json exclusions and non-compiled
 // Markdown docs so editing tests or READMEs does not mark built dist stale.
 const WORKSPACE_DEP_IGNORED_FILE_PATTERN =
@@ -330,16 +331,21 @@ export function checkNativeCoreLibraryFresh(
   const allowMissing = options.allowMissing ?? false;
 
   const envLibraryPath = env[NATIVE_CORE_LIBRARY_PATH_ENV]?.trim();
-  const defaultNativeDir = join(coreDir, "pkg", "native");
+  const defaultLibraryPath = join(
+    coreDir,
+    "pkg",
+    "native",
+    nativeLibraryFileNameForPlatform(platform),
+  );
   const libraryPath = resolve(
     options.libraryPath ??
       (envLibraryPath && envLibraryPath.length > 0
         ? envLibraryPath
-        : join(defaultNativeDir, nativeLibraryFileNameForPlatform(platform))),
+        : defaultLibraryPath),
   );
   const isCustomLibraryPath =
-    canonicalPathOrResolved(dirname(libraryPath)) !==
-    canonicalPathOrResolved(defaultNativeDir);
+    canonicalPathOrResolved(libraryPath) !==
+    canonicalPathOrResolved(defaultLibraryPath);
 
   const libraryMtimeMs = statFileMtimeMs(libraryPath);
   if (libraryMtimeMs === null) {
@@ -378,6 +384,7 @@ export function checkNativeCoreLibraryFresh(
   const newestSource = findNewestFileInInputs(
     coreDir,
     NATIVE_CORE_SOURCE_INPUTS,
+    (fileName) => MARKDOWN_FILE_PATTERN.test(fileName),
   );
   if (newestSource === null) {
     return { reason: "core source inputs unavailable", status: "skipped" };

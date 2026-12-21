@@ -273,9 +273,11 @@ TEARLEADS_TEST_FAST_SIGNATURES=1 bun run check:package @tearleads/client-sdk
   [`fastSignatures.testFixtures.ts`](../../packages/crypto/src/signing/fastSignatures.testFixtures.ts)
   first; unset, it changes nothing. The API helpers that sign in a worker
   thread or a child Bun process import it themselves. ML-KEM stays real.
-- [`packages/crypto`](../../packages/crypto/) has no preload and
-  [`packages/bob-and-alice`](../../packages/bob-and-alice/)'s preload omits the
-  signature stand-in, so both always sign for real. The crypto suite's
+- [`packages/crypto`](../../packages/crypto/) has no preload, and
+  [`packages/bob-and-alice`](../../packages/bob-and-alice/) and
+  [`packages/chaos-monkey`](../../packages/chaos-monkey/) omit the signature
+  stand-in from their preloads, so all three always sign for real. The crypto
+  suite's
   [control test](../../packages/crypto/src/signing/fastMlDsa87.test.ts) proves
   neither primitive accepts the other's signatures.
 - The SDK, API, and app Turbo `test` tasks declare the variable in `env`, so a
