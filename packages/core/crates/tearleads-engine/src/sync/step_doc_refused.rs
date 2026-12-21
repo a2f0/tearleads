@@ -76,9 +76,12 @@ pub(super) fn may_write(
     may_write_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)
 }
 
-/// Whether `(app_kind, local_id)` is a non-metadata document marked
-/// `write_access_denied` with at least one pending attachment still waiting.
-pub(super) fn has_refused_pending_attachments<S: StoragePort + ?Sized>(
+pub(super) const WRITE_ACCESS_DENIED_MESSAGE: &str =
+    "The edits on this device were not sent. Their user may only read the document.";
+
+/// Whether `(app_kind, local_id)` is a non-metadata document with at least one
+/// pending attachment upload waiting.
+pub(super) fn has_pending_attachments<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
@@ -86,7 +89,17 @@ pub(super) fn has_refused_pending_attachments<S: StoragePort + ?Sized>(
     if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
         return Ok(false);
     }
-    Ok(!list_pending_attachments(storage, local_id)?.is_empty()
+    Ok(!list_pending_attachments(storage, local_id)?.is_empty())
+}
+
+/// Whether `(app_kind, local_id)` is a non-metadata document marked
+/// `write_access_denied` with at least one pending attachment still waiting.
+pub(super) fn has_refused_pending_attachments<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<bool, SyncError> {
+    Ok(has_pending_attachments(storage, app_kind, local_id)?
         && get_document(storage, app_kind, local_id)?
             .is_some_and(|doc| doc.sync_failure.is_write_access_denied()))
 }
@@ -106,9 +119,9 @@ impl DocumentSyncStepMachine {
         Ok(is_open)
     }
 
-    /// Whether an attachment-only refused note (`queued.is_empty()`) needs a fresh
-    /// document/group write-access check before deciding whether to clear
-    /// `write_access_denied`.
+    /// Whether an attachment-only note (`queued.is_empty()`) with pending
+    /// uploads needs a fresh document/group write-access check before deciding
+    /// whether to store or clear `write_access_denied`.
     pub(super) fn must_check_attachment_write_access<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -116,7 +129,7 @@ impl DocumentSyncStepMachine {
         doc_proj: &Value,
     ) -> Result<bool, SyncError> {
         if self.budget.write_access_checked
-            || !has_refused_pending_attachments(storage, &self.app_kind, &self.local_id)?
+            || !has_pending_attachments(storage, &self.app_kind, &self.local_id)?
             || self.waits_for_move(storage)?
         {
             return Ok(false);
@@ -317,7 +330,7 @@ impl DocumentSyncStepMachine {
             deps,
             Some((
                 WRITE_ACCESS_DENIED_REFUSAL_CODE,
-                "The edits on this device were not sent. Their user may only read the document.",
+                WRITE_ACCESS_DENIED_MESSAGE,
             )),
         )
     }

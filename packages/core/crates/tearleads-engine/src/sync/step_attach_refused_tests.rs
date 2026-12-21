@@ -1,0 +1,374 @@
+//! Regression tests for attachment-only write-access downgrade (when
+//! `sync_failure` is still `None`), 403 upload verification, and live-vs-removed
+//! slot detection during read-only hydration.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpRequest, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::attachments::{
+    PendingAttachmentRecord, list_pending_attachments, upsert_pending_attachment,
+};
+use tearleads_client::repos::document_runtime::record_attachment_slots;
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, set_document_sync_failure,
+};
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::crdt::document_shape::{
+    DocumentAttachment, add_document_attachments, initialize_document_kind,
+    remove_document_attachments,
+};
+use crate::crdt::{
+    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
+};
+use crate::sync_container_query_helpers::encode_document_query_response;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
+};
+use crate::test_support::FixedClock;
+
+use super::SyncError;
+use super::content_key_signer_fixture::{DOC, SIGNED_AT};
+use super::hex_lower;
+use super::projections_wire::HeldProjectionCitations;
+use super::served_organization_tests::DOCUMENT;
+use super::step_attach::AttachmentSyncStepMachine;
+use super::step_doc_refused_fixtures::Note;
+use super::step_doc_refused_group_tests::{GroupReply, LOCAL, run_attachment_group_pass, world};
+use super::step_http::run_step_machine_blocking_with_blobs;
+use super::step_repair_stale_tests::lane_of;
+use super::tail_settlement::reconstruct_document_from_storage;
+
+const CLOCK: FixedClock = FixedClock(1_775_044_800_000);
+
+fn replace_loro_slots(
+    storage: &mut NativeSqliteConnection,
+    local_id: &str,
+    slots: &[(&str, &[u8])],
+) {
+    let del = SqlQuery {
+        sql: r#"DELETE FROM "document_history_updates" WHERE local_id = ?1"#.to_owned(),
+        bindings: vec![SqlValue::Text(local_id.to_owned())],
+    };
+    let _ = storage.exec(&del).unwrap();
+    let doc = create_document_with_peer_id(81).unwrap();
+    initialize_document_kind(&doc, "note").unwrap();
+    if !slots.is_empty() {
+        let items: Vec<DocumentAttachment> = slots
+            .iter()
+            .map(|(slot_id, data)| DocumentAttachment {
+                slot_id: (*slot_id).to_owned(),
+                name: format!("{slot_id}.bin"),
+                mime_type: Some("application/octet-stream".to_owned()),
+                byte_length: data.len() as u64,
+                content_sha256: hex_lower(&sha256_bytes(data)),
+            })
+            .collect();
+        add_document_attachments(&doc, &items).unwrap();
+    }
+    let bytes = export_updates_since(&doc, None).unwrap();
+    let row = DocumentHistoryUpdate {
+        id: "hist-synced-1".to_owned(),
+        app_kind: "documents".to_owned(),
+        local_id: local_id.to_owned(),
+        update_data: encode_base64(&bytes),
+        created_at: SIGNED_AT.to_owned(),
+        state: HistoryUpdateState::SettledTail {
+            origin: SettledTailOrigin::Remote,
+            rekey_count: 0,
+        },
+    };
+    append_history_updates(storage, &[row]).unwrap();
+}
+
+fn seed_unfailed_pending_attachment(
+    storage: &mut NativeSqliteConnection,
+    blobs: &mut MemoryBlobStore,
+    local_id: &str,
+    slot_id: &str,
+    data: &[u8],
+) {
+    let key = format!("blob-{slot_id}");
+    blobs.insert_raw(&key, data.to_vec());
+    let pending = PendingAttachmentRecord {
+        upload: None,
+        requeued: false,
+        mime_type: Some("application/octet-stream".to_owned()),
+        byte_length: i64::try_from(data.len()).unwrap(),
+        slot_id: slot_id.to_owned(),
+        name: format!("{slot_id}.bin"),
+        storage_key: key,
+        local_id: local_id.to_owned(),
+        created_at: SIGNED_AT.to_owned(),
+        content_sha256: hex_lower(&sha256_bytes(data)),
+    };
+    upsert_pending_attachment(storage, &pending).unwrap();
+}
+
+struct AttachOutcome {
+    result: Result<(), SyncError>,
+    init_posts: usize,
+    attach_lists: usize,
+    proj_reads: usize,
+}
+
+fn run_note_attach(
+    note: &mut Note,
+    blobs: &mut MemoryBlobStore,
+    states: &[&Value],
+    refuse_init: bool,
+) -> AttachOutcome {
+    let (mut init_posts, mut attach_lists, mut proj_reads) = (0usize, 0usize, 0usize);
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+        if req.url.ends_with("/documents/writer-projections/query") {
+            let state = states[proj_reads.min(states.len() - 1)];
+            proj_reads += 1;
+            return encode_document_query_response(state);
+        }
+        if req.url.ends_with("/blobs/stages/multipart") {
+            init_posts += 1;
+            if refuse_init {
+                return status_resp(
+                    403,
+                    &json!({ "code": "write_access_denied", "error": "Forbidden" }),
+                );
+            }
+        }
+        if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+            attach_lists += 1;
+            return status_resp(200, &json!([]));
+        }
+        status_resp(404, &json!({ "error": "not found" }))
+    });
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut rng = SplitMixRng(0xA77A);
+    let mut held = HeldProjectionCitations::default();
+    let mut machine = AttachmentSyncStepMachine::new(note.device.local_id, DOC);
+    let result = run_step_machine_blocking_with_blobs(
+        &mut note.device.exec,
+        &mut note.device.storage,
+        blobs,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+        SIGNED_AT,
+        |deps, incoming| machine.step(deps, incoming),
+    );
+    drop(http);
+    AttachOutcome {
+        result,
+        init_posts,
+        attach_lists,
+        proj_reads,
+    }
+}
+
+/// When a Loro update naming an attachment slot synced before downgrade (leaving
+/// `queued_history_updates` empty and `sync_failure == None`), `AttachmentSync`
+/// must verify read-only access, persist `write_access_denied`, skip uploads,
+/// and still hydrate remote attachments.
+#[test]
+fn attachment_only_downgrade_with_no_prior_failure_hydrates_and_records_refusal() {
+    let mut note = Note::new();
+    let write_folder = note.share(&note.folder.created.clone(), "write");
+    let read_folder = note.share(&write_folder, "read");
+    let read_proj = note.at(&read_folder);
+    let mut blobs = MemoryBlobStore::new();
+    let local_id = note.device.local_id;
+    replace_loro_slots(
+        &mut note.device.storage,
+        local_id,
+        &[("slot-own", b"own"), ("slot-remote", b"remote")],
+    );
+    seed_unfailed_pending_attachment(
+        &mut note.device.storage,
+        &mut blobs,
+        local_id,
+        "slot-own",
+        b"own",
+    );
+    assert_eq!(note.stored_reason(), None);
+
+    let out = run_note_attach(&mut note, &mut blobs, &[&read_proj], false);
+    out.result.unwrap();
+    assert_eq!(out.init_posts, 0);
+    assert!(
+        out.attach_lists >= 1,
+        "hydration must still list remote attachments"
+    );
+    assert_eq!(
+        note.stored_reason().as_deref(),
+        Some(WRITE_ACCESS_DENIED_REFUSAL_CODE)
+    );
+    assert_eq!(
+        list_pending_attachments(&mut note.device.storage, local_id)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+/// When an attachment upload starts from a stale write projection and hits 403
+/// (`sync_failure == None`), `AttachmentSync` re-fetches a fresh verified
+/// projection: if read-only, it records `write_access_denied` and hydrates
+/// cleanly; if still writable, it hydrates and propagates the 403 without
+/// storing `write_access_denied`.
+#[test]
+fn attachment_upload_403_verifies_fresh_projection_before_recording_refusal() {
+    for downgraded in [true, false] {
+        let mut note = Note::new();
+        let write_folder = note.share(&note.folder.created.clone(), "write");
+        let write_proj = note.at(&write_folder);
+        let next_proj = if downgraded {
+            let read_folder = note.share(&write_folder, "read");
+            note.at(&read_folder)
+        } else {
+            write_proj.clone()
+        };
+        let mut blobs = MemoryBlobStore::new();
+        let local_id = note.device.local_id;
+        replace_loro_slots(
+            &mut note.device.storage,
+            local_id,
+            &[("slot-own", b"own-bytes"), ("slot-remote", b"remote-bytes")],
+        );
+        seed_unfailed_pending_attachment(
+            &mut note.device.storage,
+            &mut blobs,
+            local_id,
+            "slot-own",
+            b"own-bytes",
+        );
+
+        let out = run_note_attach(&mut note, &mut blobs, &[&write_proj, &next_proj], true);
+        assert_eq!(out.init_posts, 1, "downgraded={downgraded}");
+        assert_eq!(out.proj_reads, 2, "downgraded={downgraded}");
+        assert!(
+            out.attach_lists >= 1,
+            "hydration must still run (downgraded={downgraded})"
+        );
+        assert_eq!(
+            list_pending_attachments(&mut note.device.storage, local_id)
+                .unwrap()
+                .len(),
+            1
+        );
+        if downgraded {
+            out.result.unwrap();
+            assert_eq!(
+                note.stored_reason().as_deref(),
+                Some(WRITE_ACCESS_DENIED_REFUSAL_CODE)
+            );
+        } else {
+            assert!(matches!(
+                out.result,
+                Err(SyncError::HttpStatus { status: 403, .. })
+            ));
+            assert_eq!(note.stored_reason(), None);
+        }
+    }
+}
+
+/// Live recorded attachment slots on a read-only refused note (zero pending
+/// uploads, zero removed slots) must not trigger write-group policy refreshes,
+/// whereas removing a recorded slot from Loro counts as outgoing detach work
+/// and refreshes the write group.
+#[test]
+fn read_only_live_recorded_slots_do_not_trigger_group_refresh() {
+    let mut w = world(false);
+    let (alice, bob) = (w.org.alice.actor(), w.org.bob.actor());
+    let mut lane = lane_of(&bob);
+    for (identity, key) in signer_keys_for(&[&alice, &bob]) {
+        lane.register_trusted_signer_key(identity, key).unwrap();
+    }
+    replace_loro_slots(&mut w.org.storage, LOCAL, &[("slot-live", b"live")]);
+    record_attachment_slots(
+        &mut w.org.storage,
+        "documents",
+        LOCAL,
+        DOCUMENT,
+        &["slot-live".to_owned()],
+        SIGNED_AT,
+    )
+    .unwrap();
+    // Warm verified org/group policies once so the subsequent pass only hits
+    // `/principals/{ADMINS}` if `AttachmentSync` explicitly enters `RefreshWriteGroups`.
+    let (warmup, _, _) = run_attachment_group_pass(
+        &mut lane,
+        &mut w.org.storage,
+        &w.note,
+        &w.before,
+        GroupReply::Current,
+        false,
+    );
+    warmup.unwrap();
+    let refused = DocumentSyncFailure::Failed {
+        code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
+        message: "refused".to_owned(),
+        attempted_at: SIGNED_AT.to_owned(),
+    };
+    let _ = set_document_sync_failure(&mut w.org.storage, "documents", LOCAL, &refused, SIGNED_AT)
+        .unwrap();
+
+    // All recorded slots are live in Loro: no outgoing detach work, so the
+    // unreadable (503) write-group policy is never fetched and hydration succeeds.
+    let (res, group_reads, _) = run_attachment_group_pass(
+        &mut lane,
+        &mut w.org.storage,
+        &w.note,
+        &w.before,
+        GroupReply::Status(503),
+        true,
+    );
+    res.unwrap();
+    assert_eq!(group_reads, 0);
+    assert!(
+        get_document(&mut w.org.storage, "documents", LOCAL)
+            .unwrap()
+            .unwrap()
+            .sync_failure
+            .is_write_access_denied()
+    );
+
+    // Once the recorded slot is removed from Loro, detach work exists, so
+    // AttachmentSync must refresh the write-group policy and propagate its 503.
+    let recon =
+        reconstruct_document_from_storage(&mut w.org.storage, "documents", LOCAL, 82).unwrap();
+    let before = encode_version_vector(&recon.doc);
+    remove_document_attachments(&recon.doc, &["slot-live"]).unwrap();
+    let delta = export_updates_since(&recon.doc, Some(&before)).unwrap();
+    append_history_updates(
+        &mut w.org.storage,
+        &[DocumentHistoryUpdate {
+            id: "hist-remove-slot-1".to_owned(),
+            app_kind: "documents".to_owned(),
+            local_id: LOCAL.to_owned(),
+            update_data: encode_base64(&delta),
+            created_at: SIGNED_AT.to_owned(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        }],
+    )
+    .unwrap();
+    let (res, group_reads, _) = run_attachment_group_pass(
+        &mut lane,
+        &mut w.org.storage,
+        &w.note,
+        &w.before,
+        GroupReply::Status(503),
+        true,
+    );
+    assert!(group_reads >= 1);
+    assert!(matches!(
+        res,
+        Err(SyncError::HttpStatus { status: 503, .. })
+    ));
+}

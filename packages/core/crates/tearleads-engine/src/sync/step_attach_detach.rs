@@ -33,6 +33,7 @@ use super::{SyncError, validate_path_segment};
 #[path = "step_attach_detach_document.rs"]
 mod document;
 
+pub(super) use document::has_outgoing_detach;
 use document::read_document;
 
 struct DetachWorkState {

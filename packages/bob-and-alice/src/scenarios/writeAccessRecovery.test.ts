@@ -164,7 +164,11 @@ test.each(["single-folder", "multi-linked"] as const)(
       return store?.getSnapshot().text.includes("Bob was here") ?? false;
     }, "Alice sees the edit that had waited");
     // Nothing waits any more.
-    expect(await waitsBecause(device, document.documentId)).toBeUndefined();
+    await until(
+      async () =>
+        (await waitsBecause(device, document.documentId)) === undefined,
+      "Bob clears the stored refusal once his sync response settles",
+    );
     expectNoSecurityIncidents(scene);
   },
   180_000,

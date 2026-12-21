@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
+use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 
 use crate::crdt::document_shape::list_recorded_attachment_slot_ids;
 use crate::crdt::encode_version_vector;
@@ -42,6 +44,37 @@ pub(super) fn read_document<P: StepPorts>(
         vv,
         cursor,
     })
+}
+
+/// Whether `(local_id, document_id)` has any removed attachment slot that is
+/// missing from the live Loro document and still needs detach reconciliation.
+pub(in crate::sync) fn has_outgoing_detach<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    local_id: &str,
+    document_id: &str,
+) -> Result<bool, SyncError> {
+    let app_kind = deps.exec.default_app_kind().to_owned();
+    let persisted_slots = restore_attachment_slots(deps.storage, &app_kind, local_id, document_id)?;
+    let has_in_memory = deps.exec.has_removed_slot_states(document_id);
+    if !has_in_memory && persisted_slots.is_empty() {
+        return Ok(false);
+    }
+    let document = read_document(deps, &app_kind, local_id, document_id)?;
+    if persisted_slots
+        .iter()
+        .any(|slot_id| !document.live_slot_ids.contains(slot_id))
+    {
+        return Ok(true);
+    }
+    if let Some(slot_states) = deps.exec.take_removed_slot_states(document_id) {
+        let any_removed = slot_states.iter().any(|(slot_id, state)| {
+            *state != RemovedSlotDetachState::None && !document.live_slot_ids.contains(slot_id)
+        });
+        deps.exec
+            .restore_removed_slot_states(document_id, slot_states);
+        return Ok(any_removed);
+    }
+    Ok(false)
 }
 
 impl DetachRemovedSlotsStep {

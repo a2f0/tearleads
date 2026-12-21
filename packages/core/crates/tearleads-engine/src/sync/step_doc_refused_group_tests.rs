@@ -32,7 +32,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
 };
 
-const LOCAL: &str = "local-doc";
+pub(super) const LOCAL: &str = "local-doc";
 const EDIT_ID: &str = "11111111-2222-4333-8444-5555555555c0";
 
 fn policies_served(org: &mut Organization) -> StringMap<Value> {
@@ -41,12 +41,12 @@ fn policies_served(org: &mut Organization) -> StringMap<Value> {
 }
 
 /// Bob's device, and the note as the server has it.
-struct World {
-    org: Organization,
+pub(super) struct World {
+    pub(super) org: Organization,
     /// What the server says of the groups when the device reads the note, and later.
-    before: StringMap<Value>,
-    now: StringMap<Value>,
-    note: Value,
+    pub(super) before: StringMap<Value>,
+    pub(super) now: StringMap<Value>,
+    pub(super) note: Value,
 }
 
 /// What became of Bob's edit.
@@ -64,7 +64,7 @@ struct Outcome {
 /// The group is without Bob, unless he `joins` it after his device has read it.
 /// Adding Bob to `ADMINS` wraps the existing group key epoch without re-signing
 /// the folder.
-fn world(joins: bool) -> World {
+pub(super) fn world(joins: bool) -> World {
     let (mut org, mut elsewhere) = (Organization::new(), Organization::new());
     if joins {
         let addition = elsewhere.bob.addition();
@@ -97,7 +97,7 @@ fn world(joins: bool) -> World {
 
 /// What the server returns when Bob asks for `TEAM` a second time.
 #[derive(Clone, Copy)]
-enum GroupReply {
+pub(super) enum GroupReply {
     Current,
     Status(u16),
     TwoFactor,
@@ -351,7 +351,7 @@ fn answer_group_reply(
     }
 }
 
-fn run_attachment_group_pass(
+pub(super) fn run_attachment_group_pass(
     lane: &mut super::executor::DefaultSyncLaneExecutor,
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     note: &Value,

@@ -10,7 +10,6 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, set_document_sync_failure,
 };
@@ -18,32 +17,30 @@ use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
-use super::document_link_set_authority::groups_without_author;
-use super::document_stale_heal_seal::extract_doc_org_id;
 use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
-use super::executor_keys::build_attachment_access_material;
+use super::mutations::wire_types::is_forbidden_error;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
 pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
+use super::step_attach_refused::{GroupCheck, ProjectionOrigin, WriteCheckState};
 use super::step_attach_upload::UploadPendingAttachmentsStep;
-use super::step_doc_refused::{has_refused_pending_attachments, is_unread_group_error, may_write};
+use super::step_doc_refused::has_refused_pending_attachments;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::linked_folder_paths;
 use super::step_recipient_refresh::RecipientRefreshStep;
 use super::step_repair::RepairDocumentAncestorsStep;
-use super::step_repair_targets::needs_repair;
 use crate::editing::DOCUMENTS_APP_KIND;
 
-enum AttachPhase {
+pub(super) enum AttachPhase {
     Init,
     FetchInitialProjection(Box<FetchVerifiedProjectionStep>),
     HydrateInitialKeks {
         doc_projection: Value,
         sub: Box<HydrateContainerKeksStep>,
         folders: FolderKeys,
+        origin: ProjectionOrigin,
     },
     RefreshWriteGroups {
         doc_projection: Value,
@@ -61,7 +58,11 @@ enum AttachPhase {
 }
 
 impl AttachPhase {
-    fn hydrate_keks(doc_projection: Value, folders: FolderKeys) -> Self {
+    pub(super) fn hydrate_keks(
+        doc_projection: Value,
+        folders: FolderKeys,
+        origin: ProjectionOrigin,
+    ) -> Self {
         Self::HydrateInitialKeks {
             sub: Box::new(HydrateContainerKeksStep::new(
                 doc_projection.clone(),
@@ -70,26 +71,28 @@ impl AttachPhase {
             )),
             doc_projection,
             folders,
+            origin,
         }
     }
 }
 
 /// Whether this pass has tried to renew the outdated keys of the folders above.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FolderKeys {
+pub(super) enum FolderKeys {
     AsServed,
     Repaired,
 }
 
 /// Resumable step-phase state machine for one `AttachmentSync` lane pass.
 pub struct AttachmentSyncStepMachine {
-    local_id: String,
-    document_id: String,
-    warmed_users: BTreeSet<String>,
+    pub(super) local_id: String,
+    pub(super) document_id: String,
+    pub(super) warmed_users: BTreeSet<String>,
     download_limits: HydrateDownloadLimits,
-    outgoing: OutgoingWrites,
+    pub(super) outgoing: OutgoingWrites,
+    pub(super) write_check: WriteCheckState,
     completed_downloads: Vec<HydratedAttachmentDownload>,
-    phase: AttachPhase,
+    pub(super) phase: AttachPhase,
 }
 
 impl fmt::Debug for AttachmentSyncStepMachine {
@@ -111,6 +114,7 @@ impl AttachmentSyncStepMachine {
             warmed_users: BTreeSet::new(),
             download_limits: HydrateDownloadLimits::default(),
             outgoing: OutgoingWrites::Send,
+            write_check: WriteCheckState::Idle,
             completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
@@ -196,7 +200,7 @@ impl AttachmentSyncStepMachine {
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?
         {
-            self.enter_with_projection(deps, proj)?;
+            self.enter_with_projection(deps, proj, ProjectionOrigin::Cached)?;
             return Ok(None);
         }
         self.phase = AttachPhase::FetchInitialProjection(Box::new(
@@ -211,6 +215,7 @@ impl AttachmentSyncStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         doc_projection: Value,
+        origin: ProjectionOrigin,
     ) -> Result<(), SyncError> {
         let held = HeldNote {
             app_kind: DOCUMENTS_APP_KIND,
@@ -220,11 +225,11 @@ impl AttachmentSyncStepMachine {
         if leave_foreign_document_in_pass(deps, held, &doc_projection)? {
             return Ok(());
         }
-        self.phase = AttachPhase::hydrate_keks(doc_projection, FolderKeys::AsServed);
+        self.phase = AttachPhase::hydrate_keks(doc_projection, FolderKeys::AsServed, origin);
         Ok(())
     }
 
-    fn hydrate_missing(
+    pub(super) fn hydrate_missing(
         &self,
         doc_projection: Value,
         after_error: Option<Box<SyncError>>,
@@ -238,76 +243,6 @@ impl AttachmentSyncStepMachine {
             )),
             after_error,
         }
-    }
-
-    fn advance_after_kek_hydration<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        doc_projection: Value,
-        folders: FolderKeys,
-        groups_refreshed: bool,
-    ) -> Result<(), SyncError> {
-        let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
-        // New files reach a reader also while an own one waits to be sent.
-        // Decide write access from the verified projection (refreshing any
-        // write-granting groups first when outgoing attachment work exists),
-        // never the unsigned SQLite listing column.
-        let is_refused = self.outgoing != OutgoingWrites::ReadOnly
-            && get_document(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
-                .is_some_and(|note| note.sync_failure.is_write_access_denied());
-        if is_refused && !may_write(deps.exec, &doc_projection)? {
-            let has_outgoing = uploads
-                || deps.exec.has_removed_slot_states(&self.document_id)
-                || !restore_attachment_slots(
-                    deps.storage,
-                    DOCUMENTS_APP_KIND,
-                    &self.local_id,
-                    &self.document_id,
-                )?
-                .is_empty();
-            if has_outgoing && !groups_refreshed {
-                let org_id = extract_doc_org_id(&doc_projection)?;
-                let groups =
-                    groups_without_author(deps.exec, linked_folder_paths(&doc_projection), &org_id);
-                if !groups.is_empty() {
-                    self.phase = AttachPhase::RefreshWriteGroups {
-                        doc_projection,
-                        folders,
-                        sub: Box::new(RecipientRefreshStep::new(groups)),
-                    };
-                    return Ok(());
-                }
-            }
-            self.outgoing = OutgoingWrites::ReadOnly;
-        }
-        if self.outgoing == OutgoingWrites::ReadOnly {
-            self.phase = self.hydrate_missing(doc_projection, None);
-            return Ok(());
-        }
-        // While a move holds the files back, nothing needs a new key.
-        if uploads
-            && folders == FolderKeys::AsServed
-            && needs_repair(deps, &doc_projection)?
-            && self.outgoing.after_document_moves(
-                deps.storage,
-                &self.local_id,
-                &self.document_id,
-            )? == OutgoingWrites::Send
-        {
-            self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
-                self.document_id.clone(),
-                doc_projection,
-            )));
-        } else {
-            let access = build_attachment_access_material(&doc_projection, &self.document_id)?;
-            self.phase = AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
-                self.local_id.clone(),
-                self.document_id.clone(),
-                doc_projection,
-                access,
-            )));
-        }
-        Ok(())
     }
 
     fn finish_hydrate_missing<P: StepPorts>(
@@ -332,36 +267,6 @@ impl AttachmentSyncStepMachine {
         }
         deps.exec.stats_mut().incr_attachment_sync();
         Ok(Some(SyncStepProgress::Done(())))
-    }
-
-    fn step_refresh_write_groups<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        doc_projection: Value,
-        folders: FolderKeys,
-        mut sub: Box<RecipientRefreshStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        match sub.step(deps, incoming) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = AttachPhase::RefreshWriteGroups {
-                    doc_projection,
-                    folders,
-                    sub,
-                };
-                Ok(Some(SyncStepProgress::NeedHttp(req)))
-            }
-            Ok(SyncStepProgress::Done(())) => {
-                self.advance_after_kek_hydration(deps, doc_projection, folders, true)?;
-                Ok(None)
-            }
-            Err(err) if is_unread_group_error(&err) => {
-                self.outgoing = OutgoingWrites::ReadOnly;
-                self.phase = self.hydrate_missing(doc_projection, Some(Box::new(err)));
-                Ok(None)
-            }
-            Err(err) => Err(err),
-        }
     }
 
     fn step_hydrate_missing<P: StepPorts>(
@@ -401,7 +306,7 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(proj) => {
-                        self.enter_with_projection(deps, proj)?;
+                        self.enter_with_projection(deps, proj, ProjectionOrigin::Fresh)?;
                         Ok(None)
                     }
                 }
@@ -410,17 +315,25 @@ impl AttachmentSyncStepMachine {
                 doc_projection,
                 mut sub,
                 folders,
+                origin,
             } => match sub.step(deps, incoming)? {
                 SyncStepProgress::NeedHttp(req) => {
                     self.phase = AttachPhase::HydrateInitialKeks {
                         doc_projection,
                         sub,
                         folders,
+                        origin,
                     };
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    self.advance_after_kek_hydration(deps, doc_projection, folders, false)?;
+                    self.advance_after_kek_hydration(
+                        deps,
+                        doc_projection,
+                        folders,
+                        origin,
+                        GroupCheck::Unchecked,
+                    )?;
                     Ok(None)
                 }
             },
@@ -429,30 +342,19 @@ impl AttachmentSyncStepMachine {
                 folders,
                 sub,
             } => self.step_refresh_write_groups(deps, doc_projection, folders, sub, incoming),
-            AttachPhase::RepairAncestors(mut sub) => {
-                match sub.step(deps, incoming, &mut self.warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
-                        self.phase = AttachPhase::RepairAncestors(sub);
-                        Ok(Some(SyncStepProgress::NeedHttp(req)))
-                    }
-                    SyncStepProgress::Done(proj) => {
-                        self.phase = AttachPhase::hydrate_keks(proj, FolderKeys::Repaired);
-                        Ok(None)
-                    }
-                }
-            }
+            AttachPhase::RepairAncestors(sub) => self.step_repair_ancestors(deps, sub, incoming),
             AttachPhase::UploadPending(mut sub) => {
-                match sub.step(deps, incoming, &mut self.warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
+                match sub.step(deps, incoming, &mut self.warmed_users) {
+                    Ok(SyncStepProgress::NeedHttp(req)) => {
                         self.phase = AttachPhase::UploadPending(sub);
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
-                    SyncStepProgress::Done(out) if out.outgoing != OutgoingWrites::Send => {
+                    Ok(SyncStepProgress::Done(out)) if out.outgoing != OutgoingWrites::Send => {
                         self.outgoing = out.outgoing;
                         self.phase = self.hydrate_missing(out.doc_projection, None);
                         Ok(None)
                     }
-                    SyncStepProgress::Done(out) => {
+                    Ok(SyncStepProgress::Done(out)) => {
                         let next = DetachRemovedSlotsStep::new(
                             self.local_id.clone(),
                             self.document_id.clone(),
@@ -462,19 +364,27 @@ impl AttachmentSyncStepMachine {
                         self.phase = AttachPhase::DetachRemoved(Box::new(next));
                         Ok(None)
                     }
+                    Err(err) if is_forbidden_error(&err) && self.write_check.is_idle() => {
+                        Ok(self.begin_refusal_check(err))
+                    }
+                    Err(err) => Err(err),
                 }
             }
             AttachPhase::DetachRemoved(mut sub) => {
-                match sub.step(deps, incoming, &mut self.warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
+                match sub.step(deps, incoming, &mut self.warmed_users) {
+                    Ok(SyncStepProgress::NeedHttp(req)) => {
                         self.phase = AttachPhase::DetachRemoved(sub);
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
-                    SyncStepProgress::Done(proj) => {
+                    Ok(SyncStepProgress::Done(proj)) => {
                         self.outgoing = sub.outgoing;
                         self.phase = self.hydrate_missing(proj, None);
                         Ok(None)
                     }
+                    Err(err) if is_forbidden_error(&err) && self.write_check.is_idle() => {
+                        Ok(self.begin_refusal_check(err))
+                    }
+                    Err(err) => Err(err),
                 }
             }
             AttachPhase::HydrateMissing { sub, after_error } => {

@@ -271,6 +271,9 @@ mod step_attach_recover_candidate;
 mod step_attach_recover_support;
 #[cfg(test)]
 mod step_attach_recover_tests;
+mod step_attach_refused;
+#[cfg(test)]
+mod step_attach_refused_tests;
 mod step_attach_stage;
 mod step_attach_upload;
 mod step_attach_upload_retry;
