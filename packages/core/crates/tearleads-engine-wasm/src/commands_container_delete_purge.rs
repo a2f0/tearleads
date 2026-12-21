@@ -166,9 +166,23 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
     Ok((payload, PURGE_INVALIDATION_SLICES.to_vec()))
 }
 
-/// Drops queued sync lanes for containers removed by a remote delete/purge/emptyTrash
-/// workflow and marks the primary-document summary cache dirty for `WasmEngineState`.
-pub(crate) fn on_remote_container_delete_purge_committed(
+fn drop_purged_document_sync_entries(
+    rt: &mut crate::sync_runtime::WasmSyncRuntime,
+    local_id: &str,
+    document_id: &str,
+) {
+    rt.pending_document_syncs
+        .retain(|_, (lid, doc_id)| lid != local_id && doc_id != document_id);
+    rt.pending_attachment_syncs
+        .retain(|_, (lid, doc_id)| lid != local_id && doc_id != document_id);
+    rt.engine.drop_document_lanes(local_id, Some(document_id));
+}
+
+/// Drops queued sync lanes for containers and documents removed by a remote
+/// delete/purge/emptyTrash workflow and marks the primary-document summary cache
+/// dirty for `WasmEngineState`.
+pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>(
+    host: &H,
     rt: &mut crate::sync_runtime::WasmSyncRuntime,
     payload: &Value,
 ) {
@@ -193,11 +207,38 @@ pub(crate) fn on_remote_container_delete_purge_committed(
     if let Some(did) = payload.get("documentId").and_then(Value::as_str)
         && !did.is_empty()
     {
-        rt.pending_document_syncs
-            .retain(|_, (_, doc_id)| doc_id != did);
-        rt.pending_attachment_syncs
-            .retain(|_, (_, doc_id)| doc_id != did);
-        rt.engine.drop_document_lanes(did, Some(did));
+        drop_purged_document_sync_entries(rt, did, did);
+    }
+    if payload
+        .get("purgedDocumentCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0
+    {
+        let candidates: Vec<(String, String)> = rt
+            .collect_pending_sync_pairs(false)
+            .into_iter()
+            .chain(rt.collect_pending_sync_pairs(true))
+            .map(|(lid, did)| (lid.to_owned(), did.to_owned()))
+            .collect();
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let app_kind = rt.engine.config().app_kind.clone();
+        for (lid, did) in candidates {
+            let purged = tearleads_client::repos::checkpoints::get_document_purge_checkpoint(
+                &mut storage,
+                &did,
+            )
+            .ok()
+            .flatten()
+            .is_some()
+                && tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
+                    .ok()
+                    .flatten()
+                    .is_none();
+            if purged {
+                drop_purged_document_sync_entries(rt, &lid, &did);
+            }
+        }
     }
     rt.primary_doc_cache_dirty = true;
 }

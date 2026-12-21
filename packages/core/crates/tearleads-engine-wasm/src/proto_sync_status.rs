@@ -303,10 +303,10 @@ pub(crate) fn encode_workflow_result(raw: &Value) -> Option<SyncWorkflowResult> 
 }
 
 impl WasmSyncRuntime {
-    /// Whether queued scheduler document/attachment lanes can be drained by
-    /// sync pumps (active, authenticated, online, and not stopped waiting on
-    /// manual host sign-in).
-    pub(crate) fn exposes_queued_scheduler_syncs(&self) -> bool {
+    /// Whether queued document/attachment syncs (both pre-credentials buffer
+    /// entries and scheduler lanes) can be drained by sync pumps (active,
+    /// authenticated, online, and not stopped waiting on manual host sign-in).
+    pub(crate) fn exposes_queued_syncs(&self) -> bool {
         self.online
             && self.engine.lifecycle() == SyncEngineLifecycle::Active
             && self.engine.session().is_some()
@@ -321,32 +321,35 @@ impl WasmSyncRuntime {
     /// scheduler lanes, and the active in-flight HTTP operation (kept last so
     /// UI projections treat the tail entry as running).
     pub(crate) fn collect_pending_sync_pairs(&self, attachments: bool) -> Vec<(&str, &str)> {
-        let (buffered, scheduled, in_flight) = if attachments {
-            (
-                &self.pending_attachment_syncs,
-                self.exposes_queued_scheduler_syncs()
-                    .then(|| self.engine.scheduler().queued_attachment_syncs()),
-                self.driver.in_flight_attachment_sync(),
-            )
-        } else {
-            (
-                &self.pending_document_syncs,
-                self.exposes_queued_scheduler_syncs()
-                    .then(|| self.engine.scheduler().queued_document_syncs()),
-                self.driver.in_flight_document_sync(),
-            )
-        };
-        let mut out: Vec<(&str, &str)> = buffered
-            .values()
-            .map(|(local_id, document_id)| (local_id.as_str(), document_id.as_str()))
-            .collect();
-        if let Some(lanes) = scheduled {
-            for pair in lanes {
+        let mut out = Vec::new();
+        if self.exposes_queued_syncs() {
+            let (buffered, scheduled) = if attachments {
+                (
+                    &self.pending_attachment_syncs,
+                    self.engine.scheduler().queued_attachment_syncs(),
+                )
+            } else {
+                (
+                    &self.pending_document_syncs,
+                    self.engine.scheduler().queued_document_syncs(),
+                )
+            };
+            out.extend(
+                buffered
+                    .values()
+                    .map(|(local_id, document_id)| (local_id.as_str(), document_id.as_str())),
+            );
+            for pair in scheduled {
                 if !out.contains(&pair) {
                     out.push(pair);
                 }
             }
         }
+        let in_flight = if attachments {
+            self.driver.in_flight_attachment_sync()
+        } else {
+            self.driver.in_flight_document_sync()
+        };
         if let Some(active) = in_flight
             && !out.contains(&active)
         {

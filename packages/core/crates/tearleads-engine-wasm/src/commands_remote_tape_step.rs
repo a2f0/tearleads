@@ -331,7 +331,7 @@ impl WasmSyncRuntime {
                 }
                 if matches!(input.spec, RemoteTapeSpec::ContainerDeletePurge(_)) {
                     crate::commands_container_delete_purge::on_remote_container_delete_purge_committed(
-                        self, payload,
+                        host, self, payload,
                     );
                 }
                 if matches!(
