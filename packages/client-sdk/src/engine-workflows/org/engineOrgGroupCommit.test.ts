@@ -1,0 +1,123 @@
+import { expect, test } from "bun:test";
+import type { EngineRemoteGroupCommitBaseInput } from "@tearleads/core/engine-wasm";
+import {
+  PendingPrincipalMutationError,
+  PrincipalMutationOutcomeUnknownError,
+} from "../../data/principals/principalMutationJournalRecord";
+import type { EngineClient } from "../../engine";
+import { submitEngineGroupCommit } from "./engineOrgGroupCommit";
+import { assertJournalCommitted } from "./engineOrgMutationEnv";
+
+function workflowClient(result: Record<string, unknown>): EngineClient {
+  const client = {
+    dispatch: async () => ({
+      kind: "syncStatus",
+      status: { effects: [], lastWorkflowResult: result },
+    }),
+    onSyncStatus: () => () => undefined,
+  };
+  return client as unknown as EngineClient;
+}
+
+const dummyCommitInput = {
+  author: {
+    identityTrustDomain: "https://api.example.test",
+    signerPublicKeyBase64: "",
+    signerSecretKeyBase64: "",
+    signerUserId: "user-1",
+    signingFingerprint: "sig-1",
+  },
+  callerKeys: {},
+  containerId: "container-1",
+  groupId: "group-1",
+  operation: "revokeGrant",
+  organizationStateHash: "hash-1",
+  scope: {
+    identityBundleFormat: 2,
+    identityTrustDomain: "https://api.example.test",
+    organizationId: "org-1",
+    signingFingerprint: "sig-1",
+    userId: "user-1",
+  },
+  signerPublicKeys: {},
+  userTargets: [],
+} as unknown as EngineRemoteGroupCommitBaseInput & {
+  readonly containerId: string;
+  readonly operation: "revokeGrant";
+};
+
+test("assertJournalCommitted returns committed responses and maps outcome_unknown to PrincipalMutationOutcomeUnknownError", () => {
+  expect(
+    assertJournalCommitted(
+      { outcome: "committed", response: { ok: true } },
+      "fallback",
+    ),
+  ).toEqual({ ok: true });
+
+  expect(() =>
+    assertJournalCommitted(
+      {
+        error: "HTTP 503 Service Unavailable",
+        outcome: "outcome_unknown",
+        serverMayHaveCommitted: true,
+      },
+      "fallback",
+    ),
+  ).toThrow(PrincipalMutationOutcomeUnknownError);
+
+  expect(() =>
+    assertJournalCommitted(
+      { error: "transport dropped", serverMayHaveCommitted: true },
+      "fallback",
+    ),
+  ).toThrow(PrincipalMutationOutcomeUnknownError);
+
+  expect(() =>
+    assertJournalCommitted(
+      { error: "403 Forbidden", outcome: "initial_refusal" },
+      "fallback",
+    ),
+  ).toThrow("403 Forbidden");
+});
+
+test("submitEngineGroupCommit maps Rust pending-journal conflict errors to PendingPrincipalMutationError", async () => {
+  const client = workflowClient({
+    error:
+      "conflict: pending principal mutation journal already exists for scope-1",
+    kind: "remoteOrgWorkflow",
+    ok: false,
+    operation: "revokeGrant",
+    requestId: null,
+    serverMayHaveCommitted: false,
+  });
+
+  const caught = await submitEngineGroupCommit(
+    client,
+    dummyCommitInput,
+    "fallback",
+  ).catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(PendingPrincipalMutationError);
+  expect((caught as PendingPrincipalMutationError).cause).toBeInstanceOf(Error);
+  expect(
+    ((caught as PendingPrincipalMutationError).cause as Error).message,
+  ).toContain("pending principal mutation journal already exists");
+});
+
+test("submitEngineGroupCommit maps Rust outcome_unknown payloads to PrincipalMutationOutcomeUnknownError", async () => {
+  const client = workflowClient({
+    data: {
+      error: "HTTP 503 Service Unavailable",
+      groupId: "group-1",
+      outcome: "outcome_unknown",
+      serverMayHaveCommitted: true,
+    },
+    kind: "remoteOrgWorkflow",
+    ok: true,
+    operation: "revokeGrant",
+    requestId: null,
+  });
+
+  await expect(
+    submitEngineGroupCommit(client, dummyCommitInput, "fallback"),
+  ).rejects.toBeInstanceOf(PrincipalMutationOutcomeUnknownError);
+});
