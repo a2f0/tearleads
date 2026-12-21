@@ -376,9 +376,10 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let dedup_key = |uid: &str, fp: &str| format!("{}:{uid}:{fp}", uid.len());
     let mut existing: tearleads_core::canonical::StringSet = signers
         .iter()
-        .map(|s| format!("{}\0{}", s.user_id, s.signing_key_fingerprint))
+        .map(|s| dedup_key(&s.user_id, &s.signing_key_fingerprint))
         .collect();
     for entry in entries {
         let Some(state) = entry.get("state") else {
@@ -393,7 +394,7 @@ where
         ) else {
             continue;
         };
-        let signer_key = format!("{uid}\0{fp}");
+        let signer_key = dedup_key(uid, fp);
         if existing.contains(&signer_key) {
             continue;
         }

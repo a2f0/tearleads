@@ -13,6 +13,11 @@ pub struct DocHistoryVersionEntry {
 }
 
 /// Set-equality check for two [`DocHistoryVersionEntry`] slices.
+///
+/// Uses a linear reverse scan rather than building a temporary map because
+/// document version frontiers carry one entry per editing peer (typically a
+/// small set), avoiding an extra `BTreeMap`/`StringMap` monomorphization in
+/// WASM while preserving last-write-wins lookup semantics on `left`.
 #[must_use]
 pub fn is_same_history_version(
     left: &[DocHistoryVersionEntry],

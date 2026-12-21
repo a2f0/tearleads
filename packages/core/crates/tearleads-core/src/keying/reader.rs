@@ -418,6 +418,11 @@ impl SortKey {
         Self(Vec::new())
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_utf16(units: &[u16]) -> Self {
+        Self(units.to_vec())
+    }
+
     /// The key with `part` appended, as a template literal appends a string.
     #[must_use]
     pub fn then<'t>(mut self, part: impl Into<JsString<'t>>) -> Self {

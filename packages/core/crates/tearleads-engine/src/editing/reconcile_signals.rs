@@ -79,6 +79,12 @@ pub enum LocalProjectionReconcileReason {
     RemoteContainersAdded,
 }
 
+impl LocalProjectionReconcileReason {
+    const fn bit(self) -> u8 {
+        1_u8 << (self as u8)
+    }
+}
+
 /// Signal payload combining reason and currently active container.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalProjectionReconcileSignal {
@@ -94,9 +100,8 @@ pub struct LocalProjectionReconcileSignal {
 pub struct ReconcileSignalState {
     /// Currently active container ID.
     pub active_container_id: Option<String>,
-    /// Latched reconcile reasons awaiting flush (prerequisites, connection ack,
-    /// idle backfill, owed discovery), kept unique and sorted for deterministic equality.
-    pub pending_latches: Vec<LocalProjectionReconcileReason>,
+    /// Bitmask of latched [`LocalProjectionReconcileReason`] values awaiting flush.
+    pending_latches: u8,
     /// Idle backfill hold across an in-flight connect attempt.
     pub idle_backfill_wait: ConnectAttemptWaitState,
     /// Owed-discovery resume state machine.
@@ -111,7 +116,7 @@ impl Default for ReconcileSignalState {
     fn default() -> Self {
         Self {
             active_container_id: None,
-            pending_latches: Vec::new(),
+            pending_latches: 0,
             idle_backfill_wait: ConnectAttemptWaitState::None,
             owed_discovery_resume: OwedDiscoveryResumeState::AwaitingHydration,
             foreground_busy_count: 0,
@@ -123,29 +128,25 @@ impl Default for ReconcileSignalState {
 impl ReconcileSignalState {
     /// Returns `true` when `reason` is currently latched pending flush.
     #[must_use]
-    pub fn has_pending(&self, reason: LocalProjectionReconcileReason) -> bool {
-        self.pending_latches.contains(&reason)
+    pub const fn has_pending(&self, reason: LocalProjectionReconcileReason) -> bool {
+        (self.pending_latches & reason.bit()) != 0
     }
 
     /// Latches `reason` for the next flush.
-    pub fn latch(&mut self, reason: LocalProjectionReconcileReason) {
-        if let Err(pos) = self.pending_latches.binary_search(&reason) {
-            self.pending_latches.insert(pos, reason);
-        }
+    pub const fn latch(&mut self, reason: LocalProjectionReconcileReason) {
+        self.pending_latches |= reason.bit();
     }
 
     /// Clears a latched `reason` without emitting it.
-    pub fn clear_pending(&mut self, reason: LocalProjectionReconcileReason) {
+    pub const fn clear_pending(&mut self, reason: LocalProjectionReconcileReason) {
         let _ = self.take_pending(reason);
     }
 
-    fn take_pending(&mut self, reason: LocalProjectionReconcileReason) -> bool {
-        if let Ok(pos) = self.pending_latches.binary_search(&reason) {
-            self.pending_latches.remove(pos);
-            true
-        } else {
-            false
-        }
+    const fn take_pending(&mut self, reason: LocalProjectionReconcileReason) -> bool {
+        let mask = reason.bit();
+        let was_set = (self.pending_latches & mask) != 0;
+        self.pending_latches &= !mask;
+        was_set
     }
 
     /// Returns `true` when idle backfill is held behind an in-flight connect
