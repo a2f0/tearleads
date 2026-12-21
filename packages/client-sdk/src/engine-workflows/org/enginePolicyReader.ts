@@ -40,14 +40,10 @@ export async function resolvePolicyReader(input: {
   return { organizationId, rootSigningFingerprint, runtime, signer, userId };
 }
 
-/** Keys of everyone whose signature a policy of the organization may carry. */
+/** Caller keys supplied to verified policy history reads. */
 export async function resolvePolicyReaderSigners(input: {
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
-  readonly directoryUsers: ReadonlyArray<{
-    readonly signingKeyFingerprint: string | null;
-    readonly userId: string;
-  }>;
   readonly rootSigningFingerprint: string;
   readonly runtime: ReturnType<Tearleads["runtime"]["input"]>;
   readonly signer: EngineOrgSigner;
@@ -56,7 +52,6 @@ export async function resolvePolicyReaderSigners(input: {
   const {
     apiBaseUrl,
     client,
-    directoryUsers,
     rootSigningFingerprint,
     runtime,
     signer,
@@ -73,6 +68,5 @@ export async function resolvePolicyReaderSigners(input: {
       userId,
     },
     client,
-    directoryUsers,
   });
 }

@@ -1,7 +1,4 @@
-import type {
-  EngineOrgDirectoryUserSummary,
-  EngineRemotePolicyHistorySignerInput,
-} from "@tearleads/core/engine-wasm";
+import type { EngineRemotePolicyHistorySignerInput } from "@tearleads/core/engine-wasm";
 import { computeUserIdentityBundleFingerprint } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import type { EngineClient } from "../../engine";
@@ -253,24 +250,22 @@ function addResolvedTargetSigners(
   }
 }
 
-async function importCandidatePolicySigner(
+async function importCallerRootPolicySigner(
   client: EngineClient,
-  user: {
-    readonly signingKeyFingerprint: string | null;
+  callerRootSigner: {
+    readonly signingKeyFingerprint: string;
     readonly userId: string;
   },
-  loadedDevices: Set<string>,
   push: PushPolicySigner,
 ): Promise<void> {
-  const expectedFp = readNonEmptyString(user.signingKeyFingerprint);
-  if (!expectedFp || loadedDevices.has(user.userId)) return;
-  loadedDevices.add(user.userId);
+  const expectedFp = readNonEmptyString(callerRootSigner.signingKeyFingerprint);
+  if (!expectedFp) return;
   const imported = await runEngineRemoteOrgWorkflow(client, {
     expectedSigningKeyFingerprint: expectedFp,
     operation: "importVerifiedUser",
     provenance: "observed",
     useCachedPin: true,
-    userId: user.userId,
+    userId: callerRootSigner.userId,
   }).catch(() => null);
   if (!imported) return;
   const signingPublicKeyBase64 = readNonEmptyString(
@@ -282,7 +277,7 @@ async function importCandidatePolicySigner(
   if (!signingPublicKeyBase64 || verifiedFp !== expectedFp) {
     return;
   }
-  push(user.userId, verifiedFp, signingPublicKeyBase64, "root");
+  push(callerRootSigner.userId, verifiedFp, signingPublicKeyBase64, "root");
 }
 
 export async function collectEnginePolicySigners(input: {
@@ -301,15 +296,11 @@ export async function collectEnginePolicySigners(input: {
     readonly userId: string;
   };
   readonly client: EngineClient;
-  readonly directoryUsers: ReadonlyArray<
-    Pick<EngineOrgDirectoryUserSummary, "signingKeyFingerprint" | "userId">
-  >;
   readonly resolvedTargets?:
     | ReadonlyMap<string, EngineResolvedUserTarget>
     | undefined;
 }): Promise<ReadonlyArray<EngineCollectedPolicySigner>> {
   const indexByKey = new Map<string, number>();
-  const loadedDevices = new Set<string>(input.resolvedTargets?.keys() ?? []);
   const signers: EngineCollectedPolicySigner[] = [];
   const push: PushPolicySigner = (
     userId,
@@ -350,18 +341,15 @@ export async function collectEnginePolicySigners(input: {
     );
   }
   addResolvedTargetSigners(input.resolvedTargets, push);
-  const candidates: ReadonlyArray<{
-    readonly signingKeyFingerprint: string | null;
-    readonly userId: string;
-  }> = [
-    {
-      signingKeyFingerprint: input.callerRootSigner.signingKeyFingerprint,
-      userId: input.callerRootSigner.userId,
-    },
-    ...input.directoryUsers,
-  ];
-  for (const user of candidates) {
-    await importCandidatePolicySigner(input.client, user, loadedDevices, push);
+  if (
+    !input.callerRootSigner.signingPublicKeyBase64 &&
+    !input.resolvedTargets?.has(input.callerRootSigner.userId)
+  ) {
+    await importCallerRootPolicySigner(
+      input.client,
+      input.callerRootSigner,
+      push,
+    );
   }
   return signers;
 }

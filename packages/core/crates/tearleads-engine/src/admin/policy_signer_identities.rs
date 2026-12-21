@@ -1,0 +1,306 @@
+//! Projection-commitment verification for unpinned principal policy signers.
+//!
+//! Shared by [`super::policy_history_step`] and [`super::roster_vouching_cache`]
+//! so both enforce the same authorizing-projection and non-self-vouching rules.
+
+use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::identity_pins::{
+    TrustedUserIdentityPin, get_trusted_user_identity_pin,
+};
+use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
+use super::roster_vouching::{assert_identity_commitment, find_projection_member};
+use super::roster_vouching_cache::StagedAdmissionCache;
+use super::roster_vouching_history::VerifiedMembersHistory;
+use crate::sync::SyncError;
+use crate::sync::named_identity::UnstoredIdentity;
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
+
+pub(super) fn knows_signer(
+    signers: &[PrincipalPolicySignerKey],
+    user_id: &str,
+    fingerprint: &str,
+) -> bool {
+    signers
+        .iter()
+        .any(|s| s.user_id == user_id && s.signing_key_fingerprint == fingerprint)
+}
+
+/// Projection entry for `user_id` inside `projection`.
+pub(super) fn projection_member<'a>(projection: &'a Value, user_id: &str) -> Option<&'a Value> {
+    projection
+        .as_array()?
+        .iter()
+        .find(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
+}
+
+/// Projections of all states inside a verified `externalAuthority` object.
+pub(super) fn external_authority_projections(
+    external_authority: Option<&Value>,
+) -> impl Iterator<Item = &Value> {
+    external_authority
+        .and_then(|ea| ea.get("states"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|state| state.get("projection"))
+}
+
+/// Authorizing projection for `entries[idx]`: the cited `externalAuthority` state's
+/// projection when `externalAuthority` is set, otherwise the preceding entry's
+/// projection (`entries[idx - 1]` or `prior_entries.last()`). Never returns
+/// `entries[idx]` itself, so genesis states cannot self-vouch.
+pub(super) fn authorizing_projection<'a>(
+    prior_entries: &'a [(String, Value)],
+    entries: &'a [Value],
+    idx: usize,
+    external_authority: Option<&'a Value>,
+) -> Option<&'a Value> {
+    let state = entries.get(idx)?.get("state")?;
+    if let Some(ea) = state.get("externalAuthority").filter(|v| v.is_object()) {
+        let ea_hash = ea.get("stateHash").and_then(Value::as_str);
+        let ea_ver = ea.get("version").and_then(Value::as_u64);
+        return external_authority?
+            .get("states")?
+            .as_array()?
+            .iter()
+            .find(|entry| {
+                entry.pointer("/head/stateHash").and_then(Value::as_str) == ea_hash
+                    && entry.pointer("/head/version").and_then(Value::as_u64) == ea_ver
+            })
+            .and_then(|entry| entry.get("projection"));
+    }
+    if idx > 0 {
+        return entries.get(idx - 1)?.get("projection");
+    }
+    prior_entries.last()?.1.get("projection")
+}
+
+/// Verifies every held (unpinned) signer against its authorizing projection, its
+/// root/device signing key citation, and every verified projection in `leaf_entries`
+/// or `external_authority` naming that signer.
+pub(super) fn check_held_signer_identities(
+    held: &[UnstoredIdentity],
+    leaf_entries: &[(String, Value)],
+    external_authority: Option<&Value>,
+) -> Result<(), SyncError> {
+    if held.is_empty() {
+        return Ok(());
+    }
+    let mismatch = |uid: &str, detail: &str| {
+        SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::HashMismatch,
+            format!("the identity served for policy signer {uid} {detail}"),
+        ))
+    };
+    let entries: Vec<Value> = leaf_entries.iter().map(|(_, e)| e.clone()).collect();
+    for (idx, entry) in entries.iter().enumerate() {
+        let Some(state) = entry.get("state") else {
+            continue;
+        };
+        let (Some(uid), Some(dev_id), Some(fp)) = (
+            state.get("signerUserId").and_then(Value::as_str),
+            state.get("signerDeviceId").and_then(Value::as_str),
+            state
+                .get("signerUserKeyFingerprint")
+                .and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Some(person) = held.iter().find(|p| p.user_id() == uid) else {
+            continue;
+        };
+        let expected_fp = authorizing_projection(&[], &entries, idx, external_authority)
+            .and_then(|proj| projection_member(proj, uid))
+            .and_then(|m| m.get("identityBundleFingerprint"))
+            .and_then(Value::as_str);
+        if !expected_fp.is_some_and(|expected| person.matches_identity(expected)) {
+            return Err(mismatch(uid, "does not match the authorizing policy"));
+        }
+        let signer_valid = match parse_artifact_signer(dev_id) {
+            ArtifactSigner::Root => person.root_signing_key_fingerprint() == fp,
+            ArtifactSigner::Device {
+                device_id,
+                state_hash,
+            } => person.resolves_device_signer(state_hash, device_id, fp),
+        };
+        if !signer_valid {
+            return Err(mismatch(
+                uid,
+                "does not authorize the key that signed the policy",
+            ));
+        }
+    }
+    for person in held {
+        let uid = person.user_id();
+        for proj in entries
+            .iter()
+            .filter_map(|e| e.get("projection"))
+            .chain(external_authority_projections(external_authority))
+        {
+            if let Some(member) = projection_member(proj, uid) {
+                let committed = member
+                    .get("identityBundleFingerprint")
+                    .and_then(Value::as_str);
+                if !committed.is_some_and(|fp| person.matches_identity(fp)) {
+                    return Err(mismatch(uid, "disagrees with a verified policy projection"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Retains only held signers who actually signed at least one entry in `leaf_entries`.
+pub(super) fn retain_used_held_signers(
+    held: &mut Vec<UnstoredIdentity>,
+    leaf_entries: &[(String, Value)],
+) {
+    let used: StringSet = leaf_entries
+        .iter()
+        .filter_map(|(_, entry)| entry.pointer("/state/signerUserId")?.as_str())
+        .map(str::to_owned)
+        .collect();
+    held.retain(|person| used.contains(person.user_id()));
+}
+
+/// Whether nobody who signed one of `entries` with a key that `signers` lacks is
+/// pinned here or held from a vouched read. This install cannot check their
+/// signatures then, which is no evidence against the server.
+pub(super) fn lacks_only_unpinned_signers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    entries: &[Value],
+    signers: &[PrincipalPolicySignerKey],
+    held: &[UnstoredIdentity],
+) -> bool {
+    let mut unknown = StringSet::new();
+    for state in entries.iter().filter_map(|entry| entry.get("state")) {
+        let (Some(uid), Some(fp)) = (
+            state.get("signerUserId").and_then(Value::as_str),
+            state
+                .get("signerUserKeyFingerprint")
+                .and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if !knows_signer(signers, uid, fp) {
+            let _ = unknown.insert(uid.to_owned());
+        }
+    }
+    !unknown.is_empty()
+        && unknown.iter().all(|user_id| {
+            !held.iter().any(|p| p.user_id() == user_id)
+                && matches!(
+                    get_trusted_user_identity_pin(storage, api_origin, user_id),
+                    Ok(None)
+                )
+        })
+}
+
+/// Marks staged signers of `entries` as corroborated ONLY when they are inductively
+/// named by an anchored prior state or an anchored `external_authority` state and
+/// match its committed `identityBundleFingerprint`. Returns the state hashes of all
+/// anchored entries.
+fn corroborate_history_signers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    cache: &mut StagedAdmissionCache,
+    entries: &[Value],
+    external_authority: Option<&Value>,
+    anchored_users: &mut StringSet,
+    anchored_external_hashes: Option<&StringSet>,
+) -> Result<StringSet, SyncError> {
+    let mut anchored_hashes = StringSet::new();
+    let mut prev_anchored = false;
+    for (idx, entry) in entries.iter().enumerate() {
+        let Some(state) = entry.get("state") else {
+            prev_anchored = false;
+            continue;
+        };
+        let Some(uid) = state.get("signerUserId").and_then(Value::as_str) else {
+            prev_anchored = false;
+            continue;
+        };
+        let entry_anchored = if anchored_users.contains(uid)
+            || cache.has_verified_durable_pin(storage, uid)?
+        {
+            let _ = anchored_users.insert(uid.to_owned());
+            true
+        } else if let Some(ea) = state.get("externalAuthority").filter(|v| v.is_object()) {
+            let ea_hash = ea.get("stateHash").and_then(Value::as_str);
+            let ea_anchored = ea_hash
+                .is_some_and(|h| anchored_external_hashes.is_some_and(|hashes| hashes.contains(h)));
+            if ea_anchored
+                && let Some(pin) = cache.known_pin(storage, uid)?
+                && let Some(member) = authorizing_projection(&[], entries, idx, external_authority)
+                    .and_then(|proj| find_projection_member(proj, uid))
+            {
+                assert_identity_commitment(cache.api_origin(), member, &pin)?;
+                cache.mark_corroborated(uid);
+                let _ = anchored_users.insert(uid.to_owned());
+                true
+            } else {
+                false
+            }
+        } else if idx > 0
+            && prev_anchored
+            && let Some(pin) = cache.known_pin(storage, uid)?
+            && let Some(member) = entries
+                .get(idx - 1)
+                .and_then(|prev| prev.get("projection"))
+                .and_then(|proj| find_projection_member(proj, uid))
+        {
+            assert_identity_commitment(cache.api_origin(), member, &pin)?;
+            cache.mark_corroborated(uid);
+            let _ = anchored_users.insert(uid.to_owned());
+            true
+        } else {
+            false
+        };
+        if entry_anchored && let Some(hash) = state.get("stateHash").and_then(Value::as_str) {
+            let _ = anchored_hashes.insert(hash.to_owned());
+        }
+        prev_anchored = entry_anchored;
+    }
+    Ok(anchored_hashes)
+}
+
+/// Corroborates the vouched recipient chain and inductively anchored signers of
+/// `members` (and its verified `Admins` external authority) before committing pins.
+pub(super) fn corroborate_vouched_signers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    cache: &mut StagedAdmissionCache,
+    members: &VerifiedMembersHistory,
+    vouched_pins: &[TrustedUserIdentityPin],
+) -> Result<(), SyncError> {
+    let mut anchored = StringSet::new();
+    if let Some((founder_uid, _)) = &members.verified_founder {
+        let _ = anchored.insert(founder_uid.clone());
+    }
+    for pin in vouched_pins {
+        cache.record_corroborated_pin(pin);
+        let _ = anchored.insert(pin.user_id.clone());
+    }
+    let admins_anchored = match &members.admins_entries {
+        Some(entries) => Some(corroborate_history_signers(
+            storage,
+            cache,
+            entries,
+            None,
+            &mut anchored,
+            None,
+        )?),
+        None => None,
+    };
+    let _ = corroborate_history_signers(
+        storage,
+        cache,
+        &members.entries,
+        members.external_authority.as_ref(),
+        &mut anchored,
+        admins_anchored.as_ref(),
+    )?;
+    Ok(())
+}

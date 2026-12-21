@@ -5,10 +5,8 @@ import type { Tearleads } from "../../Tearleads";
 import { callerDeviceSignerOf, type EngineOrgSigner } from "./engineOrgSigner";
 import {
   collectEnginePolicySigners,
-  type EngineResolvedUserTarget,
   loadEnginePrincipalPolicyHistory,
   parseEngineOrgAuthorityDescriptor,
-  resolveEngineUserEncryptionTarget,
 } from "./enginePolicyResolution";
 
 export interface EngineLeaveMembersHead {
@@ -52,37 +50,14 @@ function resolveDirectMembersHead(
   };
 }
 
-async function resolveDirectoryUserTargets(input: {
-  readonly apiBaseUrl?: string | undefined;
-  readonly client: EngineClient;
-  readonly directoryUsers: EngineOrgReadModelResult["directoryUsers"];
-}): Promise<Map<string, EngineResolvedUserTarget>> {
-  const resolvedTargets = new Map<string, EngineResolvedUserTarget>();
-  for (const user of input.directoryUsers) {
-    const resolved = await resolveEngineUserEncryptionTarget({
-      apiBaseUrl: input.apiBaseUrl,
-      cache: resolvedTargets,
-      client: input.client,
-      expectedSigningKeyFingerprint: user.signingKeyFingerprint,
-      useCachedPin: true,
-      userId: user.userId,
-    }).catch(() => null);
-    if (resolved) {
-      resolvedTargets.set(user.userId, resolved);
-    }
-  }
-  return resolvedTargets;
-}
-
 async function collectMembersHeadSigners(input: {
   readonly apiBaseUrl?: string | undefined;
   readonly client: EngineClient;
-  readonly directoryUsers: EngineOrgReadModelResult["directoryUsers"];
   readonly signer: EngineOrgSigner;
   readonly tearleads: Tearleads;
   readonly userId: string;
 }) {
-  const { apiBaseUrl, client, directoryUsers, tearleads, userId } = input;
+  const { apiBaseUrl, client, tearleads, userId } = input;
   const runtime = tearleads.runtime.input();
   const signingKeyPair =
     runtime.crypto.signingKeyPair ?? tearleads.identity.signingKeyPair;
@@ -90,11 +65,6 @@ async function collectMembersHeadSigners(input: {
     runtime.crypto.signingFingerprint ??
     tearleads.identity.signingFingerprint ??
     "";
-  const resolvedTargets = await resolveDirectoryUserTargets({
-    apiBaseUrl,
-    client,
-    directoryUsers,
-  });
 
   return collectEnginePolicySigners({
     apiBaseUrl,
@@ -107,8 +77,6 @@ async function collectMembersHeadSigners(input: {
       userId,
     },
     client,
-    directoryUsers,
-    resolvedTargets,
   });
 }
 
@@ -144,7 +112,6 @@ export async function resolveEngineOrganizationMembersHead(input: {
   const signers = await collectMembersHeadSigners({
     apiBaseUrl,
     client,
-    directoryUsers: readModel?.directoryUsers ?? [],
     signer,
     tearleads,
     userId,

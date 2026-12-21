@@ -1,10 +1,7 @@
 import type { EngineRemotePolicyHistorySignerInput } from "@tearleads/core/engine-wasm";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
-import {
-  type OrgMutationEnv,
-  resolveTargetsForUsers,
-} from "./engineOrgMutationEnv";
+import type { OrgMutationEnv } from "./engineOrgMutationEnv";
 import { callerDeviceSignerOf } from "./engineOrgSigner";
 import {
   canonicalGroupNameKey,
@@ -14,7 +11,6 @@ import {
   loadEnginePrincipalPolicyBundle,
   openEngineGroupName,
   parseEngineOrgAuthorityDescriptor,
-  resolveEngineUserEncryptionTarget,
 } from "./enginePolicyResolution";
 
 export interface LoadedOrgAndAdminsBundles {
@@ -36,72 +32,21 @@ async function collectSignersForEnv(
       userId: env.userId,
     },
     client: env.client,
-    directoryUsers: env.readModel.directoryUsers,
     resolvedTargets: env.targetCache,
   });
-}
-
-function isMissingSignerKeyError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    error.message.includes("signer public key is unavailable")
-  );
-}
-
-async function resolveAdminTargetsForEnv(env: OrgMutationEnv): Promise<void> {
-  const memberGroupId = env.readModel.state?.memberGroupId ?? null;
-  const adminGroupIds = new Set(
-    env.readModel.groups
-      .filter((g) => g.isBuiltin && g.groupId !== memberGroupId)
-      .map((g) => g.groupId),
-  );
-  const userIds = new Set<string>([env.userId]);
-  for (const member of env.readModel.groupMembers) {
-    if (adminGroupIds.has(member.groupId)) {
-      userIds.add(member.userId);
-    }
-  }
-  await resolveTargetsForUsers(env, [...userIds]);
-}
-
-async function resolveRemainingDirectoryTargetsBestEffort(
-  env: OrgMutationEnv,
-): Promise<void> {
-  for (const user of env.readModel.directoryUsers) {
-    if (env.targetCache.has(user.userId)) continue;
-    await resolveEngineUserEncryptionTarget({
-      apiBaseUrl: env.apiBaseUrl,
-      cache: env.targetCache,
-      client: env.client,
-      expectedSigningKeyFingerprint: user.signingKeyFingerprint,
-      useCachedPin: true,
-      userId: user.userId,
-    }).catch(() => null);
-  }
 }
 
 export async function loadOrgAndAdminsBundles(
   env: OrgMutationEnv,
 ): Promise<LoadedOrgAndAdminsBundles> {
-  await resolveAdminTargetsForEnv(env);
-  let signers = await collectSignersForEnv(env);
-  const loadOrg = () =>
-    loadEnginePrincipalPolicyBundle({
-      client: env.client,
-      organizationId: env.organizationId,
-      principalId: env.organizationId,
-      principalType: "organization",
-      signers,
-    });
-  let orgBundle: PrincipalPolicyBundleResponse;
-  try {
-    orgBundle = await loadOrg();
-  } catch (error: unknown) {
-    if (!isMissingSignerKeyError(error)) throw error;
-    await resolveRemainingDirectoryTargetsBestEffort(env);
-    signers = await collectSignersForEnv(env);
-    orgBundle = await loadOrg();
-  }
+  const signers = await collectSignersForEnv(env);
+  const orgBundle = await loadEnginePrincipalPolicyBundle({
+    client: env.client,
+    organizationId: env.organizationId,
+    principalId: env.organizationId,
+    principalType: "organization",
+    signers,
+  });
   const descriptor = parseEngineOrgAuthorityDescriptor(
     orgBundle.currentPayload.ciphertext,
   );

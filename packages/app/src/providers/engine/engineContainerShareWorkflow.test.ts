@@ -395,8 +395,8 @@ describe("engineContainerShareWorkflow", () => {
     returnMalformedHead = false;
     expect(await invokeGroupShare("Admins", "write")).toBe(true);
 
-    // Null-fingerprint directory user MUST NEVER be imported or added as signer!
-    expect(importedUserIds).not.toContain("user-unpinned");
+    // Directory users MUST NEVER be imported or pinned before policy history verification!
+    expect(importedUserIds).toEqual([]);
 
     const loadHistoryCmd = harness.commands.find(
       (c) =>
@@ -408,7 +408,7 @@ describe("engineContainerShareWorkflow", () => {
       loadHistoryCmd.input.operation === "loadPolicyHistory"
     ) {
       expect(loadHistoryCmd.input.pinnedStateHash).toBe("c".repeat(64));
-      expect(loadHistoryCmd.input.signers).toHaveLength(3);
+      expect(loadHistoryCmd.input.signers).toHaveLength(2);
       const aliceRootSigner = loadHistoryCmd.input.signers?.find(
         (s) =>
           s.userId === "user-alice" &&
@@ -424,6 +424,9 @@ describe("engineContainerShareWorkflow", () => {
             s.signingKeyFingerprint !== alice.signingFingerprint,
         ),
       ).toBe(true);
+      expect(loadHistoryCmd.input.signers?.map((s) => s.userId)).not.toContain(
+        "user-peer",
+      );
       expect(loadHistoryCmd.input.signers?.map((s) => s.userId)).not.toContain(
         "user-unpinned",
       );

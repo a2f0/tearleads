@@ -49,7 +49,7 @@ impl DeviceChainPager {
     }
 
     /// Whether the server has not sent a page yet.
-    pub(super) const fn is_at_first_page(&self) -> bool {
+    pub(crate) const fn is_at_first_page(&self) -> bool {
         self.page_count == 0
     }
 

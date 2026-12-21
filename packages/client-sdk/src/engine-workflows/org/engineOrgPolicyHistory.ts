@@ -58,7 +58,6 @@ async function openPolicyHistoryReader({
     ...reader,
     apiBaseUrl,
     client,
-    directoryUsers: readModel.directoryUsers,
   });
   return { organizationId, readModel, signers };
 }

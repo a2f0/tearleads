@@ -19,6 +19,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
 use super::http::AdminHttpClient;
+use super::policy_signer_identities::{authorizing_projection, external_authority_projections};
 use super::roster_vouching::{
     assert_admission_signer_matches, assert_identity_commitment, find_projection_member,
 };
@@ -38,6 +39,7 @@ pub(super) struct StagedAdmissionCache {
     now_iso: String,
     durable_pins: StringMap<Option<TrustedUserIdentityPin>>,
     staged_pins: StringMap<TrustedUserIdentityPin>,
+    corroborated: StringSet,
     chains: StringMap<Option<Arc<StagedVerifiedDeviceChain>>>,
 }
 
@@ -48,6 +50,7 @@ impl StagedAdmissionCache {
             now_iso,
             durable_pins: StringMap::new(),
             staged_pins: StringMap::new(),
+            corroborated: StringSet::new(),
             chains: StringMap::new(),
         }
     }
@@ -139,28 +142,93 @@ impl StagedAdmissionCache {
     /// Forgets identities that nobody vouched for, so that a later recipient's
     /// success does not pin them.
     pub(super) fn forget_staged(&mut self) {
+        self.corroborated.clear();
         for user_id in std::mem::take(&mut self.staged_pins).keys() {
             let _ = self.chains.remove(user_id);
         }
     }
 
-    /// Persists all staged `Observed` pins atomically after vouching succeeds.
+    pub(super) fn known_pin<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        user_id: &str,
+    ) -> Result<Option<TrustedUserIdentityPin>, SyncError> {
+        if let Some(cached) = self.durable_pins.get(user_id) {
+            if let Some(pin) = cached {
+                return Ok(Some(pin.clone()));
+            }
+        } else {
+            let durable = get_trusted_user_identity_pin(storage, &self.api_origin, user_id)?;
+            let _ = self
+                .durable_pins
+                .insert(user_id.to_owned(), durable.clone());
+            if let Some(pin) = durable {
+                return Ok(Some(pin));
+            }
+        }
+        Ok(self.staged_pins.get(user_id).cloned())
+    }
+
+    pub(super) fn has_verified_durable_pin<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        user_id: &str,
+    ) -> Result<bool, SyncError> {
+        Ok(self
+            .known_pin(storage, user_id)?
+            .is_some_and(|pin| pin.provenance >= IdentityPinProvenance::Link))
+    }
+
+    /// Marks an already-staged user as corroborated against a verified projection.
+    pub(super) fn mark_corroborated(&mut self, user_id: &str) {
+        if self.staged_pins.contains_key(user_id) {
+            let _ = self.corroborated.insert(user_id.to_owned());
+        }
+    }
+
+    /// Records a vouched pin for commit unless a durable pin already exists.
+    pub(super) fn record_corroborated_pin(&mut self, pin: &TrustedUserIdentityPin) {
+        if self
+            .durable_pins
+            .get(&pin.user_id)
+            .is_some_and(Option::is_some)
+        {
+            return;
+        }
+        if !self.staged_pins.contains_key(&pin.user_id) {
+            let _ = self.staged_pins.insert(pin.user_id.clone(), pin.clone());
+        }
+        let _ = self.corroborated.insert(pin.user_id.clone());
+    }
+
+    /// Persists ONLY corroborated staged `Observed` pins atomically after vouching
+    /// succeeds, and drops any uncorroborated staged identities.
     pub(super) fn commit_staged_pins<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
     ) -> Result<(), SyncError> {
-        if self.staged_pins.is_empty() {
+        let to_commit: Vec<TrustedUserIdentityPin> = self
+            .staged_pins
+            .iter()
+            .filter(|(uid, _)| self.corroborated.contains(uid.as_str()))
+            .map(|(_, pin)| pin.clone())
+            .collect();
+        if to_commit.is_empty() {
+            self.forget_staged();
             return Ok(());
         }
         run_in_savepoint(storage, "commit_vouched_pins", |tx| {
-            for pin in self.staged_pins.values() {
+            for pin in &to_commit {
                 let _ = upsert_trusted_user_identity_pin(tx, pin)?;
             }
             Ok(())
         })?;
-        for (user_id, pin) in std::mem::take(&mut self.staged_pins) {
+        for pin in to_commit {
+            let user_id = pin.user_id.clone();
+            let _ = self.staged_pins.remove(&user_id);
             let _ = self.durable_pins.insert(user_id, Some(pin));
         }
+        self.forget_staged();
         Ok(())
     }
 }
@@ -197,9 +265,10 @@ pub(super) fn pin_bundle_fingerprint(
 }
 
 /// Resolves signer keys for `entries` into `signers`. Whenever an unpinned
-/// signer appears in any prior or current projection across `prior_entries` and
-/// `entries[..=idx]`, enforces its committed `identityBundleFingerprint` before
-/// trusting its server-served key.
+/// signer appears in its authorizing projection (including cited `external_authority`)
+/// or any projection across `prior_entries`, `entries[..=idx]`, and `external_authority`,
+/// enforces its committed `identityBundleFingerprint` before trusting its server-served key.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn populate_staged_signers_for_entries<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
@@ -207,6 +276,7 @@ pub(super) fn populate_staged_signers_for_entries<S, H, K>(
     signers: &mut Vec<PrincipalPolicySignerKey>,
     prior_entries: &[(String, Value)],
     entries: &[Value],
+    external_authority: Option<&Value>,
 ) -> Result<(), SyncError>
 where
     S: StoragePort + ?Sized,
@@ -239,15 +309,27 @@ where
             continue;
         };
         if pin.provenance < IdentityPinProvenance::Link {
-            for prior in prior_entries
+            let cites_ea = state.get("externalAuthority").is_some_and(Value::is_object);
+            if cites_ea && external_authority.is_some() {
+                let auth_member =
+                    authorizing_projection(prior_entries, entries, idx, external_authority)
+                        .and_then(|proj| find_projection_member(proj, uid));
+                let Some(member) = auth_member else {
+                    return Err(SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::HashMismatch,
+                        "Members external authority does not name signer",
+                    )));
+                };
+                assert_identity_commitment(cache.api_origin(), member, &pin)?;
+            }
+            for proj in prior_entries
                 .iter()
                 .map(|(_, entry)| entry)
                 .chain(entries.iter().take(idx + 1))
+                .filter_map(|e| e.get("projection"))
+                .chain(external_authority_projections(external_authority))
             {
-                if let Some(member) = prior
-                    .get("projection")
-                    .and_then(|proj| find_projection_member(proj, uid))
-                {
+                if let Some(member) = find_projection_member(proj, uid) {
                     assert_identity_commitment(cache.api_origin(), member, &pin)?;
                 }
             }

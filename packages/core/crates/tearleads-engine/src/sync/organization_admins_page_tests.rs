@@ -425,14 +425,12 @@ fn what_a_former_admin_signed_stays_valid() {
     let newest = install.next_directory(alice, &directory, &[alice], &without_eve.head);
     install.serve_directory(&[&directory, &newest]);
     let server = &mut install.server;
-    server.register_user(&install.eve);
     server.register_user(&dave);
     server.register_policy("group", ADMIN_GRP, &[&founding, &with_eve, &without_eve]);
     server.register_policy("group", MEMBER_GRP, &[&first, &members]);
     install.on_a_new_device();
 
-    // The directory keeps the people who have left, and so their keys. Without
-    // hers nothing is stored, and nobody is accused.
+    // Without Eve's identity served by the server, nothing is stored, and nobody is accused.
     let unknown = install.load(MEMBER_GRP, false).unwrap_err().to_string();
     assert!(
         unknown.contains("signer public key is unavailable"),
@@ -440,7 +438,10 @@ fn what_a_former_admin_signed_stays_valid() {
     );
     assert_eq!(install.checkpoint(MEMBER_GRP), None);
 
-    let loaded = install.load(MEMBER_GRP, true).unwrap();
+    // Once the server serves Eve's identity, PolicyHistoryReadStep verifies her
+    // against the historical Admins state without the page sending directory users.
+    install.server.register_user(&install.eve);
+    let loaded = install.load(MEMBER_GRP, false).unwrap();
     assert_eq!(loaded.summary.head.state_hash, members.head.state_hash);
     assert_eq!(loaded.role, GroupRole::Members);
     assert_eq!(install.checkpoint(ADMIN_GRP), Some(3));
