@@ -57,13 +57,17 @@ export function useOrgManagerRevokeGrant(input: {
       }
 
       await runScopedOrgMutation({
-        formatError: () =>
-          formatRevokeGrantError(grant, {
-            currentUserId,
-            directory,
-            groups,
-            profileDisplayNamesByUserId,
-          }),
+        formatError: (error) =>
+          formatRevokeGrantError(
+            grant,
+            {
+              currentUserId,
+              directory,
+              groups,
+              profileDisplayNamesByUserId,
+            },
+            error,
+          ),
         isOperationActive,
         logError,
         operationOrganizationId: organizationId,

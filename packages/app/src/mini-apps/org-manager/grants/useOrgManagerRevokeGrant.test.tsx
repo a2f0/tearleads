@@ -6,6 +6,9 @@ import {
   type OrganizationGroupContainers,
   type OrganizationGroupSummary,
   type OrganizationUserDetail,
+  PendingPrincipalMutationError,
+  PrincipalMutationOutcomeUnknownError,
+  UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
 import {
   act,
@@ -24,6 +27,7 @@ import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManage
 import { useOrgManagerMutations } from "../hooks/useOrgManagerMutations";
 import { useOrgManagerRevokeGrant } from "../hooks/useOrgManagerRevokeGrant";
 import { ORG_MANAGER_LABELS } from "../labels";
+import { makeDirectoryUser, makeGrant } from "./grantFixtures.testUtils";
 import { RevokeGrantConfirmationDialog } from "./RevokeGrantConfirmationDialog";
 import { useRevokeGrantConfirmation } from "./useRevokeGrantConfirmation";
 
@@ -35,34 +39,15 @@ afterEach(() => {
   mock.restore();
 });
 
-const bobGrant: OrganizationContainerGrant = {
-  accessLevel: "write",
-  containerDisplayName: "Roadmap",
-  containerId: "container-1",
-  createdAt: "2026-05-20T12:00:00.000Z",
-  depth: 0,
-  groupId: null,
-  groupName: null,
-  isBuiltin: false,
-  metadataAccessEpoch: 1,
-  metadataAccessStateHash: "access-state-hash",
-  metadataDocumentId: null,
-  parentId: null,
-  signingKeyFingerprint: null,
-  subjectId: "user-bob",
-  subjectType: "user",
-  updatedAt: "2026-05-20T12:00:00.000Z",
-  userId: "user-bob",
-};
+const bobGrant = makeGrant();
 
-const editorsGrant: OrganizationContainerGrant = {
-  ...bobGrant,
+const editorsGrant = makeGrant({
   groupId: "group-editors",
   groupName: "Editors",
   subjectId: "group-editors",
   subjectType: "group",
   userId: null,
-};
+});
 
 function createStateBox<T>(initial: T) {
   let value = initial;
@@ -99,53 +84,19 @@ function createHarness(options: {
   });
   const groupContainersState =
     createStateBox<OrganizationGroupContainers | null>({
-      containers: [
-        {
-          accessLevel: "write",
-          containerDisplayName: "Roadmap",
-          containerId: "container-1",
-          createdAt: "2026-05-20T12:00:00.000Z",
-          depth: 0,
-          isBuiltin: false,
-          metadataAccessEpoch: 1,
-          metadataAccessStateHash: "access-state-hash",
-          metadataDocumentId: null,
-          parentId: null,
-          updatedAt: "2026-05-20T12:00:00.000Z",
-        },
-      ],
+      containers: [editorsGrant],
       groupId: "group-editors",
       organizationId: "org-1",
     });
   const userDetailState = createStateBox<OrganizationUserDetail | null>({
-    grants: {
-      directGrants: [bobGrant],
-      groupGrants: [editorsGrant],
-    },
+    grants: { directGrants: [bobGrant], groupGrants: [editorsGrant] },
     groups: [],
     organizationId: "org-1",
-    user: {
-      createdAt: "2026-05-20T12:00:00.000Z",
-      disabledAt: null,
-      disabledByUserId: null,
-      encapsulationKeyFingerprint: "enc",
-      isPersonalOrganizationOwner: false,
-      isSelf: false,
-      joinedAt: "2026-05-20T12:00:00.000Z",
-      leaveRequest: null,
-      profileDocumentId: null,
-      signingKeyFingerprint: "sig",
-      status: "active",
-      twoFactorRequired: false,
-      updatedAt: "2026-05-20T12:00:00.000Z",
-      userId: "user-bob",
-    },
+    user: makeDirectoryUser(),
   });
-
-  function Wrapper({ children }: PropsWithChildren) {
-    return <LogProvider diagnostics={diagnostics}>{children}</LogProvider>;
-  }
-
+  const Wrapper = ({ children }: PropsWithChildren) => (
+    <LogProvider diagnostics={diagnostics}>{children}</LogProvider>
+  );
   const hook = renderHook(
     () =>
       useOrgManagerRevokeGrant({
@@ -266,6 +217,27 @@ test("failed group grant revocation warns that the group still has access", asyn
   );
 });
 
+for (const journalError of [
+  new PendingPrincipalMutationError(),
+  new PrincipalMutationOutcomeUnknownError(),
+  new UnreadablePrincipalMutationError("record-1", "format"),
+]) {
+  test(`group grant revocation preserves ${journalError.name} without contradicting pending policy recovery`, async () => {
+    const harness = createHarness({
+      revokeGrant: async () => {
+        throw journalError;
+      },
+    });
+
+    await act(async () => {
+      await harness.revokeGrant(editorsGrant);
+    });
+
+    expect(harness.error).toBe(journalError.message);
+    expect(harness.capturedErrors).toEqual([journalError]);
+  });
+}
+
 test("failed grant revocation ignores stale scopes and clears after a successful retry", async () => {
   let active = true;
   let shouldFail = true;
@@ -311,15 +283,9 @@ test("failed grant revocation ignores stale scopes and clears after a successful
 });
 
 test("useOrgManagerMutations forwards profile names to revokeGrant failure copy", async () => {
-  spyOn(identityLinks, "useIdentityLinks").mockReturnValue({
-    createLink: async () => "unused",
-    createLinkFor: async () => null,
-    linkFromToken: (token) => token,
-    resolveVerified: async () => null,
-    verifyLink: async () => {
-      throw new Error("unused");
-    },
-  });
+  spyOn(identityLinks, "useIdentityLinks").mockReturnValue(
+    {} as ReturnType<typeof identityLinks.useIdentityLinks>,
+  );
   const errorState = createStateBox<string | null>(null);
   const noop = () => undefined;
   const scope = { organizationId: "org-1" };

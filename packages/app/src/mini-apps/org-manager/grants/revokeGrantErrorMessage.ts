@@ -1,7 +1,10 @@
-import type {
-  OrganizationContainerGrant,
-  OrganizationDirectory,
-  OrganizationGroupSummary,
+import {
+  type OrganizationContainerGrant,
+  type OrganizationDirectory,
+  type OrganizationGroupSummary,
+  PendingPrincipalMutationError,
+  PrincipalMutationOutcomeUnknownError,
+  UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
 import { groupSignedName } from "../labels";
 
@@ -22,6 +25,19 @@ type RevokeGrantTarget = Pick<
   OrganizationContainerGrant,
   "groupId" | "groupName" | "subjectId" | "subjectType" | "userId"
 >;
+
+function isPolicyJournalError(
+  error: unknown,
+): error is
+  | PendingPrincipalMutationError
+  | PrincipalMutationOutcomeUnknownError
+  | UnreadablePrincipalMutationError {
+  return (
+    error instanceof PendingPrincipalMutationError ||
+    error instanceof PrincipalMutationOutcomeUnknownError ||
+    error instanceof UnreadablePrincipalMutationError
+  );
+}
 
 function nonEmptyTrimmed(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -67,12 +83,18 @@ function resolveUserGrantSubject(
 
 /**
  * Formats the error shown when revoking a folder grant fails so the user
- * immediately knows access was not removed and can try again.
+ * immediately knows access was not removed and can try again, while preserving
+ * policy-journal errors whose outcome may be pending or unknown.
  */
 export function formatRevokeGrantError(
   grant: RevokeGrantTarget,
   context: RevokeGrantErrorContext = {},
+  error?: unknown,
 ): string {
+  if (isPolicyJournalError(error)) {
+    return error.message;
+  }
+
   if (grant.subjectType === "group") {
     const target =
       resolveGroupGrantTargetName(grant, context.groups) ?? "This group";
