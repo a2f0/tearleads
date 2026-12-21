@@ -1,0 +1,261 @@
+import { expect, test } from "bun:test";
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type {
+  EngineClient,
+  EngineClientCommand,
+  EngineClientCommandResult,
+} from "../../engine";
+import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
+import { makeDocumentsRuntime } from "./replaceableEngine.testUtils";
+
+const LOCAL_ID = "local-note-1";
+const DOC_ID = "doc-note-1";
+
+function createSyncingEngine(initialText: string) {
+  let diskText = initialText;
+  let openCount = 0;
+  let closeCount = 0;
+  let isOpen = false;
+  let pendingDocSync = false;
+  const syncStatusListeners = new Set<(status: EngineWasmSyncStatus) => void>();
+
+  const buildStatus = (): EngineWasmSyncStatus => ({
+    authenticated: true,
+    credentialsInstalled: true,
+    effects: [],
+    lastLaneErrors: {},
+    lastWorkflowResult: null,
+    lifecycle: "active",
+    pendingAttachmentSyncs: [],
+    pendingDocumentSyncs: pendingDocSync
+      ? [{ documentId: DOC_ID, localId: LOCAL_ID }]
+      : [],
+    pendingHttpRequestId: pendingDocSync ? 1 : null,
+    primaryAttention: null,
+    realtimeState: "disconnected",
+    treeReady: true,
+  });
+
+  const emitSyncStatus = () => {
+    const status = buildStatus();
+    for (const listener of [...syncStatusListeners]) listener(status);
+  };
+
+  let onSyncRequested: (() => void) | null = null;
+
+  const client: EngineClient = {
+    close: async () => undefined,
+    deleteDatabase: async () => undefined,
+    dispatch: async (
+      command: EngineClientCommand,
+    ): Promise<EngineClientCommandResult> => {
+      await Promise.resolve();
+      switch (command.method) {
+        case "openDocumentSession":
+          openCount += 1;
+          isOpen = true;
+          return {
+            kind: "documentSessionSnapshot",
+            snapshot: {
+              attachments: [],
+              calendarChanged: false,
+              canWrite: true,
+              contactChanged: false,
+              containerId: "ctr-inside",
+              deferInitialUpdate: false,
+              documentId: DOC_ID,
+              documentKind: "note",
+              effectiveAccessLevel: "write",
+              fieldValidationIssues: [],
+              hasPendingLocalWrites: false,
+              icon: null,
+              localId: LOCAL_ID,
+              pendingBaseVersion: "{}",
+              queuedUpdateId: null,
+              relinkedElsewhere: false,
+              rows: [],
+              seedTag: null,
+              structuredFields: {},
+              text: diskText,
+              title: diskText,
+              unsavedLocalEdits: false,
+              versionVector: "v1",
+              writeAccess: "writable",
+            },
+          };
+        case "closeDocumentSession":
+          closeCount += 1;
+          isOpen = false;
+          return {
+            kind: "documentSessionClosed",
+            result: {
+              closed: true,
+              discardedUnsavedEdits: false,
+              localId: LOCAL_ID,
+            },
+          };
+        case "syncRequestDocumentSync":
+          pendingDocSync = true;
+          onSyncRequested?.();
+          return { kind: "syncStatus", status: buildStatus() };
+        case "syncRequestAttachmentSync":
+        case "syncStatus":
+          return { kind: "syncStatus", status: buildStatus() };
+        default:
+          throw new Error(`Unexpected command: ${command.method}`);
+      }
+    },
+    getRevisions: async () => [],
+    getSnapshot: (slice) => ({
+      error: null,
+      revision: null,
+      slice,
+      state: null,
+      status: "loading",
+    }),
+    onEngineRestart: () => () => undefined,
+    onSyncError: () => () => undefined,
+    onSyncStatus: (listener) => {
+      syncStatusListeners.add(listener);
+      return () => {
+        syncStatusListeners.delete(listener);
+      };
+    },
+    refreshSlice: async () => {
+      throw new Error("not used");
+    },
+    subscribe: () => () => undefined,
+    terminateNow: () => undefined,
+  };
+
+  return {
+    client,
+    completeRemoteSync(nextText: string) {
+      diskText = nextText;
+      pendingDocSync = false;
+      emitSyncStatus();
+    },
+    get closeCount() {
+      return closeCount;
+    },
+    get isOpen() {
+      return isOpen;
+    },
+    get openCount() {
+      return openCount;
+    },
+    setOnSyncRequested(fn: () => void) {
+      onSyncRequested = fn;
+    },
+  };
+}
+
+async function flushMicrotasks(turns = 8): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function openSyncStore(initialText = "in Inside") {
+  const fake = createSyncingEngine(initialText);
+  const store = getOrCreateEngineDocumentStore(
+    fake.client,
+    LOCAL_ID,
+    makeDocumentsRuntime(),
+    { containerId: "ctr-inside", documentId: DOC_ID },
+  );
+  return { fake, store };
+}
+
+test("unretained requestRemoteSyncAndWait refreshes snapshot after sync and closes cleanly", async () => {
+  const { fake, store } = openSyncStore();
+
+  // Calling ensureInitialized() first mirrors `readDocument`: the unretained
+  // microtask close may already be in flight when requestRemoteSyncAndWait starts.
+  expect(await store.ensureInitialized()).toBe(true);
+  expect(store.getSnapshot().text).toBe("in Inside");
+
+  let syncRequested = false;
+  fake.setOnSyncRequested(() => {
+    syncRequested = true;
+  });
+  const syncPromise = store.requestRemoteSyncAndWait(
+    new AbortController().signal,
+  );
+  await flushMicrotasks();
+  expect(syncRequested).toBe(true);
+  expect(fake.isOpen).toBe(true);
+  const closesDuringWait = fake.closeCount;
+
+  // Additional microtasks must NOT close the held session while sync is in flight.
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(true);
+  expect(fake.closeCount).toBe(closesDuringWait);
+
+  fake.completeRemoteSync("written without Bob");
+  expect(await syncPromise).toBe(true);
+  expect(store.getSnapshot().text).toBe("written without Bob");
+
+  // Once requestRemoteSyncAndWait finishes, the unretained session closes.
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(false);
+  expect(fake.closeCount).toBe(closesDuringWait + 1);
+});
+
+test("unretained requestRemoteSyncAndWait from idle never closes mid-wait and refreshes snapshot", async () => {
+  const { fake, store } = openSyncStore();
+
+  const syncPromise = store.requestRemoteSyncAndWait(
+    new AbortController().signal,
+  );
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(true);
+  expect(fake.closeCount).toBe(0);
+
+  fake.completeRemoteSync("written without Bob");
+  expect(await syncPromise).toBe(true);
+  expect(store.getSnapshot().text).toBe("written without Bob");
+
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(false);
+  expect(fake.closeCount).toBe(1);
+});
+
+test("unretained requestRemoteSyncAndWait releases and closes cleanly when aborted mid-wait", async () => {
+  const { fake, store } = openSyncStore();
+
+  const controller = new AbortController();
+  const syncPromise = store.requestRemoteSyncAndWait(controller.signal);
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(true);
+
+  controller.abort();
+  expect(await syncPromise).toBe(false);
+
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(false);
+  expect(fake.closeCount).toBe(1);
+});
+
+test("retained requestRemoteSyncAndWait refreshes snapshot without closing the retained session", async () => {
+  const { fake, store } = openSyncStore();
+  const release = store.retainSession();
+  expect(await store.ensureInitialized()).toBe(true);
+
+  const syncPromise = store.requestRemoteSyncAndWait(
+    new AbortController().signal,
+  );
+  await flushMicrotasks();
+  fake.completeRemoteSync("written without Bob");
+  expect(await syncPromise).toBe(true);
+  expect(store.getSnapshot().text).toBe("written without Bob");
+
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(true);
+  expect(fake.closeCount).toBe(0);
+
+  release();
+  await flushMicrotasks();
+  expect(fake.isOpen).toBe(false);
+  expect(fake.closeCount).toBe(1);
+});

@@ -4,7 +4,6 @@
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::containers::get_container_tombstone;
-use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::{
@@ -232,10 +231,13 @@ impl WasmSyncRuntime {
                     any_succeeded = true;
                     any_full_rescan |= step.applied
                         && is_full_rescan_revalidation(lane.entry.revalidation_revision.as_deref());
+                    let lane_completed = step.applied && lane.entry.outcome.lane_failure.is_none();
                     self.enqueue_discovered_document_followups(
                         &mut storage,
                         &app_kind,
+                        &lane.entry.container_id,
                         &lane.entry.outcome.discovered_document_ids,
+                        lane_completed,
                     );
                     self.engine
                         .settle_lane(&lane.admitted_key, lane.admitted_token);
@@ -294,13 +296,18 @@ impl WasmSyncRuntime {
         &mut self,
         storage: &mut S,
         app_kind: &str,
+        container_id: &str,
         discovered_ids: &[String],
+        lane_completed: bool,
     ) {
+        self.engine.enqueue_document_lane_followups(
+            storage,
+            app_kind,
+            container_id,
+            discovered_ids,
+            lane_completed,
+        );
         for doc_id in discovered_ids {
-            if let Ok(Some(doc)) = find_document_by_server_id(storage, app_kind, doc_id) {
-                self.engine
-                    .request_document_sync(doc.local_id, doc_id.clone());
-            }
             if get_local_intent(storage, LocalIntentLane::DocumentPlacement, doc_id)
                 .ok()
                 .flatten()

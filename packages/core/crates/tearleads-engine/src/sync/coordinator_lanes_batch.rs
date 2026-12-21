@@ -1,4 +1,4 @@
-//! Batch lane admission and read-only peeking helpers for
+//! Batch lane admission, cancellation, and read-only peeking helpers for
 //! [`super::coordinator_lanes::SyncLaneScheduler`].
 
 use tearleads_client::sync::lane::{
@@ -10,6 +10,50 @@ use tearleads_core::canonical::StringSet;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
 
 impl SyncLaneScheduler {
+    fn cancel_matching_lanes(&mut self, matches_kind: impl Fn(&SyncLaneKind) -> bool) {
+        self.lanes.retain(|_, lane| {
+            if !matches_kind(&lane.kind) {
+                return true;
+            }
+            if lane.is_running() {
+                lane.request =
+                    transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Clear);
+                return true;
+            }
+            false
+        });
+    }
+
+    /// Removes any queued non-running document or attachment sync lanes matching
+    /// `local_id` or `server_doc_id` and clears any trailing request on matching
+    /// running lanes so a deleted or reset document is not re-admitted on settle.
+    pub fn cancel_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+        self.cancel_matching_lanes(|kind| match kind {
+            SyncLaneKind::DocumentSync {
+                local_id: lid,
+                document_id: did,
+            }
+            | SyncLaneKind::AttachmentSync {
+                local_id: lid,
+                document_id: did,
+            } => {
+                (!local_id.is_empty() && lid == local_id)
+                    || server_doc_id.is_some_and(|sid| did == sid)
+            }
+            _ => false,
+        });
+    }
+
+    /// Removes any queued non-running `ContainerParent`, `ContainerDocuments`,
+    /// or `MetadataDocumentSync` lanes targeting a container ID in `deleted_ids`
+    /// and clears any trailing request on matching running lanes.
+    pub fn cancel_container_lanes(&mut self, deleted_ids: &StringSet) {
+        self.cancel_matching_lanes(|kind| {
+            kind.target_container_id()
+                .is_some_and(|id| deleted_ids.contains(id))
+        });
+    }
+
     /// Whether a read of the name of `container_id` is running or still to come.
     #[must_use]
     pub fn will_read_container_name(&self, container_id: &str) -> bool {

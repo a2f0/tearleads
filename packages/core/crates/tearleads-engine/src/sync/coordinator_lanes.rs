@@ -89,6 +89,25 @@ pub(super) fn lane_key_of_failure(key: &str) -> Cow<'_, str> {
 }
 
 impl SyncLaneKind {
+    /// Container ID targeted by container-scoped structural or metadata lanes.
+    #[must_use]
+    pub fn target_container_id(&self) -> Option<&str> {
+        match self {
+            Self::ContainerParent {
+                parent_id: Some(id),
+            }
+            | Self::ContainerDocuments { container_id: id }
+            | Self::MetadataDocumentSync {
+                container_id: id, ..
+            } => Some(id.as_str()),
+            Self::ContainerParent { parent_id: None }
+            | Self::ContainerRestorations
+            | Self::LocalIntents
+            | Self::DocumentSync { .. }
+            | Self::AttachmentSync { .. } => None,
+        }
+    }
+
     /// Canonical stable lane key.
     #[must_use]
     pub fn key(&self) -> String {
@@ -192,56 +211,6 @@ impl SyncLaneScheduler {
             next_token: 1,
             disposed: false,
         }
-    }
-
-    fn cancel_matching_lanes(&mut self, matches_kind: impl Fn(&SyncLaneKind) -> bool) {
-        self.lanes.retain(|_, lane| {
-            if !matches_kind(&lane.kind) {
-                return true;
-            }
-            if lane.is_running() {
-                lane.request =
-                    transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Clear);
-                return true;
-            }
-            false
-        });
-    }
-
-    /// Removes any queued non-running document or attachment sync lanes matching
-    /// `local_id` or `server_doc_id` and clears any trailing request on matching
-    /// running lanes so a deleted or reset document is not re-admitted on settle.
-    pub fn cancel_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
-        self.cancel_matching_lanes(|kind| match kind {
-            SyncLaneKind::DocumentSync {
-                local_id: lid,
-                document_id: did,
-            }
-            | SyncLaneKind::AttachmentSync {
-                local_id: lid,
-                document_id: did,
-            } => {
-                (!local_id.is_empty() && lid == local_id)
-                    || server_doc_id.is_some_and(|sid| did == sid)
-            }
-            _ => false,
-        });
-    }
-
-    /// Removes any queued non-running `ContainerParent`, `ContainerDocuments`,
-    /// or `MetadataDocumentSync` lanes targeting a container ID in `deleted_ids`
-    /// and clears any trailing request on matching running lanes.
-    pub fn cancel_container_lanes(&mut self, deleted_ids: &tearleads_core::canonical::StringSet) {
-        self.cancel_matching_lanes(|kind| match kind {
-            SyncLaneKind::ContainerParent {
-                parent_id: Some(id),
-            }
-            | SyncLaneKind::ContainerDocuments { container_id: id }
-            | SyncLaneKind::MetadataDocumentSync {
-                container_id: id, ..
-            } => deleted_ids.contains(id),
-            _ => false,
-        });
     }
 
     /// Marks the scheduler disposed (refuses new admissions).
