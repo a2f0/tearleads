@@ -3,7 +3,12 @@
 
 use serde_json::Value;
 
-use super::super::SyncError;
+use super::super::document_sync_wire::DocumentWriteAuthorizationEvidence;
+use super::super::{SyncError, WriterKeyMap};
+use super::verify::{
+    AttachmentBindingVerifyInput, VerifiedBlobKekProjection,
+    verify_attachment_binding_and_write_header,
+};
 
 /// Maximum `firstParts` descriptors carried on `POST /blobs/stages/multipart`.
 pub const MAX_MULTIPART_FIRST_PARTS: usize = 4;
@@ -148,6 +153,39 @@ pub struct BlobAttachmentSummaryWire {
     pub content_key_bundle: Value,
     /// Positive content-key epoch from `contentKeyBundle`.
     pub content_key_epoch: u32,
+}
+
+impl BlobAttachmentSummaryWire {
+    /// Verifies this binding's signed `attachment.bind` event, anchored KEK targets,
+    /// and signed `WriteHeader` against `document_authorization` and `signer_public_keys`.
+    ///
+    /// # Errors
+    /// Those of [`verify_attachment_binding_and_write_header`].
+    pub fn verify_binding_and_write_header(
+        &self,
+        document_id: &str,
+        slot_id: &str,
+        organization_id: &str,
+        document_authorization: &DocumentWriteAuthorizationEvidence,
+        signer_public_keys: &WriterKeyMap,
+    ) -> Result<VerifiedBlobKekProjection, SyncError> {
+        verify_attachment_binding_and_write_header(&AttachmentBindingVerifyInput {
+            binding_id: &self.binding_id,
+            blob_id: &self.blob_id,
+            document_id,
+            slot_id,
+            previous_binding_id: self.previous_binding_id.as_deref(),
+            document_manifest_hash: &self.document_manifest_hash,
+            organization_id,
+            binding_event_bundle: &self.binding_event,
+            write_header: &self.write_header,
+            content_key_epoch: self.content_key_epoch,
+            blob_kek_targets: &self.blob_kek_targets,
+            write_authorization: &self.write_authorization,
+            document_authorization,
+            signer_public_keys,
+        })
+    }
 }
 
 /// One detached attachment binding summary returned by

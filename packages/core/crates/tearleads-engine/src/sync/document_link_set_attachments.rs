@@ -21,9 +21,8 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::attachments::{
-    AttachmentBindingVerifyInput, BlobAttachmentSummaryWire, decrypt_blob_v2_bytes,
-    download_encrypted_blob_bytes, list_document_attachments,
-    verify_attachment_binding_and_write_header,
+    BlobAttachmentSummaryWire, decrypt_blob_v2_bytes, download_encrypted_blob_bytes,
+    list_document_attachments,
 };
 use super::super::executor_authz::build_attachment_document_authorization;
 use super::super::executor_peer_collect::collect_missing_attachment_signer_users;
@@ -155,22 +154,13 @@ where
             &binding.document_manifest_hash,
             ports.exec.group_policies(),
         )?;
-        let _ = verify_attachment_binding_and_write_header(&AttachmentBindingVerifyInput {
-            binding_id: &binding.binding_id,
-            blob_id: &binding.blob_id,
+        let _ = binding.verify_binding_and_write_header(
             document_id,
-            slot_id: &binding.slot_id,
-            previous_binding_id: binding.previous_binding_id.as_deref(),
-            document_manifest_hash: &binding.document_manifest_hash,
+            &binding.slot_id,
             organization_id,
-            binding_event_bundle: &binding.binding_event,
-            write_header: &binding.write_header,
-            content_key_epoch: binding.content_key_epoch,
-            blob_kek_targets: &binding.blob_kek_targets,
-            write_authorization: &binding.write_authorization,
-            document_authorization: &authorization,
-            signer_public_keys: &signers,
-        })?;
+            &authorization,
+            &signers,
+        )?;
         bound.push(BoundAttachment(binding));
     }
     drop(signers);

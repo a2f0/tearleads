@@ -7,9 +7,8 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
 use super::attachments::{
-    AttachmentBindingVerifyInput, BlobAttachmentSummaryWire, BlobDownloadDescriptorWire,
-    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, decrypt_verified_binding_bytes,
-    parse_download_descriptor, verify_attachment_binding_and_write_header,
+    BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent,
+    HydrateAttachmentsInput, decrypt_verified_binding_bytes, parse_download_descriptor,
 };
 use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::executor_authz::build_attachment_document_authorization;
@@ -53,22 +52,13 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
         &candidate.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
-    let _verified = verify_attachment_binding_and_write_header(&AttachmentBindingVerifyInput {
-        binding_id: &candidate.binding_id,
-        blob_id: &candidate.blob_id,
+    let _verified = candidate.verify_binding_and_write_header(
         document_id,
-        slot_id: &target.slot_id,
-        previous_binding_id: candidate.previous_binding_id.as_deref(),
-        document_manifest_hash: &candidate.document_manifest_hash,
+        &target.slot_id,
         organization_id,
-        binding_event_bundle: &candidate.binding_event,
-        write_header: &candidate.write_header,
-        content_key_epoch: candidate.content_key_epoch,
-        blob_kek_targets: &candidate.blob_kek_targets,
-        write_authorization: &candidate.write_authorization,
-        document_authorization: &doc_auth,
-        signer_public_keys: deps.exec.signer_public_keys(),
-    })?;
+        &doc_auth,
+        deps.exec.signer_public_keys(),
+    )?;
     let desc_path = build_recoverable_blob_path(document_id, &candidate.blob_id, "download")?;
     let max_encrypted = expected_max_encrypted_bytes(target.byte_length)?;
     let slot_intent = DocumentAttachmentSlotIntent {

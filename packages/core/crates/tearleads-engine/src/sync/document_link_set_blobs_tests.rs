@@ -20,7 +20,7 @@ use crate::sync::served_organization_link_tests::Link;
 use crate::sync::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan};
-use crate::test_support::{AttachmentPlace, TestRng, build_signed_attachment_listing};
+use crate::test_support::{AttachmentPlace, TestRng};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const TARGET: &str = "ctr-target";
@@ -67,8 +67,7 @@ fn attached_by(
         container_key_epoch_id: &case.home.container_key_epoch_id,
         container_public_key: &public_key(&case.home),
     };
-    build_signed_attachment_listing(
-        &place,
+    place.listing(
         &mut TestRng(71),
         BLOB,
         BINDING,
@@ -236,6 +235,30 @@ fn share_home_with(case: &mut Link, collaborator: &Person) -> Value {
     shared
 }
 
+fn assert_refused_unpinned(
+    case: &mut Link,
+    target: &ContainerCreatePlan,
+    result: &Result<bool, SyncError>,
+    user_id: &str,
+) {
+    assert!(
+        matches!(
+            result,
+            Err(SyncError::Keying(r))
+                if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+        ),
+        "{result:?}"
+    );
+    assert_eq!(keys_for(case, target), [[0_u8; 32]; 0]);
+    assert_eq!(case.sent.len(), 0);
+    assert!(
+        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, user_id)
+            .unwrap()
+            .is_none(),
+        "{user_id} must not be pinned"
+    );
+}
+
 /// A dishonest server cannot invent a fake identity for an unpinned collaborator
 /// who has write access on the folder and forge an attachment binding in their name.
 #[test]
@@ -253,22 +276,7 @@ fn a_link_refuses_an_attachment_signed_by_an_invented_collaborator() {
     );
     case.introduce = Some(Box::new(move |req| invented.introduce(req)));
     let result = case.link();
-    assert!(
-        matches!(
-            &result,
-            Err(SyncError::Keying(r))
-                if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
-        ),
-        "{result:?}"
-    );
-    assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
-    assert_eq!(case.sent.len(), 0);
-    assert!(
-        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, dana.id())
-            .unwrap()
-            .is_none(),
-        "invented collaborator must not be pinned"
-    );
+    assert_refused_unpinned(&mut case, &target, &result, dana.id());
 }
 
 /// An unpinned collaborator whose real identity and device chain match the folder's
@@ -302,20 +310,5 @@ fn a_link_pins_no_stranger_who_signed_a_listed_attachment() {
     let folder = case.home.writer_projection.clone();
     case.listed = attached_by(&mut case, &stranger_author, &folder, DOCUMENT, &manifest);
     let result = case.link();
-    assert!(
-        matches!(
-            &result,
-            Err(SyncError::Keying(r))
-                if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
-        ),
-        "{result:?}"
-    );
-    assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
-    assert_eq!(case.sent.len(), 0);
-    assert!(
-        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, "stranger")
-            .unwrap()
-            .is_none(),
-        "unvouched stranger must not be pinned"
-    );
+    assert_refused_unpinned(&mut case, &target, &result, "stranger");
 }
