@@ -357,7 +357,7 @@ pub(super) fn park_or_defer_missing_local<S: StoragePort + ?Sized>(
                 intent,
                 LocalIntentSyncStatus::Unavailable,
                 "missing_local_container",
-                intent.last_error.as_deref().unwrap_or(reason),
+                reason,
                 Some(&LocalIntentHold::None),
                 now_iso,
             )?;
