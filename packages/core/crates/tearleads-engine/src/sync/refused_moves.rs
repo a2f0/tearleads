@@ -38,6 +38,7 @@ const MAX_LISTED_MOVES: usize = 4_096;
 pub(super) enum RefusedMoveState {
     Fresh,
     ParkedDenied,
+    TerminalStructuralLimit,
     WokenForRetry,
     Cancelled,
 }
@@ -49,10 +50,16 @@ pub(super) enum RefusedMoveEvent {
     ParkDenied,
 }
 
+fn is_terminal_structural_limit(code: Option<&str>) -> bool {
+    matches!(code, Some("path_too_deep" | "carried_rekey_limit_reached"))
+}
+
 /// Classifies a `container.move` intent into its closed [`RefusedMoveState`].
 pub(super) fn classify_refused_move(intent: &LocalIntentRecord) -> RefusedMoveState {
     if is_cancelled(intent) {
         RefusedMoveState::Cancelled
+    } else if is_terminal_structural_limit(intent.failure_code.as_deref()) {
+        RefusedMoveState::TerminalStructuralLimit
     } else if intent.sync_status == LocalIntentSyncStatus::Pending
         && matches!(
             &intent.hold,
@@ -169,10 +176,6 @@ pub(super) fn set_status<S: StoragePort + ?Sized>(
     )
 }
 
-fn is_terminal_structural_limit(code: Option<&str>) -> bool {
-    matches!(code, Some("path_too_deep" | "carried_rekey_limit_reached"))
-}
-
 /// Queues one parked move once more under [`WOKEN_REFUSED_MOVE_HOLD_KIND`],
 /// still showing why it was refused.
 fn wake<S: StoragePort + ?Sized>(
@@ -180,9 +183,7 @@ fn wake<S: StoragePort + ?Sized>(
     intent: &LocalIntentRecord,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
-    if is_terminal_structural_limit(intent.failure_code.as_deref())
-        || transition_refused_move(classify_refused_move(intent), RefusedMoveEvent::Wake).is_none()
-    {
+    if transition_refused_move(classify_refused_move(intent), RefusedMoveEvent::Wake).is_none() {
         return Ok(false);
     }
     let woken_hold = LocalIntentHold::Held {

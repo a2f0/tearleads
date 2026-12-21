@@ -287,6 +287,8 @@ fn refused_move_transition_table_covers_every_state_and_event() {
         (S::Fresh, E::ParkDenied, Some(S::ParkedDenied)),
         (S::ParkedDenied, E::Wake, Some(S::WokenForRetry)),
         (S::ParkedDenied, E::ParkDenied, Some(S::ParkedDenied)),
+        (S::TerminalStructuralLimit, E::Wake, None),
+        (S::TerminalStructuralLimit, E::ParkDenied, None),
         (S::WokenForRetry, E::Wake, None),
         (S::WokenForRetry, E::ParkDenied, Some(S::ParkedDenied)),
         (S::Cancelled, E::Wake, None),
@@ -308,7 +310,7 @@ fn structural_limits_classify_park_and_never_wake() {
         CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP,
         classify_parkable_intent_http_error,
     };
-    use crate::sync::refused_moves::wake_refused_folder_moves;
+    use crate::sync::refused_moves::{list_parked_refused_folder_moves, wake_refused_folder_moves};
     use tearleads_client::sync::attention::SyncRefusalCode;
 
     assert_eq!(
@@ -356,7 +358,17 @@ fn structural_limits_classify_park_and_never_wake() {
     for code in ["path_too_deep", "carried_rekey_limit_reached"] {
         let mut world = World::new();
         seed_moved_child(&mut world, "ctr-root", "ctr-dest", 82);
-        let _ = park_move(&mut world, LocalIntentSyncStatus::Denied, code, "limit");
+        let parked = park_move(&mut world, LocalIntentSyncStatus::Denied, code, "limit");
+        assert_eq!(
+            classify_refused_move(&parked),
+            RefusedMoveState::TerminalStructuralLimit
+        );
+        assert_eq!(
+            list_parked_refused_folder_moves(&mut world.db)
+                .unwrap()
+                .len(),
+            0
+        );
         assert!(!wake_refused_folder_moves(&mut world.db, Some("ctr-child"), NOW).unwrap());
         assert!(!wake_refused_folder_moves(&mut world.db, None, NOW).unwrap());
         let still = move_intent(&mut world);

@@ -45,25 +45,41 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
     });
   });
 
+  const limitEntry = (
+    objectKind: "container" | "document",
+    kind: "create" | "move",
+    refusalCode: "path_too_deep" | "carried_rekey_limit_reached",
+    extra?: {
+      readonly lastError?: string;
+      readonly leadingOps?: ReturnType<typeof operation>[];
+      readonly remoteId?: string | null;
+    },
+  ) =>
+    item({
+      category: "limit-exceeded",
+      objectKind,
+      operations: [
+        ...(extra?.leadingOps ?? []),
+        operation({
+          category: "limit-exceeded",
+          kind,
+          ...(extra?.lastError ? { lastError: extra.lastError } : {}),
+          refusalCode,
+          status: "blocked",
+        }),
+      ],
+      primaryRefusalCode: refusalCode,
+      ...(extra?.remoteId !== undefined ? { remoteId: extra.remoteId } : {}),
+      status: "blocked",
+    });
+
   test.each(["path_too_deep", "carried_rekey_limit_reached"] as const)(
     "hides Retry sync for %s across write-queue entries while preserving Cancel move",
     (refusalCode) => {
       const movedFolder = resolveWriteQueueEntryCapabilities({
         billingBlocked: false,
-        item: item({
-          category: "limit-exceeded",
-          objectKind: "container",
-          operations: [
-            operation({
-              category: "limit-exceeded",
-              kind: "move",
-              lastError: "structural limit",
-              refusalCode,
-              status: "blocked",
-            }),
-          ],
-          primaryRefusalCode: refusalCode,
-          status: "blocked",
+        item: limitEntry("container", "move", refusalCode, {
+          lastError: "structural limit",
         }),
       });
       expect(movedFolder.canRetry).toBe(false);
@@ -71,20 +87,8 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
 
       const createdFolder = resolveWriteQueueEntryCapabilities({
         billingBlocked: false,
-        item: item({
-          category: "limit-exceeded",
-          objectKind: "container",
-          operations: [
-            operation({
-              category: "limit-exceeded",
-              kind: "create",
-              refusalCode,
-              status: "blocked",
-            }),
-          ],
-          primaryRefusalCode: refusalCode,
+        item: limitEntry("container", "create", refusalCode, {
           remoteId: null,
-          status: "blocked",
         }),
       });
       expect(createdFolder.canRetry).toBe(false);
@@ -92,20 +96,7 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
 
       const movedDocument = resolveWriteQueueEntryCapabilities({
         billingBlocked: false,
-        item: item({
-          category: "limit-exceeded",
-          objectKind: "document",
-          operations: [
-            operation({
-              category: "limit-exceeded",
-              kind: "move",
-              refusalCode,
-              status: "blocked",
-            }),
-          ],
-          primaryRefusalCode: refusalCode,
-          status: "blocked",
-        }),
+        item: limitEntry("document", "move", refusalCode),
       });
       expect(movedDocument.canRetry).toBe(false);
       expect(movedDocument.canCancelDocumentMove).toBe(true);
@@ -142,24 +133,37 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
     },
   );
 
-  test("Outgoing detail prefers the plain-English refusal advice over raw engine lastError", () => {
-    const folderMove = item({
-      category: "limit-exceeded",
-      objectKind: "container",
-      operations: [
-        operation({
-          category: "limit-exceeded",
-          kind: "move",
-          lastError:
-            "moving this folder exceeds the maximum descendant rekey limit",
-          refusalCode: "carried_rekey_limit_reached",
-          status: "blocked",
-        }),
-      ],
-      primaryRefusalCode: "carried_rekey_limit_reached",
-      status: "blocked",
-    });
+  test("Outgoing detail prefers plain-English primaryRefusalCode over raw errors and lower-priority earlier ops", () => {
+    const rawLimitErr =
+      "moving this folder exceeds the maximum descendant rekey limit";
+    const folderMove = limitEntry(
+      "container",
+      "move",
+      "carried_rekey_limit_reached",
+      { lastError: rawLimitErr },
+    );
     expect(getWriteQueueItemDetail(folderMove)).toBe(
+      EXPECTED_CARRIED_REKEY_COPY,
+    );
+
+    const mixedEntry = limitEntry(
+      "container",
+      "move",
+      "carried_rekey_limit_reached",
+      {
+        lastError: rawLimitErr,
+        leadingOps: [
+          operation({
+            category: "waiting",
+            kind: "update",
+            lastError: null,
+            refusalCode: "two_factor_required",
+            status: "blocked",
+          }),
+        ],
+      },
+    );
+    expect(getWriteQueueItemDetail(mixedEntry)).toBe(
       EXPECTED_CARRIED_REKEY_COPY,
     );
   });

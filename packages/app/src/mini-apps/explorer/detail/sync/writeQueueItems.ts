@@ -116,10 +116,14 @@ function getWriteQueueItemError(item: PendingWriteQueueItem): string | null {
   );
 }
 
-/** The first typed refusal reason or error explaining why an entry is waiting. */
+/** The highest-priority typed refusal reason or error explaining why an entry is waiting. */
 export function getWriteQueueItemDetail(
   item: PendingWriteQueueItem,
 ): string | null {
+  if (item.primaryRefusalCode !== null) {
+    const primaryLabel = getBlockedReasonLabel(item.primaryRefusalCode);
+    if (primaryLabel !== null) return primaryLabel;
+  }
   for (const operation of item.operations) {
     if (operation.refusalCode !== null) {
       const label = getBlockedReasonLabel(operation.refusalCode);
