@@ -6,23 +6,20 @@ use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_pol
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::http::AdminHttpClient;
-use crate::admin::policy_history::{
-    PrincipalHistoryFetchRequest, fetch_and_verify_principal_policy_history,
-};
-use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
-    build_rotate_group_key_policy,
-};
+use crate::admin::policy_history::{PrincipalHistoryFetchRequest, read_principal_history};
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
-use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, DAVE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
     add_member, init_group,
 };
 use crate::admin_roster_vouching_tests::founded_by;
+use crate::admin_roster_vouching_unknown_signer_tests::{
+    build_group_chain, mock_org_http, rotate_group,
+};
 use crate::sync::SyncError;
 use crate::sync::http::SessionContext;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -73,38 +70,33 @@ impl People {
         } = self;
         let rng = &mut TestRng(71);
         let founder = alice.root_signer();
-        let first = init_group(rng, &founder, group_id, alice);
-        let with_eve = add_member(
-            rng,
-            &founder,
-            &first,
-            &[(alice, "admin")],
-            (eve, "admin"),
-            &alice.enc_sk,
-        );
-        let with_dave = add_member(
-            rng,
-            &founder,
-            &with_eve,
-            &[(alice, "admin"), (eve, "admin")],
-            (dave, "member"),
-            &alice.enc_sk,
-        );
         let dev_id = signer.device_signer_id();
         let last_signer = if use_device_signer {
             device_signer_of(signer, &dev_id)
         } else {
             signer.root_signer()
         };
-        let with_mallory = add_member(
+        let states = build_group_chain(
             rng,
-            &last_signer,
-            &with_dave,
-            &[(alice, "admin"), (eve, "admin"), (dave, "member")],
-            (&self.mallory, "admin"),
-            // Only the builder needs this key. Nothing verifies what is in an envelope.
-            &eve.enc_sk,
+            group_id,
+            alice,
+            &[
+                (&founder, &[(alice, "admin")], (eve, "admin"), &alice.enc_sk),
+                (
+                    &founder,
+                    &[(alice, "admin"), (eve, "admin")],
+                    (dave, "member"),
+                    &alice.enc_sk,
+                ),
+                (
+                    &last_signer,
+                    &[(alice, "admin"), (eve, "admin"), (dave, "member")],
+                    (&self.mallory, "admin"),
+                    &eve.enc_sk,
+                ),
+            ],
         );
+        let with_mallory = states.last().unwrap();
         let other_id = if group_id == MEMBER_GRP {
             ADMIN_GRP
         } else {
@@ -112,84 +104,19 @@ impl People {
         };
         let other = init_group(rng, &founder, other_id, alice);
         let (admins_head, members_head) = if group_id == MEMBER_GRP {
-            (&other, &with_mallory)
+            (&other, with_mallory)
         } else {
-            (&with_mallory, &other)
+            (with_mallory, &other)
         };
         let org = founded_by(rng, alice, [admins_head, members_head]);
 
-        let mut http = MockRosterHttp::new();
-        for user in [alice, signer, dave, &self.mallory] {
-            http.register_user(user);
-        }
-        let states = [&first, &with_eve, &with_dave, &with_mallory];
-        http.register_policy("organization", ORG_ID, &[&org]);
-        http.register_policy("group", other_id, &[&other]);
-        http.register_policy("group", group_id, &states);
-        (http, with_mallory.head.state_hash)
-    }
-
-    /// Alice adds Eve to `Admins` (NOT `Members`) and adds Dave to `Members`.
-    /// Then `signer` signs `Members` v3 adding Mallory via `externalAuthority = Admins v2`.
-    pub(crate) fn served_external_authority(
-        &self,
-        signer: &RosterUser,
-    ) -> (MockRosterHttp, String) {
-        let Self {
-            alice, eve, dave, ..
-        } = self;
-        let rng = &mut TestRng(73);
-        let founder = alice.root_signer();
-        let a1 = init_group(rng, &founder, ADMIN_GRP, alice);
-        let a2 = add_member(
-            rng,
-            &founder,
-            &a1,
-            &[(alice, "admin")],
-            (eve, "admin"),
-            &alice.enc_sk,
+        let state_refs: Vec<_> = states.iter().collect();
+        let http = mock_org_http(
+            &[alice, signer, dave, &self.mallory],
+            Some(&org),
+            &[(other_id, &[&other]), (group_id, &state_refs)],
         );
-        let m1 = init_group(rng, &founder, MEMBER_GRP, alice);
-        let m2 = add_member(
-            rng,
-            &founder,
-            &m1,
-            &[(alice, "admin")],
-            (dave, "member"),
-            &alice.enc_sk,
-        );
-        let snap_m2 = snapshot_from_output(
-            &m2,
-            vec![alice.projection("admin"), dave.projection("member")],
-            vec![],
-        );
-        let m3: SignedPrincipalPolicyOutput = build_add_group_member_policy(
-            rng,
-            &signer.root_signer(),
-            &AddGroupMemberInput {
-                context: GroupPolicyUpdateContext {
-                    current: &snap_m2,
-                    external_authority: Some(&a2.head),
-                    signed_at: NOW_ISO,
-                    container_mutations: None,
-                },
-                target_member: &self.mallory.projection("member"),
-                target_encryption: &self.mallory.target(),
-                current_member_targets: &[alice.target(), dave.target()],
-                signer_encryption_secret_key: Some(&alice.enc_sk),
-            },
-        )
-        .unwrap();
-        let org = founded_by(rng, alice, [&a2, &m3]);
-
-        let mut http = MockRosterHttp::new();
-        for user in [alice, signer, dave, &self.mallory] {
-            http.register_user(user);
-        }
-        http.register_policy("organization", ORG_ID, &[&org]);
-        http.register_policy("group", ADMIN_GRP, &[&a1, &a2]);
-        http.register_policy("group", MEMBER_GRP, &[&m1, &m2, &m3]);
-        (http, m3.head.state_hash)
+        (http, with_mallory.head.state_hash.clone())
     }
 }
 
@@ -233,8 +160,17 @@ impl Device {
     /// Reads Admins sending only the caller's own signer key (no directory users).
     fn opens_admins(
         &mut self,
+        server: &mut (MockRosterHttp, String),
+        alice: &RosterUser,
+    ) -> Result<Vec<String>, SyncError> {
+        self.opens_admins_mode(server, alice, false)
+    }
+
+    fn opens_admins_mode(
+        &mut self,
         (http, head): &mut (MockRosterHttp, String),
         alice: &RosterUser,
+        is_shared: bool,
     ) -> Result<Vec<String>, SyncError> {
         let clock = FixedClock(1_775_100_000_000);
         let mut client = AdminHttpClient::new(ORIGIN, http, &clock)?;
@@ -257,7 +193,7 @@ impl Device {
             now_epoch_ms: 1_775_100_000_000,
             stage_id: None,
         };
-        fetch_and_verify_principal_policy_history(&mut self.storage, &mut client, &request)
+        read_principal_history(&mut self.storage, &mut client, &request, is_shared)
             .map(|verified| verified.member_user_ids)
     }
 }
@@ -346,22 +282,31 @@ fn device_signer_of<'a>(user: &'a RosterUser, dev_id: &'a str) -> PrincipalSigne
 fn assert_seeded_caller_policy(
     alice: &RosterUser,
     fake_alice: &RosterUser,
-    states: &[&SignedPrincipalPolicyOutput],
+    forged_states: &[&SignedPrincipalPolicyOutput],
+    honest_states: &[&SignedPrincipalPolicyOutput],
     expected_member: &str,
 ) {
-    let head = states.last().unwrap().head.state_hash.clone();
-    let mut forged = MockRosterHttp::new();
-    forged.register_user(fake_alice);
-    forged.register_policy("group", ADMIN_GRP, states);
+    let forged_head = forged_states.last().unwrap().head.state_hash.clone();
+    let forged = mock_org_http(&[fake_alice], None, &[(ADMIN_GRP, forged_states)]);
     let mut device = Device::unpinned();
-    let err = device.opens_admins(&mut (forged, head.clone()), alice);
-    assert!(matches!(err, Err(SyncError::Keying(_))), "{err:?}");
+    let err = device.opens_admins(&mut (forged, forged_head), alice);
+    assert!(
+        matches!(
+            err,
+            Err(SyncError::Keying(KeyingRefusal {
+                kind: KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch),
+                ..
+            }))
+        ),
+        "expected HashMismatch from check_held_signer_identities, got {err:?}"
+    );
     assert_eq!(device.stored_key(ALICE), None);
 
-    let mut honest = MockRosterHttp::new();
-    honest.register_user(alice);
-    honest.register_policy("group", ADMIN_GRP, states);
-    let members = device.opens_admins(&mut (honest, head), alice).unwrap();
+    let honest_head = honest_states.last().unwrap().head.state_hash.clone();
+    let honest = mock_org_http(&[alice], None, &[(ADMIN_GRP, honest_states)]);
+    let members = device
+        .opens_admins(&mut (honest, honest_head), alice)
+        .unwrap();
     assert!(
         members.iter().any(|id| id == expected_member),
         "{members:?}"
@@ -371,7 +316,8 @@ fn assert_seeded_caller_policy(
 
 /// A caller-supplied root signer (not yet pinned in SQLite) who signs genesis with
 /// their root key and a successor with an enrolled device key MUST succeed when the
-/// server serves their real identity and fail with `Keying` when it substitutes another.
+/// server serves their real identity and fail with `HashMismatch` when a forged
+/// successor is signed by a substituted identity.
 #[test]
 fn caller_supplied_unpinned_root_signer_can_follow_own_device_signed_successor() {
     let people = People::new(&mut TestRng(78));
@@ -379,31 +325,101 @@ fn caller_supplied_unpinned_root_signer_can_follow_own_device_signed_successor()
     let fake_alice = RosterUser::create(&mut TestRng(79), ALICE);
     let rng = &mut TestRng(80);
     let v1 = init_group(rng, &alice.root_signer(), ADMIN_GRP, alice);
-    let dev_id = alice.device_signer_id();
-    let dev_signer = device_signer_of(alice, &dev_id);
-    let v2 = add_member(
-        rng,
-        &dev_signer,
-        &v1,
-        &[(alice, "admin")],
-        (dave, "member"),
-        &alice.enc_sk,
+    let (dev_id, fake_dev_id) = (alice.device_signer_id(), fake_alice.device_signer_id());
+    let [v2_forged, v2_honest] = [
+        device_signer_of(&fake_alice, &fake_dev_id),
+        device_signer_of(alice, &dev_id),
+    ]
+    .map(|signer| {
+        add_member(
+            rng,
+            &signer,
+            &v1,
+            &[(alice, "admin")],
+            (dave, "member"),
+            &alice.enc_sk,
+        )
+    });
+    assert_seeded_caller_policy(
+        alice,
+        &fake_alice,
+        &[&v1, &v2_forged],
+        &[&v1, &v2_honest],
+        DAVE,
     );
-    assert_seeded_caller_policy(alice, &fake_alice, &[&v1, &v2], DAVE);
 }
 
 /// An unpinned caller supplying their root key in `signers` MUST also be able to
-/// verify a history whose genesis state (`v1`) was signed by their enrolled device key.
+/// verify a history whose genesis state (`v1`) was signed by their enrolled device key,
+/// while rejecting a forged device-signed genesis with `HashMismatch`.
 #[test]
 fn caller_supplied_unpinned_root_signer_can_verify_own_device_signed_genesis() {
     let people = People::new(&mut TestRng(84));
     let alice = &people.alice;
     let fake_alice = RosterUser::create(&mut TestRng(85), ALICE);
     let rng = &mut TestRng(86);
-    let dev_id = alice.device_signer_id();
-    let dev_signer = device_signer_of(alice, &dev_id);
-    let v1 = init_group(rng, &dev_signer, ADMIN_GRP, alice);
-    assert_seeded_caller_policy(alice, &fake_alice, &[&v1], ALICE);
+    let (dev_id, fake_dev_id) = (alice.device_signer_id(), fake_alice.device_signer_id());
+    let v1_forged = init_group(
+        rng,
+        &device_signer_of(&fake_alice, &fake_dev_id),
+        ADMIN_GRP,
+        &fake_alice,
+    );
+    let v1_honest = init_group(rng, &device_signer_of(alice, &dev_id), ADMIN_GRP, alice);
+    assert_seeded_caller_policy(alice, &fake_alice, &[&v1_forged], &[&v1_honest], ALICE);
+}
+
+/// An unpinned, unseeded founder who signed genesis (`v1`) and later signs `v4` after
+/// a pinned admin signs `v3` MUST NOT be fetched as a held signer (which would raise a
+/// false `HashMismatch` at `idx == 0`). Shared-org reads report a non-keying protocol
+/// error with zero pins and zero checkpoints stored.
+#[test]
+fn unpinned_founder_after_pinned_intermediate_is_not_blamed_as_hash_mismatch() {
+    let people = People::new(&mut TestRng(89));
+    let (alice, founder_user, dave, mallory) =
+        (&people.alice, &people.eve, &people.dave, &people.mallory);
+    let rng = &mut TestRng(90);
+    let founder = founder_user.root_signer();
+    let alice_root = alice.root_signer();
+    let states = build_group_chain(
+        rng,
+        ADMIN_GRP,
+        founder_user,
+        &[
+            (
+                &founder,
+                &[(founder_user, "admin")],
+                (alice, "admin"),
+                &founder_user.enc_sk,
+            ),
+            (
+                &alice_root,
+                &[(founder_user, "admin"), (alice, "admin")],
+                (dave, "member"),
+                &alice.enc_sk,
+            ),
+            (
+                &founder,
+                &[(founder_user, "admin"), (alice, "admin"), (dave, "member")],
+                (mallory, "member"),
+                &founder_user.enc_sk,
+            ),
+        ],
+    );
+    let state_refs: Vec<_> = states.iter().collect();
+    let http = mock_org_http(
+        &[founder_user, alice, dave, mallory],
+        None,
+        &[(ADMIN_GRP, &state_refs)],
+    );
+    let head = states.last().unwrap().head.state_hash.clone();
+    let mut device = Device::of(alice);
+    let err = device
+        .opens_admins_mode(&mut (http, head), alice, true)
+        .unwrap_err();
+    assert!(matches!(err, SyncError::Protocol(_)), "{err:?}");
+    assert_eq!(device.stored_key(EVE), None);
+    assert_eq!(device.accepted_version(), None);
 }
 
 /// Across multiple policy pages (>32 states), an unpinned admin who signs page 1 with
@@ -415,49 +431,35 @@ fn multi_page_unpinned_admin_upgrades_from_root_on_page_one_to_device_on_page_tw
     let People { alice, eve, .. } = &people;
     let rng = &mut TestRng(88);
     let founder = alice.root_signer();
-    let mut states = vec![init_group(rng, &founder, ADMIN_GRP, alice)];
-    states.push(add_member(
+    let mut states = build_group_chain(
         rng,
-        &founder,
-        states.last().unwrap(),
-        &[(alice, "admin")],
-        (eve, "admin"),
-        &alice.enc_sk,
-    ));
-    let projection = vec![alice.projection("admin"), eve.projection("admin")];
-    let targets = [alice.target(), eve.target()];
-    let rotate_with =
-        |rng: &mut TestRng, prev: &SignedPrincipalPolicyOutput, signer: &PrincipalSigner<'_>| {
-            let snap = snapshot_from_output(prev, projection.clone(), vec![]);
-            let ctx = GroupPolicyUpdateContext {
-                current: &snap,
-                external_authority: None,
-                signed_at: NOW_ISO,
-                container_mutations: None,
-            };
-            build_rotate_group_key_policy(rng, signer, &ctx, &targets).unwrap()
-        };
+        ADMIN_GRP,
+        alice,
+        &[(&founder, &[(alice, "admin")], (eve, "admin"), &alice.enc_sk)],
+    );
+    let cur = [(alice, "admin"), (eve, "admin")];
     // v3 on page 1: signed by unpinned Eve's ROOT key.
-    let v3 = rotate_with(rng, states.last().unwrap(), &eve.root_signer());
+    let v3 = rotate_group(rng, &eve.root_signer(), states.last().unwrap(), &cur, None);
     states.push(v3);
     // Advance past MockRosterHttp's 32-entry page boundary (v4..v34).
     for _ in 4..=34 {
-        let next = rotate_with(rng, states.last().unwrap(), &founder);
+        let next = rotate_group(rng, &founder, states.last().unwrap(), &cur, None);
         states.push(next);
     }
     // v35 on page 2: signed by unpinned Eve's DEVICE key.
     let eve_dev_id = eve.device_signer_id();
-    let eve_dev_signer = device_signer_of(eve, &eve_dev_id);
-    let v35 = rotate_with(rng, states.last().unwrap(), &eve_dev_signer);
+    let v35 = rotate_group(
+        rng,
+        &device_signer_of(eve, &eve_dev_id),
+        states.last().unwrap(),
+        &cur,
+        None,
+    );
     states.push(v35);
 
     let head = states.last().unwrap().head.state_hash.clone();
     let state_refs: Vec<_> = states.iter().collect();
-    let mut http = MockRosterHttp::new();
-    http.register_user(alice);
-    http.register_user(eve);
-    http.register_policy("group", ADMIN_GRP, &state_refs);
-
+    let http = mock_org_http(&[alice, eve], None, &[(ADMIN_GRP, &state_refs)]);
     let mut device = Device::of(alice);
     let members = device.opens_admins(&mut (http, head), alice).unwrap();
     assert!(members.iter().any(|id| id == EVE), "{members:?}");

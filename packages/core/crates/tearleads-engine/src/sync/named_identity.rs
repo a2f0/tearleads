@@ -37,6 +37,7 @@ use super::{SyncError, WriterKeyMap, hex_lower};
 /// An identity as the server gave it, with its devices if they are read.
 pub(crate) struct UnstoredIdentity {
     pin: TrustedUserIdentityPin,
+    bundle_fingerprint: String,
     root_signing_pk: Vec<u8>,
     root_recovery_pk: Vec<u8>,
     devices: Option<SyncedUserDeviceChain>,
@@ -66,9 +67,16 @@ impl UnstoredIdentity {
             ExpectedUserIdentityFingerprints::default(),
         )?;
         let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(&pin)?;
+        let signers = root_signers(user_id, &root_signing_pk);
         Ok(Self {
-            signers: root_signers(user_id, &root_signing_pk),
+            signers,
             histories: StringMap::new(),
+            bundle_fingerprint: user_identity_bundle_fingerprint(
+                &pin.identity_trust_domain,
+                user_id,
+                &root_signing_pk,
+                &root_recovery_pk,
+            ),
             pin,
             root_signing_pk,
             root_recovery_pk,
@@ -127,15 +135,7 @@ impl UnstoredIdentity {
                 let history = self.histories.get(self.user_id());
                 history.is_some_and(|history| history.has_state_hash(state))
             }
-            Named::Identity(fingerprint) => {
-                let own = user_identity_bundle_fingerprint(
-                    &self.pin.identity_trust_domain,
-                    self.user_id(),
-                    &self.root_signing_pk,
-                    &self.root_recovery_pk,
-                );
-                own == fingerprint
-            }
+            Named::Identity(fingerprint) => self.bundle_fingerprint == fingerprint,
         }
     }
 

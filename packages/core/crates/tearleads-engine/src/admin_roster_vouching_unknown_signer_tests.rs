@@ -4,9 +4,8 @@
 
 use tearleads_client::repos::incidents::list_security_incidents;
 
-use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
-};
+use crate::admin::policy_mutations_ops::{GroupPolicyUpdateContext, build_rotate_group_key_policy};
+use crate::admin::policy_types::{PrincipalHeadRef, PrincipalSigner, SignedPrincipalPolicyOutput};
 use crate::admin::roster_vouching::RosterRecipientAdmission;
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
@@ -17,6 +16,50 @@ use crate::admin_roster_vouching_tests::founded_by;
 use crate::admin_unknown_signer_tests::{Device, MALLORY, People, key_of};
 use crate::sync::SyncError;
 use crate::test_support::TestRng;
+
+pub(crate) type MemberStep<'a> = (
+    &'a PrincipalSigner<'a>,
+    &'a [(&'a RosterUser, &'a str)],
+    (&'a RosterUser, &'a str),
+    &'a [u8],
+);
+
+pub(crate) fn build_group_chain(
+    rng: &mut TestRng,
+    group_id: &str,
+    founder_user: &RosterUser,
+    steps: &[MemberStep<'_>],
+) -> Vec<SignedPrincipalPolicyOutput> {
+    let mut states = vec![init_group(
+        rng,
+        &founder_user.root_signer(),
+        group_id,
+        founder_user,
+    )];
+    for &(who, cur, added, enc_sk) in steps {
+        let next = add_member(rng, who, states.last().unwrap(), cur, added, enc_sk);
+        states.push(next);
+    }
+    states
+}
+
+pub(crate) fn mock_org_http(
+    users: &[&RosterUser],
+    org: Option<&SignedPrincipalPolicyOutput>,
+    groups: &[(&str, &[&SignedPrincipalPolicyOutput])],
+) -> MockRosterHttp {
+    let mut http = MockRosterHttp::new();
+    for user in users {
+        http.register_user(user);
+    }
+    if let Some(org) = org {
+        http.register_policy("organization", ORG_ID, &[org]);
+    }
+    for (group_id, states) in groups {
+        http.register_policy("group", group_id, states);
+    }
+    http
+}
 
 fn verify_member(
     device: &mut Device,
@@ -30,6 +73,93 @@ fn verify_member(
         user_id,
         Some(MEMBER_GRP),
         Some(head),
+    )
+}
+
+pub(crate) fn rotate_group(
+    rng: &mut TestRng,
+    signer: &PrincipalSigner<'_>,
+    prev: &SignedPrincipalPolicyOutput,
+    cur: &[(&RosterUser, &str)],
+    external_authority: Option<&PrincipalHeadRef>,
+) -> SignedPrincipalPolicyOutput {
+    let proj = cur.iter().map(|(u, r)| u.projection(r)).collect();
+    let targets: Vec<_> = cur.iter().map(|(u, _)| u.target()).collect();
+    let snap = snapshot_from_output(prev, proj, vec![]);
+    let ctx = GroupPolicyUpdateContext {
+        current: &snap,
+        external_authority,
+        signed_at: NOW_ISO,
+        container_mutations: None,
+    };
+    build_rotate_group_key_policy(rng, signer, &ctx, &targets).unwrap()
+}
+
+fn serve_org_groups(
+    rng: &mut TestRng,
+    founder: &RosterUser,
+    users: &[&RosterUser],
+    admins: &[SignedPrincipalPolicyOutput],
+    members: &[SignedPrincipalPolicyOutput],
+) -> (MockRosterHttp, String) {
+    let org = founded_by(
+        rng,
+        founder,
+        [admins.last().unwrap(), members.last().unwrap()],
+    );
+    let admin_refs: Vec<_> = admins.iter().collect();
+    let member_refs: Vec<_> = members.iter().collect();
+    let http = mock_org_http(
+        users,
+        Some(&org),
+        &[(ADMIN_GRP, &admin_refs), (MEMBER_GRP, &member_refs)],
+    );
+    (http, members.last().unwrap().head.state_hash.clone())
+}
+
+/// Alice adds Eve to `Admins` (NOT `Members`) and adds Dave to `Members`.
+/// Then `signer` signs `Members` v3 rotating keys via `externalAuthority = Admins v2`.
+fn served_external_authority(people: &People, signer: &RosterUser) -> (MockRosterHttp, String) {
+    let People {
+        alice,
+        eve,
+        dave,
+        mallory,
+        ..
+    } = people;
+    let rng = &mut TestRng(73);
+    let founder = alice.root_signer();
+    let admins = build_group_chain(
+        rng,
+        ADMIN_GRP,
+        alice,
+        &[(&founder, &[(alice, "admin")], (eve, "admin"), &alice.enc_sk)],
+    );
+    let mut members = build_group_chain(
+        rng,
+        MEMBER_GRP,
+        alice,
+        &[(
+            &founder,
+            &[(alice, "admin")],
+            (dave, "member"),
+            &alice.enc_sk,
+        )],
+    );
+    let m3 = rotate_group(
+        rng,
+        &signer.root_signer(),
+        members.last().unwrap(),
+        &[(alice, "admin"), (dave, "member")],
+        Some(&admins.last().unwrap().head),
+    );
+    members.push(m3);
+    serve_org_groups(
+        rng,
+        alice,
+        &[alice, signer, dave, mallory],
+        &admins,
+        &members,
     )
 }
 
@@ -68,7 +198,7 @@ fn vouching_for_a_recipient_stores_the_admins_who_signed() {
 fn vouching_for_a_recipient_stores_no_external_authority_admin_whom_admins_names_differently() {
     let people = People::new(&mut TestRng(75));
     let mut device = Device::of(&people.alice);
-    let (mut http, head) = people.served_external_authority(&people.invented_eve);
+    let (mut http, head) = served_external_authority(&people, &people.invented_eve);
     let checked = verify_member(&mut device, &mut http, DAVE, &head);
     assert!(matches!(checked, Err(SyncError::Keying(_))), "{checked:?}");
     assert_eq!(device.stored_key(EVE), None);
@@ -79,7 +209,7 @@ fn vouching_for_a_recipient_stores_no_external_authority_admin_whom_admins_names
 fn vouching_for_a_recipient_stores_real_external_authority_admin() {
     let people = People::new(&mut TestRng(75));
     let mut device = Device::of(&people.alice);
-    let (mut http, head) = people.served_external_authority(&people.eve);
+    let (mut http, head) = served_external_authority(&people, &people.eve);
     let checked = verify_member(&mut device, &mut http, DAVE, &head).unwrap();
     assert!(matches!(
         checked,
@@ -104,26 +234,29 @@ fn vouching_for_a_recipient_forgets_signers_staged_during_failed_first_read() {
     let rng = &mut TestRng(77);
     let founder = alice.root_signer();
     let a1 = init_group(rng, &founder, ADMIN_GRP, alice);
-    let m1 = init_group(rng, &founder, MEMBER_GRP, alice);
-    let m2 = add_member(
+    let members = build_group_chain(
         rng,
-        &founder,
-        &m1,
-        &[(alice, "admin")],
-        (dave, "member"),
-        &alice.enc_sk,
+        MEMBER_GRP,
+        alice,
+        &[(
+            &founder,
+            &[(alice, "admin")],
+            (dave, "member"),
+            &alice.enc_sk,
+        )],
     );
-    let org = founded_by(rng, alice, [&a1, &m2]);
+    let org = founded_by(rng, alice, [&a1, members.last().unwrap()]);
     let forged = init_group(rng, &mallory.root_signer(), MEMBER_GRP, mallory);
-
-    let mut http = MockRosterHttp::new();
-    for user in [alice, dave, mallory] {
-        http.register_user(user);
-    }
-    http.register_policy("organization", ORG_ID, &[&org]);
-    http.register_policy("group", ADMIN_GRP, &[&a1]);
-    http.register_policy("group", MEMBER_GRP, &[&forged]);
-    http.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
+    let member_refs: Vec<_> = members.iter().collect();
+    let mut http = mock_org_http(
+        &[alice, dave, mallory],
+        Some(&org),
+        &[
+            (ADMIN_GRP, &[&a1]),
+            (MEMBER_GRP, &[&forged]),
+            (MEMBER_GRP, &member_refs),
+        ],
+    );
 
     let mut device = Device::of(alice);
     let checked = verify_member(&mut device, &mut http, DAVE, &forged.head.state_hash).unwrap();
@@ -155,70 +288,49 @@ fn vouching_refuses_contradictory_members_projection_for_staged_admins_signer() 
     } = &people;
     let rng = &mut TestRng(82);
     let founder = alice.root_signer();
-    let a1 = init_group(rng, &founder, ADMIN_GRP, alice);
-    let a2 = add_member(
+    let eve_root = eve.root_signer();
+    let admins = build_group_chain(
         rng,
-        &founder,
-        &a1,
-        &[(alice, "admin")],
-        (eve, "admin"),
-        &alice.enc_sk,
-    );
-    let a3 = add_member(
-        rng,
-        &eve.root_signer(),
-        &a2,
-        &[(alice, "admin"), (eve, "admin")],
-        (dave, "admin"),
-        &eve.enc_sk,
+        ADMIN_GRP,
+        alice,
+        &[
+            (&founder, &[(alice, "admin")], (eve, "admin"), &alice.enc_sk),
+            (
+                &eve_root,
+                &[(alice, "admin"), (eve, "admin")],
+                (dave, "admin"),
+                &eve.enc_sk,
+            ),
+        ],
     );
     let wrong_fp_eve = RosterUser {
         bundle_fp: "f".repeat(64),
         ..RosterUser::create(&mut TestRng(83), EVE)
     };
-    let m1 = init_group(rng, &founder, MEMBER_GRP, alice);
-    let m2 = add_member(
+    let mut members = build_group_chain(
         rng,
-        &founder,
-        &m1,
-        &[(alice, "admin")],
-        (&wrong_fp_eve, "member"),
-        &alice.enc_sk,
+        MEMBER_GRP,
+        alice,
+        &[(
+            &founder,
+            &[(alice, "admin")],
+            (&wrong_fp_eve, "member"),
+            &alice.enc_sk,
+        )],
     );
-    let snap_m2 = snapshot_from_output(
-        &m2,
-        vec![alice.projection("admin"), wrong_fp_eve.projection("member")],
-        vec![],
-    );
-    let m3 = build_add_group_member_policy(
+    let m3 = rotate_group(
         rng,
-        &eve.root_signer(),
-        &AddGroupMemberInput {
-            context: GroupPolicyUpdateContext {
-                current: &snap_m2,
-                external_authority: Some(&a3.head),
-                signed_at: NOW_ISO,
-                container_mutations: None,
-            },
-            target_member: &dave.projection("member"),
-            target_encryption: &dave.target(),
-            current_member_targets: &[alice.target(), wrong_fp_eve.target()],
-            signer_encryption_secret_key: Some(&alice.enc_sk),
-        },
-    )
-    .unwrap();
-    let org = founded_by(rng, alice, [&a3, &m3]);
-
-    let mut http = MockRosterHttp::new();
-    for user in [alice, eve, dave, mallory] {
-        http.register_user(user);
-    }
-    http.register_policy("organization", ORG_ID, &[&org]);
-    http.register_policy("group", ADMIN_GRP, &[&a1, &a2, &a3]);
-    http.register_policy("group", MEMBER_GRP, &[&m1, &m2, &m3]);
+        &eve_root,
+        members.last().unwrap(),
+        &[(alice, "admin"), (&wrong_fp_eve, "member")],
+        Some(&admins.last().unwrap().head),
+    );
+    members.push(m3);
+    let (mut http, m3_hash) =
+        serve_org_groups(rng, alice, &[alice, eve, dave, mallory], &admins, &members);
 
     let mut device = Device::of(alice);
-    let checked = verify_member(&mut device, &mut http, MALLORY, &m3.head.state_hash);
+    let checked = verify_member(&mut device, &mut http, MALLORY, &m3_hash);
     assert!(matches!(checked, Err(SyncError::Keying(_))), "{checked:?}");
     assert_eq!(device.stored_key(EVE), None);
     assert_eq!(device.stored_key(MALLORY), None);

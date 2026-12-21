@@ -293,6 +293,7 @@ fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
         }
     }
     let mut prev_anchored = !prior_entries.is_empty();
+    let mut unanchored_unpinned = StringSet::new();
     let mut queued = StringSet::new();
     let mut missing = VecDeque::new();
     for (idx, entry) in entries.iter().enumerate() {
@@ -313,13 +314,15 @@ fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
         let has_ea = state.get("externalAuthority").is_some_and(Value::is_object);
         let entry_anchored = if anchored.contains(uid) {
             true
-        } else if (has_ea || prev_anchored)
+        } else if !unanchored_unpinned.contains(uid)
+            && (has_ea || prev_anchored)
             && authorizing_projection(prior_entries, entries, idx, external_authority)
                 .is_some_and(|proj| projection_member(proj, uid).is_some())
         {
             let _ = anchored.insert(uid.to_owned());
             true
         } else {
+            let _ = unanchored_unpinned.insert(uid.to_owned());
             false
         };
         if entry_anchored
