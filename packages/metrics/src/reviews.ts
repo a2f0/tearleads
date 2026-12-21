@@ -1,31 +1,48 @@
 /**
  * Closed-schema loader and validator for the pre-aggregated public agent-review
  * summary (`REVIEWS_SUMMARY_PATH`, built outside Git by `matrix`'s nightly
- * `reviews:report` job).
+ * `reviews:report` job). Schema versions 1 and 2 are both accepted, each
+ * against its own exact key set.
  */
 
 import { readFile } from "node:fs/promises";
+import {
+  expectArray,
+  expectCountMap,
+  expectExactObject,
+  expectIso,
+  expectNonNegInt,
+  expectNullableIso,
+  expectNullableNonNegNumber,
+  isRealCalendarDate,
+  isRecord,
+  parseEffort,
+  parseReviewer,
+  parseRunCounts,
+  REPO_PATTERN,
+} from "./reviewsFields";
 import {
   type AgentToolVersionCoverage,
   COVERAGE_KEYS,
   DAY_KEYS,
   GROUP_KEYS,
+  GROUP_KEYS_V2,
   PR_KEYS,
   type PrState,
-  REVIEWS_SUMMARY_SCHEMA_VERSION,
   type ReviewDaySummary,
-  type ReviewEffort,
   type ReviewedPrSummary,
-  type ReviewerName,
   type ReviewGroupSummary,
   type ReviewRoundBucket,
   type ReviewsSummary,
   type ReviewTotals,
   type ReviewVerdict,
   ROOT_KEYS,
+  ROOT_KEYS_V2,
   ROUND_KEYS,
   TOTALS_KEYS,
+  TOTALS_KEYS_V2,
 } from "./reviewsTypes";
+import { parseReviewsV2Sections, parseUsage } from "./reviewsV2";
 
 const KNOWN_FAILURE_REASONS = new Set<string>([
   "timeout",
@@ -42,39 +59,7 @@ const KNOWN_FAILURE_REASONS = new Set<string>([
   "reviewer-exit",
   "internal",
 ]);
-const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
 const MAX_FUTURE_SKEW_HOURS = 5 / 60;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseReviewer(value: unknown, label: string): ReviewerName {
-  if (
-    value === "agy" ||
-    value === "claude" ||
-    value === "codex" ||
-    value === "opencode"
-  ) {
-    return value;
-  }
-  throw new Error(`Invalid reviewer in ${label}`);
-}
-
-function parseEffort(value: unknown, label: string): ReviewEffort {
-  if (
-    value === "low" ||
-    value === "medium" ||
-    value === "high" ||
-    value === "xhigh" ||
-    value === "max"
-  ) {
-    return value;
-  }
-  throw new Error(`Invalid effort in ${label}`);
-}
 
 function parsePrState(value: unknown, label: string): PrState {
   if (value === "OPEN" || value === "MERGED" || value === "CLOSED") {
@@ -96,108 +81,10 @@ function parseVerdict(value: unknown, label: string): ReviewVerdict {
   throw new Error(`Invalid finalVerdict in ${label}`);
 }
 
-function expectExactObject(
-  value: unknown,
-  allowed: ReadonlySet<string>,
+function parseGroupObject(
+  obj: Record<string, unknown>,
   label: string,
-): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw new Error(`Reviews summary ${label} must be an object`);
-  }
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) {
-      throw new Error(`Unexpected field '${label}.${key}' in reviews summary`);
-    }
-  }
-  for (const key of allowed) {
-    if (!Object.hasOwn(value, key)) {
-      throw new Error(`Missing field '${label}.${key}' in reviews summary`);
-    }
-  }
-  return value;
-}
-
-function expectNonNegInt(value: unknown, label: string): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    !Number.isFinite(value) ||
-    value < 0
-  ) {
-    throw new Error(`Expected non-negative integer for ${label}`);
-  }
-  return value;
-}
-
-function expectNullableNonNegNumber(
-  value: unknown,
-  label: string,
-): number | null {
-  if (value === null) return null;
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    throw new Error(`Expected non-negative number or null for ${label}`);
-  }
-  return value;
-}
-
-function expectIso(value: unknown, label: string): string {
-  if (
-    typeof value !== "string" ||
-    !ISO_UTC_PATTERN.test(value) ||
-    !Number.isFinite(Date.parse(value))
-  ) {
-    throw new Error(`Expected UTC ISO-8601 timestamp for ${label}`);
-  }
-  return value;
-}
-
-function expectNullableIso(value: unknown, label: string): string | null {
-  return value === null ? null : expectIso(value, label);
-}
-
-function expectCountMap(
-  value: unknown,
-  label: string,
-  allowedKeys?: ReadonlySet<string>,
-): Readonly<Record<string, number>> {
-  if (!isRecord(value)) {
-    throw new Error(`Expected object map for ${label}`);
-  }
-  const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (!k.trim()) throw new Error(`Empty key in ${label}`);
-    if (allowedKeys && !allowedKeys.has(k)) {
-      throw new Error(`Unexpected key '${k}' in ${label}`);
-    }
-    out[k] = expectNonNegInt(v, `${label}.${k}`);
-  }
-  return out;
-}
-
-function parseRunCounts(obj: Record<string, unknown>, label: string) {
-  const {
-    runs,
-    liveRuns,
-    backfillRuns,
-    reviewed,
-    blocking,
-    failed,
-    abandoned,
-  } = obj;
-  return {
-    runs: expectNonNegInt(runs, `${label}.runs`),
-    liveRuns: expectNonNegInt(liveRuns, `${label}.liveRuns`),
-    backfillRuns: expectNonNegInt(backfillRuns, `${label}.backfillRuns`),
-    reviewed: expectNonNegInt(reviewed, `${label}.reviewed`),
-    blocking: expectNonNegInt(blocking, `${label}.blocking`),
-    failed: expectNonNegInt(failed, `${label}.failed`),
-    abandoned: expectNonNegInt(abandoned, `${label}.abandoned`),
-  };
-}
-
-function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
-  const label = `groups[${index}]`;
-  const obj = expectExactObject(raw, GROUP_KEYS, label);
+): ReviewGroupSummary {
   const {
     reviewer,
     model,
@@ -236,28 +123,20 @@ function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
   };
 }
 
-function isRealCalendarDate(date: string): boolean {
-  if (!DATE_PATTERN.test(date)) return false;
-  const parsed = new Date(`${date}T00:00:00Z`);
-  return (
-    Number.isFinite(parsed.getTime()) &&
-    parsed.toISOString().slice(0, 10) === date
-  );
-}
-
 function parseDay(raw: unknown, index: number): ReviewDaySummary {
   const label = `daily[${index}]`;
   const obj = expectExactObject(raw, DAY_KEYS, label);
   const { date } = obj;
-  if (typeof date !== "string" || !isRealCalendarDate(date)) {
+  if (!isRealCalendarDate(date)) {
     throw new Error(`Invalid YYYY-MM-DD date in ${label}`);
   }
   return { date, ...parseRunCounts(obj, label) };
 }
 
 function parseDailySeries(raw: unknown): ReviewDaySummary[] {
-  if (!Array.isArray(raw)) throw new Error("Expected array for daily");
-  const parsed = raw.map((item, idx) => parseDay(item, idx));
+  const parsed = expectArray(raw, "daily").map((item, idx) =>
+    parseDay(item, idx),
+  );
   for (let i = 1; i < parsed.length; i += 1) {
     const prev = parsed[i - 1]?.date ?? "";
     const curr = parsed[i]?.date ?? "";
@@ -365,8 +244,7 @@ function parseCoverage(raw: unknown): AgentToolVersionCoverage {
   };
 }
 
-function parseTotals(raw: unknown): ReviewTotals {
-  const obj = expectExactObject(raw, TOTALS_KEYS, "totals");
+function parseTotalsObject(obj: Record<string, unknown>): ReviewTotals {
   const { inProgress, carried, matchedPrs, totalCostUsd } = obj;
   return {
     ...parseRunCounts(obj, "totals"),
@@ -380,64 +258,122 @@ function parseTotals(raw: unknown): ReviewTotals {
   };
 }
 
-/** Validate parsed JSON against the closed public `ReviewsSummary` v1 schema. */
-export function parseReviewsSummary(raw: unknown): ReviewsSummary {
-  const {
-    schemaVersion,
-    generatedAt,
-    newestEventAt,
-    repositories,
-    agentToolVersionCoverage,
-    totals,
-    groups,
-    daily,
-    failuresByReason,
-    blockingByRound,
-    recentPrs,
-  } = expectExactObject(raw, ROOT_KEYS, "root");
-  if (schemaVersion !== REVIEWS_SUMMARY_SCHEMA_VERSION) {
-    throw new Error(
-      `Unsupported reviews summary schemaVersion '${String(schemaVersion)}'`,
-    );
-  }
-  if (!Array.isArray(repositories)) {
+function parseRepositories(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
     throw new Error("Expected array of owner/name slugs in repositories");
   }
   const parsedRepos: string[] = [];
-  for (const repo of repositories) {
+  for (const repo of raw) {
     if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) {
       throw new Error("Expected array of owner/name slugs in repositories");
     }
     parsedRepos.push(repo);
   }
-  const allowedRepos = new Set(parsedRepos);
-  if (!Array.isArray(groups)) throw new Error("Expected array for groups");
-  if (!Array.isArray(blockingByRound)) {
-    throw new Error("Expected array for blockingByRound");
-  }
-  if (!Array.isArray(recentPrs)) {
-    throw new Error("Expected array for recentPrs");
-  }
+  return parsedRepos;
+}
 
+/** The root fields every schema version shares, with v1 meanings. */
+function parseSharedRoot(root: Record<string, unknown>) {
+  const {
+    generatedAt,
+    newestEventAt,
+    repositories,
+    agentToolVersionCoverage,
+    daily,
+    failuresByReason,
+    blockingByRound,
+    recentPrs,
+  } = root;
+  const parsedRepos = parseRepositories(repositories);
+  const allowedRepos = new Set(parsedRepos);
+  const rounds = expectArray(blockingByRound, "blockingByRound");
+  const prs = expectArray(recentPrs, "recentPrs");
   return {
-    schemaVersion: REVIEWS_SUMMARY_SCHEMA_VERSION,
     generatedAt: expectIso(generatedAt, "generatedAt"),
     newestEventAt: expectNullableIso(newestEventAt, "newestEventAt"),
     repositories: parsedRepos,
     agentToolVersionCoverage: parseCoverage(agentToolVersionCoverage),
-    totals: parseTotals(totals),
-    groups: groups.map((item, idx) => parseGroup(item, idx)),
     daily: parseDailySeries(daily),
     failuresByReason: expectCountMap(
       failuresByReason,
       "failuresByReason",
       KNOWN_FAILURE_REASONS,
     ),
-    blockingByRound: blockingByRound.map((item, idx) => parseRound(item, idx)),
-    recentPrs: recentPrs.map((item, idx) =>
-      parseRecentPr(item, idx, allowedRepos),
-    ),
+    blockingByRound: rounds.map((item, idx) => parseRound(item, idx)),
+    recentPrs: prs.map((item, idx) => parseRecentPr(item, idx, allowedRepos)),
   };
+}
+
+function parseV1(root: Record<string, unknown>): ReviewsSummary {
+  const { totals, groups } = expectExactObject(root, ROOT_KEYS, "root");
+  const shared = parseSharedRoot(root);
+  return {
+    schemaVersion: 1,
+    generatedAt: shared.generatedAt,
+    newestEventAt: shared.newestEventAt,
+    repositories: shared.repositories,
+    agentToolVersionCoverage: shared.agentToolVersionCoverage,
+    totals: parseTotalsObject(expectExactObject(totals, TOTALS_KEYS, "totals")),
+    groups: expectArray(groups, "groups").map((item, idx) =>
+      parseGroupObject(
+        expectExactObject(item, GROUP_KEYS, `groups[${idx}]`),
+        `groups[${idx}]`,
+      ),
+    ),
+    daily: shared.daily,
+    failuresByReason: shared.failuresByReason,
+    blockingByRound: shared.blockingByRound,
+    recentPrs: shared.recentPrs,
+  };
+}
+
+function parseV2(root: Record<string, unknown>): ReviewsSummary {
+  const { totals, groups } = expectExactObject(root, ROOT_KEYS_V2, "root");
+  const shared = parseSharedRoot(root);
+  const totalsObj = expectExactObject(totals, TOTALS_KEYS_V2, "totals");
+  const { usage: totalsUsage } = totalsObj;
+  const sections = parseReviewsV2Sections(root, shared.repositories);
+  return {
+    schemaVersion: 2,
+    generatedAt: shared.generatedAt,
+    newestEventAt: shared.newestEventAt,
+    repositories: shared.repositories,
+    agentToolVersionCoverage: shared.agentToolVersionCoverage,
+    totals: {
+      ...parseTotalsObject(totalsObj),
+      usage: parseUsage(totalsUsage, "totals.usage"),
+    },
+    groups: expectArray(groups, "groups").map((item, idx) => {
+      const label = `groups[${idx}]`;
+      const obj = expectExactObject(item, GROUP_KEYS_V2, label);
+      const { usage } = obj;
+      return {
+        ...parseGroupObject(obj, label),
+        usage: parseUsage(usage, `${label}.usage`),
+      };
+    }),
+    daily: shared.daily,
+    failuresByReason: shared.failuresByReason,
+    blockingByRound: shared.blockingByRound,
+    recentPrs: shared.recentPrs,
+    ...sections,
+  };
+}
+
+/**
+ * Validate parsed JSON against the closed public `ReviewsSummary` schema:
+ * version 1 and version 2 each accept exactly their own key sets.
+ */
+export function parseReviewsSummary(raw: unknown): ReviewsSummary {
+  if (!isRecord(raw)) {
+    throw new Error("Reviews summary root must be an object");
+  }
+  const { schemaVersion } = raw;
+  if (schemaVersion === 1) return parseV1(raw);
+  if (schemaVersion === 2) return parseV2(raw);
+  throw new Error(
+    `Unsupported reviews summary schemaVersion '${String(schemaVersion)}'`,
+  );
 }
 
 /** Reject a summary whose `generatedAt` is older than `maxAgeHours`. */

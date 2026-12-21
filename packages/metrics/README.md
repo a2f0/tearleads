@@ -66,6 +66,18 @@ The static engineering, performance, and API surface metrics site at
   `REVIEWS_SUMMARY_PATH` unset so they omit the tab cleanly. Deployment scripts
   fail closed when the summary is missing, malformed, or older than 36 hours
   (`REVIEWS_SUMMARY_MAX_AGE_HOURS`) unless `--without-reviews` is passed.
+  The reader accepts `schemaVersion` 1 and 2, each against its own exact key
+  set. A version 2 summary also renders the author harness × reviewer matrix,
+  diff-size buckets, token and cache efficiency, retries and turnaround, the
+  per-repository breakdown, and a run explorer: its repository (including
+  `a2f0/tearleads` against every public repo), reviewer, effort, and
+  live/backfill filters recount totals, daily volume, and reviewer counts in
+  the browser from the summary's embedded `runRows`, through the pure
+  [`reviewsExplorer.ts`](src/reviewsExplorer.ts) and the
+  [`reviewsExplorerState.ts`](src/reviewsExplorerState.ts) state machine.
+  `src/fixtures/reviewsSummary.json` (v1) and `reviewsSummaryV2.json` are the
+  test fixtures; point `REVIEWS_SUMMARY_PATH` at one (an absolute path)
+  before `bun run build:metrics` to preview either version locally.
 
 The Codebase Lines tab's module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar

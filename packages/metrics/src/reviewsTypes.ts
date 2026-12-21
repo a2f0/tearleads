@@ -1,9 +1,8 @@
 /**
  * Closed-schema types for the pre-aggregated public agent-review summary
- * (`REVIEWS_SUMMARY_PATH`).
+ * (`REVIEWS_SUMMARY_PATH`). Schema versions 1 and 2 each have their own exact
+ * key sets; version 2 adds usage, stratified tables, and compact run rows.
  */
-
-export const REVIEWS_SUMMARY_SCHEMA_VERSION = 1 as const;
 
 export type ReviewerName = "agy" | "claude" | "codex" | "opencode";
 export type ReviewEffort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -78,19 +77,125 @@ export interface ReviewedPrSummary {
   readonly lastReviewedAt: string;
 }
 
-export interface ReviewsSummary {
-  readonly schemaVersion: typeof REVIEWS_SUMMARY_SCHEMA_VERSION;
+/** Who asked for a review; `unknown` when the ledger has no `requestedBy`. */
+export type ReviewCaller =
+  | "agy"
+  | "claude"
+  | "codex"
+  | "opencode"
+  | "hermes"
+  | "omp"
+  | "unknown";
+/** Diff size bucket: xs <= 5 KiB, s <= 25, m <= 100, l <= 300, xl > 300 KiB. */
+export type DiffBucket = "xs" | "s" | "m" | "l" | "xl" | "unknown";
+export type ReviewRunSource = "live" | "backfill";
+/** Exclusive run status: `reviewed` here means a non-blocking verdict. */
+export type ReviewRunStatus =
+  | "reviewed"
+  | "blocking"
+  | "failed"
+  | "abandoned"
+  | "inProgress";
+
+export interface UsageTotals {
+  readonly runsWithUsage: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheCreationTokens: number;
+}
+
+export interface ReviewTotalsV2 extends ReviewTotals {
+  readonly usage: UsageTotals;
+}
+
+export interface ReviewGroupSummaryV2 extends ReviewGroupSummary {
+  readonly usage: UsageTotals;
+}
+
+export interface CallerReviewerCell {
+  readonly requestedBy: ReviewCaller;
+  readonly reviewer: ReviewerName;
+  readonly runs: number;
+  readonly reviewed: number;
+  readonly blocking: number;
+  readonly failed: number;
+  readonly medianRounds: number | null;
+}
+
+export type DiffSizeBucket = { readonly bucket: DiffBucket } & {
+  readonly [key in "runs" | "reviewed" | "blocking" | "failed"]: number;
+} & {
+  readonly [key in
+    | "p50DurationMs"
+    | "p90DurationMs"
+    | "msPerKib"
+    | "usdPerKib"]: number | null;
+};
+
+export interface RetryStats {
+  readonly runsWithAttempts: number;
+  readonly multiAttemptRuns: number;
+  readonly recoveredRuns: number;
+  readonly totalAttempts: number;
+}
+
+export interface TurnaroundStats {
+  readonly prs: number;
+  readonly p50FirstReviewToCleanMs: number | null;
+  readonly p90FirstReviewToCleanMs: number | null;
+  readonly medianReviewShareOfLifetime: number | null;
+}
+
+export interface RepositoryBreakdown extends ReviewRunCounts {
+  readonly repo: string;
+  readonly prs: number;
+  readonly totalCostUsd: number | null;
+}
+
+/** One allowed run; `repoIndex` indexes the summary's `repositories`. */
+export type ReviewRunRow = readonly [
+  date: string,
+  repoIndex: number,
+  reviewer: ReviewerName,
+  effort: ReviewEffort,
+  source: ReviewRunSource,
+  status: ReviewRunStatus,
+  durationMs: number | null,
+  requestedBy: ReviewCaller,
+  diffBucket: DiffBucket,
+];
+
+interface ReviewsSummaryBase {
   readonly generatedAt: string;
   readonly newestEventAt: string | null;
   readonly repositories: readonly string[];
   readonly agentToolVersionCoverage: AgentToolVersionCoverage;
-  readonly totals: ReviewTotals;
-  readonly groups: readonly ReviewGroupSummary[];
   readonly daily: readonly ReviewDaySummary[];
   readonly failuresByReason: Readonly<Record<string, number>>;
   readonly blockingByRound: readonly ReviewRoundBucket[];
   readonly recentPrs: readonly ReviewedPrSummary[];
 }
+
+export interface ReviewsSummaryV1 extends ReviewsSummaryBase {
+  readonly schemaVersion: 1;
+  readonly totals: ReviewTotals;
+  readonly groups: readonly ReviewGroupSummary[];
+}
+
+export interface ReviewsSummaryV2 extends ReviewsSummaryBase {
+  readonly schemaVersion: 2;
+  readonly totals: ReviewTotalsV2;
+  readonly groups: readonly ReviewGroupSummaryV2[];
+  readonly callerReviewerMatrix: readonly CallerReviewerCell[];
+  readonly byDiffSize: readonly DiffSizeBucket[];
+  readonly retryStats: RetryStats;
+  readonly turnaround: TurnaroundStats;
+  readonly byRepository: readonly RepositoryBreakdown[];
+  readonly runRows: readonly ReviewRunRow[];
+}
+
+export type ReviewsSummary = ReviewsSummaryV1 | ReviewsSummaryV2;
 
 export const ROOT_KEYS: ReadonlySet<string> = new Set([
   "schemaVersion",
@@ -164,3 +269,75 @@ export const PR_KEYS: ReadonlySet<string> = new Set([
   "hasBackfill",
   "lastReviewedAt",
 ]);
+
+export const ROOT_KEYS_V2: ReadonlySet<string> = new Set([
+  ...ROOT_KEYS,
+  "callerReviewerMatrix",
+  "byDiffSize",
+  "retryStats",
+  "turnaround",
+  "byRepository",
+  "runRows",
+]);
+export const TOTALS_KEYS_V2: ReadonlySet<string> = new Set([
+  ...TOTALS_KEYS,
+  "usage",
+]);
+export const GROUP_KEYS_V2: ReadonlySet<string> = new Set([
+  ...GROUP_KEYS,
+  "usage",
+]);
+export const USAGE_KEYS: ReadonlySet<string> = new Set([
+  "runsWithUsage",
+  "inputTokens",
+  "outputTokens",
+  "cacheReadTokens",
+  "cacheCreationTokens",
+]);
+export const MATRIX_KEYS: ReadonlySet<string> = new Set([
+  "requestedBy",
+  "reviewer",
+  "runs",
+  "reviewed",
+  "blocking",
+  "failed",
+  "medianRounds",
+]);
+export const DIFF_SIZE_KEYS: ReadonlySet<string> = new Set([
+  "bucket",
+  "runs",
+  "reviewed",
+  "blocking",
+  "failed",
+  "p50DurationMs",
+  "p90DurationMs",
+  "msPerKib",
+  "usdPerKib",
+]);
+export const RETRY_KEYS: ReadonlySet<string> = new Set([
+  "runsWithAttempts",
+  "multiAttemptRuns",
+  "recoveredRuns",
+  "totalAttempts",
+]);
+export const TURNAROUND_KEYS: ReadonlySet<string> = new Set([
+  "prs",
+  "p50FirstReviewToCleanMs",
+  "p90FirstReviewToCleanMs",
+  "medianReviewShareOfLifetime",
+]);
+export const REPOSITORY_KEYS: ReadonlySet<string> = new Set([
+  "repo",
+  ...RUN_COUNT_KEYS,
+  "prs",
+  "totalCostUsd",
+]);
+/** Every v2 diff bucket, in the order `byDiffSize` must list them. */
+export const DIFF_BUCKETS: readonly DiffBucket[] = [
+  "xs",
+  "s",
+  "m",
+  "l",
+  "xl",
+  "unknown",
+];
