@@ -29,7 +29,7 @@ export function renderExtraStyles(): string {
 .ts-btn[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .ts-status{margin-left:auto;color:var(--ink-3);font-family:${FONT_MONO};font-size:11.5px}
 .svg-ms-tag{font-family:${FONT_MONO};font-size:8.5px;fill:var(--ink-3);pointer-events:none}
-.ms-marker[hidden],.cb-line-ma[hidden]{display:none}
+.ms-marker[hidden],.svg-ms-tag[hidden],.cb-line-ma[hidden]{display:none}
 .cp-compare-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin-bottom:14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:12px}
 .cp-compare-bar[hidden]{display:none}
 .cp-compare-bar label{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--ink-2)}

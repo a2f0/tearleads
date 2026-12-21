@@ -111,9 +111,21 @@ describe("renderSite", () => {
     expect(headers).toContain(
       "Cache-Control: public, no-cache, must-revalidate",
     );
+    expect(headers).toContain("! Cache-Control");
     expect(headers).toContain("Content-Type: application/json; charset=utf-8");
     expect(headers).toContain("Content-Type: image/svg+xml");
     expect(headers).not.toContain(STAGING_ROBOTS_HEADER);
+
+    // Every embedded time-series chart ID matches an SVG in index.html.
+    const tsPayloadMatch = html.match(
+      /<script type="application\/json" id="ts-charts-data">([\s\S]*?)<\/script>/,
+    );
+    expect(tsPayloadMatch?.[1]).toBeDefined();
+    const tsPayload = JSON.parse(tsPayloadMatch?.[1] ?? "{}");
+    expect(Object.keys(tsPayload).length).toBeGreaterThan(0);
+    for (const chartId of Object.keys(tsPayload)) {
+      expect(html).toContain(`id="${chartId}"`);
+    }
 
     // Executive Pulse, interactive analytical controls, Compare A -> B, milestones, /data/*.json & /badges/*.svg
     expect(html).toContain('id="pulse-overview"');

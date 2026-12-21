@@ -335,9 +335,7 @@ export function renderMilestoneMarkersSvg(
       x <= padLeft + innerW - 32;
     if (showLabel) lastLabelX = x;
     const labelText = compactGroupLabel(group);
-    const labelNode = showLabel
-      ? `<text class="svg-ms-tag" x="${(x + 3).toFixed(1)}" y="${(padTop + 10).toFixed(1)}">${escapeHtml(labelText)}</text>`
-      : "";
+    const labelNode = `<text class="svg-ms-tag" x="${(x + 3).toFixed(1)}" y="${(padTop + 10).toFixed(1)}"${showLabel ? "" : " hidden"}>${escapeHtml(labelText)}</text>`;
     const tabIndex = idx === projected.length - 1 ? "0" : "-1";
     return [
       `<g class="ms-marker" data-ms-date="${escapeHtml(group.date)}" data-ms-ids="${escapeHtml(ids)}">`,

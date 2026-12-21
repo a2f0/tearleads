@@ -121,7 +121,7 @@ function tooltipWiring(): string {
     if (pt) {
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
-        const pts = [...pt.closest("svg").querySelectorAll(".pt")];
+        const pts = [...pt.closest("svg").querySelectorAll(".pt")].filter(el => !el.closest("[hidden]"));
         const idx = pts.indexOf(pt);
         const next = pts[idx + (event.key === "ArrowRight" ? 1 : -1)];
         if (next) { roveSvgPoint(next); next.focus(); }
