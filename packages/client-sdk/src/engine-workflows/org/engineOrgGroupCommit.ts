@@ -2,6 +2,7 @@ import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
 } from "@tearleads/core/engine-wasm";
+import { PendingPrincipalMutationError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import {
   readRecordField,
@@ -32,13 +33,27 @@ interface CommittedGroupChange {
   readonly response: Readonly<Record<string, unknown>>;
 }
 
+const PENDING_JOURNAL_CONFLICT_MARKER =
+  "pending principal mutation journal already exists";
+
 /** Sends one group change, which the engine authors, signs and submits. */
 export async function submitEngineGroupCommit(
   client: EngineClient,
   input: EngineRemoteGroupCommitBaseInput & EngineRemoteGroupCommitChange,
   failureMessage: string,
 ): Promise<CommittedGroupChange> {
-  const outcome = await runEngineRemoteOrgWorkflow(client, input);
+  let outcome: Readonly<Record<string, unknown>>;
+  try {
+    outcome = await runEngineRemoteOrgWorkflow(client, input);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.toLowerCase().includes(PENDING_JOURNAL_CONFLICT_MARKER)
+    ) {
+      throw new PendingPrincipalMutationError();
+    }
+    throw error;
+  }
   const response = assertJournalCommitted(outcome, failureMessage);
   const groupHead = readRecordField(outcome, "groupHead");
   return {

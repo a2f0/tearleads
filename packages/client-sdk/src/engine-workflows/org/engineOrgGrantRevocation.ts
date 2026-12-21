@@ -1,11 +1,14 @@
 import {
+  type ContainerMutationResponse,
   ContainerMutationResponseSchema,
+  type PrincipalPolicyMutationResponse,
   PrincipalPolicyMutationResponseSchema,
 } from "@tearleads/validators/response";
 import type { OrganizationContainerGrant, Organizations } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
+  EngineRemoteWorkflowError,
   generateEngineClaimToken,
   isPlainRecord,
   readNonEmptyString,
@@ -93,6 +96,12 @@ async function loadRemainingGroupPoliciesForRevoke(
 }
 
 function isStaleContainerMutationError(error: unknown): boolean {
+  if (
+    error instanceof EngineRemoteWorkflowError &&
+    error.serverMayHaveCommitted
+  ) {
+    return false;
+  }
   const message =
     error instanceof Error
       ? error.message.toLowerCase()
@@ -106,6 +115,23 @@ function isStaleContainerMutationError(error: unknown): boolean {
     message.includes("409") ||
     message.includes("stale")
   );
+}
+
+async function reconcileAfterGrantRevocation(
+  env: OrgMutationEnv,
+  readModelApplied: boolean,
+): Promise<void> {
+  try {
+    await reconcileAfterOrgMutation(env, readModelApplied);
+  } catch (error: unknown) {
+    // The server already committed the revocation and returned its signed
+    // receipt; preserve that success rather than retrying or reporting that
+    // access remains if only the follow-up read-model refresh fails.
+    env.tearleads.logError(
+      "Failed to refresh organization read model after grant revocation",
+      error,
+    );
+  }
 }
 
 function normalizePrimaryAckForSchema(rawAck: unknown): unknown {
@@ -158,6 +184,7 @@ async function revokeEngineUserContainerGrant(input: {
       orgContext,
       remainingGroupIds,
     );
+    let parsed: ContainerMutationResponse;
     try {
       const revoked = await runEngineRemoteContainerMutation(env.client, {
         author: env.credentials.author,
@@ -174,8 +201,7 @@ async function revokeEngineUserContainerGrant(input: {
         subjectType: "user",
         userTargets,
       });
-      await reconcileAfterOrgMutation(env, false);
-      return ContainerMutationResponseSchema.parse(
+      parsed = ContainerMutationResponseSchema.parse(
         normalizePrimaryAckForSchema(readRecordField(revoked, "primaryAck")),
       );
     } catch (error) {
@@ -185,6 +211,8 @@ async function revokeEngineUserContainerGrant(input: {
       }
       throw error;
     }
+    await reconcileAfterGrantRevocation(env, false);
+    return parsed;
   }
   throw new Error("Container revocation exceeded stale retry attempts");
 }
@@ -211,8 +239,10 @@ async function revokeEngineGroupContainerGrant(input: {
         ...orgContext.adminsBundle.currentProjection,
       ].map((m) => m.userId),
     );
+    let readModelApplied: boolean;
+    let parsed: PrincipalPolicyMutationResponse;
     try {
-      const { readModelApplied, response } = await commitEngineGroupChange({
+      const committed = await commitEngineGroupChange({
         change: { containerId, operation: "revokeGrant" },
         env,
         failureMessage: "Container grant revocation failed",
@@ -221,9 +251,9 @@ async function revokeEngineGroupContainerGrant(input: {
         orgContext,
         rewritesContainers: true,
       });
-      await reconcileAfterOrgMutation(env, readModelApplied);
-      return PrincipalPolicyMutationResponseSchema.parse(
-        readRecordField(response, "groupPolicy"),
+      readModelApplied = committed.readModelApplied;
+      parsed = PrincipalPolicyMutationResponseSchema.parse(
+        readRecordField(committed.response, "groupPolicy"),
       );
     } catch (error) {
       if (attempt + 1 < maxAttempts && isStaleContainerMutationError(error)) {
@@ -231,6 +261,8 @@ async function revokeEngineGroupContainerGrant(input: {
       }
       throw error;
     }
+    await reconcileAfterGrantRevocation(env, readModelApplied);
+    return parsed;
   }
   throw new Error("Group container grant revocation exceeded retry attempts");
 }

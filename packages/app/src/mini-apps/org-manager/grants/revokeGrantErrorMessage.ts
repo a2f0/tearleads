@@ -6,6 +6,7 @@ import {
   PrincipalMutationOutcomeUnknownError,
   UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
+import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflows";
 import { groupSignedName } from "../labels";
 
 interface RevokeGrantErrorContext {
@@ -36,6 +37,12 @@ function isPolicyJournalError(
     error instanceof PendingPrincipalMutationError ||
     error instanceof PrincipalMutationOutcomeUnknownError ||
     error instanceof UnreadablePrincipalMutationError
+  );
+}
+
+function serverMayHaveCommitted(error: unknown): boolean {
+  return (
+    error instanceof EngineRemoteWorkflowError && error.serverMayHaveCommitted
   );
 }
 
@@ -83,8 +90,8 @@ function resolveUserGrantSubject(
 
 /**
  * Formats the error shown when revoking a folder grant fails so the user
- * immediately knows access was not removed and can try again, while preserving
- * policy-journal errors whose outcome may be pending or unknown.
+ * knows whether access definitely remains or may still remain, while
+ * preserving policy-journal errors whose recovery lives in the journal banner.
  */
 export function formatRevokeGrantError(
   grant: RevokeGrantTarget,
@@ -95,18 +102,25 @@ export function formatRevokeGrantError(
     return error.message;
   }
 
+  const uncertain = serverMayHaveCommitted(error);
+  const suffix = uncertain
+    ? "may still have access to this folder. Refresh to check, or try again."
+    : "still has access to this folder. Try again.";
+
   if (grant.subjectType === "group") {
     const target =
       resolveGroupGrantTargetName(grant, context.groups) ?? "This group";
-    return `${target} still has access to this folder. Try again.`;
+    return `${target} ${suffix}`;
   }
 
   const user = resolveUserGrantSubject(grant, context);
   if (user.name) {
-    return `${user.name} still has access to this folder. Try again.`;
+    return `${user.name} ${suffix}`;
   }
   if (user.isSelf) {
-    return "You still have access to this folder. Try again.";
+    return uncertain
+      ? "You may still have access to this folder. Refresh to check, or try again."
+      : "You still have access to this folder. Try again.";
   }
-  return "This person still has access to this folder. Try again.";
+  return `This person ${suffix}`;
 }
