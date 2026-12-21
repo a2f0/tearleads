@@ -15,7 +15,7 @@ use super::executor_doc_purge::{
 };
 use super::listing_reads::settle_listed_document_read;
 use super::peer_rebase::PeerRefusalKind;
-use super::signed_places::outgoing_for_place;
+use super::signed_places::{outgoing_after_moves, outgoing_for_place};
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
@@ -35,21 +35,20 @@ impl DocumentSyncStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<bool, SyncError> {
-        let local_id = self.local_id.as_str();
-        let outgoing = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            self.outgoing
-                .after_container_moves(deps.storage, local_id)?
-        } else {
-            self.outgoing
-                .after_document_moves(deps.storage, local_id, &self.document_id)?
-        };
+        let outgoing = outgoing_after_moves(
+            self.outgoing,
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+        )?;
         let projection = self.current_projection()?;
         self.outgoing = outgoing_for_place(
             outgoing,
             deps.exec,
             deps.storage,
             &self.app_kind,
-            local_id,
+            &self.local_id,
             projection,
         )?;
         Ok(self.outgoing != OutgoingWrites::Send)

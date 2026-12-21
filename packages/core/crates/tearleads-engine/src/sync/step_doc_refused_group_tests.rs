@@ -18,7 +18,7 @@ use super::served_organization_tests::{DOCUMENT, document_in};
 use super::step_doc_refused_fixtures::{
     answer_sync, carries_an_edit, seed_refused_pending_attachment,
 };
-use super::step_machine_repair_tests::seed_queued_doc;
+use super::step_machine_repair_tests::{seed_queued_doc, seed_typed_places_from_projection};
 use super::step_recipient_refresh_fixtures::{Folder, group_of, policy_answer};
 use super::step_refused_group_removal_tests::run_doc_or_attach_step;
 use super::step_repair_stale_tests::lane_of;
@@ -83,12 +83,14 @@ pub(super) fn world(joins: bool) -> World {
     let folder = Folder::new(&alice, &by_name, "ctr-team").current;
     let rng = &mut SplitMixRng(63);
     let (folder, _) = share_container_to(rng, &folder, &alice, &by_group, SIGNED_AT);
+    let note = document_in(&alice, &folder);
     seed_queued_doc(&mut org.storage, LOCAL, DOCUMENT, EDIT_ID);
+    seed_typed_places_from_projection(&mut org.storage, "documents", LOCAL, &note);
     World {
-        note: document_in(&alice, &folder),
         org,
         before,
         now,
+        note,
     }
 }
 
@@ -329,6 +331,7 @@ pub(super) fn run_attachment_group_pass(
     reply: GroupReply,
     via_attach: bool,
 ) -> (Result<(), SyncError>, usize, usize) {
+    seed_typed_places_from_projection(db, "documents", LOCAL, note);
     let (mut group_reads, mut attach_list_reads) = (0usize, 0usize);
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if request.url.ends_with("/documents/writer-projections/query") {

@@ -173,3 +173,134 @@ fn new_note_in_a_new_folder_under_shared_does_not_wait() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 1);
 }
+
+fn deliver_single_item_crawl(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    crawl_parent: Option<&str>,
+    item: &Value,
+) -> Value {
+    let params = crawl_parent.map_or_else(|| json!({}), |pid| json!({ "parentId": pid }));
+    let _ = call_ok(host, state, "syncRequestCrawl", &params);
+    let crawl = call_ok(host, state, "syncStep", &json!({}));
+    let (req_id, _, url, _) = find_http_effect(&crawl).expect("crawl request");
+    assert!(url.ends_with("/containers/parent-lanes/query"));
+    deliver_http_json(
+        host,
+        state,
+        req_id,
+        200,
+        &json!({
+            "results": [{
+                "laneId": "0",
+                "page": { "items": [item], "tombstones": [], "hasMore": false, "nextWatermark": null }
+            }]
+        }),
+    )
+}
+
+#[test]
+fn folder_with_unlisted_parent_holds_when_signed_under_different_shared_root() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, PLANS_ID);
+    // List PLANS under an unlisted parent (`SUB_ID`, absent from `containers`) while it is
+    // actually signed under `SHARED_ID` -> must hold!
+    HostStoragePort::new(&host)
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "containers" SET parent_id = ?1 WHERE id = ?2"#.to_owned(),
+            bindings: vec![
+                SqlValue::Text(SUB_ID.to_owned()),
+                SqlValue::Text(PLANS_ID.to_owned()),
+            ],
+        })
+        .unwrap();
+    type_in_plans(&host, &mut state);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 0);
+    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    assert_eq!(
+        pending["heldPlaces"][0]["heldPath"],
+        format!("{PLANS_ID}/{SHARED_ID}//")
+    );
+}
+
+#[test]
+fn listing_update_wakes_held_text_edit_and_preserves_hold_or_sends_when_back() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, PLANS_ID);
+    type_in_plans(&host, &mut state);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 0);
+
+    // A parent-lane listing update bumps `server_updated_at` on PLANS while signed path is still
+    // SHARED. The engine must re-check the held text edit instead of silently dropping the hold.
+    let after = deliver_single_item_crawl(
+        &host,
+        &mut state,
+        Some(ROOT_ID),
+        &json!({
+            "id": PLANS_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
+            "systemSlot": null, "metadataDocumentId": format!("meta-{PLANS_ID}"),
+            "effectiveAccessLevel": "admin", "restorationId": null,
+            "hasChildContainers": false, "createdAt": SINCE,
+            "updatedAt": "2026-04-08T00:00:00.000Z",
+        }),
+    );
+    server.serve_from(&host, &mut state, &after);
+    assert_eq!(server.sent_to("/sync"), 0);
+    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    assert_eq!(
+        pending["heldPlaces"].as_array().unwrap().len(),
+        1,
+        "{pending}"
+    );
+}
+
+#[test]
+fn placement_intent_without_local_id_gets_normalized_by_list_pending_writes() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
+    move_a_plain_note(&host, &mut state);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/link"), 0);
+
+    // Clear `local_id` on the persisted placement intent row to verify `name_held_places`
+    // resolves and populates `local_id` so the UI never splits one move into two queue rows.
+    HostStoragePort::new(&host)
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "local_intents" SET local_id = NULL WHERE lane = 'document.placement'"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    assert_eq!(pending["localIntents"][0]["localId"], LOCAL_ID, "{pending}");
+    assert_eq!(
+        pending["localIntents"][0]["failureCode"], "folder_place_changed",
+        "{pending}"
+    );
+    assert_eq!(pending["heldPlaces"][0]["localId"], LOCAL_ID, "{pending}");
+}
+
+#[test]
+fn listing_rejects_parent_id_containing_slash_or_quote() {
+    let (host, mut state, _) = device_showing_plans(SignedUnder::Private, ROOT_ID);
+    let _ = deliver_single_item_crawl(
+        &host,
+        &mut state,
+        None,
+        &json!({
+            "id": SUB_ID, "organizationId": ORG_ID, "parentId": format!("{ROOT_ID}//"),
+            "systemSlot": null, "metadataDocumentId": format!("meta-{SUB_ID}"),
+            "effectiveAccessLevel": "admin", "restorationId": null,
+            "hasChildContainers": false, "createdAt": SINCE, "updatedAt": SINCE,
+        }),
+    );
+    let rows = HostStoragePort::new(&host)
+        .exec(&SqlQuery {
+            sql: r#"SELECT id FROM "containers" WHERE id = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(SUB_ID.to_owned())],
+        })
+        .unwrap();
+    assert!(
+        rows.rows.is_empty(),
+        "poisoned container must not be stored"
+    );
+}

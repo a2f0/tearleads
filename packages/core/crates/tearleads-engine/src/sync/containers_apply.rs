@@ -139,7 +139,7 @@ impl ParentLanePageBuffer {
     }
 }
 
-/// Returns whether work waited for a place in this folder, so that it is tried again.
+/// Upserts a hydrated container and returns whether held places woke.
 fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
@@ -150,19 +150,19 @@ fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     let is_root_lane = opts.expected_parent_id.is_none();
     let mut record = build_hydrated_container_record(item, existing, is_root_lane, opts.now_iso);
-    if has_pending_structural && let Some(prev) = existing {
-        record.parent_id.clone_from(&prev.parent_id);
-        record.local_updated_at.clone_from(&prev.local_updated_at);
-    }
-    if has_unsynced_create && let Some(prev) = existing {
-        record.organization_id.clone_from(&prev.organization_id);
-    }
-    if opts.paused_org_ids.contains(&item.organization_id)
-        && let Some(prev) = existing
-    {
-        record
-            .effective_access_level
-            .clone_from(&prev.effective_access_level);
+    if let Some(prev) = existing {
+        if has_pending_structural {
+            record.parent_id.clone_from(&prev.parent_id);
+            record.local_updated_at.clone_from(&prev.local_updated_at);
+        }
+        if has_unsynced_create {
+            record.organization_id.clone_from(&prev.organization_id);
+        }
+        if opts.paused_org_ids.contains(&item.organization_id) {
+            record
+                .effective_access_level
+                .clone_from(&prev.effective_access_level);
+        }
     }
     let changed = existing.is_some_and(|prev| {
         prev.parent_id != item.parent_id || prev.server_updated_at != record.server_updated_at
@@ -242,12 +242,11 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             changed_existing.push((item.id.clone(), prev.effective_access_level.clone()));
         }
         buf.access_changed |= access_or_parent_changed || root_member_gained;
-        if !opts.skip_watermark_write
+        let woke = (!opts.skip_watermark_write
             || !was_held_and_synced
             || access_or_parent_changed
-            || root_member_gained
-        {
-            buf.woken_creates |= upsert_hydrated_container_in_tx(
+            || root_member_gained)
+            && upsert_hydrated_container_in_tx(
                 tx,
                 opts,
                 item,
@@ -255,7 +254,8 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
                 has_pending_structural,
                 has_unsynced_create,
             )?;
-        }
+        buf.woken_creates |= woke;
+        buf.access_changed |= woke;
         if opts.skip_watermark_write && was_held_and_synced {
             continue;
         }

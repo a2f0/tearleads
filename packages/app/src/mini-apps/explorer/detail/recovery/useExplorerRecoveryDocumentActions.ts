@@ -330,7 +330,6 @@ function useDiscardBlockedContainerCreateAction(
 
 function useConfirmHeldPlaceAction(
   params: ExplorerRecoveryDocumentActionsParams,
-  engineClient: EngineClient | null,
 ): ExplorerRecoveryActions["confirmHeldPlace"] {
   const {
     bumpDocumentListRevision,
@@ -349,7 +348,6 @@ function useConfirmHeldPlaceAction(
           return false;
         }
         bumpDocumentListRevision();
-        triggerEngineSyncNow(engineClient);
         return true;
       } catch (error) {
         logError("Failed to confirm changed folder location", error);
@@ -362,7 +360,6 @@ function useConfirmHeldPlaceAction(
     [
       bumpDocumentListRevision,
       documentQueries,
-      engineClient,
       logError,
       reportBackgroundError,
     ],
@@ -388,7 +385,7 @@ export function useExplorerRecoveryDocumentActions(
     params,
     engineClient,
   );
-  const confirmHeldPlace = useConfirmHeldPlaceAction(params, engineClient);
+  const confirmHeldPlace = useConfirmHeldPlaceAction(params);
 
   const retryDocumentSync = useCallback<
     ExplorerRecoveryActions["retryDocumentSync"]

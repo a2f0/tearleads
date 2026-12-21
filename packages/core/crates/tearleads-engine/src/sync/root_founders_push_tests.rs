@@ -19,7 +19,7 @@ use crate::sync::organization_admins_folder_fixtures::{LOCAL, accepted, served};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
-use crate::sync::step_machine_repair_tests::seed_queued_doc;
+use crate::sync::step_machine_repair_tests::{seed_queued_doc, seed_typed_places_from_projection};
 use crate::sync::step_recipient_refresh_fixtures::CLOCK;
 use crate::sync_container_query_helpers::{
     encode_document_query_response, share_container_to, sign_second_link,
@@ -77,6 +77,7 @@ impl Edited {
         seed_queued_doc(&mut device.db, LOCAL, &document.document_id, update);
 
         let before = served(&document, &work);
+        seed_typed_places_from_projection(&mut device.db, "documents", LOCAL, &before);
         let first = &before["documentManifest"];
         let (link, link_hash) = sign_second_link(
             &mut SplitMixRng(99),

@@ -43,6 +43,7 @@ use super::step_attach::AttachmentSyncStepMachine;
 use super::step_doc_refused_fixtures::Note;
 use super::step_doc_refused_group_tests::{GroupReply, LOCAL, run_attachment_group_pass, world};
 use super::step_http::run_step_machine_blocking_with_blobs;
+use super::step_machine_repair_tests::seed_typed_places_from_projection;
 use super::step_repair_stale_tests::lane_of;
 use super::tail_settlement::reconstruct_document_from_storage;
 
@@ -125,6 +126,14 @@ fn run_note_attach(
     states: &[&Value],
     refuse_init: bool,
 ) -> AttachOutcome {
+    if let Some(first) = states.first() {
+        seed_typed_places_from_projection(
+            &mut note.device.storage,
+            "documents",
+            note.device.local_id,
+            first,
+        );
+    }
     let (mut init_posts, mut attach_lists, mut proj_reads) = (0usize, 0usize, 0usize);
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         if req.url.ends_with("/documents/writer-projections/query") {

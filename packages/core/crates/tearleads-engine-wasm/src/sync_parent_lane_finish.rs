@@ -37,6 +37,7 @@ impl WasmSyncRuntime {
             self.engine.replay_parked_lanes();
         }
         if outcome.woken_create_intents {
+            self.resume_writes_after_moves(host);
             self.engine.request_local_intents_replay();
         }
         let remaining_child_crawls: Vec<String> = outcome

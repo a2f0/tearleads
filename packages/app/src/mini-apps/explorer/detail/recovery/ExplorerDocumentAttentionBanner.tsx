@@ -2,7 +2,7 @@ import type {
   ContainerDocumentObjectSyncState,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { useState } from "react";
+import { useReducer } from "react";
 import {
   MiniAppButton,
   MiniAppNoticeBanner,
@@ -18,6 +18,10 @@ import {
   getDocumentWriteQueueEntryKey,
   getMoveReturnPath,
 } from "../sync/writeQueueItems";
+import {
+  INITIAL_BANNER_CONFIRM_DIALOG_STATE,
+  transitionBannerConfirmDialog,
+} from "./bannerConfirmDialogMachine";
 import type { ExplorerRecoveryActions } from "./useExplorerRecoveryDocumentActions";
 
 export interface ExplorerDocumentBannerControls {
@@ -84,36 +88,22 @@ function useBannerConfirmDialogState(params: {
   heldPlace?: ContainerDocumentObjectSyncState["heldPlace"];
 }) {
   const { banner, controls, documentId, heldPlace } = params;
-  const [cancellingDocumentId, setCancellingDocumentId] = useState<
-    string | null
-  >(null);
-  const [confirmingPlace, setConfirmingPlace] = useState<{
-    readonly documentId: string;
-    readonly heldPath: string;
-  } | null>(null);
-  const isCancellingMove =
-    Boolean(controls && banner?.actions.includes("cancel-move")) &&
-    cancellingDocumentId === documentId;
-  if (cancellingDocumentId !== null && !isCancellingMove) {
-    setCancellingDocumentId(null);
-  }
-  const isConfirmingPlace =
-    Boolean(
-      controls &&
-        heldPlace !== undefined &&
-        banner?.actions.includes("confirm-held-place"),
-    ) &&
-    confirmingPlace?.documentId === documentId &&
-    confirmingPlace.heldPath === heldPlace?.heldPath;
-  if (confirmingPlace !== null && !isConfirmingPlace) {
-    setConfirmingPlace(null);
-  }
-  return {
-    isCancellingMove,
-    isConfirmingPlace,
-    setCancellingDocumentId,
-    setConfirmingPlace,
+  const [dialog, dispatch] = useReducer(
+    transitionBannerConfirmDialog,
+    INITIAL_BANNER_CONFIRM_DIALOG_STATE,
+  );
+  const reconcileEvent = {
+    actions: banner?.actions ?? [],
+    documentId,
+    hasControls: Boolean(controls),
+    heldPath: heldPlace?.heldPath ?? null,
+    type: "reconcile" as const,
   };
+  const effective = transitionBannerConfirmDialog(dialog, reconcileEvent);
+  if (effective !== dialog) {
+    dispatch(reconcileEvent);
+  }
+  return { dialog: effective, dispatch };
 }
 
 function isDangerBannerAction(actionId: DocumentBannerActionId): boolean {
@@ -132,22 +122,21 @@ export function DocumentAttentionBannerView(params: {
   refusedMove: ContainerDocumentObjectSyncState["refusedMove"];
 }) {
   const { banner, controls, documentId, heldPlace } = params;
-  const {
-    isCancellingMove,
-    isConfirmingPlace,
-    setCancellingDocumentId,
-    setConfirmingPlace,
-  } = useBannerConfirmDialogState(params);
+  const { dialog, dispatch } = useBannerConfirmDialogState(params);
   if (!banner) return null;
 
   const triggerAction = (actionId: DocumentBannerActionId) => {
     if (!controls) return;
     if (actionId === "cancel-move") {
-      setCancellingDocumentId(documentId);
+      dispatch({ documentId, type: "open-cancel-move" });
       return;
     }
     if (actionId === "confirm-held-place" && heldPlace) {
-      setConfirmingPlace({ documentId, heldPath: heldPlace.heldPath });
+      dispatch({
+        documentId,
+        heldPath: heldPlace.heldPath,
+        type: "open-confirm-place",
+      });
       return;
     }
     runDocumentBannerAction(actionId, controls, documentId);
@@ -174,13 +163,13 @@ export function DocumentAttentionBannerView(params: {
         title={banner.title}
         tone={banner.tone}
       />
-      {controls && isCancellingMove ? (
+      {controls && dialog.status === "cancel-move" ? (
         <WriteQueueConfirmDialog
           mode="cancel-move"
           name={params.documentName}
-          onCancel={() => setCancellingDocumentId(null)}
+          onCancel={() => dispatch({ type: "close" })}
           onConfirm={() => {
-            setCancellingDocumentId(null);
+            dispatch({ type: "close" });
             runDocumentBannerAction("cancel-move", controls, documentId);
           }}
           returnPath={getMoveReturnPath(
@@ -189,14 +178,14 @@ export function DocumentAttentionBannerView(params: {
           )}
         />
       ) : null}
-      {controls && isConfirmingPlace && heldPlace ? (
+      {controls && dialog.status === "confirm-place" && heldPlace ? (
         <WriteQueueConfirmDialog
           mode="confirm-place"
           name={params.documentName}
-          onCancel={() => setConfirmingPlace(null)}
+          onCancel={() => dispatch({ type: "close" })}
           onConfirm={() => {
-            const path = heldPlace.heldPath;
-            setConfirmingPlace(null);
+            const path = dialog.heldPath;
+            dispatch({ type: "close" });
             void controls.recoveryActions.confirmHeldPlace({
               heldPath: path,
               localId: documentId,

@@ -16,10 +16,9 @@ const DOCUMENTS: &str = "documents";
 
 const SHOWN_FOLDERS: &str = "SELECT k,l,l FROM w WHERE k='container-metadata' UNION SELECT w.k,w.l,p.container_id FROM w JOIN document_projection p ON p.local_id=w.l WHERE w.k='documents' UNION SELECT w.k,w.l,x.container_id FROM w JOIN documents d ON d.app_kind=w.k AND d.local_id=w.l JOIN document_container_projection x ON x.document_id IN (d.local_id,d.document_id) WHERE w.k='documents'";
 
-const SHOWN_PLACES_CTE: &str = "a(k,l,o,i,p,d) AS (SELECT k,l,i,i,i||'/',1 FROM own WHERE i<>'' UNION ALL SELECT a.k,a.l,a.o,c.parent_id,a.p||coalesce(c.parent_id,'')||'/',a.d+1 FROM a JOIN containers c ON c.id=a.i WHERE a.d<64) SELECT ";
+const SHOWN_PLACES_CTE: &str = "par(id,pid,m) AS (SELECT id,parent_id,0 FROM containers UNION ALL SELECT id,parent_id,1 FROM container_signed_places),a(k,l,o,i,p,d,m) AS (SELECT k,l,i,i,i||'/',1,0 FROM own WHERE i<>'' UNION ALL SELECT a.k,a.l,a.o,n.pid,a.p||coalesce(n.pid,'')||'/',a.d+1,n.m FROM a JOIN par n ON n.id=a.i WHERE a.d<64 AND (n.pid IS NULL OR instr('/'||a.p,'/'||n.pid||'/')=0) AND (a.m=n.m OR (a.m=0 AND n.m=1 AND a.i<>a.o AND NOT EXISTS(SELECT 1 FROM containers c WHERE c.id=a.i)))) SELECT ";
 
-const SHOWN_PLACES_TAIL: &str =
-    " FROM a WHERE NOT EXISTS(SELECT 1 FROM containers c WHERE c.id=a.i)";
+const SHOWN_PLACES_TAIL: &str = " FROM a WHERE a.i IS NULL OR (a.m=0 AND a.i<>a.o AND NOT EXISTS(SELECT 1 FROM par n WHERE n.id=a.i))";
 
 /// Unsent work filtered by `?1`: empty string selects every row, otherwise only `local_id = ?1`.
 const UNSENT_BY_P1: &str = "SELECT k,l FROM (SELECT app_kind k,local_id l FROM document_history_updates WHERE update_id IS NOT NULL UNION ALL SELECT 'documents',local_id FROM document_pending_attachments WHERE local_id<>'' UNION ALL SELECT 'documents',local_id FROM local_intents WHERE lane='document.placement' AND sync_status<>'synced' UNION ALL SELECT app_kind,local_id FROM documents WHERE document_id IS NULL) WHERE ?1='' OR l=?1";
@@ -41,19 +40,20 @@ const CHOOSE_FOLDERS_PARTS: &[&str] = &[
 ];
 
 const CHOOSE_FOLDER_PLACE_PARTS: &[&str] = &[
-    "UPDATE document_typed_places SET held_path=NULL,path=substr(path,1,instr('/'||path,'/'||?1||'/')-1)||coalesce((WITH RECURSIVE own(k,l,i) AS (SELECT '','',?1),",
+    "UPDATE document_typed_places SET held_path=NULL,path=coalesce(substr(path,1,instr('/'||path,'/'||?1||'/')-1)||(WITH RECURSIVE own(k,l,i) AS (SELECT '','',?1),",
     SHOWN_PLACES_CTE,
     "p",
     SHOWN_PLACES_TAIL,
-    "),substr(path,instr('/'||path,'/'||?1||'/'))) WHERE instr('/'||path,'/'||?1||'/')>0",
+    "),'') WHERE instr('/'||path,'/'||?1||'/')>0",
 ];
 
+#[inline(never)]
 fn exec_parts<S: StoragePort + ?Sized>(
     storage: &mut S,
     parts: &[&str],
     bindings: Vec<SqlValue>,
 ) -> Result<(), RepoError> {
-    let mut sql = String::with_capacity(parts.iter().map(|p| p.len()).sum());
+    let mut sql = String::new();
     for part in parts {
         sql.push_str(part);
     }
@@ -274,11 +274,28 @@ pub fn forget_typed_places<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+const CLEAR_HELD_PLACE_SQL: &str = "UPDATE document_typed_places SET held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path IS NOT NULL";
+
+/// Clears any provisional `held_path` recorded for `(app_kind, local_id)` while
+/// keeping its typed `path` rows intact.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn clear_held_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(storage, CLEAR_HELD_PLACE_SQL, document(app_kind, local_id))?;
+    Ok(())
+}
+
 /// Whether the unsent work of a document has to wait, because somebody new could read it in
 /// one of the folders that it would go to.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
+#[inline(never)]
 pub fn waits_for_place<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -286,17 +303,13 @@ pub fn waits_for_place<S: StoragePort + ?Sized>(
     signed: &str,
     author_user_id: &str,
 ) -> Result<bool, RepoError> {
-    let _ = exec_sql(
-        storage,
-        "UPDATE document_typed_places SET held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path IS NOT NULL",
-        document(app_kind, local_id),
-    )?;
+    clear_held_place(storage, app_kind, local_id)?;
     let mut bindings = document(app_kind, local_id);
     bindings.push(SqlValue::Text(signed.to_owned()));
     bindings.push(SqlValue::Text(["user:", author_user_id].concat()));
     let held = exec_sql(
         storage,
-        "INSERT INTO document_typed_places(app_kind,local_id,container_id,path,held_path) WITH kept(p) AS (SELECT path FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>''),known(r) AS (SELECT r.value FROM kept k JOIN json_each('[\"'||replace(k.p,'/','\",\"')||'\"]') f JOIN container_signed_places s ON s.id=f.value AND instr('/'||k.p,'/'||s.id||'/'||coalesce(s.parent_id,'')||'/')>0 JOIN json_each(s.readers) r) SELECT ?1,?2,p.value->>0,'',p.value->>1 FROM json_each(?3) p WHERE EXISTS(SELECT 1 FROM kept) AND NOT EXISTS(SELECT 1 FROM kept WHERE instr(p.value->>1,p)=1) AND EXISTS(SELECT 1 FROM json_each(p.value->2) r WHERE r.value<>?4 AND r.value NOT IN (SELECT r FROM known)) ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
+        "INSERT INTO document_typed_places(app_kind,local_id,container_id,path,held_path) WITH RECURSIVE kept(p) AS (SELECT path FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>''),seg(p,id,rest) AS (SELECT p,'',p FROM kept UNION ALL SELECT p,substr(rest,1,instr(rest,'/')-1),substr(rest,instr(rest,'/')+1) FROM seg WHERE instr(rest,'/')>0),known(r) AS (SELECT r.value FROM seg f JOIN container_signed_places s ON s.id=f.id AND f.id<>'' AND instr('/'||f.p,'/'||s.id||'/'||coalesce(s.parent_id,'')||'/')>0 JOIN json_each(s.readers) r) SELECT ?1,?2,p.value->>0,'',p.value->>1 FROM json_each(?3) p WHERE NOT EXISTS(SELECT 1 FROM kept WHERE instr(p.value->>1,p)=1) AND EXISTS(SELECT 1 FROM json_each(p.value->2) r WHERE r.value<>?4 AND r.value NOT IN (SELECT r FROM known)) ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
         bindings,
     )?;
     Ok(held.rows_affected > 0)

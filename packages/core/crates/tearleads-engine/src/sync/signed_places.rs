@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_client::repos::typed_places::{push_json_escaped, waits_for_place};
+use tearleads_client::repos::typed_places::{clear_held_place, push_json_escaped, waits_for_place};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
@@ -117,6 +117,21 @@ pub(super) fn waits_for_signed_place<S: StoragePort + ?Sized>(
     )?)
 }
 
+/// Resolves whether outgoing writes for `(app_kind, local_id, document_id)` wait on a move.
+pub(super) fn outgoing_after_moves<S: StoragePort + ?Sized>(
+    outgoing: OutgoingWrites,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) -> Result<OutgoingWrites, SyncError> {
+    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+        Ok(outgoing.after_container_moves(storage, local_id)?)
+    } else {
+        Ok(outgoing.after_document_moves(storage, local_id, document_id)?)
+    }
+}
+
 /// What a pass may send of a document once no move holds it back.
 pub(super) fn outgoing_for_place<S: StoragePort + ?Sized>(
     outgoing: OutgoingWrites,
@@ -132,6 +147,57 @@ pub(super) fn outgoing_for_place<S: StoragePort + ?Sized>(
         return Ok(OutgoingWrites::HeldByPlace);
     }
     Ok(outgoing)
+}
+
+/// Clears any provisional `held_path` for `document_id` (looked up by server ID)
+/// before retrying a move from a fresh projection.
+pub(super) fn clear_held_place_for_server_doc<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+) -> Result<(), SyncError> {
+    if let Some(note) = find_document_by_server_id(storage, DOCUMENTS, document_id)? {
+        clear_held_place(storage, DOCUMENTS, &note.local_id)?;
+    }
+    Ok(())
+}
+
+/// Checks whether a cached document/attachment projection would hold unsent
+/// work (only when not already held by a move); if so, clears any provisional
+/// `held_path` and returns `true` so the caller fetches fresh.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn cached_doc_place_needs_refresh<S: StoragePort + ?Sized>(
+    outgoing: OutgoingWrites,
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    if outgoing_after_moves(outgoing, storage, app_kind, local_id, document_id)?
+        != OutgoingWrites::Send
+    {
+        return Ok(false);
+    }
+    cached_place_needs_refresh(exec, storage, app_kind, local_id, projection)
+}
+
+/// Checks whether a cached projection would hold unsent work; if so, clears
+/// the provisional `held_path` and returns `true` so the caller fetches fresh.
+#[inline(never)]
+pub(super) fn cached_place_needs_refresh<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    if waits_for_signed_place(exec, storage, app_kind, local_id, projection)? {
+        clear_held_place(storage, app_kind, local_id)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// The folder that a new note is created in, and whether it was read earlier. `None` if the
@@ -161,7 +227,7 @@ where
             .cloned();
     }
     if let Some(folder) = &cached
-        && waits_for_signed_place(exec, storage, app_kind, local_id, folder)?
+        && cached_place_needs_refresh(exec, storage, app_kind, local_id, folder)?
     {
         cached = None;
     }

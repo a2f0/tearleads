@@ -30,18 +30,22 @@ const CONFIRM_PLACE_SLICES: &[SliceId] = &[
     SliceId::SystemMonitor,
 ];
 
-fn query_opt_text<H: EngineHostCallbacks>(
+#[inline(never)]
+fn container_display_name<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    sql: &str,
-    arg: &str,
-) -> Result<Option<String>, (&'static str, String)> {
+    id: &str,
+) -> Result<String, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
-            sql: sql.to_owned(),
-            bindings: vec![SqlValue::Text(arg.to_owned())],
+            sql: "SELECT display_name v FROM containers WHERE id=?1 LIMIT 1".to_owned(),
+            bindings: vec![SqlValue::Text(id.to_owned())],
         })
         .map_err(crate::cmd_errors::repo_err)?;
-    Ok(res.rows.first().and_then(|row| sql_str(row, "v")))
+    Ok(res
+        .rows
+        .first()
+        .and_then(|r| sql_str(r, "v"))
+        .unwrap_or_default())
 }
 
 /// Annotates queued updates, pending attachments, and placement intents whose
@@ -55,7 +59,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
 ) -> Result<Vec<PendingHeldPlace>, (&'static str, String)> {
     let found = storage
         .exec(&SqlQuery {
-            sql: "SELECT t.app_kind,t.local_id,t.held_path,EXISTS(SELECT 1 FROM documents d WHERE d.app_kind=t.app_kind AND d.local_id=t.local_id AND d.document_id IS NULL) lo FROM document_typed_places t WHERE t.held_path IS NOT NULL AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
+            sql: "SELECT t.app_kind,t.local_id,t.held_path,d.document_id,(d.local_id IS NOT NULL AND d.document_id IS NULL) lo FROM document_typed_places t LEFT JOIN documents d ON d.app_kind=t.app_kind AND d.local_id=t.local_id WHERE t.held_path IS NOT NULL AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
             bindings: Vec::new(),
         })
         .map_err(crate::cmd_errors::repo_err)?;
@@ -72,6 +76,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
         ) else {
             continue;
         };
+        let doc_id = sql_str(row, "document_id");
         let mut active = sql_u64(row, "lo") != 0;
         for u in updates.iter_mut() {
             if u.app_kind == app_kind && u.local_id == local_id {
@@ -94,18 +99,14 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
                 if intent.lane != LocalIntentLane::DocumentPlacement {
                     continue;
                 }
-                let matches = if let Some(ref lid) = intent.local_id {
-                    lid == &local_id
-                } else {
-                    query_opt_text(
-                        storage,
-                        "SELECT local_id v FROM documents WHERE app_kind='documents' AND document_id=?1 LIMIT 1",
-                        &intent.subject_id,
-                    )?
-                    .as_deref()
-                        == Some(local_id.as_str())
+                let matches = match intent.local_id.as_deref() {
+                    Some(lid) => lid == local_id,
+                    None => doc_id.as_deref() == Some(intent.subject_id.as_str()),
                 };
                 if matches {
+                    if intent.local_id.is_none() {
+                        intent.local_id = Some(local_id.clone());
+                    }
                     active = true;
                     if matches!(
                         intent.sync_status,
@@ -121,22 +122,14 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
         if !active {
             continue;
         }
-        let container_ids: Vec<String> = held_path
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .rev()
-            .map(str::to_owned)
-            .collect();
-        let mut container_names = Vec::with_capacity(container_ids.len());
-        for cid in &container_ids {
-            container_names.push(
-                query_opt_text(
-                    storage,
-                    "SELECT display_name v FROM containers WHERE id=?1 LIMIT 1",
-                    cid,
-                )?
-                .unwrap_or_default(),
-            );
+        let mut container_ids = Vec::new();
+        let mut container_names = Vec::new();
+        for cid in held_path.rsplit('/') {
+            if cid.is_empty() {
+                continue;
+            }
+            container_names.push(container_display_name(storage, cid)?);
+            container_ids.push(cid.to_owned());
         }
         infos.push(PendingHeldPlace {
             app_kind,

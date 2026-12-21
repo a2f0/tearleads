@@ -43,6 +43,116 @@ fn json_resp(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
+/// Seeds `document_typed_places` from `projection`'s folder paths when an isolated
+/// engine test fixture didn't populate `containers` before queuing edits/uploads.
+pub(super) fn seed_typed_places_from_projection<
+    S: tearleads_client::ports::StoragePort + ?Sized,
+>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    projection: &serde_json::Value,
+) {
+    seed_typed_places_with_bundles(storage, app_kind, local_id, projection, None);
+}
+
+fn seed_typed_places_with_bundles<S: tearleads_client::ports::StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    projection: &serde_json::Value,
+    bundles: Option<&serde_json::Map<String, serde_json::Value>>,
+) {
+    use tearleads_client::ports::{SqlQuery, SqlValue};
+    let existing = storage
+        .exec(&SqlQuery {
+            sql: "SELECT 1 FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 LIMIT 1"
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+            ],
+        })
+        .unwrap();
+    if !existing.rows.is_empty() {
+        return;
+    }
+    let paths = projection
+        .get("authorizingContainerPaths")
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    for folder in paths.iter().chain(std::iter::once(projection)) {
+        let Some(levels) = folder.get("path").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        let mut path = String::new();
+        let mut folder_id: Option<String> = None;
+        for level in levels.iter().rev() {
+            let id = level
+                .pointer("/state/containerId")
+                .or_else(|| level.pointer("/manifest/objectId"))
+                .or_else(|| {
+                    let b = level.as_str().and_then(|h| bundles?.get(h))?;
+                    b.pointer("/state/containerId")
+                        .or_else(|| b.pointer("/manifest/objectId"))
+                })
+                .and_then(serde_json::Value::as_str);
+            if let Some(id) = id {
+                if folder_id.is_none() {
+                    folder_id = Some(id.to_owned());
+                }
+                path.push_str(id);
+                path.push('/');
+            }
+        }
+        if let Some(id) = folder_id {
+            path.push('/');
+            let _ = storage
+                .exec(&SqlQuery {
+                    sql: "INSERT OR IGNORE INTO document_typed_places(app_kind,local_id,container_id,path) VALUES(?1,?2,?3,?4)"
+                        .to_owned(),
+                    bindings: vec![
+                        SqlValue::Text(app_kind.to_owned()),
+                        SqlValue::Text(local_id.to_owned()),
+                        SqlValue::Text(id),
+                        SqlValue::Text(path),
+                    ],
+                })
+                .unwrap();
+        }
+    }
+}
+
+pub(super) fn seed_typed_places_from_query_response<
+    S: tearleads_client::ports::StoragePort + ?Sized,
+>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    url: &str,
+    resp: &tearleads_client::ports::HttpResponse,
+) {
+    if !url.ends_with("/writer-projections/query") || resp.status != 200 {
+        return;
+    }
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&resp.body) else {
+        return;
+    };
+    let bundles = parsed.get("bundles").and_then(serde_json::Value::as_object);
+    for item in parsed
+        .get("results")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for key in ["projection", "metadataDocument"] {
+            if let Some(proj) = item.get(key) {
+                seed_typed_places_with_bundles(storage, app_kind, local_id, proj, bundles);
+            }
+        }
+    }
+}
+
 pub(super) fn seed_queued_doc(
     storage: &mut NativeSqliteConnection,
     local_id: &str,

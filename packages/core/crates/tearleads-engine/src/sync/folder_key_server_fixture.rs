@@ -29,6 +29,7 @@ use super::super::executor_attach::execute_attachment_sync;
 use super::super::http::SyncHttpClient;
 use super::super::mutations::rebase_container_writer_projection;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_machine_repair_tests::seed_typed_places_from_projection;
 use super::super::step_recipient_refresh_identity_tests::introduce;
 use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 
@@ -287,6 +288,12 @@ impl Removed {
         server: &Server,
         op: impl FnOnce(&mut Lane<'_, '_>) -> Result<(), SyncError>,
     ) -> Sent {
+        if let Some(doc) = server.document.borrow().as_ref() {
+            seed_typed_places_from_projection(&mut self.world.db, "documents", NOTE, doc);
+        }
+        for folder in server.folders.borrow().iter() {
+            seed_typed_places_from_projection(&mut self.world.db, "documents", NOTE, folder);
+        }
         let mut http = DynamicMockHttp::new(|req: &HttpRequest| server.answer(req));
         let clock = FixedClock(2_000);
         let result = op(&mut Lane {

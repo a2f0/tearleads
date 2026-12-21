@@ -25,6 +25,7 @@ use super::executor_doc_adopt_move::is_superseded_doc_row;
 use super::executor_workflows::DocumentSyncPassOutcome;
 use super::false_deletions::DoubtfulDeletionState;
 use super::peer_rebase::PeerRefusalKind;
+use super::signed_places::cached_doc_place_needs_refresh;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
 use super::step_doc_push::{
@@ -378,6 +379,20 @@ impl DocumentSyncStepMachine {
                 &self.document_id,
                 deps.env.now_iso,
             )?;
+        }
+        if has_queued_local
+            && let Some(ref proj) = held
+            && cached_doc_place_needs_refresh(
+                self.outgoing,
+                deps.exec,
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                proj,
+            )?
+        {
+            held = None;
         }
         if let Some(proj) = held {
             self.doc_projection = Some(proj);

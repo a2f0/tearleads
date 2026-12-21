@@ -48,6 +48,8 @@ mod repo_search_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_security_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_typed_places_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_unchanged_writes_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_verdicts_tests;

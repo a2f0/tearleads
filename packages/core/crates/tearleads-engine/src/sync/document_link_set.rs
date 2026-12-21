@@ -36,6 +36,7 @@ use super::mutations::author::{
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
 use super::refuted_roles::ensure_destination_role_unchanged;
+use super::signed_places::clear_held_place_for_server_doc;
 use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
@@ -445,6 +446,9 @@ where
                     || (matches!(err, SyncError::Crypto(_) | SyncError::Keying(_))
                         && doc_from_cache) =>
             {
+                if matches!(err, SyncError::HeldByPlace) {
+                    clear_held_place_for_server_doc(ports.storage, document_id)?;
+                }
                 evidence = evidence.max(Evidence::Served);
                 evict_link_set_projections(ports.exec, document_id, target_container_id);
                 continue;
