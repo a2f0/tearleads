@@ -344,6 +344,7 @@ const productionConfig = {
       entry: [
         "scripts/buildSite.ts!",
         "scripts/collectApiSurface.ts!",
+        "scripts/collectFormalMetrics.ts!",
         "scripts/collectLines.ts!",
         "scripts/probeApiRoutes.ts!",
         "scripts/validateReviewsSummary.ts!",

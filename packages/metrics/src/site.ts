@@ -11,6 +11,12 @@ import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import type { EngineWorkerLedger } from "./engineWorker";
 import type { EpochLedger } from "./epochs";
 import { renderEpochsView } from "./epochsView";
+import type { FormalVerificationHistory } from "./formalVerification";
+import {
+  formalSubtitleClause,
+  formalTabLabel,
+  renderFormalVerificationView,
+} from "./formalVerificationView";
 import type { ReviewsSummary } from "./reviewsTypes";
 import {
   renderReviewsView,
@@ -49,6 +55,8 @@ export interface RenderSiteInput {
   readonly epochs: EpochLedger;
   readonly codebase: CodebaseLinesHistory;
   readonly apiSurface: ApiSurfaceHistory;
+  /** Omitted only by tests that do not exercise the Formal Verification tab. */
+  readonly formal?: FormalVerificationHistory | undefined;
   readonly rustCore: RustCoreBenchmarkLedger;
   readonly engineWorker?: EngineWorkerLedger | undefined;
   readonly reviews?: ReviewsSummary | undefined;
@@ -111,6 +119,20 @@ function joinClauses(clauses: readonly string[]): string {
   return `${clauses.slice(0, -1).join(", ")}, and ${clauses.at(-1)}`;
 }
 
+function renderFormalParts(history: FormalVerificationHistory | undefined): {
+  readonly radio: string;
+  readonly tab: string;
+  readonly section: string;
+} {
+  if (!history) return { radio: "", tab: "", section: "" };
+  return {
+    radio:
+      '\n<input type="radio" class="tab-radio" name="primary-tab" id="tab-formal">',
+    tab: `\n<label for="tab-formal" class="primary-tab">${escapeHtml(formalTabLabel(history))}</label>`,
+    section: `\n${renderFormalVerificationView(history)}`,
+  };
+}
+
 function renderIndexPage(input: RenderSiteInput): string {
   const epochsRendered = renderEpochsView(input.epochs);
   const codebaseHtml = renderCodebaseView(input.codebase);
@@ -136,6 +158,7 @@ function renderIndexPage(input: RenderSiteInput): string {
     latestApiDay
       ? `${formatNumber(latestApiDay.endpoints)} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
       : "",
+    input.formal ? formalSubtitleClause(input.formal) : "",
     input.reviews ? reviewsSubtitleClause(input.reviews) : "",
   ].filter(Boolean);
   const subtitle = `Tracking ${joinClauses(clauses)}.`;
@@ -148,6 +171,7 @@ function renderIndexPage(input: RenderSiteInput): string {
   const reviewsSection = input.reviews
     ? `\n${renderReviewsView(input.reviews)}`
     : "";
+  const formal = renderFormalParts(input.formal);
   const reviewsFooterNote = input.reviews
     ? " Plus external nightly review summary."
     : "";
@@ -161,7 +185,7 @@ ${renderHead(input.environment, styles)}
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-epochs" checked>
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-core">
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-codebase">
-<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${reviewsRadio}
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${formal.radio}${reviewsRadio}
 ${epochsRendered.radios}
 <div class="shell">
 <header class="topbar">
@@ -182,15 +206,15 @@ ${epochsRendered.radios}
 <label for="tab-epochs" class="primary-tab">Performance Epochs (${input.epochs.checkpoints.length})</label>
 <label for="tab-core" class="primary-tab">${escapeHtml(rustCoreTabLabel(input.rustCore))}</label>
 <label for="tab-codebase" class="primary-tab">Codebase Lines (${input.codebase.days.length} days)</label>
-<label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${reviewsTab}
+<label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${formal.tab}${reviewsTab}
 </nav>
 ${epochsRendered.html}
 ${renderRustCoreView(input.rustCore, input.engineWorker)}
 ${codebaseHtml}
-${renderApiSurfaceView(input.apiSurface)}${reviewsSection}
+${renderApiSurfaceView(input.apiSurface)}${formal.section}${reviewsSection}
 </main>
 <footer>
-<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, and <code>packages/metrics/data/apiSurface.json</code>.${reviewsFooterNote}</span>
+<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, <code>packages/metrics/data/apiSurface.json</code>, and <code>packages/metrics/data/formalVerification.json</code>.${reviewsFooterNote}</span>
 <span><a href="${WEBSITE_ORIGIN}/">tearleads.com</a> · <a href="${GITHUB_REPO_URL}">github.com/a2f0/tearleads</a></span>
 </footer>
 </div>
@@ -232,6 +256,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     input.epochs.latestRecordedAt,
     input.codebase.generatedAt,
     input.apiSurface.generatedAt,
+    ...(input.formal ? [input.formal.generatedAt] : []),
     input.rustCore.updatedAt,
     ...(input.engineWorker ? [input.engineWorker.updatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),

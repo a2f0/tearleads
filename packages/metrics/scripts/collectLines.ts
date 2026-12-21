@@ -10,7 +10,8 @@
  * Uses one temporary detached git worktree under os.tmpdir() and checks out
  * only revisions missing from `packages/metrics/data/codebaseLines.json`
  * (or days whose latest commit on HEAD has advanced), then refreshes the API
- * surface history the same way (`collectApiSurface.ts`), so one update records
+ * surface history (`collectApiSurface.ts`) and the formal verification
+ * history (`collectFormalMetrics.ts`) the same way, so one update records
  * every git-history metric.
  */
 
@@ -42,6 +43,7 @@ import {
 } from "../src/tokeiParser";
 import { formatAgentEffort } from "../src/web";
 import { collectApiSurface } from "./collectApiSurface";
+import { collectFormalMetrics } from "./collectFormalMetrics";
 import {
   checkoutRevision,
   listDailyCommitTargets,
@@ -283,3 +285,4 @@ async function collectCodebaseLines(
 const options = parseCollectLinesArgs(process.argv.slice(2));
 await collectCodebaseLines(options);
 await collectApiSurface({ full: options.full });
+await collectFormalMetrics({ full: options.full });
