@@ -248,6 +248,8 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
         SyncError::ContainerKekRepairInaccessible { .. } => {
             SyncRefusalCode::AncestorRepairInaccessible
         }
+        SyncError::ContainerPathTooDeep => SyncRefusalCode::PathTooDeep,
+        SyncError::ContainerCarriedRekeyLimit => SyncRefusalCode::CarriedRekeyLimitReached,
         SyncError::FolderRoleRefuted => SyncRefusalCode::FolderRoleRefuted,
         other => classify_sync_submit_refusal(None, None, &other.to_string()),
     })

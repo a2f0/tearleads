@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { DomainSyncSnapshot } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { renderOutgoingView } from "../../../../../test/helpers/explorer/outgoingViewFixtures";
 import {
   ARCHIVE_NODE,
   CREATED_AT,
@@ -281,3 +282,92 @@ test("entry detail exposes direct recovery actions matching typed refusal capabi
     }),
   ).toBeNull();
 });
+
+test.each([
+  [
+    "path_too_deep",
+    EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep,
+    "the destination exceeds maximum folder nesting depth",
+  ],
+  [
+    "carried_rekey_limit_reached",
+    "This folder reached its limit for folders that contain shared folders. Cancel the move, or move this folder to the top level instead.",
+    "moving this folder exceeds the maximum descendant rekey limit",
+  ],
+] as const)(
+  "hides Retry sync and shows plain-English guidance in Outgoing and Entry Detail for %s",
+  (refusalCode, expectedAdvice, lastError) => {
+    const moveItem = item({
+      category: "limit-exceeded",
+      localId: "limited-folder",
+      name: "Shared tree",
+      objectKind: "container",
+      operations: [
+        operation({
+          category: "limit-exceeded",
+          kind: "move",
+          lastError,
+          refusalCode,
+          status: "blocked",
+          targetContainerId: ARCHIVE_NODE.id,
+        }),
+      ],
+      primaryRefusalCode: refusalCode,
+      remoteId: "limited-folder",
+      status: "blocked",
+    });
+
+    const outgoing = renderOutgoingView({
+      recoveryActions: {
+        cancelContainerMove: async () => true,
+        cancelDocumentMove: async () => true,
+        copyDocument: async () => null,
+        discardBlockedContainerCreate: async () => true,
+        discardDocumentEdits: async () => true,
+        discardLocalDocument: async () => true,
+        openBillingSettings: () => undefined,
+        openRecovery: () => undefined,
+        openTwoFactorSettings: () => undefined,
+        retryDocumentSync: async () => undefined,
+      },
+      writes: [moveItem],
+    });
+    expect(outgoing.container.textContent).toContain(expectedAdvice);
+    fireEvent.click(
+      outgoing.getByRole("button", {
+        name: `${EXPLORER_LABELS.writeQueueRowActionsLabel}: Shared tree`,
+      }),
+    );
+    expect(
+      outgoing.queryByRole("button", {
+        name: EXPLORER_LABELS.writeQueueRetryAction,
+      }),
+    ).toBeNull();
+    expect(
+      outgoing.getByRole("button", {
+        name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+      }),
+    ).toBeTruthy();
+
+    cleanup();
+    const detail = renderEntry({
+      actions: {
+        cancelMove: () => undefined,
+        retryPendingWrites: () => undefined,
+      },
+      items: [moveItem],
+      selectedEntryKey: "container::limited-folder",
+    });
+    expect(detail.getAllByText(expectedAdvice).length).toBeGreaterThan(0);
+    expect(
+      detail.queryByRole("button", {
+        name: EXPLORER_LABELS.writeQueueRetryAction,
+      }),
+    ).toBeNull();
+    expect(
+      detail.getByRole("button", {
+        name: EXPLORER_LABELS.writeQueueCancelMoveAction,
+      }),
+    ).toBeTruthy();
+  },
+);
