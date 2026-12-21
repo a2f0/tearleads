@@ -4,11 +4,15 @@
 //! writes there. Until then, whoever was removed above still holds the keys
 //! below. So a folder's key is current only if every folder on its path hangs on
 //! the present key of the folder above it.
+//!
+//! It also needs the present key of every group that can open it
+//! ([`StaleLevels`](super::mutations::stale_levels::StaleLevels)).
 
 use serde_json::Value;
 
 use super::SyncError;
 use super::document_stale_heal_support::{collect_verified_container_heads, req_field};
+use super::mutations::stale_document_folders::StaleDocumentFolders;
 
 #[cfg(test)]
 #[path = "folder_key_currency_tests.rs"]
@@ -18,7 +22,7 @@ mod currency_tests;
 mod deep_tests;
 #[cfg(test)]
 #[path = "folder_key_currency_fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 #[cfg(test)]
 #[path = "folder_key_foreign_document_tests.rs"]
 mod foreign_document_tests;
@@ -135,6 +139,9 @@ impl FolderPublicKey {
 
     /// The key, to encrypt something new for it.
     ///
+    /// Knows nothing of groups: whoever asks has to know that the folders on the path
+    /// have the present key of each group, or let `folder_for_wrapping` renew them.
+    ///
     /// # Errors
     /// Returns [`SyncError::ContainerKekRepairRequired`] if a folder on the path
     /// needs a new key first, or [`SyncError::ContainerKekRepairInaccessible`] if
@@ -222,8 +229,10 @@ fn state_of(bundle: &Value) -> Result<&Value, SyncError> {
 
 /// Refuses to encrypt anything new under the document's present key while the
 /// key of a folder it is linked to is outdated, for that opens the present key.
+/// `stale` says which folders are, as far as their keys and groups are served.
 pub(in crate::sync) fn assert_linked_folder_keys_current(
     doc_projection: &Value,
+    stale: StaleDocumentFolders,
 ) -> Result<(), SyncError> {
     let heads = collect_verified_container_heads(doc_projection)?;
     let linked = doc_projection
@@ -239,5 +248,8 @@ pub(in crate::sync) fn assert_linked_folder_keys_current(
         })?;
         let _ = public_key.for_wrapping()?;
     }
-    Ok(())
+    match stale.first_outdated {
+        Some(container_id) => Err(SyncError::ContainerKekRepairRequired { container_id }),
+        None => Ok(()),
+    }
 }

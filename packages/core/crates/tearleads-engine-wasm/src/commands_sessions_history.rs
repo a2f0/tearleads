@@ -365,6 +365,7 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
                 attachment_projections: &attachment_projections,
                 commit_mode,
                 encryption: enc_ref,
+                base_version: None,
                 now_iso: &now_iso,
             },
         )?

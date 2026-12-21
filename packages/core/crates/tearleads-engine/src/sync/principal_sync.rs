@@ -36,7 +36,7 @@ pub struct PrincipalPolicySignerKey {
 }
 
 /// Optional expected head reference that the fetched policy chain must hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExpectedPrincipalHead {
     /// Principal kind (`"organization"` or `"group"`).
     pub principal_type: String,

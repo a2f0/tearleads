@@ -64,6 +64,15 @@ pub(crate) fn folder_in(
     id: &str,
     alice: &UserActor,
 ) -> Value {
+    folder_plan_in(rng, parent, id, alice).writer_projection
+}
+
+pub(crate) fn folder_plan_in(
+    rng: &mut impl RngPort,
+    parent: &Value,
+    id: &str,
+    alice: &UserActor,
+) -> ContainerCreatePlan {
     build_child_container_create_plan(
         &PureRustBulkCrypto,
         rng,
@@ -82,22 +91,33 @@ pub(crate) fn folder_in(
         },
     )
     .unwrap()
-    .writer_projection
 }
 
 /// `projection` once `user`, the only one with access, gave it a new key.
 pub(crate) fn rekeyed(projection: &Value, user: &UserActor) -> Value {
+    rekeyed_for(projection, user, &StringMap::new())
+}
+
+/// [`rekeyed`] for a container that is shared with `groups`.
+pub(crate) fn rekeyed_for(
+    projection: &Value,
+    user: &UserActor,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Value {
     let user_id = user.author.signer_user_id.clone();
+    let level = projection["containerKeks"].as_array().unwrap().last();
+    let epoch = level.unwrap()["containerKeyEpoch"].as_u64().unwrap();
     build_container_rekey_plan(
         &PureRustBulkCrypto,
-        &mut SplitMixRng(6),
+        // Every new key of a folder is another one.
+        &mut SplitMixRng(0x600 + epoch),
         &ContainerRotationPlanInput {
             projection,
             keyring_entries_override: None,
             author: &user.author,
             caller_keys: &user.caller_keys(),
             user_targets: &StringMap::from([(user_id, user.target.clone())]),
-            group_policies: &StringMap::new(),
+            group_policies: groups,
             known_keks: &StringMap::new(),
             signed_at: NOW,
             checkpoints: &RecipientCheckpoints::none(),

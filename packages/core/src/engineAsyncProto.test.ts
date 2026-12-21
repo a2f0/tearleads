@@ -45,7 +45,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         "async-proto-seed",
       );
 
-      expect((await asyncHost.version()).tableCount).toBe(80);
+      expect((await asyncHost.version()).tableCount).toBe(81);
       expect((await asyncHost.migrateSchema()).schemaVersion).toBe(28);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,

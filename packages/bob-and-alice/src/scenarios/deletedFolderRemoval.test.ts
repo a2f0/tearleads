@@ -1,0 +1,61 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  expectAccess,
+  expectNoSecurityIncidents,
+} from "../harness/expectations";
+import { World } from "../harness/world";
+import {
+  deleteFolder,
+  firstDevice,
+  folderOfGroup,
+  leftOutNotices,
+  memberOf,
+} from "./deletedFolder.testUtils";
+
+let world: World | null = null;
+afterEach(() => {
+  world?.dispose();
+  world = null;
+});
+
+// The signed policy of a group keeps the grant of a deleted folder for good.
+test("a group goes on changing after one of its folders was deleted", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await memberOf(world, alice, "bob");
+  const carol = await memberOf(world, alice, "carol");
+  const dave = await memberOf(world, alice, "dave");
+  const { folder: kept, team } = await folderOfGroup(world, alice, bob, "Kept");
+  const gone = await world.createFolder(alice, world.root(alice), "Gone");
+  const later = await world.createFolder(alice, world.root(alice), "Later");
+  const document = await world.createDocument(alice, kept, "before");
+  await world.shareWithGroup(alice, gone, team, "write");
+  await (await firstDevice(alice).tree()).shareWithUser(
+    gone.id,
+    dave.userId,
+    "admin",
+  );
+  await firstDevice(alice).idle();
+  await deleteFolder(firstDevice(dave), gone);
+
+  await world.addToGroup(alice, team, carol);
+  await world.shareWithGroup(alice, later, team, "write");
+
+  const before = await world.keyEpoch(alice, kept);
+  await world.removeFromGroup(alice, team, bob);
+  expect(await world.keyEpoch(alice, kept)).toBe(before + 1);
+  await world.editDocument(alice, document, "after Bob left");
+  await expectAccess(world, document);
+
+  const { messages } = await leftOutNotices(firstDevice(alice));
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).toContain("“Gone”");
+  const restarted = await world.restartDevice(alice);
+  const shown = await leftOutNotices(restarted);
+  expect(shown.messages).toEqual(messages);
+  await shown.dismissAll();
+  // The same folder is left out again, which is no news.
+  await world.removeFromGroup(alice, team, carol);
+  expect((await leftOutNotices(restarted)).messages).toEqual([]);
+  expectNoSecurityIncidents(world);
+}, 300_000);

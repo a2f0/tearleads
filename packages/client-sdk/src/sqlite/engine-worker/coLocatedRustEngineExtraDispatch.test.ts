@@ -1,11 +1,16 @@
 import { expect, test } from "bun:test";
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
-import { shouldKickSyncAfterSessionOpen } from "./coLocatedRustEngineExtraDispatch";
+import {
+  shouldKickSyncAfterSessionEdit,
+  shouldKickSyncAfterSessionOpen,
+} from "./coLocatedRustEngineExtraDispatch";
 
 function opened(
-  state: Pick<
-    EngineDocumentSessionSnapshot,
-    "deferInitialUpdate" | "queuedUpdateId"
+  state: Partial<
+    Pick<
+      EngineDocumentSessionSnapshot,
+      "deferInitialUpdate" | "overtaken" | "persisted" | "queuedUpdateId"
+    >
   >,
 ): EngineDocumentSessionSnapshot {
   return {
@@ -14,6 +19,7 @@ function opened(
     canWrite: true,
     contactChanged: false,
     containerId: "folder-1",
+    deferInitialUpdate: state.deferInitialUpdate ?? false,
     documentId: null,
     documentKind: "pdf",
     effectiveAccessLevel: "admin",
@@ -21,7 +27,10 @@ function opened(
     hasPendingLocalWrites: true,
     icon: null,
     localId: "doc-1",
+    ...(state.overtaken !== undefined ? { overtaken: state.overtaken } : {}),
     pendingBaseVersion: "",
+    ...(state.persisted !== undefined ? { persisted: state.persisted } : {}),
+    queuedUpdateId: state.queuedUpdateId ?? null,
     relinkedElsewhere: false,
     rows: [],
     seedTag: null,
@@ -31,7 +40,6 @@ function opened(
     unsavedLocalEdits: false,
     versionVector: "",
     writeAccess: "writable",
-    ...state,
   };
 }
 
@@ -48,4 +56,21 @@ test("opening a document steps sync when it is queued or held back", () => {
   expect(shouldKickSyncAfterSessionOpen(importing, opened(synced))).toBe(false);
   expect(shouldKickSyncAfterSessionOpen(reading, opened(queued))).toBe(true);
   expect(shouldKickSyncAfterSessionOpen(reading, opened(synced))).toBe(false);
+});
+
+test("an overtaken session edit does not kick sync", () => {
+  const edit = {
+    baseVersion: "AA==",
+    edit: { kind: "setText" as const, text: "hello" },
+    localId: "doc-1",
+  };
+  expect(
+    shouldKickSyncAfterSessionEdit(
+      edit,
+      opened({ overtaken: true, persisted: false }),
+    ),
+  ).toBe(false);
+  expect(
+    shouldKickSyncAfterSessionEdit(edit, opened({ persisted: true })),
+  ).toBe(true);
 });

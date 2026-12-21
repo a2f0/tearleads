@@ -70,6 +70,7 @@ export function shouldKickSyncAfterSessionEdit(
     (params.action === "flush" ||
       params.action === "settleDeferredInitialUpdate");
   return (
+    !snapshot.overtaken &&
     (snapshot.persisted === true ||
       snapshot.documentId === null ||
       isFlushAction) &&

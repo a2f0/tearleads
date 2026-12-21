@@ -10,6 +10,8 @@ export type UnsavedReason = "deleted" | "read-only" | "refused";
 interface StoredTextVersion {
   readonly engineText: string;
   readonly editorText: string;
+  /** The document's version that it was sent for, while nobody knows more. */
+  readonly sentFor?: string;
 }
 
 /**
@@ -39,11 +41,17 @@ export type EngineDocumentTypedTextEvent =
       readonly text: string;
       readonly type: "typed";
     }
-  /** `engineText` goes to the engine, for what the editor shows as `text`. */
+  /** The document is at `version`, so nothing sent for it was stored. */
+  | { readonly type: "still-at"; readonly version: string }
+  /**
+   * `engineText` goes to the engine, for what the editor shows as `text`. It is
+   * stored only if the document is still at `version`.
+   */
   | {
       readonly engineText: string;
       readonly text: string;
       readonly type: "sent";
+      readonly version: string;
     }
   /** The engine answered that it did not take what was sent last. */
   | { readonly type: "not-taken" }
@@ -87,12 +95,20 @@ export function transitionEngineDocumentTypedText(
   }
   if (state.status === "none") return state;
   switch (event.type) {
+    case "still-at":
+      return {
+        ...state,
+        versions: state.versions.filter(
+          ({ sentFor }) => sentFor !== event.version,
+        ),
+      };
     case "sent":
       return {
         ...state,
         versions: withVersion(state.versions, {
           editorText: event.text,
           engineText: event.engineText,
+          sentFor: event.version,
         }),
       };
     case "not-taken":

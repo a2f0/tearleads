@@ -31,6 +31,7 @@ function extractSessionDirtyHints(
     calendarChanged: snap?.calendarChanged,
     contactChanged: snap?.contactChanged,
     documentKind: snap?.documentKind,
+    overtaken: snap?.overtaken,
     persisted: snap?.persisted,
   };
 }

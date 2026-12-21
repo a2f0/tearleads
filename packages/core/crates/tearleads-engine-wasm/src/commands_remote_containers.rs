@@ -134,22 +134,7 @@ pub(crate) struct MutationCacheUpdate {
     pub(crate) prime_projection: Option<(String, Value)>,
 }
 
-fn path_container_ids(projection: &Value) -> Vec<String> {
-    projection
-        .get("path")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|b| {
-                    b.get("state")
-                        .and_then(|s| s.get("containerId"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
+pub(crate) use tearleads_engine::sync::mutations::path_container_ids;
 
 /// Executes a tape-driven container mutation against concrete ports. If it fails
 /// because a user or a group is out of date, reads that one and plans it again.
@@ -271,7 +256,9 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
     };
     let (result, slices, cache_update) = match &spec.op {
         ContainerMutationOp::Share { .. } => execute_share(&mut env, spec, initial_kek_count)?,
-        ContainerMutationOp::Revoke { .. } => execute_revoke(&mut env, &spec.op)?,
+        ContainerMutationOp::Revoke { .. } => {
+            execute_revoke(&mut env, &spec.op, initial_kek_count)?
+        }
     };
     if let Some(exec) = executor {
         for (ep, kek) in &known_keks {

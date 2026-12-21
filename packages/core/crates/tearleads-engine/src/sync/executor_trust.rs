@@ -305,13 +305,7 @@ pub(super) fn extract_container_projection_item(
                 container_id: cid,
                 failure,
             } if cid == container_id => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
             _ => {}
         }
@@ -335,13 +329,7 @@ pub(super) fn extract_document_projection_item(
                 document_id: did,
                 failure,
             } if did == document_id => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
             _ => {}
         }

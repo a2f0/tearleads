@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -69,6 +70,36 @@ fn remote_auth_logout_clears_local_session_on_server_5xx_and_network_error() {
     );
     assert_eq!(after_net_err["lastWorkflowResult"]["ok"], false);
     assert_eq!(after_net_err["authenticated"], false);
+}
+
+/// The notice stays, and so does the row of its folder.
+#[test]
+fn every_way_to_log_out_forgets_the_folder_names_that_no_notice_shows() {
+    for answer in [None, Some(200), Some(500)] {
+        let (host, mut state) = setup_sync(true);
+        let run = |sql: &str| {
+            let query = SqlQuery {
+                sql: sql.to_owned(),
+                bindings: Vec::new(),
+            };
+            HostStoragePort::new(&host).exec(&query).unwrap().rows
+        };
+        let _ = run(r#"INSERT INTO "folders_left_out" VALUES
+            ('kept', 'org-1', 'Taxes', 'name_kept', '2026-12-19T12:00:00.000Z'),
+            ('shown', 'org-1', 'Photos', 'left_out', '2026-12-19T12:00:00.000Z')"#);
+        if let Some(status) = answer {
+            let logout = json!({ "operation": "logout" });
+            let sent = call_ok(&host, &mut state, "remoteAuthWorkflow", &logout);
+            assert_eq!(run(r#"SELECT 1 FROM "folders_left_out""#).len(), 2);
+            let _ = deliver_json(&host, &mut state, first_http(&sent).0, status, &json!({}));
+        } else {
+            let _ = call_ok(&host, &mut state, "syncLogout", &json!({}));
+        }
+        let rows = run(r#"SELECT container_id AS id FROM "folders_left_out""#);
+        assert_eq!(rows.len(), 1, "{answer:?}: {rows:?}");
+        let id = rows[0].columns.get("id").unwrap();
+        assert_eq!(*id, SqlValue::Text("shown".to_owned()));
+    }
 }
 
 #[test]
