@@ -8,27 +8,20 @@ use serde_json::json;
 use tearleads_client::ports::{
     HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, RngPort, StoragePort,
 };
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, get_user_device_enrollment, save_user_device_enrollment,
-};
+use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
 use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, get_trusted_user_identity_pin,
-    get_user_device_chain_checkpoint,
+    get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{derive_identity_key_pairs, read_seed_phrase};
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{KeyingRefusal, read_artifact};
-use zeroize::Zeroizing;
 
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, build_enrollment_row, enroll_user_device,
-    self_pin_root_identity,
+    AuthoredGenesisDevice, DeviceEnrollmentOutcome, RootKeyMaterial, author_genesis_device_state,
+    enroll_user_device, persist_genesis_device_enrollment,
 };
-use crate::auth::device_keys::{
-    AuthorDeviceStateInput, AuthoredDeviceSpec, AuthoredDeviceStateBundle, DeviceStateSigner,
-    GeneratedDeviceKeys, UserDeviceDescriptor, author_user_device_state, generate_user_device_keys,
-};
+use crate::auth::device_keys::UserDeviceDescriptor;
 use crate::auth::device_recovery::{SeedPhraseRecoveryOptions, recover_with_seed_phrase};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
@@ -48,43 +41,18 @@ impl StatefulDeviceChainHttp {
         label: Option<&str>,
         descriptor: Option<&UserDeviceDescriptor>,
         now_iso: &str,
-    ) -> (
-        GeneratedDeviceKeys,
-        Zeroizing<[u8; 32]>,
-        AuthoredDeviceStateBundle,
-    ) {
-        let device_keys = generate_user_device_keys(rng).unwrap();
-        let mut epoch1_secret = Zeroizing::new([0_u8; 32]);
-        rng.fill_bytes(&mut *epoch1_secret).unwrap();
-        let add_spec = AuthoredDeviceSpec {
-            device_id: &device_keys.device_id,
-            signing_public_key: &device_keys.signing_public_key,
-            encapsulation_public_key: &device_keys.encapsulation_public_key,
-            label,
-            descriptor,
-        };
-        let empty_labels = tearleads_core::canonical::StringMap::new();
-        let authored = author_user_device_state(
+    ) -> AuthoredGenesisDevice {
+        let genesis = author_genesis_device_state(
             &PureRustBulkCrypto,
             rng,
-            &AuthorDeviceStateInput {
-                user_id,
-                root_signing_public_key: &root.signing_public_key,
-                root_recovery_public_key: &root.recovery_public_key,
-                previous: None,
-                add_devices: &[add_spec],
-                remove_device_ids: &[],
-                update_device_labels: &empty_labels,
-                update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
-                key_epoch_secrets: &[*epoch1_secret],
-                signer: DeviceStateSigner::Root {
-                    signing_secret_key: &root.signing_secret_key,
-                },
-                signed_at: now_iso,
-            },
+            user_id,
+            root,
+            label,
+            descriptor,
+            now_iso,
         )
         .unwrap();
-        let link = authored.bundle_json["link"].clone();
+        let link = genesis.bundle.bundle_json["link"].clone();
         let state_val = &link["state"];
         let art = artifact_from_json(state_val).unwrap();
         let state_hash = read_artifact(Some(&art), "state", |v| {
@@ -100,9 +68,9 @@ impl StatefulDeviceChainHttp {
         });
         self.links.push(link);
         self.head = Some(head);
-        self.key_envelopes = authored.bundle_json["keyEnvelopes"].clone();
-        self.sealed_keyring = authored.bundle_json["sealedUserKeyring"].clone();
-        (device_keys, epoch1_secret, authored)
+        self.key_envelopes = genesis.bundle.bundle_json["keyEnvelopes"].clone();
+        self.sealed_keyring = genesis.bundle.bundle_json["sealedUserKeyring"].clone();
+        genesis
     }
 
     pub(crate) fn keys_response_json(&self) -> serde_json::Value {
@@ -127,47 +95,14 @@ impl StatefulDeviceChainHttp {
         descriptor: Option<&UserDeviceDescriptor>,
         now_iso: &str,
     ) -> DeviceEnrollmentOutcome {
-        let (device_keys, epoch1_secret, authored) =
-            self.seed_genesis(user_id, root, rng, label, descriptor, now_iso);
-        let _ = self_pin_root_identity(
-            db,
-            origin,
-            user_id,
-            &root.signing_public_key,
-            &root.recovery_public_key,
-            now_iso,
-        )
-        .unwrap();
-        let checkpoint = UserDeviceChainCheckpoint {
-            identity_trust_domain: origin.to_owned(),
-            user_id: user_id.to_owned(),
-            root_signing_key_fingerprint: authored.head_state.root_signing_key_fingerprint.clone(),
-            root_recovery_key_fingerprint: authored
-                .head_state
-                .root_recovery_key_fingerprint
-                .clone(),
-            version: i64::from(authored.version),
-            state_hash: authored.state_hash.clone(),
-            updated_at: now_iso.to_owned(),
-        };
-        let _ = advance_user_device_chain_checkpoint(db, &checkpoint).unwrap();
-        let row = build_enrollment_row(
-            origin,
-            user_id,
-            DeviceEnrollmentStatus::Enrolled,
-            &device_keys,
-            &[*epoch1_secret],
-            i64::from(authored.version),
-            &authored.state_hash,
-            now_iso,
-        )
-        .unwrap();
-        let saved = save_user_device_enrollment(db, &row, false).unwrap();
+        let genesis = self.seed_genesis(user_id, root, rng, label, descriptor, now_iso);
+        let saved = persist_genesis_device_enrollment(db, origin, user_id, root, &genesis, now_iso)
+            .unwrap();
         DeviceEnrollmentOutcome::Enrolled {
             enrollment: saved,
-            chain_version: authored.version,
-            chain_state_hash: authored.state_hash,
-            key_epoch_secrets: vec![epoch1_secret],
+            chain_version: genesis.bundle.version,
+            chain_state_hash: genesis.bundle.state_hash,
+            key_epoch_secrets: vec![genesis.epoch1_secret],
         }
     }
 
@@ -255,6 +190,14 @@ fn enroll_user_device_refuses_empty_chain_without_creating_pending_or_genesis() 
     assert_eq!(
         get_user_device_enrollment(&mut db, origin, uid).unwrap(),
         None
+    );
+    // `enroll_user_device` self-pins the caller's own root keys before calling
+    // `fetch_optional_verified_device_chain` (which requires a stored root pin);
+    // no enrollment row or chain checkpoint is created on an empty chain.
+    assert!(
+        get_trusted_user_identity_pin(&mut db, origin, uid)
+            .unwrap()
+            .is_some()
     );
     let sign_fp = hex_lower(&sha256_bytes(&root.signing_public_key));
     let rec_fp = hex_lower(&sha256_bytes(&root.recovery_public_key));

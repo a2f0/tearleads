@@ -211,11 +211,13 @@ test("root-key enrollment and seed-phrase recovery refuse an empty device chain 
   );
   expect(await readLocalEnrollment(rootInstall, userId)).toBeNull();
 
+  // A network reconnect triggers deferred enrollment immediately when armed;
+  // bounded backoff silence is covered by `engineEnrollmentRetryMachine.test.ts`.
   const readsBeforeReconnect =
     rootInstall.transport.history.filter(isDeviceStatesRead).length;
   rootInstall.sdk.network.setOnline(false);
   rootInstall.sdk.network.setOnline(true);
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await new Promise((resolve) => setTimeout(resolve, 200));
   expect(rootInstall.transport.history.filter(isDeviceStatePut)).toHaveLength(
     0,
   );
