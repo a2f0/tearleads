@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -97,7 +95,7 @@ fn close_causal_cut_transitively_cuts_dependent_peers_and_preserves_independent_
 
     // Forged committed_version claiming B1 is committed while A1 is NOT committed MUST fail!
     let b1_end_202 = *doc_b.oplog_vv().get(&202).unwrap();
-    let forged_map = BTreeMap::from([
+    let forged_map = tearleads_core::canonical::StringMap::from([
         ("101".to_owned(), init_end_101),
         ("202".to_owned(), b1_end_202),
     ]);

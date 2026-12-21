@@ -1,9 +1,10 @@
 //! Response encoders, slice-invalidation helpers, and JSON parameter codecs
 //! for step-driven remote workflows.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::RepoError;
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use zeroize::Zeroizing;
 
@@ -18,37 +19,37 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             code,
             message,
             ..
-        } => json!({
+        } => json_obj! {
             "error": message,
-            "status": status,
+            "status": *status,
             "errorCode": code,
-        }),
-        SyncError::TwoFactorRequired { code, message, .. } => json!({
+        },
+        SyncError::TwoFactorRequired { code, message, .. } => json_obj! {
             "error": message,
             "status": 403,
             "errorCode": code,
-        }),
+        },
         #[cfg(feature = "billing")]
         SyncError::PaymentRequired {
             organization_id,
             message,
-        } => json!({
+        } => json_obj! {
             "error": message,
             "status": 402,
             "errorCode": "payment_required",
             "organizationId": organization_id,
-        }),
-        SyncError::AccountSuspended(message) => json!({
+        },
+        SyncError::AccountSuspended(message) => json_obj! {
             "error": message,
             "status": 403,
             "errorCode": "account_suspended",
-        }),
+        },
         // The policy that this device holds is at fault, so asking again does not help.
-        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => json!({
+        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => json_obj! {
             "error": err.to_string(),
             "errorCode": "false_group_policy",
-        }),
-        other => json!({ "error": other.to_string() }),
+        },
+        other => json_obj! { "error": other.to_string() },
     };
     if server_may_have_committed && let Some(map) = payload.as_object_mut() {
         map.insert("serverMayHaveCommitted".to_owned(), Value::Bool(true));
@@ -122,7 +123,7 @@ pub(crate) fn encode_diverged_result(
         operation,
         request_id,
         false,
-        json!({ "error": msg, "errorCode": code, "serverMayHaveCommitted": server_may_have_committed }),
+        json_obj! { "error": msg, "errorCode": code, "serverMayHaveCommitted": server_may_have_committed },
     )
 }
 

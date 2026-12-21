@@ -7,8 +7,6 @@
 //! was in, at the states the bundle cites. A later loss of access does not undo
 //! a key: access is read at the cited states, never at the current ones.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -248,9 +246,9 @@ fn links_since<'a>(
     opening: &Value,
     current: &'a Value,
     documents: &StringMap<&'a Value>,
-) -> Result<BTreeMap<&'a str, &'a str>, SyncError> {
+) -> Result<StringMap<&'a str>, SyncError> {
     let opening = req_str(opening, "manifestHash", "document manifest")?;
-    let mut links = BTreeMap::new();
+    let mut links = StringMap::new();
     let mut at = current;
     while req_str(at, "manifestHash", "document manifest")? != opening {
         let body = at.pointer("/event/body").unwrap_or(&Value::Null);
@@ -262,7 +260,7 @@ fn links_since<'a>(
         }
         let folder = req_str(body, "containerId", "document event")?;
         let state = req_str(body, "containerManifestHash", "document event")?;
-        let _ = links.entry(folder).or_insert(state);
+        let _ = links.get_or_insert_with(folder, || state);
         at = at
             .pointer("/event/event/previousManifestHash")
             .and_then(Value::as_str)
@@ -285,13 +283,13 @@ fn assert_targets_match(
     targets: &[Value],
     current: &Value,
     opened: &StringMap<&Value>,
-    links: &BTreeMap<&str, &str>,
+    links: &StringMap<&str>,
     entries: &StringMap<&Value>,
 ) -> Result<(), SyncError> {
-    let mut by_folder: BTreeMap<&str, &Value> = BTreeMap::new();
+    let mut by_folder: StringMap<&Value> = StringMap::new();
     for target in targets {
         let folder = req_str(target, "containerId", "contentKeyBundle target")?;
-        if by_folder.insert(folder, target).is_some() {
+        if by_folder.insert(folder.to_owned(), target).is_some() {
             return Err(refusal(
                 KeyingVerificationCode::DuplicateEntry,
                 "repeats a container target",
@@ -312,9 +310,9 @@ fn assert_targets_match(
                 format!("target for container {folder} {what}"),
             )
         };
-        let linked_at = || entries.get(links.get(folder)?).copied();
+        let linked_at = || entries.get(links.get(&folder).copied()?).copied();
         let signed = opened
-            .get(folder)
+            .get(&folder)
             .copied()
             .or_else(linked_at)
             .ok_or_else(|| mismatch("is for a container with no signed state"))?;

@@ -1,8 +1,6 @@
 //! Mutation handlers (`SaveDocument`, `PurgeDocument`, `RelinkDocument`,
 //! `RestoreDocumentContent`) for `EngineDocumentService`.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::crdt::document_shape::DocumentAttachment;
@@ -113,9 +111,8 @@ pub(crate) fn handle_save_document<H: EngineHostCallbacks>(
     let mut rows = Vec::with_capacity(request.rows.len());
     for row in &request.rows {
         let row_id = require_non_empty(&row.id, "id")?.to_owned();
-        let cells: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
-            row.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
-        );
+        let cells: StringMap<String> =
+            StringMap::from_pairs(row.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
         rows.push((row_id, cells));
     }
     let (attachments, attachments_meta) =
@@ -259,7 +256,7 @@ pub(crate) fn handle_relink_document<H: EngineHostCallbacks>(
 fn decode_restore_payload(
     payload: &ProtoRestoreDocumentPayload,
 ) -> Result<RestoreDocumentPayload, EngineProtoError> {
-    let structured_fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+    let structured_fields: StringMap<String> = StringMap::from_pairs(
         payload
             .structured_fields
             .iter()
@@ -268,9 +265,7 @@ fn decode_restore_payload(
     let mut rows = Vec::with_capacity(payload.rows.len());
     for row in &payload.rows {
         let id = require_non_empty(&row.id, "id")?.to_owned();
-        let fields = tearleads_core::canonical::collect_btree_map(
-            row.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
-        );
+        let fields = StringMap::from_pairs(row.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
         rows.push(RestoreDocumentRow { id, fields });
     }
     let icon = payload.icon_update.as_ref().map(|upd| {

@@ -1,11 +1,11 @@
 //! Remote container deletion (`DELETE /containers/{id}`), subtree purge
 //! (`purgeContainer`), and Trash emptying (`emptyTrash`).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
@@ -301,7 +301,7 @@ fn purge_unsent_doc<S, H, K>(
     place_now: &Arc<ExpectedPurgePlacement>,
     local_id: &str,
     shown: &ShownDocument,
-    signed_places: &mut BTreeMap<String, bool>,
+    signed_places: &mut StringMap<bool>,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
 where
@@ -381,7 +381,7 @@ where
     let mut kept_document_count = 0_usize;
     // Whether these folders are in the selection by their signed paths. What is
     // purged through the selection shows that the selected folder is.
-    let mut signed_places = BTreeMap::new();
+    let mut signed_places = StringMap::new();
     for local_id in &selection.documents {
         if !has_room(client.requests_sent(), max_requests) {
             documents_left.push(local_id.clone());

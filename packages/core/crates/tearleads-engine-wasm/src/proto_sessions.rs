@@ -1,7 +1,5 @@
 //! Stateful Protobuf handler implementation for `EngineDocumentSessionService`.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRowAttribution};
@@ -96,9 +94,8 @@ fn decode_upsert_row_edit(
     now_iso: &str,
 ) -> Result<DocumentSessionEdit, EngineProtoError> {
     let row_id = require_non_empty(&e.row_id, "rowId")?.to_owned();
-    let fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
-        e.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
-    );
+    let fields: StringMap<String> =
+        StringMap::from_pairs(e.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
     let user_id = validate_opt_non_empty(e.user_id.as_deref(), "userId")?
         .unwrap_or(default_user_id)
         .to_owned();
@@ -249,7 +246,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
         let initial_seed_tag =
             validate_opt_non_empty(request.initial_seed_tag.as_deref(), "initialSeedTag")?
                 .map(str::to_owned);
-        let initial_fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+        let initial_fields: StringMap<String> = StringMap::from_pairs(
             request
                 .initial_fields
                 .iter()

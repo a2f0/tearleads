@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::documents::list_document_projections_in_container;
@@ -169,7 +167,7 @@ fn seed_calendar_doc() -> loro::LoroDoc {
     patch.insert("color".to_owned(), Some("teal".to_owned()));
     patch.insert("timeZone".to_owned(), Some("America/New_York".to_owned()));
     write_structured_fields(&doc, &patch).unwrap();
-    let mut row = BTreeMap::new();
+    let mut row = StringMap::new();
     row.insert("title".to_owned(), "Rust Cutover".to_owned());
     row.insert("startDate".to_owned(), "2026-07-10".to_owned());
     row.insert("allDay".to_owned(), "false".to_owned());

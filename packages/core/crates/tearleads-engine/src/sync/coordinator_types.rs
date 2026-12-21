@@ -1,7 +1,7 @@
 //! Configuration, dependency bundle, lane-executor trait, and report types for
 //! [`super::coordinator::SyncEngine`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
@@ -281,11 +281,7 @@ impl OrganizationPauseGate {
         self.read
     }
 
-    pub(super) fn load(
-        &mut self,
-        paused: BTreeSet<String>,
-        resume_resets: BTreeMap<String, String>,
-    ) {
+    pub(super) fn load(&mut self, paused: BTreeSet<String>, resume_resets: StringMap<String>) {
         self.read =
             transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Start);
         self.pauses = transition_org_sync_pause_map(

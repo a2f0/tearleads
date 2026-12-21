@@ -1,7 +1,7 @@
 //! FTS5 hybrid search query parser (`unicode61` word + `trigram` substring)
 //! and Unicode NFD diacritic folding.
 
-use std::collections::HashSet;
+use tearleads_core::canonical::StringSet;
 
 use super::nfd::decompose_text;
 use super::unicode_mn::is_unicode_mn;
@@ -162,7 +162,7 @@ pub fn parse_hybrid_search_query(raw_query: &str) -> ParsedHybridSearchQuery {
     let mut trigram_parts = Vec::new();
     let mut short_terms = Vec::new();
     let mut highlight_terms = Vec::new();
-    let mut seen_highlight = HashSet::new();
+    let mut seen_highlight = StringSet::new();
 
     for term in &terms {
         let trigram_text = strip_controls_and_stars(&term.text);

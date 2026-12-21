@@ -2,7 +2,7 @@
 //! (`GroupPolicyWarmupStep`) with on-demand peer chain warming for policy signers
 //! and historical member-envelope ML-KEM unwrapping.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
 use serde_json::Value;
@@ -12,6 +12,7 @@ use tearleads_client::repos::checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+use tearleads_core::canonical::StringMap;
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
@@ -98,7 +99,7 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) working_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     pub(super) working_caller: CallerUnwrapKeys,
     /// By organization.
-    pub(super) authorities: BTreeMap<String, OrganizationAuthority>,
+    pub(super) authorities: StringMap<OrganizationAuthority>,
     pub(super) authority_restarts: u8,
     pub(super) founder_reads: FounderReads,
     /// The organization and the ID of the policy that is being verified.
@@ -174,7 +175,7 @@ impl GroupPolicyWarmupStep {
             seen: BTreeSet::new(),
             working_policies: deps.exec.group_policies().clone(),
             working_caller: deps.exec.caller_keys().clone(),
-            authorities: BTreeMap::new(),
+            authorities: StringMap::new(),
             authority_restarts: 0,
             founder_reads: FounderReads::default(),
             checking: None,

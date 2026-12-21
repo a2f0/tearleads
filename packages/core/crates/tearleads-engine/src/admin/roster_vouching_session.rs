@@ -1,6 +1,5 @@
 //! One operation's use of [`super::roster_vouching`], for one or more members.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
@@ -118,7 +117,7 @@ pub(super) fn record_refused_user<S: StoragePort + ?Sized>(
             object_kind: "user".to_owned(),
             object_id: Some(user_id.to_owned()),
             organization_id: Some(organization_id.to_owned()),
-            evidence_hashes: BTreeMap::new(),
+            evidence_hashes: tearleads_core::canonical::StringMap::new(),
             detected_at: now_iso.to_owned(),
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,

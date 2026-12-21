@@ -1,6 +1,6 @@
 //! Local seeded folder tree builder and collaborative member CRDT edit helpers.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
@@ -31,7 +31,7 @@ pub struct LocalSeedContainersReport {
     pub left: usize,
     /// Map from positional folder path (e.g. `"folder/0"`, `"folder/0/folder/1"`)
     /// to resolved container ID (absent when the folder was moved/left).
-    pub folder_ids_by_path: BTreeMap<String, String>,
+    pub folder_ids_by_path: StringMap<String>,
 }
 
 /// Idempotently creates or reuses the Continuity folder hierarchy in SQLite
@@ -155,16 +155,14 @@ pub fn apply_file_addition_to_doc(
     attribution: &DocumentRowAttribution,
 ) -> Result<bool, SeedError> {
     let raw_fields = read_raw_structured_fields(doc);
-    let current_fields = tearleads_core::canonical::collect_btree_map(
-        raw_fields
-            .into_sorted_vec()
-            .into_iter()
-            .filter_map(|(k, v)| match v {
+    let current_fields =
+        StringMap::from_pairs(raw_fields.into_sorted_vec().into_iter().filter_map(
+            |(k, v)| match v {
                 tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
                 _ => None,
-            }),
-    );
-    let current_rows: Vec<BTreeMap<String, String>> = list_document_rows(doc)
+            },
+        ));
+    let current_rows: Vec<StringMap<String>> = list_document_rows(doc)
         .into_iter()
         .map(|r| r.fields)
         .collect();
@@ -187,7 +185,7 @@ pub fn apply_file_addition_to_doc(
             CONTINUITY_NAMESPACE,
             &format!("{local_id}/addition/{addition_index}/row/{row_idx}"),
         )?;
-        upsert_document_row(doc, &row_id, &row.to_btree_map(), attribution)?;
+        upsert_document_row(doc, &row_id, &row.to_string_map(), attribution)?;
     }
     Ok(true)
 }

@@ -213,7 +213,7 @@ fn first_admins(http: &StatefulPersonalOrgHttp) -> GroupPrincipalPolicyRef {
         key_fingerprint: text("keyFingerprint"),
         encapsulation_public_key_b64: text("encapsulationPublicKey"),
         member_user_ids: vec![ALICE.to_owned()],
-        member_identities: std::collections::BTreeMap::new(),
+        member_identities: tearleads_core::canonical::StringMap::new(),
         historical_heads: Vec::new(),
     }
 }

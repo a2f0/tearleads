@@ -2,12 +2,12 @@
 //! with unwatermarked `"root:membership"` (`idsOnly: true`) sweeps and
 //! `"root:membership-full"` fallback hydration.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::container_access::RootAccessReconcileOutcome;
 use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::containers::{
@@ -15,6 +15,7 @@ use super::containers::{
 };
 use super::containers_membership::{
     ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, RootMembershipSweep,
+    RootSweepReconcileOutcome,
 };
 use super::containers_types::{MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome, SyncWatermarkWire};
 use super::http::SyncHttpClient;
@@ -64,7 +65,7 @@ pub fn merge_parent_lane_crawl_outcome(
 /// Returns [`tearleads_client::repos::RepoError`] on SQLite tombstone lookup failure.
 pub fn record_fenced_root_fallback_results<S: StoragePort + ?Sized>(
     storage: &mut S,
-    attempted_fenced_generations: &mut BTreeMap<String, i64>,
+    attempted_fenced_generations: &mut StringMap<i64>,
     hydrated_container_ids: &[String],
     fenced_container_ids: &[String],
 ) -> Result<(), tearleads_client::repos::RepoError> {
@@ -82,18 +83,19 @@ pub fn record_fenced_root_fallback_results<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Merges a [`RootAccessReconcileOutcome`] into `target`.
+/// Merges a [`RootSweepReconcileOutcome`] into `target`.
 pub fn apply_reconcile_outcome_to_crawl(
     target: &mut ParentLaneCrawlOutcome,
-    reconciled: RootAccessReconcileOutcome,
+    reconciled: RootSweepReconcileOutcome,
 ) {
-    if reconciled.any_changed() {
+    if reconciled.access.any_changed() {
         target.access_changed = true;
     }
+    target.woken_create_intents |= reconciled.woken_folder_moves;
     target.updated_document_count = target
         .updated_document_count
-        .saturating_add(reconciled.updated_document_count);
-    for cid in reconciled.roster_profile_admin_promoted_ids {
+        .saturating_add(reconciled.access.updated_document_count);
+    for cid in reconciled.access.roster_profile_admin_promoted_ids {
         if !target.roster_profile_admin_promoted_ids.contains(&cid) {
             target.roster_profile_admin_promoted_ids.push(cid);
         }
@@ -124,7 +126,7 @@ pub struct RootMembershipStepCtx<'a> {
     /// Organizations currently paused locally.
     pub paused_org_ids: &'a BTreeSet<String>,
     /// Un-clearable `AccessRevoked` fence generations already tried on this session.
-    pub attempted_fenced_generations: &'a BTreeMap<String, i64>,
+    pub attempted_fenced_generations: &'a StringMap<i64>,
     /// Active document-lane revalidation revision.
     pub revalidation_revision: &'a str,
 }
@@ -318,7 +320,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut ignored = BTreeMap::new();
+    let mut ignored = StringMap::new();
     crawl_root_parent_lane_with_membership_with_fenced_cache(
         storage,
         client,
@@ -341,7 +343,7 @@ pub fn crawl_root_parent_lane_with_membership_with_fenced_cache<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     paused_org_ids: &BTreeSet<String>,
-    attempted_fenced_generations: &mut BTreeMap<String, i64>,
+    attempted_fenced_generations: &mut StringMap<i64>,
     revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<ParentLaneCrawlOutcome, SyncError>

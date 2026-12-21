@@ -1,7 +1,7 @@
 //! Access-event signing, manifest derivation, and speculative writer-projection
 //! assembly shared by root and child container create plans.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use zeroize::Zeroizing;
 
@@ -36,7 +36,7 @@ pub(super) fn sign_and_derive_create<R: RngPort + ?Sized>(
     rng: &mut R,
     spec: &CreateSignSpec<'_>,
 ) -> Result<(Value, SignedAccessEventResult, DerivedAccessManifestResult), SyncError> {
-    let body = json!({
+    let body = crate::json_obj! {
         "eventType": "container.create",
         "parentContainerId": spec.parent_id,
         "parentManifestHash": spec.parent_manifest_hash,
@@ -47,7 +47,7 @@ pub(super) fn sign_and_derive_create<R: RngPort + ?Sized>(
         "directGrants": spec.direct_grants,
         "referencedPrincipalHeads": spec.principal_heads,
         "referencedUserDeviceHeads": spec.user_heads,
-    });
+    };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -64,13 +64,13 @@ pub(super) fn sign_and_derive_create<R: RngPort + ?Sized>(
         },
         spec.author,
     )?;
-    let derived = derive_container_manifest_from_state(&json!({
+    let derived = derive_container_manifest_from_state(&crate::json_obj! {
         "version": 1,
         "containerId": spec.container_id,
         "organizationId": spec.organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
-        "eventHash": signed.event_hash,
+        "eventHash": &signed.event_hash,
         "parentContainerId": spec.parent_id,
         "parentManifestHash": spec.parent_manifest_hash,
         "metadataDocumentId": spec.metadata_document_id,
@@ -80,7 +80,7 @@ pub(super) fn sign_and_derive_create<R: RngPort + ?Sized>(
         "directGrants": spec.direct_grants,
         "referencedPrincipalHeads": spec.principal_heads,
         "referencedUserDeviceHeads": spec.user_heads,
-    }))?;
+    })?;
     Ok((body, signed, derived))
 }
 
@@ -109,12 +109,12 @@ pub(super) struct CreatePlanParts<'a> {
 pub(super) fn assemble_create_plan(
     parts: CreatePlanParts<'_>,
 ) -> Result<ContainerCreatePlan, SyncError> {
-    let next_bundle = json!({
-        "event": { "body": parts.body, "event": parts.signed.event, "eventHash": parts.signed.event_hash },
-        "manifest": parts.derived.manifest,
-        "manifestHash": parts.derived.manifest_hash,
-        "state": parts.derived.state,
-    });
+    let next_bundle = crate::json_obj! {
+        "event": crate::json_obj! { "body": &parts.body, "event": &parts.signed.event, "eventHash": &parts.signed.event_hash },
+        "manifest": &parts.derived.manifest,
+        "manifestHash": &parts.derived.manifest_hash,
+        "state": &parts.derived.state,
+    };
     let next_kek = build_speculative_kek_level(
         &parts.container_id,
         &parts.derived.manifest_hash,
@@ -129,11 +129,11 @@ pub(super) fn assemble_create_plan(
     let (mut path, mut keks) = (parts.ancestor_path.to_vec(), parts.ancestor_keks.to_vec());
     path.push(next_bundle);
     keks.push(next_kek);
-    let writer_projection = json!({
-        "containerId": parts.container_id, "organizationId": parts.organization_id,
-        "parentContainerId": parts.parent_id, "metadataDocumentId": parts.metadata_document_id,
+    let writer_projection = crate::json_obj! {
+        "containerId": &parts.container_id, "organizationId": &parts.organization_id,
+        "parentContainerId": &parts.parent_id, "metadataDocumentId": &parts.metadata_document_id,
         "path": path, "containerKeks": keks, "policyEvidence": parts.policy_evidence,
-    });
+    };
     let head = ContainerMutationPlanHead {
         container_id: parts.container_id,
         organization_id: parts.organization_id,

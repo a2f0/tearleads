@@ -4,7 +4,9 @@
 //! completions admitted before that epoch are ignored so a stale in-flight boot
 //! or reconnect crawl can neither prematurely confirm nor abort an active refresh.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 /// Recorded confirmation of a completed root (and optional root-child) listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +48,7 @@ pub(crate) enum RootListingRefreshState {
         pending_child_root_ids: BTreeSet<String>,
         completed_child_root_ids: BTreeSet<String>,
         /// By the id of the listed folder.
-        unproven_roles: BTreeMap<String, UnprovenRole>,
+        unproven_roles: StringMap<UnprovenRole>,
         confirm_child_listing: bool,
         include_child_listing: bool,
         organization_id: Option<String>,
@@ -232,7 +234,7 @@ fn on_begin_refresh(
         },
         pending_child_root_ids,
         completed_child_root_ids: BTreeSet::new(),
-        unproven_roles: BTreeMap::new(),
+        unproven_roles: StringMap::new(),
         confirm_child_listing: effective_confirm,
         include_child_listing: effective_include,
         organization_id: effective_org,

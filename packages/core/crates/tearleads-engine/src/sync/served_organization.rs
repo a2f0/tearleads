@@ -7,8 +7,6 @@
 //! that the folder belongs elsewhere, so the organization in the answer proves
 //! nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
@@ -22,6 +20,7 @@ use tearleads_client::repos::container_organization::{
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::{StringSet, sort_stable};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
@@ -89,7 +88,7 @@ pub fn check_known_organization<S: StoragePort + ?Sized>(
 pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
-) -> Result<BTreeSet<FalseRecord>, SyncError> {
+) -> Result<Vec<FalseRecord>, SyncError> {
     hold_to_known_organization_for(storage, projection, None)
 }
 
@@ -100,13 +99,13 @@ pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
     signatures: Option<&Signatures>,
-) -> Result<BTreeSet<FalseRecord>, SyncError> {
-    let mut false_records = BTreeSet::new();
-    let mut held = BTreeSet::new();
+) -> Result<Vec<FalseRecord>, SyncError> {
+    let mut false_records = Vec::new();
+    let mut held = StringSet::new();
     if let Some(manifest) = projection.get("documentManifest") {
         let (_, id, organization_id) = served_identity(manifest, "documentId")?;
         false_records.extend(hold_document(storage, id, organization_id)?);
-        let mut outdated_held = BTreeSet::new();
+        let mut outdated_held = StringSet::new();
         for folder in linked_folder_paths(projection) {
             hold_path_filtered(
                 storage,
@@ -120,6 +119,8 @@ pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
     } else {
         hold_path(storage, projection, &mut held, &mut false_records)?;
     }
+    sort_stable(&mut false_records);
+    false_records.dedup();
     Ok(false_records)
 }
 
@@ -132,7 +133,7 @@ pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
 /// Returns [`SyncError`] if storage fails.
 pub(super) fn settle_false_records<S: StoragePort + ?Sized>(
     storage: &mut S,
-    false_records: BTreeSet<FalseRecord>,
+    false_records: Vec<FalseRecord>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     for record in false_records {
@@ -150,7 +151,10 @@ pub(super) fn settle_false_records<S: StoragePort + ?Sized>(
                         &organization_id,
                         &object_id,
                     )?;
-                    let evidence = BTreeMap::from([("manifestHash".to_owned(), manifest_hash)]);
+                    let evidence = tearleads_core::canonical::StringMap::from([(
+                        "manifestHash".to_owned(),
+                        manifest_hash,
+                    )]);
                     (object_kind, organization_id, object_id, evidence)
                 }
                 FalseRecord::Listing {
@@ -160,7 +164,12 @@ pub(super) fn settle_false_records<S: StoragePort + ?Sized>(
                 } => {
                     return_container_to_signed_place(tx, &folder_id, &place)?;
                     let kind = "container".to_owned();
-                    (kind, organization_id, folder_id, BTreeMap::new())
+                    (
+                        kind,
+                        organization_id,
+                        folder_id,
+                        tearleads_core::canonical::StringMap::new(),
+                    )
                 }
             };
             append_security_incident(
@@ -229,29 +238,29 @@ fn served_identity<'p>(
     ))
 }
 
-fn hold_path<'p, S: StoragePort + ?Sized>(
+fn hold_path<S: StoragePort + ?Sized>(
     storage: &mut S,
-    container: &'p Value,
-    held: &mut BTreeSet<&'p str>,
-    false_records: &mut BTreeSet<FalseRecord>,
+    container: &Value,
+    held: &mut StringSet,
+    false_records: &mut Vec<FalseRecord>,
 ) -> Result<(), SyncError> {
     let path = container.get("path").and_then(Value::as_array);
     for bundle in path.into_iter().flatten() {
         let (state, id, organization_id) = served_identity(bundle, "containerId")?;
-        if held.insert(id) {
+        if held.insert_str(id) {
             false_records.extend(hold_container(storage, state, id, organization_id)?);
         }
     }
     Ok(())
 }
 
-fn hold_path_filtered<'p, S: StoragePort + ?Sized>(
+fn hold_path_filtered<S: StoragePort + ?Sized>(
     storage: &mut S,
-    container: &'p Value,
+    container: &Value,
     signatures: Option<&Signatures>,
-    held: &mut BTreeSet<&'p str>,
-    false_records: &mut BTreeSet<FalseRecord>,
-    outdated_held: &mut BTreeSet<&'p str>,
+    held: &mut StringSet,
+    false_records: &mut Vec<FalseRecord>,
+    outdated_held: &mut StringSet,
 ) -> Result<(), SyncError> {
     let path = container.get("path").and_then(Value::as_array);
     for bundle in path.into_iter().flatten() {
@@ -260,10 +269,10 @@ fn hold_path_filtered<'p, S: StoragePort + ?Sized>(
         let is_referenced =
             signatures.is_none_or(|sigs| mh.is_some_and(|hash| sigs.contains_folder(hash)));
         if is_referenced {
-            if held.insert(id) {
+            if held.insert_str(id) {
                 false_records.extend(hold_container(storage, state, id, organization_id)?);
             }
-        } else if !held.contains(id) && outdated_held.insert(id) {
+        } else if !held.contains(id) && outdated_held.insert_str(id) {
             let _ = hold_container(storage, state, id, organization_id)?;
         }
     }

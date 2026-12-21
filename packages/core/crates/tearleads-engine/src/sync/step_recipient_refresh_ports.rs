@@ -56,7 +56,7 @@ where
         now_iso: &str,
     ) -> Result<bool, SyncError> {
         if let SyncError::RecipientBehind(folder @ Recipient::Folder(id)) = err {
-            return Ok(reads.allow(folder.clone()) && self.verify_folder(id, now_iso)?);
+            return Ok(reads.allow(folder) && self.verify_folder(id, now_iso)?);
         }
         let held = self.exec.group_policies();
         let outdated = OutdatedRecipients::named_by(self.storage, err, held, reads)?;

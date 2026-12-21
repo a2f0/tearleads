@@ -1,7 +1,7 @@
 //! Projectors for `note`, `contact`, `drivers_license`, `credit_card`,
 //! `passport`, and `birth_certificate`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use crate::persistence::calendar::{
     NormalizedCalendarProjection, normalize_document_calendar_projection,
@@ -30,7 +30,7 @@ pub(super) fn project_note(text: &str) -> ProjectedDocumentState {
         document_kind: "note".to_owned(),
         title,
         text: text.to_owned(),
-        structured_fields: BTreeMap::new(),
+        structured_fields: StringMap::new(),
         field_validation_issues: Vec::new(),
     }
 }
@@ -88,7 +88,7 @@ pub(super) fn extract_contact_search(
     title: &str,
     text: &str,
     attachments: &[String],
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     rows: &[ProjectorRow],
 ) -> NormalizedDocumentSearchProjection {
     let mut parts: Vec<&str> = vec![
@@ -110,9 +110,7 @@ pub(super) fn extract_contact_search(
 }
 
 #[inline(never)]
-pub(super) fn extract_contact_calendar(
-    fields: &BTreeMap<String, String>,
-) -> NormalizedCalendarProjection {
+pub(super) fn extract_contact_calendar(fields: &StringMap<String>) -> NormalizedCalendarProjection {
     let nickname = field_str(fields, "nickname").trim();
     let full = concat3(
         field_str(fields, "firstName"),
@@ -218,7 +216,7 @@ pub(super) fn extract_credit_card_search(
     title: &str,
     text: &str,
     attachments: &[String],
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
 ) -> NormalizedDocumentSearchProjection {
     let structured_text = join_search_parts(
         &[

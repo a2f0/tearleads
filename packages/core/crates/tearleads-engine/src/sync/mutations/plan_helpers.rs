@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -142,10 +142,10 @@ pub(super) fn manifest_ref_from_bundle(bundle: &Value) -> Result<Value, SyncErro
     let state = bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("manifest bundle missing state"))?;
-    Ok(json!({
+    Ok(crate::json_obj! {
         "containerId": req_str(state, "containerId", "manifest ref")?,
         "manifestHash": req_str(bundle, "manifestHash", "manifest ref")?,
-    }))
+    })
 }
 
 pub(super) fn path_refs_from_bundles(bundles: &[Value]) -> Result<Vec<Value>, SyncError> {
@@ -164,11 +164,11 @@ pub(super) fn unique_sorted_path_hashes(paths: &[&[Value]]) -> Result<Vec<String
 }
 
 pub(super) fn parent_kek_ref_from_level(parent_kek: &Value) -> Result<Value, SyncError> {
-    Ok(json!({
+    Ok(crate::json_obj! {
         "containerId": req_str(parent_kek, "containerId", "parent KEK")?,
         "containerKeyEpochId": req_str(parent_kek, "containerKeyEpochId", "parent KEK")?,
         "keyEpochHash": req_str(parent_kek, "keyEpochHash", "parent KEK")?,
-    }))
+    })
 }
 
 pub(super) fn collect_policy_refs_for_paths(
@@ -196,12 +196,12 @@ pub(super) fn collect_policy_refs_for_paths(
                             let _ = by_key.insert(key, live.policy_ref_json());
                         } else {
                             let _ = by_key.entry(key).or_insert_with(|| {
-                                json!({
+                                crate::json_obj! {
                                     "principalType": pt,
                                     "principalId": pid,
                                     "version": ver,
                                     "stateHash": sh,
-                                })
+                                }
                             });
                         }
                     }
@@ -261,7 +261,7 @@ pub(crate) fn build_speculative_kek_level(
         compute_container_kek_recipient_target_hash(&Value::Array(targets.clone()))?;
     let mut sorted_wraps = wraps.to_vec();
     sort_container_wraps_canonically(&mut sorted_wraps);
-    Ok(json!({
+    Ok(crate::json_obj! {
         "containerId": container_id,
         "accessManifestHash": manifest_hash,
         "containerKeyEpoch": key_epoch_num,
@@ -274,7 +274,7 @@ pub(crate) fn build_speculative_kek_level(
         "parentContainerKeyEpochId": parent_key_epoch_id,
         "recipientTargets": targets,
         "wraps": sorted_wraps,
-    }))
+    })
 }
 
 pub(super) fn sort_grants_and_heads(

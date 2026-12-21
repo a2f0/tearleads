@@ -311,6 +311,16 @@ fn index_projection_manifests(
             }
         },
     );
+    if everything {
+        roots.extend(
+            super::mutations::projection_signers::collect_document_cited_folder_hashes(
+                doc_projection,
+                &docs,
+            )
+            .into_iter()
+            .map(str::to_owned),
+        );
+    }
 
     let mut ctrs: tearleads_core::canonical::StringMap<&Value> =
         tearleads_core::canonical::StringMap::new();

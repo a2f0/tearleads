@@ -164,7 +164,7 @@ pub(super) fn assert_document_head_matches_targets(
 /// history or current key bundle cites. Such a state is validly signed, and may
 /// still name someone who has lost access since.
 pub(super) fn assert_folders_follow_document_history(
-    served_hash_by_container_id: &BTreeMap<String, String>,
+    served_hash_by_container_id: &StringMap<String>,
     cited_by_container_id: &BTreeMap<String, Value>,
     bundle_floor_hashes: &[String],
     folders_by_hash: &StringMap<Value>,

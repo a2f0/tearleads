@@ -2,14 +2,13 @@
 //! `tearleads_client::subsystems::documents::transition_removed_slot_detach`
 //! (`AttachmentRemovedSlotDetach.tla`).
 
-use std::collections::BTreeMap;
-
 use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::subsystems::documents::{
     RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
     transition_removed_slot_detach,
 };
+use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
@@ -50,7 +49,7 @@ pub fn reconcile_removed_attachment_slots<H, K, R, FAccess>(
     document_id: &str,
     document_version_vector: &str,
     processed_through_update_id: Option<&str>,
-    slot_states: &mut BTreeMap<String, RemovedSlotDetachState>,
+    slot_states: &mut StringMap<RemovedSlotDetachState>,
     signer: &AttachmentEventSigner<'_>,
     mut access: AttachmentAccessMaterial,
     now_iso: &str,

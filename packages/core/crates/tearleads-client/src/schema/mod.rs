@@ -16,8 +16,6 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
-
 use crate::ports::StoragePort;
 
 pub use migrations::{
@@ -182,10 +180,10 @@ pub fn ensure_tables<S: StoragePort + ?Sized>(
     tables: &[&TableDefinition],
     now_ms: i64,
 ) -> Result<(), SchemaError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = tearleads_core::canonical::StringSet::new();
     let mut unique = Vec::with_capacity(tables.len());
     for &table in tables {
-        if seen.insert(table.name) {
+        if seen.insert_str(table.name) {
             unique.push(table);
         }
     }

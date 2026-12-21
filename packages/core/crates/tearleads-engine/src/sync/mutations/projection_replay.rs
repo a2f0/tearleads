@@ -128,14 +128,14 @@ pub(super) fn verify_container_bundle_memoized(
 
 fn immediate_dependency_hashes(bundle: &Value) -> Vec<String> {
     let mut deps = Vec::new();
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen = tearleads_core::canonical::StringSet::new();
     let ev = bundle.get("event").and_then(|e| e.get("event"));
     let body = bundle.get("event").and_then(|e| e.get("body"));
     if let Some(prev) = ev
         .and_then(|e| e.get("previousManifestHash"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        && seen.insert(prev)
+        && seen.insert_str(prev)
     {
         deps.push(prev.to_owned());
     }
@@ -143,7 +143,7 @@ fn immediate_dependency_hashes(bundle: &Value) -> Vec<String> {
         .and_then(|b| b.get("parentManifestHash"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        && seen.insert(pmh)
+        && seen.insert_str(pmh)
     {
         deps.push(pmh.to_owned());
     }
@@ -153,7 +153,7 @@ fn immediate_dependency_hashes(bundle: &Value) -> Vec<String> {
     {
         for entry in arr {
             if let Some(h) = entry.as_str().filter(|s| !s.is_empty())
-                && seen.insert(h)
+                && seen.insert_str(h)
             {
                 deps.push(h.to_owned());
             }

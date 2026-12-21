@@ -5,14 +5,15 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
 use super::cited_paths::{
     CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
-    container_path_entry_from_bundle, index_verified_projection_manifests,
-    intern_container_path_entry, pack_container_paths, reconstruct_cited_container_paths,
+    container_path_entry_from_bundle, index_all_verified_projection_manifests,
+    index_verified_projection_manifests, intern_container_path_entry, pack_container_paths,
+    reconstruct_cited_container_paths,
 };
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
 use super::document_stale_heal_support::req_field;
@@ -20,11 +21,25 @@ use super::document_sync_types::{DocumentSyncUpdateWire, DocumentWriteAuthorizat
 use super::mutations::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
 
 /// Builds `DocumentWriteAuthorizationEvidence` for the current verified
-/// `doc_projection` head (used for attachment hydration & current-head updates).
+/// `doc_projection` head (used for current-head updates).
 pub(super) fn build_current_document_authorization(
     doc_projection: &Value,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+    build_document_authorization(doc_projection, group_policies, false).map(|(auth, _)| auth)
+}
+
+fn build_document_authorization<'a>(
+    doc_projection: &'a Value,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    include_public: bool,
+) -> Result<
+    (
+        DocumentWriteAuthorizationEvidence,
+        tearleads_core::canonical::StringMap<&'a Value>,
+    ),
+    SyncError,
+> {
     let doc_manifest = doc_projection
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?;
@@ -63,40 +78,49 @@ pub(super) fn build_current_document_authorization(
         flat_paths.push(chain_idx);
         flat_paths.push(len);
     }
-    let (doc_by_hash, ctr_by_hash) = index_verified_projection_manifests(doc_projection);
+    let (doc_by_hash, ctr_by_hash) = if include_public {
+        index_all_verified_projection_manifests(doc_projection)
+    } else {
+        index_verified_projection_manifests(doc_projection)
+    };
     for bundle in ctr_by_hash.values() {
         let _ = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
     }
     let floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_manifest, &doc_by_hash)?;
     let container_event_dependencies = collect_container_event_dependencies(&ctr_by_hash);
     let principal_policies = build_optional_policies(group_policies);
-    Ok(DocumentWriteAuthorizationEvidence {
-        document_manifest: json!({
-            "manifestHash": manifest_hash,
-            "state": state,
-        }),
-        document_kek_targets: kek_targets.clone(),
-        containers,
-        chains,
-        authorizing_container_paths: flat_paths,
-        principal_policies,
-        historical: false,
-        floor_manifest_hashes,
-        container_event_dependencies,
-    })
+    Ok((
+        DocumentWriteAuthorizationEvidence {
+            document_manifest: crate::json_obj! {
+                "manifestHash": manifest_hash,
+                "state": state,
+            },
+            document_kek_targets: kek_targets.clone(),
+            containers,
+            chains,
+            authorizing_container_paths: flat_paths,
+            principal_policies,
+            historical: false,
+            floor_manifest_hashes,
+            container_event_dependencies,
+        },
+        doc_by_hash,
+    ))
 }
 
 /// Builds verified `DocumentWriteAuthorizationEvidence` anchored to a specific
 /// `document_manifest_hash` (either the current head or a verified historical
 /// manifest carried inside `doc_projection`), with `historical: true`
 /// (`authorizationMembership: "referenced"` parity for attachment binding &
-/// write-header verification, including detached grace-period recovery).
+/// write-header verification, including detached grace-period recovery and
+/// co-linked public-path folders).
 pub(super) fn build_attachment_document_authorization(
     doc_projection: &Value,
     document_manifest_hash: &str,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
-    let mut base = build_current_document_authorization(doc_projection, group_policies)?;
+    let (mut base, doc_by_hash) =
+        build_document_authorization(doc_projection, group_policies, true)?;
     base.historical = true;
     if base
         .document_manifest
@@ -106,7 +130,6 @@ pub(super) fn build_attachment_document_authorization(
     {
         return Ok(base);
     }
-    let (doc_by_hash, _ctr_by_hash) = index_verified_projection_manifests(doc_projection);
     let doc_bundle = doc_by_hash
         .get(document_manifest_hash)
         .copied()
@@ -118,10 +141,10 @@ pub(super) fn build_attachment_document_authorization(
     let state = doc_bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("historical document manifest missing state"))?;
-    base.document_manifest = json!({
+    base.document_manifest = crate::json_obj! {
         "manifestHash": document_manifest_hash,
         "state": state,
-    });
+    };
     base.floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_bundle, &doc_by_hash)?;
     Ok(base)
 }
@@ -261,18 +284,18 @@ fn build_historical_update_authorization(
         .filter_map(|t| t.get("containerKeyEpochId").cloned())
         .collect();
     Ok(DocumentWriteAuthorizationEvidence {
-        document_manifest: json!({
+        document_manifest: crate::json_obj! {
             "manifestHash": access_hash,
             "state": doc_state,
-        }),
-        document_kek_targets: json!({
+        },
+        document_kek_targets: crate::json_obj! {
             "documentId": document_id,
             "linkSetManifestHash": access_hash,
             "documentKeyTargetHash": target_hash,
             "linkedContainerManifestHashes": linked_mh,
             "linkedContainerKeyEpochIds": linked_ke,
             "targets": sorted_targets,
-        }),
+        },
         containers,
         chains,
         authorizing_container_paths: flat_paths,

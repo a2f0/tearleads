@@ -1,8 +1,6 @@
 //! Monotonic `access_manifest_checkpoints` enforcement and durable
 //! `security_incidents` persistence for verified projections and sync lanes.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
@@ -91,12 +89,12 @@ fn manifest_descends_from_checkpoint(
     links: &StringMap<(Option<String>, i64)>,
 ) -> bool {
     let mut cursor = Some(head_hash);
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen = tearleads_core::canonical::StringSet::new();
     while let Some(mh) = cursor {
         if mh == existing.manifest_hash {
             return true;
         }
-        if !seen.insert(mh) || seen.len() >= MAX_CHECKPOINT_LINEAGE_STEPS {
+        if !seen.insert_str(mh) || seen.len() >= MAX_CHECKPOINT_LINEAGE_STEPS {
             return false;
         }
         let Some((prev, epoch)) = links.get(mh) else {
@@ -465,7 +463,7 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
             object_kind: object_kind.to_owned(),
             object_id: object_id.map(str::to_owned),
             organization_id: organization_id.map(str::to_owned),
-            evidence_hashes: BTreeMap::new(),
+            evidence_hashes: tearleads_core::canonical::StringMap::new(),
             detected_at: now_iso.to_owned(),
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,

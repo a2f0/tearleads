@@ -157,6 +157,7 @@ export function dispatchRustSyncCommand(
         containerId?: string;
         parentId?: string;
         resetBackoff?: boolean;
+        retryItemId?: string;
       } = {};
       if (request.parentId !== undefined) options.parentId = request.parentId;
       if (request.containerId !== undefined) {
@@ -164,6 +165,9 @@ export function dispatchRustSyncCommand(
       }
       if (request.resetBackoff !== undefined) {
         options.resetBackoff = request.resetBackoff;
+      }
+      if (request.retryItemId !== undefined) {
+        options.retryItemId = request.retryItemId;
       }
       engine.syncRequestCrawl(options);
       const status = engine.syncStep();

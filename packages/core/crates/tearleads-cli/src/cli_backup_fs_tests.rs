@@ -62,7 +62,7 @@ fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<()
         write_structured_fields(&doc, &map).map_err(|e| CliError::Runtime(e.to_string()))?;
     }
     for (row_id, key, val) in spec.rows {
-        let mut cells = BTreeMap::new();
+        let mut cells = tearleads_core::canonical::StringMap::new();
         cells.insert("key".to_owned(), (*key).to_owned());
         cells.insert("value".to_owned(), (*val).to_owned());
         upsert_document_row(

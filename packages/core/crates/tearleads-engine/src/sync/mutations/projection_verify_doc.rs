@@ -2,7 +2,7 @@
 //! `authorizingContainerPaths`, `linkedContainerPublicPaths`, and signed
 //! `contentKeyBundle`) against trusted `WriterKeyIdentity` ML-DSA-87 keys.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
@@ -162,7 +162,7 @@ fn verify_authorizing_paths<'a>(
 ) -> Result<
     (
         BTreeSet<String>,
-        BTreeMap<String, String>,
+        StringMap<String>,
         tearleads_core::canonical::StringMap<&'a Value>,
     ),
     SyncError,
@@ -180,7 +180,7 @@ fn verify_authorizing_paths<'a>(
             SyncError::protocol("document projection missing authorizingContainerPaths")
         })?;
     let mut seen_containers = BTreeSet::new();
-    let mut cited_hashes: BTreeMap<String, String> = BTreeMap::new();
+    let mut cited_hashes: StringMap<String> = StringMap::new();
     for auth in auth_paths {
         verify_container_writer_projection_with_memo(
             auth,
@@ -253,12 +253,12 @@ fn verify_public_paths<'a>(
     doc_projection: &'a Value,
     doc_org_id: &str,
     mut seen_containers: BTreeSet<String>,
-    mut cited_hashes: BTreeMap<String, String>,
+    mut cited_hashes: StringMap<String>,
     history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
-) -> Result<BTreeMap<String, String>, SyncError> {
+) -> Result<StringMap<String>, SyncError> {
     let Some(public_paths) = doc_projection
         .get("linkedContainerPublicPaths")
         .and_then(Value::as_array)
@@ -395,7 +395,7 @@ fn verify_key_bundle_signature(
 fn verify_linked_container_public_path(
     entry: &Value,
     expected_org_id: &str,
-    cited_hashes: &mut BTreeMap<String, String>,
+    cited_hashes: &mut StringMap<String>,
     bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,

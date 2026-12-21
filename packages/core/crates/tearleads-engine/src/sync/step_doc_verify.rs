@@ -93,8 +93,8 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         .saturating_add(page.response.updates.len());
     state.void_update_count = state.void_update_count.saturating_add(judged.voids.len());
 
-    let accepted_ids =
-        tearleads_core::canonical::collect_btree_set(judged.accepted.iter().map(|a| a.id.as_str()));
+    let accepted_ids: tearleads_core::canonical::StringSet =
+        judged.accepted.iter().map(|a| a.id.as_str()).collect();
     for wire in &page.response.updates {
         if !accepted_ids.contains(wire.id.as_str()) {
             continue;

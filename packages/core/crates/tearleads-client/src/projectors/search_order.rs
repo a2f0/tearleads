@@ -2,7 +2,7 @@
 //! default FTS5 `structured_text` output is deterministic (including when
 //! documents approach the 32,768 UTF-16 code unit cap).
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 const IDENTITY_FIELD_ORDERS: &[(&str, &[&str])] = &[
     ("drivers_license", &["expirationDate", "licenseId"]),
@@ -221,7 +221,7 @@ fn canonical_row_field_order(kind: &str) -> &'static [&'static str] {
     }
 }
 
-fn order_map_entries(map: &BTreeMap<String, String>, preferred: &[&str]) -> Vec<(String, String)> {
+fn order_map_entries(map: &StringMap<String>, preferred: &[&str]) -> Vec<(String, String)> {
     let mut out = Vec::with_capacity(map.len());
     for &key in preferred {
         if let Some(val) = map.get(key) {
@@ -238,14 +238,14 @@ fn order_map_entries(map: &BTreeMap<String, String>, preferred: &[&str]) -> Vec<
 
 pub(super) fn ordered_search_fields(
     kind: &str,
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
 ) -> Vec<(String, String)> {
     order_map_entries(fields, canonical_field_order(kind))
 }
 
 pub(super) fn ordered_search_row_fields(
     kind: &str,
-    row_fields: &BTreeMap<String, String>,
+    row_fields: &StringMap<String>,
 ) -> Vec<(String, String)> {
     order_map_entries(row_fields, canonical_row_field_order(kind))
 }

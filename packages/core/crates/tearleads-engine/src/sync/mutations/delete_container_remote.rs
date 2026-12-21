@@ -1,10 +1,9 @@
 //! Deletion of a container on the server (`DELETE /containers/{id}`), alone or as
 //! one of the folders of a confirmed deletion.
 
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
+use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
@@ -96,7 +95,7 @@ pub(super) fn delete_folder_in_its_place<S, H, K>(
     run: &PurgeRun,
     place_now: &ExpectedPurgePlacement,
     folder: &str,
-    signed_places: &mut BTreeMap<String, bool>,
+    signed_places: &mut StringMap<bool>,
     now_iso: &str,
 ) -> Result<Option<bool>, SyncError>
 where

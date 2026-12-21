@@ -192,12 +192,14 @@ where
         .get("systemContainers")
         .and_then(serde_json::Value::as_array)
     {
-        let ack_cids =
-            tearleads_core::canonical::collect_btree_set(sys_arr.iter().filter_map(|e| {
+        let ack_cids: tearleads_core::canonical::StringSet = sys_arr
+            .iter()
+            .filter_map(|e| {
                 e.get("container")
                     .and_then(|c| c.get("containerId"))
                     .and_then(serde_json::Value::as_str)
-            }));
+            })
+            .collect();
         for (plan, meta_doc, _) in &bundle.custom_containers {
             if ack_cids.contains(plan.container_id.as_str()) {
                 let _ = committed_set.insert(meta_doc.seed_update_id.clone());

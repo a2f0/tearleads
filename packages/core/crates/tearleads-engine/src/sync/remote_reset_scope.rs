@@ -1,9 +1,10 @@
 //! Scope loading and deterministic HKDF replacement-ID derivation for
 //! [`super::remote_reset::clear_remote_sync_state`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
+use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
@@ -95,7 +96,7 @@ pub(super) struct RemoteSyncStateSnapshot {
     pub(super) container_ids: Vec<String>,
     pub(super) container_rows: Vec<ResetContainerRow>,
     pub(super) document_local_ids: Vec<String>,
-    pub(super) document_projection_containers: BTreeMap<String, Option<String>>,
+    pub(super) document_projection_containers: StringMap<Option<String>>,
     pub(super) document_rows: Vec<ResetDocumentRow>,
     pub(super) old_document_ids: Vec<String>,
     pub(super) principal_keys: Vec<ResetPrincipalKey>,
@@ -103,9 +104,9 @@ pub(super) struct RemoteSyncStateSnapshot {
 
 #[derive(Debug, Clone)]
 pub(super) struct PurgeReplacementIdMaps {
-    pub(super) container_ids: BTreeMap<String, String>,
-    pub(super) document_local_id_remaps: BTreeMap<String, String>,
-    pub(super) document_recovery_ids: BTreeMap<String, String>,
+    pub(super) container_ids: StringMap<String>,
+    pub(super) document_local_id_remaps: StringMap<String>,
+    pub(super) document_recovery_ids: StringMap<String>,
 }
 
 pub(super) fn col_text(row: &SqlRow, col: &str) -> Option<String> {
@@ -174,7 +175,7 @@ fn load_container_scope<S: StoragePort + ?Sized>(
 
 struct LoadedDocumentScope {
     document_local_ids: Vec<String>,
-    document_projection_containers: BTreeMap<String, Option<String>>,
+    document_projection_containers: StringMap<Option<String>>,
     document_rows: Vec<ResetDocumentRow>,
     old_document_ids: Vec<String>,
 }
@@ -204,7 +205,7 @@ fn load_document_scope<S: StoragePort + ?Sized>(
         bindings: Vec::new(),
     })?;
     let mut projected_local_ids = BTreeSet::new();
-    let mut proj_containers_all: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut proj_containers_all: StringMap<Option<String>> = StringMap::new();
     for row in &projections.rows {
         let Some(local_id) = col_text(row, "local_id").filter(|s| !s.is_empty()) else {
             continue;
@@ -260,7 +261,7 @@ fn load_document_scope<S: StoragePort + ?Sized>(
             recovery_document_id,
         });
     }
-    let mut document_projection_containers = BTreeMap::new();
+    let mut document_projection_containers = StringMap::new();
     for lid in &local_id_set {
         if let Some(cid) = proj_containers_all.get(lid) {
             let _ = document_projection_containers.insert(lid.clone(), cid.clone());
@@ -283,12 +284,11 @@ fn load_principal_scope<S: StoragePort + ?Sized>(
             .to_owned(),
         bindings: Vec::new(),
     })?;
-    let mut owners: BTreeMap<(String, String), String> = BTreeMap::new();
-    let mut keys = BTreeSet::new();
-    let _ = keys.insert(ResetPrincipalKey {
-        principal_type: "organization".to_owned(),
-        principal_id: organization_id.to_owned(),
-    });
+    let mut owners: StringMap<StringMap<String>> = StringMap::new();
+    let mut keys: StringMap<StringSet> = StringMap::new();
+    if let Some(org_keys) = keys.get_or_insert_default("organization") {
+        let _ = org_keys.insert_str(organization_id);
+    }
     for row in &ownership.rows {
         let (Some(ptype), Some(pid)) = (
             col_text(row, "principal_type"),
@@ -308,12 +308,13 @@ fn load_principal_scope<S: StoragePort + ?Sized>(
                     "Principal policy cache ownership requires a local database reset",
                 )
             })?;
-        let _ = owners.insert((ptype.clone(), pid.clone()), oid.clone());
-        if oid == organization_id {
-            let _ = keys.insert(ResetPrincipalKey {
-                principal_type: ptype,
-                principal_id: pid,
-            });
+        if let Some(by_id) = owners.get_or_insert_default(&ptype) {
+            let _ = by_id.insert(pid.clone(), oid.clone());
+        }
+        if oid == organization_id
+            && let Some(by_id) = keys.get_or_insert_default(&ptype)
+        {
+            let _ = by_id.insert(pid);
         }
     }
 
@@ -328,7 +329,7 @@ fn load_principal_scope<S: StoragePort + ?Sized>(
             col_text(row, "principal_type"),
             col_text(row, "principal_id"),
         ) {
-            assert_policy_cache_owned(&pt, &pid, owners.get(&(pt.clone(), pid.clone())))?;
+            assert_policy_cache_owned(&pt, &pid, owners.get(&pt).and_then(|m| m.get(&pid)))?;
             current_pairs.push((pt, pid));
         }
     }
@@ -345,20 +346,24 @@ fn load_principal_scope<S: StoragePort + ?Sized>(
                 col_text(row, "principal_type"),
                 col_text(row, "principal_id"),
             ) {
-                assert_policy_cache_owned(&pt, &pid, owners.get(&(pt.clone(), pid.clone())))?;
+                assert_policy_cache_owned(&pt, &pid, owners.get(&pt).and_then(|m| m.get(&pid)))?;
             }
         }
     }
     let cleared_policy_count = current_pairs
         .iter()
-        .filter(|(pt, pid)| {
-            keys.contains(&ResetPrincipalKey {
-                principal_type: pt.clone(),
-                principal_id: pid.clone(),
-            })
-        })
+        .filter(|(pt, pid)| keys.get(pt).is_some_and(|ids| ids.contains(pid)))
         .count();
-    Ok((cleared_policy_count, keys.into_iter().collect()))
+    let mut key_vec = Vec::new();
+    for (principal_type, ids) in keys.into_sorted_vec() {
+        for principal_id in ids.into_vec() {
+            key_vec.push(ResetPrincipalKey {
+                principal_type: principal_type.clone(),
+                principal_id,
+            });
+        }
+    }
+    Ok((cleared_policy_count, key_vec))
 }
 
 fn assert_policy_cache_owned(

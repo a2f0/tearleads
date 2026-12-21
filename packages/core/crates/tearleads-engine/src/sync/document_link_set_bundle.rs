@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
 use zeroize::Zeroizing;
 
@@ -202,12 +202,12 @@ where
         .next_targets
         .iter()
         .map(|t| {
-            json!({
-                "containerId": t.id,
-                "containerManifestHash": t.manifest_hash,
-                "containerKeyEpochId": t.key_epoch_id,
+            crate::json_obj! {
+                "containerId": &t.id,
+                "containerManifestHash": &t.manifest_hash,
+                "containerKeyEpochId": &t.key_epoch_id,
                 "containerKeyEpoch": t.key_epoch,
-            })
+            }
         })
         .collect();
     let expected_target_hash =
@@ -289,23 +289,23 @@ fn carry_link_set_bundle<R: RngPort + ?Sized>(
             )?
             .to_json()
         };
-        refs.push(json!({
-            "containerId": t.id,
-            "containerManifestHash": t.manifest_hash,
-            "containerKeyEpochId": t.key_epoch_id,
+        refs.push(crate::json_obj! {
+            "containerId": &t.id,
+            "containerManifestHash": &t.manifest_hash,
+            "containerKeyEpochId": &t.key_epoch_id,
             "containerKeyEpoch": t.key_epoch,
-        }));
+        });
         envelopes.push(env);
     }
     let target_hash = compute_document_content_key_target_hash(&Value::Array(refs))?;
     Ok((
-        json!({
+        crate::json_obj! {
             "contentKeyCommitment": spec.current_commitment,
             "contentKeyEpoch": spec.current_ck_epoch,
             "linkSetManifestHash": spec.next_manifest_hash,
             "targetHash": target_hash,
             "targets": envelopes,
-        }),
+        },
         spec.current_ck_epoch,
     ))
 }
@@ -379,22 +379,22 @@ fn build_updated_kek_targets(
     let targets_json: Vec<Value> = next_targets
         .iter()
         .map(|t| {
-            json!({
-                "containerId": t.id,
-                "containerManifestHash": t.manifest_hash,
-                "containerKeyEpochId": t.key_epoch_id,
+            crate::json_obj! {
+                "containerId": &t.id,
+                "containerManifestHash": &t.manifest_hash,
+                "containerKeyEpochId": &t.key_epoch_id,
                 "containerKeyEpoch": t.key_epoch,
-            })
+            }
         })
         .collect();
-    json!({
+    crate::json_obj! {
         "documentId": document_id,
         "documentKeyTargetHash": target_hash,
         "linkSetManifestHash": next_manifest_hash,
         "linkedContainerKeyEpochIds": linked_ke_ids,
         "linkedContainerManifestHashes": linked_mhs,
         "targets": targets_json,
-    })
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

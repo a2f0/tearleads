@@ -1,8 +1,6 @@
 //! Duplicate local-document cleanup and foreign-create failure helpers of
 //! document promotion and sync.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
@@ -189,7 +187,7 @@ where
             object_kind: "document".to_owned(),
             object_id: Some(local_id.to_owned()),
             organization_id: None,
-            evidence_hashes: BTreeMap::new(),
+            evidence_hashes: tearleads_core::canonical::StringMap::new(),
             detected_at: now_iso.to_owned(),
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,

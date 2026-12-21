@@ -384,8 +384,8 @@ pub(crate) fn validate_backup_table_columns(
             "{label} backup table name is invalid"
         )));
     }
-    let exact: BTreeSet<&str> =
-        tearleads_core::canonical::collect_btree_set(table.columns.iter().map(String::as_str));
+    let exact: tearleads_core::canonical::StringSet =
+        table.columns.iter().map(String::as_str).collect();
     let folded: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
         table
             .columns

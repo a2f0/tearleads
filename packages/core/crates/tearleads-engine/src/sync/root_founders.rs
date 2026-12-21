@@ -15,13 +15,13 @@
 //! This is asked once, before this device has a checkpoint of the root. Folders
 //! below a root follow from it, as each names its parent.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
@@ -59,7 +59,7 @@ pub(super) struct Founders {
     /// Whether the keys known for `user_id` are from this user and not from the server.
     identity_is_own: bool,
     /// By organization, as far as this pass asked.
-    pub(super) asked: BTreeMap<String, Founder>,
+    pub(super) asked: StringMap<Founder>,
 }
 
 /// A root folder that this device has no checkpoint of.
@@ -80,7 +80,7 @@ impl Founders {
             user_id: author.signer_user_id.clone(),
             key_fingerprint: author.signer_key_fingerprint(),
             identity_is_own,
-            asked: BTreeMap::new(),
+            asked: StringMap::new(),
         }
     }
 
@@ -107,7 +107,7 @@ impl Founders {
         } else {
             (std::slice::from_ref(projection), &[][..], &[][..])
         };
-        let mut seen = BTreeSet::new();
+        let mut seen: StringMap<StringSet> = StringMap::new();
         let mut new = Vec::new();
         for container in opened.iter().chain(closed) {
             let path = list_of(container, "path");
@@ -115,7 +115,9 @@ impl Founders {
                 continue;
             };
             let (root_id, organization_id) = identity_of(root)?;
-            if seen.insert((organization_id, root_id))
+            if seen
+                .get_or_insert_default(organization_id)
+                .is_some_and(|roots| roots.insert_str(root_id))
                 && get_access_manifest_checkpoint(storage, "container", organization_id, root_id)?
                     .is_none()
             {

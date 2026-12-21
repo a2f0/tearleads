@@ -2,7 +2,7 @@
 //! policy sync, container discovery, document/attachment lanes, held projection
 //! citations, fail-closed organization sync pauses, and realtime WebSocket hints.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_core::canonical::StringMap;
 
@@ -51,7 +51,7 @@ pub struct SyncEngine {
     pub(super) owed_resume: OwedDiscoveryResumeState,
     pub(super) lane_failures: StringMap<LaneFailure>,
     pub(super) purge_hint_document_ids: BTreeSet<String>,
-    pub(super) attempted_fenced_root_fallbacks: BTreeMap<String, i64>,
+    pub(super) attempted_fenced_root_fallbacks: StringMap<i64>,
     pub(super) restoration_pace: RestorationPace,
     pub(super) tree_ready: bool,
 }
@@ -84,7 +84,7 @@ impl SyncEngine {
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
             lane_failures: StringMap::new(),
             purge_hint_document_ids: BTreeSet::new(),
-            attempted_fenced_root_fallbacks: BTreeMap::new(),
+            attempted_fenced_root_fallbacks: StringMap::new(),
             restoration_pace: RestorationPace::default(),
             tree_ready: false,
         }
@@ -215,7 +215,7 @@ impl SyncEngine {
     /// Already-tried un-clearable `AccessRevoked` fence generations skipped by
     /// quiet warm `idsOnly` sweeps until a realtime invalidation or fence change.
     #[must_use]
-    pub const fn attempted_fenced_root_fallbacks(&self) -> &BTreeMap<String, i64> {
+    pub const fn attempted_fenced_root_fallbacks(&self) -> &StringMap<i64> {
         &self.attempted_fenced_root_fallbacks
     }
 
@@ -224,7 +224,7 @@ impl SyncEngine {
     pub fn load_organization_pauses(
         &mut self,
         paused: BTreeSet<String>,
-        resume_resets: BTreeMap<String, String>,
+        resume_resets: StringMap<String>,
     ) {
         if self.lifecycle == SyncEngineLifecycle::LoggedOut {
             return;

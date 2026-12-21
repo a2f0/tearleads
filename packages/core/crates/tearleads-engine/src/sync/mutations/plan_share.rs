@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::enums::ContainerAccessLevel;
@@ -223,14 +223,14 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
     ),
     SyncError,
 > {
-    let body = json!({
+    let body = crate::json_obj! {
         "eventType": "container.grant",
         "containerKeyEpochId": leaf.key_epoch_id,
         "containerKeyPublicKey": leaf.key_public_key,
-        "grant": spec.grant_json,
-        "referencedPrincipalHead": spec.ref_principal_head,
-        "referencedUserDeviceHead": spec.ref_user_head,
-    });
+        "grant": &spec.grant_json,
+        "referencedPrincipalHead": &spec.ref_principal_head,
+        "referencedUserDeviceHead": &spec.ref_user_head,
+    };
     let dep_hashes = unique_sorted_path_hashes(&[leaf.path])?;
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
@@ -294,13 +294,13 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
         .epoch
         .checked_add(1)
         .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
-    let derived = derive_container_manifest_from_state(&json!({
+    let derived = derive_container_manifest_from_state(&crate::json_obj! {
         "version": 1,
         "containerId": leaf.container_id,
         "organizationId": leaf.organization_id,
         "epoch": next_epoch,
         "previousManifestHash": leaf.manifest_hash,
-        "eventHash": signed.event_hash,
+        "eventHash": &signed.event_hash,
         "parentContainerId": leaf.parent_id,
         "parentManifestHash": leaf.state.get("parentManifestHash").cloned().unwrap_or(Value::Null),
         "metadataDocumentId": leaf.metadata_document_id,
@@ -310,7 +310,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
         "directGrants": direct_grants,
         "referencedPrincipalHeads": referenced_principal_heads,
         "referencedUserDeviceHeads": referenced_user_device_heads,
-    }))?;
+    })?;
     Ok((body, signed, next_epoch, derived))
 }
 
@@ -354,12 +354,12 @@ fn assemble_share_plan(
     let extra_pol_slice: Vec<&GroupPrincipalPolicyRef> = spec.extra_policy.into_iter().collect();
     let policy_refs = collect_policy_refs_for_paths(&[leaf.path], group_policies, &extra_pol_slice);
 
-    let request = json!({
-        "body": body,
+    let request = crate::json_obj! {
+        "body": &body,
         "containerManifestHistoryRefs": history_refs,
-        "event": signed.event,
-        "expectedManifestHash": derived.manifest_hash,
-        "keyEpoch": key_epoch,
+        "event": &signed.event,
+        "expectedManifestHash": &derived.manifest_hash,
+        "keyEpoch": &key_epoch,
         "keyring": Value::Null,
         "parentKekRef": parent_kek_ref,
         "predecessorBridge": Value::Null,
@@ -367,8 +367,8 @@ fn assemble_share_plan(
         "previousManifestRef": manifest_ref_from_bundle(leaf.manifest_bundle)?,
         "principalPolicyRefs": policy_refs,
         "userRecipientKeys": user_recipient_keys,
-        "wraps": wraps,
-    });
+        "wraps": &wraps,
+    };
     let head = ContainerMutationPlanHead {
         container_id: leaf.container_id.to_owned(),
         organization_id: leaf.organization_id.to_owned(),
@@ -395,15 +395,14 @@ fn collect_share_user_recipient_keys(
     state: &Value,
     new_user_recipient_key: Option<&Value>,
 ) -> Result<Vec<Value>, SyncError> {
-    let direct_user_ids = tearleads_core::canonical::collect_btree_set(
-        state
-            .get("directGrants")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|g| g.get("subjectType").and_then(Value::as_str) == Some("user"))
-            .filter_map(|g| g.get("subjectId").and_then(Value::as_str)),
-    );
+    let direct_user_ids: tearleads_core::canonical::StringSet = state
+        .get("directGrants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|g| g.get("subjectType").and_then(Value::as_str) == Some("user"))
+        .filter_map(|g| g.get("subjectId").and_then(Value::as_str))
+        .collect();
     let mut by_user: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(heads) = state
         .get("referencedUserDeviceHeads")
@@ -428,13 +427,13 @@ fn collect_share_user_recipient_keys(
             let rec_ep_id = derive_user_recipient_key_epoch_id(uid, ep, state_hash);
             let _ = by_user.insert(
                 uid.to_owned(),
-                json!({
+                crate::json_obj! {
                     "userId": uid,
                     "userDeviceStateHash": state_hash,
                     "userKeyEpoch": ep,
                     "recipientKeyEpochId": rec_ep_id,
                     "recipientKeyFingerprint": fp,
-                }),
+                },
             );
         }
     }
@@ -443,7 +442,7 @@ fn collect_share_user_recipient_keys(
         let _ = by_user.insert(uid.to_owned(), urk.clone());
     }
     for uid in &direct_user_ids {
-        if !by_user.contains_key(*uid) {
+        if !by_user.contains_key(uid) {
             return Err(SyncError::Protocol(format!(
                 "Container share recipient key is missing for direct user grant {uid}"
             )));

@@ -1,9 +1,8 @@
 //! Base64 version-vector encoding, decoding, comparison, range export, and
 //! per-peer counter span helpers over [`loro::VersionVector`].
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use loro::{ExportMode, IdSpan, LoroDoc, PeerID, VersionVector};
+use tearleads_core::canonical::{StringMap, sort_stable};
 
 use super::{EngineCrdtError, decode_base64, encode_base64};
 
@@ -104,7 +103,7 @@ pub fn minimum_version_vectors(encoded_vvs: &[&str]) -> Result<String, EngineCrd
         return Ok(encode_encoded_version_vector(&VersionVector::new()));
     }
     let mut decoded = Vec::with_capacity(encoded_vvs.len());
-    let mut all_peers = BTreeSet::new();
+    let mut all_peers = Vec::new();
     for encoded in encoded_vvs {
         let vv = decode_version_vector(Some(encoded))?;
         for (&peer, &counter) in vv.iter() {
@@ -113,10 +112,12 @@ pub fn minimum_version_vectors(encoded_vvs: &[&str]) -> Result<String, EngineCrd
                     "negative version vector counter {counter} for peer {peer}"
                 )));
             }
-            all_peers.insert(peer);
+            all_peers.push(peer);
         }
         decoded.push(vv);
     }
+    sort_stable(&mut all_peers);
+    all_peers.dedup();
     let mut out = VersionVector::new();
     for peer in all_peers {
         let min_counter = decoded
@@ -179,7 +180,7 @@ pub fn export_updates_in_range(
 /// Returns [`EngineCrdtError::InvalidVersionVector`] if any peer ID is non-numeric or
 /// counter is negative.
 pub fn encode_version_vector_counters(
-    counters: &BTreeMap<String, i32>,
+    counters: &StringMap<i32>,
 ) -> Result<String, EngineCrdtError> {
     let mut vv = VersionVector::new();
     for (peer_str, &counter) in counters {

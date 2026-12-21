@@ -1,11 +1,10 @@
 //! Error types for the Rust imperative sync engine.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_core::CoreError;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusal;
 use thiserror::Error;
 
@@ -127,7 +126,7 @@ pub enum SyncError {
     /// holds only an older one of than the folder names. Each comes with the device states
     /// that the verified folder names.
     #[error("the keys of the people {0:?} have to be read first")]
-    PeopleUnread(BTreeMap<String, Vec<String>>),
+    PeopleUnread(StringMap<Vec<String>>),
     /// Folders that get a new key with another one are signed by somebody whose key this
     /// device lacks.
     #[error("the signers of the folders {0:?} have to be read first")]

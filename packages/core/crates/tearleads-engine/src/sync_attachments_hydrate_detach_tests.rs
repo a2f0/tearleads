@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
@@ -330,7 +330,7 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
         ),
     ]);
     let mut client = authed_client(&mut http, &clock);
-    let mut states = BTreeMap::new();
+    let mut states = tearleads_core::canonical::StringMap::new();
     states.insert("slot-absent".to_owned(), RemovedSlotDetachState::Seen);
     states.insert("slot-live".to_owned(), RemovedSlotDetachState::Seen);
     states.insert("slot-refused".to_owned(), RemovedSlotDetachState::Seen);
@@ -435,7 +435,7 @@ fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
         }]),
     )]);
     let mut client = authed_client(&mut http, &clock);
-    let mut states = BTreeMap::new();
+    let mut states = tearleads_core::canonical::StringMap::new();
     states.insert(
         "slot-refused".to_owned(),
         RemovedSlotDetachState::Refused {

@@ -2,11 +2,12 @@
 //! `ContainerProjectionsQuery`, `DocumentAttachmentsList`) for
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::attachments::list_document_attachments;
 use tearleads_engine::sync::document_pull::pull_document_page;
@@ -113,22 +114,22 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
     ) -> Value {
         if op.cancelled {
-            return json!({
+            return json_obj! {
                 "kind": "documentPullPage",
                 "requestId": op.request_id,
                 "ok": false,
                 "error": format!("document '{}' was deleted while pull was in flight", op.frontier.document_id),
-            });
+            };
         }
         if let Err((_, msg)) =
             self.ensure_document_workflow_allowed(host, &op.frontier.document_id, true)
         {
-            return json!({
+            return json_obj! {
                 "kind": "documentPullPage",
                 "requestId": op.request_id,
                 "ok": false,
                 "error": msg,
-            });
+            };
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
@@ -137,18 +138,18 @@ impl WasmSyncRuntime {
             .http_client(&mut http, &clock)
             .and_then(|mut client| pull_document_page(&mut client, &op.frontier));
         match outcome {
-            Ok(resp) => json!({
+            Ok(resp) => json_obj! {
                 "kind": "documentPullPage",
                 "requestId": op.request_id,
                 "ok": true,
                 "response": encode_pull_response(&resp),
-            }),
-            Err(err) => json!({
+            },
+            Err(err) => json_obj! {
                 "kind": "documentPullPage",
                 "requestId": op.request_id,
                 "ok": false,
                 "error": err.to_string(),
-            }),
+            },
         }
     }
 
@@ -199,13 +200,13 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
     ) -> Value {
         if let Err((_, msg)) = self.ensure_document_workflow_allowed(host, &op.document_id, false) {
-            return json!({
+            return json_obj! {
                 "kind": "purgeProofFetch",
                 "requestId": op.request_id,
                 "ok": false,
-                "documentId": op.document_id,
+                "documentId": &op.document_id,
                 "error": msg,
-            });
+            };
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
@@ -220,20 +221,20 @@ impl WasmSyncRuntime {
                 )
             });
         match outcome {
-            Ok(proof) => json!({
+            Ok(proof) => json_obj! {
                 "kind": "purgeProofFetch",
                 "requestId": op.request_id,
                 "ok": true,
-                "documentId": op.document_id,
+                "documentId": &op.document_id,
                 "proof": proof,
-            }),
-            Err(err) => json!({
+            },
+            Err(err) => json_obj! {
                 "kind": "purgeProofFetch",
                 "requestId": op.request_id,
                 "ok": false,
-                "documentId": op.document_id,
+                "documentId": &op.document_id,
                 "error": err.to_string(),
-            }),
+            },
         }
     }
 
@@ -320,20 +321,20 @@ impl WasmSyncRuntime {
             for cid in &op.container_ids {
                 match self.engine.is_container_org_blocked(&mut storage, cid) {
                     Ok(true) => {
-                        return Some(json!({
+                        return Some(json_obj! {
                             "kind": "containerProjectionsQuery",
                             "requestId": op.workflow_request_id,
                             "ok": false,
                             "error": format!("sync is paused for container '{cid}'"),
-                        }));
+                        });
                     }
                     Err(err) => {
-                        return Some(json!({
+                        return Some(json_obj! {
                             "kind": "containerProjectionsQuery",
                             "requestId": op.workflow_request_id,
                             "ok": false,
                             "error": err.to_string(),
-                        }));
+                        });
                     }
                     Ok(false) => {}
                 }
@@ -361,22 +362,22 @@ impl WasmSyncRuntime {
                     .into_iter()
                     .map(encode_projection_item)
                     .collect();
-                Some(json!({
+                Some(json_obj! {
                     "kind": "containerProjectionsQuery",
                     "requestId": op.workflow_request_id,
                     "ok": true,
                     "results": results,
-                }))
+                })
             }
             Err(SyncError::PreparationExhausted { .. }) if op.attempt < 8 => {
                 self.retry_container_projections_query(op, clock, effects)
             }
-            Err(err) => Some(json!({
+            Err(err) => Some(json_obj! {
                 "kind": "containerProjectionsQuery",
                 "requestId": op.workflow_request_id,
                 "ok": false,
                 "error": err.to_string(),
-            })),
+            }),
         }
     }
 
@@ -422,22 +423,22 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
     ) -> Value {
         if op.cancelled {
-            return json!({
+            return json_obj! {
                 "kind": "documentAttachmentsList",
                 "requestId": op.request_id,
                 "ok": false,
-                "documentId": op.document_id,
+                "documentId": &op.document_id,
                 "error": format!("document '{}' was deleted while attachment list was in flight", op.document_id),
-            });
+            };
         }
         if let Err((_, msg)) = self.ensure_document_workflow_allowed(host, &op.document_id, true) {
-            return json!({
+            return json_obj! {
                 "kind": "documentAttachmentsList",
                 "requestId": op.request_id,
                 "ok": false,
-                "documentId": op.document_id,
+                "documentId": &op.document_id,
                 "error": msg,
-            });
+            };
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
@@ -448,21 +449,21 @@ impl WasmSyncRuntime {
         match outcome {
             Ok(items) => {
                 let encoded: Vec<Value> = items.iter().map(encode_attachment_summary).collect();
-                json!({
+                json_obj! {
                     "kind": "documentAttachmentsList",
                     "requestId": op.request_id,
                     "ok": true,
-                    "documentId": op.document_id,
+                    "documentId": &op.document_id,
                     "attachments": encoded,
-                })
+                }
             }
-            Err(err) => json!({
+            Err(err) => json_obj! {
                 "kind": "documentAttachmentsList",
                 "requestId": op.request_id,
                 "ok": false,
-                "documentId": op.document_id,
+                "documentId": &op.document_id,
                 "error": err.to_string(),
-            }),
+            },
         }
     }
 }

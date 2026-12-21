@@ -4,12 +4,10 @@
 //! of the right organization can vouch for its signers. So an administrator of
 //! one organization must not get a group of another one verified as their own.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::executor_principal_signers::{ReferencedGroupTarget, collect_projection_group_refs};
@@ -19,16 +17,15 @@ use super::organization_admins::unauthorized;
 
 /// The organizations that the folders of one pass name for each group.
 #[derive(Debug, Default)]
-pub(super) struct GroupClaims(BTreeMap<String, BTreeSet<String>>);
+pub(super) struct GroupClaims(StringMap<StringSet>);
 
 impl GroupClaims {
     pub(super) fn of(targets: &[ReferencedGroupTarget]) -> Self {
         let mut claims = Self::default();
         for target in targets {
-            let organizations = claims.0.entry(target.head.principal_id.clone());
-            let _ = organizations
-                .or_default()
-                .insert(target.organization_id.clone());
+            if let Some(organizations) = claims.0.get_or_insert_default(&target.head.principal_id) {
+                let _ = organizations.insert(target.organization_id.clone());
+            }
         }
         claims
     }
@@ -106,10 +103,13 @@ fn check_owners<S: StoragePort + ?Sized>(
     let mut targets = Vec::new();
     collect_projection_group_refs(projection, &mut targets);
     let nobody = GroupClaims::default();
-    let mut checked = BTreeSet::new();
+    let mut checked: StringMap<StringSet> = StringMap::new();
     for target in &targets {
         let group_id = &target.head.principal_id;
-        if !checked.insert((&target.organization_id, group_id)) {
+        if !checked
+            .get_or_insert_default(&target.organization_id)
+            .is_some_and(|groups| groups.insert_str(group_id))
+        {
             continue;
         }
         match owner_of(storage, staged, &nobody, target)? {

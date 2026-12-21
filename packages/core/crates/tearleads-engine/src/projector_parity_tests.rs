@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::persistence::calendar::{
@@ -267,12 +267,13 @@ fn all_26_document_projectors_match_typescript_golden_parity_vectors() {
             ));
         }
 
-        let expected_fields: BTreeMap<String, String> = expected["structuredFields"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-            .collect();
+        let expected_fields: tearleads_core::canonical::StringMap<String> =
+            expected["structuredFields"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+                .collect();
         if state.structured_fields != expected_fields {
             diffs.push(format!(
                 "{name}: fields {:?} != {:?}",
