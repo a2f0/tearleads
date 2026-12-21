@@ -3,7 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "description": "Tests validate the real performance epoch ledger, rust-core benchmarks, codebase line-count, code health, and API surface datasets (plus the committed baselines and generated artifacts the code health readers parse), the API route probe, embedded page logic, and rendered HTML/SEO output.",
+      "description": "Tests validate the real performance epoch ledger, rust-core benchmarks, codebase line-count, code health, API surface, and formal verification datasets (plus the committed baselines and generated artifacts the code health readers parse), the API route probe, embedded page logic, and rendered HTML/SEO output.",
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/packages/performance/results/**",

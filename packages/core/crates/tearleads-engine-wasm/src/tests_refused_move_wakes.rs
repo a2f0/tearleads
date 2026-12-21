@@ -4,10 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentSyncStatus};
 
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_refused_move_world::{
-    DEST, FOLDER, NOTHING, OTHER, World, listed, root_ids_item, sent,
+    DEST, ELSEWHERE, FOLDER, NOTHING, OTHER, World, listed, restored, root_ids_item, sent,
 };
 
 #[test]
@@ -156,6 +157,115 @@ fn retry_clears_intent_backoff_immediately() {
     world.assert_parked(FOLDER);
 }
 
+fn world_with_missing_dest_waiting_move(reason: &str) -> World {
+    let mut world = World::new();
+    world.start();
+    world.move_folder(FOLDER, DEST);
+    world.remove(DEST, reason);
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    assert_eq!(world.parent_of(DEST), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
+    let parked = world
+        .queued_move(FOLDER)
+        .expect("waiting move stays parked");
+    assert_eq!(
+        (parked.sync_status, parked.failure_code.as_deref()),
+        (
+            LocalIntentSyncStatus::Unavailable,
+            Some("missing_local_container"),
+        )
+    );
+    world
+}
+
+#[test]
+fn a_waiting_move_parked_for_missing_destination_wakes_when_destination_returns() {
+    let mut world = world_with_missing_dest_waiting_move("access_revoked");
+
+    let back = world.list(vec![restored(DEST)]);
+    assert_eq!(
+        back,
+        [sent(FOLDER)],
+        "restoring the missing destination must wake and send the waiting move"
+    );
+}
+
+#[test]
+fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_elsewhere() {
+    // 1. Peer moves `FOLDER` to `ELSEWHERE` and its parent listing arrives.
+    let mut listed_world = world_with_missing_dest_waiting_move("deleted");
+    listed_world.serve_under(FOLDER, ELSEWHERE);
+    listed_world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
+    let _ = listed_world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    assert_eq!(listed_world.run(), NOTHING);
+    assert_eq!(listed_world.queued_move(FOLDER), None);
+    assert_eq!(listed_world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+
+    // 2. Peer moves `FOLDER` to `ELSEWHERE` unseen; manual retry verifies and clears.
+    let mut retry_world = world_with_missing_dest_waiting_move("deleted");
+    retry_world.serve_under(FOLDER, ELSEWHERE);
+    retry_world.retry(FOLDER);
+    assert_eq!(retry_world.run(), NOTHING);
+    assert_eq!(retry_world.queued_move(FOLDER), None);
+    assert_eq!(retry_world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+
+    // 3. Dishonest unsigned listings (both a root-lane `parentId: null` listing
+    //    while paused — which skips `wake_if_listed_elsewhere` and hits
+    //    `update_unsynced_container_move_source` directly — and a child listing
+    //    claiming `ELSEWHERE` while server keeps `ROOT_ID`) must neither drop
+    //    the move, mutate its status, nor overwrite `source_container_id`.
+    let mut dishonest = world_with_missing_dest_waiting_move("deleted");
+    let _ = dishonest.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": crate::tests_live_sync::ORG_ID, "paused": true }),
+    );
+    let mut dishonest_root = listed(FOLDER, ROOT_ID, "admin");
+    dishonest_root["parentId"] = serde_json::Value::Null;
+    dishonest.server.listed = vec![dishonest_root];
+    let _ = dishonest.call("syncRequestCrawl", &json!({}));
+    assert_eq!(dishonest.run(), NOTHING);
+    assert!(
+        dishonest.server.listed.is_empty(),
+        "paused-org root listing must reach apply_container_parent_page"
+    );
+    let _ = dishonest.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": crate::tests_live_sync::ORG_ID, "paused": false }),
+    );
+    dishonest.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
+    let _ = dishonest.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    assert_eq!(dishonest.run(), NOTHING);
+    for pass in ["dishonest listing", "manual retry", "relaunch"] {
+        if pass == "manual retry" {
+            dishonest.retry(FOLDER);
+            assert_eq!(dishonest.run(), NOTHING);
+        } else if pass == "relaunch" {
+            dishonest.relaunch();
+            assert_eq!(dishonest.run(), NOTHING);
+        }
+        let kept = dishonest
+            .queued_move(FOLDER)
+            .expect("waiting move must stay parked");
+        assert_eq!(
+            (
+                kept.sync_status,
+                kept.failure_code.as_deref(),
+                kept.hold,
+                kept.source_container_id.as_deref(),
+            ),
+            (
+                LocalIntentSyncStatus::Unavailable,
+                Some("missing_local_container"),
+                LocalIntentHold::None,
+                Some(ROOT_ID),
+            ),
+            "{pass}"
+        );
+        assert_eq!(dishonest.parent_of(FOLDER).as_deref(), Some(DEST), "{pass}");
+    }
+}
+
 const STRUCTURAL_LIMIT_CASES: [(&str, &str); 2] = [
     ("container_path_too_deep", "path_too_deep"),
     (
@@ -169,9 +279,7 @@ fn sync_now_and_relaunch_never_wake_terminal_move_limits() {
     use tearleads_client::repos::intent_ops::{
         RecordIntentErrorCas, record_local_intent_error_cas,
     };
-    use tearleads_client::repos::intents::{
-        LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus,
-    };
+    use tearleads_client::repos::intents::LocalIntentLane;
 
     use crate::host_bridge::HostStoragePort;
 
@@ -223,7 +331,7 @@ fn sync_now_and_relaunch_never_wake_terminal_move_limits() {
 #[test]
 fn sync_now_and_relaunch_never_wake_terminal_create_limits() {
     use tearleads_client::repos::intent_ops::get_local_intent;
-    use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+    use tearleads_client::repos::intents::LocalIntentLane;
 
     use crate::host_bridge::HostStoragePort;
     use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};

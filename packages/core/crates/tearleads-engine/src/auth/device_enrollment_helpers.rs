@@ -55,9 +55,7 @@ where
         now_iso,
     )?
     else {
-        return Err(SyncError::protocol(
-            "enrolled device expected non-empty device chain on server",
-        ));
+        return Err(SyncError::EmptyDeviceChain);
     };
     let is_active = snap
         .chain
@@ -225,7 +223,7 @@ pub(super) fn resolve_if_device_already_in_chain<S, H, K, C>(
     api_origin: &str,
     user_id: &str,
     device_keys: &GeneratedDeviceKeys,
-    snapshot: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     allow_recovery_replacement: bool,
     now_iso: &str,
 ) -> Result<Option<DeviceEnrollmentOutcome>, SyncError>
@@ -235,9 +233,6 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let Some(snap) = snapshot else {
-        return Ok(None);
-    };
     let Some(entry) = snap
         .chain
         .devices
@@ -279,42 +274,33 @@ where
     }))
 }
 
-pub(super) fn resolve_enrollment_secrets<H, K, C, R>(
+pub(super) fn resolve_enrollment_secrets<H, K, C>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
     root_keys: &RootKeyMaterial,
-    snapshot: Option<&VerifiedDeviceChainSnapshot>,
+    snap: &VerifiedDeviceChainSnapshot,
     attempt: usize,
 ) -> Result<Option<Vec<Zeroizing<[u8; 32]>>>, SyncError>
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
-    match snapshot {
-        None => {
-            let mut genesis_secret = Zeroizing::new([0_u8; 32]);
-            rng.fill_bytes(&mut *genesis_secret)?;
-            Ok(Some(vec![genesis_secret]))
+    match fetch_and_open_user_device_keys(
+        client,
+        crypto,
+        &snap.chain,
+        &snap.head_state,
+        &root_keys.recovery_secret_key,
+    ) {
+        Ok(recovered) => Ok(Some(recovered.secrets_by_epoch.into_values().collect())),
+        Err(err)
+            if attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS
+                && is_stale_device_chain_head_key_error(&err) =>
+        {
+            Ok(None)
         }
-        Some(snap) => match fetch_and_open_user_device_keys(
-            client,
-            crypto,
-            &snap.chain,
-            &snap.head_state,
-            &root_keys.recovery_secret_key,
-        ) {
-            Ok(recovered) => Ok(Some(recovered.secrets_by_epoch.into_values().collect())),
-            Err(err)
-                if attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS
-                    && is_stale_device_chain_head_key_error(&err) =>
-            {
-                Ok(None)
-            }
-            Err(err) => Err(err),
-        },
+        Err(err) => Err(err),
     }
 }
 
@@ -368,7 +354,7 @@ pub(super) fn author_enrollment_transition<C, R>(
     user_id: &str,
     root_keys: &RootKeyMaterial,
     device_keys: &GeneratedDeviceKeys,
-    snapshot: Option<&VerifiedDeviceChainSnapshot>,
+    snapshot: &VerifiedDeviceChainSnapshot,
     label: Option<&str>,
     descriptor: Option<&UserDeviceDescriptor>,
     raw_secrets: &[[u8; 32]],
@@ -393,7 +379,7 @@ where
             user_id,
             root_signing_public_key: &root_keys.signing_public_key,
             root_recovery_public_key: &root_keys.recovery_public_key,
-            previous: snapshot.map(VerifiedDeviceChainSnapshot::as_previous_context),
+            previous: Some(snapshot.as_previous_context()),
             add_devices: &[add_spec],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,

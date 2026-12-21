@@ -134,4 +134,11 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
         classify_sync_error(&http(400, None)),
         Some(SyncRefusalCode::ServerRejected)
     );
+    assert!(!SyncError::EmptyDeviceChain.is_transient_failure());
+    assert!(!SyncError::EmptyDeviceChain.is_transport_failure());
+    assert!(
+        !SyncError::EmptyDeviceChain
+            .to_string()
+            .starts_with("protocol error:")
+    );
 }

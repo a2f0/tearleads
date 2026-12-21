@@ -328,6 +328,7 @@ export function resolveHashRoute(
   | { readonly section: "codebase" }
   | { readonly section: "health" }
   | { readonly section: "api" }
+  | { readonly section: "formal" }
   | { readonly section: "reviews" }
   | null {
   const clean = hash.replace(/^#/u, "");
@@ -337,6 +338,7 @@ export function resolveHashRoute(
   if (clean === "codebase") return { section: "codebase" };
   if (clean === "health") return { section: "health" };
   if (clean === "api") return { section: "api" };
+  if (clean === "formal") return { section: "formal" };
   if (clean === "reviews") return { section: "reviews" };
   if (checkpointKeys.includes(clean)) {
     return { section: "epochs", checkpointKey: clean };

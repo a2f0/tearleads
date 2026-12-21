@@ -405,7 +405,7 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
         DeviceEnrollmentStatus, get_pending_personal_org_rotation, get_user_device_enrollment,
     };
 
-    use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
+    use crate::auth::device_enrollment::DeviceEnrollmentOutcome;
     use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
     use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
     use crate::blobs::PureRustBulkCrypto;
@@ -421,23 +421,20 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
     let uid = "99999999-9999-4999-8999-999999999999";
     let root = gen_root_keys(&mut rng);
     let mut http = StatefulDeviceChainHttp::new();
-    let mut client = SyncHttpClient::new(origin, &mut http, &clock).unwrap();
-    client.set_session(make_session(uid)).unwrap();
-
-    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = enroll_user_device(
+    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = http.seed_genesis_for_db(
         &mut db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
+        origin,
         uid,
         &root,
+        &mut rng,
         Some("SelfMac"),
         None,
         "2026-06-01T00:00:00.000Z",
-    )
-    .unwrap() else {
+    ) else {
         panic!("expected Enrolled");
     };
+    let mut client = SyncHttpClient::new(origin, &mut http, &clock).unwrap();
+    client.set_session(make_session(uid)).unwrap();
     let sign_sk = decode_canonical_base64(&enrollment.signing_private_key).unwrap();
     let kem_sk = decode_canonical_base64(&enrollment.encapsulation_secret_key).unwrap();
     let outcome = remove_user_device(

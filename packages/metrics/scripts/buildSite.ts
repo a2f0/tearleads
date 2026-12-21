@@ -14,6 +14,7 @@ import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import { loadCodeHealthHistory } from "../src/codeHealth";
 import { loadEngineWorkerLedger } from "../src/engineWorker";
 import { loadEpochLedger } from "../src/epochs";
+import { loadFormalVerificationHistory } from "../src/formalVerification";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
@@ -33,6 +34,7 @@ const engineWorkerLedgerPath = join(
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
 const codeHealthPath = join(packageDir, "data", "codeHealth.json");
+const formalPath = join(packageDir, "data", "formalVerification.json");
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -69,6 +71,7 @@ export async function buildSite(): Promise<{
     codebase,
     codeHealth,
     apiSurface,
+    formal,
     rustCore,
     engineWorker,
     reviews,
@@ -77,6 +80,7 @@ export async function buildSite(): Promise<{
     loadCodebaseLinesHistory(codebaseLinesPath),
     loadCodeHealthHistory(codeHealthPath),
     loadApiSurfaceHistory(apiSurfacePath),
+    loadFormalVerificationHistory(formalPath),
     loadRustCoreBenchmarks(rustCoreBenchmarksPath),
     loadEngineWorkerLedger(engineWorkerLedgerPath),
     loadOptionalReviewsSummary(
@@ -89,6 +93,7 @@ export async function buildSite(): Promise<{
     codebase,
     codeHealth,
     apiSurface,
+    formal,
     rustCore,
     engineWorker,
     reviews,

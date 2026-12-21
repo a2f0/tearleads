@@ -1,0 +1,280 @@
+//! Regression tests for discovery quarantine preserving folders placed under
+//! a removed destination solely by an unsynced `container.move` intent.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use tearleads_client::ports::StringSet;
+use tearleads_client::repos::containers::{
+    get_container, get_container_tombstone, quarantine_containers_discovery,
+    quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
+    upsert_container,
+};
+use tearleads_client::repos::documents::{
+    list_document_container_links, replace_document_container_links, upsert_document,
+};
+use tearleads_client::repos::intent_ops::{get_local_intent, new_container_move_intent};
+use tearleads_client::repos::intents::{
+    CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus,
+    upsert_local_intent,
+};
+
+use crate::NativeSqliteConnection;
+use crate::repo_containers_tests::{open_migrated_db as open_db, sample_container};
+use crate::repo_docs_tests::sample_document;
+
+const T0: &str = "2026-04-01T00:00:00.000Z";
+const T1: &str = "2026-04-01T00:01:00.000Z";
+
+fn seed_folders(db: &mut NativeSqliteConnection, specs: &[(&str, Option<&str>, bool)]) {
+    for &(id, parent_id, synced) in specs {
+        let mut rec = sample_container(id, parent_id, "admin", parent_id.is_none());
+        rec.metadata_document_id = synced.then(|| format!("meta-{id}"));
+        rec.server_created_at = synced.then(|| T0.to_owned());
+        rec.server_updated_at = synced.then(|| T0.to_owned());
+        upsert_container(db, &rec).unwrap();
+    }
+}
+
+fn seed_move(
+    db: &mut NativeSqliteConnection,
+    subject: &str,
+    target: &str,
+    source: &str,
+    status: LocalIntentSyncStatus,
+    hold: LocalIntentHold,
+) {
+    let mut rec = new_container_move_intent(
+        format!("mv-{subject}"),
+        subject,
+        target,
+        source.to_owned(),
+        false,
+        T0.to_owned(),
+        T0,
+    );
+    rec.sync_status = status;
+    rec.hold = hold;
+    upsert_local_intent(db, &rec).unwrap();
+}
+
+fn seed_create(db: &mut NativeSqliteConnection, subject: &str, target: &str, source: Option<&str>) {
+    let mut rec = new_container_move_intent(
+        format!("cr-{subject}"),
+        subject,
+        target,
+        String::new(),
+        false,
+        T0.to_owned(),
+        T0,
+    );
+    rec.lane = LocalIntentLane::ContainerCreate;
+    "container.create".clone_into(&mut rec.intent_type);
+    rec.source_container_id = source.map(str::to_owned);
+    upsert_local_intent(db, &rec).unwrap();
+}
+
+#[test]
+fn quarantine_preserves_waiting_move_subtree_and_doc_links_when_destination_removed() {
+    let mut db = open_db();
+    seed_folders(
+        &mut db,
+        &[
+            ("root", None, true),
+            ("dest", Some("root"), true),
+            ("dest-sub", Some("dest"), true),
+            ("moved", Some("dest-sub"), true),
+            ("moved-child", Some("moved"), true),
+        ],
+    );
+    let mut doc = sample_document();
+    "local-doc-in-moved".clone_into(&mut doc.local_id);
+    doc.document_id = Some("doc-in-moved".to_owned());
+    let _ = upsert_document(&mut db, &doc).unwrap();
+    replace_document_container_links(&mut db, "doc-in-moved", &["moved"], T0).unwrap();
+    seed_move(
+        &mut db,
+        "moved",
+        "dest-sub",
+        "root",
+        LocalIntentSyncStatus::Pending,
+        LocalIntentHold::None,
+    );
+
+    let mut removed = quarantine_containers_discovery(&mut db, &[("dest", T1)]).unwrap();
+    removed.sort();
+    assert_eq!(removed, vec!["dest", "dest-sub"]);
+    for gone in ["dest", "dest-sub"] {
+        assert!(get_container(&mut db, gone).unwrap().is_none(), "{gone}");
+    }
+    for kept in ["moved", "moved-child"] {
+        assert!(get_container(&mut db, kept).unwrap().is_some(), "{kept}");
+        assert!(
+            get_container_tombstone(&mut db, kept).unwrap().is_none(),
+            "{kept}"
+        );
+    }
+    assert_eq!(
+        list_document_container_links(&mut db, "doc-in-moved").unwrap(),
+        vec!["moved"]
+    );
+}
+
+#[test]
+fn quarantine_cascades_moves_entirely_inside_removed_subtree_and_explicit_roots() {
+    let mut db = open_db();
+    seed_folders(
+        &mut db,
+        &[
+            ("root", None, true),
+            ("dest", Some("root"), true),
+            // `d2` is shallower than `d1` so BFS visits `d2` before `d1`.
+            ("d2", Some("dest"), true),
+            ("mid", Some("dest"), true),
+            ("d1", Some("mid"), true),
+            ("internal", Some("d2"), true),
+            ("internal-child", Some("internal"), true),
+            ("external", Some("internal"), true),
+        ],
+    );
+    seed_move(
+        &mut db,
+        "internal",
+        "d2",
+        "d1",
+        LocalIntentSyncStatus::Pending,
+        LocalIntentHold::None,
+    );
+    seed_move(
+        &mut db,
+        "external",
+        "internal",
+        "root",
+        LocalIntentSyncStatus::Unavailable,
+        LocalIntentHold::None,
+    );
+
+    let mut removed = quarantine_containers_discovery(&mut db, &[("dest", T1)]).unwrap();
+    removed.sort();
+    assert_eq!(
+        removed,
+        vec!["d1", "d2", "dest", "internal", "internal-child", "mid"]
+    );
+    assert!(get_container(&mut db, "internal").unwrap().is_none());
+    assert!(get_container(&mut db, "external").unwrap().is_some());
+
+    // Explicit removal of `external` itself overrides move-origin preservation.
+    let explicit = quarantine_containers_discovery_preserving(
+        &mut db,
+        &[("external", T1)],
+        &StringSet::from(["external".to_owned()]),
+    )
+    .unwrap();
+    assert_eq!(explicit.quarantined_ids, vec!["external"]);
+    assert!(get_container(&mut db, "external").unwrap().is_none());
+}
+
+#[test]
+fn quarantine_distinguishes_cancelled_moves_from_local_creates() {
+    let mut db = open_db();
+    seed_folders(
+        &mut db,
+        &[
+            ("root", None, true),
+            ("elsewhere", Some("root"), true),
+            ("dest", Some("root"), true),
+            ("born-in-dest", Some("dest"), false),
+            ("moved-create", Some("dest"), false),
+            ("verified-elsewhere", Some("dest"), true),
+        ],
+    );
+    // Local-only `container.create` rows (whether born in `dest` or moved offline
+    // into `dest`) still quarantine so `reconcile_quarantined_creates_in_tx`
+    // retains them in Recovery Folders instead of stranding dangling rows.
+    seed_create(&mut db, "born-in-dest", "dest", None);
+    seed_create(&mut db, "moved-create", "dest", Some("root"));
+    // Cancelled `container.move` verified under `elsewhere` survives even if
+    // its original `source_container_id` was `dest`.
+    seed_move(
+        &mut db,
+        "verified-elsewhere",
+        "elsewhere",
+        "dest",
+        LocalIntentSyncStatus::Blocked,
+        LocalIntentHold::Held {
+            kind: CANCELLED_HOLD_KIND.to_owned(),
+            since: T0.to_owned(),
+        },
+    );
+
+    let mut removed = quarantine_containers_discovery(&mut db, &[("dest", T1)]).unwrap();
+    removed.sort();
+    assert_eq!(removed, vec!["born-in-dest", "dest", "moved-create"]);
+    assert!(get_container(&mut db, "born-in-dest").unwrap().is_none());
+    assert!(get_container(&mut db, "moved-create").unwrap().is_none());
+    assert!(
+        get_container(&mut db, "verified-elsewhere")
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn update_unsynced_move_source_preserves_missing_local_container_row() {
+    let cases = [
+        (
+            "missing-local",
+            LocalIntentSyncStatus::Unavailable,
+            Some("missing_local_container"),
+            false,
+            "root",
+        ),
+        (
+            "unavail-none",
+            LocalIntentSyncStatus::Unavailable,
+            None,
+            true,
+            "elsewhere",
+        ),
+        (
+            "dest-deleted",
+            LocalIntentSyncStatus::Unavailable,
+            Some("destination_deleted"),
+            true,
+            "elsewhere",
+        ),
+        (
+            "pending-move",
+            LocalIntentSyncStatus::Pending,
+            None,
+            true,
+            "elsewhere",
+        ),
+    ];
+    let mut db = open_db();
+    for (subject, status, failure_code, expect_changed, expect_source) in cases {
+        let mut rec = new_container_move_intent(
+            format!("mv-{subject}"),
+            subject,
+            "dest",
+            "root".to_owned(),
+            false,
+            T0.to_owned(),
+            T0,
+        );
+        rec.sync_status = status;
+        rec.failure_code = failure_code.map(str::to_owned);
+        upsert_local_intent(&mut db, &rec).unwrap();
+
+        let changed =
+            update_unsynced_container_move_source(&mut db, subject, Some("elsewhere")).unwrap();
+        assert_eq!(changed, expect_changed, "{subject}");
+        let stored = get_local_intent(&mut db, LocalIntentLane::ContainerMove, subject)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.source_container_id.as_deref(),
+            Some(expect_source),
+            "{subject}"
+        );
+    }
+}

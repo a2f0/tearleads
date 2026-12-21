@@ -9,16 +9,10 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::containers::{
     ContainerRecord, upsert_container, upsert_verified_session_root,
 };
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, save_user_device_enrollment,
-};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
 };
@@ -27,8 +21,9 @@ use tearleads_client::repos::verdicts::record_committed_seed_progress;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
-use super::device_enrollment::{RootKeyMaterial, build_enrollment_row, self_pin_root_identity};
-use super::device_keys::{AuthoredDeviceStateBundle, GeneratedDeviceKeys};
+use super::device_enrollment::{
+    AuthoredGenesisDevice, RootKeyMaterial, persist_genesis_device_enrollment,
+};
 use super::register_containers::BuiltContainerPlan;
 use super::register_documents::BuiltSeededDocument;
 use super::register_policies::BuiltPrincipalPolicy;
@@ -55,9 +50,7 @@ pub(super) struct RegistrationPersistInput<'a> {
     pub(super) user_id: &'a str,
     pub(super) organization_id: &'a str,
     pub(super) root_keys: &'a RootKeyMaterial,
-    pub(super) device_keys: &'a GeneratedDeviceKeys,
-    pub(super) genesis_device_bundle: &'a AuthoredDeviceStateBundle,
-    pub(super) user_epoch1_secret: &'a [u8; 32],
+    pub(super) genesis_device: &'a AuthoredGenesisDevice,
     pub(super) policies: &'a [&'a BuiltPrincipalPolicy],
     pub(super) containers: &'a [SeededContainerPersistence<'a>],
     pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
@@ -130,47 +123,14 @@ fn persist_inner<S: StoragePort + ?Sized>(
     tx: &mut S,
     input: &RegistrationPersistInput<'_>,
 ) -> Result<(), SyncError> {
-    let _ = self_pin_root_identity(
+    let _ = persist_genesis_device_enrollment(
         tx,
         input.api_origin,
         input.user_id,
-        &input.root_keys.signing_public_key,
-        &input.root_keys.recovery_public_key,
+        input.root_keys,
+        input.genesis_device,
         input.now_iso,
     )?;
-
-    let _ = advance_user_device_chain_checkpoint(
-        tx,
-        &UserDeviceChainCheckpoint {
-            identity_trust_domain: input.api_origin.to_owned(),
-            user_id: input.user_id.to_owned(),
-            root_signing_key_fingerprint: input
-                .genesis_device_bundle
-                .head_state
-                .root_signing_key_fingerprint
-                .clone(),
-            root_recovery_key_fingerprint: input
-                .genesis_device_bundle
-                .head_state
-                .root_recovery_key_fingerprint
-                .clone(),
-            version: i64::from(input.genesis_device_bundle.version),
-            state_hash: input.genesis_device_bundle.state_hash.clone(),
-            updated_at: input.now_iso.to_owned(),
-        },
-    )?;
-
-    let enrollment_row = build_enrollment_row(
-        input.api_origin,
-        input.user_id,
-        DeviceEnrollmentStatus::Enrolled,
-        input.device_keys,
-        &[*input.user_epoch1_secret],
-        i64::from(input.genesis_device_bundle.version),
-        &input.genesis_device_bundle.state_hash,
-        input.now_iso,
-    )?;
-    let _ = save_user_device_enrollment(tx, &enrollment_row, false)?;
 
     persist_organization_bootstrap_rows(
         tx,

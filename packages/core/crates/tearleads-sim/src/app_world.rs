@@ -77,12 +77,21 @@ impl AppWorld {
             &user.root_keys.signing_public_key,
             &user.root_keys.recovery_public_key,
         );
-        let install = |name: &&str| {
+        let install = |(index, name): (usize, &&str)| {
             let database = directory.path().join(format!("{name}.db"));
-            AppDevice::install(name, &user, &server, &clock, rng.fork(), database)
+            AppDevice::install(
+                name,
+                &user,
+                &server,
+                &clock,
+                rng.fork(),
+                database,
+                index == 0,
+            )
         };
         let mut devices = device_names
             .iter()
+            .enumerate()
             .map(install)
             .collect::<Result<Vec<_>, _>>()?;
         let first = devices
@@ -123,6 +132,7 @@ impl AppWorld {
             &self.clock,
             self.rng.fork(),
             self.directory.path().join(format!("{name}.db")),
+            false,
         )?);
         Ok(())
     }

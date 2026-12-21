@@ -125,6 +125,8 @@ mod auth_device_enrollment_tests;
 #[cfg(test)]
 mod auth_device_field_update_tests;
 #[cfg(test)]
+mod auth_device_genesis_test_helpers;
+#[cfg(test)]
 mod auth_device_pairing_tests;
 #[cfg(test)]
 mod auth_device_pin_and_edge_tests;

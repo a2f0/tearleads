@@ -48,7 +48,8 @@ function formatSigned(value: number): string {
   return `${value > 0 ? "+" : "−"}${formatNumber(Math.abs(value))}`;
 }
 
-function kpiCard(input: {
+/** One KPI card; the Formal Verification view reuses it. */
+export function kpiCard(input: {
   readonly dim: string;
   readonly label: string;
   readonly value: string;

@@ -1,7 +1,7 @@
 # metrics
 
-The static engineering, performance, and API surface metrics site at
-[metrics.tearleads.com](https://metrics.tearleads.com)
+The static engineering, performance, API surface, and formal verification
+metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
 (`metrics-staging.tearleads.com` on staging).
 
 ## Data sources
@@ -92,6 +92,27 @@ The static engineering, performance, and API surface metrics site at
   A command or build an old commit lacks or fails records `null` and the
   run continues. The Codebase tab shows these as its Code Health view
   (`#health`), beside the Lines view.
+- **Formal verification**: read from
+  `packages/metrics/data/formalVerification.json`, which `bun run metrics:lines`
+  (or `bun run metrics:formal` alone) updates incrementally from the same
+  first-parent commit days by reading each day's checkout as plain files, with
+  no compilation ([`src/formalInspect.ts`](src/formalInspect.ts)). For TLA+ it
+  records the `.tla` modules under `formal/` and their non-blank lines, the
+  models registered in `protocol-models.txt`, the negative controls and
+  recorded TLC seconds in `protocol-negative-control-durations.txt` and
+  `protocol-model-durations.txt` (read from `formal/tla/`, or `formal/` before
+  December 2026), and the rows of every `| Model action | Production … |`
+  abstraction-map table. For Lean 4 it records the `.lean` files under
+  `formal/`, their `theorem` and `lemma` declarations, and the cases in every
+  top-level array of `formal/lean/vectors/*.json`. For Rust it records the
+  `#[kani::proof]` harnesses, the `bolero::check!()` fuzz targets, and the
+  `.hex` seed corpora (one seed per non-comment line) under
+  `packages/core/crates/`. A file a day lacks counts as 0, so the duration
+  ledgers (committed 2026-11-26) report no negative controls or TLC seconds
+  before then even though the controls existed. The file holds one closed
+  `schemaVersion: 1` row per day; the reader rejects any missing, extra, or
+  mistyped key. The Formal Verification tab draws each layer's growth, the
+  recorded TLC runtime budget, and the latest layer inventory.
 - **Agent reviews**: optional static tab rendered when `REVIEWS_SUMMARY_PATH`
   points to the closed-schema `summary.json` generated outside Git by
   `matrix`'s nightly `bun run reviews:report` job. During deploy,
@@ -138,10 +159,12 @@ fields against the previous checkpoint
 ```sh
 bun run build:metrics                     # build dist/ and brand icons
 bun run --cwd packages/metrics dev        # build and preview on :4174
-bun run metrics:lines                     # append new commit days, cleanup passes, and API surface
-bun run metrics:lines --full              # recompute all commit days, cleanup passes, and API surface
+bun run metrics:lines                     # append new commit days, cleanup passes, API surface, and formal verification
+bun run metrics:lines --full              # recompute all of them
 bun run metrics:api                       # append new API surface days only
 bun run metrics:api --full                # re-probe every commit day's API routes
+bun run metrics:formal                    # append new formal verification days only
+bun run metrics:formal --full             # re-read every commit day's formal files
 bun run metrics:health                    # append new code health days and samples
 bun run metrics:health --full             # remeasure every day and sample
 bun run metrics:health --ref origin/main  # walk a specific ref's first-parent history

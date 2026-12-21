@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
+import { hasUnsentEdit, readText } from "../harness/documentReads";
 import {
   expectNoSecurityIncidents,
   pendingWriteSummariesFor,
@@ -134,6 +135,97 @@ test("Recovery lists a folder whose destination was deleted for good", async () 
     status: "unavailable",
   });
   expect(await listedInRecovery(laptop)).toEqual({ count: 1, ids: [plans.id] });
+}, 240_000);
+
+test("a folder with a waiting move and unsent text survives when its destination is deleted for good", async () => {
+  const { alice, archive, laptop, plans, world } = await setUpFolders();
+  const root = world.root(alice);
+  const note = await world.createDocument(alice, plans, "Before move");
+  const phone = await world.newDevice(alice);
+  await phone.holdFolder(archive.id);
+  await phone.holdFolder(plans.id);
+
+  // Warm the parent-lane watermark on laptop (as a running app always has)
+  // so reconnect receives only Archive's deletion tombstone, not a full listing.
+  await (await laptop.tree()).refresh();
+  await laptop.idle();
+
+  laptop.setOnline(false);
+  await laptop.idle();
+  await moveInto(laptop, plans, archive);
+  const localId = await laptop.sdk.documents.findLocalIdByDocumentId(
+    note.documentId,
+  );
+  if (!localId) throw new Error("Expected laptop to hold note");
+  const noteStore = laptop.sdk.documents.open({
+    containerId: plans.id,
+    documentId: note.documentId,
+    localId,
+  });
+  await noteStore.ensureInitialized();
+  await noteStore.setText("Unsent text inside waiting move");
+  const draftLocalId = crypto.randomUUID();
+  const draftStore = laptop.sdk.documents.open({
+    containerId: plans.id,
+    localId: draftLocalId,
+  });
+  await draftStore.setText("New local draft inside waiting move");
+
+  // Phone permanently deletes Archive on the server while Plans stays under root.
+  expect(await (await phone.tree()).purgeContainer(archive.id)).toBe(true);
+  await phone.idle();
+
+  // Laptop comes back online against the real API (discovery + intent replay).
+  laptop.setOnline(true);
+  const tree = await laptop.tree();
+  tree.requestSync();
+  await laptop.idle();
+  await tree.refreshLocalContainers();
+
+  // Archive is gone, but Plans MUST stay on the device with its unsent text intact!
+  expect(await parentOf(laptop, archive.id)).toBeUndefined();
+  expect(await parentOf(laptop, plans.id)).toBe(archive.id);
+  expect(await refusalOf(laptop, plans)).toMatchObject({
+    status: "unavailable",
+  });
+  expect(await listedInRecovery(laptop)).toEqual({ count: 1, ids: [plans.id] });
+  expect(await hasUnsentEdit(laptop, note.documentId)).toBe(true);
+  expect(noteStore.getSnapshot().text).toBe("Unsent text inside waiting move");
+  expect(draftStore.getSnapshot().text).toBe(
+    "New local draft inside waiting move",
+  );
+  // While the move is parked, unsent text must stay held and NOT leak to root.
+  expect(await readText(phone, world.documentRef(note))).toBe("Before move");
+
+  // Cancelling the move returns Plans to root and syncs both unsent notes cleanly.
+  expect(await tree.cancelContainerMove(plans.id)).toBe(true);
+  await laptop.idle();
+  await tree.refreshLocalContainers();
+  expect(await parentOf(laptop, plans.id)).toBe(root.id);
+  expect(await listedInRecovery(laptop)).toEqual({ count: 0, ids: [] });
+  expect(laptop.failedLanes()).toEqual([]);
+  await until(
+    async () => !(await hasUnsentEdit(laptop, note.documentId)),
+    "edited note to sync after cancelling waiting move",
+  );
+  await until(
+    () => draftStore.getSnapshot().documentId !== null,
+    "new local note to sync after cancelling waiting move",
+  );
+  await laptop.idle();
+
+  expect(await readText(phone, world.documentRef(note))).toBe(
+    "Unsent text inside waiting move",
+  );
+  const syncedDraftId = draftStore.getSnapshot().documentId;
+  if (!syncedDraftId) throw new Error("Expected draft to have server id");
+  expect(
+    await readText(phone, {
+      containerIds: [plans.id],
+      documentId: syncedDraftId,
+    }),
+  ).toBe("New local draft inside waiting move");
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("Recovery lists a folder whose move the server forbids", async () => {
