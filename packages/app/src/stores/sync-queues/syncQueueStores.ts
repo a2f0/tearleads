@@ -4,7 +4,6 @@ import type {
   PendingDownloadQueueItem,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
-import { subscribeToAppDomainDownloadHistory } from "../../providers/sdk/domainDownloadHistory";
 import { createQueueReadStore, type QueueReadStore } from "./queueReadStore";
 
 export type PendingWriteQueueStore = QueueReadStore<
@@ -35,37 +34,46 @@ const downloadStoresByScope = new WeakMap<
   PendingDownloadQueueStore
 >();
 
+function getOrCreateScopedQueueStore<TItem>(
+  stores: WeakMap<DomainScope, QueueReadStore<ContainerDocumentQueries, TItem>>,
+  domainScope: DomainScope,
+  coalesceMs: number,
+  read: (queries: ContainerDocumentQueries) => Promise<ReadonlyArray<TItem>>,
+): QueueReadStore<ContainerDocumentQueries, TItem> {
+  const existing = stores.get(domainScope);
+  if (existing) return existing;
+  const created = createQueueReadStore({
+    coalesceMs,
+    read,
+    subscribeToChanges: () => NOOP_UNSUBSCRIBE,
+  });
+  stores.set(domainScope, created);
+  return created;
+}
+
 /** The durable write queue (unflushed local changes) for one domain scope. */
 export function getOrCreatePendingWriteQueueStore(
   domainScope: DomainScope,
 ): PendingWriteQueueStore {
-  const existing = writeStoresByScope.get(domainScope);
-  if (existing) return existing;
-  const created = createQueueReadStore({
-    coalesceMs: WRITE_QUEUE_COALESCE_MS,
-    read: (queries: ContainerDocumentQueries) => queries.listPendingWrites(),
-    subscribeToChanges: () => NOOP_UNSUBSCRIBE,
-  });
-  writeStoresByScope.set(domainScope, created);
-  return created;
+  return getOrCreateScopedQueueStore(
+    writeStoresByScope,
+    domainScope,
+    WRITE_QUEUE_COALESCE_MS,
+    (queries) => queries.listPendingWrites(),
+  );
 }
 
 /**
  * The durable download queue (discovered content not yet pulled) for one
- * domain scope. A recorded completion also re-reads it, so a finished row
- * leaves the pending list.
+ * domain scope, driven by engine `"sync-queues"` revisions via `useQueueRead`.
  */
 export function getOrCreatePendingDownloadQueueStore(
   domainScope: DomainScope,
 ): PendingDownloadQueueStore {
-  const existing = downloadStoresByScope.get(domainScope);
-  if (existing) return existing;
-  const created = createQueueReadStore({
-    coalesceMs: DOWNLOAD_QUEUE_COALESCE_MS,
-    read: (queries: ContainerDocumentQueries) => queries.listPendingDownloads(),
-    subscribeToChanges: (onChange) =>
-      subscribeToAppDomainDownloadHistory(domainScope, onChange),
-  });
-  downloadStoresByScope.set(domainScope, created);
-  return created;
+  return getOrCreateScopedQueueStore(
+    downloadStoresByScope,
+    domainScope,
+    DOWNLOAD_QUEUE_COALESCE_MS,
+    (queries) => queries.listPendingDownloads(),
+  );
 }

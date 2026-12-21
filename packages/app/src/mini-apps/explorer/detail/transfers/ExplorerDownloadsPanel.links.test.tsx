@@ -13,22 +13,40 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { recordAppDomainDownloadCompleted } from "../../../../providers/sdk/domainDownloadHistory";
+import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
+import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerDownloadsPanel } from "./ExplorerDownloadsPanel";
 
 let tearleadsSpy: ReturnType<typeof spyOn> | null = null;
+let engineClientSpy: ReturnType<typeof spyOn> | null = null;
+let engineHistory: ReadonlyArray<CompletedDownloadItem> = [];
+let mockEngine = createMockEngineClient();
 
 beforeEach(() => {
+  engineHistory = [];
+  mockEngine = createMockEngineClient({
+    dispatch: (cmd) => {
+      if (cmd.method === "listDownloadHistory") {
+        return { items: [...engineHistory], kind: "downloadHistory" };
+      }
+      return undefined;
+    },
+  });
   tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
     documents: { retryDownload: async () => true },
   } as unknown as Tearleads);
+  engineClientSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(mockEngine.client);
 });
 
 afterEach(() => {
   cleanup();
   tearleadsSpy?.mockRestore();
+  engineClientSpy?.mockRestore();
 });
 
 const PENDING: ReadonlyArray<PendingDownloadQueueItem> = [
@@ -146,13 +164,12 @@ test("a finished download opens its blob, document, or folder", async () => {
     }),
   ).toBeNull();
 
-  // The SDK records each finished download as it leaves the queue, and each
-  // recorded completion re-reads the queue.
+  // The engine records each finished download as it leaves the queue and
+  // invalidates `"sync-queues"`, which refreshes both pending and completed rows.
   await act(async () => {
     items = PENDING.filter((item) => item.localId === "saw");
-    for (const item of STORED) {
-      recordAppDomainDownloadCompleted(domainScope, item);
-    }
+    engineHistory = [...STORED];
+    mockEngine.emitSlice("sync-queues");
   });
   await waitFor(() => expect(view.getAllByText("Complete")).toHaveLength(4));
 
