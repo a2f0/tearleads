@@ -307,7 +307,7 @@ Terraform custom-domain stacks:
 scripts/deploy/deployStagingMetrics.sh
 scripts/deploy/deployProductionMetrics.sh
 # Deploy without specific optional external feeds:
-scripts/deploy/deployProductionMetrics.sh --without-reviews --without-ci --without-delivery
+scripts/deploy/deployProductionMetrics.sh --without-reviews --without-ci --without-delivery --without-nightly-probes
 ```
 
 Production builds (`PUBLIC_ENVIRONMENT=production`) emit canonical URLs,
@@ -319,3 +319,70 @@ Both full-tier deployment scripts
 [`scripts/deploy/deployProduction.sh`](../../scripts/deploy/deployProduction.sh))
 and teardown ([`scripts/deploy/destroyTier.sh`](../../scripts/deploy/destroyTier.sh))
 include `metrics`.
+
+## Automation, R2 layout & recovery
+
+### Scheduled automation
+
+- **Nightly (`0 1 * * *`)**: a `no_agent: true` Hermes cron job runs
+  `~/.hermes/scripts/tearleads-metrics-nightly.sh` (superseding
+  `tearleads-reviews-metrics.sh`) against dedicated clean `main` clones
+  (`~/github/matrix-hermes` and `~/github/tearleads-hermes`). It refreshes
+  `reviews:report` (schema v2), `ci:report` (with R2 mirror), `delivery:report`,
+  and `tearleads:probes` (fixed-hardware M2 Pro probes gated on `main`
+  advancing, with per-probe timeouts and soft-fail isolation so a transient
+  browser or network failure never blocks publishing Reviews, CI, or Delivery).
+  It then deploys production via
+  `./scripts/deploy/deployProductionMetrics.sh --skip-terraform`, runs
+  `agent-tool seo probe`, and verifies live section IDs, the generated UTC
+  stamp, `/data/index.json`, and `/badges/*.svg` with a bounded retry loop (6
+  attempts x 5s with `Cache-Control: no-cache`).
+- **Weekly Sunday (`0 4 * * 0`)**: refreshes the committed Git baselines
+  (`packages/metrics/data/codebaseLines.json`, `apiSurface.json`,
+  `formalVerification.json`, and `codeHealth.json`) via `bun run metrics:lines`
+  and `bun run metrics:health` and opens a reviewed PR so committed baselines
+  stay current without nightly commit churn (see
+  [Cleanup passes](#cleanup-passes) for resolving baseline file conflicts).
+
+### External artifact & private R2 layout
+
+- **Local `matrix-artifacts` paths**:
+  - `reviews/summary.json`
+  - `tearleads/ci-timings.json`
+  - `tearleads/delivery.json`
+  - `tearleads/nightly-probes.json`
+- **Private R2 mirror layout** (under the configured prefix in the matrix R2
+  bucket):
+  - `reviews/v1/`: raw review ledger events synced by `agent-tool reviews sync`.
+  - `ci-timings/v1/a2f0/tearleads/`: private per-workflow run stores plus
+    aggregated `ci-timings.json`, preserving history past GitHub's 90-day TTL.
+  - `nightly-probes/v1/a2f0/tearleads/nightly-probes.json`: fixed-hardware
+    probe history mirrored by matrix `bun run tearleads:probes --mirror-r2`.
+
+### Recovery procedures
+
+- **Stale or missing feed blocking deploy**: refresh the feed from `matrix`
+  (`bun run reviews:report`, `bun run ci:report`, `bun run delivery:report`, or
+  `bun run tearleads:probes`), or bypass one feed for an urgent manual deploy
+  with `--without-reviews`, `--without-ci`, `--without-delivery`, or
+  `--without-nightly-probes` (`nightly-probes` only blocks when present and
+  stale or malformed, never when absent).
+- **Transient nightly probe failure**: soft-fail isolation records failed
+  sub-probes (`status: "failed"`) and marks the run `"partial"` or `"failed"`
+  without aborting the nightly publish. Once the transient issue clears, rerun
+  `bun run metrics:nightly-probes --force --probes <name>` (or
+  `bun run tearleads:probes --force --mirror-r2` from `matrix`).
+- **Restoring history from private R2**: rerun from `matrix` to rehydrate local
+  artifacts from R2 (`ci:report` and `tearleads:probes` read and merge existing
+  R2 history before writing local files and mirroring back):
+
+  ```sh
+  bun run reviews:report --r2-env-file <reader.env>
+  bun run ci:report --mirror-r2 --r2-env-file <uploader.env>
+  bun run tearleads:probes --mirror-only --mirror-r2 --r2-env-file <uploader.env>
+  ```
+
+- **Post-deploy edge propagation lag**: rerun the live verification check or
+  `agent-tool seo probe --page metrics.tearleads.com /` after Cloudflare edge
+  propagation settles (handled automatically in nightly runs by the 6 x 5s
+  `Cache-Control: no-cache` retry loop).
