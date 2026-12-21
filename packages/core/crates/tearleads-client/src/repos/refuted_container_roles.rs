@@ -252,6 +252,7 @@ pub fn is_slot_seeking_signed_owner<S: StoragePort + ?Sized>(
              AND NOT EXISTS (
                SELECT 1 FROM "containers" owner
                WHERE owner.organization_id = ?1 AND owner.system_slot = ?3
+                 AND owner.server_created_at IS NOT NULL
              )
            LIMIT 1"#,
         text_binds(&[organization_id, candidate_id, system_slot]),
@@ -353,6 +354,7 @@ pub fn list_parents_seeking_refuted_roles<S: StoragePort + ?Sized>(
                SELECT 1 FROM "containers" owner
                WHERE owner.organization_id = p.organization_id
                  AND owner.system_slot = r.system_slot
+                 AND owner.server_created_at IS NOT NULL
              )
              AND NOT EXISTS (
                SELECT 1 FROM "container_sync_watermarks" w

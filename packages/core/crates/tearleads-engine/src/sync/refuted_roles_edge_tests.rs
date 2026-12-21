@@ -15,6 +15,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intents::LocalIntentHold;
 use tearleads_client::repos::refuted_container_roles::{
     is_slot_seeking_signed_owner, list_confirmed_system_folders_with_held_documents,
+    list_parents_seeking_refuted_roles,
 };
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::sync::attention::SyncRefusalCode;
@@ -294,4 +295,32 @@ fn promote_preflight_refuses_held_document_after_role_cleared() {
         matches!(res, Err(SyncError::FolderRoleRefuted)),
         "held unsent doc must be refused by promote preflight after role cleared"
     );
+}
+
+#[test]
+fn local_only_folder_does_not_suppress_seeking_signed_owner() {
+    let mut db = open_db();
+    seed_container(&mut db, "local-copy", "org-1", Some("root"), true);
+    let mut local = get_container(&mut db, "local-copy").unwrap().unwrap();
+    local.system_slot = Some(ROLE.to_owned());
+    local.server_created_at = None;
+    local.server_updated_at = None;
+    upsert_container(&mut db, &local).unwrap();
+    read_head_of(&mut db, "looks-real", None);
+
+    assert!(
+        is_slot_seeking_signed_owner(&mut db, "org-1", "real-remote", ROLE).unwrap(),
+        "local-only folder must not suppress seeking signed remote owner"
+    );
+    assert!(
+        list_parents_seeking_refuted_roles(&mut db)
+            .unwrap()
+            .contains(&"root".to_owned()),
+        "local-only folder must not suppress parent re-crawl for refuted role"
+    );
+
+    // Once a synced remote owner exists for the slot, seeking stops.
+    local.server_created_at = Some(LATER.to_owned());
+    upsert_container(&mut db, &local).unwrap();
+    assert!(!is_slot_seeking_signed_owner(&mut db, "org-1", "real-remote", ROLE).unwrap());
 }

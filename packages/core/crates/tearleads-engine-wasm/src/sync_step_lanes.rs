@@ -35,19 +35,17 @@ use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
 pub(crate) fn live_sync_invalidation_effect() -> HostEffect {
+    let keys = [
+        "explorer",
+        "favorites",
+        "document-session",
+        "document-history",
+        "calendar",
+        "contacts",
+        "sync-queues",
+    ];
     HostEffect::InvalidateSlices {
-        slice_keys: [
-            "explorer",
-            "favorites",
-            "document-session",
-            "document-history",
-            "calendar",
-            "contacts",
-            "sync-queues",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect(),
+        slice_keys: keys.into_iter().map(str::to_owned).collect(),
     }
 }
 
@@ -326,7 +324,9 @@ impl WasmSyncRuntime {
         {
             effects.push(live_sync_invalidation_effect());
         }
-        self.settle_refuted_role_followups(host, now_ms, effects);
+        if !matches!(outcome, LaneStartOutcome::PendingHttp) {
+            self.settle_refuted_role_followups(host, now_ms, effects);
+        }
         outcome
     }
 
