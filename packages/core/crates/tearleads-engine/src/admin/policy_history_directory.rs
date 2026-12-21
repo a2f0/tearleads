@@ -113,6 +113,20 @@ pub fn organization_names<S: StoragePort + ?Sized>(
     }))
 }
 
+/// What the newest policy that this device has verified for `organization_id`
+/// says `group_id` is, if this device holds that policy.
+///
+/// # Errors
+/// Returns [`SyncError`] if storage cannot be read.
+pub fn organization_group_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    group_id: &str,
+) -> Result<Option<GroupRole>, SyncError> {
+    Ok(held_directory(storage, organization_id)?
+        .map(|directory| GroupRole::in_directory(&directory, group_id)))
+}
+
 /// Who founded the organization, if this device holds a policy of it.
 pub(super) fn founder_of<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -202,6 +216,17 @@ impl GroupRole {
             Self::Custom => "custom",
         }
     }
+
+    #[must_use]
+    fn in_directory(directory: &OrganizationAuthorityDescriptor, group_id: &str) -> Self {
+        if group_id == directory.admin_group_id {
+            Self::Admins
+        } else if group_id == directory.member_group_id {
+            Self::Members
+        } else {
+            Self::Custom
+        }
+    }
 }
 
 /// The verified history of one of an organization's groups.
@@ -227,13 +252,7 @@ impl NamedGroup {
             heads.iter().find(|head| head.principal_id == id).cloned()
         };
         Some(Self {
-            role: if group_id == directory.admin_group_id {
-                GroupRole::Admins
-            } else if group_id == directory.member_group_id {
-                GroupRole::Members
-            } else {
-                GroupRole::Custom
-            },
+            role: GroupRole::in_directory(directory, group_id),
             head: head_of(group_id)?,
             admins: head_of(&directory.admin_group_id)?,
         })

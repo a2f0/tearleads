@@ -4,7 +4,8 @@
 use std::cell::Cell;
 
 use tearleads_core::canonical::StringMap;
-use tearleads_engine::admin::group_metadata::open_group_name;
+use tearleads_engine::admin::group_metadata::{is_builtin_group_metadata, open_group_name};
+use tearleads_engine::admin::policy_history_directory::{GroupRole, organization_group_role};
 use tearleads_engine::admin::policy_snapshot::load_cached_group_policy;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -39,40 +40,56 @@ pub(crate) fn handle_open_group_name<H: EngineHostCallbacks>(
     // Another attempt can bring the policy or the container's key, but the payload stays.
     let may_change = Cell::new(true);
     let open = || -> Result<String, SyncError> {
-        let policy =
-            load_cached_group_policy(&mut HostStoragePort::new(ctx.host), group_id, state_hash)?;
-        may_change.set(false);
-        open_group_name(&PureRustBulkCrypto, &policy, organization_id, || {
-            may_change.set(true);
-            let Some(projection) = &projection else {
-                return Ok(StringMap::new());
-            };
-            let mut keys = merge_caller_keys(
-                &decode_caller_keys_proto(request.caller_keys.as_ref()),
-                installed,
-            );
-            if let Some(sync) = sync {
-                add_enrolled_user_keys(
-                    &mut HostStoragePort::new(ctx.host),
-                    sync.engine.config(),
-                    &mut keys,
-                )?;
+        let mut storage = HostStoragePort::new(ctx.host);
+        let policy = load_cached_group_policy(&mut storage, group_id, state_hash)?;
+        let expected_role = match organization_group_role(&mut storage, organization_id, group_id)?
+        {
+            Some(role) => role,
+            None if is_builtin_group_metadata(&policy) => {
+                return Err(SyncError::Protocol(format!(
+                    "the cached organization policy of {organization_id} is missing or stale"
+                )));
             }
-            let _ = open_missing_group_keys(
-                &mut HostStoragePort::new(ctx.host),
-                organization_id,
-                projection,
-                &mut keys,
-            );
-            let opened = unwrap_container_kek_path_for_mutation(
-                &PureRustBulkCrypto,
-                projection,
-                &keys,
-                &StringMap::new(),
-            )?;
-            may_change.set(false);
-            Ok(opened)
-        })
+            None => GroupRole::Custom,
+        };
+        may_change.set(false);
+        open_group_name(
+            &PureRustBulkCrypto,
+            &policy,
+            organization_id,
+            expected_role,
+            || {
+                may_change.set(true);
+                let Some(projection) = &projection else {
+                    return Ok(StringMap::new());
+                };
+                let mut keys = merge_caller_keys(
+                    &decode_caller_keys_proto(request.caller_keys.as_ref()),
+                    installed,
+                );
+                if let Some(sync) = sync {
+                    add_enrolled_user_keys(
+                        &mut HostStoragePort::new(ctx.host),
+                        sync.engine.config(),
+                        &mut keys,
+                    )?;
+                }
+                let _ = open_missing_group_keys(
+                    &mut HostStoragePort::new(ctx.host),
+                    organization_id,
+                    projection,
+                    &mut keys,
+                );
+                let opened = unwrap_container_kek_path_for_mutation(
+                    &PureRustBulkCrypto,
+                    projection,
+                    &keys,
+                    &StringMap::new(),
+                )?;
+                may_change.set(false);
+                Ok(opened)
+            },
+        )
     };
     open()
         .map(|name| OpenGroupNameResponse { name })
