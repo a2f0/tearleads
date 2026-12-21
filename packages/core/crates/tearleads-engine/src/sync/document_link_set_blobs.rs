@@ -16,7 +16,7 @@ use super::http::SyncHttpClient;
 use super::mutations::wraps::CallerUnwrapKeys;
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn wrap_missing_blob_targets<H, K, C, R>(
+pub(super) fn wrap_blob_targets<H, K, C, R>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -26,7 +26,7 @@ pub(super) fn wrap_missing_blob_targets<H, K, C, R>(
     organization_id: &str,
     attachment: &BoundAttachment,
     proven: &mut ProvenKeys,
-    missing_targets: &[&VerifiedDocWrapTarget],
+    next_targets: &[VerifiedDocWrapTarget],
     collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     hydrated_history: &mut bool,
 ) -> Result<Vec<Value>, SyncError>
@@ -80,9 +80,9 @@ where
         Err(err) => return Err(err),
     };
     proven.check(client, crypto, organization_id, attachment, &blob_dek)?;
-    let mut target_refs = Vec::with_capacity(missing_targets.len());
+    let mut target_refs = Vec::with_capacity(next_targets.len());
     let mut pk_map = tearleads_core::canonical::StringMap::new();
-    for t in missing_targets {
+    for t in next_targets {
         let pk_bytes = decode_canonical_base64(t.public_key.for_wrapping()?)
             .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES)
             .ok_or_else(|| {

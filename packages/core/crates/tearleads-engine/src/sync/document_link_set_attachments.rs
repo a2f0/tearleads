@@ -21,8 +21,8 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::attachments::{
-    BlobAttachmentSummaryWire, decrypt_blob_v2_bytes, download_encrypted_blob_bytes,
-    list_document_attachments,
+    BlobAttachmentSummaryWire, download_encrypted_blob_bytes, list_document_attachments,
+    open_blob_v2_chunks,
 };
 use super::super::executor_authz::build_attachment_document_authorization;
 use super::super::executor_peer_collect::collect_missing_attachment_signer_users;
@@ -266,7 +266,7 @@ impl ProvenKeys {
                 format!("the bytes of attachment {blob_id} are not those that its author signed"),
             )));
         }
-        let _ = decrypt_blob_v2_bytes(crypto, key, organization_id, blob_id, epoch, &bytes)
+        open_blob_v2_chunks(crypto, key, organization_id, blob_id, epoch, &bytes, None)
             .map_err(|_| false_key(blob_id))?;
         let _ = self
             .0
@@ -283,15 +283,19 @@ fn false_key(blob_id: &str) -> SyncError {
 }
 
 /// A file that cannot be read now says nothing about the right to link the document,
-/// which is how the answer to a change would be taken. So the change waits.
+/// which is how the answer to a change would be taken. So the change waits, unless
+/// the organization requires two-factor authentication.
 fn not_read(error: SyncError) -> SyncError {
-    match error {
+    match &error {
+        SyncError::HttpStatus {
+            status: 403, code, ..
+        } if code.as_deref() == Some("organization_two_factor_required") => error,
         SyncError::HttpStatus {
             status: 400 | 403 | 404 | 409 | 422,
             ..
         } => SyncError::Port(PortError::Network(format!(
             "an attachment could not be read: {error}"
         ))),
-        other => other,
+        _ => error,
     }
 }

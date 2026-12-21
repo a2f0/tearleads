@@ -19,7 +19,7 @@ use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
 use crate::sync::served_organization_link_tests::Link;
 use crate::sync::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
 use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan};
+use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan, status_resp};
 use crate::test_support::{AttachmentPlace, TestRng};
 
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -141,6 +141,35 @@ fn a_link_gives_away_no_key_of_another_documents_attachment() {
     assert!(refused(&result), "{result:?}");
 }
 
+fn sealed_envelope(
+    container_id: &str,
+    folder: &ContainerCreatePlan,
+    key: &[u8; 32],
+    seed: u8,
+) -> Value {
+    let manifest_hash = folder.writer_projection["path"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["manifestHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let target_ref = BlobContentKeyTargetRef {
+        binding_id: BINDING.to_owned(),
+        document_id: DOCUMENT.to_owned(),
+        container_id: container_id.to_owned(),
+        container_manifest_hash: manifest_hash,
+        container_key_epoch_id: folder.container_key_epoch_id.clone(),
+        container_key_epoch: 1,
+    };
+    let keys = StringMap::from([(folder.container_key_epoch_id.clone(), public_key(folder))]);
+    wrap_blob_content_key_targets(&mut TestRng(seed), BLOB, 1, key, &[target_ref], &keys)
+        .unwrap()
+        .pop()
+        .unwrap()
+}
+
 /// Anybody can seal an envelope to the folder's public key. The user would sign a key
 /// that opens nothing, and the attachment would be lost in the new folder.
 #[test]
@@ -148,23 +177,8 @@ fn a_link_signs_no_attachment_key_that_the_server_made_up() {
     let (mut case, target) = case();
     let manifest = manifest_hash(&case);
     let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
-    let epoch_id = case.home.container_key_epoch_id.clone();
-    let envelope = &listed[0]["contentKeyBundle"]["targets"][0];
-    let named = BlobContentKeyTargetRef {
-        binding_id: BINDING.to_owned(),
-        document_id: DOCUMENT.to_owned(),
-        container_id: FOLDER.to_owned(),
-        container_manifest_hash: envelope["containerManifestHash"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-        container_key_epoch_id: epoch_id.clone(),
-        container_key_epoch: 1,
-    };
-    let keys = StringMap::from([(epoch_id, public_key(&case.home))]);
-    let made_up =
-        wrap_blob_content_key_targets(&mut TestRng(72), BLOB, 1, &[0xEE; 32], &[named], &keys);
-    listed[0]["contentKeyBundle"]["targets"] = Value::Array(made_up.unwrap());
+    let made_up = sealed_envelope(FOLDER, &case.home, &[0xEE; 32], 72);
+    listed[0]["contentKeyBundle"]["targets"] = Value::Array(vec![made_up]);
     case.listed = listed;
     let result = case.link();
     assert_eq!(
@@ -311,4 +325,94 @@ fn a_link_pins_no_stranger_who_signed_a_listed_attachment() {
     case.listed = attached_by(&mut case, &stranger_author, &folder, DOCUMENT, &manifest);
     let result = case.link();
     assert_refused_unpinned(&mut case, &target, &result, "stranger");
+}
+
+/// Injecting a forged or corrupt envelope for the destination folder into
+/// `contentKeyBundle.targets` must never bypass `ProvenKeys::check` or be retained
+/// in the signed `blobRewraps`.
+#[test]
+fn a_link_never_retains_a_server_forged_destination_envelope() {
+    // 1. Conflicting forged key for TARGET alongside FOLDER's valid key (either order): refused.
+    for forged_first in [true, false] {
+        let (mut case, target) = case();
+        let manifest = manifest_hash(&case);
+        let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
+        let forged = sealed_envelope(TARGET, &target, &[0xEE; 32], 73);
+        let targets = listed[0]["contentKeyBundle"]["targets"]
+            .as_array_mut()
+            .unwrap();
+        if forged_first {
+            targets.insert(0, forged);
+        } else {
+            targets.push(forged);
+        }
+        case.listed = listed;
+        let result = case.link();
+        assert!(refused(&result), "forged_first={forged_first}: {result:?}");
+        assert_eq!(case.sent.len(), 0);
+        assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
+    }
+
+    // 2. Corrupt (un-unwrappable) envelope for TARGET alongside FOLDER's valid key:
+    //    must prove the real key and re-wrap TARGET cleanly instead of retaining garbage.
+    {
+        let (mut case, target) = case();
+        let manifest = manifest_hash(&case);
+        let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
+        let mut corrupt = sealed_envelope(TARGET, &target, &[0xEE; 32], 73);
+        corrupt["wrappedKey"] = json!("not-valid-base64!!!");
+        listed[0]["contentKeyBundle"]["targets"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, corrupt);
+        case.listed = listed;
+        let result = case.link();
+        assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
+        assert_eq!(case.downloads, 1);
+        assert_eq!(keys_for(&case, &target), [KEY]);
+    }
+
+    // 3. Forged wrong key sealed to BOTH FOLDER and TARGET: previously matched all
+    //    `next_targets` via `find_retained_blob_target` and skipped `ProvenKeys::check`.
+    {
+        let (mut case, target) = case();
+        let manifest = manifest_hash(&case);
+        let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
+        let forged_home = sealed_envelope(FOLDER, &case.home, &[0xEE; 32], 74);
+        let forged_target = sealed_envelope(TARGET, &target, &[0xEE; 32], 73);
+        listed[0]["contentKeyBundle"]["targets"] = Value::Array(vec![forged_home, forged_target]);
+        case.listed = listed;
+        let result = case.link();
+        assert!(refused(&result), "{result:?}");
+        assert_eq!(case.downloads, 1);
+        assert_eq!(case.sent.len(), 0);
+        assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
+    }
+}
+
+/// `403 organization_two_factor_required` on attachment download must surface rather
+/// than be hidden behind a generic transient network error.
+#[test]
+fn a_link_surfaces_two_factor_required_from_blob_download() {
+    let (mut case, _) = case();
+    let manifest = manifest_hash(&case);
+    case.listed = attached_to(&mut case, DOCUMENT, &manifest);
+    case.introduce = Some(Box::new(|req| {
+        req.url.ends_with("/download").then(|| {
+            status_resp(
+                403,
+                &json!({ "error": "2fa required", "code": "organization_two_factor_required" }),
+            )
+        })
+    }));
+    let result = case.link();
+    assert!(
+        matches!(
+            &result,
+            Err(SyncError::HttpStatus { status: 403, code: Some(code), .. })
+                if code == "organization_two_factor_required"
+        ),
+        "{result:?}"
+    );
+    assert_eq!(case.sent.len(), 0);
 }

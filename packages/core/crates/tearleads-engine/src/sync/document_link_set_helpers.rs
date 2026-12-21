@@ -25,11 +25,10 @@ use crate::editing::document_relink_intent::{
 };
 
 use super::SyncError;
-use super::attachments::BlobAttachmentSummaryWire;
 use super::cancelled_moves::{placement_needs_fresh_head, settle_cancelled_placement};
 use super::document_link_set::attachments::LinkedAttachments;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
-use super::document_link_set_blobs::wrap_missing_blob_targets;
+use super::document_link_set_blobs::wrap_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
@@ -160,32 +159,20 @@ where
     let mut hydrated_history = false;
     for attachment in &*bound {
         let binding = attachment.listed();
-        let mut target_envelopes = Vec::with_capacity(next_targets.len());
-        let mut missing_targets = Vec::new();
-        for t in next_targets {
-            if let Some(retained) = find_retained_blob_target(binding, document_id, t) {
-                target_envelopes.push(retained);
-            } else {
-                missing_targets.push(t);
-            }
-        }
-        if !missing_targets.is_empty() {
-            let wrapped = wrap_missing_blob_targets(
-                client,
-                crypto,
-                rng,
-                caller_keys,
-                doc_proj,
-                document_id,
-                organization_id,
-                attachment,
-                proven,
-                &missing_targets,
-                collected_keks,
-                &mut hydrated_history,
-            )?;
-            target_envelopes.extend(wrapped);
-        }
+        let target_envelopes = wrap_blob_targets(
+            client,
+            crypto,
+            rng,
+            caller_keys,
+            doc_proj,
+            document_id,
+            organization_id,
+            attachment,
+            proven,
+            next_targets,
+            collected_keks,
+            &mut hydrated_history,
+        )?;
         if let Some(entry) =
             by_blob.get_or_insert_with(&binding.blob_id, || (binding.content_key_epoch, Vec::new()))
         {
@@ -209,39 +196,6 @@ where
             })
         })
         .collect())
-}
-
-fn find_retained_blob_target(
-    binding: &BlobAttachmentSummaryWire,
-    document_id: &str,
-    target: &VerifiedDocWrapTarget,
-) -> Option<Value> {
-    let arr = binding
-        .content_key_bundle
-        .get("targets")
-        .and_then(Value::as_array)?;
-    for cand in arr {
-        if cand.get("bindingId").and_then(Value::as_str) == Some(binding.binding_id.as_str())
-            && cand.get("documentId").and_then(Value::as_str) == Some(document_id)
-            && cand.get("containerId").and_then(Value::as_str) == Some(target.id.as_str())
-            && cand.get("containerKeyEpochId").and_then(Value::as_str)
-                == Some(target.key_epoch_id.as_str())
-        {
-            let mut cloned = cand.clone();
-            if let Some(obj) = cloned.as_object_mut() {
-                obj.insert(
-                    "containerManifestHash".to_owned(),
-                    Value::String(target.manifest_hash.clone()),
-                );
-                obj.insert(
-                    "containerKeyEpoch".to_owned(),
-                    Value::from(target.key_epoch),
-                );
-            }
-            return Some(cloned);
-        }
-    }
-    None
 }
 
 pub(super) fn carry_existing_doc_target_envelope(

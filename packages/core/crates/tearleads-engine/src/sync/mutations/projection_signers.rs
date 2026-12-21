@@ -213,16 +213,10 @@ pub(in crate::sync) fn named_in_verified_document<'s>(
         .flat_map(|field| on_paths(document, field))
         .filter_map(hash_of)
         .collect();
-    if let Some(bundle) = document.get("contentKeyBundle") {
-        for target in list_in(bundle, "targets") {
-            if let Some(mh) = target
-                .get("containerManifestHash")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                stack.push(mh);
-            }
-        }
+    if let Some(bundle) = document.get("contentKeyBundle")
+        && let Ok(cited) = cited_folder_hashes(bundle)
+    {
+        stack.extend(cited);
     }
     let mut doc_seen = BTreeSet::new();
     let mut next_doc = document.get("documentManifest").and_then(hash_of);
