@@ -61,6 +61,17 @@ pub(super) fn compare_path<S: StoragePort + ?Sized>(
             .get("state")
             .ok_or_else(|| SyncError::protocol("purge path entry missing state"))?;
         let head = derive_container_manifest_from_state(state)?;
+        if let Some(claimed) = bundle.get("manifestHash").filter(|v| !v.is_null()) {
+            let claimed = claimed.as_str().ok_or_else(|| {
+                SyncError::protocol("purge path entry manifestHash must be string")
+            })?;
+            if claimed != head.manifest_hash {
+                return Err(contradiction(
+                    KeyingVerificationCode::HashMismatch,
+                    "a folder on the path has a manifestHash that disagrees with its state",
+                ));
+            }
+        }
         let entry = json!({ "manifestHash": head.manifest_hash, "state": head.state });
         let (id, organization_id, hash, epoch) = identity_of(&entry, "containerId")?;
         if organization_id != expected_organization_id {

@@ -107,3 +107,70 @@ fn an_unpinned_root_on_the_path_is_never_pinned_even_if_a_descendant_is_pinned()
     );
     assert_eq!(world.verified_epoch(ROOT), None);
 }
+
+#[test]
+fn a_tampered_path_manifest_hash_is_refused_even_when_all_states_are_pinned() {
+    let mut world = deleted_in(TRASH);
+    world.restart();
+    world.proof.as_mut().unwrap()["authorizingContainerPath"][1]["manifestHash"] =
+        json!("f".repeat(64));
+    stays(
+        &mut world,
+        &Kept::Refused(KeyingVerificationCode::HashMismatch),
+        "tampered authorizingContainerPath manifestHash",
+    );
+}
+
+#[test]
+fn a_history_event_missing_an_ancestor_citation_is_refused_not_deferred() {
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    world.sync_note();
+    world.restart();
+    world.move_note(&CAROL_, TRASH);
+    world.delete_note(&CAROL_);
+    // Drop ROOT from the document head event's signed dependencyManifestHashes
+    // (reconstruct_cited_container_paths returns MissingDependency: "event does not cite ancestor").
+    let root_hash = world.folder(ROOT)["path"][0]["manifestHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let head = &mut world.proof.as_mut().unwrap()["documentManifest"];
+    let dep_hashes: Vec<String> = {
+        let deps = head["event"]["event"]["dependencyManifestHashes"]
+            .as_array_mut()
+            .unwrap();
+        deps.retain(|v| v.as_str() != Some(root_hash.as_str()));
+        deps.iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+    // Re-sign the tampered event so signature verification passes and we reach citation checks.
+    let body = head["event"]["body"].clone();
+    let prev = head["event"]["event"]["previousManifestHash"]
+        .as_str()
+        .map(str::to_owned);
+    let resigned = super::mutations::sign_access_event(
+        &mut crate::sync_container_test_helpers::SplitMixRng(0x51A1),
+        &super::mutations::AccessEventSignInput {
+            object_kind: "document",
+            object_id: super::content_key_signer_fixture::DOC,
+            organization_id: crate::admin_roster_vouching_fixtures::ORG_ID,
+            event_type: head["event"]["event"]["eventType"].as_str().unwrap(),
+            previous_manifest_hash: prev.as_deref(),
+            dependency_manifest_hashes: &dep_hashes,
+            body: &body,
+            event_id: head["event"]["event"]["eventId"].as_str().unwrap(),
+            signed_at: head["event"]["event"]["signedAt"].as_str().unwrap(),
+        },
+        &CAROL_.actor.author,
+    )
+    .unwrap();
+    head["event"]["event"] = resigned.event;
+    head["event"]["eventHash"] = json!(resigned.event_hash);
+    stays(
+        &mut world,
+        &Kept::Refused(KeyingVerificationCode::MissingDependency),
+        "signed event omitting ancestor from dependencyManifestHashes",
+    );
+}

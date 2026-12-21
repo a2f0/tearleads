@@ -129,13 +129,14 @@ fn is_missing_purge_evidence(err: &SyncError) -> bool {
     if is_missing_projection_signer(err) {
         return true;
     }
-    if matches!(
-        err,
-        SyncError::Keying(KeyingRefusal {
-            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
-            ..
-        })
-    ) {
+    if let SyncError::Keying(KeyingRefusal {
+        kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
+        message,
+    }) = err
+        && (message.contains(" cites unavailable container manifest ")
+            || message.starts_with("missing container manifest ")
+            || message.starts_with("document manifest history is missing predecessor "))
+    {
         return true;
     }
     matches!(
