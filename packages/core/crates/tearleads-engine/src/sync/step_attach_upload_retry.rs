@@ -11,6 +11,7 @@ use super::executor_keys::build_attachment_access_material;
 use super::step_attach_bind::{StageActivation, activate_stage_for_upload};
 use super::step_attach_stage::ActiveAttachmentUpload;
 use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome, UploadPhase};
+use super::step_doc_refused::may_write_with_complete_links;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -37,6 +38,11 @@ impl UploadPendingAttachmentsStep {
                         self.document_id.clone(),
                         refreshed_proj.clone(),
                     );
+                    if !may_write_with_complete_links(deps.exec, &refreshed_proj)? {
+                        return Ok(Some(SyncStepProgress::Done(
+                            UploadPendingOutcome::AccessLost(refreshed_proj),
+                        )));
+                    }
                     active.access =
                         build_attachment_access_material(&refreshed_proj, &self.document_id)?;
                     self.doc_projection = refreshed_proj;
@@ -81,6 +87,12 @@ impl UploadPendingAttachmentsStep {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
+                    if !may_write_with_complete_links(deps.exec, &self.doc_projection)? {
+                        let proj = std::mem::take(&mut self.doc_projection);
+                        return Ok(Some(SyncStepProgress::Done(
+                            UploadPendingOutcome::AccessLost(proj),
+                        )));
+                    }
                     self.access =
                         build_attachment_access_material(&self.doc_projection, &self.document_id)?;
                     self.phase = UploadPhase::StartRound;

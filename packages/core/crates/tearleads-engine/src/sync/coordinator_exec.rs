@@ -158,7 +158,18 @@ impl SyncEngine {
     {
         match &admitted.kind {
             SyncLaneKind::ContainerParent { parent_id } => {
-                self.execute_parent_lane(deps, parent_id.as_deref(), now_iso)
+                match self.execute_parent_lane(deps, parent_id.as_deref(), now_iso) {
+                    Ok((ran, invalidate)) => {
+                        if invalidate {
+                            executor.invalidate_projection_caches();
+                        }
+                        Ok(ran)
+                    }
+                    Err(err) => {
+                        executor.invalidate_projection_caches();
+                        Err(err)
+                    }
+                }
             }
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.execute_document_lane(deps, container_id, now_iso)
@@ -196,7 +207,13 @@ impl SyncEngine {
                 document_id,
             } => {
                 let app_kind = self.config().app_kind.clone();
-                self.run_document_or_doubtful(
+                let was_refused = tearleads_client::repos::documents::get_document(
+                    deps.storage,
+                    &app_kind,
+                    local_id,
+                )?
+                .is_some_and(|rec| rec.sync_failure.is_write_access_denied());
+                let ran = self.run_document_or_doubtful(
                     deps,
                     executor,
                     &app_kind,
@@ -204,7 +221,16 @@ impl SyncEngine {
                     document_id,
                     true,
                     now_iso,
-                )
+                )?;
+                if ran && was_refused {
+                    self.wake_recovered_attachments(
+                        deps.storage,
+                        &app_kind,
+                        local_id,
+                        document_id,
+                    )?;
+                }
+                Ok(ran)
             }
             SyncLaneKind::AttachmentSync {
                 local_id,
@@ -252,7 +278,7 @@ impl SyncEngine {
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
         parent_id: Option<&str>,
         now_iso: &str,
-    ) -> Result<bool, SyncError>
+    ) -> Result<(bool, bool), SyncError>
     where
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -268,12 +294,12 @@ impl SyncEngine {
         // (matching `syncsWhileOrganizationPaused` in `organizationSyncPauses.ts`);
         // child parent lanes, document lanes, and document/attachment sync stay blocked.
         if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(false);
+            return Ok((false, false));
         }
         if let Some(pid) = parent_id
             && self.is_container_org_blocked(deps.storage, pid)?
         {
-            return Ok(false);
+            return Ok((false, false));
         }
         let rev = Self::next_revalidation_revision(deps.rng)?;
         let paused_org_ids = self.paused_organization_ids();
@@ -305,6 +331,8 @@ impl SyncEngine {
                 let citations = self.held_citations_mut();
                 citations.bundles.clear();
                 citations.kek_levels.clear();
+                let app_kind = self.config().app_kind.clone();
+                self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
                 if let Ok(owed) = list_owed_document_lane_containers(deps.storage) {
                     for cid in owed {
                         self.request_document_lane_crawl(cid);
@@ -328,6 +356,11 @@ impl SyncEngine {
             citations.bundles.clear();
             citations.kek_levels.clear();
         }
+        let invalidate_caches = outcome.access_changed || outcome.updated_document_count > 0;
+        if invalidate_caches {
+            let app_kind = self.config().app_kind.clone();
+            self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
+        }
         self.request_listed_followups(&outcome);
         if let Some(crawl_id) = root_crawl_id {
             let complete = outcome.lane_failure.is_none();
@@ -344,7 +377,7 @@ impl SyncEngine {
             );
         }
         self.declare_interest(deps);
-        Ok(true)
+        Ok((true, invalidate_caches))
     }
 
     pub(super) fn request_listed_followups(&mut self, outcome: &ParentLaneCrawlOutcome) {

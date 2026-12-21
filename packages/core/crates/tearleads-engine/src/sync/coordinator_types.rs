@@ -165,6 +165,9 @@ where
         Ok(ContainerRestorationOutcome::default())
     }
 
+    /// Evicts cached verified projections (e.g. after parent-lane access changes).
+    fn invalidate_projection_caches(&mut self) {}
+
     /// Executes one attachment upload/hydration/detach pass for `(local_id, document_id)`.
     ///
     /// # Errors

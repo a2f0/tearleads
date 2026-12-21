@@ -116,7 +116,7 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
     );
     let done = waits.step(&mut deps, None, &mut warmed).unwrap();
     assert!(matches!(done, SyncStepProgress::Done(_)));
-    assert_eq!(waits.outgoing, OutgoingWrites::HeldByMove);
+    assert_eq!(waits.outgoing(), OutgoingWrites::HeldByMove);
     assert!(deps.exec.has_removed_slot_states(doc_id));
     let lane = LocalIntentLane::ContainerMove;
     assert!(delete_local_intent_by_lane_subject(deps.storage, lane, "ctr-1").unwrap());

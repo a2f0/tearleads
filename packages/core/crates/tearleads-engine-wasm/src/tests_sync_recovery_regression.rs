@@ -280,6 +280,7 @@ fn cancel_inflight_live_sync_distinguishes_metadata_and_document_lanes() {
                 "meta-1".to_owned(),
             ),
             was_queued_for_download: false,
+            was_refused: false,
             cancelled: false,
         }))),
         &mut effects,

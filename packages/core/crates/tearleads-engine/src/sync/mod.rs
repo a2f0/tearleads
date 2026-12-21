@@ -282,6 +282,9 @@ mod step_attach_recover_candidate;
 mod step_attach_recover_support;
 #[cfg(test)]
 mod step_attach_recover_tests;
+mod step_attach_refused;
+#[cfg(test)]
+mod step_attach_refused_tests;
 mod step_attach_stage;
 mod step_attach_upload;
 mod step_attach_upload_retry;
@@ -300,6 +303,13 @@ mod step_doc_purge_security_tests;
 #[cfg(test)]
 mod step_doc_purge_tests;
 mod step_doc_push;
+mod step_doc_refused;
+#[cfg(test)]
+mod step_doc_refused_fixtures;
+#[cfg(test)]
+mod step_doc_refused_group_tests;
+#[cfg(test)]
+mod step_doc_refused_tests;
 mod step_doc_settle;
 /// Resumable read-only raw signed-history verification step machine.
 pub mod step_doc_verify;
@@ -362,6 +372,8 @@ mod step_recipient_refresh_signer_tests;
 mod step_recipient_refresh_tests;
 #[cfg(test)]
 mod step_recipient_refresh_user_tests;
+#[cfg(test)]
+mod step_refused_group_removal_tests;
 mod step_repair;
 mod step_repair_carried;
 #[cfg(test)]

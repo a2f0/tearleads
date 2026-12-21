@@ -8,6 +8,7 @@ use super::SyncError;
 use super::document_link_set::DocumentLinkSetOp;
 use super::document_link_set_bundle::ParsedDocLinkState;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_principal_signers::{ReferencedGroupTarget, collect_bundle_group_refs};
 use super::mutations::{GroupPrincipalPolicyRef, assert_author_access_on_projection};
 use super::step_recipient_refresh::{MutationPorts, OutdatedRecipients, held_group};
 
@@ -62,7 +63,8 @@ impl Evidence {
         match self {
             Self::Cached => Ok(Some(Self::Served)),
             Self::Served => {
-                let groups = groups_without_author(ports.exec, document, target, organization_id);
+                let folders = list(document, "authorizingContainerPaths").chain([target]);
+                let groups = groups_without_author(ports.exec, folders, organization_id);
                 let read = ports.read_again(groups, now_iso)?;
                 Ok(read.then_some(Self::GroupsReadAgain))
             }
@@ -88,68 +90,155 @@ pub(super) fn assert_link_set_author_access(
     target_proj: &Value,
     parsed: &ParsedDocLinkState<'_>,
 ) -> Result<(), SyncError> {
-    let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
-    let may_write = |folder: &Value| {
-        assert_author_access_on_projection(
-            folder,
-            &exec.author().signer_user_id,
-            &parsed.org_id,
-            ContainerAccessLevel::Write,
-            &policies,
-        )
-    };
-    may_write(target_proj)?;
+    assert_may_write(exec, target_proj, &parsed.org_id)?;
     let target_id = leaf_id(target_proj);
-    let paths = doc_proj.get("authorizingContainerPaths");
-    for folder in paths.and_then(Value::as_array).into_iter().flatten() {
-        let keeps_document = leaf_id(folder).is_some_and(|id| {
+    let keeps_document = |folder: &&Value| {
+        leaf_id(folder).is_some_and(|id| {
             parsed.current_linked.iter().any(|linked| linked == id)
                 && (op == DocumentLinkSetOp::Link || Some(id) != target_id)
-        });
-        if !keeps_document {
-            continue;
-        }
-        match may_write(folder) {
-            Err(SyncError::ContainerAuthorAccess(_)) => {}
-            decided => return decided,
-        }
+        })
+    };
+    let folders = list(doc_proj, "authorizingContainerPaths").filter(keeps_document);
+    if may_write_to_one_of(exec, folders, &parsed.org_id)? {
+        return Ok(());
     }
     Err(SyncError::ContainerAuthorAccess(
         "the author may write to no folder that keeps the document".to_owned(),
     ))
 }
 
-/// The groups that may write to the folders of a refused change, but do not have the
-/// author as this device last read them. The author may have joined one since.
-fn groups_without_author(
+fn assert_may_write_with(
     exec: &DefaultSyncLaneExecutor,
-    doc_proj: &Value,
-    target_proj: &Value,
+    folder: &Value,
     organization_id: &str,
+    policies: &[GroupPrincipalPolicyRef],
+) -> Result<(), SyncError> {
+    assert_author_access_on_projection(
+        folder,
+        &exec.author().signer_user_id,
+        organization_id,
+        ContainerAccessLevel::Write,
+        policies,
+    )
+}
+
+fn assert_may_write(
+    exec: &DefaultSyncLaneExecutor,
+    folder: &Value,
+    organization_id: &str,
+) -> Result<(), SyncError> {
+    let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
+    assert_may_write_with(exec, folder, organization_id, &policies)
+}
+
+#[inline(never)]
+fn may_write_with_policies(
+    exec: &DefaultSyncLaneExecutor,
+    folders: &mut dyn Iterator<Item = &Value>,
+    organization_id: &str,
+    policies: &[GroupPrincipalPolicyRef],
+) -> Result<bool, SyncError> {
+    for folder in folders {
+        match assert_may_write_with(exec, folder, organization_id, policies) {
+            Err(SyncError::ContainerAuthorAccess(_)) => {}
+            decided => return decided.map(|()| true),
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the author may write to one of these verified `folders`. A group whose
+/// state this device does not hold gives nothing here: see [`groups_without_author`].
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] for a folder of another organization.
+pub(super) fn may_write_to_one_of<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    mut folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+) -> Result<bool, SyncError> {
+    let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
+    may_write_with_policies(exec, &mut folders, organization_id, &policies)
+}
+
+/// Whether a direct user/owner grant (ignoring group memberships) gives the
+/// author write/admin access on at least one of these verified `folders`.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] for a folder of another organization.
+pub(super) fn may_write_directly_to_one_of<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    mut folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+) -> Result<bool, SyncError> {
+    may_write_with_policies(exec, &mut folders, organization_id, &[])
+}
+
+#[inline(never)]
+fn collect_write_groups(
+    exec: &DefaultSyncLaneExecutor,
+    folders: &mut dyn Iterator<Item = &Value>,
+    organization_id: &str,
+    skip_with_author: bool,
 ) -> OutdatedRecipients {
     let author = &exec.author().signer_user_id;
     let mut outdated = OutdatedRecipients::default();
-    let folders = list(doc_proj, "authorizingContainerPaths").chain([target_proj]);
     for bundle in folders.flat_map(|folder| list(folder, "path")) {
         let Some(state) = bundle.get("state") else {
             continue;
         };
         for grant in list(state, "directGrants") {
             let field = |name| grant.get(name).and_then(Value::as_str);
-            if field("subjectType") == Some("group")
-                && matches!(field("accessLevel"), Some("write" | "admin"))
-                && let Some(held) = field("subjectId").and_then(|id| exec.group_policies().get(id))
-                && !held.member_user_ids.contains(author)
-                && !outdated
-                    .groups
-                    .iter()
-                    .any(|group| group.head.principal_id == held.principal_id)
-            {
-                outdated.groups.push(held_group(held, organization_id));
+            let Some(id) = field("subjectId").filter(|_| {
+                field("subjectType") == Some("group")
+                    && matches!(field("accessLevel"), Some("write" | "admin"))
+            }) else {
+                continue;
+            };
+            let group = match exec.group_policies().get(id) {
+                Some(held) if skip_with_author && held.member_user_ids.contains(author) => {
+                    continue;
+                }
+                Some(held) => Some(held_group(held, organization_id)),
+                None => cited_group(bundle, id),
+            };
+            let is_named = |group: &ReferencedGroupTarget| group.head.principal_id == id;
+            if !outdated.groups.iter().any(is_named) {
+                outdated.groups.extend(group);
             }
         }
     }
     outdated
+}
+
+/// The groups that may write to these `folders`, but do not have the author as this
+/// device last read them, or were never read. The author may have joined one since.
+pub(super) fn groups_without_author<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    mut folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+) -> OutdatedRecipients {
+    collect_write_groups(exec, &mut folders, organization_id, true)
+}
+
+/// All groups granting write/admin access on these `folders`, including groups
+/// whose cached policy still lists the author (used to verify a server 403 when
+/// membership may have been revoked before the folder manifest was re-signed).
+pub(super) fn write_groups_for_refusal<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    mut folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+) -> OutdatedRecipients {
+    collect_write_groups(exec, &mut folders, organization_id, false)
+}
+
+/// The group `id` as the folder state in `bundle` cites it.
+fn cited_group(bundle: &Value, id: &str) -> Option<ReferencedGroupTarget> {
+    let mut cited = Vec::new();
+    collect_bundle_group_refs(bundle, &mut cited);
+    cited
+        .into_iter()
+        .find(|group| group.head.principal_id == id)
 }
 
 fn list<'v>(value: &'v Value, name: &str) -> impl Iterator<Item = &'v Value> {

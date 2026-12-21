@@ -401,6 +401,9 @@ impl WasmSyncRuntime {
             let citations = self.engine.held_citations_mut();
             citations.bundles.clear();
             citations.kek_levels.clear();
+            if let Some(exec) = self.executor.as_mut() {
+                exec.clear_prefetched_doc_caches();
+            }
         }
         if let Some(err) = sweep_err {
             let empty_parents = BTreeSet::new();

@@ -23,6 +23,11 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 const RECOVERY_SCAN_LIMIT: i64 = 256;
 
+/// Whether the last sync read the document, also if it could not send anything.
+fn may_be_read(failure: &DocumentSyncFailure) -> bool {
+    matches!(failure, DocumentSyncFailure::None) || failure.is_write_access_denied()
+}
+
 impl WasmSyncRuntime {
     /// Scans SQLite for durable incomplete sync work and enqueues the
     /// corresponding lanes on the sync scheduler, preserving persisted
@@ -175,7 +180,7 @@ impl WasmSyncRuntime {
                       AND s.local_id = ?2
                       AND s.document_id = ?3
                       AND d.document_id = ?3
-                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
+                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied')
                       AND NOT EXISTS (
                         SELECT 1 FROM "document_attachment_blob_projection" p
                         WHERE p.local_id = s.local_id
@@ -219,7 +224,7 @@ impl WasmSyncRuntime {
                     WHERE s.app_kind = ?1
                       AND s.document_id <> ''
                       AND d.document_id = s.document_id
-                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
+                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied')
                       AND NOT EXISTS (
                         SELECT 1 FROM "document_attachment_blob_projection" p
                         WHERE p.local_id = s.local_id
@@ -325,7 +330,8 @@ impl WasmSyncRuntime {
 
     /// Asks again for the notes and folder names that an earlier launch saw
     /// change in a listing but did not get to read. One whose last sync failed
-    /// waits for another reason to sync, like an unhydrated one.
+    /// waits for another reason to sync, like an unhydrated one, unless only its
+    /// edits were refused.
     fn enqueue_owed_document_reads<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -334,7 +340,7 @@ impl WasmSyncRuntime {
         let _ = forget_unheld_document_listing_revalidations(storage);
         for owed in list_owed_document_listing_revalidations(storage).unwrap_or_default() {
             if let Ok(Some(doc)) = get_document(storage, app_kind, &owed.local_id)
-                && matches!(doc.sync_failure, DocumentSyncFailure::None)
+                && may_be_read(&doc.sync_failure)
             {
                 self.engine
                     .request_document_sync(owed.local_id, owed.document_id);
@@ -344,7 +350,7 @@ impl WasmSyncRuntime {
         for owed in list_container_metadata_revalidations(storage).unwrap_or_default() {
             if let Ok(Some(doc)) =
                 find_document_by_server_id(storage, CONTAINER_METADATA_APP_KIND, &owed.document_id)
-                && matches!(doc.sync_failure, DocumentSyncFailure::None)
+                && may_be_read(&doc.sync_failure)
             {
                 self.engine
                     .request_metadata_document_sync(doc.local_id, owed.document_id);

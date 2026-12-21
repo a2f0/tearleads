@@ -31,6 +31,21 @@ struct Leaf<'a> {
     key_public_key: &'a str,
 }
 
+fn org_of(folder: &Value) -> &str {
+    folder
+        .get("organizationId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            folder
+                .get("path")
+                .and_then(Value::as_array)
+                .and_then(|p| p.last())
+                .and_then(|b| b.pointer("/state/organizationId"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or(ORG)
+}
+
 fn leaf_of(projection: &Value) -> Leaf<'_> {
     let bundle = projection["path"].as_array().unwrap().last().unwrap();
     let level = projection["containerKeks"]
@@ -127,12 +142,13 @@ fn change_link_set(
         "blobRewraps": [], "eventType": event_type,
         "containerId": leaf.container_id, "containerManifestHash": leaf.manifest_hash,
     });
+    let org_id = org_of(folder);
     let signed = sign_access_event(
         rng,
         &AccessEventSignInput {
             object_kind: "document",
             object_id: DOC,
-            organization_id: &author.author.organization_id,
+            organization_id: org_id,
             event_type,
             previous_manifest_hash: previous_hash,
             dependency_manifest_hashes: &path_hashes(cited),
@@ -144,8 +160,8 @@ fn change_link_set(
     )
     .unwrap();
     let derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1, "documentId": DOC, "organizationId": author.author.organization_id,
-        "epoch": epoch, "previousManifestHash": previous_hash, "eventHash": signed.event_hash,
+        "version": 1, "documentId": DOC, "organizationId": org_id, "epoch": epoch,
+        "previousManifestHash": previous_hash, "eventHash": signed.event_hash,
         "linkedContainerIds": ids,
     }))
     .unwrap();
@@ -244,10 +260,11 @@ pub(super) fn content_key_bundle_citing(
     opening.sort_unstable();
     let link_set = &document.manifest["manifestHash"];
     let author = &spec.signer.author;
+    let org_id = document.linked.first().map_or(ORG, org_of);
     let signed = sign_document_content_key_bundle(
         rng,
         &json!({
-            "version": 1, "documentId": DOC, "organizationId": ORG,
+            "version": 1, "documentId": DOC, "organizationId": org_id,
             "linkSetManifestHash": link_set,
             "openingContainerManifestHashes": opening,
             "authorizingManifestHashes": path_hashes(authorizing.iter().copied()),
@@ -300,8 +317,9 @@ pub(super) fn document_projection(
         .clone()
         .flat_map(|folder| folder["containerKeks"].as_array().unwrap())
         .flat_map(|level| level["containerManifestHistory"].as_array().unwrap());
+    let org_id = document.linked.first().map_or(ORG, org_of);
     json!({
-        "documentId": DOC, "organizationId": ORG,
+        "documentId": DOC, "organizationId": org_id,
         "documentManifest": document.manifest,
         "documentManifestHistory": document.history,
         "documentContainerManifestHistory": earlier.cloned().collect::<Value>(),
