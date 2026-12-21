@@ -195,14 +195,11 @@ impl SyncLaneScheduler {
     }
 
     /// Removes any queued non-running document or attachment sync lanes matching
-    /// `local_id` or `server_doc_id` so a locally deleted document is not admitted
-    /// on a subsequent step.
+    /// `local_id` or `server_doc_id` and clears any trailing request on matching
+    /// running lanes so a deleted or reset document is not re-admitted on settle.
     pub fn cancel_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
         self.lanes.retain(|_, lane| {
-            if lane.is_running() {
-                return true;
-            }
-            match &lane.kind {
+            let matches = match &lane.kind {
                 SyncLaneKind::DocumentSync {
                     local_id: lid,
                     document_id: did,
@@ -210,13 +207,25 @@ impl SyncLaneScheduler {
                 | SyncLaneKind::AttachmentSync {
                     local_id: lid,
                     document_id: did,
-                } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
+                } => {
+                    (!local_id.is_empty() && lid == local_id)
+                        || server_doc_id.is_some_and(|sid| did == sid)
+                }
                 SyncLaneKind::ContainerParent { .. }
                 | SyncLaneKind::ContainerDocuments { .. }
                 | SyncLaneKind::ContainerRestorations
                 | SyncLaneKind::LocalIntents
-                | SyncLaneKind::MetadataDocumentSync { .. } => true,
+                | SyncLaneKind::MetadataDocumentSync { .. } => false,
+            };
+            if !matches {
+                return true;
             }
+            if lane.is_running() {
+                lane.request =
+                    transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Clear);
+                return true;
+            }
+            false
         });
     }
 

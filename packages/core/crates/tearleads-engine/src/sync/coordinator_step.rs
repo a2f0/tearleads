@@ -112,8 +112,8 @@ impl SyncEngine {
         }
     }
 
-    /// Lists `(local_id, document_id)` pairs for every tracked non-running
-    /// `DocumentSync` and `AttachmentSync` lane (queued, backed off, delayed, or
+    /// Lists `(local_id, document_id)` pairs for every tracked `DocumentSync`
+    /// and `AttachmentSync` lane (running, queued, backed off, delayed, or
     /// parked behind an organization pause), excluding synthetic empty-`local_id`
     /// deletion-check lanes.
     #[must_use]
@@ -136,9 +136,7 @@ impl SyncEngine {
             _ => {}
         };
         for lane in self.scheduler.lanes.values() {
-            if !lane.is_running() {
-                push(&lane.kind);
-            }
+            push(&lane.kind);
         }
         for kind in self.pause_gate.parked_lane_kinds() {
             push(kind);
@@ -161,7 +159,10 @@ impl SyncEngine {
             | SyncLaneKind::AttachmentSync {
                 local_id: lid,
                 document_id: did,
-            } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
+            } => {
+                (local_id.is_empty() || lid != local_id)
+                    && server_doc_id.is_none_or(|sid| did != sid)
+            }
             SyncLaneKind::ContainerParent { .. }
             | SyncLaneKind::ContainerDocuments { .. }
             | SyncLaneKind::ContainerRestorations

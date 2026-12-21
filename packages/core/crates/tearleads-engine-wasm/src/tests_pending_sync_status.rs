@@ -253,12 +253,16 @@ fn runtime_gates_hide_queued_scheduler_lanes_when_sync_cannot_run() {
         to_owned_pairs(&[("loc-1", DOC_ID)])
     );
 
-    // Deleting an in-flight document immediately clears it from pendingDocumentSyncs.
+    // Deleting an in-flight document with a trailing request immediately clears
+    // it from pendingDocumentSyncs and never resurrects it when the op settles.
+    let _ = h.req_doc("loc-1", DOC_ID);
     h.delete("loc-1");
     h.assert_pending(&[], &[]);
     if let Some(req_id) = back["pendingHttpRequestId"].as_u64() {
-        let _ = h.fail_http(req_id, "cancelled");
+        let settled = h.fail_http(req_id, "cancelled");
+        assert!(settled["pendingHttpRequestId"].is_null());
     }
+    h.assert_pending(&[], &[]);
 
     // Paused org: syncStep parks the lane, clearing pendingDocumentSyncs; unpausing
     // replays it into the scheduler so it becomes pending again.
@@ -357,6 +361,7 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     on_remote_container_delete_purge_committed(
         &h.host,
         h.state.sync.as_mut().unwrap(),
+        Some("loc-1"),
         &json!({ "mode": "remote", "documentId": DOC_ID }),
     );
     h.assert_pending(&[("loc-2", DOC_ID_2)], &[]);
@@ -424,6 +429,7 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     on_remote_container_delete_purge_committed(
         &h.host,
         h.state.sync.as_mut().unwrap(),
+        None,
         &json!({ "mode": "remote", "purgedDocumentCount": 3, "deletedContainerIds": [] }),
     );
     h.set_pause(false);
@@ -438,13 +444,26 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
 }
 
 #[test]
-fn clear_remote_sync_state_drops_stale_queued_document_lanes() {
+fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
     let mut h = Harness::new(true);
     h.seed("loc-reset", DOC_ID);
+    h.seed("loc-reset-2", DOC_ID_2);
     let _ = h.req_doc("loc-reset", DOC_ID);
-    let _ = h.req_att("loc-reset", DOC_ID);
-    h.assert_pending(&[("loc-reset", DOC_ID)], &[("loc-reset", DOC_ID)]);
+    let req_id = h.step()["pendingHttpRequestId"].as_u64().unwrap();
+    // Queue a trailing request on the running lane plus a second queued doc & attachment.
+    let _ = h.req_doc("loc-reset", DOC_ID);
+    let _ = h.req_doc("loc-reset-2", DOC_ID_2);
+    let _ = h.req_att("loc-reset-2", DOC_ID_2);
+    h.assert_pending(
+        &[("loc-reset-2", DOC_ID_2), ("loc-reset", DOC_ID)],
+        &[("loc-reset-2", DOC_ID_2)],
+    );
 
     let _ = h.call("clearRemoteSyncState", &json!({ "organizationId": ORG_ID }));
+    h.assert_pending(&[], &[]);
+
+    // Late settlement of the cancelled in-flight op must not resurrect the reset lane.
+    let settled = h.fail_http(req_id, "late after reset");
+    assert!(settled["pendingHttpRequestId"].is_null());
     h.assert_pending(&[], &[]);
 }

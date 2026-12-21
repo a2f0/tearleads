@@ -103,7 +103,20 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         sync.pending_metadata_syncs.clear();
         sync.pending_attachment_syncs.clear();
         let app_kind = sync.engine.config().app_kind.clone();
-        for (lid, did) in sync.engine.tracked_document_lane_pairs() {
+        let mut tracked = sync.engine.tracked_document_lane_pairs();
+        for active in [
+            sync.driver.in_flight_document_sync(),
+            sync.driver.in_flight_attachment_sync(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let pair = (active.0.to_owned(), active.1.to_owned());
+            if !tracked.contains(&pair) {
+                tracked.push(pair);
+            }
+        }
+        for (lid, did) in tracked {
             let drop_lane =
                 tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
                     .ok()

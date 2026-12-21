@@ -168,14 +168,18 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
 
 fn drop_purged_document_sync_entries(
     rt: &mut crate::sync_runtime::WasmSyncRuntime,
-    local_id: &str,
+    local_id: Option<&str>,
     document_id: &str,
 ) {
+    let matches = |lid: &str, doc_id: &str| {
+        local_id.is_some_and(|l| !l.is_empty() && lid == l) || doc_id == document_id
+    };
     rt.pending_document_syncs
-        .retain(|_, (lid, doc_id)| lid != local_id && doc_id != document_id);
+        .retain(|_, (lid, doc_id)| !matches(lid, doc_id));
     rt.pending_attachment_syncs
-        .retain(|_, (lid, doc_id)| lid != local_id && doc_id != document_id);
-    rt.engine.drop_document_lanes(local_id, Some(document_id));
+        .retain(|_, (lid, doc_id)| !matches(lid, doc_id));
+    rt.engine
+        .drop_document_lanes(local_id.unwrap_or(""), Some(document_id));
 }
 
 /// Drops queued sync lanes for containers and documents removed by a remote
@@ -184,6 +188,7 @@ fn drop_purged_document_sync_entries(
 pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>(
     host: &H,
     rt: &mut crate::sync_runtime::WasmSyncRuntime,
+    purged_local_id: Option<&str>,
     payload: &Value,
 ) {
     let mut ids = StringSet::new();
@@ -207,7 +212,7 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
     if let Some(did) = payload.get("documentId").and_then(Value::as_str)
         && !did.is_empty()
     {
-        drop_purged_document_sync_entries(rt, did, did);
+        drop_purged_document_sync_entries(rt, purged_local_id, did);
     }
     if payload
         .get("purgedDocumentCount")
@@ -251,7 +256,7 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
                         )
                     });
             if purged {
-                drop_purged_document_sync_entries(rt, &lid, &did);
+                drop_purged_document_sync_entries(rt, Some(&lid), &did);
             }
         }
     }
