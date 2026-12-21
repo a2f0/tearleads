@@ -221,9 +221,12 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
     storage: &mut S,
     signed: &SignedContainerIdentity<'_>,
 ) -> Result<Option<String>, RepoError> {
-    let believed = get_container(storage, signed.container_id)?
+    let held = get_container(storage, signed.container_id)?;
+    let held_org_id = held.as_ref().map(|h| h.organization_id.as_str());
+    let believed = held
+        .as_ref()
         .filter(|held| held.server_created_at.is_some())
-        .and_then(|held| held.system_slot);
+        .and_then(|held| held.system_slot.clone());
     let claimed = find_container_role_claim(storage, signed.container_id)?;
     let _ = exec_sql(
         storage,
@@ -261,14 +264,14 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
     let stored_slot =
         get_container(storage, signed.container_id)?.and_then(|held| held.system_slot);
     if believed.is_none() {
+        let is_false_for_org = |slot: &str| {
+            signed.system_slot != Some(slot) || held_org_id != Some(signed.organization_id)
+        };
+        let seeking_org = held_org_id.unwrap_or(signed.organization_id);
         if let Some(ref slot) = claimed
             && stored_slot.as_deref() != Some(slot.as_str())
-            && is_slot_seeking_signed_owner(
-                storage,
-                signed.organization_id,
-                signed.container_id,
-                slot,
-            )?
+            && is_false_for_org(slot)
+            && is_slot_seeking_signed_owner(storage, seeking_org, signed.container_id, slot)?
         {
             record_refuted_listed_role(storage, signed.container_id, slot)?;
         }

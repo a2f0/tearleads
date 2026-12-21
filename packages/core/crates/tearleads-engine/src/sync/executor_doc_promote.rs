@@ -33,7 +33,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt::adopt_conflicted_document_manifest;
 use super::executor_doc_adopt_cleanup::{
     discard_unedited_auto_self_contact_duplicate, discard_unedited_discovery_shell,
-    is_foreign_document_create_failure,
+    is_foreign_document_create_failure, is_refuted_folder_role_failure,
 };
 use super::executor_doc_adopt_move::{
     AdoptedLinksSpec, apply_adopted_links_and_optional_move,
@@ -88,7 +88,7 @@ pub enum LocalDocumentPromoteOutcome {
     },
 }
 
-enum LocalPromotePreflight {
+pub(super) enum LocalPromotePreflight {
     Already(LocalDocumentPromoteOutcome),
     Ready { planned_document_id: String },
 }
@@ -110,7 +110,7 @@ pub(super) struct PreparedPromoteAttempt {
     pub(super) served_str: String,
 }
 
-fn prepare_local_doc_promotion<S: StoragePort + ?Sized>(
+pub(super) fn prepare_local_doc_promotion<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
@@ -133,6 +133,9 @@ fn prepare_local_doc_promotion<S: StoragePort + ?Sized>(
         .clone()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| derive_stable_document_id(local_id));
+    if is_refuted_folder_role_failure(&existing.sync_failure) {
+        return Err(SyncError::FolderRoleRefuted);
+    }
     if is_foreign_document_create_failure(&existing.sync_failure) {
         return Ok(LocalPromotePreflight::Already(
             LocalDocumentPromoteOutcome::CreateConflict {

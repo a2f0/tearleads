@@ -1,6 +1,10 @@
 //! Brings documents that wait for a system folder home once the device has it.
 
 use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::container_roles::{
+    find_container_role_claim, is_container_identity_proven,
+};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::refuted_container_roles::list_documents_held_for_role;
 
 use super::container_mutations::{
@@ -23,16 +27,25 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     input: &EnsureSystemContainerInput<'_>,
 ) -> Result<EnsureSystemContainerResult, EditingError> {
     let mut result = find_or_create_system_container(storage, rng, input)?;
-    result.released_documents = release_held_documents(
-        storage,
-        rng,
-        &SystemFolder {
-            container_id: &result.container.id,
-            organization_id: input.organization_id,
-            system_slot: input.system_slot.trim(),
-        },
-        input.now_iso,
-    )?;
+    let is_proven_owner = match get_container(storage, &result.container.id)? {
+        Some(ref record) => {
+            record.server_created_at.is_none()
+                || (find_container_role_claim(storage, &record.id)?.is_none()
+                    && is_container_identity_proven(storage, record)?)
+        }
+        None => false,
+    };
+    result.released_documents = is_proven_owner
+        && release_held_documents(
+            storage,
+            rng,
+            &SystemFolder {
+                container_id: &result.container.id,
+                organization_id: input.organization_id,
+                system_slot: input.system_slot.trim(),
+            },
+            input.now_iso,
+        )?;
     Ok(result)
 }
 

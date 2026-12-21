@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_roles::save_container_role_claim;
 use tearleads_client::repos::containers::{
@@ -12,19 +13,24 @@ use tearleads_client::repos::documents::{
     get_document, list_document_container_links, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::intents::LocalIntentHold;
-use tearleads_client::repos::refuted_container_roles::list_confirmed_system_folders_with_held_documents;
+use tearleads_client::repos::refuted_container_roles::{
+    is_slot_seeking_signed_owner, list_confirmed_system_folders_with_held_documents,
+};
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::SyncError;
+use super::containers::container_roles::confirm_signed_container;
 use super::coordinator::classify_sync_error;
+use super::executor_doc_promote::prepare_local_doc_promotion;
 use super::refuted_roles_tests::{
     LATER, NOW, ROLE, add_note, assert_refuted_intent, open_db, queued_move, read_head_of, shown_in,
 };
 use crate::editing::{
-    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, RelinkDocumentInput, SystemFolder,
-    release_held_documents, relink_document,
+    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, EnsureSystemContainerInput,
+    RelinkDocumentInput, SystemFolder, ensure_system_container, release_held_documents,
+    relink_document,
 };
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
@@ -205,5 +211,87 @@ fn legacy_targetless_pure_link_into_refuted_folder_removes_refuted_link() {
     assert_eq!(
         list_document_container_links(&mut db, "doc-note").unwrap(),
         ["notes"]
+    );
+}
+
+#[test]
+fn ensure_system_container_does_not_release_into_unverified_remote_folder() {
+    let mut db = open_db();
+    seed_container(&mut db, "unverified-remote", "org-1", Some("root"), true);
+    set_slot(&mut db, "unverified-remote", Some(ROLE));
+    add_note(&mut db, None, "looks-real");
+    read_head_of(&mut db, "looks-real", None);
+
+    let res = ensure_system_container(
+        &mut db,
+        &mut TestRng(23),
+        &EnsureSystemContainerInput {
+            organization_id: "org-1",
+            parent_id: "root",
+            system_slot: ROLE,
+            name: "Contacts",
+            icon: None,
+            defer_remote_sync: false,
+            promote_local_only: false,
+            await_parent_listing: false,
+            runtime_seed: "seed",
+            user_id: None,
+            now_iso: LATER,
+        },
+    )
+    .unwrap();
+    assert!(
+        !res.released_documents,
+        "ensure_system_container must not release held docs into unverified remote folder"
+    );
+    assert_eq!(shown_in(&mut db).as_deref(), Some("looks-real"));
+}
+
+#[test]
+fn wrong_parent_real_folder_not_marked_decoy_while_cross_org_decoy_is() {
+    let mut db = open_db();
+    seed_container(&mut db, "wrong-parent", "org-1", Some("root"), true);
+    seed_container(&mut db, "real-sys", "org-1", Some("wrong-parent"), true);
+    seed_container(&mut db, "foreign-decoy", "org-1", Some("root"), true);
+    read_head_of(&mut db, "looks-real", None);
+
+    // (1) Real folder for org-1/ROLE listed under wrong parent must NOT be marked decoy.
+    save_container_role_claim(&mut db, "real-sys", Some(ROLE)).unwrap();
+    read_head_of(&mut db, "real-sys", Some(ROLE));
+    assert!(
+        is_slot_seeking_signed_owner(&mut db, "org-1", "real-sys", ROLE).unwrap(),
+        "genuine org-1 system folder listed under wrong parent must remain eligible"
+    );
+
+    // (2) Cross-org folder listed under org-1 claiming ROLE MUST be suppressed for org-1.
+    save_container_role_claim(&mut db, "foreign-decoy", Some(ROLE)).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &json!({
+            "containerId": "foreign-decoy",
+            "organizationId": "org-2",
+            "parentContainerId": "root",
+            "metadataDocumentId": "meta-foreign-decoy",
+            "systemSlot": ROLE,
+        }),
+        LATER,
+    )
+    .unwrap();
+    assert!(
+        !is_slot_seeking_signed_owner(&mut db, "org-1", "foreign-decoy", ROLE).unwrap(),
+        "cross-org decoy listed under victim org must be recorded as refuted decoy"
+    );
+}
+
+#[test]
+fn promote_preflight_refuses_held_document_after_role_cleared() {
+    let mut db = open_db();
+    add_note(&mut db, None, "looks-real");
+    read_head_of(&mut db, "looks-real", None);
+
+    let res = prepare_local_doc_promotion(&mut db, DOCUMENTS_APP_KIND, "note", "looks-real");
+    assert!(
+        matches!(res, Err(SyncError::FolderRoleRefuted)),
+        "held unsent doc must be refused by promote preflight after role cleared"
     );
 }
