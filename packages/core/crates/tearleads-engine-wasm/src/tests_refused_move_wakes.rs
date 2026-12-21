@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::repos::intents::LocalIntentSyncStatus;
+use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentSyncStatus};
 
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_refused_move_world::{
@@ -227,14 +227,37 @@ fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_e
     assert_eq!(retry_world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
 
     // 3. Dishonest unsigned listing claiming `ELSEWHERE` while server keeps `ROOT_ID`
-    //    must neither drop the move nor overwrite `source_container_id`.
+    //    must neither drop the move, mutate its status, nor overwrite `source_container_id`.
     let mut dishonest = park_with_missing_dest();
     dishonest.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
     let _ = dishonest.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
     assert_eq!(dishonest.run(), NOTHING);
-    let kept = dishonest
-        .queued_move(FOLDER)
-        .expect("dishonest listing must not clear waiting move");
-    assert_eq!(kept.source_container_id.as_deref(), Some(ROOT_ID));
-    assert_eq!(dishonest.parent_of(FOLDER).as_deref(), Some(DEST));
+    for pass in ["dishonest listing", "manual retry", "relaunch"] {
+        if pass == "manual retry" {
+            dishonest.retry(FOLDER);
+            assert_eq!(dishonest.run(), NOTHING);
+        } else if pass == "relaunch" {
+            dishonest.relaunch();
+            assert_eq!(dishonest.run(), NOTHING);
+        }
+        let kept = dishonest
+            .queued_move(FOLDER)
+            .expect("waiting move must stay parked");
+        assert_eq!(
+            (
+                kept.sync_status,
+                kept.failure_code.as_deref(),
+                kept.hold,
+                kept.source_container_id.as_deref(),
+            ),
+            (
+                LocalIntentSyncStatus::Unavailable,
+                Some("missing_local_container"),
+                LocalIntentHold::None,
+                Some(ROOT_ID),
+            ),
+            "{pass}"
+        );
+        assert_eq!(dishonest.parent_of(FOLDER).as_deref(), Some(DEST), "{pass}");
+    }
 }

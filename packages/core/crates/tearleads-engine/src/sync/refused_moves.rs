@@ -38,6 +38,7 @@ const MAX_LISTED_MOVES: usize = 4_096;
 pub(super) enum RefusedMoveState {
     Fresh,
     ParkedDenied,
+    ParkedMissingLocal,
     WokenForRetry,
     Cancelled,
 }
@@ -47,11 +48,7 @@ pub(super) enum RefusedMoveState {
 pub(super) enum RefusedMoveEvent {
     Wake,
     ParkDenied,
-}
-
-fn is_parked_missing_local_move(intent: &LocalIntentRecord) -> bool {
-    intent.sync_status == LocalIntentSyncStatus::Unavailable
-        && intent.failure_code.as_deref() == Some("missing_local_container")
+    ParkMissingLocal,
 }
 
 /// Classifies a `container.move` intent into its closed [`RefusedMoveState`].
@@ -65,10 +62,12 @@ pub(super) fn classify_refused_move(intent: &LocalIntentRecord) -> RefusedMoveSt
         )
     {
         RefusedMoveState::WokenForRetry
-    } else if intent.sync_status == LocalIntentSyncStatus::Denied
-        || is_parked_missing_local_move(intent)
-    {
+    } else if intent.sync_status == LocalIntentSyncStatus::Denied {
         RefusedMoveState::ParkedDenied
+    } else if intent.sync_status == LocalIntentSyncStatus::Unavailable
+        && intent.failure_code.as_deref() == Some("missing_local_container")
+    {
+        RefusedMoveState::ParkedMissingLocal
     } else {
         RefusedMoveState::Fresh
     }
@@ -80,15 +79,23 @@ pub(super) const fn transition_refused_move(
     event: RefusedMoveEvent,
 ) -> Option<RefusedMoveState> {
     match (state, event) {
-        (RefusedMoveState::ParkedDenied, RefusedMoveEvent::Wake) => {
-            Some(RefusedMoveState::WokenForRetry)
-        }
+        (
+            RefusedMoveState::ParkedDenied | RefusedMoveState::ParkedMissingLocal,
+            RefusedMoveEvent::Wake,
+        ) => Some(RefusedMoveState::WokenForRetry),
         (
             RefusedMoveState::Fresh
             | RefusedMoveState::ParkedDenied
+            | RefusedMoveState::ParkedMissingLocal
             | RefusedMoveState::WokenForRetry,
             RefusedMoveEvent::ParkDenied,
         ) => Some(RefusedMoveState::ParkedDenied),
+        (
+            RefusedMoveState::Fresh
+            | RefusedMoveState::ParkedMissingLocal
+            | RefusedMoveState::WokenForRetry,
+            RefusedMoveEvent::ParkMissingLocal,
+        ) => Some(RefusedMoveState::ParkedMissingLocal),
         _ => None,
     }
 }
@@ -270,7 +277,12 @@ pub(super) fn list_parked_refused_folder_moves<S: StoragePort + ?Sized>(
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
     let mut parked = list_moves(tx, LocalIntentSyncStatus::Denied)?;
     parked.extend(list_moves(tx, LocalIntentSyncStatus::Unavailable)?);
-    parked.retain(|intent| classify_refused_move(intent) == RefusedMoveState::ParkedDenied);
+    parked.retain(|intent| {
+        matches!(
+            classify_refused_move(intent),
+            RefusedMoveState::ParkedDenied | RefusedMoveState::ParkedMissingLocal
+        )
+    });
     Ok(parked)
 }
 
@@ -332,7 +344,26 @@ pub(super) fn park_or_defer_missing_local<S: StoragePort + ?Sized>(
         None
     };
     if let Some(reason) = missing_reason {
-        let _ = park_unsendable(storage, intent, "missing_local_container", reason, now_iso)?;
+        if container.is_some()
+            && intent.failure_code.as_deref() == Some("missing_local_container")
+            && transition_refused_move(
+                classify_refused_move(intent),
+                RefusedMoveEvent::ParkMissingLocal,
+            )
+            .is_some()
+        {
+            let _ = set_status(
+                storage,
+                intent,
+                LocalIntentSyncStatus::Unavailable,
+                "missing_local_container",
+                intent.last_error.as_deref().unwrap_or(reason),
+                Some(&LocalIntentHold::None),
+                now_iso,
+            )?;
+        } else {
+            let _ = park_unsendable(storage, intent, "missing_local_container", reason, now_iso)?;
+        }
         Ok(ContainerMoveReplayOutcome::Parked)
     } else {
         Ok(ContainerMoveReplayOutcome::Deferred)

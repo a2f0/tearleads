@@ -31,9 +31,11 @@ pub struct DiscoveryQuarantineOutcome {
     pub updated_document_count: usize,
 }
 
-/// Maps each container with an unsynced move (or offline-moved create) to its
+/// Maps each container with an unsynced `container.move` intent to its
 /// server-known origin parent so quarantining an optimistic move destination
 /// never cascades into a folder the server still keeps outside that subtree.
+/// Local-only `container.create` intents are excluded so quarantined creates
+/// still flow through `reconcile_quarantined_creates_in_tx` into Recovery Folders.
 fn load_unsynced_move_origin_parents<S: StoragePort + ?Sized>(
     tx: &mut S,
 ) -> Result<StringMap<String>, RepoError> {
@@ -41,18 +43,18 @@ fn load_unsynced_move_origin_parents<S: StoragePort + ?Sized>(
         tx,
         r#"SELECT subject_id,
                   CASE
-                    WHEN lane = 'container.move' AND hold_kind = ?1 AND target_container_id <> ''
+                    WHEN hold_kind = ?1 AND target_container_id <> ''
                       THEN target_container_id
                     ELSE source_container_id
                   END AS origin_parent_id
            FROM "local_intents"
-           WHERE lane IN ('container.move', 'container.create')
+           WHERE lane = 'container.move'
              AND sync_status <> 'synced'
              AND (
                (source_container_id IS NOT NULL AND source_container_id <> '')
-               OR (lane = 'container.move' AND hold_kind = ?1 AND target_container_id <> '')
+               OR (hold_kind = ?1 AND target_container_id <> '')
              )
-           ORDER BY CASE WHEN lane = 'container.move' THEN 0 ELSE 1 END, created_at ASC, id ASC"#,
+           ORDER BY created_at ASC, id ASC"#,
         vec![SqlValue::Text(CANCELLED_HOLD_KIND.to_owned())],
     )?;
     let mut origins = StringMap::new();

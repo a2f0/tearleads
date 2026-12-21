@@ -1,5 +1,5 @@
 //! Regression tests for discovery quarantine preserving folders placed under
-//! a removed destination solely by an unsynced local move (or offline-moved create).
+//! a removed destination solely by an unsynced `container.move` intent.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -173,7 +173,7 @@ fn quarantine_cascades_moves_entirely_inside_removed_subtree_and_explicit_roots(
 }
 
 #[test]
-fn quarantine_distinguishes_offline_moved_creates_cancelled_moves_and_local_births() {
+fn quarantine_distinguishes_cancelled_moves_from_local_creates() {
     let mut db = open_db();
     seed_folders(
         &mut db,
@@ -186,11 +186,13 @@ fn quarantine_distinguishes_offline_moved_creates_cancelled_moves_and_local_birt
             ("verified-elsewhere", Some("dest"), true),
         ],
     );
-    // Born directly inside `dest` (`source = None`) still quarantines.
+    // Local-only `container.create` rows (whether born in `dest` or moved offline
+    // into `dest`) still quarantine so `reconcile_quarantined_creates_in_tx`
+    // retains them in Recovery Folders instead of stranding dangling rows.
     seed_create(&mut db, "born-in-dest", "dest", None);
-    // Born in `root` and moved offline into `dest` (`source = Some("root")`) survives.
     seed_create(&mut db, "moved-create", "dest", Some("root"));
-    // Cancelled move verified under `elsewhere` survives even if original source was `dest`.
+    // Cancelled `container.move` verified under `elsewhere` survives even if
+    // its original `source_container_id` was `dest`.
     seed_move(
         &mut db,
         "verified-elsewhere",
@@ -205,9 +207,9 @@ fn quarantine_distinguishes_offline_moved_creates_cancelled_moves_and_local_birt
 
     let mut removed = quarantine_containers_discovery(&mut db, &[("dest", T1)]).unwrap();
     removed.sort();
-    assert_eq!(removed, vec!["born-in-dest", "dest"]);
+    assert_eq!(removed, vec!["born-in-dest", "dest", "moved-create"]);
     assert!(get_container(&mut db, "born-in-dest").unwrap().is_none());
-    assert!(get_container(&mut db, "moved-create").unwrap().is_some());
+    assert!(get_container(&mut db, "moved-create").unwrap().is_none());
     assert!(
         get_container(&mut db, "verified-elsewhere")
             .unwrap()
