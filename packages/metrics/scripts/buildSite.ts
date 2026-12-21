@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import { loadEpochLedger } from "../src/epochs";
+import { loadFormalVerificationHistory } from "../src/formalVerification";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
@@ -25,6 +26,7 @@ const resultsDir = join(repoRoot, "packages", "performance", "results");
 const rustCoreBenchmarksPath = join(resultsDir, "rust-core", "benchmarks.json");
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
+const formalPath = join(packageDir, "data", "formalVerification.json");
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -56,20 +58,23 @@ export async function buildSite(): Promise<{
     REVIEWS_SUMMARY_MAX_AGE_HOURS,
   } = process.env;
   const environment = parseDeployEnvironment(PUBLIC_ENVIRONMENT);
-  const [epochs, codebase, apiSurface, rustCore, reviews] = await Promise.all([
-    loadEpochLedger(resultsDir),
-    loadCodebaseLinesHistory(codebaseLinesPath),
-    loadApiSurfaceHistory(apiSurfacePath),
-    loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-    loadOptionalReviewsSummary(
-      REVIEWS_SUMMARY_PATH,
-      REVIEWS_SUMMARY_MAX_AGE_HOURS,
-    ),
-  ]);
+  const [epochs, codebase, apiSurface, formal, rustCore, reviews] =
+    await Promise.all([
+      loadEpochLedger(resultsDir),
+      loadCodebaseLinesHistory(codebaseLinesPath),
+      loadApiSurfaceHistory(apiSurfacePath),
+      loadFormalVerificationHistory(formalPath),
+      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+      loadOptionalReviewsSummary(
+        REVIEWS_SUMMARY_PATH,
+        REVIEWS_SUMMARY_MAX_AGE_HOURS,
+      ),
+    ]);
   const rendered = renderSite({
     epochs,
     codebase,
     apiSurface,
+    formal,
     rustCore,
     reviews,
     environment,

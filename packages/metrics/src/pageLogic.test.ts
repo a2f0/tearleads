@@ -169,6 +169,9 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(resolveHashRoute("#api", ["e4/000-baseline"])).toEqual({
       section: "api",
     });
+    expect(resolveHashRoute("#formal", ["e4/000-baseline"])).toEqual({
+      section: "formal",
+    });
     expect(resolveHashRoute("#reviews", ["e4/000-baseline"])).toEqual({
       section: "reviews",
     });
@@ -185,6 +188,7 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(tabHashFor("tab-core", "e4/000-baseline")).toBe("#core");
     expect(tabHashFor("tab-codebase", null)).toBe("#codebase");
     expect(tabHashFor("tab-api", null)).toBe("#api");
+    expect(tabHashFor("tab-formal", null)).toBe("#formal");
     expect(tabHashFor("tab-reviews", null)).toBe("#reviews");
     expect(tabHashFor("scope-all", null)).toBeNull();
     for (const [tabId, activeCp, expected] of [
