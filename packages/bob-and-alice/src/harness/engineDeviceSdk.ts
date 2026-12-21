@@ -14,10 +14,7 @@ import {
 } from "./engineDeviceAuthFacade";
 import { createEngineDataFacades } from "./engineDeviceDataFacade";
 import { createEngineOrganizationsFacade } from "./engineDeviceOrgFacade";
-import {
-  setEngineSyncOnline,
-  syncLiveEngineCredentials,
-} from "./engineDeviceSyncControl";
+import { setEngineSyncOnline } from "./engineDeviceSyncControl";
 import type {
   EngineAuthFacadeDeps,
   EngineDeviceStorage,
@@ -123,14 +120,7 @@ export function assembleEngineSdk(input: {
   const unbindEnrollmentRetry = bindEngineDeferredEnrollmentRetry(
     engine,
     shell,
-    {
-      apiBaseUrl: origin,
-      onEnrolled: () => {
-        void syncLiveEngineCredentials(engine, shell, origin).catch(
-          () => undefined,
-        );
-      },
-    },
+    { apiBaseUrl: origin },
   );
 
   const dispose = () => {

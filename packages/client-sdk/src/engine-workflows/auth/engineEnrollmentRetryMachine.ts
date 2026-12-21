@@ -6,6 +6,7 @@ import {
   isEngineSyncHttpBusyError,
   WorkflowNotStartedError,
 } from "../engineRemoteWorkflowError";
+import type { DeferredEnrollmentTarget } from "./engineEnrollmentRetryBus";
 
 export const DEFAULT_DEFERRED_ENROLLMENT_RETRY_DELAYS_MS = [
   5_000, 15_000, 30_000,
@@ -18,6 +19,7 @@ export type EngineEnrollmentRetryState =
       readonly attempt: number;
       readonly requestId: number;
       readonly scopeKey: string;
+      readonly target: DeferredEnrollmentTarget;
     }
   | {
       readonly status: "retrying";
@@ -25,10 +27,12 @@ export type EngineEnrollmentRetryState =
       readonly onlineRequested: boolean;
       readonly requestId: number;
       readonly scopeKey: string;
+      readonly target: DeferredEnrollmentTarget;
     }
   | {
       readonly status: "awaitingOnline";
       readonly scopeKey: string;
+      readonly target: DeferredEnrollmentTarget;
     }
   | { readonly status: "disposed" };
 
@@ -38,12 +42,14 @@ export type EngineEnrollmentRetryEvent =
       readonly nextRequestId: number;
       readonly online: boolean;
       readonly scopeKey: string;
+      readonly target: DeferredEnrollmentTarget;
       readonly type: "schedule";
     }
   | {
       readonly maxAttempts: number;
       readonly nextRequestId: number;
       readonly scopeKey: string;
+      readonly target: DeferredEnrollmentTarget;
       readonly type: "network_online";
     }
   | { readonly type: "network_offline" }
@@ -84,6 +90,16 @@ const TRANSIENT_ENGINE_ERROR_PREFIXES = [
   "port unavailable:",
   "storage busy:",
 ] as const;
+
+function sameTargetHead(
+  left: DeferredEnrollmentTarget,
+  right: DeferredEnrollmentTarget,
+): boolean {
+  return (
+    left.serverHeadHash === right.serverHeadHash &&
+    left.serverHeadVersion === right.serverHeadVersion
+  );
+}
 
 function isRetryableHttpStatus(
   status: number,
@@ -146,16 +162,23 @@ function transitionSchedule(
     (state.status === "waiting" || state.status === "retrying") &&
     state.scopeKey === event.scopeKey
   ) {
-    return state;
+    return sameTargetHead(state.target, event.target)
+      ? state
+      : { ...state, target: event.target };
   }
   if (!event.online || event.maxAttempts <= 0) {
-    return { scopeKey: event.scopeKey, status: "awaitingOnline" };
+    return {
+      scopeKey: event.scopeKey,
+      status: "awaitingOnline",
+      target: event.target,
+    };
   }
   return {
     attempt: 1,
     requestId: event.nextRequestId,
     scopeKey: event.scopeKey,
     status: "waiting",
+    target: event.target,
   };
 }
 
@@ -176,10 +199,13 @@ function transitionNetworkOnline(
       requestId: event.nextRequestId,
       scopeKey: event.scopeKey,
       status: "retrying",
+      target: event.target,
     };
   }
   if (state.status === "retrying" && state.scopeKey === event.scopeKey) {
-    return state.onlineRequested ? state : { ...state, onlineRequested: true };
+    return state.onlineRequested && sameTargetHead(state.target, event.target)
+      ? state
+      : { ...state, onlineRequested: true, target: event.target };
   }
   return state;
 }
@@ -196,7 +222,11 @@ function transitionRetrySettled(
   }
   if (!event.retryAgain) return { status: "idle" };
   if (!event.online) {
-    return { scopeKey: state.scopeKey, status: "awaitingOnline" };
+    return {
+      scopeKey: state.scopeKey,
+      status: "awaitingOnline",
+      target: state.target,
+    };
   }
   if (state.onlineRequested) {
     return {
@@ -205,25 +235,32 @@ function transitionRetrySettled(
       requestId: event.nextRequestId,
       scopeKey: state.scopeKey,
       status: "retrying",
+      target: state.target,
     };
   }
   const nextAttempt = state.attempt + 1;
   if (nextAttempt > event.maxAttempts) {
-    return { scopeKey: state.scopeKey, status: "awaitingOnline" };
+    return {
+      scopeKey: state.scopeKey,
+      status: "awaitingOnline",
+      target: state.target,
+    };
   }
   return {
     attempt: nextAttempt,
     requestId: event.nextRequestId,
     scopeKey: state.scopeKey,
     status: "waiting",
+    target: state.target,
   };
 }
 
 /**
  * Pure transition for bounded deferred device-enrollment retries within a
- * session. Deduplicates concurrent schedules for the active scope, ignores
- * stale timer/settlement completions, pauses timers while offline, and retries
- * immediately when connectivity returns.
+ * session. Deduplicates concurrent schedules for the active scope, carries the
+ * latest target head inside each active state, ignores stale completions,
+ * pauses timers while offline, and retries immediately when connectivity
+ * returns.
  */
 export function transitionEngineEnrollmentRetry(
   state: EngineEnrollmentRetryState,
@@ -239,7 +276,11 @@ export function transitionEngineEnrollmentRetry(
       return transitionSchedule(state, event);
     case "network_offline":
       return state.status === "waiting"
-        ? { scopeKey: state.scopeKey, status: "awaitingOnline" }
+        ? {
+            scopeKey: state.scopeKey,
+            status: "awaitingOnline",
+            target: state.target,
+          }
         : state;
     case "network_online":
       return transitionNetworkOnline(state, event);
@@ -251,6 +292,7 @@ export function transitionEngineEnrollmentRetry(
             requestId: state.requestId,
             scopeKey: state.scopeKey,
             status: "retrying",
+            target: state.target,
           }
         : state;
     case "retry_settled":

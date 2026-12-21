@@ -18,6 +18,7 @@ const listenersByClient = new WeakMap<
   EngineClient,
   Set<DeferredEnrollmentListener>
 >();
+const enrollmentChainByClient = new WeakMap<EngineClient, Promise<void>>();
 
 function notify(
   client: EngineClient,
@@ -26,6 +27,40 @@ function notify(
   for (const listener of listenersByClient.get(client) ?? []) {
     listener(target);
   }
+}
+
+/**
+ * Serializes `enrollDevice` attempts on one `EngineClient` so a post-login or
+ * post-renewal enrollment never races a timed deferred retry.
+ */
+export function runSerializedClientEnrollment<T>(
+  client: EngineClient,
+  work: () => Promise<T>,
+): Promise<T> {
+  const prev = enrollmentChainByClient.get(client) ?? Promise.resolve();
+  const next = prev.then(work, work);
+  const settled = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  enrollmentChainByClient.set(client, settled);
+  return next;
+}
+
+/** Whether a persisted enrolled row already matches the login response's head. */
+export function isEnrollmentCurrentForHead(
+  enrollment: {
+    readonly chainStateHash: string;
+    readonly chainVersion: number;
+  },
+  serverHeadHash: string | null,
+  serverHeadVersion: number | null,
+): boolean {
+  if (!serverHeadHash) return true;
+  if (enrollment.chainStateHash !== serverHeadHash) return false;
+  return (
+    serverHeadVersion === null || enrollment.chainVersion === serverHeadVersion
+  );
 }
 
 /** Records a transiently failed enrollment so a bound follower can retry it. */

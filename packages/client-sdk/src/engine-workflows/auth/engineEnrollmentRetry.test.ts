@@ -47,9 +47,14 @@ type EnrollAnswer =
       readonly status?: number | undefined;
     };
 
-function createEnrollmentTestEngine(answers: EnrollAnswer[]) {
+function createEnrollmentTestEngine(
+  answers: EnrollAnswer[],
+  options?: { readonly onEnroll?: () => Promise<void> },
+) {
   let enrollmentStatus: "enrolled" | "pending" | "removed" | null = null;
   let enrollCalls = 0;
+  let inFlightEnrolls = 0;
+  let maxConcurrentEnrolls = 0;
   let nextId = 1;
   const activeStatus = {
     authenticated: true,
@@ -79,60 +84,69 @@ function createEnrollmentTestEngine(answers: EnrollAnswer[]) {
         command.input.operation === "enrollDevice"
       ) {
         enrollCalls += 1;
-        const answer = answers.shift() ?? { kind: "enrolled" };
-        if (answer.kind === "enrolled") {
-          enrollmentStatus = "enrolled";
-          return {
-            kind: "syncStatus" as const,
-            status: {
-              ...activeStatus,
-              lastWorkflowResult: {
-                data: {
-                  chainStateHash: "head-1",
-                  chainVersion: 1,
-                  deviceId: "dev-1",
-                  keyEpochCount: 1,
-                  outcome: "enrolled",
+        inFlightEnrolls += 1;
+        maxConcurrentEnrolls = Math.max(maxConcurrentEnrolls, inFlightEnrolls);
+        try {
+          await options?.onEnroll?.();
+          const answer = answers.shift() ?? { kind: "enrolled" };
+          if (answer.kind === "enrolled") {
+            enrollmentStatus = "enrolled";
+            return {
+              kind: "syncStatus" as const,
+              status: {
+                ...activeStatus,
+                lastWorkflowResult: {
+                  data: {
+                    chainStateHash: "head-1",
+                    chainVersion: 1,
+                    deviceId: "dev-1",
+                    keyEpochCount: 1,
+                    outcome: "enrolled",
+                  },
+                  kind: "remoteAuthWorkflow" as const,
+                  ok: true as const,
+                  operation: "enrollDevice",
+                  requestId: nextId++,
                 },
-                kind: "remoteAuthWorkflow" as const,
-                ok: true as const,
-                operation: "enrollDevice",
-                requestId: nextId++,
               },
-            },
-          };
-        }
-        if (answer.kind === "removed") {
-          enrollmentStatus = "removed";
+            };
+          }
+          if (answer.kind === "removed") {
+            enrollmentStatus = "removed";
+            return {
+              kind: "syncStatus" as const,
+              status: {
+                ...activeStatus,
+                lastWorkflowResult: {
+                  data: { deviceId: "dev-1", outcome: "removed" },
+                  kind: "remoteAuthWorkflow" as const,
+                  ok: true as const,
+                  operation: "enrollDevice",
+                  requestId: nextId++,
+                },
+              },
+            };
+          }
           return {
             kind: "syncStatus" as const,
             status: {
               ...activeStatus,
               lastWorkflowResult: {
-                data: { deviceId: "dev-1", outcome: "removed" },
+                error: answer.error,
+                ...(answer.errorCode ? { errorCode: answer.errorCode } : {}),
                 kind: "remoteAuthWorkflow" as const,
-                ok: true as const,
+                ok: false as const,
                 operation: "enrollDevice",
                 requestId: nextId++,
+                ...(answer.status !== undefined
+                  ? { status: answer.status }
+                  : {}),
               },
             },
           };
+        } finally {
+          inFlightEnrolls -= 1;
         }
-        return {
-          kind: "syncStatus" as const,
-          status: {
-            ...activeStatus,
-            lastWorkflowResult: {
-              error: answer.error,
-              ...(answer.errorCode ? { errorCode: answer.errorCode } : {}),
-              kind: "remoteAuthWorkflow" as const,
-              ok: false as const,
-              operation: "enrollDevice",
-              requestId: nextId++,
-              ...(answer.status !== undefined ? { status: answer.status } : {}),
-            },
-          },
-        };
       }
       throw new Error(`unexpected command: ${command.method}`);
     },
@@ -143,8 +157,11 @@ function createEnrollmentTestEngine(answers: EnrollAnswer[]) {
     get enrollCalls() {
       return enrollCalls;
     },
-    setEnrollmentStatus(status: "enrolled" | "pending" | "removed" | null) {
-      enrollmentStatus = status;
+    get enrollmentStatus() {
+      return enrollmentStatus;
+    },
+    get maxConcurrentEnrolls() {
+      return maxConcurrentEnrolls;
     },
   };
 }
@@ -158,214 +175,189 @@ async function waitFor(predicate: () => boolean, label: string) {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function enrollRoot(
+  client: EngineClient,
+  tearleads: Awaited<ReturnType<typeof createRootShell>>,
+  token = "tok-1",
+) {
+  return ensureRootLoginDeviceEnrolled({
+    apiBaseUrl: API_BASE_URL,
+    client,
+    data: { token, userId: USER_ID },
+    signingFingerprint: tearleads.identity.signingFingerprint,
+    tearleads,
+  });
+}
+
+async function setupFailedLoginCase(params: {
+  readonly answers: EnrollAnswer[];
+  readonly delaysMs: readonly number[];
+  readonly expectedError: string;
+  readonly onEnroll?: () => Promise<void>;
+}) {
+  const tearleads = await createRootShell();
+  const engine = createEnrollmentTestEngine(
+    params.answers,
+    params.onEnroll ? { onEnroll: params.onEnroll } : undefined,
+  );
+  cleanups.push(
+    bindEngineDeferredEnrollmentRetry(engine.client, tearleads, {
+      apiBaseUrl: API_BASE_URL,
+      delaysMs: params.delaysMs,
+    }),
+  );
+  await expect(enrollRoot(engine.client, tearleads)).rejects.toThrow(
+    params.expectedError,
+  );
+  tearleads.session.setContext({
+    authToken: "tok-1",
+    isAuthenticated: true,
+    userId: USER_ID,
+  });
+  return { engine, tearleads };
+}
+
+function bounceOnline(tearleads: Awaited<ReturnType<typeof createRootShell>>) {
+  tearleads.network.setOnline(false);
+  tearleads.network.setOnline(true);
+}
+
 describe("bindEngineDeferredEnrollmentRetry", () => {
   test("retries transiently failed enrollment on backoff after login authenticates the session", async () => {
-    const tearleads = await createRootShell();
-    const engine = createEnrollmentTestEngine([
-      { error: "service unavailable", kind: "error", status: 503 },
-      { error: "network request failed: drop", kind: "error" },
-      { kind: "enrolled" },
-    ]);
-    let enrolledCount = 0;
-    cleanups.push(
-      bindEngineDeferredEnrollmentRetry(engine.client, tearleads, {
-        apiBaseUrl: API_BASE_URL,
-        delaysMs: [15, 15, 15],
-        onEnrolled: () => {
-          enrolledCount += 1;
-        },
-      }),
-    );
-
-    // Mirrors finalizeEngineLogin: enrollment runs right before applyAuthenticatedEngineSession.
-    await expect(
-      ensureRootLoginDeviceEnrolled({
-        apiBaseUrl: API_BASE_URL,
-        client: engine.client,
-        data: { token: "tok-1", userId: USER_ID },
-        signingFingerprint: tearleads.identity.signingFingerprint,
-        tearleads,
-      }),
-    ).rejects.toThrow("service unavailable");
+    const { engine, tearleads } = await setupFailedLoginCase({
+      answers: [
+        { error: "service unavailable", kind: "error", status: 503 },
+        { error: "network request failed: drop", kind: "error" },
+        { kind: "enrolled" },
+      ],
+      delaysMs: [15, 15, 15],
+      expectedError: "service unavailable",
+    });
     expect(engine.enrollCalls).toBe(1);
 
-    tearleads.session.setContext({
-      authToken: "tok-1",
-      isAuthenticated: true,
-      userId: USER_ID,
-    });
-
-    await waitFor(() => enrolledCount === 1, "deferred enrollment to succeed");
+    await waitFor(
+      () => engine.enrollmentStatus === "enrolled",
+      "deferred enrollment to succeed",
+    );
     expect(engine.enrollCalls).toBe(3);
 
     // Once enrolled, network reconnect sends zero additional requests.
-    tearleads.network.setOnline(false);
-    tearleads.network.setOnline(true);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    bounceOnline(tearleads);
+    await pause(40);
     expect(engine.enrollCalls).toBe(3);
   });
 
   test("retries immediately when network returns after bounded timer attempts are exhausted", async () => {
-    const tearleads = await createRootShell();
-    const engine = createEnrollmentTestEngine([
-      { error: "503 #1", kind: "error", status: 503 },
-      { error: "503 #2", kind: "error", status: 503 },
-      { kind: "enrolled" },
-    ]);
-    let enrolledCount = 0;
-    cleanups.push(
-      bindEngineDeferredEnrollmentRetry(engine.client, tearleads, {
-        apiBaseUrl: API_BASE_URL,
-        delaysMs: [15],
-        onEnrolled: () => {
-          enrolledCount += 1;
-        },
-      }),
-    );
-
-    await expect(
-      ensureRootLoginDeviceEnrolled({
-        apiBaseUrl: API_BASE_URL,
-        client: engine.client,
-        data: { token: "tok-1", userId: USER_ID },
-        signingFingerprint: tearleads.identity.signingFingerprint,
-        tearleads,
-      }),
-    ).rejects.toThrow("503 #1");
-    tearleads.session.setContext({
-      authToken: "tok-1",
-      isAuthenticated: true,
-      userId: USER_ID,
+    const { engine, tearleads } = await setupFailedLoginCase({
+      answers: [
+        { error: "503 #1", kind: "error", status: 503 },
+        { error: "503 #2", kind: "error", status: 503 },
+        { kind: "enrolled" },
+      ],
+      delaysMs: [15],
+      expectedError: "503 #1",
     });
 
     await waitFor(
       () => engine.enrollCalls === 2,
       "single timed retry to finish",
     );
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await pause(50);
     expect(engine.enrollCalls).toBe(2);
-    expect(enrolledCount).toBe(0);
+    expect(engine.enrollmentStatus).toBeNull();
 
-    // Network drops and returns -> immediate retry enrolls the device.
-    tearleads.network.setOnline(false);
-    tearleads.network.setOnline(true);
-    await waitFor(() => enrolledCount === 1, "reconnect retry to succeed");
+    bounceOnline(tearleads);
+    await waitFor(
+      () => engine.enrollmentStatus === "enrolled",
+      "reconnect retry to succeed",
+    );
     expect(engine.enrollCalls).toBe(3);
   });
 
-  test("never retries after a permanent refusal", async () => {
-    const tearleads = await createRootShell();
-    const engine = createEnrollmentTestEngine([
-      { error: "forbidden", kind: "error", status: 403 },
-    ]);
-    cleanups.push(
-      bindEngineDeferredEnrollmentRetry(engine.client, tearleads, {
-        apiBaseUrl: API_BASE_URL,
-        delaysMs: [10, 10],
-      }),
-    );
-
-    await expect(
-      ensureRootLoginDeviceEnrolled({
-        apiBaseUrl: API_BASE_URL,
-        client: engine.client,
-        data: { token: "tok-1", userId: USER_ID },
-        signingFingerprint: tearleads.identity.signingFingerprint,
-        tearleads,
-      }),
-    ).rejects.toThrow("forbidden");
-    tearleads.session.setContext({
-      authToken: "tok-1",
-      isAuthenticated: true,
-      userId: USER_ID,
+  test("serializes a deferred retry against an overlapping ensureRootLoginDeviceEnrolled call", async () => {
+    const gate: { release: () => void } = { release: () => {} };
+    let call = 0;
+    const { engine, tearleads } = await setupFailedLoginCase({
+      answers: [
+        { error: "503 #1", kind: "error", status: 503 },
+        { kind: "enrolled" },
+        { kind: "enrolled" },
+      ],
+      delaysMs: [15],
+      expectedError: "503 #1",
+      async onEnroll() {
+        call += 1;
+        if (call === 2) {
+          await new Promise<void>((resolve) => {
+            gate.release = resolve;
+          });
+        }
+      },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    tearleads.network.setOnline(false);
-    tearleads.network.setOnline(true);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    // Start a host-renewal enrollment while the 15ms retry timer is armed.
+    const renewal = enrollRoot(engine.client, tearleads, "tok-2");
+    await pause(40);
+    expect(engine.maxConcurrentEnrolls).toBe(1);
+    gate.release();
+    await renewal;
+    await pause(40);
+
+    // Deferred retry waited for renewal, saw `enrolled`, and made no duplicate enrollDevice call.
+    expect(engine.maxConcurrentEnrolls).toBe(1);
+    expect(engine.enrollCalls).toBe(2);
+  });
+
+  test("never retries after a permanent refusal", async () => {
+    const { engine, tearleads } = await setupFailedLoginCase({
+      answers: [{ error: "forbidden", kind: "error", status: 403 }],
+      delaysMs: [10, 10],
+      expectedError: "forbidden",
+    });
+
+    await pause(60);
+    bounceOnline(tearleads);
+    await pause(40);
     expect(engine.enrollCalls).toBe(1);
   });
 
   test("never retries or enrolls a device that was removed", async () => {
-    const tearleads = await createRootShell();
-    const engine = createEnrollmentTestEngine([
-      { error: "503 initial", kind: "error", status: 503 },
-      { kind: "removed" },
-    ]);
-    cleanups.push(
-      bindEngineDeferredEnrollmentRetry(engine.client, tearleads, {
-        apiBaseUrl: API_BASE_URL,
-        delaysMs: [10, 10],
-      }),
-    );
-
-    await expect(
-      ensureRootLoginDeviceEnrolled({
-        apiBaseUrl: API_BASE_URL,
-        client: engine.client,
-        data: { token: "tok-1", userId: USER_ID },
-        signingFingerprint: tearleads.identity.signingFingerprint,
-        tearleads,
-      }),
-    ).rejects.toThrow("503 initial");
-    tearleads.session.setContext({
-      authToken: "tok-1",
-      isAuthenticated: true,
-      userId: USER_ID,
+    const { engine, tearleads } = await setupFailedLoginCase({
+      answers: [
+        { error: "503 initial", kind: "error", status: 503 },
+        { kind: "removed" },
+      ],
+      delaysMs: [10, 10],
+      expectedError: "503 initial",
     });
 
     await waitFor(
       () => engine.enrollCalls === 2,
       "retry that discovers device removal",
     );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    tearleads.network.setOnline(false);
-    tearleads.network.setOnline(true);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await pause(50);
+    bounceOnline(tearleads);
+    await pause(40);
     expect(engine.enrollCalls).toBe(2);
 
-    // Calling ensureRootLoginDeviceEnrolled again on a removed row sends nothing.
-    await ensureRootLoginDeviceEnrolled({
-      apiBaseUrl: API_BASE_URL,
-      client: engine.client,
-      data: { token: "tok-1", userId: USER_ID },
-      signingFingerprint: tearleads.identity.signingFingerprint,
-      tearleads,
-    });
+    await enrollRoot(engine.client, tearleads);
     expect(engine.enrollCalls).toBe(2);
   });
 
   test("cancels pending retries on logout", async () => {
-    const tearleads = await createRootShell();
-    const engine = createEnrollmentTestEngine([
-      { error: "503 initial", kind: "error", status: 503 },
-      { kind: "enrolled" },
-    ]);
-    cleanups.push(
-      bindEngineDeferredEnrollmentRetry(engine.client, tearleads, {
-        apiBaseUrl: API_BASE_URL,
-        delaysMs: [40],
-      }),
-    );
-
-    await expect(
-      ensureRootLoginDeviceEnrolled({
-        apiBaseUrl: API_BASE_URL,
-        client: engine.client,
-        data: { token: "tok-1", userId: USER_ID },
-        signingFingerprint: tearleads.identity.signingFingerprint,
-        tearleads,
-      }),
-    ).rejects.toThrow("503 initial");
-    tearleads.session.setContext({
-      authToken: "tok-1",
-      isAuthenticated: true,
-      userId: USER_ID,
+    const { engine, tearleads } = await setupFailedLoginCase({
+      answers: [
+        { error: "503 initial", kind: "error", status: 503 },
+        { kind: "enrolled" },
+      ],
+      delaysMs: [40],
+      expectedError: "503 initial",
     });
     tearleads.session.logout();
 
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await pause(80);
     expect(engine.enrollCalls).toBe(1);
   });
 });

@@ -72,7 +72,7 @@ function createFakeClient(options: {
 
 describe("enableEngineTwoFactor", () => {
   test("wakes parked two-factor writes via syncNow(resetBackoff: true) after enabling", async () => {
-    const tearleads = await createShellWithRootKey();
+    const tearleads = createShellWithRootKey();
     const { client, dispatched } = createFakeClient({ enableOk: true });
 
     const codes = await enableEngineTwoFactor(client, tearleads, {
@@ -93,7 +93,7 @@ describe("enableEngineTwoFactor", () => {
   });
 
   test("returns recovery codes even when sync has not started yet", async () => {
-    const tearleads = await createShellWithRootKey();
+    const tearleads = createShellWithRootKey();
     const { client, dispatched } = createFakeClient({
       enableOk: true,
       syncNowError: new Error("sync_not_initialized"),
@@ -113,7 +113,7 @@ describe("enableEngineTwoFactor", () => {
   });
 
   test("does not dispatch syncNow when twoFactorEnable is refused", async () => {
-    const tearleads = await createShellWithRootKey();
+    const tearleads = createShellWithRootKey();
     const { client, dispatched } = createFakeClient({ enableOk: false });
 
     await expect(

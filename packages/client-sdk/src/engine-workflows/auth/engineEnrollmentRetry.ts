@@ -14,7 +14,9 @@ import {
 import {
   clearDeferredEnrollmentNeeded,
   type DeferredEnrollmentTarget,
+  isEnrollmentCurrentForHead,
   readDeferredEnrollmentNeeded,
+  runSerializedClientEnrollment,
   subscribeDeferredEnrollmentNeeded,
 } from "./engineEnrollmentRetryBus";
 import {
@@ -29,7 +31,6 @@ import {
 export interface DeferredEnrollmentRetryOptions {
   readonly apiBaseUrl: string;
   readonly delaysMs?: readonly number[] | undefined;
-  readonly onEnrolled?: (() => void) | undefined;
 }
 
 type EnrollmentRetryOutcome =
@@ -63,49 +64,39 @@ function matchesLiveSession(
   );
 }
 
-function enrollmentMatchesTarget(
-  enrollment: EngineDeviceEnrollmentSummary,
-  target: DeferredEnrollmentTarget,
-): boolean {
-  if (enrollment.status !== "enrolled") return false;
-  if (!target.serverHeadHash) return true;
-  if (enrollment.chainStateHash !== target.serverHeadHash) return false;
-  return (
-    target.serverHeadVersion === null ||
-    enrollment.chainVersion === target.serverHeadVersion
-  );
-}
-
 function checkStoredEnrollment(
   enrollment: EngineDeviceEnrollmentSummary | null,
   client: EngineClient,
   target: DeferredEnrollmentTarget,
-  onEnrolled: (() => void) | undefined,
 ): "enrolled" | "removed" | null {
   if (!enrollment) return null;
   if (enrollment.status === "removed") {
     clearDeferredEnrollmentNeeded(client, target.userId);
     return "removed";
   }
-  if (enrollmentMatchesTarget(enrollment, target)) {
+  if (
+    enrollment.status === "enrolled" &&
+    isEnrollmentCurrentForHead(
+      enrollment,
+      target.serverHeadHash,
+      target.serverHeadVersion,
+    )
+  ) {
     clearDeferredEnrollmentNeeded(client, target.userId);
-    onEnrolled?.();
     return "enrolled";
   }
   return null;
 }
 
-async function runSingleEnrollmentRetry(input: {
+async function executeEnrollmentRetryAttempt(input: {
   readonly apiBaseUrl: string;
   readonly apiOrigin: string;
   readonly client: EngineClient;
-  readonly onEnrolled: (() => void) | undefined;
   readonly signal: AbortSignal;
   readonly target: DeferredEnrollmentTarget;
   readonly tearleads: Tearleads;
 }): Promise<EnrollmentRetryOutcome> {
-  const { apiBaseUrl, apiOrigin, client, onEnrolled, signal, target } = input;
-  const { tearleads } = input;
+  const { apiBaseUrl, apiOrigin, client, signal, target, tearleads } = input;
   const isCurrent = () =>
     !signal.aborted && matchesLiveSession(target, apiOrigin, tearleads);
   const rootKeys = buildRootKeysFromIdentity(tearleads.identity);
@@ -122,7 +113,6 @@ async function runSingleEnrollmentRetry(input: {
         existing.enrollment,
         client,
         target,
-        onEnrolled,
       );
       if (settled) return settled;
     }
@@ -140,11 +130,9 @@ async function runSingleEnrollmentRetry(input: {
     );
     if (!isCurrent()) return "superseded";
     clearDeferredEnrollmentNeeded(client, target.userId);
-    if (readNonEmptyString(readRecordField(data, "outcome")) === "removed") {
-      return "removed";
-    }
-    onEnrolled?.();
-    return "enrolled";
+    return readNonEmptyString(readRecordField(data, "outcome")) === "removed"
+      ? "removed"
+      : "enrolled";
   } catch (error: unknown) {
     if (!isCurrent()) return "superseded";
     if (isRetryableEnrollmentError(error)) {
@@ -165,14 +153,12 @@ interface RetryDriverContext {
   readonly apiOrigin: string;
   readonly client: EngineClient;
   readonly delays: readonly number[];
-  readonly onEnrolled: (() => void) | undefined;
   readonly tearleads: Tearleads;
 }
 
 function createEnrollmentRetryDriver(ctx: RetryDriverContext) {
   let state: EngineEnrollmentRetryState = INITIAL_ENGINE_ENROLLMENT_RETRY_STATE;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let activeTarget: DeferredEnrollmentTarget | null = null;
   let attemptAbort: AbortController | null = null;
   let nextRequestId = 1;
 
@@ -193,60 +179,51 @@ function createEnrollmentRetryDriver(ctx: RetryDriverContext) {
     abortAttempt();
     const controller = new AbortController();
     attemptAbort = controller;
-    void runSingleEnrollmentRetry({
-      ...ctx,
-      signal: controller.signal,
-      target,
-    }).then((outcome) => {
-      if (attemptAbort === controller) attemptAbort = null;
-      apply(
-        {
-          maxAttempts: ctx.delays.length,
-          nextRequestId: nextRequestId++,
-          online: ctx.tearleads.network.online,
-          requestId,
-          retryAgain: outcome === "unavailable",
-          type: "retry_settled",
-        },
+    void runSerializedClientEnrollment(ctx.client, () =>
+      executeEnrollmentRetryAttempt({
+        ...ctx,
+        signal: controller.signal,
         target,
-      );
+      }),
+    ).then((outcome) => {
+      if (attemptAbort === controller) attemptAbort = null;
+      apply({
+        maxAttempts: ctx.delays.length,
+        nextRequestId: nextRequestId++,
+        online: ctx.tearleads.network.online,
+        requestId,
+        retryAgain: outcome === "unavailable",
+        type: "retry_settled",
+      });
     });
   };
-  const runNextEffect = (
-    previous: EngineEnrollmentRetryState,
-    next: EngineEnrollmentRetryState,
-    current: DeferredEnrollmentTarget,
-  ) => {
-    if (next.status === "waiting") {
-      const delayMs = ctx.delays[next.attempt - 1];
-      if (delayMs === undefined) return;
-      timer = setTimeout(() => {
-        timer = null;
-        apply({ requestId: next.requestId, type: "timer_fired" }, current);
-      }, delayMs);
-      return;
-    }
-    if (next.status !== "retrying") return;
-    if (previous.status === "retrying" && previous.requestId === next.requestId)
-      return;
-    startAttempt(current, next.requestId);
+  const armTimer = (attempt: number, requestId: number) => {
+    cancelTimer();
+    const delayMs = ctx.delays[attempt - 1];
+    if (delayMs === undefined) return;
+    timer = setTimeout(() => {
+      timer = null;
+      apply({ requestId, type: "timer_fired" });
+    }, delayMs);
   };
-  const apply = (
-    event: EngineEnrollmentRetryEvent,
-    target?: DeferredEnrollmentTarget | null,
-  ) => {
+  const apply = (event: EngineEnrollmentRetryEvent) => {
     const previous = state;
     const next = transitionEngineEnrollmentRetry(previous, event);
     if (next === previous) return;
     state = next;
-    cancelTimer();
+    if (next.status !== "waiting") cancelTimer();
     if (next.status !== "retrying") abortAttempt();
-    if (next.status === "idle" || next.status === "disposed") {
-      activeTarget = null;
-      return;
+    const sameRequest =
+      previous.status === next.status &&
+      "requestId" in previous &&
+      "requestId" in next &&
+      previous.requestId === next.requestId;
+    if (sameRequest) return;
+    if (next.status === "waiting") {
+      armTimer(next.attempt, next.requestId);
+    } else if (next.status === "retrying") {
+      startAttempt(next.target, next.requestId);
     }
-    if (target) activeTarget = target;
-    if (activeTarget) runNextEffect(previous, next, activeTarget);
   };
   return {
     apply,
@@ -275,7 +252,6 @@ export function bindEngineDeferredEnrollmentRetry(
     apiOrigin,
     client,
     delays,
-    onEnrolled: options.onEnrolled,
     tearleads,
   });
   let wasAuthenticated = tearleads.session.isAuthenticated;
@@ -286,16 +262,14 @@ export function bindEngineDeferredEnrollmentRetry(
       if (!driver.isIdle()) driver.apply({ type: "reset" });
       return;
     }
-    driver.apply(
-      {
-        maxAttempts: delays.length,
-        nextRequestId: driver.nextId(),
-        online: tearleads.network.online,
-        scopeKey: targetScopeKey(target),
-        type: "schedule",
-      },
+    driver.apply({
+      maxAttempts: delays.length,
+      nextRequestId: driver.nextId(),
+      online: tearleads.network.online,
+      scopeKey: targetScopeKey(target),
       target,
-    );
+      type: "schedule",
+    });
   };
 
   const onSessionOrIdentityChange = () => {
@@ -324,15 +298,13 @@ export function bindEngineDeferredEnrollmentRetry(
     if (previouslyOnline) return;
     const pending = readDeferredEnrollmentNeeded(client);
     if (pending && matchesLiveSession(pending, apiOrigin, tearleads)) {
-      driver.apply(
-        {
-          maxAttempts: delays.length,
-          nextRequestId: driver.nextId(),
-          scopeKey: targetScopeKey(pending),
-          type: "network_online",
-        },
-        pending,
-      );
+      driver.apply({
+        maxAttempts: delays.length,
+        nextRequestId: driver.nextId(),
+        scopeKey: targetScopeKey(pending),
+        target: pending,
+        type: "network_online",
+      });
     }
   };
 

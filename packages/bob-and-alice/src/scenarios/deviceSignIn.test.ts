@@ -301,7 +301,8 @@ test("a failed initial enrollment retries in the same session, and a permanent r
   }
 
   // Case 2: initial PUT /auth/device-state gets a permanent 403 refusal.
-  // Neither backoff nor a network return retries it.
+  // A network return does not retry it (bounded timer silence is covered by
+  // `engineEnrollmentRetry.test.ts`).
   const refusedPhone = await world.openBlankDevice("alice-enroll-refused");
   try {
     const attempts = overrideDeviceStatePut(

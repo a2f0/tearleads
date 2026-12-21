@@ -5,6 +5,7 @@ import {
   EngineRemoteWorkflowError,
   WorkflowNotStartedError,
 } from "../engineRemoteWorkflowError";
+import type { DeferredEnrollmentTarget } from "./engineEnrollmentRetryBus";
 import {
   DEFAULT_DEFERRED_ENROLLMENT_RETRY_DELAYS_MS,
   INITIAL_ENGINE_ENROLLMENT_RETRY_STATE,
@@ -12,11 +13,26 @@ import {
   transitionEngineEnrollmentRetry,
 } from "./engineEnrollmentRetryMachine";
 
+function makeTarget(
+  userId: string,
+  serverHeadHash: string | null = "head-1",
+  serverHeadVersion: number | null = 1,
+): DeferredEnrollmentTarget {
+  return {
+    apiOrigin: "https://api.example.test",
+    serverHeadHash,
+    serverHeadVersion,
+    signingFingerprint: `fp-${userId}`,
+    userId,
+  };
+}
+
 describe("transitionEngineEnrollmentRetry", () => {
   test("retries boundedly through backoff attempts and parks in awaitingOnline", () => {
     expect(DEFAULT_DEFERRED_ENROLLMENT_RETRY_DELAYS_MS).toEqual([
       5_000, 15_000, 30_000,
     ]);
+    const target = makeTarget("alice");
     let state = transitionEngineEnrollmentRetry(
       INITIAL_ENGINE_ENROLLMENT_RETRY_STATE,
       {
@@ -24,6 +40,7 @@ describe("transitionEngineEnrollmentRetry", () => {
         nextRequestId: 1,
         online: true,
         scopeKey: "scope-a",
+        target,
         type: "schedule",
       },
     );
@@ -32,6 +49,7 @@ describe("transitionEngineEnrollmentRetry", () => {
       requestId: 1,
       scopeKey: "scope-a",
       status: "waiting",
+      target,
     });
 
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -46,6 +64,7 @@ describe("transitionEngineEnrollmentRetry", () => {
         requestId,
         scopeKey: "scope-a",
         status: "retrying",
+        target,
       });
       state = transitionEngineEnrollmentRetry(state, {
         maxAttempts: 3,
@@ -61,16 +80,22 @@ describe("transitionEngineEnrollmentRetry", () => {
           requestId: attempt + 1,
           scopeKey: "scope-a",
           status: "waiting",
+          target,
         });
       }
     }
     expect(state).toEqual({
       scopeKey: "scope-a",
       status: "awaitingOnline",
+      target,
     });
   });
 
-  test("deduplicates concurrent schedules and ignores stale completions after scope change", () => {
+  test("deduplicates concurrent schedules, updates newer heads, and ignores stale completions", () => {
+    const targetA1 = makeTarget("alice", "head-1", 1);
+    const targetA2 = makeTarget("alice", "head-2", 2);
+    const targetB = makeTarget("bob", "head-9", 9);
+
     let state = transitionEngineEnrollmentRetry(
       INITIAL_ENGINE_ENROLLMENT_RETRY_STATE,
       {
@@ -78,9 +103,37 @@ describe("transitionEngineEnrollmentRetry", () => {
         nextRequestId: 1,
         online: true,
         scopeKey: "scope-a",
+        target: targetA1,
         type: "schedule",
       },
     );
+    // Same head is a strict no-op; newer head updates target while keeping attempt/requestId.
+    expect(
+      transitionEngineEnrollmentRetry(state, {
+        maxAttempts: 2,
+        nextRequestId: 99,
+        online: true,
+        scopeKey: "scope-a",
+        target: targetA1,
+        type: "schedule",
+      }),
+    ).toBe(state);
+    state = transitionEngineEnrollmentRetry(state, {
+      maxAttempts: 2,
+      nextRequestId: 99,
+      online: true,
+      scopeKey: "scope-a",
+      target: targetA2,
+      type: "schedule",
+    });
+    expect(state).toEqual({
+      attempt: 1,
+      requestId: 1,
+      scopeKey: "scope-a",
+      status: "waiting",
+      target: targetA2,
+    });
+
     state = transitionEngineEnrollmentRetry(state, {
       requestId: 1,
       type: "timer_fired",
@@ -92,6 +145,7 @@ describe("transitionEngineEnrollmentRetry", () => {
       nextRequestId: 2,
       online: true,
       scopeKey: "scope-a",
+      target: targetA2,
       type: "schedule",
     });
     expect(duplicate).toBe(state);
@@ -101,6 +155,7 @@ describe("transitionEngineEnrollmentRetry", () => {
       nextRequestId: 3,
       online: true,
       scopeKey: "scope-b",
+      target: targetB,
       type: "schedule",
     });
     expect(state).toEqual({
@@ -108,6 +163,7 @@ describe("transitionEngineEnrollmentRetry", () => {
       requestId: 3,
       scopeKey: "scope-b",
       status: "waiting",
+      target: targetB,
     });
 
     const afterLate = transitionEngineEnrollmentRetry(state, {
@@ -122,6 +178,7 @@ describe("transitionEngineEnrollmentRetry", () => {
   });
 
   test("pauses timers while offline and retries immediately when connectivity returns", () => {
+    const target = makeTarget("alice");
     let state = transitionEngineEnrollmentRetry(
       INITIAL_ENGINE_ENROLLMENT_RETRY_STATE,
       {
@@ -129,15 +186,21 @@ describe("transitionEngineEnrollmentRetry", () => {
         nextRequestId: 1,
         online: false,
         scopeKey: "scope-a",
+        target,
         type: "schedule",
       },
     );
-    expect(state).toEqual({ scopeKey: "scope-a", status: "awaitingOnline" });
+    expect(state).toEqual({
+      scopeKey: "scope-a",
+      status: "awaitingOnline",
+      target,
+    });
 
     state = transitionEngineEnrollmentRetry(state, {
       maxAttempts: 3,
       nextRequestId: 2,
       scopeKey: "scope-a",
+      target,
       type: "network_online",
     });
     expect(state).toEqual({
@@ -146,9 +209,9 @@ describe("transitionEngineEnrollmentRetry", () => {
       requestId: 2,
       scopeKey: "scope-a",
       status: "retrying",
+      target,
     });
 
-    // Transient failure on the reconnect attempt starts the timed backoff curve at attempt 1.
     state = transitionEngineEnrollmentRetry(state, {
       maxAttempts: 3,
       nextRequestId: 3,
@@ -162,19 +225,25 @@ describe("transitionEngineEnrollmentRetry", () => {
       requestId: 3,
       scopeKey: "scope-a",
       status: "waiting",
+      target,
     });
 
-    // Dropping offline cancels the timer without burning an attempt.
     state = transitionEngineEnrollmentRetry(state, { type: "network_offline" });
-    expect(state).toEqual({ scopeKey: "scope-a", status: "awaitingOnline" });
+    expect(state).toEqual({
+      scopeKey: "scope-a",
+      status: "awaitingOnline",
+      target,
+    });
   });
 
   test("does nothing on network_online while idle and stays idle after non-retryable settlement", () => {
+    const target = makeTarget("alice");
     expect(
       transitionEngineEnrollmentRetry(INITIAL_ENGINE_ENROLLMENT_RETRY_STATE, {
         maxAttempts: 3,
         nextRequestId: 1,
         scopeKey: "scope-a",
+        target,
         type: "network_online",
       }),
     ).toBe(INITIAL_ENGINE_ENROLLMENT_RETRY_STATE);
@@ -186,6 +255,7 @@ describe("transitionEngineEnrollmentRetry", () => {
         nextRequestId: 1,
         online: true,
         scopeKey: "scope-a",
+        target,
         type: "schedule",
       },
     );
@@ -208,12 +278,14 @@ describe("transitionEngineEnrollmentRetry", () => {
         maxAttempts: 3,
         nextRequestId: 3,
         scopeKey: "scope-a",
+        target,
         type: "network_online",
       }),
     ).toBe(state);
   });
 
   test("records a reconnect during an in-flight retry and absorbs everything after dispose", () => {
+    const target = makeTarget("alice");
     let state = transitionEngineEnrollmentRetry(
       INITIAL_ENGINE_ENROLLMENT_RETRY_STATE,
       {
@@ -221,6 +293,7 @@ describe("transitionEngineEnrollmentRetry", () => {
         nextRequestId: 1,
         online: true,
         scopeKey: "scope-a",
+        target,
         type: "schedule",
       },
     );
@@ -232,6 +305,7 @@ describe("transitionEngineEnrollmentRetry", () => {
       maxAttempts: 1,
       nextRequestId: 2,
       scopeKey: "scope-a",
+      target,
       type: "network_online",
     });
     expect(state).toEqual({
@@ -240,6 +314,7 @@ describe("transitionEngineEnrollmentRetry", () => {
       requestId: 1,
       scopeKey: "scope-a",
       status: "retrying",
+      target,
     });
     state = transitionEngineEnrollmentRetry(state, {
       maxAttempts: 1,
@@ -255,6 +330,7 @@ describe("transitionEngineEnrollmentRetry", () => {
       requestId: 3,
       scopeKey: "scope-a",
       status: "retrying",
+      target,
     });
 
     state = transitionEngineEnrollmentRetry(state, { type: "dispose" });
@@ -265,49 +341,39 @@ describe("transitionEngineEnrollmentRetry", () => {
         nextRequestId: 4,
         online: true,
         scopeKey: "scope-a",
+        target,
         type: "schedule",
       }),
     ).toBe(state);
   });
 });
 
+function remoteEnrollError(
+  message: string,
+  details?: { readonly errorCode?: string; readonly status?: number },
+): EngineRemoteWorkflowError {
+  return new EngineRemoteWorkflowError(message, {
+    operation: "enrollDevice",
+    ...details,
+  });
+}
+
 describe("isRetryableEnrollmentError", () => {
   test("accepts transient transport, 5xx, timeout, rate-limit, and device-state conflict errors", () => {
     const transient: unknown[] = [
-      new EngineRemoteWorkflowError("upstream down", {
-        operation: "enrollDevice",
-        status: 503,
-      }),
-      new EngineRemoteWorkflowError("gateway", {
-        operation: "enrollDevice",
-        status: 502,
-      }),
-      new EngineRemoteWorkflowError("timeout", {
-        operation: "enrollDevice",
-        status: 408,
-      }),
-      new EngineRemoteWorkflowError("slow down", {
-        operation: "enrollDevice",
-        status: 429,
-      }),
-      new EngineRemoteWorkflowError("conflict", {
+      remoteEnrollError("upstream down", { status: 503 }),
+      remoteEnrollError("gateway", { status: 502 }),
+      remoteEnrollError("timeout", { status: 408 }),
+      remoteEnrollError("slow down", { status: 429 }),
+      remoteEnrollError("conflict", {
         errorCode: "user_device_state_conflict",
-        operation: "enrollDevice",
         status: 409,
       }),
-      new EngineRemoteWorkflowError("network request failed: offline", {
-        operation: "enrollDevice",
-      }),
-      new EngineRemoteWorkflowError("storage busy: locked", {
-        operation: "enrollDevice",
-      }),
-      new EngineRemoteWorkflowError("diverged", {
-        errorCode: "replay_diverged",
-        operation: "enrollDevice",
-      }),
-      new EngineRemoteWorkflowError("offline cancel", {
+      remoteEnrollError("network request failed: offline"),
+      remoteEnrollError("storage busy: locked"),
+      remoteEnrollError("diverged", { errorCode: "replay_diverged" }),
+      remoteEnrollError("offline cancel", {
         errorCode: "logout_cancelled_outcome_unknown",
-        operation: "enrollDevice",
       }),
       new WorkflowNotStartedError("cancelled"),
       new EngineLostError("worker restarted"),
@@ -321,50 +387,26 @@ describe("isRetryableEnrollmentError", () => {
   test("rejects permanent refusals, removed devices, and keying/protocol errors", () => {
     const permanent: unknown[] = [
       new KeyingVerificationError("rollback", "device chain rollback"),
-      new EngineRemoteWorkflowError("removed", {
+      remoteEnrollError("removed", {
         errorCode: "device_removed",
-        operation: "enrollDevice",
         status: 403,
       }),
-      new EngineRemoteWorkflowError("suspended", {
+      remoteEnrollError("suspended", {
         errorCode: "account_suspended",
-        operation: "enrollDevice",
         status: 403,
       }),
-      new EngineRemoteWorkflowError("bad request", {
-        operation: "enrollDevice",
-        status: 400,
-      }),
-      new EngineRemoteWorkflowError("unauthorized", {
-        operation: "enrollDevice",
-        status: 401,
-      }),
-      new EngineRemoteWorkflowError("forbidden", {
-        operation: "enrollDevice",
-        status: 403,
-      }),
-      new EngineRemoteWorkflowError("not found", {
-        operation: "enrollDevice",
-        status: 404,
-      }),
-      new EngineRemoteWorkflowError("other conflict", {
+      remoteEnrollError("bad request", { status: 400 }),
+      remoteEnrollError("unauthorized", { status: 401 }),
+      remoteEnrollError("forbidden", { status: 403 }),
+      remoteEnrollError("not found", { status: 404 }),
+      remoteEnrollError("other conflict", {
         errorCode: "duplicate_device",
-        operation: "enrollDevice",
         status: 409,
       }),
-      new EngineRemoteWorkflowError("unprocessable", {
-        operation: "enrollDevice",
-        status: 422,
-      }),
-      new EngineRemoteWorkflowError("keying verification refused (Rollback)", {
-        operation: "enrollDevice",
-      }),
-      new EngineRemoteWorkflowError("protocol error: bad state", {
-        operation: "enrollDevice",
-      }),
-      new EngineRemoteWorkflowError("crypto error: invalid key", {
-        operation: "enrollDevice",
-      }),
+      remoteEnrollError("unprocessable", { status: 422 }),
+      remoteEnrollError("keying verification refused (Rollback)"),
+      remoteEnrollError("protocol error: bad state"),
+      remoteEnrollError("crypto error: invalid key"),
       new Error("unexpected invariant failure"),
     ];
     for (const error of permanent) {

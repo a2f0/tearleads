@@ -25,7 +25,9 @@ import {
 } from "./engineAuthSessionHelpers";
 import {
   clearDeferredEnrollmentNeeded,
+  isEnrollmentCurrentForHead,
   reportDeferredEnrollmentNeeded,
+  runSerializedClientEnrollment,
 } from "./engineEnrollmentRetryBus";
 import { isRetryableEnrollmentError } from "./engineEnrollmentRetryMachine";
 import {
@@ -319,21 +321,6 @@ export async function renewSessionViaEngine(
   return { context, status: "renewed" };
 }
 
-function isEnrollmentCurrentForLogin(
-  enrollment: {
-    readonly chainStateHash: string;
-    readonly chainVersion: number;
-  },
-  serverHeadHash: string | null,
-  serverHeadVersion: number | null,
-): boolean {
-  if (!serverHeadHash) return true;
-  if (enrollment.chainStateHash !== serverHeadHash) return false;
-  return (
-    serverHeadVersion === null || enrollment.chainVersion === serverHeadVersion
-  );
-}
-
 async function runRootDeviceEnrollment(input: {
   readonly apiOrigin: string;
   readonly client: EngineClient;
@@ -410,7 +397,7 @@ export async function ensureRootLoginDeviceEnrolled(input: {
   const inFlight = rootLoginEnrollmentInFlight.get(input.client);
   if (inFlight) return inFlight;
 
-  const run = (async () => {
+  const run = runSerializedClientEnrollment(input.client, async () => {
     const existing = await input.client
       .dispatch({
         identityTrustDomain: apiOrigin,
@@ -432,7 +419,7 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       typeof rawVersion === "number" ? rawVersion : null;
     if (
       enrollment?.status === "enrolled" &&
-      isEnrollmentCurrentForLogin(enrollment, serverHeadHash, serverHeadVersion)
+      isEnrollmentCurrentForHead(enrollment, serverHeadHash, serverHeadVersion)
     ) {
       clearDeferredEnrollmentNeeded(input.client, userId);
       return;
@@ -450,7 +437,7 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       token,
       userId,
     });
-  })().finally(() => {
+  }).finally(() => {
     if (rootLoginEnrollmentInFlight.get(input.client) === run) {
       rootLoginEnrollmentInFlight.delete(input.client);
     }
