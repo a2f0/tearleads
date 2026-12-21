@@ -270,4 +270,21 @@ describe("renderEngineWorkerSections", () => {
     expect(html).not.toContain('id="core-wasm-crates"');
     expect(renderEngineWorkerSections({ ...ledger, checkpoints: [] })).toBe("");
   });
+
+  test("formats sub-KiB stack deltas in bytes", () => {
+    const tiny = parseEngineWorkerLedger(
+      {
+        schemaVersion: 1,
+        updatedAt: "now",
+        checkpoints: [
+          checkpoint("000-a", 3_000_000),
+          checkpoint("001-b", 3_000_040),
+        ],
+      },
+      "tiny",
+    );
+    expect(renderEngineWorkerSections(tiny)).toContain(
+      '<span class="badge badge-bad">+40 B</span>',
+    );
+  });
 });

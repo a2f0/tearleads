@@ -56,5 +56,6 @@ bun run perf:engine-worker:record -- --id <NNN-slug> --label '<what changed>' \
 ```
 
 The recorder refuses a duplicate or malformed id, a report without the fields
-the site reads, and a WASM report without symbols or per-crate gzip sizes. Ship
+the site reads, and WASM size output without symbols, stripped sizes, or
+per-crate gzip sizes. Ship
 the updated ledger through `ship-pr`, then deploy the metrics site.

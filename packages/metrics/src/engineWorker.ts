@@ -8,7 +8,7 @@
 import { readFile } from "node:fs/promises";
 import { field, requireNumber, requireRecord, requireString } from "./rustCore";
 
-export const ENGINE_WORKER_LEDGER_SCHEMA_VERSION = 1 as const;
+const ENGINE_WORKER_LEDGER_SCHEMA_VERSION = 1 as const;
 
 export interface LatencySummary {
   readonly medianMs: number;

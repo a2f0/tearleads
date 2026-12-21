@@ -88,6 +88,19 @@ export function parseRecordArgs(
   defaultLedgerPath: string,
 ): RecordOptions {
   const { values, help } = readFlagValues(argv);
+  if (help) {
+    return {
+      help,
+      id: "",
+      label: "",
+      pr: undefined,
+      benchPath: "",
+      coreWasmPath: undefined,
+      engineWasmPath: undefined,
+      ledgerPath: defaultLedgerPath,
+      top: DEFAULT_TOP_CRATES,
+    };
+  }
   const path = (flag: ValueFlag): string | undefined => {
     const value = values.get(flag);
     return value === undefined ? undefined : resolve(baseDir, value);
@@ -95,7 +108,7 @@ export function parseRecordArgs(
   const id = values.get("--id") ?? "";
   const label = values.get("--label") ?? "";
   const benchPath = path("--bench") ?? "";
-  if (!help && (id === "" || label === "" || benchPath === "")) {
+  if (id === "" || label === "" || benchPath === "") {
     throw new Error("--id, --label, and --bench are required");
   }
   const coreWasmPath = path("--core-wasm");

@@ -17,9 +17,22 @@ function sampleReport(revision = "abc1234"): Record<string, unknown> {
     schemaVersion: 1,
     recordedAt: "2026-12-20T00:00:00.000Z",
     revision,
-    browsers: [{ browser: "chromium" }],
+    environment: { bunVersion: "1.4.3", platform: "darwin", arch: "arm64" },
+    config: { coldRuns: 5 },
+    browsers: [
+      {
+        browser: "chromium",
+        browserVersion: "156.0",
+        engineWorker: {
+          coldInit: {},
+          queries: {},
+          transactions: {},
+          memory: {},
+        },
+      },
+    ],
     bundleSizes: {
-      assets: [],
+      assets: [{ label: "engine-worker.js", rawBytes: 10, gzipBytes: 5 }],
       totals: { engineWorkerBundle: { rawBytes: 10, gzipBytes: 5 } },
     },
   };
@@ -110,16 +123,20 @@ describe("engine-worker ledger", () => {
   test("rejects WASM reports without symbols or per-crate gzip", () => {
     expect(() =>
       attributionFromWasmSizeJson(wasmSizeJson(false), "core", 5, "core.json"),
-    ).toThrow("--symbols");
+    ).toThrow("lacks symbols or stripped sizes");
+    const bareReport = {
+      hasNameSection: true,
+      rawBytes: 1,
+      gzipBytes: 1,
+      codeBytes: 1,
+      crateGroups: [{ crateGroup: "std", functionCount: 1, bytes: 1 }],
+    };
+    expect(() =>
+      attributionFromWasmSizeJson(bareReport, "core", 5, "core.json"),
+    ).toThrow("lacks symbols or stripped sizes");
     expect(() =>
       attributionFromWasmSizeJson(
-        {
-          hasNameSection: true,
-          rawBytes: 1,
-          gzipBytes: 1,
-          codeBytes: 1,
-          crateGroups: [{ crateGroup: "std", functionCount: 1, bytes: 1 }],
-        },
+        { report: bareReport, stripped: { rawBytes: 1, gzipBytes: 1 } },
         "core",
         5,
         "core.json",
@@ -171,6 +188,18 @@ describe("engine-worker ledger", () => {
     expect(() =>
       validateBenchmarkReport({ ...sampleReport(), schemaVersion: 2 }, "bench"),
     ).toThrow("schemaVersion 1");
+    expect(() =>
+      validateBenchmarkReport(
+        {
+          ...sampleReport(),
+          browsers: [{ browser: "webkit", browserVersion: "1" }],
+        },
+        "bench",
+      ),
+    ).toThrow("bench.browsers[0].engineWorker");
+    expect(() =>
+      validateBenchmarkReport({ ...sampleReport(), config: {} }, "bench"),
+    ).toThrow("coldRuns");
   });
 });
 
@@ -209,5 +238,8 @@ describe("parseRecordArgs", () => {
       "Unknown argument",
     );
     expect(parseRecordArgs(["--help"], "/w", "/l").help).toBe(true);
+    expect(
+      parseRecordArgs(["--core-wasm", "c", "--help"], "/w", "/l").help,
+    ).toBe(true);
   });
 });

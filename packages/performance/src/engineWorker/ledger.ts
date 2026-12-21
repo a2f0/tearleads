@@ -8,7 +8,7 @@
 
 export const ENGINE_WORKER_LEDGER_SCHEMA_VERSION = 1 as const;
 
-export const WASM_ARTIFACTS = {
+const WASM_ARTIFACTS = {
   core: "tearleads_wasm_bg.wasm",
   engine: "tearleads_engine_wasm.wasm",
 } as const;
@@ -71,23 +71,65 @@ function recordAt(value: unknown, path: string): Record<string, unknown> {
   return value;
 }
 
+function nonEmptyArray(value: unknown, path: string): readonly unknown[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`Expected non-empty array at ${path}`);
+  }
+  return value;
+}
+
+const BROWSER_METRICS = [
+  "coldInit",
+  "queries",
+  "transactions",
+  "memory",
+] as const;
+
+function validateBrowser(value: unknown, path: string): void {
+  const { browser, browserVersion, engineWorker } = recordAt(value, path);
+  if (typeof browser !== "string" || typeof browserVersion !== "string") {
+    throw new Error(`Expected browser and browserVersion at ${path}`);
+  }
+  const metrics = recordAt(engineWorker, `${path}.engineWorker`);
+  for (const key of BROWSER_METRICS) {
+    recordAt(metrics[key], `${path}.engineWorker.${key}`);
+  }
+}
+
 /** Checks the fields the metrics site reads from a benchmark report. */
 export function validateBenchmarkReport(
   value: unknown,
   path: string,
 ): Record<string, unknown> {
   const report = recordAt(value, path);
-  const { schemaVersion, recordedAt, revision, browsers, bundleSizes } = report;
+  const {
+    schemaVersion,
+    recordedAt,
+    revision,
+    environment,
+    config,
+    browsers,
+    bundleSizes,
+  } = report;
   if (schemaVersion !== 1) {
     throw new Error(`Expected a schemaVersion 1 benchmark report at ${path}`);
   }
-  if (typeof recordedAt !== "string" || typeof revision !== "string") {
+  if (
+    typeof recordedAt !== "string" ||
+    typeof revision !== "string" ||
+    recordedAt === "" ||
+    revision === ""
+  ) {
     throw new Error(`Expected recordedAt and revision at ${path}`);
   }
-  if (!Array.isArray(browsers) || browsers.length === 0) {
-    throw new Error(`Expected non-empty browsers at ${path}.browsers`);
-  }
-  const { totals } = recordAt(bundleSizes, `${path}.bundleSizes`);
+  recordAt(environment, `${path}.environment`);
+  const { coldRuns } = recordAt(config, `${path}.config`);
+  finiteNumber(coldRuns, `${path}.config.coldRuns`);
+  nonEmptyArray(browsers, `${path}.browsers`).forEach((browser, idx) => {
+    validateBrowser(browser, `${path}.browsers[${idx}]`);
+  });
+  const { totals, assets } = recordAt(bundleSizes, `${path}.bundleSizes`);
+  nonEmptyArray(assets, `${path}.bundleSizes.assets`);
   const { engineWorkerBundle } = recordAt(totals, `${path}.bundleSizes.totals`);
   const { rawBytes, gzipBytes } = recordAt(
     engineWorkerBundle,
@@ -117,8 +159,8 @@ function crateFromReport(value: unknown, path: string): WasmCrateSize {
 }
 
 /**
- * Reads `perf:wasm-size --symbols --json` output (or a bare `--out` report)
- * into the attribution a checkpoint stores, keeping the `top` largest crates.
+ * Reads `perf:wasm-size --symbols --json` output into the attribution a
+ * checkpoint stores, keeping the `top` largest crates.
  */
 export function attributionFromWasmSizeJson(
   value: unknown,
@@ -130,21 +172,18 @@ export function attributionFromWasmSizeJson(
   const { report: nested, stripped } = outer;
   const report = nested === undefined ? outer : recordAt(nested, path);
   const { crateGroups, hasNameSection, codeBytes } = report;
-  if (!Array.isArray(crateGroups)) {
-    throw new Error(`Expected a WASM size report at ${path}`);
-  }
-  if (hasNameSection !== true) {
+  if (hasNameSection !== true || !isRecord(stripped)) {
     throw new Error(
-      `${path} has no symbols; run perf:wasm-size with --symbols --json`,
+      `${path} lacks symbols or stripped sizes; use perf:wasm-size --symbols --json output`,
     );
   }
-  const { rawBytes, gzipBytes } = isRecord(stripped) ? stripped : report;
+  const { rawBytes, gzipBytes } = stripped;
   return {
     artifact: WASM_ARTIFACTS[artifact],
     rawBytes: finiteNumber(rawBytes, `${path}.rawBytes`),
     gzipBytes: finiteNumber(gzipBytes, `${path}.gzipBytes`),
     codeBytes: finiteNumber(codeBytes, `${path}.codeBytes`),
-    crates: crateGroups
+    crates: nonEmptyArray(crateGroups, `${path}.crateGroups`)
       .slice(0, top)
       .map((crate, idx) =>
         crateFromReport(crate, `${path}.crateGroups[${idx}]`),
