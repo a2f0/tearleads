@@ -17,7 +17,7 @@ use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::refuted_roles::fetch_and_verify_destination;
 use super::step_recipient_refresh::MutationPorts;
-use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND as DOCUMENTS};
+use crate::editing::CONTAINER_METADATA_APP_KIND;
 
 fn list<'v>(value: &'v Value, name: &str) -> &'v [Value] {
     value
@@ -301,7 +301,8 @@ pub(super) fn cached_doc_place_needs_refresh<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     if !has_queued_edits
-        && (app_kind != DOCUMENTS || list_pending_attachments(storage, local_id)?.is_empty())
+        && (app_kind == CONTAINER_METADATA_APP_KIND
+            || list_pending_attachments(storage, local_id)?.is_empty())
     {
         return Ok(false);
     }
@@ -371,10 +372,11 @@ where
         document_id: &str,
         folder: &Value,
     ) -> Result<bool, SyncError> {
-        let Some(note) = find_document_by_server_id(self.storage, DOCUMENTS, document_id)? else {
+        let app_kind = self.exec.default_app_kind.as_str();
+        let Some(note) = find_document_by_server_id(self.storage, app_kind, document_id)? else {
             return Ok(false);
         };
-        cached_place_needs_refresh(self.exec, self.storage, DOCUMENTS, &note.local_id, folder)
+        cached_place_needs_refresh(self.exec, self.storage, app_kind, &note.local_id, folder)
     }
 
     /// The verified parent/destination folder that a child folder is created or
@@ -416,10 +418,11 @@ where
         document_id: &str,
         folder: &Value,
     ) -> Result<(), SyncError> {
-        let Some(note) = find_document_by_server_id(self.storage, DOCUMENTS, document_id)? else {
+        let app_kind = self.exec.default_app_kind.as_str();
+        let Some(note) = find_document_by_server_id(self.storage, app_kind, document_id)? else {
             return Ok(());
         };
-        if waits_for_signed_place(self.exec, self.storage, DOCUMENTS, &note.local_id, folder)? {
+        if waits_for_signed_place(self.exec, self.storage, app_kind, &note.local_id, folder)? {
             return Err(SyncError::HeldByPlace);
         }
         Ok(())

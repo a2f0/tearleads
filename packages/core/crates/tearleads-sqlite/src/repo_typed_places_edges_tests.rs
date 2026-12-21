@@ -126,3 +126,29 @@ fn slash_in_signed_id_cannot_bypass_root_terminated_kept_path() {
         ));
     }
 }
+
+#[test]
+fn non_documents_app_kind_tracks_typed_places_and_still_holds_spoofed_paths() {
+    use tearleads_client::repos::typed_places::keep_typed_places_for_attachment;
+
+    let mut conn = open_with_folders(&[("root", None), ("plans", Some("root"))]);
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "documents" (app_kind, local_id, document_id, access_epoch, effective_access_level, snapshot_end_version, restored_from_backup, updated_at)
+                VALUES ('note', 'note-custom', 'note-custom', 1, 'admin', '', 0, ?1)"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(NOW.to_owned())],
+    })
+    .unwrap();
+    replace_document_container_links(&mut conn, "note-custom", &["plans"], NOW).unwrap();
+
+    // Both history edits (`keep_typed_places`) and attachments (`keep_typed_places_for_attachment`)
+    // must record under `'note'`, allowing honest signed paths while still holding spoofed ones.
+    keep_typed_places(&mut conn, "note", "note-custom").unwrap();
+    keep_typed_places_for_attachment(&mut conn, "note-custom").unwrap();
+
+    let honest = signed_entry("plans", "plans/root//", &["user:alice", "user:bob"]);
+    assert!(!waits_for_place(&mut conn, "note", "note-custom", &honest, "alice").unwrap());
+
+    let spoofed = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
+    assert!(waits_for_place(&mut conn, "note", "note-custom", &spoofed, "alice").unwrap());
+}

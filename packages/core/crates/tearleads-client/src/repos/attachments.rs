@@ -3,7 +3,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::typed_places::keep_typed_places;
+use super::typed_places::keep_typed_places_for_attachment;
 use super::{
     RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_i64, req_text,
     run_in_savepoint,
@@ -88,7 +88,7 @@ pub fn upsert_pending_attachment<S: StoragePort + ?Sized>(
             u.multipart.as_ref().map(|m| m.stage_id.as_str()),
         ),
     };
-    keep_typed_places(storage, "documents", &record.local_id)?;
+    keep_typed_places_for_attachment(storage, &record.local_id)?;
     let _ = exec_sql(
         storage,
         r#"INSERT INTO "document_pending_attachments" (

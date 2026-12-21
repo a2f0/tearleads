@@ -14,14 +14,14 @@ use super::{RepoError, exec_sql, opt_text_bind, run_in_savepoint};
 
 const DOCUMENTS: &str = "documents";
 
-const SHOWN_FOLDERS: &str = "SELECT k,l,l FROM w WHERE k='container-metadata' UNION SELECT w.k,w.l,p.container_id FROM w JOIN document_projection p ON p.local_id=w.l WHERE w.k='documents' UNION SELECT w.k,w.l,x.container_id FROM w JOIN documents d ON d.app_kind=w.k AND d.local_id=w.l JOIN document_container_projection x ON x.document_id IN (d.local_id,d.document_id) WHERE w.k='documents'";
+const SHOWN_FOLDERS: &str = "SELECT k,l,l FROM w WHERE k='container-metadata' UNION SELECT w.k,w.l,p.container_id FROM w JOIN document_projection p ON p.local_id=w.l WHERE w.k<>'container-metadata' UNION SELECT w.k,w.l,x.container_id FROM w JOIN documents d ON d.app_kind=w.k AND d.local_id=w.l JOIN document_container_projection x ON x.document_id IN (d.local_id,d.document_id) WHERE w.k<>'container-metadata'";
 
 const SHOWN_PLACES_CTE: &str = "par(id,pid,m) AS (SELECT id,parent_id,0 FROM containers WHERE instr(id,'/')=0 AND (parent_id IS NULL OR instr(parent_id,'/')=0) UNION ALL SELECT id,parent_id,1 FROM container_signed_places WHERE instr(id,'/')=0 AND (parent_id IS NULL OR instr(parent_id,'/')=0)),a(k,l,o,i,p,d,m) AS (SELECT k,l,i,i,i||'/',1,0 FROM own WHERE i<>'' AND instr(i,'/')=0 UNION ALL SELECT a.k,a.l,a.o,n.pid,a.p||coalesce(n.pid,'')||'/',a.d+1,n.m FROM a JOIN par n ON n.id=a.i WHERE a.d<101 AND (n.pid IS NULL OR instr('/'||a.p,'/'||n.pid||'/')=0) AND (a.m=n.m OR (a.m=0 AND n.m=1 AND NOT EXISTS(SELECT 1 FROM containers c WHERE c.id=a.i)))) SELECT ";
 
 const SHOWN_PLACES_TAIL: &str = " FROM a WHERE a.i IS NULL OR (a.m=0 AND a.i<>a.o AND NOT EXISTS(SELECT 1 FROM par n WHERE n.id=a.i))";
 
 /// Unsent work filtered by `?1`: empty string selects every row, otherwise only `local_id = ?1`.
-const UNSENT_BY_P1: &str = "SELECT k,l FROM (SELECT app_kind k,local_id l FROM document_history_updates WHERE update_id IS NOT NULL UNION ALL SELECT 'documents',local_id FROM document_pending_attachments WHERE local_id<>'' UNION ALL SELECT 'documents',COALESCE(NULLIF(local_id,''),(SELECT d.local_id FROM documents d WHERE d.app_kind='documents' AND d.document_id=local_intents.subject_id LIMIT 1)) FROM local_intents WHERE lane='document.placement' AND sync_status<>'synced' UNION ALL SELECT 'container-metadata',subject_id FROM local_intents WHERE lane IN ('container.create','container.move') AND sync_status<>'synced' UNION ALL SELECT app_kind,local_id FROM documents WHERE document_id IS NULL) WHERE l IS NOT NULL AND (?1='' OR l=?1)";
+const UNSENT_BY_P1: &str = "SELECT k,l FROM (SELECT app_kind k,local_id l FROM document_history_updates WHERE update_id IS NOT NULL UNION ALL SELECT COALESCE((SELECT d.app_kind FROM documents d WHERE d.local_id=document_pending_attachments.local_id AND d.app_kind<>'container-metadata' LIMIT 1),'documents'),local_id FROM document_pending_attachments WHERE local_id<>'' UNION ALL SELECT COALESCE((SELECT d.app_kind FROM documents d WHERE d.app_kind<>'container-metadata' AND (d.local_id=local_intents.local_id OR d.document_id=local_intents.subject_id) LIMIT 1),'documents'),COALESCE(NULLIF(local_id,''),(SELECT d.local_id FROM documents d WHERE d.app_kind<>'container-metadata' AND d.document_id=local_intents.subject_id LIMIT 1)) FROM local_intents WHERE lane='document.placement' AND sync_status<>'synced' UNION ALL SELECT 'container-metadata',subject_id FROM local_intents WHERE lane IN ('container.create','container.move') AND sync_status<>'synced' UNION ALL SELECT app_kind,local_id FROM documents WHERE document_id IS NULL) WHERE l IS NOT NULL AND (?1='' OR l=?1)";
 
 const WAITS_SELECT_SQL: &str = "WITH RECURSIVE kept(p) AS (SELECT path FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>''),seg(p,id,rest) AS (SELECT p,'',p FROM kept UNION ALL SELECT p,substr(rest,1,instr(rest,'/')-1),substr(rest,instr(rest,'/')+1) FROM seg WHERE instr(rest,'/')>0),known(r) AS (SELECT r.value FROM seg f JOIN container_signed_places s ON s.id=f.id AND f.id<>'' AND instr('/'||f.p,'/'||s.id||'/'||coalesce(s.parent_id,'')||'/')>0 JOIN json_each(s.readers) r) SELECT ?1,?2,p.value->>0,'',p.value->>1 FROM json_each(?3) p WHERE NOT EXISTS(SELECT 1 FROM kept WHERE CASE WHEN substr(p,-2)='//' THEN p.value->>1=p ELSE instr(p.value->>1,p)=1 END) AND EXISTS(SELECT 1 FROM json_each(p.value->2) r WHERE r.value<>?4 AND r.value NOT IN (SELECT r FROM known))";
 
@@ -218,6 +218,34 @@ pub fn keep_places_of_all_unsent_work<S: StoragePort + ?Sized>(
     keep_unsent_places(storage, "")
 }
 
+fn document_app_kind<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<String, RepoError> {
+    let res = exec_sql(
+        storage,
+        "SELECT app_kind FROM documents WHERE local_id=?1 AND app_kind<>'container-metadata' LIMIT 1",
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(DOCUMENTS.to_owned());
+    };
+    Ok(super::opt_text(row, "documents", "app_kind")?.unwrap_or_else(|| DOCUMENTS.to_owned()))
+}
+
+/// Keeps the place of a document whose pending attachment is about to be stored,
+/// resolving the document's `app_kind` from `documents` (defaulting to `"documents"`).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn keep_typed_places_for_attachment<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    let app_kind = document_app_kind(storage, local_id)?;
+    keep_typed_places(storage, &app_kind, local_id)
+}
+
 /// The user is about to put a note into the folders `linked`. With that they choose the places
 /// where they see those that are new. The other folders keep the place that they had.
 ///
@@ -229,8 +257,9 @@ pub fn choose_folders<S: StoragePort + ?Sized>(
     linked: &[&str],
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "choose_folders", |tx| {
-        keep_typed_places(tx, DOCUMENTS, local_id)?;
-        let mut bindings = document(DOCUMENTS, local_id);
+        let app_kind = document_app_kind(tx, local_id)?;
+        keep_typed_places(tx, &app_kind, local_id)?;
+        let mut bindings = document(&app_kind, local_id);
         bindings.push(SqlValue::Text(encode_json_string_array(linked)));
         exec_parts(tx, CHOOSE_FOLDERS_PARTS, bindings.clone())?;
         let _ = exec_sql(
@@ -251,8 +280,9 @@ pub fn choose_shown_folders<S: StoragePort + ?Sized>(
     local_id: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "choose_shown_folders", |tx| {
-        forget_typed_places(tx, DOCUMENTS, local_id)?;
-        keep_typed_places(tx, DOCUMENTS, local_id)
+        let app_kind = document_app_kind(tx, local_id)?;
+        forget_typed_places(tx, &app_kind, local_id)?;
+        keep_typed_places(tx, &app_kind, local_id)
     })
 }
 
