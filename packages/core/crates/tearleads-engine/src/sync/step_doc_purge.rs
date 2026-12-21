@@ -8,7 +8,6 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use serde_json::json;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyPin, get_access_manifest_checkpoint, get_principal_policy_checkpoint,
@@ -24,6 +23,7 @@ use super::false_deletions::CheckDeletionsStep;
 use super::mutations::wire_types::{is_already_deleted_container_error, is_forbidden_error};
 use super::purge::DocumentPurgeLocalMode;
 use super::purge_claim::PurgeClaim;
+use super::purge_path::current_folder_for;
 use super::purge_signers::VouchForSignersStep;
 use super::purge_standing::refused_as_contradiction;
 use super::step_http::{
@@ -238,9 +238,11 @@ impl RecoverDocumentPurgeStep {
                 if let Some(id) = claim.path.later_folder() {
                     let id = id.to_owned();
                     deps.exec
-                        .prime_verified_container_projection(id, folder.clone());
+                        .prime_verified_container_projection(id.clone(), folder.clone());
+                    claim.current_path = Some(current_folder_for(&folder, &id));
+                } else {
+                    claim.current_path = Some(folder);
                 }
-                claim.current_path = Some(json!({ "path": folder.get("path") }));
                 self.phase = warm_policies(deps, claim)?;
                 Ok(None)
             }
@@ -347,7 +349,8 @@ fn start_proving<P: StepPorts>(
         .exec
         .cached_container_projection(deps.storage, folder)?
     {
-        claim.current_path = Some(json!({ "path": known.get("path") }));
+        let target = folder.to_owned();
+        claim.current_path = Some(current_folder_for(known, &target));
         return warm_policies(deps, claim);
     }
     let sub = Box::new(FetchVerifiedProjectionStep::container(folder));
@@ -363,17 +366,21 @@ fn warm_policies<P: StepPorts>(
 ) -> Result<PurgeRecoveryPhase, SyncError> {
     let mut vouched = Vec::new();
     collect_projection_group_refs(&claim.verified_path(), &mut vouched);
-    let vouched: BTreeSet<String> = vouched
+    let vouched: BTreeSet<(String, String)> = vouched
         .into_iter()
-        .map(|group| group.head.principal_id)
+        .map(|group| (group.organization_id, group.head.principal_id))
         .collect();
     let mut groups = Vec::new();
     collect_projection_group_refs(&claim.evidence, &mut groups);
     for group in &groups {
-        let id = &group.head.principal_id;
-        if vouched.contains(id) {
+        let key = (
+            group.organization_id.clone(),
+            group.head.principal_id.clone(),
+        );
+        if vouched.contains(&key) {
             continue;
         }
+        let id = &group.head.principal_id;
         let known = get_principal_policy_checkpoint(deps.storage, "group", id)?;
         if known.is_none_or(|known| {
             known.organization_id != group.organization_id

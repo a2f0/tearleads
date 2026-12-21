@@ -11,6 +11,8 @@
 //! - The signer may still delete there. Otherwise somebody who has lost access
 //!   could sign with an old date.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
@@ -23,7 +25,7 @@ use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::author::derive_container_manifest_from_state;
 use super::purge_standing::{PurgeGrounds, contradiction, identity_of};
 use super::step_projection_checkpoints::{
-    advance_container_path_checkpoints, collect_manifest_links,
+    advance_container_path_checkpoints, collect_container_projection_links, collect_manifest_links,
 };
 
 /// How the path that a purge names stands to what this device has verified.
@@ -35,8 +37,8 @@ pub(super) struct PathStanding {
     pub(super) verified: Vec<Value>,
     /// Those that this device has not verified.
     news: Vec<Value>,
-    /// The lowest folder of which this device has verified a later state.
-    later: Option<usize>,
+    /// Indices of folders of which this device has verified a later state, root first.
+    older: Vec<usize>,
 }
 
 /// Compares `path`, root first, with the checkpoints of its folders.
@@ -61,7 +63,7 @@ pub(super) fn compare_path<S: StoragePort + ?Sized>(
         let pin = get_access_manifest_checkpoint(storage, "container", organization_id, id)?;
         is_known |= pin.is_some();
         match pin {
-            Some(pin) if pin.epoch > epoch => standing.later = Some(index),
+            Some(pin) if pin.epoch > epoch => standing.older.push(index),
             Some(pin) if pin.manifest_hash == hash => standing.verified.push(entry.clone()),
             Some(pin) if pin.epoch == epoch => {
                 return Err(contradiction(
@@ -86,20 +88,82 @@ impl PathStanding {
         !self.news.is_empty()
     }
 
+    /// Whether the path names a state older than a folder checkpoint here.
+    pub(super) const fn has_older(&self) -> bool {
+        !self.older.is_empty()
+    }
+
     /// The lowest folder of which this device has verified a later state.
     pub(super) fn later_folder(&self) -> Option<&str> {
-        container_id(self.named.get(self.later?)?)
+        container_id(self.named.get(*self.older.last()?)?)
     }
 
     /// The path with the states of `current`, the path of [`Self::later_folder`] as
     /// it is now, or `None` if a folder on it is not where the proof has it.
     fn brought_up_to(&self, current: &[Value]) -> Option<Vec<Value>> {
-        let (passed, rest) = self.named.split_at_checked(self.later? + 1)?;
+        let later = *self.older.last()?;
+        let (passed, rest) = self.named.split_at_checked(later + 1)?;
         let is_same_place = passed
             .iter()
             .map(container_id)
             .eq(current.iter().map(container_id));
         is_same_place.then(|| [current, rest].concat())
+    }
+
+    /// Confirms every older folder head in the proof is an ancestor of
+    /// `current_folder`'s verified head. Refuses forks as [`Equivocation`].
+    pub(super) fn check_older_ancestry(&self, current_folder: &Value) -> Result<(), SyncError> {
+        if self.older.is_empty() {
+            return Ok(());
+        }
+        let mut links = StringMap::new();
+        collect_container_projection_links(current_folder, &mut links);
+        let current_heads: StringMap<(&str, i64)> = path_of(current_folder)
+            .iter()
+            .filter_map(|entry| {
+                let (cid, _, hash, epoch) = identity_of(entry, "containerId").ok()?;
+                Some((cid.to_owned(), (hash, epoch)))
+            })
+            .collect();
+        for &idx in &self.older {
+            let Some(old) = self.named.get(idx) else {
+                continue;
+            };
+            let (cid, _, old_hash, old_epoch) = identity_of(old, "containerId")?;
+            let Some(&(head_hash, _)) = current_heads.get(cid) else {
+                continue;
+            };
+            let mut cursor = Some(head_hash);
+            let mut seen = BTreeSet::new();
+            loop {
+                let Some(mh) = cursor else {
+                    return Err(contradiction(
+                        KeyingVerificationCode::Equivocation,
+                        "this device has verified another state of a folder on its path",
+                    ));
+                };
+                if mh == old_hash {
+                    break;
+                }
+                if !seen.insert(mh) {
+                    return Err(contradiction(
+                        KeyingVerificationCode::Equivocation,
+                        "this device has verified another state of a folder on its path",
+                    ));
+                }
+                let Some((prev, epoch)) = links.get(mh) else {
+                    return Err(SyncError::MissingPurgeProof);
+                };
+                if *epoch <= old_epoch {
+                    return Err(contradiction(
+                        KeyingVerificationCode::Equivocation,
+                        "this device has verified another state of a folder on its path",
+                    ));
+                }
+                cursor = prev.as_deref();
+            }
+        }
+        Ok(())
     }
 
     /// Whether the later states leave every folder in its place, and `signer`
@@ -115,6 +179,37 @@ impl PathStanding {
         };
         container_path_allows_admin(&path, signer_user_id, group_policies)
     }
+}
+
+/// Slices `folder` (`{ path, containerKeks }`) so its `path` ends at
+/// `target_folder_id` if present, keeping `containerKeks` for ancestry checks.
+pub(super) fn current_folder_for(folder: &Value, target_folder_id: &str) -> Value {
+    let path = path_of(folder);
+    let sliced = path
+        .iter()
+        .position(|entry| container_id(entry) == Some(target_folder_id))
+        .and_then(|pos| path.get(..=pos))
+        .unwrap_or(path);
+    json!({
+        "path": sliced,
+        "containerKeks": folder.get("containerKeks").cloned().unwrap_or(Value::Null),
+    })
+}
+
+/// Collects verified `containerManifestHistory` bundles carried on `folder`.
+pub(super) fn projection_folder_history(folder: &Value) -> Vec<&Value> {
+    let mut out = Vec::new();
+    if let Some(keks) = folder.get("containerKeks").and_then(Value::as_array) {
+        for level in keks {
+            if let Some(hist) = level
+                .get("containerManifestHistory")
+                .and_then(Value::as_array)
+            {
+                out.extend(hist.iter());
+            }
+        }
+    }
+    out
 }
 
 fn container_id(entry: &Value) -> Option<&str> {
@@ -157,8 +252,12 @@ pub(super) fn settle_path<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let standing = compare_path(storage, path)?;
-    if standing.later.is_some() {
-        let current = grounds.current_path.as_ref().map_or(&[][..], path_of);
+    if standing.has_older() {
+        let Some(current_folder) = grounds.current_path.as_ref() else {
+            return Err(SyncError::MissingPurgeProof);
+        };
+        standing.check_older_ancestry(current_folder)?;
+        let current = path_of(current_folder);
         if standing.brought_up_to(current).is_none() || !path_is_verified(storage, current)? {
             return Err(SyncError::MissingPurgeProof);
         }

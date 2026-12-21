@@ -16,7 +16,9 @@ use super::purge::{
     CommittedDocumentPurge, DocumentPurgeLocalMode, fetch_document_purge_proof,
     verify_and_commit_document_purge_proof_with_mode,
 };
-use super::purge_path::{PathStanding, compare_path, path_of};
+use super::purge_path::{
+    PathStanding, compare_path, current_folder_for, path_of, projection_folder_history,
+};
 use super::purge_standing::{
     PurgeGrounds, PurgeStanding, compare_with_verified, refused_as_contradiction,
 };
@@ -73,15 +75,15 @@ impl PurgeClaim {
         })
     }
 
-    /// Whether the proof's history has to lead to something that is new here.
-    pub(super) fn has_news(&self) -> bool {
-        self.head != PurgeStanding::VerifiedHead || self.path.has_news()
+    /// Whether the proof names any state (new or older) that must be verified.
+    pub(super) fn needs_history(&self) -> bool {
+        self.head != PurgeStanding::VerifiedHead || self.path.has_news() || self.path.has_older()
     }
 
     /// Everybody who signed the purge or the history that has to be verified, and
     /// whose key is not in `signers`.
     pub(super) fn missing_signers(&self, signers: &WriterKeyMap) -> Vec<String> {
-        let mut people = if self.has_news() {
+        let mut people = if self.needs_history() {
             collect_missing_projection_signer_users(&self.evidence, signers)
         } else {
             Vec::new()
@@ -126,19 +128,23 @@ impl PurgeClaim {
         now_iso: &str,
         local_mode: DocumentPurgeLocalMode,
     ) -> Result<CommittedDocumentPurge, SyncError> {
-        let signer_pk = self.signer_key(signers).ok_or_else(|| {
-            let who = &self.signer_user_id;
-            SyncError::Crypto(format!("missing trusted key of purge signer {who}"))
-        })?;
-        let is_new = self.has_news();
-        if is_new {
+        let signer_pk = self
+            .signer_key(signers)
+            .ok_or(SyncError::MissingPurgeProof)?;
+        let is_new = self.head != PurgeStanding::VerifiedHead || self.path.has_news();
+        if self.needs_history() {
             let since = match &self.head {
                 PurgeStanding::ChangedSince(head) => head.as_deref(),
                 PurgeStanding::VerifiedHead => None,
             };
-            verify_purge_history(&self.evidence, since, signers, groups)?;
+            let extra_history = self
+                .current_path
+                .as_ref()
+                .map_or_else(Vec::new, projection_folder_history);
+            verify_purge_history(&self.evidence, since, &extra_history, signers, groups)?;
         }
         if let Some(current) = &self.current_path {
+            self.path.check_older_ancestry(current)?;
             let signer = &self.signer_user_id;
             if !self.path.still_allows(path_of(current), signer, groups)? {
                 return Err(SyncError::MissingPurgeProof);
@@ -200,8 +206,8 @@ where
             "document purge proof belongs to another organization",
         ));
     }
-    if claim.path.later_folder().is_some() {
-        claim.current_path = Some(json!({ "path": folder.get("path") }));
+    if let Some(later) = claim.path.later_folder() {
+        claim.current_path = Some(current_folder_for(folder, later));
     }
     let mode = DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections;
     claim
@@ -231,7 +237,7 @@ fn evidence_of(proof: &Value, head: &PurgeStanding, path: &PathStanding) -> Valu
             "documentManifestContainerPaths",
             "documentManifestContainerPaths",
         );
-    } else if !path.has_news() {
+    } else if !path.has_news() && !path.has_older() {
         return json!({ "path": path.named });
     }
     take(

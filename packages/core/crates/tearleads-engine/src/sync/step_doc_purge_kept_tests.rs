@@ -4,14 +4,21 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin_roster_vouching_fixtures::ORG_ID as ORG;
+use crate::sync_container_stale_projection_helpers::folder_in;
+use crate::sync_container_test_helpers::SplitMixRng;
 
 use super::SyncError;
+use super::WriterKeyMap;
 use super::content_key_signer_fixture::DOC;
+use super::coordinator_types::classify_sync_error;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
-use super::purge::verify_and_commit_document_purge_proof;
+use super::purge::{DocumentPurgeLocalMode, verify_and_commit_document_purge_proof};
+use super::purge_claim::PurgeClaim;
 use super::purge_standing::is_refused_deletion;
 use super::purge_world::{
     ALICE_, CAROL_, DAVE_, DEEP, EVE_, OLD, ROOT, SUB, TRASH, World, forge_signature,
@@ -322,5 +329,73 @@ fn every_change_since_the_verified_states_has_to_be_shown_and_signed() {
         |proof| {
             forge_signature(&mut proof["authorizingContainerPath"][1]["event"]["event"]);
         },
+    );
+    // Tampering inside history must surface as a security incident, not an unproven deferral.
+    let tampered_bytes = Kept::Refused(KeyingVerificationCode::HashMismatch);
+    tampered(
+        "conflicting bytes for an earlier state of the Trash",
+        &tampered_bytes,
+        |proof| {
+            let mut bogus = proof["authorizingContainerPath"][1].clone();
+            bogus["state"]["epoch"] = json!(99);
+            proof["documentContainerManifestHistory"]
+                .as_array_mut()
+                .unwrap()
+                .push(bogus);
+        },
+    );
+}
+
+#[test]
+fn an_older_folder_head_in_a_proof_must_be_signed_and_an_ancestor_of_the_pinned_head() {
+    let mut forged = deleted_in(SUB);
+    forged.rekey(SUB);
+    forged.read_folder(SUB).unwrap();
+    forged.restart();
+    forge_signature(
+        &mut forged.proof.as_mut().unwrap()["authorizingContainerPath"][2]["event"]["event"],
+    );
+    stays(
+        &mut forged,
+        &Kept::Refused(KeyingVerificationCode::SignatureMismatch),
+        "forged older folder manifest",
+    );
+
+    let mut diverged = deleted_in(SUB);
+    let trash = diverged.folder(TRASH);
+    diverged.rekey(SUB);
+    diverged.read_folder(SUB).unwrap();
+    diverged.restart();
+    // A validly signed epoch-1 fork of SUB that is not an ancestor of SUB@2.
+    let fork_sub = folder_in(&mut SplitMixRng(0xF02C_50B1), &trash, SUB, &ALICE_.actor);
+    let fork_bundle = fork_sub["path"].as_array().unwrap().last().unwrap().clone();
+    diverged.proof.as_mut().unwrap()["authorizingContainerPath"][2] = fork_bundle;
+    stays(
+        &mut diverged,
+        &Kept::Refused(KeyingVerificationCode::Equivocation),
+        "forked older folder manifest",
+    );
+}
+
+#[test]
+fn a_missing_purge_signer_key_defers_as_remote_not_found_uncoded() {
+    let mut world = deleted_in(TRASH);
+    let proof = world.proof.clone().unwrap();
+    let claim = PurgeClaim::read(&mut world.db, proof, DOC).unwrap();
+    let err = claim
+        .commit(
+            &mut world.db,
+            &WriterKeyMap::new(),
+            &StringMap::new(),
+            DOC,
+            "notes",
+            "2026-04-03T00:00:00.000Z",
+            DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
+        )
+        .unwrap_err();
+    assert!(matches!(err, SyncError::MissingPurgeProof), "{err:?}");
+    assert_eq!(
+        classify_sync_error(&err),
+        Some(SyncRefusalCode::RemoteNotFoundUncoded)
     );
 }

@@ -4,29 +4,33 @@
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::{SyncError, WriterKeyMap};
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::VerificationMemo;
-use super::projection_verify::{collect_history_by_hash, verify_container_manifest_path};
+use super::projection_verify::{is_missing_projection_signer, verify_container_manifest_path};
 use super::projection_verify_doc::verify_dependency_container_paths;
 use super::projection_verify_doc_chain::verify_document_manifest_chain_with_core;
 
 /// Verifies the signed history that a deleted document's proof carries.
 ///
 /// `evidence` names its parts as a writer projection does. The heads of its `path`
-/// are verified from the first state of each folder on. If it has a
+/// are verified from the first state of each folder on. `extra_folder_history`
+/// supplies already-verified predecessor bundles (for example from a later folder
+/// read) without overriding bundles served in `evidence`. If `evidence` has a
 /// `documentManifest`, that one is verified from the manifest `since` on, which this
 /// device has verified before, or from the document's first one.
 ///
 /// # Errors
-/// Returns [`SyncError::MissingPurgeProof`] if a part is missing or does not fit,
-/// or another [`SyncError`] if a change is not signed by somebody who was allowed to
-/// make it.
+/// Returns [`SyncError::MissingPurgeProof`] if a bundle, predecessor, or signer key
+/// is missing, [`SyncError::Keying`] if a change is tampered with or unauthorized,
+/// or another [`SyncError`] if malformed.
 pub(in crate::sync) fn verify_purge_history(
     evidence: &Value,
     since: Option<&str>,
+    extra_folder_history: &[&Value],
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
@@ -36,8 +40,28 @@ pub(in crate::sync) fn verify_purge_history(
     };
     let path = bundles("path");
     let mut memo = VerificationMemo::new();
-    let mut folders = collect_history_by_hash(bundles("documentContainerManifestHistory"));
-    folders.extend(collect_history_by_hash(path));
+    let mut folders = StringMap::new();
+    for &bundle in extra_folder_history {
+        if let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) {
+            let _ = folders.insert(mh.to_owned(), bundle);
+        }
+    }
+    let proof_bundles = bundles("documentContainerManifestHistory")
+        .iter()
+        .chain(path.iter());
+    let mut proof_folders: StringMap<&Value> = StringMap::new();
+    for bundle in proof_bundles {
+        if let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str)
+            && let Some(prev) = proof_folders.insert(mh.to_owned(), bundle)
+            && prev != bundle
+        {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::HashMismatch,
+                format!("conflicting container manifest bundle bytes for {mh}"),
+            )));
+        }
+    }
+    folders.extend(proof_folders);
     let verified = verify_container_manifest_path(
         path,
         &folders,
@@ -74,7 +98,26 @@ pub(in crate::sync) fn verify_purge_history(
         .map(drop)
     });
     verified.map_err(|err| match err {
-        SyncError::Crypto(_) => SyncError::MissingPurgeProof,
+        err if is_missing_purge_evidence(&err) => SyncError::MissingPurgeProof,
+        SyncError::Crypto(msg) => SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::HashMismatch,
+            msg,
+        )),
         err => err,
     })
+}
+
+fn is_missing_purge_evidence(err: &SyncError) -> bool {
+    if is_missing_projection_signer(err) {
+        return true;
+    }
+    matches!(
+        err,
+        SyncError::Crypto(msg)
+            if msg.starts_with("missing container manifest bundle for ")
+                || msg.starts_with("document manifest history missing predecessor ")
+                || msg.starts_with("missing verified ancestor manifest ")
+                || msg.contains("missing verified predecessor ")
+                || msg.ends_with("missing predecessor")
+    )
 }

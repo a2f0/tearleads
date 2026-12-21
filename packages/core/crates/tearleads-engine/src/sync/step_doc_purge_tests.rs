@@ -2,11 +2,24 @@
 //! has missed in the meantime.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use tearleads_client::ports::HttpRequest;
+use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
+
+use crate::admin_roster_vouching_fixtures::ORG_ID as ORG;
+use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync_transport_tests::json_resp;
+use crate::test_support::FixedClock;
+
+use super::content_key_signer_fixture::DOC;
+use super::document_sync_types::WriterKeyIdentity;
+use super::purge_claim::fetch_and_commit_claim;
 use super::purge_world::{
     ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, forge_signature,
 };
+use super::{WriterKeyMap, hex_lower};
 
-use super::purge_world_people::remove_carol;
+use super::purge_world_people::{people_and_team, remove_carol};
 
 const POLICY: &str = "/policy";
 const FOLDERS: &str = "/containers/writer-projections/query";
@@ -183,4 +196,49 @@ fn a_deletion_asks_for_the_proof_alone_if_this_device_has_verified_all_of_it() {
         "{:?}",
         world.asked
     );
+}
+
+#[test]
+fn fetch_and_commit_claim_accepts_an_ancestor_later_proof_over_a_leaf_folder() {
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    world.move_note(&ALICE_, SUB);
+    world.sync_note();
+    world.delete_note(&CAROL_);
+    // Rekey the ancestor (TRASH), leaving leaf SUB at epoch 1.
+    world.rekey(TRASH);
+    world.read_folder(TRASH).unwrap();
+    let leaf = world.folder(SUB);
+    let proof = world.proof.clone().unwrap();
+    let (_, team) = people_and_team();
+    let groups = StringMap::from([(team.principal_id.clone(), team)]);
+    let mut signers = WriterKeyMap::new();
+    for person in [&*ALICE_, &*CAROL_] {
+        let fp = hex_lower(&sha256_bytes(&person.actor.author.signer_public_key));
+        let _ = signers.insert(
+            WriterKeyIdentity::new(
+                person.user.user_id,
+                &person.actor.author.signer_device_id,
+                &fp,
+            ),
+            person.actor.author.signer_public_key.clone(),
+        );
+    }
+    let clock = FixedClock(1_775_200_000_000);
+    let mut http = DynamicMockHttp::new(|_req: &HttpRequest| json_resp(200, &proof));
+    let mut client = authed_mock_client(&mut http, &clock);
+    let committed = fetch_and_commit_claim(
+        &mut world.db,
+        &mut client,
+        &signers,
+        &groups,
+        DOC,
+        ORG,
+        &leaf,
+        None,
+        "notes",
+        "2026-04-03T00:00:00.000Z",
+    );
+    assert!(committed.is_ok(), "{committed:?}");
+    assert!(world.knows_deletion());
 }

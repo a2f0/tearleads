@@ -66,7 +66,7 @@ pub(super) fn collect_manifest_links(
     }
 }
 
-fn collect_container_projection_links(
+pub(super) fn collect_container_projection_links(
     projection: &Value,
     out: &mut StringMap<(Option<String>, i64)>,
 ) {
