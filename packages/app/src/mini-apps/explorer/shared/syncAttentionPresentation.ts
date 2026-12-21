@@ -352,18 +352,16 @@ export interface LocalSyncNoticePresentation {
 export function getLocalSyncNoticePresentation(
   notice: LocalSyncNotice,
 ): LocalSyncNoticePresentation {
-  const reason = notice.refusalCode
-    ? getSyncRefusalReasonLabel(notice.refusalCode)
-    : null;
   switch (notice.kind) {
-    case "container_move_reverted":
-      return {
-        description:
-          reason ??
-          "A queued folder move could not be applied and was returned to its previous location.",
-        title: "Folder move reverted",
-        tone: "warning",
-      };
+    case "container_move_reverted": {
+      const description =
+        notice.refusalCode === "carried_rekey_limit_reached"
+          ? EXPLORER_LABELS.writeQueueRevertedCarriedRekeyLimitReached
+          : (notice.refusalCode &&
+              getSyncRefusalReasonLabel(notice.refusalCode)) ||
+            "A queued folder move could not be applied and was returned to its previous location.";
+      return { description, title: "Folder move reverted", tone: "warning" };
+    }
     case "folders_left_out":
       return {
         description: notice.message,

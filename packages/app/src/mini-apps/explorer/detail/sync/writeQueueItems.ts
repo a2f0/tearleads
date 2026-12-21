@@ -123,6 +123,12 @@ export function getWriteQueueItemDetail(
   if (item.primaryRefusalCode !== null) {
     const primaryLabel = getBlockedReasonLabel(item.primaryRefusalCode);
     if (primaryLabel !== null) return primaryLabel;
+    const primaryError = item.operations.find(
+      (operation) =>
+        operation.refusalCode === item.primaryRefusalCode &&
+        operation.lastError,
+    )?.lastError;
+    if (primaryError) return primaryError;
   }
   for (const operation of item.operations) {
     if (operation.refusalCode !== null) {

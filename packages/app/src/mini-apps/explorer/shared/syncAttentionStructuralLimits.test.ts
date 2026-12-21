@@ -39,7 +39,7 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
       refusalCode: "carried_rekey_limit_reached",
     };
     expect(getLocalSyncNoticePresentation(notice)).toEqual({
-      description: EXPECTED_CARRIED_REKEY_COPY,
+      description: EXPLORER_LABELS.writeQueueRevertedCarriedRekeyLimitReached,
       title: "Folder move reverted",
       tone: "warning",
     });
@@ -165,6 +165,32 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
     );
     expect(getWriteQueueItemDetail(mixedEntry)).toBe(
       EXPECTED_CARRIED_REKEY_COPY,
+    );
+
+    const serverRejectedEntry = item({
+      category: "sync-problem",
+      objectKind: "container",
+      operations: [
+        operation({
+          category: "waiting",
+          kind: "update",
+          lastError: null,
+          refusalCode: "two_factor_required",
+          status: "blocked",
+        }),
+        operation({
+          category: "sync-problem",
+          kind: "move",
+          lastError: "Server rejected move target",
+          refusalCode: "server_rejected",
+          status: "blocked",
+        }),
+      ],
+      primaryRefusalCode: "server_rejected",
+      status: "blocked",
+    });
+    expect(getWriteQueueItemDetail(serverRejectedEntry)).toBe(
+      "Server rejected move target",
     );
   });
 });
