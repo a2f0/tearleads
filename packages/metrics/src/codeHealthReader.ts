@@ -106,7 +106,7 @@ export class ClosedRecord {
   }
 }
 
-export function readCount(value: unknown, path: string): number {
+function readCount(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new Error(`Expected non-negative integer at ${path}`);
   }

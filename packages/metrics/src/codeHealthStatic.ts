@@ -14,7 +14,7 @@ import {
 } from "./codeHealthTypes";
 
 /** Directories listed in the duplication reading, largest first. */
-export const DUPLICATION_TOP_DIRECTORIES = 5;
+const DUPLICATION_TOP_DIRECTORIES = 5;
 
 export const DUPLICATION_BASELINE_PATH =
   "scripts/checks/duplicationBaseline.json";
