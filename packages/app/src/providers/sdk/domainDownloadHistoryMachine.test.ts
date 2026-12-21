@@ -7,20 +7,27 @@ import {
   transitionDownloadHistoryStore,
 } from "./domainDownloadHistoryMachine";
 
-const DOC_ALPHA: CompletedDownloadItem = {
-  containerId: "folder-1",
-  documentId: "remote-alpha",
-  localId: "alpha",
-  objectKind: "document",
-  title: "Alpha",
-};
+function docItem(localId: string, title: string): CompletedDownloadItem {
+  return {
+    containerId: "folder-1",
+    documentId: `remote-${localId}`,
+    localId,
+    objectKind: "document",
+    title,
+  };
+}
 
-const FOLDER_TRIPS: CompletedDownloadItem = {
-  documentId: "remote-trips",
-  localId: "trips",
-  objectKind: "container",
-  title: "Trips",
-};
+function folderItem(localId: string, title: string): CompletedDownloadItem {
+  return {
+    documentId: `remote-${localId}`,
+    localId,
+    objectKind: "container",
+    title,
+  };
+}
+
+const DOC_ALPHA = docItem("alpha", "Alpha");
+const FOLDER_TRIPS = folderItem("trips", "Trips");
 
 const FILE_PHOTO: CompletedDownloadItem = {
   blobId: "blob-1",

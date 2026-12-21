@@ -108,13 +108,13 @@ function areCompletedDownloadListsEqual(
   left: ReadonlyArray<CompletedDownloadItem>,
   right: ReadonlyArray<CompletedDownloadItem>,
 ): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    const a = left[i];
-    const b = right[i];
-    if (!a || !b || !areCompletedDownloadItemsEqual(a, b)) return false;
-  }
-  return true;
+  return (
+    left.length === right.length &&
+    left.every((item, index) => {
+      const other = right[index];
+      return other !== undefined && areCompletedDownloadItemsEqual(item, other);
+    })
+  );
 }
 
 function resolveLoadedSnapshot(

@@ -76,13 +76,17 @@ function createEngineDownloadHistoryStore(
     const previousSnapshot = state.snapshot;
     const next = transitionDownloadHistoryStore(state, event);
     state = next.state;
-    if (state.snapshot !== previousSnapshot) {
-      for (const listener of [...listeners]) {
-        listener();
-      }
-    }
     if (next.effect !== null) {
       runDownloadHistoryEffect(engineClient, next.effect, dispatch);
+    }
+    if (state.snapshot !== previousSnapshot) {
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch {
+          // Subscriber errors must not prevent sibling updates or wedge effects.
+        }
+      }
     }
   }
 

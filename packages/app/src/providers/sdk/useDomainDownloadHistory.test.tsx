@@ -10,7 +10,10 @@ import {
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { openEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
-import { clearEngineDownloadHistory } from "./domainDownloadHistory";
+import {
+  clearEngineDownloadHistory,
+  getOrCreateEngineDownloadHistoryStore,
+} from "./domainDownloadHistory";
 import { useDomainDownloadHistory } from "./useDomainDownloadHistory";
 
 const spies: Array<{ mockRestore: () => void }> = [];
@@ -127,14 +130,19 @@ const FOLDER_TRIPS: CompletedDownloadItem = {
   title: "Trips",
 };
 
+function mockIdentityClient(getClient: () => EngineClient | null): void {
+  spies.push(
+    spyOn(
+      UseIdentityEngineClient,
+      "useIdentityEngineClient",
+    ).mockImplementation(getClient),
+  );
+}
+
 test("useDomainDownloadHistory loads engine history, follows sync-queues updates, and resets on engine restart", async () => {
   const scope = createDomainScope();
   const harness = createEngineHistoryHarness([DOC_ALPHA]);
-  spies.push(
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      harness.client,
-    ),
-  );
+  mockIdentityClient(() => harness.client);
 
   const view = renderHook(() => useDomainDownloadHistory(scope));
   await waitFor(() =>
@@ -163,12 +171,7 @@ test("useDomainDownloadHistory switches cleanly when the identity engine client 
   const engineA = createEngineHistoryHarness([DOC_ALPHA]);
   const engineB = createEngineHistoryHarness([FOLDER_TRIPS]);
   let activeClient: EngineClient | null = engineA.client;
-  spies.push(
-    spyOn(
-      UseIdentityEngineClient,
-      "useIdentityEngineClient",
-    ).mockImplementation(() => activeClient),
-  );
+  mockIdentityClient(() => activeClient);
 
   const view = renderHook(() => useDomainDownloadHistory(scope));
   await waitFor(() =>
@@ -193,11 +196,7 @@ test("useDomainDownloadHistory reads nothing while disabled and refreshes on dom
   let scope = createDomainScope();
   let enabled = false;
   const harness = createEngineHistoryHarness([DOC_ALPHA]);
-  spies.push(
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      harness.client,
-    ),
-  );
+  mockIdentityClient(() => harness.client);
 
   const view = renderHook(() => useDomainDownloadHistory(scope, { enabled }));
   await act(async () => {
@@ -243,11 +242,7 @@ test("clearEngineDownloadHistory supersedes a late in-flight listDownloadHistory
       });
     },
   });
-  spies.push(
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      harness.client,
-    ),
-  );
+  mockIdentityClient(() => harness.client);
 
   const view = renderHook(() => useDomainDownloadHistory(scope));
   await waitFor(() => expect(releaseFirstRead).not.toBeNull());
@@ -269,23 +264,67 @@ test("clearEngineDownloadHistory supersedes a late in-flight listDownloadHistory
   await harness.client.close();
 });
 
+test("a throwing store subscriber does not block sibling listeners or wedge refreshes", async () => {
+  const harness = createEngineHistoryHarness([DOC_ALPHA]);
+  const store = getOrCreateEngineDownloadHistoryStore(harness.client);
+  let siblingCalls = 0;
+  const unsubThrowing = store.subscribe(() => {
+    throw new Error("listener boom");
+  });
+  const unsubSibling = store.subscribe(() => {
+    siblingCalls += 1;
+  });
+
+  await waitFor(() => expect(siblingCalls).toBe(1));
+  expect(store.getSnapshot().completed).toEqual([DOC_ALPHA]);
+
+  await act(async () => {
+    harness.setHistory([FOLDER_TRIPS]);
+    harness.emitSyncQueuesInvalidation();
+  });
+  await waitFor(() => expect(siblingCalls).toBe(2));
+  expect(store.getSnapshot().completed).toEqual([FOLDER_TRIPS]);
+
+  unsubThrowing();
+  unsubSibling();
+  await harness.client.close();
+});
+
 test("useDomainDownloadHistory round-trips listDownloadHistory and clearDownloadHistory against the real Rust engine", async () => {
   const scope = createDomainScope();
   const client = await openEngineClientForTest({
     runtimePeerSeed: "download-history-hook-peer",
   });
+  const resolvedCommands: Array<{ method: string; result: unknown }> = [];
+  const originalDispatch = client.dispatch.bind(client);
   spies.push(
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      client,
-    ),
+    spyOn(client, "dispatch").mockImplementation(async (command) => {
+      const result = await originalDispatch(command);
+      if (
+        command.method === "listDownloadHistory" ||
+        command.method === "clearDownloadHistory"
+      ) {
+        resolvedCommands.push({ method: command.method, result });
+      }
+      return result;
+    }),
   );
+  mockIdentityClient(() => client);
   try {
     const view = renderHook(() => useDomainDownloadHistory(scope));
-    await waitFor(() => expect(view.result.current.completed).toEqual([]));
+    await waitFor(() =>
+      expect(resolvedCommands).toContainEqual({
+        method: "listDownloadHistory",
+        result: { items: [], kind: "downloadHistory" },
+      }),
+    );
     clearEngineDownloadHistory(client);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitFor(() =>
+      expect(resolvedCommands).toContainEqual({
+        method: "clearDownloadHistory",
+        result: { cleared: false, kind: "downloadHistoryCleared" },
+      }),
+    );
     expect(view.result.current.completed).toEqual([]);
   } finally {
     await client.close();
