@@ -3,9 +3,15 @@ import {
   PrincipalPolicyMutationResponseSchema,
 } from "@tearleads/validators/response";
 import type { OrganizationContainerGrant, Organizations } from "../../client";
+import {
+  PendingPrincipalMutationError,
+  PrincipalMutationOutcomeUnknownError,
+  UnreadablePrincipalMutationError,
+} from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
+  EngineRemoteWorkflowError,
   generateEngineClaimToken,
   isPlainRecord,
   readNonEmptyString,
@@ -94,7 +100,12 @@ async function loadRemainingGroupPoliciesForRevoke(
 }
 
 function isStaleContainerMutationError(error: unknown): boolean {
-  if (isRemoteWorkflowOutcomeAmbiguous(error)) {
+  if (
+    isRemoteWorkflowOutcomeAmbiguous(error) ||
+    error instanceof PendingPrincipalMutationError ||
+    error instanceof PrincipalMutationOutcomeUnknownError ||
+    error instanceof UnreadablePrincipalMutationError
+  ) {
     return false;
   }
   const message =
@@ -110,6 +121,17 @@ function isStaleContainerMutationError(error: unknown): boolean {
     message.includes("409") ||
     message.includes("stale")
   );
+}
+
+function parseCommittedReceipt<T>(operation: string, parse: () => T): T {
+  try {
+    return parse();
+  } catch (error) {
+    throw new EngineRemoteWorkflowError(
+      error instanceof Error ? error.message : String(error),
+      { operation, serverMayHaveCommitted: true },
+    );
+  }
 }
 
 async function reconcileAfterGrantRevocation(
@@ -203,11 +225,12 @@ async function revokeEngineUserContainerGrant(input: {
       }
       throw error;
     }
-    const parsed = ContainerMutationResponseSchema.parse(
-      normalizePrimaryAckForSchema(readRecordField(revoked, "primaryAck")),
-    );
     await reconcileAfterGrantRevocation(env, false);
-    return parsed;
+    return parseCommittedReceipt("revoke", () =>
+      ContainerMutationResponseSchema.parse(
+        normalizePrimaryAckForSchema(readRecordField(revoked, "primaryAck")),
+      ),
+    );
   }
   throw new Error("Container revocation exceeded stale retry attempts");
 }
@@ -251,11 +274,12 @@ async function revokeEngineGroupContainerGrant(input: {
       }
       throw error;
     }
-    const parsed = PrincipalPolicyMutationResponseSchema.parse(
-      readRecordField(committed.response, "groupPolicy"),
-    );
     await reconcileAfterGrantRevocation(env, committed.readModelApplied);
-    return parsed;
+    return parseCommittedReceipt("revokeGrant", () =>
+      PrincipalPolicyMutationResponseSchema.parse(
+        readRecordField(committed.response, "groupPolicy"),
+      ),
+    );
   }
   throw new Error("Group container grant revocation exceeded retry attempts");
 }

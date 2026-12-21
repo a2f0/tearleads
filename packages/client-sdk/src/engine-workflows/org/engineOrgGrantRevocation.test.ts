@@ -1,4 +1,9 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import {
+  PendingPrincipalMutationError,
+  PrincipalMutationOutcomeUnknownError,
+  UnreadablePrincipalMutationError,
+} from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { Tearleads } from "../../Tearleads";
@@ -176,31 +181,45 @@ test("user grant revoke retries definite stale 409 errors and resolves even if p
   ]);
 });
 
-test("user grant revoke does not retry when parsing a committed receipt fails", async () => {
+test("user grant revoke reconciles, does not retry, and marks outcome ambiguous when receipt parsing fails", async () => {
   const { revoke } = setupEnv();
   const mutate = spyOn(
     containerWorkflow,
     "runEngineRemoteContainerMutation",
   ).mockResolvedValue({ primaryAck: { manifestHead: "stale-409-conflict" } });
+  const reconcile = spyOn(
+    mutationEnv,
+    "reconcileAfterOrgMutation",
+  ).mockResolvedValue(null);
 
-  await expect(revoke("user")).rejects.toThrow();
+  const caught = await revoke("user").catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(EngineRemoteWorkflowError);
+  expect((caught as EngineRemoteWorkflowError).serverMayHaveCommitted).toBe(
+    true,
+  );
   expect(mutate).toHaveBeenCalledTimes(1);
+  expect(reconcile).toHaveBeenCalledTimes(1);
 });
 
-test("group grant revoke suppresses retries on ambiguous errors and resolves when post-commit reconcile fails", async () => {
+test("group grant revoke suppresses retries on ambiguous and journal errors and resolves when post-commit reconcile fails", async () => {
   const { logged, revoke } = setupEnv();
-  const ambiguous = new EngineRemoteWorkflowError("409 conflict stale", {
-    operation: "revokeGrant",
-    serverMayHaveCommitted: true,
-    status: 503,
-  });
-  const commit = spyOn(
-    groupCommit,
-    "commitEngineGroupChange",
-  ).mockRejectedValue(ambiguous);
+  const commit = spyOn(groupCommit, "commitEngineGroupChange");
 
-  await expect(revoke("group")).rejects.toBe(ambiguous);
-  expect(commit).toHaveBeenCalledTimes(1);
+  for (const nonRetryable of [
+    new EngineRemoteWorkflowError("409 conflict stale", {
+      operation: "revokeGrant",
+      serverMayHaveCommitted: true,
+      status: 503,
+    }),
+    new PendingPrincipalMutationError(),
+    new PrincipalMutationOutcomeUnknownError(),
+    new UnreadablePrincipalMutationError("rec-1", "format"),
+  ]) {
+    commit.mockReset();
+    commit.mockRejectedValue(nonRetryable);
+    await expect(revoke("group")).rejects.toBe(nonRetryable);
+    expect(commit).toHaveBeenCalledTimes(1);
+  }
 
   commit.mockReset();
   commit.mockResolvedValue({

@@ -243,32 +243,31 @@ for (const journalError of [
   });
 }
 
-for (const ambiguous of [
-  new EngineRemoteWorkflowError("HTTP 503", {
-    operation: "revoke",
-    serverMayHaveCommitted: true,
-    status: 503,
-  }),
-  new WorkflowTimeoutError("revoke", 30_000),
-  new EngineLostError("The engine was replaced."),
-]) {
-  test(`ambiguous ${ambiguous.name} warns that the target may still have access`, async () => {
+test("ambiguous remote, timeout, and engine-loss errors warn that the target may still have access", async () => {
+  const errors = [
+    new EngineRemoteWorkflowError("HTTP 503", {
+      operation: "revoke",
+      serverMayHaveCommitted: true,
+      status: 503,
+    }),
+    new WorkflowTimeoutError("revoke", 30_000),
+    new EngineLostError("The engine was replaced."),
+  ];
+  for (const ambiguous of errors) {
     const harness = createHarness({
       revokeGrant: async () => {
         throw ambiguous;
       },
     });
-
     await act(async () => {
       await harness.revokeGrant(bobGrant);
     });
-
     expect(harness.error).toBe(
       "Bob may still have access to this folder. Refresh to check, or try again.",
     );
     expect(harness.capturedErrors).toEqual([ambiguous]);
-  });
-}
+  }
+});
 
 test("failed grant revocation ignores stale scopes and clears after a successful retry", async () => {
   let active = true;
