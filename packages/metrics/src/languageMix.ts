@@ -5,6 +5,7 @@
  */
 
 import type { CodebaseDaySnapshot } from "./codebaseLines";
+import { renderMilestoneMarkersSvg, type UnifiedMilestone } from "./milestones";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
 
 interface LanguageGroup {
@@ -158,7 +159,10 @@ function renderHitPoints(mix: LanguageMix): string {
 }
 
 /** Stacked 100% area chart of each series' share of all code lines. */
-export function renderLanguageMixSvg(mix: LanguageMix): string {
+export function renderLanguageMixSvg(
+  mix: LanguageMix,
+  milestones?: readonly UnifiedMilestone[],
+): string {
   if (mix.dates.length < 2 || mix.series.length === 0) return "";
   let lower: readonly number[] = mix.dates.map(() => 0);
   const bands = mix.series.map((item) => {
@@ -170,10 +174,17 @@ export function renderLanguageMixSvg(mix: LanguageMix): string {
   const first = mix.dates[0] ?? "";
   const last = mix.dates.at(-1) ?? "";
   const midY = yAt(50).toFixed(1);
+  const milestoneOverlay = renderMilestoneMarkersSvg(mix.dates, milestones, {
+    padLeft: PAD_X,
+    padTop: PAD_TOP,
+    innerW: INNER_W,
+    innerH: INNER_H,
+  });
   return [
     `<svg class="cb-svg" id="cb-chart-languages" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="Share of code lines by language over time">`,
     ...bands,
     `<line x1="${PAD_X}" y1="${midY}" x2="${PAD_X + INNER_W}" y2="${midY}" stroke="var(--surface)" stroke-opacity="0.6" stroke-dasharray="2 3" />`,
+    milestoneOverlay,
     `<g class="cb-points">${renderHitPoints(mix)}</g>`,
     `<text x="${PAD_X}" y="${HEIGHT - 6}" class="svg-axis">${escapeHtml(formatIsoDate(first))}</text>`,
     `<text x="${WIDTH - PAD_X}" y="${HEIGHT - 6}" text-anchor="end" class="svg-axis">${escapeHtml(formatIsoDate(last))}</text>`,
@@ -217,6 +228,7 @@ function renderShareTable(mix: LanguageMix): string {
 
 export function renderLanguagesOverTime(
   days: readonly CodebaseDaySnapshot[],
+  milestones?: readonly UnifiedMilestone[],
 ): string {
   const mix = buildLanguageMix(days);
   if (mix.series.length === 0) return "";
@@ -229,7 +241,7 @@ export function renderLanguagesOverTime(
     : "";
   return [
     `<section class="panel" id="cb-languages-over-time"><div class="panel-head"><div><h3>Languages over time</h3><p class="muted">Share of all code lines (source + test) per commit day; TypeScript includes TSX, every other language is grouped as Other, and the module filters do not apply.${undetected}${tla}</p></div>${renderKey(mix)}</div>`,
-    renderLanguageMixSvg(mix),
+    renderLanguageMixSvg(mix, milestones),
     renderShareTable(mix),
     `</section>`,
   ].join("\n");

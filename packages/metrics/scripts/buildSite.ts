@@ -20,6 +20,7 @@ import { loadCodeHealthHistory } from "../src/codeHealth";
 import { loadEngineWorkerLedger } from "../src/engineWorker";
 import { loadEpochLedger } from "../src/epochs";
 import { loadFormalVerificationHistory } from "../src/formalVerification";
+import { loadMilestoneRegistry } from "../src/milestones";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
@@ -40,10 +41,12 @@ const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
 const codeHealthPath = join(packageDir, "data", "codeHealth.json");
 const formalPath = join(packageDir, "data", "formalVerification.json");
+const milestonesPath = join(packageDir, "data", "milestones.json");
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".xml": "application/xml; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -85,6 +88,7 @@ export async function buildSite(): Promise<{
     formal,
     rustCore,
     engineWorker,
+    milestones,
     reviews,
     ciTimings,
     delivery,
@@ -96,6 +100,7 @@ export async function buildSite(): Promise<{
     loadFormalVerificationHistory(formalPath),
     loadRustCoreBenchmarks(rustCoreBenchmarksPath),
     loadEngineWorkerLedger(engineWorkerLedgerPath),
+    loadMilestoneRegistry(milestonesPath),
     loadOptionalReviewsSummary(
       REVIEWS_SUMMARY_PATH,
       REVIEWS_SUMMARY_MAX_AGE_HOURS,
@@ -118,6 +123,7 @@ export async function buildSite(): Promise<{
     formal,
     rustCore,
     engineWorker,
+    milestones,
     ciTimings,
     delivery,
     reviews,

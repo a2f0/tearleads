@@ -14,6 +14,7 @@ import {
   splitEndpoint,
   summarizeEndpoints,
 } from "./apiSurfaceLogic";
+import type { UnifiedMilestone } from "./milestones";
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import {
   escapeHtml,
@@ -175,7 +176,10 @@ export function apiSurfaceTabLabel(history: ApiSurfaceHistory): string {
   return `API Surface (${latest ? formatNumber(latest.endpoints) : 0} endpoints)`;
 }
 
-export function renderApiSurfaceView(history: ApiSurfaceHistory): string {
+export function renderApiSurfaceView(
+  history: ApiSurfaceHistory,
+  milestones?: readonly UnifiedMilestone[],
+): string {
   const days = resolveApiSurfaceDays(history.days);
   const latest = days.at(-1);
   if (!latest) {
@@ -192,6 +196,7 @@ export function renderApiSurfaceView(history: ApiSurfaceHistory): string {
     secondary: days.map((day) => countMethod(day.endpointList, "GET")),
     ...seriesLabels,
     unit: "endpoints",
+    ...(milestones ? { milestones } : {}),
   });
   return [
     `<div class="section-api">`,

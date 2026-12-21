@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "milestones": [
+    {
+      "id": "tla-models-registered",
+      "date": "2026-07-17",
+      "label": "TLA+ formal protocol models registered",
+      "shortLabel": "TLA+",
+      "category": "formal",
+      "pr": 1603,
+      "description": "Registered bounded TLC protocol safety and dominance models under formal/."
+    },
+    {
+      "id": "deslop-campaign-1",
+      "date": "2026-08-11",
+      "label": "First app and client-SDK deslop sweep",
+      "shortLabel": "Deslop #1",
+      "category": "quality",
+      "pr": 2080,
+      "description": "Completed the initial simplification sweep across packages/client-sdk (#2079) and packages/app (#2080)."
+    },
+    {
+      "id": "lean-transparency-proofs",
+      "date": "2026-10-28",
+      "label": "Lean 4 transparency proofs added",
+      "shortLabel": "Lean 4",
+      "category": "formal",
+      "pr": 2680,
+      "description": "Introduced machine-checked Lean 4 transparency and Merkle proofs under formal/lean/."
+    },
+    {
+      "id": "rust-wasm-pqc-cutover",
+      "date": "2026-12-06",
+      "label": "First @tearleads/core Rust/WASM cutover",
+      "shortLabel": "Rust WASM",
+      "category": "architecture",
+      "pr": 3680,
+      "description": "Cut post-quantum cryptography onto @tearleads/core Rust WASM with generated Protobuf FFI."
+    },
+    {
+      "id": "kani-lean-backup-proofs",
+      "date": "2026-12-08",
+      "label": "Kani Rust proofs and Lean backup proofs",
+      "shortLabel": "Kani",
+      "category": "formal",
+      "pr": 3770,
+      "description": "Added Rust Kani proof harnesses alongside Lean 4 backup verification proofs."
+    },
+    {
+      "id": "duplication-ratchet",
+      "date": "2026-12-11",
+      "label": "Duplication ratchet enforced in CI",
+      "shortLabel": "Ratchet",
+      "category": "quality",
+      "pr": 3910,
+      "description": "Enforced per-directory duplicated-line ratchet checks via scripts/checks/duplicationBaseline.json."
+    },
+    {
+      "id": "rust-engine-vaults-cutover",
+      "date": "2026-12-14",
+      "label": "Active vaults cut over to Rust engine",
+      "shortLabel": "Rust Engine",
+      "category": "architecture",
+      "pr": 3967,
+      "description": "Flipped active client vaults onto the unified Rust SQLite/CRDT engine worker."
+    },
+    {
+      "id": "legacy-ts-engine-retired",
+      "date": "2026-12-16",
+      "label": "Legacy TS sync/backup engine retired",
+      "shortLabel": "TS Retired",
+      "category": "architecture",
+      "pr": 4004,
+      "description": "Dropped the legacy TypeScript sync and backup engine from packages/client-sdk."
+    },
+    {
+      "id": "engine-wasm-shrink-demo-seed",
+      "date": "2026-12-20",
+      "label": "Engine WASM shrink: drop demo seeding",
+      "shortLabel": "Shrink #0",
+      "category": "performance",
+      "pr": 4190,
+      "description": "Excluded demo seeding from the app engine WASM bundle."
+    },
+    {
+      "id": "engine-wasm-shrink-pass-1",
+      "date": "2026-12-21",
+      "label": "Engine WASM shrink pass 1",
+      "shortLabel": "Shrink #1",
+      "category": "performance",
+      "pr": 4207,
+      "description": "Reduced engine WASM code size via crate-level trim pass 1."
+    },
+    {
+      "id": "engine-wasm-shrink-pass-2",
+      "date": "2026-12-21",
+      "label": "Engine WASM shrink pass 2",
+      "shortLabel": "Shrink #2",
+      "category": "performance",
+      "pr": 4212,
+      "description": "Further reduced tearleads_engine_wasm.wasm in shrink pass 2."
+    }
+  ]
+}

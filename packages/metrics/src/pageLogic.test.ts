@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import * as checkpointCompareLogic from "./checkpointCompareLogic";
 import * as pageLogic from "./pageLogic";
 import {
   barShade,
@@ -18,6 +19,7 @@ import {
   type TooltipState,
   tabHashFor,
 } from "./pageLogic";
+import * as timeSeriesLogic from "./timeSeriesLogic";
 
 describe("pageLogic state machine & pure helpers", () => {
   test("tooltip state machine handles hover, focus, blur, leave, and dismiss", () => {
@@ -164,6 +166,9 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(resolveHashRoute("#core", ["e4/000-baseline"])).toEqual({
       section: "core",
     });
+    expect(resolveHashRoute("#rust", ["e4/000-baseline"])).toEqual({
+      section: "core",
+    });
     expect(resolveHashRoute("#codebase", ["e4/000-baseline"])).toEqual({
       section: "codebase",
     });
@@ -234,12 +239,13 @@ describe("pageLogic state machine & pure helpers", () => {
   });
 
   test("embedded pure functions evaluate cleanly in isolation", () => {
-    const source = Object.values(pageLogic)
+    const source = [pageLogic, timeSeriesLogic, checkpointCompareLogic]
+      .flatMap((mod) => Object.values(mod))
       .filter((value) => typeof value === "function")
       .map((fn) => fn.toString())
       .join("\n");
     const factory = new Function(
-      `${source}\nreturn { nextTooltip, buildSvgAreaPath, formatShortIsoDate, resolveHashRoute, tabHashFor, largestDaysChart };`,
+      `${source}\nreturn { nextTooltip, buildSvgAreaPath, formatShortIsoDate, resolveHashRoute, tabHashFor, largestDaysChart, transitionTimeSeriesControl, filterDatesByWindow, computeMovingAverage, transitionCheckpointCompare, renderCheckpointCompareHtml };`,
     );
     const runtime = factory();
     expect(
@@ -279,5 +285,19 @@ describe("pageLogic state machine & pure helpers", () => {
         10,
       ).peak,
     ).toBe("Largest: Apr 2, 2026: +3 lines (+3 source, 0 test)");
+    expect(
+      runtime.transitionTimeSeriesControl(
+        { status: "static" },
+        { type: "enable" },
+      ),
+    ).toEqual({ status: "active", window: "all", ma: "off" });
+    expect(runtime.computeMovingAverage([2, 4, 6], 2)).toEqual([2, 3, 5]);
+    expect(
+      runtime.transitionCheckpointCompare(
+        { status: "static" },
+        { type: "enable", baselineKey: "a", targetKey: "b" },
+        ["a", "b"],
+      ),
+    ).toEqual({ status: "comparing", baselineKey: "a", targetKey: "b" });
   });
 });
