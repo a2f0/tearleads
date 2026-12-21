@@ -1,7 +1,7 @@
 //! Dormant recovery folder queries and revision-gated explicit discard
 //! (`folderRecovery.ts` & `containerRecoveryPersistence.ts`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
 use tearleads_client::repos::documents::delete_document_local_records;
@@ -198,21 +198,21 @@ fn compute_recovery_snapshot<S: StoragePort + ?Sized>(
     let has_metadata_history =
         !t.meta_docs.is_empty() && (!t.meta_cps.is_empty() || !t.meta_updates.is_empty());
 
-    let payload = json!([
+    let payload = crate::json_arr![
         sql_row_to_json(dormant_row),
-        [
+        crate::json_arr![
             t.meta_docs.iter().map(sql_row_to_json).collect::<Vec<_>>(),
             t.meta_cps.iter().map(sql_row_to_json).collect::<Vec<_>>(),
             t.meta_updates
                 .iter()
                 .map(sql_row_to_json)
-                .collect::<Vec<_>>(),
+                .collect::<Vec<_>>()
         ],
         t.creates.iter().map(sql_row_to_json).collect::<Vec<_>>(),
         t.moves.iter().map(sql_row_to_json).collect::<Vec<_>>(),
         t.links.iter().map(sql_row_to_json).collect::<Vec<_>>(),
-        t.targets.iter().map(sql_row_to_json).collect::<Vec<_>>(),
-    ]);
+        t.targets.iter().map(sql_row_to_json).collect::<Vec<_>>()
+    ];
     let encoded = serde_json::to_vec(&payload).unwrap_or_default();
     let revision = hex_lower(&sha256_bytes(&encoded));
 

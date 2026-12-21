@@ -1,7 +1,7 @@
 //! What a purge proof claims: the document's head, its folder path, who deleted it,
 //! and the signed history that leads there from what this device has verified.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 use tearleads_core::keying::KeyingVerificationCode;
@@ -115,7 +115,7 @@ impl PurgeClaim {
     pub(super) fn verified_path(&self) -> Value {
         let current = self.current_path.as_ref().map_or(&[][..], path_of);
         let path = [&self.path.verified, current].concat();
-        json!({ "path": path })
+        crate::json_obj! { "path": path }
     }
 
     /// Verifies what is new here, and commits the purge. The people who signed it and
@@ -158,7 +158,8 @@ impl PurgeClaim {
                 return Err(SyncError::MissingPurgeProof);
             }
         }
-        let named = extract_verified_container_path_json(&json!({ "path": self.path.named }))?;
+        let named =
+            extract_verified_container_path_json(&crate::json_obj! { "path": self.path.named })?;
         let policies = build_optional_policies(groups);
         let grounds = PurgeGrounds {
             head: is_new.then_some(self.head),
@@ -247,7 +248,7 @@ fn evidence_of(proof: &Value, head: &PurgeStanding, path: &PathStanding) -> Valu
             "documentManifestContainerPaths",
         );
     } else if !path.has_news() && !path.has_older() {
-        return json!({ "path": path.named });
+        return crate::json_obj! { "path": &path.named };
     }
     take(
         "documentContainerManifestHistory",

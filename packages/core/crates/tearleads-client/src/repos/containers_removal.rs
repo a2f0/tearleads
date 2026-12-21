@@ -10,9 +10,8 @@
 //! - [`delete_containers_cascade`] handles explicit user-authorized container
 //!   deletions, removing `container.create` / `container.move` intents too.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::container_access::{
     list_document_ids_linked_to_containers, recompute_documents_effective_access_for_server_ids,
@@ -120,7 +119,7 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
     storage: &mut S,
     removals: &[(&str, &str)],
 ) -> Result<Vec<String>, RepoError> {
-    quarantine_containers_discovery_preserving(storage, removals, &BTreeSet::new())
+    quarantine_containers_discovery_preserving(storage, removals, &StringSet::new())
         .map(|out| out.quarantined_ids)
 }
 
@@ -135,21 +134,22 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
 pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
     storage: &mut S,
     removals: &[(&str, &str)],
-    preserved_ids: &BTreeSet<String>,
+    preserved_ids: &StringSet,
 ) -> Result<DiscoveryQuarantineOutcome, RepoError> {
     if removals.is_empty() {
         return Ok(DiscoveryQuarantineOutcome::default());
     }
-    let explicit_roots: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(removals.iter().map(|&(id, _)| id.to_owned()));
-    // `preserved_ids` is a `BTreeSet<String>`, so iterating produces sorted `&str` slices.
+    let explicit_roots: StringSet = tearleads_core::canonical::StringSet::from_iter(
+        removals.iter().map(|&(id, _)| id.to_owned()),
+    );
+    // `preserved_ids` is a `StringSet`, so iterating produces sorted `&str` slices.
     let effective_preserved: Vec<&str> = preserved_ids
         .iter()
         .map(String::as_str)
-        .filter(|id| !explicit_roots.contains(*id))
+        .filter(|id| !explicit_roots.contains(id))
         .collect();
     run_in_savepoint(storage, "quarantine_containers_discovery", |tx| {
-        let mut seen = BTreeSet::new();
+        let mut seen = StringSet::new();
         let mut quarantined: Vec<String> = Vec::new();
         for &(root_id, updated_at) in removals {
             for cid in collect_quarantine_subtree(tx, root_id, &effective_preserved)? {

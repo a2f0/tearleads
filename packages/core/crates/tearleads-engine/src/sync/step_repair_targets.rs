@@ -1,11 +1,9 @@
 //! Which folders [`RepairDocumentAncestorsStep`] gives a new key, and whether it has to
 //! run at all. Folders are compared with groups as this device last verified them.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::mutations::ancestor_repair::is_fetch_inaccessible_error;
@@ -173,7 +171,7 @@ impl RepairDocumentAncestorsStep {
         known: StringMap<u64>,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, SyncError> {
         match sub.step(deps, incoming, warmed_users)? {
             SyncStepProgress::NeedHttp(req) => {
@@ -205,7 +203,7 @@ impl RepairDocumentAncestorsStep {
         known: StringMap<u64>,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
@@ -241,7 +239,7 @@ impl RepairDocumentAncestorsStep {
         container_id: String,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
@@ -272,7 +270,7 @@ impl RepairDocumentAncestorsStep {
         stale_level_id: String,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {

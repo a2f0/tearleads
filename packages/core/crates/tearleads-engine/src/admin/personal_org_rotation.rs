@@ -1,15 +1,13 @@
 //! Personal-organization key rotation after device removal and surviving-device
 //! auto-flush (port of `deviceRemovalRotation.ts`).
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     clear_pending_personal_org_rotation, get_pending_personal_org_rotation,
     get_user_device_enrollment,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::auth::device_enrollment::decode_key_epoch_secrets;
@@ -68,7 +66,7 @@ pub struct PersonalOrgRotationEffects {
     /// Newly minted container KEKs (`containerKeyEpochId -> 32B KEK`).
     pub new_keks: StringMap<Zeroizing<[u8; 32]>>,
     /// Container IDs whose projections were mutated and should be evicted from cache.
-    pub evicted_container_ids: BTreeSet<String>,
+    pub evicted_container_ids: StringSet,
     /// `(compound_request, server_response)` pairs committed for `Admins` / `Members`.
     pub committed_requests: Vec<(Value, Value)>,
 }

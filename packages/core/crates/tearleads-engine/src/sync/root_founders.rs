@@ -15,8 +15,6 @@
 //! This is asked once, before this device has a checkpoint of the root. Folders
 //! below a root follow from it, as each names its parent.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
@@ -152,8 +150,8 @@ impl Founders {
         &self,
         storage: &mut S,
         projections: &[&Value],
-    ) -> Result<BTreeSet<String>, SyncError> {
-        let mut organizations = BTreeSet::new();
+    ) -> Result<StringSet, SyncError> {
+        let mut organizations = StringSet::new();
         for projection in projections {
             let roots = match self.new_roots(storage, projection) {
                 Err(err @ (SyncError::Repo(_) | SyncError::Port(_))) => return Err(err),

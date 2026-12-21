@@ -1,7 +1,7 @@
 //! Online vacant seed attachment upload and bind retry loop.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -467,14 +467,14 @@ fn collect_held_attachment_slots<S, H, K>(
     document_id: &str,
     prepared: &[PreparedAttachment],
     check_remote_bindings: bool,
-) -> Result<BTreeSet<String>, SeedError>
+) -> Result<StringSet, SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     let held_projections = list_attachment_blob_projections(storage, local_id)?;
-    let mut held_slots = tearleads_core::canonical::collect_btree_set(
+    let mut held_slots = tearleads_core::canonical::StringSet::from_iter(
         held_projections
             .iter()
             .filter(|p| p.detached_at.is_none())

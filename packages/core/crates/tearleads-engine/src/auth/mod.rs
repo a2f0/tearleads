@@ -354,14 +354,14 @@ pub(crate) fn send_unauthenticated_json<H: HttpPort + ?Sized>(
         if resp.body.is_empty() {
             return Ok(Value::Null);
         }
-        return serde_json::from_slice(&resp.body)
+        return crate::json_build::parse_json_slice(&resp.body)
             .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")));
     }
     Err(classify_http_response(&resp))
 }
 
 fn classify_http_response(resp: &HttpResponse) -> SyncError {
-    let parsed_body = serde_json::from_slice::<Value>(&resp.body).ok();
+    let parsed_body = crate::json_build::parse_json_slice(&resp.body).ok();
     let code = parsed_body
         .as_ref()
         .and_then(|v| v.get("code"))

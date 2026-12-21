@@ -1,8 +1,6 @@
 //! Parent-lane reconciliation helpers for held `slot_taken` and `409 -> 404`
 //! `container.create` intents.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::list_claimed_child_roles;
@@ -14,6 +12,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
 };
+use tearleads_core::canonical::StringSet;
 
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_root_refresh_runtime::is_group_names_folder;
@@ -22,10 +21,10 @@ use crate::sync_root_refresh_runtime::is_group_names_folder;
 /// signed head was not read yet. None of them is the account's own root.
 pub(crate) fn listed_group_names_roots<S: StoragePort + ?Sized>(
     storage: &mut S,
-) -> Result<BTreeSet<String>, RepoError> {
+) -> Result<StringSet, RepoError> {
     let claims = list_claimed_child_roles(storage, None)?;
     let folders = claims.into_iter().filter(is_group_names_folder);
-    Ok(tearleads_core::canonical::collect_btree_set(
+    Ok(tearleads_core::canonical::StringSet::from_iter(
         folders.map(|claim| claim.container_id),
     ))
 }
@@ -144,9 +143,9 @@ pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
 pub(crate) fn collect_widened_org_parents_for_deleted_creates<S: StoragePort + ?Sized>(
     storage: &mut S,
     finished_parent_id: &str,
-    pending_widening: &mut BTreeSet<String>,
-) -> BTreeSet<String> {
-    let mut widened = BTreeSet::new();
+    pending_widening: &mut StringSet,
+) -> StringSet {
+    let mut widened = StringSet::new();
     if pending_widening.is_empty() {
         return widened;
     }

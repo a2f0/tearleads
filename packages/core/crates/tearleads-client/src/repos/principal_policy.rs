@@ -9,8 +9,7 @@ pub use super::principal_policy_journal::{
     index_principal_policy_bundle_references,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, req_bool, req_i64,
-    req_text, run_in_savepoint,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, run_in_savepoint,
 };
 
 /// Persisted verified bundle row in `principal_policy_bundles`.
@@ -43,21 +42,22 @@ pub struct PrincipalPolicyBundle {
 }
 
 fn parse_policy_bundle(row: &SqlRow) -> Result<PrincipalPolicyBundle, RepoError> {
-    let table = "principal_policy_bundles";
-    Ok(PrincipalPolicyBundle {
-        principal_type: req_text(row, table, "principal_type")?,
-        principal_id: req_text(row, table, "principal_id")?,
-        state_hash: req_text(row, table, "state_hash")?,
-        is_current: req_bool(row, table, "is_current")?,
-        identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
-        current_state_json: req_text(row, table, "current_state_json")?,
-        current_payload_json: req_text(row, table, "current_payload_json")?,
-        current_projection_json: req_text(row, table, "current_projection_json")?,
-        current_grants_json: req_text(row, table, "current_grants_json")?,
-        current_member_envelopes_json: req_text(row, table, "current_member_envelopes_json")?,
-        previous_states_json: req_text(row, table, "previous_states_json")?,
-        updated_at: req_text(row, table, "updated_at")?,
-    })
+    let mut r = super::RowReader::new(row, "principal_policy_bundles");
+    let rec = PrincipalPolicyBundle {
+        principal_type: r.req_text("principal_type"),
+        principal_id: r.req_text("principal_id"),
+        state_hash: r.req_text("state_hash"),
+        is_current: r.req_bool("is_current"),
+        identity_bundle_format: r.req_i64("identity_bundle_format"),
+        current_state_json: r.req_text("current_state_json"),
+        current_payload_json: r.req_text("current_payload_json"),
+        current_projection_json: r.req_text("current_projection_json"),
+        current_grants_json: r.req_text("current_grants_json"),
+        current_member_envelopes_json: r.req_text("current_member_envelopes_json"),
+        previous_states_json: r.req_text("previous_states_json"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec)
 }
 
 fn bundles_content_equal(a: &PrincipalPolicyBundle, b: &PrincipalPolicyBundle) -> bool {

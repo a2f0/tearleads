@@ -21,12 +21,11 @@
 #[path = "container_roles.rs"]
 pub(super) mod container_roles;
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::container_restorations::count_container_removals;
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::container_restorations::containers_batch_entry::LatePages;
@@ -146,7 +145,7 @@ where
                     "parent-lane response laneId {resp_lane} != requested {lane_id}"
                 )));
             }
-            let empty_paused = BTreeSet::new();
+            let empty_paused = StringSet::new();
             let mut ignored_root_items = Vec::new();
             let applied = apply_parent_lane_page(
                 storage,
@@ -277,7 +276,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     storage: &mut S,
     entry: &mut ParentLaneBatchEntry,
     res: ContainerParentLaneResult,
-    extra_preserved_root_ids: &BTreeSet<String>,
+    extra_preserved_root_ids: &StringSet,
     now_iso: &str,
 ) -> Result<ContainerLanePageStep, SyncError> {
     entry.outcome.pages_fetched += 1;
@@ -397,7 +396,7 @@ where
     }
     let results = query_container_parent_lanes(client, &requests)?;
     let mut by_lane = tearleads_core::canonical::StringMap::new();
-    let mut batch_live_root_ids = BTreeSet::new();
+    let mut batch_live_root_ids = StringSet::new();
     for res in results {
         let key = match &res {
             ContainerParentLaneResult::IdsPage { lane_id, items, .. } => {
@@ -417,7 +416,7 @@ where
         };
         let _ = by_lane.insert(key, res);
     }
-    let empty_preserved = BTreeSet::new();
+    let empty_preserved = StringSet::new();
     let mut steps = Vec::with_capacity(entries.len());
     for entry in entries.iter_mut() {
         let Some(res) = by_lane.remove(&entry.lane_id) else {
@@ -432,7 +431,7 @@ where
             if entry.preserved_root_ids.is_empty() {
                 &batch_live_root_ids
             } else {
-                combined_preserved = tearleads_core::canonical::collect_btree_set(
+                combined_preserved = tearleads_core::canonical::StringSet::from_iter(
                     batch_live_root_ids
                         .iter()
                         .chain(entry.preserved_root_ids.iter())

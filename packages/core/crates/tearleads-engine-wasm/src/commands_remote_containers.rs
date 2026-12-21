@@ -1,11 +1,9 @@
 //! Step-driven container mutation executor (`remoteContainerMutation`:
 //! `share`, `revoke`) over dynamic port trait objects.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -130,7 +128,7 @@ pub(crate) fn merge_signer_public_keys(
 }
 
 pub(crate) struct MutationCacheUpdate {
-    pub(crate) evict_container_ids: BTreeSet<String>,
+    pub(crate) evict_container_ids: StringSet,
     pub(crate) prime_projection: Option<(String, Value)>,
 }
 
@@ -340,7 +338,7 @@ fn execute_share<H: EngineHostCallbacks>(
         env.ctx,
     )?;
     let mut evict_container_ids =
-        tearleads_core::canonical::collect_btree_set([container_id.clone()]);
+        tearleads_core::canonical::StringSet::from_iter([container_id.clone()]);
     for cid in recited_ids {
         let _ = evict_container_ids.insert(cid);
     }
@@ -350,7 +348,7 @@ fn execute_share<H: EngineHostCallbacks>(
         }
     }
     Ok((
-        json!({ "ack": encode_mutation_ack(&ack) }),
+        tearleads_engine::json_obj! { "ack": encode_mutation_ack(&ack) },
         MUTATION_SLICES.to_vec(),
         MutationCacheUpdate {
             evict_container_ids,

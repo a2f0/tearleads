@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
@@ -392,7 +392,7 @@ pub(crate) fn encode_step_limit_result(
         operation,
         Some(workflow_id),
         false,
-        json!({ "error": error, "errorCode": code, "serverMayHaveCommitted": committed }),
+        tearleads_engine::json_obj! { "error": error, "errorCode": code, "serverMayHaveCommitted": committed },
     )
 }
 
@@ -450,11 +450,11 @@ pub(crate) fn cmd_take_remote_workflow_result(
             )
         })?;
     let Some(stored) = take_remote_workflow_result_core(state, workflow_id, claim_token)? else {
-        return Ok(json!({ "found": false, "workflowId": workflow_id }));
+        return Ok(serde_json::json!({ "found": false, "workflowId": workflow_id }));
     };
     let data: Value = serde_json::from_slice(&stored.payload_json)
         .map_err(|e| ("decode_error", format!("corrupted workflow payload: {e}")))?;
-    Ok(json!({
+    Ok(serde_json::json!({
         "found": true,
         "workflowId": stored.workflow_id,
         "kind": stored.kind,

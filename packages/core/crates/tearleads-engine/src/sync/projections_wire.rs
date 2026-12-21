@@ -4,7 +4,8 @@
 //! Matches `packages/validators/src/response/writerProjectionQuery.ts` and
 //! `writerProjectionWire.ts`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value};
 
@@ -283,7 +284,7 @@ pub fn decode_container_writer_projections_batch(
     let mut used = UsedHeldCitations::default();
     let by_hash = build_bundle_map(resp, held, &mut used)?;
     let results = parse_batch_results(resp, "container projection")?;
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut decoded = Vec::with_capacity(results.len());
     for item in results {
         let obj = item
@@ -364,7 +365,7 @@ pub fn decode_document_writer_projections_batch(
     let mut used = UsedHeldCitations::default();
     let by_hash = build_bundle_map(resp, held, &mut used)?;
     let results = parse_batch_results(resp, "document projection")?;
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut decoded = Vec::with_capacity(results.len());
     for item in results {
         let obj = item

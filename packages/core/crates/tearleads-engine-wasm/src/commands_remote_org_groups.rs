@@ -3,7 +3,7 @@
 //! the policies, plans the containers they change, and submits both through the
 //! write-ahead `principal_mutation_journal`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::{
@@ -129,13 +129,13 @@ fn finish_commit<H: EngineHostCallbacks>(
         now_iso,
     );
     Ok((
-        json!({
+        tearleads_engine::json_obj! {
             "outcome": "committed",
-            "groupId": spec.group_id,
+            "groupId": &spec.group_id,
             "groupHead": group_head.map(PrincipalHeadRef::to_json),
             "response": response,
             "readModelApplied": read_model_applied,
-        }),
+        },
         vec!["org-manager", "explorer", "system-monitor"],
     ))
 }

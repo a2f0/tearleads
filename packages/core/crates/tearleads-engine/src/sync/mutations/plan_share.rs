@@ -1,10 +1,10 @@
 //! Container share (`container.grant`) plan builder (`sharePlanCore.ts` parity).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
 
@@ -463,7 +463,7 @@ fn collect_same_epoch_history_refs(
     leaf_kek: &Value,
     key_epoch_id: &str,
 ) -> Result<Vec<Value>, SyncError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut refs = Vec::new();
     let leaf_ref = manifest_ref_from_bundle(leaf_bundle)?;
     if let Some(mh) = leaf_ref.get("manifestHash").and_then(Value::as_str) {

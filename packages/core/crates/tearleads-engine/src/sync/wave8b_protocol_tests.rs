@@ -11,8 +11,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 use tearleads_client::ports::{
     HttpHeader, HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
@@ -30,6 +28,7 @@ use tearleads_client::repos::verdicts::{
 };
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -262,7 +261,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         "parent:root".to_owned(),
         None,
         "rev-1".to_owned(),
-        BTreeSet::new(),
+        StringSet::new(),
     )];
     let _ = step_container_parent_lanes_batch(
         &mut db,
@@ -319,7 +318,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         created_at: SEC_ENV.now_iso.to_owned(),
         updated_at: SEC_ENV.now_iso.to_owned(),
     };
-    let empty_paused = BTreeSet::new();
+    let empty_paused = StringSet::new();
     let root_lane = ContainerSyncLane::Parent(None);
     let mut out1 = ParentLaneCrawlOutcome::default();
     let _ = apply_parent_lane_page(
@@ -471,7 +470,7 @@ fn frozen_initial_seed_and_hydrate_local_hold_skip_work_without_network() {
         json!({}),
         HydrateDownloadLimits::default(),
     );
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     assert!(matches!(
         step.step(&mut deps, None, &mut warmed).unwrap(),
         SyncStepProgress::Done(())

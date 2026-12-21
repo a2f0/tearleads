@@ -2,7 +2,6 @@
 //! (`listCalendarSources`) with scope, org, trash, system-slot, and category
 //! filters for `tearleads-engine-wasm`.
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 #[cfg(test)]
@@ -10,7 +9,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{DocumentCalendarItem, query_calendar_items_overlapping};
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::can_write_effective_access_level;
 
 #[cfg(test)]
@@ -143,7 +142,7 @@ fn load_calendar_doc_joins<S: StoragePort + ?Sized>(
 #[inline(never)]
 fn load_calendar_sources_inner<S: StoragePort + ?Sized>(
     storage: &mut S,
-    allowed_containers: Option<&BTreeSet<String>>,
+    allowed_containers: Option<&StringSet>,
     all_containers: &StringMap<ContainerRecord>,
     document_kinds: Option<&[String]>,
 ) -> Result<Vec<CalendarSourceRow>, (&'static str, String)> {
@@ -280,10 +279,11 @@ pub(crate) fn query_calendar_core<H: EngineHostCallbacks>(
     let raw_items =
         query_calendar_items_overlapping(&mut storage, input.start_date, input.end_date)
             .map_err(crate::cmd_errors::repo_err)?;
-    let unique_lids: Vec<String> =
-        tearleads_core::canonical::collect_btree_set(raw_items.iter().map(|i| i.local_id.clone()))
-            .into_iter()
-            .collect();
+    let unique_lids: Vec<String> = tearleads_core::canonical::StringSet::from_iter(
+        raw_items.iter().map(|i| i.local_id.clone()),
+    )
+    .into_iter()
+    .collect();
     let joins = load_calendar_doc_joins(&mut storage, &unique_lids)?;
     let items: Vec<CalendarItemJoined> = raw_items
         .into_iter()
@@ -395,7 +395,7 @@ pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
 fn calendar_item_matches_filters(
     item: &DocumentCalendarItem,
     joined: Option<&CalendarDocJoin>,
-    allowed_containers: Option<&BTreeSet<String>>,
+    allowed_containers: Option<&StringSet>,
     input: &QueryCalendarCoreInput<'_>,
 ) -> bool {
     if let Some(allowed) = allowed_containers

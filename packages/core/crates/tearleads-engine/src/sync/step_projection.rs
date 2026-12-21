@@ -3,8 +3,8 @@
 //! with held-citation decode & verify eviction retry, on-demand peer user chain
 //! warming, and staged group principal policy warming.
 
-use std::collections::BTreeSet;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
@@ -81,7 +81,7 @@ pub(super) struct FetchVerifiedProjectionStep {
     attempt: u8,
     phase: ProjectionStepPhase,
     pub(super) rollback: RollbackCheck,
-    pub(super) verified_extra_ids: BTreeSet<String>,
+    pub(super) verified_extra_ids: StringSet,
 }
 
 impl fmt::Debug for FetchVerifiedProjectionStep {
@@ -112,7 +112,7 @@ impl FetchVerifiedProjectionStep {
             attempt: 0,
             phase: ProjectionStepPhase::StartQuery,
             rollback: RollbackCheck::new(),
-            verified_extra_ids: BTreeSet::new(),
+            verified_extra_ids: StringSet::new(),
         }
     }
 
@@ -171,7 +171,7 @@ impl FetchVerifiedProjectionStep {
         &mut self,
         err: SyncError,
         may_be_of_extra: bool,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<(), SyncError> {
         let is_excused = self.rollback.excuses(&err);
         let starts_over = is_excused || (may_be_of_extra && self.target.drop_extras(&err));
@@ -190,7 +190,7 @@ impl FetchVerifiedProjectionStep {
         projection: &Value,
         err: SyncError,
         may_be_of_extra: bool,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<(), SyncError> {
         self.refetch_unless_final(err, may_be_of_extra, warmed_users)
             .inspect_err(|err| {
@@ -208,7 +208,7 @@ impl FetchVerifiedProjectionStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
         let progress = self.advance(deps, incoming, warmed_users);
@@ -221,7 +221,7 @@ impl FetchVerifiedProjectionStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, ProjectionStepPhase::StartQuery) {
@@ -353,7 +353,7 @@ impl FetchVerifiedProjectionStep {
         has_citations: bool,
         is_decode_retry: bool,
         raw: Result<HttpResponse, PortError>,
-        warmed_users: &BTreeSet<String>,
+        warmed_users: &StringSet,
     ) -> Result<Option<tearleads_client::ports::HttpRequest>, SyncError> {
         let resp = decode_step_json_response(raw)?;
         match decode_projection_query_result(&self.target, &resp, deps.held_citations) {

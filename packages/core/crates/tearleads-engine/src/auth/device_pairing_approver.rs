@@ -2,7 +2,7 @@
 //! (`GET /auth/device-pairing/{pairingId}`, `PUT /auth/device-state`,
 //! `POST /auth/device-pairing/{pairingId}/complete`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -128,12 +128,12 @@ where
     let expires_at = req_str(&resp, "expiresAt", "device-pairing inspect")?.to_owned();
 
     // Verify ML-DSA-87 self-signature via tearleads-core + verify_obligations.
-    let req_art = artifact_from_json(&json!({
-        "deviceId": device_id,
+    let req_art = artifact_from_json(&crate::json_obj! {
+        "deviceId": &device_id,
         "signingPublicKey": signing_pk_b64,
         "encapsulationPublicKey": enc_pk_b64,
         "selfSignature": self_sig_b64,
-    }))?;
+    })?;
     let mut obligations = Obligations::new();
     let shape_ok = read_artifact(Some(&req_art), "devicePairingRequest", |val| {
         device_pairing_request(val, &mut obligations)
@@ -146,12 +146,12 @@ where
     verify_obligations(&obligations)?;
 
     // Verify out-of-band commitment against the server-supplied keys.
-    let comm_art = artifact_from_json(&json!({
-        "pairingId": *parsed.pairing_id,
-        "deviceId": device_id,
+    let comm_art = artifact_from_json(&crate::json_obj! {
+        "pairingId": &*parsed.pairing_id,
+        "deviceId": &device_id,
         "signingPublicKey": signing_pk_b64,
         "encapsulationPublicKey": enc_pk_b64,
-    }))?;
+    })?;
     let computed_commitment = hex_lower(&read_artifact(
         Some(&comm_art),
         "pairingCommitment",
@@ -252,26 +252,26 @@ where
 
     let root_sign_b64 = encode_canonical_base64(root_signing_public_key);
     let root_rec_b64 = encode_canonical_base64(root_recovery_public_key);
-    let approval_art = artifact_from_json(&json!({
-        "pairingId": candidate.pairing_id,
+    let approval_art = artifact_from_json(&crate::json_obj! {
+        "pairingId": &candidate.pairing_id,
         "userId": user_id,
-        "rootSigningPublicKey": root_sign_b64,
-        "rootRecoveryPublicKey": root_rec_b64,
-        "headStateHash": committed.state_hash,
-    }))?;
+        "rootSigningPublicKey": &root_sign_b64,
+        "rootRecoveryPublicKey": &root_rec_b64,
+        "headStateHash": &committed.state_hash,
+    })?;
     let tag_bytes = read_artifact(Some(&approval_art), "pairingApproval", |val| {
         device_pairing_approval_tag(val, &candidate.pairing_nonce_hex)
     })??;
     let approval_tag = hex_lower(&*tag_bytes);
 
     let complete_path = format!("/auth/device-pairing/{}/complete", candidate.pairing_id);
-    let complete_body = json!({
+    let complete_body = crate::json_obj! {
         "userId": user_id,
         "rootSigningPublicKey": root_sign_b64,
         "rootRecoveryPublicKey": root_rec_b64,
-        "headStateHash": committed.state_hash,
-        "approvalTag": approval_tag,
-    });
+        "headStateHash": &committed.state_hash,
+        "approvalTag": &approval_tag,
+    };
     let resp = client.post_json(&complete_path, Some(&complete_body), true)?;
     if resp.get("status").and_then(Value::as_str) != Some("completed") {
         return Err(SyncError::protocol(

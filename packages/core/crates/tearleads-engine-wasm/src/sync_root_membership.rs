@@ -2,9 +2,8 @@
 //! fallback) and local effective-access reconciliation helpers for
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::execution::HostEffect;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
     ContainerLanePageStep, MAX_LANE_CRAWL_PAGES, MembershipLanePageAction, ParentLaneBatchEntry,
@@ -325,7 +324,7 @@ impl WasmSyncRuntime {
                 rm.sweep.fail(None);
             }
         }
-        let empty_parents = BTreeSet::new();
+        let empty_parents = StringSet::new();
         let _ = self.flush_committed_parent_lane_outcome(
             host,
             &lane.entry.outcome,
@@ -342,7 +341,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         rm: WasmRootMembershipState,
-        paused_org_ids: &BTreeSet<String>,
+        paused_org_ids: &StringSet,
         now_ms: u64,
         now_iso: &str,
         effects: &mut Vec<HostEffect>,
@@ -359,7 +358,7 @@ impl WasmSyncRuntime {
                 citations.bundles.clear();
                 citations.kek_levels.clear();
             }
-            let empty_parents = BTreeSet::new();
+            let empty_parents = StringSet::new();
             let _ = self.flush_committed_parent_lane_outcome(
                 host,
                 &rm.accumulated_outcome,
@@ -406,7 +405,7 @@ impl WasmSyncRuntime {
             }
         }
         if let Some(err) = sweep_err {
-            let empty_parents = BTreeSet::new();
+            let empty_parents = StringSet::new();
             let _ = self.flush_committed_parent_lane_outcome(
                 host,
                 &root_lane.entry.outcome,
@@ -428,7 +427,7 @@ impl WasmSyncRuntime {
         storage: &mut HostStoragePort<'_, H>,
         mut lane: ParentLaneAdmittedEntry,
         step_res: Result<ContainerLanePageStep, SyncError>,
-        paused_org_ids: &BTreeSet<String>,
+        paused_org_ids: &StringSet,
         root_membership: Option<&mut WasmRootMembershipState>,
         next_lanes: &mut Vec<ParentLaneAdmittedEntry>,
         any_partial_progress: &mut bool,

@@ -1,7 +1,7 @@
 //! Resumable removed-attachment-slot detach reconciliation sub-machine
 //! ([`DetachRemovedSlotsStep`]) for [`super::step_attach::AttachmentSyncStepMachine`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
@@ -10,7 +10,7 @@ use tearleads_client::subsystems::documents::{
     RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
     transition_removed_slot_detach,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::attachments::{
     AttachmentEventSignInput, AttachmentEventSigner, BlobAttachmentSummaryWire,
@@ -79,7 +79,7 @@ impl DetachRemovedSlotsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<DetachStepOutcome>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, DetachPhase::Done) {
@@ -206,7 +206,7 @@ impl DetachRemovedSlotsStep {
         mut state: Box<DetachWorkState>,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, SyncError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {

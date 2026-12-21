@@ -1,10 +1,10 @@
 //! The container mutations a group commit carries: plans them, resubmits with
 //! the descendants the server asks for, and stores the acknowledged ones.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::granted_folders::{renew_returned_ancestor, report_returned_folders};
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
@@ -37,7 +37,7 @@ pub(crate) struct ContainerRewrite {
     member_heads: Vec<ContainerMutationPlanHead>,
     group_batch: PlannedGroupBatch,
     /// The folders that got a new key before the commit, with those above them.
-    renewed: BTreeSet<String>,
+    renewed: StringSet,
 }
 
 fn verify_ack_slice(
@@ -107,7 +107,7 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
     containers: &GrantedContainers,
     container_ids: &[String],
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-    renewed: &mut BTreeSet<String>,
+    renewed: &mut StringSet,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
     let read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
         fetch_verified_projections_batch(
@@ -191,7 +191,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
             container_ids.push(grant.container_id.clone());
         }
     }
-    let (mut temp_keks, mut renewed) = (StringMap::new(), BTreeSet::new());
+    let (mut temp_keks, mut renewed) = (StringMap::new(), StringSet::new());
     let projections_by_id = read_folders_to_rewrite(
         ports,
         inputs,
@@ -226,7 +226,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
     let mut state = RematBatchState {
         projections_by_id,
         authored_paths: Vec::new(),
-        rotated_container_ids: BTreeSet::new(),
+        rotated_container_ids: StringSet::new(),
         temp_keks,
     };
     let member_heads = match containers.member.as_ref().zip(member_grants.as_deref()) {
@@ -310,7 +310,7 @@ pub(crate) fn persist_container_rewrite<H: EngineHostCallbacks>(
     inputs: &RematMutationInputs<'_>,
     rewrite: &ContainerRewrite,
     response: &Value,
-) -> Result<BTreeSet<String>, SyncError> {
+) -> Result<StringSet, SyncError> {
     let member_heads = &rewrite.member_heads;
     let group_heads = &rewrite.group_batch.heads;
     let member_acks = verify_ack_slice(response, "/memberPolicy/containerMutations", member_heads)?;

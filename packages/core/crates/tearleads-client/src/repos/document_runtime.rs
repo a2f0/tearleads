@@ -313,8 +313,8 @@ pub fn record_attachment_slots<S: StoragePort + ?Sized>(
         if bound.rows.is_empty() {
             return Ok(false);
         }
-        let unique: std::collections::BTreeSet<String> =
-            tearleads_core::canonical::collect_btree_set(slot_ids.iter().cloned());
+        let unique: tearleads_core::canonical::StringSet =
+            tearleads_core::canonical::StringSet::from_iter(slot_ids.iter().cloned());
         for slot_id in unique {
             let _ = exec_sql(
                 tx,

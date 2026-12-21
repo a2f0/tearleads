@@ -10,8 +10,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::attachments::{
@@ -22,6 +20,7 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -397,7 +396,7 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
     };
     let mut step =
         HydrateAttachmentsStep::new("loc-hyd".to_owned(), "doc-hyd".to_owned(), doc_proj, limits);
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let mut incoming = None;
     let desc_resp = |bid: &str, len: u64, sha: &str| {
         sec_json_resp(

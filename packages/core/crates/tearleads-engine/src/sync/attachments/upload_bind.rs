@@ -2,7 +2,7 @@
 //! version-refresh retries, carried `documentSync` fallback, and hash-only ack
 //! verification (`bindAtDocumentVersion.ts` + `responses.ts`).
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -74,16 +74,16 @@ fn prepare_bind_targets_and_manifest(
         .collect();
     tearleads_core::canonical::sort_stable(&mut linked_ke);
     linked_ke.dedup();
-    let manifest_hash = compute_blob_access_manifest_hash(&json!({
+    let manifest_hash = compute_blob_access_manifest_hash(&crate::json_obj! {
         "version": 1,
         "blobId": blob_id,
-        "organizationId": access.organization_id,
-        "activeBindingIds": [binding_id],
-        "documentManifestHashes": [access.document_manifest_hash],
+        "organizationId": &access.organization_id,
+        "activeBindingIds": crate::json_arr![binding_id],
+        "documentManifestHashes": crate::json_arr![&access.document_manifest_hash],
         "linkedContainerManifestHashes": linked_cm,
         "linkedContainerKeyEpochIds": linked_ke,
-        "blobKeyTargetHash": target_hash,
-    }))?;
+        "blobKeyTargetHash": &target_hash,
+    })?;
     Ok((targets, target_hash, manifest_hash))
 }
 
@@ -167,18 +167,18 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
     );
     base_body.insert(
         "contentKeyBundle".to_owned(),
-        json!({
+        crate::json_obj! {
             "contentKeyEpoch": plan.content_key_epoch,
-            "targetHash": target_hash,
+            "targetHash": &target_hash,
             "targets": wrapped_targets,
-        }),
+        },
     );
     base_body.insert(
         "stagedBlob".to_owned(),
-        json!({
+        crate::json_obj! {
             "stageId": stage_id,
             "writeHeader": signed_hdr.header_json,
-        }),
+        },
     );
     Ok(PreparedBindEnvelope {
         base_body,

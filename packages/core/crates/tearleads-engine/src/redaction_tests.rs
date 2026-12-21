@@ -3,6 +3,7 @@
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::create_document;
@@ -306,7 +307,6 @@ fn sync_recovery_and_push_types_redact_debug_output() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn sync_attachment_and_coordinator_types_redact_debug_output() {
-    use std::collections::BTreeSet;
     use zeroize::Zeroizing;
 
     use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
@@ -375,7 +375,7 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
     );
     let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new([0x7f_u8; 32]));
-    let (mut rejected, pks, held) = (BTreeSet::new(), WriterKeyMap::new(), StringMap::new());
+    let (mut rejected, pks, held) = (StringSet::new(), WriterKeyMap::new(), StringMap::new());
     let hydrate_in = HydrateAttachmentsInput {
         local_id: "loc-1",
         document_id: "doc-1",

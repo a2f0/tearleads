@@ -2,8 +2,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
@@ -12,6 +10,7 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 
 use crate::host_bridge::HostStoragePort;
@@ -39,7 +38,7 @@ fn private_note() -> (NativeCallbackHost, WasmEngineState, TrashPurgeProjections
     let at = "2026-04-07T00:00:00.000Z";
     let mut storage = HostStoragePort::new(&host);
     replace_document_container_links(&mut storage, NOTE, &[PRIVATE], at).unwrap();
-    let left = BTreeSet::from([TEAM.to_owned()]);
+    let left = StringSet::from([TEAM.to_owned()]);
     repoint_unlinked_doc_primary(&mut storage, "l-shared", &left, PRIVATE, at).unwrap();
     let slot = derive_organization_trash_system_slot(ORG_ID);
     let folders = [ROOT_ID, TRASH, PARENT, TEAM, PRIVATE];

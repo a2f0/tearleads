@@ -1,12 +1,10 @@
 //! Page preparation, DEK/KEK log recovery dispatch, transactional page apply,
 //! and batch pull codec helpers for [`super::step_doc_pull::DrainPullPagesStep`].
 
-use std::collections::BTreeSet;
-
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::history::has_queued_history_updates;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
@@ -110,7 +108,7 @@ impl DrainPullPagesStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         page: Box<PullPageContext>,
-        warmed_users: &BTreeSet<String>,
+        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         if page.page_count >= MAX_PULL_PAGES_PER_SYNC {
             return Err(SyncError::Protocol(format!(
@@ -336,7 +334,7 @@ pub(super) fn build_batch_pull_body(
         item.write_fields_into(&mut obj)?;
         items.push(Value::Object(obj));
     }
-    Ok(json!({ "items": items }))
+    Ok(crate::json_obj! { "items": items })
 }
 
 pub(super) type CachedExtraPull = (String, Option<String>, u32, DocumentSyncResponseWire);

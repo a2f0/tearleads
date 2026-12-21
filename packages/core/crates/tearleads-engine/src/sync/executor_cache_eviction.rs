@@ -6,7 +6,8 @@
 //! reconciliation when its own document or a container on its verified server
 //! path was evicted mid-replay, and replays only matching evictions on commit.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 
@@ -17,16 +18,16 @@ const MAX_RECENT_EVICTIONS: usize = 64;
 #[derive(Clone)]
 enum CacheEvictionScope {
     Global,
-    Containers(BTreeSet<String>),
-    Documents(BTreeSet<String>),
+    Containers(StringSet),
+    Documents(StringSet),
 }
 
 pub(super) enum EvictionReplayBatch {
     None,
     ClearAll,
     Selective {
-        containers: BTreeSet<String>,
-        documents: BTreeSet<String>,
+        containers: StringSet,
+        documents: StringSet,
     },
 }
 
@@ -52,11 +53,11 @@ impl ProjectionCacheState {
         self.push_eviction(CacheEvictionScope::Global);
     }
 
-    pub(super) fn record_containers(&mut self, container_ids: &BTreeSet<String>) {
+    pub(super) fn record_containers(&mut self, container_ids: &StringSet) {
         self.push_eviction(CacheEvictionScope::Containers(container_ids.clone()));
     }
 
-    pub(super) fn record_documents(&mut self, document_ids: &BTreeSet<String>) {
+    pub(super) fn record_documents(&mut self, document_ids: &StringSet) {
         self.push_eviction(CacheEvictionScope::Documents(document_ids.clone()));
     }
 
@@ -70,8 +71,8 @@ impl ProjectionCacheState {
         if self.eviction_epoch < since_epoch || *oldest_epoch > since_epoch.saturating_add(1) {
             return EvictionReplayBatch::ClearAll;
         }
-        let mut containers = BTreeSet::new();
-        let mut documents = BTreeSet::new();
+        let mut containers = StringSet::new();
+        let mut documents = StringSet::new();
         for (epoch, scope) in &self.recent_evictions {
             if *epoch <= since_epoch {
                 continue;
@@ -114,8 +115,8 @@ impl ProjectionCacheState {
     }
 }
 
-pub(super) fn extract_doc_projection_path_container_ids(projection: &Value) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
+pub(super) fn extract_doc_projection_path_container_ids(projection: &Value) -> StringSet {
+    let mut ids = StringSet::new();
     let (linked, _, _) = extract_adopted_manifest_meta(projection, "");
     for cid in linked {
         if !cid.is_empty() {

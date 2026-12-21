@@ -2,14 +2,13 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, open_db, wrong_document_answer};
@@ -102,7 +101,7 @@ fn an_answer_that_corrects_the_folder_ends_the_read() {
 fn a_name_query_that_is_sent_again_still_asks_for_the_name() {
     let mut wrong = WrongName::new(95);
     let (mut exec, mut held) = (wrong.executor(), HeldProjectionCitations::default());
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let mut query =
         FetchVerifiedProjectionStep::container_metadata_batch(FOLDER, "meta-wrong", Vec::new());
     let mut deps = sec_deps(&mut exec, &mut wrong.db, None, &mut wrong.rng, &mut held);
@@ -146,7 +145,7 @@ fn a_folder_that_claims_a_document_manifest_is_still_the_folder() {
         let mut answer = wrong.answer.clone();
         answer["results"][0]["projection"]["documentManifest"] = junk;
         let (mut exec, mut held) = (wrong.executor(), HeldProjectionCitations::default());
-        let mut warmed = BTreeSet::new();
+        let mut warmed = StringSet::new();
         let mut query =
             FetchVerifiedProjectionStep::container_metadata_batch(FOLDER, "meta-wrong", Vec::new());
         let mut deps = sec_deps(&mut exec, &mut wrong.db, None, &mut wrong.rng, &mut held);

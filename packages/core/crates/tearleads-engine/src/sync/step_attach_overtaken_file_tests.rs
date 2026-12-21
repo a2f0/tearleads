@@ -3,8 +3,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use loro::LoroDoc;
 use serde_json::json;
 use tearleads_client::ports::HttpResponse;
@@ -14,6 +12,7 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
+use tearleads_core::canonical::StringSet;
 
 use crate::blobs::{BlobError, BlobStorePort};
 use crate::crdt::document_shape::{
@@ -166,7 +165,7 @@ fn upload_pass(world: &mut World, listing: &HttpResponse) -> Vec<String> {
         &mut world.rng,
         &mut held,
     );
-    let (mut warmed, mut incoming, mut asked) = (BTreeSet::new(), None, Vec::new());
+    let (mut warmed, mut incoming, mut asked) = (StringSet::new(), None, Vec::new());
     while let SyncStepProgress::NeedHttp(req) =
         step.step(&mut deps, incoming.take(), &mut warmed).unwrap()
     {
@@ -291,7 +290,7 @@ fn an_upload_waits_on_if_its_file_cannot_be_read() {
     let listing = sec_json_resp(200, &json!([]));
     let mut incoming = None;
     let refused = loop {
-        match step.step(&mut deps, incoming.take(), &mut BTreeSet::new()) {
+        match step.step(&mut deps, incoming.take(), &mut StringSet::new()) {
             Ok(SyncStepProgress::NeedHttp(_)) => incoming = Some(Ok(listing.clone())),
             Ok(SyncStepProgress::Done(_)) => panic!("the pass ended without a word"),
             Err(err) => break err.to_string(),

@@ -2,9 +2,7 @@
 //! `organization_sync_pauses`, `organization_sync_resume_resets`, and
 //! `organization_data_usage_snapshots`.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -333,7 +331,7 @@ pub fn delete_ordinary_org_provisioning_attempt_by_organization_id<S: StoragePor
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrgSyncPauseState {
     /// Currently paused organization ids.
-    pub paused: BTreeSet<String>,
+    pub paused: StringSet,
     /// Pending resume-reset nonces keyed by `organization_id`.
     pub resume_resets: StringMap<String>,
 }
@@ -356,7 +354,7 @@ pub fn read_org_sync_pause_state<S: StoragePort + ?Sized>(
            ORDER BY organization_id ASC"#,
         Vec::new(),
     )?;
-    let mut paused = BTreeSet::new();
+    let mut paused = StringSet::new();
     for row in &paused_res.rows {
         paused.insert(req_text(
             row,
@@ -383,7 +381,7 @@ pub fn read_org_sync_pause_state<S: StoragePort + ?Sized>(
 /// Returns [`RepoError::Storage`].
 pub fn write_org_sync_pause_change<S: StoragePort + ?Sized>(
     storage: &mut S,
-    next_paused: &BTreeSet<String>,
+    next_paused: &StringSet,
     newly_paused: &[String],
     newly_resumed: &[(String, String)],
 ) -> Result<(), RepoError> {

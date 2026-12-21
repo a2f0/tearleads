@@ -2,8 +2,7 @@
 //! target-neutral [`SeedAssetSource`] trait (no `std::fs` dependency so both
 //! `wasm32` browsers and native CLI hosts share one asset loader).
 
-use std::collections::BTreeSet;
-
+use tearleads_core::canonical::StringSet;
 use zeroize::Zeroizing;
 
 use super::SeedError;
@@ -401,7 +400,7 @@ pub fn load_continuity_assets<A: SeedAssetSource + ?Sized>(
     let spec = parse_seed_spec_json(seed_text)?;
 
     // Preserve exact TS insertion order & scope for `datasetSha256` parity.
-    let mut seen_names = BTreeSet::new();
+    let mut seen_names = StringSet::new();
     let mut ordered_names = Vec::new();
     let mut push_name = |name: &str| {
         if seen_names.insert(name.to_owned()) {

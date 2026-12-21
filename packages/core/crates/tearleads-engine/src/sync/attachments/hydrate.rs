@@ -1,7 +1,8 @@
 //! Verified attachment blob hydration (`hydrate.ts` parity, enforcing
 //! `AttachmentContentIdentity.tla` and `AttachmentKeyReachability.tla`).
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
@@ -71,7 +72,7 @@ pub struct HydrateAttachmentsInput<'a> {
     /// Unwrapped container KEKs keyed by `containerKeyEpochId`.
     pub container_keks_by_epoch_id: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     /// Set of rejected `"{slot_id}\0{binding_id}\0{content_sha256}"` keys protecting a held copy.
-    pub rejected_served_bindings: &'a mut BTreeSet<String>,
+    pub rejected_served_bindings: &'a mut StringSet,
     /// Current ISO-8601 timestamp.
     pub now_iso: &'a str,
 }
@@ -315,7 +316,7 @@ pub(crate) fn slots_to_hydrate(
     slots: &[DocumentAttachmentSlotIntent],
     bindings: &[BlobAttachmentSummaryWire],
     held: &HeldSlots,
-    rejected: &BTreeSet<String>,
+    rejected: &StringSet,
 ) -> VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)> {
     slots
         .iter()
@@ -337,7 +338,7 @@ pub(crate) fn should_hydrate_slot(
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
     held_slots: &tearleads_core::canonical::StringMap<(String, Option<String>)>,
-    rejected: &BTreeSet<String>,
+    rejected: &StringSet,
 ) -> bool {
     let Some((_, held_blob_id)) = held_slots.get(&slot.slot_id) else {
         return true;

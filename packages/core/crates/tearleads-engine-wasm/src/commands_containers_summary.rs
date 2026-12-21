@@ -2,14 +2,12 @@
 //! ID-scoped chunked SQL queries, strict error propagation, and fingerprint-keyed
 //! caching of container-metadata Loro reads.
 
-use std::collections::BTreeSet;
-
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
@@ -106,9 +104,9 @@ struct ContainerMetaRow {
 }
 
 struct ContainerBatchMeta {
-    blocked_ids: BTreeSet<String>,
-    pending_intent_ids: BTreeSet<String>,
-    pending_meta_ids: BTreeSet<String>,
+    blocked_ids: StringSet,
+    pending_intent_ids: StringSet,
+    pending_meta_ids: StringSet,
     tail_stats: StringMap<(u64, String)>,
     meta_rows: StringMap<ContainerMetaRow>,
     role_claims: StringMap<String>,
@@ -163,9 +161,9 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
     storage: &mut S,
     ids: &[String],
 ) -> Result<ContainerBatchMeta, (&'static str, String)> {
-    let mut blocked_ids = BTreeSet::new();
-    let mut pending_intent_ids = BTreeSet::new();
-    let mut pending_meta_ids = BTreeSet::new();
+    let mut blocked_ids = StringSet::new();
+    let mut pending_intent_ids = StringSet::new();
+    let mut pending_meta_ids = StringSet::new();
     let mut tail_stats: StringMap<(u64, String)> = StringMap::new();
     let mut meta_rows: StringMap<ContainerMetaRow> = StringMap::new();
     let mut role_claims: StringMap<String> = StringMap::new();

@@ -2,8 +2,9 @@
 //! (matching `repair_and_refresh_document_projection` + `rekey_container` +
 //! `submit_rotation_carrying_descendants` with zero HTTP replay).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
@@ -26,7 +27,7 @@ pub(super) struct TargetRepairState {
     pub(super) container_id: String,
     pub(super) projection: Value,
     pub(super) refetched: bool,
-    pub(super) repaired_set: BTreeSet<String>,
+    pub(super) repaired_set: StringSet,
     pub(super) iterations: usize,
 }
 
@@ -36,7 +37,7 @@ impl TargetRepairState {
             container_id,
             projection,
             refetched: false,
-            repaired_set: BTreeSet::new(),
+            repaired_set: StringSet::new(),
             iterations: 0,
         }
     }
@@ -46,7 +47,7 @@ impl TargetRepairState {
             container_id,
             projection,
             refetched: true,
-            repaired_set: BTreeSet::new(),
+            repaired_set: StringSet::new(),
             iterations: 0,
         }
     }
@@ -142,7 +143,7 @@ pub(super) struct RepairDocumentAncestorsStep {
     pub(super) result: Option<Value>,
     pub(super) was_stale: bool,
     pub(super) targets: VecDeque<String>,
-    visited_targets: BTreeSet<String>,
+    visited_targets: StringSet,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
@@ -185,7 +186,7 @@ impl RepairDocumentAncestorsStep {
             result: None,
             was_stale: false,
             targets: VecDeque::new(),
-            visited_targets: BTreeSet::new(),
+            visited_targets: StringSet::new(),
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
@@ -197,7 +198,7 @@ impl RepairDocumentAncestorsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         self.step_classified(deps, incoming, warmed_users)
             .map_err(RepairStepError::into_sync_error)
@@ -207,7 +208,7 @@ impl RepairDocumentAncestorsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
         let progress = self.advance(deps, incoming, warmed_users);
@@ -226,7 +227,7 @@ impl RepairDocumentAncestorsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         loop {
             match std::mem::replace(&mut self.phase, RepairPhase::NextTarget) {
@@ -328,7 +329,7 @@ impl RepairDocumentAncestorsStep {
         mut target: Box<TargetRepairState>,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, SyncError> {
         match sub.step(deps, incoming, warmed_users)? {
             SyncStepProgress::NeedHttp(req) => {

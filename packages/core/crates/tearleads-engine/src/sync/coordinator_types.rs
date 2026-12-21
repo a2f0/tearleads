@@ -1,8 +1,6 @@
 //! Configuration, dependency bundle, lane-executor trait, and report types for
 //! [`super::coordinator::SyncEngine`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
@@ -13,7 +11,7 @@ use tearleads_client::sync::pauses::{
     OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, transition_org_sync_pause_map,
     transition_org_sync_pause_read,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::blobs::BlobStorePort;
 
@@ -285,7 +283,7 @@ impl OrganizationPauseGate {
         self.read
     }
 
-    pub(super) fn load(&mut self, paused: BTreeSet<String>, resume_resets: StringMap<String>) {
+    pub(super) fn load(&mut self, paused: StringSet, resume_resets: StringMap<String>) {
         self.read =
             transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Start);
         self.pauses = transition_org_sync_pause_map(
@@ -321,8 +319,8 @@ impl OrganizationPauseGate {
             .any(|entry| matches!(entry, OrganizationSyncPauseEntry::Paused))
     }
 
-    pub(super) fn paused_organization_ids(&self) -> BTreeSet<String> {
-        tearleads_core::canonical::collect_btree_set(
+    pub(super) fn paused_organization_ids(&self) -> StringSet {
+        tearleads_core::canonical::StringSet::from_iter(
             self.pauses
                 .iter()
                 .filter(|&(_, entry)| matches!(entry, OrganizationSyncPauseEntry::Paused))

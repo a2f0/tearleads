@@ -2,7 +2,8 @@
 //! [`super::policy_history::fetch_and_verify_principal_policy_history`] and
 //! [`super::policy_history::fetch_and_verify_projection_policy_history`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
@@ -87,7 +88,7 @@ struct Walk {
     requested_head: Option<String>,
     active_pin: Option<String>,
     signers: Vec<PrincipalPolicySignerKey>,
-    warmed_users: BTreeSet<String>,
+    warmed_users: StringSet,
 }
 
 /// Device chains still to read before a page's signatures can be checked.
@@ -218,7 +219,7 @@ impl PolicyHistoryReadStep {
             active_pin: requested_head.clone(),
             requested_head,
             signers: self.read.signers.clone(),
-            warmed_users: BTreeSet::new(),
+            warmed_users: StringSet::new(),
         })))
     }
 

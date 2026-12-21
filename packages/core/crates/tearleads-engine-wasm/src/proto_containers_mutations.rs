@@ -1,9 +1,8 @@
 //! Device-first container mutation, delete, purge, and Trash emptying
 //! Protobuf handler helpers for `EngineContainerService`.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::{
     CreateChildContainerInput, EnsureSystemContainerAction, EnsureSystemContainerInput,
     cancel_container_move, create_child_container, discard_blocked_container_create,
@@ -329,7 +328,7 @@ pub(crate) fn handle_discard_blocked_container_create<H: EngineHostCallbacks>(
     if discarded {
         ctx.state.primary_doc_cache.clear();
         if let Some(ref mut rt) = ctx.state.sync {
-            let mut ids = BTreeSet::new();
+            let mut ids = StringSet::new();
             ids.insert(container_id.to_owned());
             rt.engine.drop_container_lanes(&ids);
         }

@@ -1,8 +1,6 @@
 //! Document lifecycle (delete, container link and history listing)
 //! commands for `tearleads-engine-wasm`.
 
-use std::collections::BTreeSet;
-
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
@@ -19,6 +17,7 @@ use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::intents::count_document_local_intents;
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
 use tearleads_proto::engine::v1::LocalCopyCondition;
@@ -81,8 +80,8 @@ fn delete_document_records_in_savepoint<H: EngineHostCallbacks>(
                 });
             }
         }
-        let candidate_keys: BTreeSet<String> = if purge_blobs {
-            let mut keys: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        let candidate_keys: StringSet = if purge_blobs {
+            let mut keys: StringSet = tearleads_core::canonical::StringSet::from_iter(
                 list_attachment_blob_projections(tx, local_id)?
                     .into_iter()
                     .map(|row| row.storage_key),
@@ -92,7 +91,7 @@ fn delete_document_records_in_savepoint<H: EngineHostCallbacks>(
             }
             keys
         } else {
-            BTreeSet::new()
+            StringSet::new()
         };
         delete_document_projections(tx, local_id)?;
         let existed = delete_document_local_records(tx, "documents", local_id)?;

@@ -2,7 +2,7 @@
 //! answers about each of them on its own.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
@@ -10,6 +10,7 @@ use tearleads_client::repos::containers::{get_container, quarantine_containers_d
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -213,8 +214,8 @@ impl Device {
                 revalidation_revision: "listed",
                 now_iso: NOW,
                 skip_watermark_write: false,
-                paused_org_ids: &BTreeSet::new(),
-                extra_preserved_root_ids: &BTreeSet::new(),
+                paused_org_ids: &StringSet::new(),
+                extra_preserved_root_ids: &StringSet::new(),
                 removals_at_request: None,
                 late_pages: LatePages::AskAgain(0),
             },
@@ -254,13 +255,13 @@ impl Device {
     }
 
     pub(super) fn run(&mut self, answer: impl FnMut(&HttpRequest) -> HttpResponse) -> Run {
-        self.run_while(BTreeSet::new(), answer, |_| ())
+        self.run_while(StringSet::new(), answer, |_| ())
     }
 
     /// Runs the lane once, with `meanwhile` before each of its steps.
     pub(super) fn run_while(
         &mut self,
-        paused_org_ids: BTreeSet<String>,
+        paused_org_ids: StringSet,
         answer: impl FnMut(&HttpRequest) -> HttpResponse,
         mut meanwhile: impl FnMut(&mut NativeSqliteConnection),
     ) -> Run {
@@ -270,7 +271,7 @@ impl Device {
     /// The same beside an operation that shares the executor with the lane.
     pub(super) fn run_beside(
         &mut self,
-        paused_org_ids: BTreeSet<String>,
+        paused_org_ids: StringSet,
         answer: impl FnMut(&HttpRequest) -> HttpResponse,
         mut beside: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
     ) -> Run {

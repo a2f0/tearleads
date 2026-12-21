@@ -5,8 +5,8 @@
 //! Bare `404` responses (without `code == "document_not_found"`) never enter
 //! this machine and preserve all local document data and queued edits.
 
-use std::collections::BTreeSet;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
@@ -73,7 +73,7 @@ enum PurgeRecoveryPhase {
     WarmSigners {
         claim: Box<PurgeClaim>,
         sub: Box<PeerChainWarmupStep>,
-        attempted: BTreeSet<String>,
+        attempted: StringSet,
     },
     Done,
 }
@@ -131,7 +131,7 @@ impl RecoverDocumentPurgeStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<DocumentSyncPassOutcome>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, PurgeRecoveryPhase::Done) {
@@ -232,7 +232,7 @@ impl RecoverDocumentPurgeStep {
         mut claim: Box<PurgeClaim>,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, SyncError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
@@ -264,7 +264,7 @@ impl RecoverDocumentPurgeStep {
         claim: Box<PurgeClaim>,
         mut sub: Box<GroupPolicyWarmupStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, SyncError> {
         match sub
             .step(deps, incoming, warmed_users)
@@ -378,9 +378,16 @@ fn warm_policies<P: StepPorts>(
 ) -> Result<PurgeRecoveryPhase, SyncError> {
     let mut vouched = Vec::new();
     collect_projection_group_refs(&claim.verified_path(), &mut vouched);
-    let vouched: BTreeSet<(String, String)> = vouched
+    let vouched_keys: tearleads_core::canonical::StringSet = vouched
         .into_iter()
-        .map(|group| (group.organization_id, group.head.principal_id))
+        .map(|group| {
+            format!(
+                "{}:{}{}",
+                group.organization_id.len(),
+                group.organization_id,
+                group.head.principal_id
+            )
+        })
         .collect();
     let mut groups = Vec::new();
     collect_projection_group_refs(&claim.evidence, &mut groups);
@@ -391,11 +398,13 @@ fn warm_policies<P: StepPorts>(
                 "a folder on the path names a group of another organization",
             ));
         }
-        let key = (
-            group.organization_id.clone(),
-            group.head.principal_id.clone(),
+        let key = format!(
+            "{}:{}{}",
+            group.organization_id.len(),
+            group.organization_id,
+            group.head.principal_id
         );
-        if vouched.contains(&key) {
+        if vouched_keys.contains(&key) {
             continue;
         }
         let id = &group.head.principal_id;
@@ -431,7 +440,7 @@ fn warm_signers<P: StepPorts>(
     let people = claim.missing_signers(deps.exec.signer_public_keys());
     warm_pinned_root_signers_from_storage(deps, &people)?;
     let missing = claim.missing_signers(deps.exec.signer_public_keys());
-    let attempted = BTreeSet::new();
+    let attempted = StringSet::new();
     Ok(PurgeRecoveryPhase::WarmSigners {
         claim,
         sub: Box::new(PeerChainWarmupStep::of_all(missing, &attempted).holding()),

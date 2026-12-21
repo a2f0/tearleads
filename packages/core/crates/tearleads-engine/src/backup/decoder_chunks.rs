@@ -1,7 +1,8 @@
 //! JSON chunk parsers and attachment blob-part assembly helpers for `.tbu` v19
 //! backup decoding.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value};
 use tearleads_client::backup::header::{BACKUP_FORMAT_VERSION, ParsedBackupChunkHeader};
@@ -26,14 +27,14 @@ pub(super) struct DecodeState {
     pub(super) in_blobs: bool,
     pub(super) decoded_rows: u64,
     pub(super) decoded_blob_bytes: u64,
-    pub(super) seen_blob_keys: BTreeSet<String>,
+    pub(super) seen_blob_keys: StringSet,
     pub(super) active_blob: Option<ActiveIndexedBlob>,
     pub(super) blobs: Vec<IndexedBackupBlob>,
 }
 
 #[inline(never)]
 fn parse_json_obj(bytes: &[u8], label: &str) -> Result<Map<String, Value>, EngineBackupError> {
-    let val: Value = serde_json::from_slice(bytes)
+    let val: Value = crate::json_build::parse_json_slice(bytes)
         .map_err(|_| EngineBackupError::InvalidArchive(format!("{label} is invalid JSON.")))?;
     match val {
         Value::Object(map) => Ok(map),
@@ -231,8 +232,8 @@ pub(super) fn apply_table_rows_chunk(
     let raw_rows = map.get("rows").and_then(Value::as_array).ok_or_else(|| {
         EngineBackupError::InvalidArchive("Backup rows chunk missing rows.".to_owned())
     })?;
-    let allowed_cols: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(table.columns.iter().cloned());
+    let allowed_cols: StringSet =
+        tearleads_core::canonical::StringSet::from_iter(table.columns.iter().cloned());
     for raw_row in raw_rows {
         let row_obj = raw_row.as_object().ok_or_else(|| {
             EngineBackupError::InvalidArchive("Backup table row must be a JSON object.".to_owned())

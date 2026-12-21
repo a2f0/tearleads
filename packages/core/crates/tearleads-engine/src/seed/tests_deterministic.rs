@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeSet;
-
 use crate::crdt::document_shape::DocumentAttachment;
+use tearleads_core::canonical::StringSet;
 
 use super::calendar_resolve::{
     format_utc_iso_date, format_utc_iso_timestamp, resolve_seed_calendar_document, seed_tracker_row,
@@ -318,7 +317,7 @@ fn tracker_row_and_utc_formatting_and_unique_folder_names() {
         "2026-04-01T00:00:00.123Z"
     );
 
-    let mut siblings = BTreeSet::new();
+    let mut siblings = StringSet::new();
     assert_eq!(unique_folder_name("Family", &siblings), "Family");
     siblings.insert("Family".to_owned());
     assert_eq!(unique_folder_name("Family", &siblings), "Family (2)");

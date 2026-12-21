@@ -1,13 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, record_container_tombstone,
 };
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
+use tearleads_core::canonical::StringSet;
 
 use crate::sync::containers::{
     ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID, crawl_root_parent_lane_with_membership,
@@ -368,7 +367,7 @@ fn unclearable_access_revoked_fence_skips_repeat_fallback_on_next_warm_crawl() {
         let _ = crawl_root_parent_lane_with_membership_with_fenced_cache(
             db,
             &mut client,
-            &BTreeSet::new(),
+            &StringSet::new(),
             cache,
             rev,
             ts,
@@ -403,7 +402,7 @@ fn paused_org_root_access_change_is_deferred_until_resume() {
         }]
     });
     // While org-1 is paused, full root listing defers the access-level write.
-    let paused = BTreeSet::from(["org-1".to_owned()]);
+    let paused = StringSet::from(["org-1".to_owned()]);
     let mut http1 = ScriptedHttp::new(vec![json_resp(200, &full_upgrade)]);
     {
         let mut client = authed_client(&mut http1, &clock);
@@ -460,7 +459,7 @@ fn native_sweep_protocol_error_returns_err_without_reconciling() {
     let mut http = ScriptedHttp::new(vec![json_resp(200, &bad_sweep)]);
     let mut client = authed_client(&mut http, &clock);
     let err =
-        crawl_root_parent_lane_with_membership(&mut db, &mut client, &BTreeSet::new(), "r1", T1)
+        crawl_root_parent_lane_with_membership(&mut db, &mut client, &StringSet::new(), "r1", T1)
             .unwrap_err();
     assert!(matches!(err, crate::sync::SyncError::Protocol(_)));
     assert_ctr_lvl(&mut db, "root-f", "write");

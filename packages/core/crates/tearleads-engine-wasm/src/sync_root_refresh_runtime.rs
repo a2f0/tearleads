@@ -1,8 +1,6 @@
 //! Runtime driver integration for `RootListingRefreshState` and parent-lane
 //! completion/failure followups on [`WasmSyncRuntime`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
@@ -10,6 +8,7 @@ use tearleads_client::repos::container_roles::{
     list_claimed_child_roles, list_container_role_claims,
 };
 use tearleads_client::repos::containers::{get_container, list_all_containers};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
 
@@ -96,7 +95,7 @@ impl WasmSyncRuntime {
         let root_ids = if crawl_discovered {
             self.list_refreshed_roots(host)
         } else {
-            BTreeSet::new()
+            StringSet::new()
         };
         let uncrawled_root_ids: Vec<String> = root_ids
             .iter()
@@ -133,7 +132,7 @@ impl WasmSyncRuntime {
         let mut wake_intents = self.intent_replay_wait
             == IntentReplayWaitState::WaitingParentListing
             || lane.entry.outcome.woken_create_intents;
-        let mut widened_parents = BTreeSet::new();
+        let mut widened_parents = StringSet::new();
         {
             let mut storage = HostStoragePort::new(host);
             if let Some(ref pid) = lane.entry.parent_id {
@@ -165,7 +164,7 @@ impl WasmSyncRuntime {
     }
 
     /// Lists the roots of the organization that the running refresh is about.
-    fn list_refreshed_roots<H: EngineHostCallbacks>(&self, host: &H) -> BTreeSet<String> {
+    fn list_refreshed_roots<H: EngineHostCallbacks>(&self, host: &H) -> StringSet {
         let org_filter = self.root_listing_refresh.organization_filter();
         let mut storage = HostStoragePort::new(host);
         let containers = list_all_containers(&mut storage).unwrap_or_default();
@@ -177,7 +176,7 @@ impl WasmSyncRuntime {
                     .is_organization_sync_blocked(&ctr.organization_id)
                 && org_filter.is_none_or(|org| ctr.organization_id == org)
         });
-        tearleads_core::canonical::collect_btree_set(roots.map(|ctr| ctr.id))
+        tearleads_core::canonical::StringSet::from_iter(roots.map(|ctr| ctr.id))
     }
 
     /// Asks for the name of each folder under `parent_id`, or among `root_ids`,
@@ -193,8 +192,8 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         parent_id: Option<&str>,
-        root_ids: &BTreeSet<String>,
-    ) -> Result<BTreeSet<String>, RepoError> {
+        root_ids: &StringSet,
+    ) -> Result<StringSet, RepoError> {
         let mut storage = HostStoragePort::new(host);
         let mut claims = list_claimed_child_roles(&mut storage, parent_id)?;
         if parent_id.is_none() {
@@ -208,7 +207,7 @@ impl WasmSyncRuntime {
                 }));
             }
         }
-        let mut ids = BTreeSet::new();
+        let mut ids = StringSet::new();
         for claim in claims {
             self.engine.request_metadata_document_sync(
                 claim.container_id.clone(),
@@ -419,7 +418,7 @@ impl WasmSyncRuntime {
                 organization_id.map(str::to_owned),
             ),
         };
-        let mut known_root_ids = BTreeSet::new();
+        let mut known_root_ids = StringSet::new();
         if effective_confirm || effective_include {
             let mut storage = HostStoragePort::new(host);
             let containers =

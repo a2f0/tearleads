@@ -2,7 +2,7 @@
 //! wiring real document push/pull, `409` rekey & peer-refusal rebase recovery,
 //! and attachment upload/detach/hydration.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
@@ -51,7 +51,7 @@ pub struct SimLaneExecutor {
     pub removed_slot_states:
         BTreeMap<String, tearleads_core::canonical::StringMap<RemovedSlotDetachState>>,
     /// Rejected served attachment bindings (`AttachmentContentIdentity.tla`).
-    pub rejected_served_bindings: BTreeSet<String>,
+    pub rejected_served_bindings: tearleads_core::canonical::StringSet,
     /// Counter of document sync passes completed.
     pub document_syncs_run: u64,
     /// Counter of attachment sync passes completed.

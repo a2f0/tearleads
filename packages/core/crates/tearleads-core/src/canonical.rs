@@ -39,7 +39,7 @@ pub use self::sort::{
     collect_btree_map, collect_btree_set, sort_stable, sort_stable_by, sort_stable_by_key,
 };
 pub use self::string_map::{StringMap, StringMapIter};
-pub use self::string_set::StringSet;
+pub use self::string_set::{StringSet, StringSetDifference};
 pub use self::value::{CanonicalJson, CanonicalNumber, CanonicalObject};
 pub use self::write::format_js_number;
 use crate::CoreError;

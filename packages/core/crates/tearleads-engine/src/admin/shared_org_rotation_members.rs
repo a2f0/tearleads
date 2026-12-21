@@ -1,12 +1,11 @@
 //! How [`super::shared_org_rotation`] learns the members' keys, and which of
 //! them it may wrap to.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::http::AdminHttpClient;
 use super::member_key_look::{ReadMemberChain, UnfinishedKeyLook};
@@ -33,7 +32,7 @@ pub(super) fn read_member_keys<S, H, K>(
     trust: &mut ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     run: &RotationRun<'_>,
-    user_ids: &BTreeSet<String>,
+    user_ids: &StringSet,
 ) -> Result<Progress, SyncError>
 where
     S: StoragePort + ?Sized,

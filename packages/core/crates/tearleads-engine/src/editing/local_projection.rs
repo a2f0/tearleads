@@ -3,13 +3,11 @@
 //! `active_container_id`, `ReconcileSignalState`, remote container growth,
 //! and `discovered_document_primer` shell identification.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::StoragePort;
 use tearleads_client::sync::reconciliation::{
     OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, transition_owed_discovery_resume,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::error::EditingError;
 use super::local_projection_queries::{
@@ -35,7 +33,7 @@ pub struct LocalProjectionCoordinator {
     summary_generation_by_container_id: StringMap<u64>,
     primed_generation_by_container_id: StringMap<u64>,
     linked_container_ids_by_document_id: StringMap<Vec<String>>,
-    hydrated_container_ids: BTreeSet<String>,
+    hydrated_container_ids: StringSet,
     signals: ReconcileSignalState,
 }
 
@@ -254,14 +252,14 @@ impl LocalProjectionCoordinator {
             self.hydrated_container_ids.remove(&delta.container_id);
             return false;
         }
-        let prev_doc_ids = tearleads_core::canonical::collect_btree_set(
+        let prev_doc_ids = tearleads_core::canonical::StringSet::from_iter(
             self.summaries_by_container_id
                 .get(&delta.container_id)
                 .into_iter()
                 .flatten()
                 .filter_map(|s| s.document_id.clone()),
         );
-        let incoming_doc_ids = tearleads_core::canonical::collect_btree_set(
+        let incoming_doc_ids = tearleads_core::canonical::StringSet::from_iter(
             delta
                 .document_summaries
                 .iter()
@@ -331,7 +329,7 @@ impl LocalProjectionCoordinator {
         document: &ProjectionDocumentSummary,
     ) -> Vec<String> {
         self.document_revision = self.document_revision.saturating_add(1);
-        let mut affected = BTreeSet::new();
+        let mut affected = StringSet::new();
         if let Some(ref active) = self.signals.active_container_id
             && document.container_id.as_deref() == Some(active.as_str())
         {
@@ -354,7 +352,7 @@ impl LocalProjectionCoordinator {
     /// and link maps, bumping `document_revision`.
     pub fn remove_persisted_document(&mut self, local_id: &str) -> bool {
         self.document_revision = self.document_revision.saturating_add(1);
-        let mut removed_doc_ids = BTreeSet::new();
+        let mut removed_doc_ids = StringSet::new();
         let mut changed = false;
         let summary_gens = &mut self.summary_generation_by_container_id;
         self.summaries_by_container_id
@@ -399,7 +397,7 @@ impl LocalProjectionCoordinator {
     /// the container tree) are skipped and left unmarked so resuming opens them.
     pub fn identify_discovered_documents_to_prime(
         &mut self,
-        paused_org_ids: &BTreeSet<String>,
+        paused_org_ids: &StringSet,
     ) -> Vec<DiscoveredDocumentTarget> {
         let containers_by_id = tearleads_core::canonical::StringMap::from_pairs(
             self.containers.iter().map(|c| (c.id.clone(), c)),

@@ -6,12 +6,11 @@
 //! rolled back. It is read up to the checkpoint instead, and must still contain
 //! the head it was asked for.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
@@ -142,7 +141,7 @@ fn check_citations(
     summary: &VerifiedPrincipalHistorySummary,
     authority: Option<&Value>,
 ) -> Result<(), SyncError> {
-    let hashes = |entries: Option<&Value>, path: &str| -> BTreeSet<String> {
+    let hashes = |entries: Option<&Value>, path: &str| -> StringSet {
         let entries = entries.and_then(Value::as_array).into_iter().flatten();
         entries
             .filter_map(|entry| entry.pointer(path)?.as_str().map(str::to_owned))

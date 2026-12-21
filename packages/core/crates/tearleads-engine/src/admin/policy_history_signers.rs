@@ -1,11 +1,11 @@
 //! Signers that a policy history page needs and the caller did not supply.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
@@ -60,9 +60,9 @@ fn knows_signer(signers: &[PrincipalPolicySignerKey], user_id: &str, fingerprint
 pub(super) fn missing_device_signers(
     entries: &[Value],
     signers: &[PrincipalPolicySignerKey],
-    warmed_users: &BTreeSet<String>,
+    warmed_users: &StringSet,
 ) -> VecDeque<String> {
-    let mut missing = BTreeSet::new();
+    let mut missing = StringSet::new();
     for state in entries.iter().filter_map(|entry| entry.get("state")) {
         let (Some(uid), Some(fp)) = (
             state.get("signerUserId").and_then(Value::as_str),
@@ -88,7 +88,7 @@ pub(super) fn lacks_only_unpinned_signers<S: StoragePort + ?Sized>(
     entries: &[Value],
     signers: &[PrincipalPolicySignerKey],
 ) -> bool {
-    let unknown = missing_device_signers(entries, signers, &BTreeSet::new());
+    let unknown = missing_device_signers(entries, signers, &StringSet::new());
     !unknown.is_empty()
         && unknown.iter().all(|user_id| {
             let pin = get_trusted_user_identity_pin(storage, api_origin, user_id);

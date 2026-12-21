@@ -179,7 +179,7 @@ impl BackupStreamSessionStore {
         let Ok(Some(raw)) = host.read_blob_direct(BACKUP_STREAM_INDEX_KEY) else {
             return;
         };
-        let Ok(parsed) = serde_json::from_slice::<Value>(&raw) else {
+        let Ok(parsed) = tearleads_engine::json_build::parse_json_slice(&raw) else {
             let _ = host.delete_blob_direct(BACKUP_STREAM_INDEX_KEY);
             return;
         };
@@ -299,9 +299,10 @@ pub(crate) fn write_staging_index_entries<H: EngineHostCallbacks>(
     }
     let json_entries: Vec<Value> = entries
         .iter()
-        .map(|(id, kind, chunks)| serde_json::json!({ "id": id, "kind": kind, "chunks": chunks }))
+        .map(|(id, kind, chunks)| tearleads_engine::json_obj! { "id": id, "kind": kind, "chunks": chunks })
         .collect();
-    if let Ok(bytes) = serde_json::to_vec(&serde_json::json!({ "sessions": json_entries })) {
+    if let Ok(bytes) = serde_json::to_vec(&tearleads_engine::json_obj! { "sessions": json_entries })
+    {
         let _ = host.write_blob_direct(BACKUP_STREAM_INDEX_KEY, &bytes);
     }
 }

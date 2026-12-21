@@ -1,10 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -112,7 +111,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
     ]);
     let mut client = authed_client(&mut http, &clock);
     let mut store = MemoryBlobStore::new();
-    let mut rejected = BTreeSet::new();
+    let mut rejected = StringSet::new();
     let res = hydrate_document_attachments(
         &mut db,
         &mut client,

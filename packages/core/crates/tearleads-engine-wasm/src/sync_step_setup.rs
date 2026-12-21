@@ -279,8 +279,8 @@ impl WasmSyncRuntime {
         Ok(LaneStartOutcome::Settled)
     }
 
-    fn warm_container_ids(&mut self) -> std::collections::BTreeSet<String> {
-        tearleads_core::canonical::collect_btree_set(
+    fn warm_container_ids(&mut self) -> tearleads_core::canonical::StringSet {
+        tearleads_core::canonical::StringSet::from_iter(
             self.engine
                 .held_citations_mut()
                 .kek_levels
@@ -292,7 +292,7 @@ impl WasmSyncRuntime {
 
     fn has_warm_ancestor<H: EngineHostCallbacks>(
         storage: &mut HostStoragePort<'_, H>,
-        warm_cids: &std::collections::BTreeSet<String>,
+        warm_cids: &tearleads_core::canonical::StringSet,
         start: Option<&str>,
     ) -> bool {
         let mut cur = start.map(str::to_owned);

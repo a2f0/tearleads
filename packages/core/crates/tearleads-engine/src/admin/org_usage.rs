@@ -2,7 +2,7 @@
 //! local snapshot reads, and pending blob deletions listing
 //! (`GET /organizations/{id}/blobs/pending-deletion`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::org_ops::{
     ORGANIZATION_DATA_USAGE_PROJECTION_VERSION, OrganizationDataUsageSnapshot,
@@ -278,12 +278,12 @@ where
             .breakdown
             .iter()
             .map(|b| {
-                json!({
+                crate::json_obj! {
                     "category": b.category.as_str(),
                     "byteLength": b.byte_length,
                     "documentCount": b.document_count,
                     "updateCount": b.update_count,
-                })
+                }
             })
             .collect::<Vec<_>>(),
     )
@@ -334,19 +334,19 @@ pub fn load_local_organization_data_usage<S: StoragePort + ?Sized>(
     let breakdown_val: Value = serde_json::from_str(&row.category_breakdown_json).map_err(|e| {
         SyncError::Protocol(format!("corrupt local data-usage breakdown JSON: {e}"))
     })?;
-    let wire = json!({
+    let wire = crate::json_obj! {
         "organizationId": row.organization_id,
-        "blobs": {
+        "blobs": crate::json_obj! {
             "blobCount": row.blob_count,
             "byteLength": row.blob_byte_length,
         },
-        "documents": {
+        "documents": crate::json_obj! {
             "breakdown": breakdown_val,
             "byteLength": row.document_byte_length,
             "documentCount": row.document_count,
             "updateCount": row.document_update_count,
         },
         "totalByteLength": row.total_byte_length,
-    });
+    };
     parse_organization_data_usage(&wire).map(Some)
 }

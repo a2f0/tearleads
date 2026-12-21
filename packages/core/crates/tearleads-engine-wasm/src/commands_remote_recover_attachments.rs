@@ -2,7 +2,7 @@
 //! [`crate::sync_runtime::WasmSyncRuntime`] via
 //! [`crate::remote_tape::RemoteWorkflowOpState::RecoverDetachedAttachments`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
@@ -99,21 +99,21 @@ fn encode_recover_result(res: &RecoverDetachedAttachmentsResult) -> Value {
         .recovered
         .iter()
         .map(|item| {
-            json!({
-                "slotId": item.slot_id,
-                "storageKey": item.storage_key,
+            tearleads_engine::json_obj! {
+                "slotId": &item.slot_id,
+                "storageKey": &item.storage_key,
                 "source": match item.source {
                     RecoverDetachedSource::Local => "local",
                     RecoverDetachedSource::Remote => "remote",
                 },
-                "sourceBlobId": item.source_blob_id,
-            })
+                "sourceBlobId": &item.source_blob_id,
+            }
         })
         .collect();
-    json!({
+    tearleads_engine::json_obj! {
         "recovered": recovered,
-        "unrecoveredSlotIds": res.unrecovered_slot_ids,
-    })
+        "unrecoveredSlotIds": &res.unrecovered_slot_ids,
+    }
 }
 
 impl WasmSyncRuntime {

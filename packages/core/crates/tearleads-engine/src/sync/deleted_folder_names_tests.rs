@@ -1,14 +1,13 @@
 //! Which folder names stay on this device when a listing says that folders are gone.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, upsert_container,
 };
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::container_restorations::containers_batch_entry::LatePages;
@@ -52,7 +51,7 @@ fn only_the_name_of_a_folder_that_was_deleted_stays() {
         reason,
         updated_at: NOW.to_owned(),
     };
-    let none = BTreeSet::new();
+    let none = StringSet::new();
     let applied = apply_parent_lane_page(
         &mut storage,
         &ParentLanePageApplyOptions {

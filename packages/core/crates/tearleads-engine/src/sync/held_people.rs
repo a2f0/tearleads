@@ -6,10 +6,9 @@
 //! that took are stored.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chains::TrustedUserChainHistory;
@@ -55,7 +54,7 @@ impl HeldPeople {
         }
     }
 
-    pub(super) fn retain_users(&mut self, keep: &BTreeSet<String>) {
+    pub(super) fn retain_users(&mut self, keep: &StringSet) {
         self.0.retain(|person| keep.contains(person.user_id()));
     }
 

@@ -2,7 +2,7 @@
 //! builders, and signed bind request builders for
 //! [`super::step_attach_upload::UploadPendingAttachmentsStep`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, give_up_pending_attachment, pending_attachment_matches,
@@ -222,19 +222,19 @@ fn build_initiate_stage_request<P: StepPorts>(
     let parts_json: Vec<Value> = first_reqs
         .iter()
         .map(|p| {
-            json!({
+            crate::json_obj! {
                 "partNumber": p.part_number,
                 "byteLength": p.byte_length,
-                "contentMd5": p.content_md5,
-            })
+                "contentMd5": &p.content_md5,
+            }
         })
         .collect();
-    let req_body = json!({
-        "organizationId": active.plan.organization_id,
+    let req_body = crate::json_obj! {
+        "organizationId": &active.plan.organization_id,
         "byteLength": active.plan.encrypted_byte_length,
-        "sha256": active.plan.encrypted_sha256,
+        "sha256": &active.plan.encrypted_sha256,
         "firstParts": parts_json,
-    });
+    };
     let req = deps.env.build_json_request(
         HttpMethod::Post,
         "/blobs/stages/multipart",
@@ -318,11 +318,11 @@ pub(super) fn prepare_next_part_action<P: StepPorts>(
             "/blobs/stages/multipart/{}/parts/{part_num}/upload",
             stage.stage_id
         );
-        let body = json!({
-            "uploadId": stage.upload_id,
+        let body = crate::json_obj! {
+            "uploadId": &stage.upload_id,
             "byteLength": part_bytes.len(),
-            "contentMd5": md5,
-        });
+            "contentMd5": &md5,
+        };
         let req = deps
             .env
             .build_json_request(HttpMethod::Post, &path, Some(&body), true)?;

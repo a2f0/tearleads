@@ -1,12 +1,11 @@
 //! Replay work that concerns root folders: verifying the root a sign-in named,
 //! and folding what was made before that sign-in into it.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intents::LocalIntentRecord;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::session_root::{
     RootAuthority, keep_known_organization_root, own_identity_is_pinned, record_refused_root,
@@ -129,16 +128,27 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         .map(|(organization_id, _)| organization_id);
     let all = list_all_containers(storage)?;
     let names_roots = listed_group_names_roots(storage)?;
-    let organizations: BTreeSet<(bool, &str)> = all
-        .iter()
-        .filter(|c| {
-            is_remote_root(c)
-                && !names_roots.contains(&c.id)
-                && Some(c.organization_id.as_str()) != own
-        })
-        .map(|c| (c.organization_id != declared, c.organization_id.as_str()))
-        .collect();
-    for (_, organization_id) in organizations {
+    let mut organizations = tearleads_core::canonical::StringSet::new();
+    for c in &all {
+        if is_remote_root(c)
+            && !names_roots.contains(&c.id)
+            && Some(c.organization_id.as_str()) != own
+        {
+            let prefix = if c.organization_id == declared {
+                '0'
+            } else {
+                '1'
+            };
+            let mut key = String::with_capacity(1 + c.organization_id.len());
+            key.push(prefix);
+            key.push_str(&c.organization_id);
+            let _ = organizations.insert(key);
+        }
+    }
+    for entry in &organizations {
+        let Some(organization_id) = entry.get(1..) else {
+            continue;
+        };
         let Some(root) = only_remote_root(&all, &names_roots, organization_id) else {
             continue;
         };
@@ -159,7 +169,7 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
 
 fn only_remote_root<'a>(
     all: &'a [ContainerRecord],
-    names_roots: &BTreeSet<String>,
+    names_roots: &StringSet,
     organization_id: &str,
 ) -> Option<&'a ContainerRecord> {
     let mut roots = all.iter().filter(|c| {
@@ -197,7 +207,7 @@ fn select_unverified_root<S: StoragePort + ?Sized>(
 fn select_fold(
     runtime: &WasmSyncRuntime,
     all: &[ContainerRecord],
-    names_roots: &BTreeSet<String>,
+    names_roots: &StringSet,
     user_id: &str,
     declared_organization_id: &str,
 ) -> Option<ReplayWorkItem> {
@@ -372,11 +382,10 @@ impl WasmSyncRuntime {
             ReplayWorkItem::VerifyOrganizationRoot { own: false, .. }
         );
         // The same folder may well be the root of another organization.
-        self.rejected_reconcile_targets.insert((
-            organization_id.to_owned(),
-            refused_id.to_owned(),
-            own,
-        ));
+        let entry = (organization_id.to_owned(), refused_id.to_owned(), own);
+        if !self.rejected_reconcile_targets.contains(&entry) {
+            self.rejected_reconcile_targets.push(entry);
+        }
         if !is_served_root {
             return Ok(());
         }

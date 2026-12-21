@@ -1,11 +1,10 @@
 //! State of one parent lane while a host reads its pages.
 
-use std::collections::BTreeSet;
-
 use crate::sync::containers::ContainerLanePageStep;
 use crate::sync::containers_membership::ParentLaneMode;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::containers_wire::{ContainerParentIdItemWire, SyncWatermarkWire};
+use tearleads_core::canonical::StringSet;
 
 /// How often one crawl asks for a page again because a folder in it was removed
 /// while the page was on its way.
@@ -51,10 +50,10 @@ pub struct ParentLaneBatchEntry {
     /// Closed execution mode (`Delta`, `MembershipIds`, or `MembershipFull`).
     pub mode: ParentLaneMode,
     /// Organizations currently paused locally (excluded from access propagation).
-    pub paused_org_ids: BTreeSet<String>,
+    pub paused_org_ids: StringSet,
     /// Live root IDs already observed by a paired membership sweep across earlier
     /// rounds (preserved when an ancestor tombstone lands on a later `"root"` page).
-    pub preserved_root_ids: BTreeSet<String>,
+    pub preserved_root_ids: StringSet,
     /// Compact root items observed on the most recent applied root-lane page.
     pub last_page_root_items: Vec<ContainerParentIdItemWire>,
     /// Container IDs tombstoned on the most recent applied parent-lane page.
@@ -76,7 +75,7 @@ impl ParentLaneBatchEntry {
         lane_id: String,
         watermark: Option<SyncWatermarkWire>,
         revalidation_revision: String,
-        paused_org_ids: BTreeSet<String>,
+        paused_org_ids: StringSet,
     ) -> Self {
         Self {
             parent_id,
@@ -85,7 +84,7 @@ impl ParentLaneBatchEntry {
             revalidation_revision,
             mode: ParentLaneMode::Delta,
             paused_org_ids,
-            preserved_root_ids: BTreeSet::new(),
+            preserved_root_ids: StringSet::new(),
             last_page_root_items: Vec::new(),
             last_page_tombstoned_ids: Vec::new(),
             removals_at_request: None,

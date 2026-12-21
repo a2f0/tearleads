@@ -4,12 +4,11 @@
 //! for `tearleads-engine-wasm`.
 
 #[cfg(test)]
-use std::collections::BTreeSet;
-
-#[cfg(test)]
 use serde_json::{Value, json};
 #[cfg(test)]
 use tearleads_client::repos::intents::LocalIntentLane;
+#[cfg(test)]
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 #[cfg(test)]
 use tearleads_engine::editing::{
@@ -421,7 +420,7 @@ pub(crate) fn cmd_discard_blocked_container_create<H: EngineHostCallbacks>(
     if discarded {
         state.primary_doc_cache.clear();
         if let Some(ref mut rt) = state.sync {
-            let mut ids = BTreeSet::new();
+            let mut ids = StringSet::new();
             ids.insert(container_id.to_owned());
             rt.engine.drop_container_lanes(&ids);
         }

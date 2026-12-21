@@ -9,7 +9,6 @@
 //! proof stays unproven, which an honest person can cause as well. If one commits
 //! to another key, the server has made the person up.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
@@ -19,7 +18,7 @@ use tearleads_client::repos::identity_pins::{
     upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -40,8 +39,8 @@ use super::{SyncError, hex_lower, validate_path_segment};
 /// What the signed states on a folder's path commit to for one person.
 #[derive(Debug, Default)]
 struct Commitments {
-    identities: BTreeSet<String>,
-    device_states: BTreeSet<String>,
+    identities: StringSet,
+    device_states: StringSet,
 }
 
 impl Commitments {
@@ -75,7 +74,7 @@ impl Commitments {
         collect_projection_group_refs(verified, &mut groups);
         collect_projection_group_refs(evidence, &mut groups);
         groups.retain(|group| group.organization_id == organization_id);
-        let mut seen = BTreeSet::new();
+        let mut seen = StringSet::new();
         groups.retain(|group| seen.insert(group.head.principal_id.clone()));
         for group in groups {
             let id = &group.head.principal_id;

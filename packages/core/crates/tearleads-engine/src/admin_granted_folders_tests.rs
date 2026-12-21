@@ -2,11 +2,10 @@
 //! deleted, and if nothing else the server says contradicts that.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::containers::get_container;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::granted_folders::query_folders_to_rewrite;
@@ -69,7 +68,7 @@ impl Folders {
             answer(&ids, served, failure)
         });
         let ids: Vec<String> = ids.iter().map(|&id| id.to_owned()).collect();
-        let granted: BTreeSet<String> = granted.iter().map(|&id| id.to_owned()).collect();
+        let granted: StringSet = granted.iter().map(|&id| id.to_owned()).collect();
         let clock = FixedClock(2_000);
         let found = query_folders_to_rewrite(
             &mut self.db,
@@ -202,7 +201,7 @@ fn an_omitted_folder_stops_the_change() {
     let mut http =
         DynamicMockHttp::new(|_: &HttpRequest| encode_container_query_response(&[&kept]));
     let ids = vec!["gone".to_owned(), "kept".to_owned()];
-    let granted: BTreeSet<String> = ids.iter().cloned().collect();
+    let granted: StringSet = ids.iter().cloned().collect();
     let clock = FixedClock(2_000);
     let err = query_folders_to_rewrite(
         &mut folders.db,

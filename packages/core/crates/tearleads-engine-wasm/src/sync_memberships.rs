@@ -2,9 +2,7 @@
 //! application driven by `known_containers_ack` revision mismatches and
 //! `organization_memberships_changed` WebSocket hints.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::Value;
 #[cfg(test)]
@@ -59,7 +57,7 @@ impl OrganizationMembershipsState {
 /// Result of reconciling server-reported membership pause flags into local
 /// `organization_sync_pauses`.
 pub(crate) struct AppliedMembershipsPauses {
-    pub(crate) paused: BTreeSet<String>,
+    pub(crate) paused: StringSet,
     pub(crate) resume_resets: StringMap<String>,
     pub(crate) changed: bool,
     pub(crate) resumed_any: bool,
@@ -79,7 +77,7 @@ pub(crate) fn reconcile_membership_pauses_in_storage<S: StoragePort + ?Sized>(
     let mut nonce_err: Option<SyncError> = None;
     let res = run_in_savepoint(storage, "apply_org_memberships_pauses", |tx| {
         let mut current = read_org_sync_pause_state(tx)?;
-        let next_paused: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        let next_paused: StringSet = tearleads_core::canonical::StringSet::from_iter(
             memberships
                 .iter()
                 .filter(|m| {

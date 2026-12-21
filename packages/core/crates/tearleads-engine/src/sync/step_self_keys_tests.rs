@@ -1,13 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 use tearleads_client::ports::{HttpPort, RngPort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use zeroize::Zeroizing;
@@ -167,7 +166,7 @@ fn a_forged_link_of_the_own_chain_is_no_incident_of_the_group() {
 
     let (group, ..) = make_group_policy(&mut rng, GRP_ID, &[ALICE]);
     let mut exec = make_epoch1_executor(&mut db, &root, &secrets[0]);
-    let (mut held, mut warmed) = (HeldProjectionCitations::default(), BTreeSet::new());
+    let (mut held, mut warmed) = (HeldProjectionCitations::default(), StringSet::new());
     let mut deps = deps_of(&mut exec, &mut db, &mut rng, &mut held);
     let mut step = GroupPolicyWarmupStep::for_targets(&deps, Vec::new());
     step.checking = Some((ORG_ID.to_owned(), GRP_ID.to_owned()));
@@ -335,7 +334,7 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
             .contains_key(&ep2_fp)
     );
     let mut held3 = HeldProjectionCitations::default();
-    let mut warmed3 = BTreeSet::new();
+    let mut warmed3 = StringSet::new();
     let mut step3 = {
         let deps = deps_of(&mut exec3, &mut db3, &mut rng, &mut held3);
         GroupPolicyWarmupStep::for_projection(&deps, &fake_projection)

@@ -1,7 +1,7 @@
 //! A removed folder comes back by its signed state, and by nothing else.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::json;
 use tearleads_client::repos::container_reconcile::find_container_metadata_revalidation;
@@ -10,7 +10,7 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{NOW, World};
@@ -240,7 +240,7 @@ fn overtaken(times: usize, served: [usize; 2]) -> (Shared, BTreeMap<String, Answ
     let mut served = served.into_iter();
     let mut step = 0;
     let run = shared.device.run_beside(
-        BTreeSet::new(),
+        StringSet::new(),
         |request| {
             let state = served.next().expect("at most two queries");
             let found = answers(&[("ctr-a", Ok(states[state].clone()))]);
@@ -313,7 +313,7 @@ fn a_folder_removed_during_the_read_stays_hidden() {
     let before = generation(device);
     let mut step = 0;
     let run = device.run_while(
-        BTreeSet::new(),
+        StringSet::new(),
         |request| folder_answer(&found, request),
         |db| {
             step += 1;
@@ -344,7 +344,7 @@ fn a_folder_in_one_that_is_removed_during_the_read_stays_hidden() {
         let _ = device.list_in(Some(PARENT), &[row]);
         let mut step = 0;
         let run = device.run_while(
-            BTreeSet::new(),
+            StringSet::new(),
             |request| folder_answer(&found, request),
             |db| {
                 step += 1;
@@ -468,7 +468,7 @@ fn a_skewed_future_listing_does_not_wedge_a_later_honest_listing() {
 fn a_folder_of_a_paused_organization_waits_without_a_request() {
     let mut shared = Shared::new();
     shared.remove_and_list(&["ctr-a"]);
-    let paused = BTreeSet::from([shared.device.organization_id.clone()]);
+    let paused = StringSet::from([shared.device.organization_id.clone()]);
     let run = shared
         .device
         .run_while(paused, |_| panic!("the organization is paused"), |_| ());

@@ -1,7 +1,7 @@
 //! Savepoint-atomic SQLite persistence for acknowledged container mutations,
 //! compound container+metadata creates, and best-effort descendant recitations.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
@@ -242,16 +242,16 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
 pub(super) fn served_bundle_from_plan_head(
     plan: &ContainerMutationPlanHead,
 ) -> Result<Value, SyncError> {
-    let full = json!({
-        "event": {
-            "body": plan.body,
-            "event": plan.event,
-            "eventHash": plan.event_hash,
+    let full = crate::json_obj! {
+        "event": crate::json_obj! {
+            "body": &plan.body,
+            "event": &plan.event,
+            "eventHash": &plan.event_hash,
         },
-        "manifest": plan.manifest,
-        "manifestHash": plan.manifest_hash,
-        "state": plan.state,
-    });
+        "manifest": &plan.manifest,
+        "manifestHash": &plan.manifest_hash,
+        "state": &plan.state,
+    };
     to_served_access_manifest_bundle(&full)
 }
 
@@ -306,20 +306,20 @@ fn build_verified_kek_level_row(
     // Digest-only KEK-level citation cache row (matches `persistVerifiedContainerMutation`
     // in TS): full container manifest history lives in the `"container"` verified-manifest
     // rows persisted alongside this row, so `containerManifestHistory` is intentionally empty.
-    let level = json!({
-        "containerId": plan.container_id,
-        "accessManifestHash": plan.manifest_hash,
-        "containerKeyEpochId": ack.container_kek.container_key_epoch_id,
+    let level = crate::json_obj! {
+        "containerId": &plan.container_id,
+        "accessManifestHash": &plan.manifest_hash,
+        "containerKeyEpochId": &ack.container_kek.container_key_epoch_id,
         "containerKeyEpoch": ack.container_kek.container_key_epoch,
         "keyring": keyring_val,
         "keyEpoch": key_epoch,
-        "keyEpochHash": ack.container_kek.key_epoch_hash,
-        "keyTargetHash": ack.container_kek.key_target_hash,
-        "parentContainerKeyEpochId": ack.container_kek.parent_container_key_epoch_id,
-        "containerManifestHistory": [],
+        "keyEpochHash": &ack.container_kek.key_epoch_hash,
+        "keyTargetHash": &ack.container_kek.key_target_hash,
+        "parentContainerKeyEpochId": &ack.container_kek.parent_container_key_epoch_id,
+        "containerManifestHistory": crate::json_arr![],
         "recipientTargets": targets,
         "wraps": sorted_wraps,
-    });
+    };
     let digest = compute_container_kek_level_digest(&level)?;
     let epoch_i64 =
         i64::try_from(plan.epoch).map_err(|_| SyncError::protocol("manifest epoch exceeds i64"))?;

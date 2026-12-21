@@ -94,6 +94,7 @@ mod principal_policy_journal;
 pub mod refused_roots;
 /// Folders that lost a stored system role, and the unsent documents held for it.
 pub mod refuted_container_roles;
+mod row_reader;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.
@@ -109,6 +110,7 @@ pub mod watermarks;
 
 use thiserror::Error;
 
+pub(crate) use self::row_reader::RowReader;
 use crate::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
 use crate::schema::SchemaError;
 

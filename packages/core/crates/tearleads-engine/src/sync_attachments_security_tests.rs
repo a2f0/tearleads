@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, PendingAttachmentRecord, commit_bound_attachment_projection,
@@ -9,6 +7,7 @@ use tearleads_client::repos::attachments::{
 };
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
@@ -378,7 +377,7 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
     let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
     let mut store = MemoryBlobStore::new();
-    let mut rejected = BTreeSet::new();
+    let mut rejected = StringSet::new();
 
     let err = hydrate_document_attachments(
         &mut db,

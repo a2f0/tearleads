@@ -154,7 +154,7 @@ pub(crate) fn transition_session_standing(
 }
 
 fn response_code(response: &HttpResponse) -> Option<String> {
-    serde_json::from_slice::<Value>(&response.body)
+    tearleads_engine::json_build::parse_json_slice(&response.body)
         .ok()?
         .get("code")?
         .as_str()

@@ -1,9 +1,8 @@
 //! Transactional application and binding-integrity checks for organization
 //! read-model snapshots and deltas.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::org_ops::delete_ordinary_org_provisioning_attempt_by_organization_id;
 use super::org_read_model::{load_org_groups, load_org_read_model_state};
@@ -204,7 +203,7 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
             list.push((sh, cnt));
         }
     }
-    let valid_group_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let valid_group_ids: StringSet = tearleads_core::canonical::StringSet::from_iter(
         groups
             .iter()
             .map(|g| g.group_id.clone())

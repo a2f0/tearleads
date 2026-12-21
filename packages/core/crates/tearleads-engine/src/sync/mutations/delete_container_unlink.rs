@@ -1,13 +1,12 @@
 //! Taking a document of a confirmed deletion out of one of the selected folders.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 use tearleads_client::repos::documents::{
     list_document_container_links, replace_document_container_links,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::super::SyncError;
 use super::super::document_link_set::{
@@ -109,7 +108,7 @@ where
         let refs: Vec<&str> = links.iter().map(String::as_str).collect();
         replace_document_container_links(storage, document_id, &refs, now_iso)?;
         if let Some(shown) = links.first() {
-            let left = BTreeSet::from([folder.to_owned()]);
+            let left = StringSet::from([folder.to_owned()]);
             repoint_unlinked_doc_primary(storage, local_id, &left, shown, now_iso)?;
         }
     }

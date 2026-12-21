@@ -2,12 +2,10 @@
 //! with unwatermarked `"root:membership"` (`idsOnly: true`) sweeps and
 //! `"root:membership-full"` fallback hydration.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::containers::{
@@ -106,7 +104,7 @@ fn make_root_batch_entry(
     lane_id: &str,
     watermark: Option<SyncWatermarkWire>,
     mode: ParentLaneMode,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     revalidation_revision: &str,
 ) -> ParentLaneBatchEntry {
     let mut entry = ParentLaneBatchEntry::new(
@@ -124,7 +122,7 @@ fn make_root_batch_entry(
 #[derive(Debug)]
 pub struct RootMembershipStepCtx<'a> {
     /// Organizations currently paused locally.
-    pub paused_org_ids: &'a BTreeSet<String>,
+    pub paused_org_ids: &'a StringSet,
     /// Un-clearable `AccessRevoked` fence generations already tried on this session.
     pub attempted_fenced_generations: &'a StringMap<i64>,
     /// Active document-lane revalidation revision.
@@ -311,7 +309,7 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
 pub fn crawl_root_parent_lane_with_membership<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<ParentLaneCrawlOutcome, SyncError>
@@ -342,7 +340,7 @@ where
 pub fn crawl_root_parent_lane_with_membership_with_fenced_cache<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     attempted_fenced_generations: &mut StringMap<i64>,
     revalidation_revision: &str,
     now_iso: &str,

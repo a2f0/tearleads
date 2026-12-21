@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
@@ -120,7 +120,7 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
     });
     let document = json!({ "authorizingContainerPaths": [stale] });
     let mut step = RepairDocumentAncestorsStep::new("doc-1".to_owned(), document);
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let clock = FixedClock(2_000);
     let mut has_learned = false;
     let mut announced = false;

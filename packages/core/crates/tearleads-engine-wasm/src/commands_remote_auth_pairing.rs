@@ -3,7 +3,7 @@
 //! `finishDevicePairing`) and approver (`inspectDevicePairing`,
 //! `approveDevicePairing`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -192,14 +192,14 @@ fn exec_start_pairing<H: EngineHostCallbacks>(
         ctx.rng,
         descriptor,
     )?;
-    let resp = json!({
-        "pairingId": session.pairing_id,
-        "deviceId": session.device_keys.device_id,
-        "commitmentHex": session.commitment_hex,
+    let resp = tearleads_engine::json_obj! {
+        "pairingId": &session.pairing_id,
+        "deviceId": &session.device_keys.device_id,
+        "commitmentHex": &session.commitment_hex,
         "pairingToken": session.token.as_str(),
-        "sasCode": session.sas_code,
-        "expiresAt": session.expires_at,
-    });
+        "sasCode": &session.sas_code,
+        "expiresAt": &session.expires_at,
+    };
     scratch
         .initiator_pairings
         .insert(session.pairing_id.clone(), session);
@@ -223,12 +223,12 @@ fn exec_poll_pairing<H: EngineHostCallbacks>(
         })?;
     let outcome = poll_device_pairing(api_origin, ctx.client.http_mut(), session)?;
     let data = match outcome {
-        DevicePairingPollOutcome::Pending { expires_at } => json!({
+        DevicePairingPollOutcome::Pending { expires_at } => tearleads_engine::json_obj! {
             "status": "pending",
             "pairingId": pairing_id,
             "expiresAt": expires_at,
-        }),
-        DevicePairingPollOutcome::Approved(payload) => json!({
+        },
+        DevicePairingPollOutcome::Approved(payload) => tearleads_engine::json_obj! {
             "status": "approved",
             "pairingId": pairing_id,
             "userId": payload.user_id,
@@ -238,10 +238,10 @@ fn exec_poll_pairing<H: EngineHostCallbacks>(
             "rootEncapsulationPublicKeyBase64": encode_canonical_base64(&payload.root_recovery_public_key),
             "headStateHash": payload.head_state_hash,
             "expiresAt": payload.expires_at,
-        }),
+        },
         DevicePairingPollOutcome::Expired => {
             scratch.initiator_pairings.remove(pairing_id);
-            json!({ "status": "expired", "pairingId": pairing_id })
+            tearleads_engine::json_obj! { "status": "expired", "pairingId": pairing_id }
         }
     };
     Ok((data, Vec::new()))
@@ -265,7 +265,7 @@ fn exec_cancel_pairing<H: EngineHostCallbacks>(
     let cancelled = cancel_device_pairing(api_origin, ctx.client.http_mut(), session)?;
     scratch.initiator_pairings.remove(pairing_id);
     Ok((
-        json!({ "pairingId": pairing_id, "cancelled": cancelled }),
+        tearleads_engine::json_obj! { "pairingId": pairing_id, "cancelled": cancelled },
         Vec::new(),
     ))
 }
@@ -283,10 +283,10 @@ fn exec_export_pairing(
     let handoff = encode_approved_pairing_handoff(session)?;
     scratch.initiator_pairings.remove(pairing_id);
     Ok((
-        json!({
+        tearleads_engine::json_obj! {
             "pairingId": pairing_id,
             "pairingSessionHandoff": handoff,
-        }),
+        },
         Vec::new(),
     ))
 }
@@ -354,7 +354,7 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
         .as_ref()
         .map(|t| t.ticket.as_str());
     Ok((
-        json!({
+        tearleads_engine::json_obj! {
             "pairingId": pairing_id,
             "userId": finished.authenticated.session.user_id,
             "deviceId": finished.enrollment.device_id,
@@ -370,7 +370,7 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
             "chainStateHash": finished.chain_state_hash,
             "keyEpochCount": finished.key_epoch_secrets.len(),
             "sessionInstalled": false,
-        }),
+        },
         vec!["runtime", "sync-queues", "system-monitor"],
     ))
 }
@@ -383,21 +383,21 @@ fn exec_inspect_pairing<H: EngineHostCallbacks>(
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let candidate = inspect_device_pairing(ctx.client, &PureRustBulkCrypto, pairing_token)?;
     let descriptor = candidate.descriptor.as_ref().map(|d| {
-        json!({
+        tearleads_engine::json_obj! {
             "platform": d.platform.as_str(),
-            "os": d.os,
-        })
+            "os": &d.os,
+        }
     });
-    let resp = json!({
-        "pairingId": candidate.pairing_id,
-        "deviceId": candidate.device_id,
-        "commitmentHex": candidate.commitment_hex,
-        "sasCode": candidate.sas_code,
+    let resp = tearleads_engine::json_obj! {
+        "pairingId": &candidate.pairing_id,
+        "deviceId": &candidate.device_id,
+        "commitmentHex": &candidate.commitment_hex,
+        "sasCode": &candidate.sas_code,
         "signingKeyFingerprint": hex_lower(&sha256_bytes(&candidate.signing_public_key)),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&candidate.encapsulation_public_key)),
         "descriptor": descriptor,
-        "expiresAt": candidate.expires_at,
-    });
+        "expiresAt": &candidate.expires_at,
+    };
     scratch
         .inspected_pairings
         .insert(candidate.pairing_id.clone(), candidate);
@@ -474,13 +474,13 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
     )?;
     scratch.inspected_pairings.remove(pairing_id);
     Ok((
-        json!({
+        tearleads_engine::json_obj! {
             "pairingId": outcome.pairing_id,
             "deviceId": outcome.device_id,
             "version": outcome.version,
             "stateHash": outcome.state_hash,
             "approvalTag": outcome.approval_tag,
-        }),
+        },
         vec!["runtime", "system-monitor"],
     ))
 }

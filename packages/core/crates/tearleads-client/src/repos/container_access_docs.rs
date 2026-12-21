@@ -1,8 +1,7 @@
 //! Document effective-access recomputation, container-metadata access sync,
 //! and `Roster Profiles` admin-promotion helpers for [`super::container_access`].
 
-use std::collections::BTreeSet;
-
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use crate::ports::{SqlValue, StoragePort};
@@ -108,7 +107,7 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
     if container_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut doc_ids = BTreeSet::new();
+    let mut doc_ids = StringSet::new();
     for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
         let placeholders = in_placeholders(1, chunk.len());
         let bindings = chunk

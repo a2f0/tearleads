@@ -2,8 +2,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::{
@@ -16,6 +14,7 @@ use tearleads_client::repos::{
     watermarks::ContainerSyncLane,
 };
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::{confirm_signed_container, is_listed_role_known};
@@ -82,7 +81,7 @@ pub(super) fn list_under(
     item.parent_id = Some(parent_id.to_owned());
     let (lane, none) = (
         ContainerSyncLane::Parent(item.parent_id.clone()),
-        BTreeSet::new(),
+        StringSet::new(),
     );
     let opts = ParentLanePageApplyOptions {
         lane_key: &lane,
@@ -407,7 +406,7 @@ fn an_answer_for_the_wrong_document_still_corrects_the_folder() {
         actor.author.signer_public_key.clone(),
     )
     .unwrap();
-    let (mut citations, mut warmed) = (HeldProjectionCitations::default(), BTreeSet::new());
+    let (mut citations, mut warmed) = (HeldProjectionCitations::default(), StringSet::new());
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut citations);
     let mut step = FetchVerifiedProjectionStep::container_metadata_batch(
         "ctr-leaf-direct",

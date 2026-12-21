@@ -7,7 +7,7 @@
 //! - `POST /auth/two-factor/disable`
 //! - `POST /auth/two-factor/recovery-codes`
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -162,7 +162,7 @@ where
     for attempt in 0..2_u8 {
         let challenge_resp = client.post_json(
             "/auth/challenge",
-            Some(&json!({ "fingerprint": root_fp })),
+            Some(&crate::json_obj! { "fingerprint": &root_fp }),
             false,
         )?;
         let challenge = challenge_resp
@@ -178,7 +178,7 @@ where
         let root_signature = sign_with_ml_dsa87(&signing_bytes, root_signing_secret_key, rng)?;
         match client.post_json(
             "/auth/two-factor/setup",
-            Some(&json!({ "rootSignature": root_signature })),
+            Some(&crate::json_obj! { "rootSignature": root_signature }),
             true,
         ) {
             Ok(resp) => {
@@ -244,12 +244,12 @@ where
     let signing_bytes = two_factor_enable_signing_bytes(&api_origin, &root_fp, setup_challenge)?;
     let root_signature = sign_with_ml_dsa87(&signing_bytes, root_signing_secret_key, rng)?;
 
-    let body = json!({
+    let body = crate::json_obj! {
         "code": totp_code,
         "rememberDevice": remember_device,
         "rootSignature": root_signature,
         "setupChallenge": setup_challenge,
-    });
+    };
     let resp = client.post_json("/auth/two-factor/enable", Some(&body), true)?;
     let enabled = resp
         .get("enabled")
@@ -284,10 +284,10 @@ where
             "two-factor disable requires a non-empty verification code",
         ));
     }
-    let body = json!({
+    let body = crate::json_obj! {
         "code": code,
         "method": method.as_str(),
-    });
+    };
     let resp = client.post_json("/auth/two-factor/disable", Some(&body), true)?;
     parse_two_factor_status(&resp, "POST /auth/two-factor/disable")
 }
@@ -310,10 +310,10 @@ where
             "recovery-code regeneration requires a non-empty verification code",
         ));
     }
-    let body = json!({
+    let body = crate::json_obj! {
         "code": code,
         "method": method.as_str(),
-    });
+    };
     let resp = client.post_json("/auth/two-factor/recovery-codes", Some(&body), true)?;
     let recovery_codes = parse_recovery_codes(&resp, "two-factor recovery-codes")?;
     Ok(TwoFactorRecoveryCodes { recovery_codes })

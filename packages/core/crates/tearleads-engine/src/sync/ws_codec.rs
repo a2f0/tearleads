@@ -3,7 +3,7 @@
 //! `WsClientDeclaration` and `WsServerMessage` matching
 //! `packages/validators/src/realtime/*` and `packages/api-client/src/webSocketTickets.ts`.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort};
 
 use super::SyncError;
@@ -180,11 +180,11 @@ impl WsClientDeclaration {
                         "known_organizations accepts at most 1 organizationId",
                     ));
                 }
-                json!({
+                crate::json_obj! {
                     "type": "known_organizations",
                     "declarationId": declaration_id,
                     "organizationIds": organization_ids,
-                })
+                }
             }
         };
         let encoded = serde_json::to_string(&value)

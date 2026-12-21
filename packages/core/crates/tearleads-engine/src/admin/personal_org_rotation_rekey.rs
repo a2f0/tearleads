@@ -1,11 +1,11 @@
 //! Container writer-projection verification and depth-ordered KEK rekey
 //! planning for [`super::personal_org_rotation`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::{StringMap, collect_btree_map};
+use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
 use zeroize::Zeroizing;
 
 use super::granted_folders::{query_folders_to_rewrite, renew_returned_ancestor};
@@ -47,7 +47,7 @@ pub(super) fn fetch_verified_projections<S, H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
-    may_be_deleted: &BTreeSet<String>,
+    may_be_deleted: &StringSet,
     ctx: &ContainerMutationContext<'_>,
     trust: &ResolvedRotationTrust,
 ) -> Result<BTreeMap<String, Value>, SyncError>
@@ -91,13 +91,13 @@ pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     ids: &[String],
-    may_be_deleted: &BTreeSet<String>,
+    may_be_deleted: &StringSet,
     ctx: &ContainerMutationContext<'_>,
     before_policies: &StringMap<GroupPrincipalPolicyRef>,
     trust: &ResolvedRotationTrust,
     served: &mut BTreeMap<String, Value>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-    evicted: &mut BTreeSet<String>,
+    evicted: &mut StringSet,
 ) -> Result<(), SyncError>
 where
     S: StoragePort + ?Sized,

@@ -3,8 +3,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_roles::{
@@ -12,6 +10,7 @@ use tearleads_client::repos::container_roles::{
 };
 use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_proto::engine::v1::{ListContainersRequest, ListContainersResponse};
@@ -348,7 +347,7 @@ fn a_refresh_does_not_wait_for_the_role_of_a_folder_that_is_gone() {
         sync.pump_effects(&host, None, &mut Vec::new());
         assert!(sync.root_listing_refresh.is_refresh_in_progress());
 
-        let gone = BTreeSet::from([FOLDER_ID.to_owned()]);
+        let gone = StringSet::from([FOLDER_ID.to_owned()]);
         sync.engine.drop_container_lanes(&gone);
         sync.pump_effects(&host, None, &mut Vec::new());
 

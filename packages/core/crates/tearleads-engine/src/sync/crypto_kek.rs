@@ -2,11 +2,9 @@
 //! sealed container KEK keyrings, and KEK predecessor bridges matching
 //! `@tearleads/crypto/src/keying/containerKek/*`.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, keying_domain_hash};
+use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, StringSet, keying_domain_hash};
 use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
 use tearleads_core::hash::{hkdf_sha256, sha256_bytes};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -171,14 +169,14 @@ impl ContainerKekKeyringWire {
     /// Serializes this keyring into canonical wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
+        crate::json_obj! {
             "version": self.version,
-            "sealingSuite": self.sealing_suite,
-            "containerId": self.container_id,
-            "containerKeyEpochId": self.container_key_epoch_id,
-            "iv": self.iv,
-            "sealed": self.sealed,
-        })
+            "sealingSuite": &self.sealing_suite,
+            "containerId": &self.container_id,
+            "containerKeyEpochId": &self.container_key_epoch_id,
+            "iv": &self.iv,
+            "sealed": &self.sealed,
+        }
     }
 }
 
@@ -258,7 +256,7 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
     let mut entries = Vec::with_capacity(raw_entries.len());
     let mut seen_key_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + raw_entries.len());
     seen_key_hashes.push(sha256_bytes(successor_kek));
-    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+    let mut seen_ids: StringSet = StringSet::new();
     seen_ids.insert(keyring.container_key_epoch_id.clone());
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let material = Zeroizing::new(*raw.secret);

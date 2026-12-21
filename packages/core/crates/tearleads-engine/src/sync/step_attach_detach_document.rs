@@ -1,7 +1,7 @@
 //! The document as the detach step ([`super::DetachRemovedSlotsStep`]) sees it.
 
-use std::collections::BTreeSet;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
@@ -46,7 +46,7 @@ pub(in crate::sync) enum DetachStepOutcome {
 /// One read of the document. The check that a slot is still removed and the
 /// version that the request carries come from the same read.
 pub(super) struct DocumentRead {
-    pub(super) live_slot_ids: BTreeSet<String>,
+    pub(super) live_slot_ids: StringSet,
     pub(super) vv: String,
     pub(super) cursor: Option<String>,
 }
@@ -65,7 +65,7 @@ pub(super) fn read_document<P: StepPorts>(
     let cursor =
         read_sendable_processed_cursor(deps.storage, app_kind, local_id, document_id, &vv)?;
     Ok(DocumentRead {
-        live_slot_ids: tearleads_core::canonical::collect_btree_set(
+        live_slot_ids: tearleads_core::canonical::StringSet::from_iter(
             list_recorded_attachment_slot_ids(&recon.doc),
         ),
         vv,

@@ -1,6 +1,7 @@
 //! Custom group creation/membership updates and idempotent folder group grants.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -149,7 +150,7 @@ where
     )?;
     let mut init_proj = vec![ctx.owner_projection.clone()];
     let mut init_targets = vec![ctx.owner_encryption_target.clone()];
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     seen.insert(ctx.owner_projection.user_id.clone());
     for m in members {
         if seen.insert(m.user_id.clone()) {

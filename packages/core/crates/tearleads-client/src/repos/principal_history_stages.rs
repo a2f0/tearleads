@@ -9,9 +9,7 @@ use super::principal_history_retention::{
 use super::principal_history_types::{
     PrincipalHistoryPrefix, PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
-use super::{
-    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
-};
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text, run_in_savepoint};
 
 fn parse_prefix_row(row: &SqlRow) -> Result<PrincipalHistoryPrefix, RepoError> {
     let table = "principal_history_prefixes";
@@ -188,19 +186,20 @@ pub fn discard_principal_history_prefix<S: StoragePort + ?Sized>(
 }
 
 fn parse_stage_row(row: &SqlRow) -> Result<PrincipalHistoryStage, RepoError> {
-    let table = "principal_history_stages";
-    Ok(PrincipalHistoryStage {
-        id: req_text(row, table, "id")?,
-        organization_id: req_text(row, table, "organization_id")?,
-        scope_id: req_text(row, table, "scope_id")?,
-        identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
-        current_json: req_text(row, table, "current_json")?,
-        after_version: req_i64(row, table, "after_version")?,
-        complete: req_bool(row, table, "complete")?,
-        touched_at: req_i64(row, table, "touched_at")?,
-        progress: req_text(row, table, "progress")?,
-        root_hash: opt_text(row, table, "root_hash")?,
-    })
+    let mut r = super::RowReader::new(row, "principal_history_stages");
+    let rec = PrincipalHistoryStage {
+        id: r.req_text("id"),
+        organization_id: r.req_text("organization_id"),
+        scope_id: r.req_text("scope_id"),
+        identity_bundle_format: r.req_i64("identity_bundle_format"),
+        current_json: r.req_text("current_json"),
+        after_version: r.req_i64("after_version"),
+        complete: r.req_bool("complete"),
+        touched_at: r.req_i64("touched_at"),
+        progress: r.req_text("progress"),
+        root_hash: r.opt_text("root_hash"),
+    };
+    r.finish(rec)
 }
 
 /// Reads a `principal_history_stages` row by `id`.

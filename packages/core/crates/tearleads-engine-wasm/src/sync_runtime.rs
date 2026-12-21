@@ -3,12 +3,10 @@
 //! execute `fetch()`, `WebSocket`, and `setTimeout()` asynchronously without
 //! blocking local SQLite UI queries or using synchronous XHR / `SharedArrayBuffer`.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
 use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineLifecycle};
@@ -69,15 +67,15 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) session_root_binding: Option<(String, String, String)>,
     /// The organization and the container that verification rejected in this
     /// session, and whether they had to be the user's own.
-    pub(crate) rejected_reconcile_targets: BTreeSet<(String, String, bool)>,
+    pub(crate) rejected_reconcile_targets: Vec<(String, String, bool)>,
     /// Organizations whose contradicted deletion check ended unsettled in this session.
-    pub(crate) unsettled_deletion_orgs: BTreeSet<String>,
+    pub(crate) unsettled_deletion_orgs: StringSet,
     /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
     /// parent widening; removed once widened.
-    pub(crate) pending_deleted_create_widening: BTreeSet<String>,
+    pub(crate) pending_deleted_create_widening: StringSet,
     /// Folders whose listed role waits for their signed head. A create of the
     /// same system folder is held back until then.
-    pub(crate) claimed_role_ids: BTreeSet<String>,
+    pub(crate) claimed_role_ids: StringSet,
     /// Explicit completion-time backoff by folder id, for recoverable adoption
     /// read refusals and for checks of listed roots that got no verdict.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
@@ -91,7 +89,7 @@ pub(crate) struct WasmSyncRuntime {
     /// (`Some(cursor)` skips if already applied locally; `None` forces reconciliation on revoke).
     pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
     /// Organizations whose directory holds a leave request that is due for a check.
-    pub(crate) pending_leave_request_checks: BTreeSet<String>,
+    pub(crate) pending_leave_request_checks: StringSet,
     /// Last `trust_epoch()` at which unchecked leave requests were planned.
     pub(crate) leave_check_trust_epoch: Option<u64>,
     /// Whether network connectivity is enabled for background sync & WebSocket connections.
@@ -133,16 +131,16 @@ impl WasmSyncRuntime {
             initiator_pairings: StringMap::new(),
             inspected_pairings: StringMap::new(),
             session_root_binding: None,
-            rejected_reconcile_targets: BTreeSet::new(),
-            unsettled_deletion_orgs: BTreeSet::new(),
-            pending_deleted_create_widening: BTreeSet::new(),
-            claimed_role_ids: BTreeSet::new(),
+            rejected_reconcile_targets: Vec::new(),
+            unsettled_deletion_orgs: StringSet::new(),
+            pending_deleted_create_widening: StringSet::new(),
+            claimed_role_ids: StringSet::new(),
             adoption_retry_state: StringMap::new(),
             refused_move_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
-            pending_leave_request_checks: BTreeSet::new(),
+            pending_leave_request_checks: StringSet::new(),
             leave_check_trust_epoch: None,
             online: true,
             pending_ack_discovery_recovery: false,

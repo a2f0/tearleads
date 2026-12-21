@@ -247,12 +247,14 @@ pub(crate) fn decode_history_update(row: &SqlRow) -> Result<DocumentHistoryUpdat
             });
         }
     };
-    Ok(DocumentHistoryUpdate {
-        id: req_text(row, "document_history_updates", "id")?,
-        app_kind: req_text(row, "document_history_updates", "app_kind")?,
-        local_id: req_text(row, "document_history_updates", "local_id")?,
-        update_data: req_text(row, "document_history_updates", "update_data")?,
-        created_at: req_text(row, "document_history_updates", "created_at")?,
+    let mut r = super::RowReader::new(row, "document_history_updates");
+    let rec = DocumentHistoryUpdate {
+        id: r.req_text("id"),
+        app_kind: r.req_text("app_kind"),
+        local_id: r.req_text("local_id"),
+        update_data: r.req_text("update_data"),
+        created_at: r.req_text("created_at"),
         state,
-    })
+    };
+    r.finish(rec)
 }

@@ -1,9 +1,8 @@
 //! Non-mutating upfront edit validation (including multi-edit `Batch` text
 //! bounds simulation without forking `LoroDoc`) and removed-slot collection.
 
-use std::collections::BTreeSet;
-
 use loro::LoroDoc;
+use tearleads_core::canonical::StringSet;
 
 use crate::crdt::document_shape::{DOCUMENT_TEXT_KEY, DocumentAttachment};
 
@@ -180,7 +179,7 @@ pub(super) fn validate_edit_plan(
     validate_plan_inner(doc, edit, &mut sim)
 }
 
-fn collect_net_removed_inner(edit: &DocumentSessionEdit, removed: &mut BTreeSet<String>) {
+fn collect_net_removed_inner(edit: &DocumentSessionEdit, removed: &mut StringSet) {
     match edit {
         DocumentSessionEdit::RemoveAttachments { slot_ids } => {
             for slot_id in slot_ids {
@@ -208,7 +207,7 @@ fn collect_net_removed_inner(edit: &DocumentSessionEdit, removed: &mut BTreeSet<
 /// (recursing in order through `Batch` so a later re-add of the same slot in
 /// the same batch preserves its new projection).
 pub(crate) fn collect_removed_attachment_slots(edit: &DocumentSessionEdit, out: &mut Vec<String>) {
-    let mut removed = BTreeSet::new();
+    let mut removed = StringSet::new();
     collect_net_removed_inner(edit, &mut removed);
     out.extend(removed);
 }

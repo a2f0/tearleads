@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
@@ -9,6 +7,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, list_queued_history_updates, save_history_checkpoint_cas,
 };
+use tearleads_core::canonical::StringSet;
 
 use crate::crdt::document_shape::DocumentAttachment;
 use crate::crdt::{
@@ -162,12 +161,12 @@ fn local_projection_coordinator_signals_primer_hydrated_filter_and_primary_doc()
             .any(|s| s.reason == LocalProjectionReconcileReason::IdleBackfill)
     );
 
-    let paused = BTreeSet::from(["org-1".to_owned()]);
+    let paused = StringSet::from(["org-1".to_owned()]);
     assert_eq!(
         coord.identify_discovered_documents_to_prime(&paused),
         Vec::new()
     );
-    let targets = coord.identify_discovered_documents_to_prime(&BTreeSet::new());
+    let targets = coord.identify_discovered_documents_to_prime(&StringSet::new());
     assert!(
         targets
             .iter()

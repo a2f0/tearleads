@@ -11,12 +11,10 @@
 //! - The signer may still delete there. Otherwise somebody who has lost access
 //!   could sign with an old date.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::KeyingVerificationCode;
 
 use super::SyncError;
@@ -72,7 +70,7 @@ pub(super) fn compare_path<S: StoragePort + ?Sized>(
                 ));
             }
         }
-        let entry = json!({ "manifestHash": head.manifest_hash, "state": head.state });
+        let entry = crate::json_obj! { "manifestHash": head.manifest_hash, "state": head.state };
         let (id, organization_id, hash, epoch) = identity_of(&entry, "containerId")?;
         if organization_id != expected_organization_id {
             return Err(contradiction(
@@ -156,7 +154,7 @@ impl PathStanding {
                 continue;
             };
             let mut cursor = Some(head_hash);
-            let mut seen = BTreeSet::new();
+            let mut seen = StringSet::new();
             loop {
                 let Some(mh) = cursor else {
                     return Err(contradiction(
@@ -167,7 +165,7 @@ impl PathStanding {
                 if mh == old_hash {
                     break;
                 }
-                if !seen.insert(mh) {
+                if !seen.insert_str(mh) {
                     return Err(contradiction(
                         KeyingVerificationCode::Equivocation,
                         "this device has verified another state of a folder on its path",
@@ -212,10 +210,10 @@ pub(super) fn current_folder_for(folder: &Value, target_folder_id: &str) -> Valu
         .position(|entry| container_id(entry) == Some(target_folder_id))
         .and_then(|pos| path.get(..=pos))
         .unwrap_or(path);
-    json!({
+    crate::json_obj! {
         "path": sliced,
         "containerKeks": folder.get("containerKeks").cloned().unwrap_or(Value::Null),
-    })
+    }
 }
 
 /// Collects verified `containerManifestHistory` bundles carried on `folder`.

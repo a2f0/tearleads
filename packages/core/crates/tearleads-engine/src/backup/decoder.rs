@@ -1,7 +1,8 @@
 //! Streaming `.tbu` v19 binary archive authenticating decoder matching
 //! `packages/client-sdk/src/data/backup/backupStreamDecoder.ts`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::backup::header::{
     BACKUP_HEADER_SIZE, ParsedBackupFileHeader, parse_backup_file_header,
@@ -161,7 +162,7 @@ pub fn decode_backup_archive_from_source<
         in_blobs: false,
         decoded_rows: 0,
         decoded_blob_bytes: 0,
-        seen_blob_keys: BTreeSet::new(),
+        seen_blob_keys: StringSet::new(),
         active_blob: None,
         blobs: Vec::new(),
     };

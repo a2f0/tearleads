@@ -175,7 +175,7 @@ fn apply_restore_payload<R: RngPort + ?Sized, B: BlobStorePort + ?Sized>(
     if read_document_kind(doc) != DEFAULT_DOCUMENT_KIND {
         let current_raw = read_raw_structured_fields(doc);
         let mut all_keys =
-            tearleads_core::canonical::collect_btree_set(current_raw.keys().cloned());
+            tearleads_core::canonical::StringSet::from_iter(current_raw.keys().cloned());
         all_keys.extend(payload.structured_fields.keys().cloned());
         let mut patch: tearleads_core::canonical::StringMap<Option<String>> =
             tearleads_core::canonical::StringMap::new();
@@ -196,7 +196,7 @@ fn apply_restore_payload<R: RngPort + ?Sized, B: BlobStorePort + ?Sized>(
 
     let current_rows = list_document_rows(doc);
     let current_ids =
-        tearleads_core::canonical::collect_btree_set(current_rows.iter().map(|r| r.id.clone()));
+        tearleads_core::canonical::StringSet::from_iter(current_rows.iter().map(|r| r.id.clone()));
     let target_by_id = tearleads_core::canonical::StringMap::from_pairs(
         payload.rows.iter().map(|r| (r.id.clone(), r)),
     );
@@ -235,7 +235,7 @@ fn apply_restore_payload<R: RngPort + ?Sized, B: BlobStorePort + ?Sized>(
             changed = true;
             attachments_changed = true;
         }
-        let live_slots = tearleads_core::canonical::collect_btree_set(
+        let live_slots = tearleads_core::canonical::StringSet::from_iter(
             list_document_attachments(doc)
                 .into_iter()
                 .map(|a| a.slot_id),

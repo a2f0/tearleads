@@ -4,7 +4,7 @@
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
 
 /// Summary projection row in `document_projection`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,19 +288,21 @@ pub fn delete_contact_projection<S: StoragePort + ?Sized>(
 }
 
 fn decode_contact_row(row: &crate::ports::SqlRow) -> Result<ContactProjectionRecord, RepoError> {
-    Ok(ContactProjectionRecord {
-        local_id: req_text(row, "contact_projection", "local_id")?,
-        document_id: opt_text(row, "contact_projection", "document_id")?,
-        container_id: opt_text(row, "contact_projection", "container_id")?,
-        first_name: req_text(row, "contact_projection", "first_name")?,
-        last_name: req_text(row, "contact_projection", "last_name")?,
-        nickname: req_text(row, "contact_projection", "nickname")?,
-        birthday: req_text(row, "contact_projection", "birthday")?,
-        user_id: opt_text(row, "contact_projection", "user_id")?,
-        encapsulation_public_key: opt_text(row, "contact_projection", "encapsulation_public_key")?,
-        is_self: req_bool(row, "contact_projection", "is_self")?,
-        updated_at: req_text(row, "contact_projection", "updated_at")?,
-    })
+    let mut r = super::RowReader::new(row, "contact_projection");
+    let rec = ContactProjectionRecord {
+        local_id: r.req_text("local_id"),
+        document_id: r.opt_text("document_id"),
+        container_id: r.opt_text("container_id"),
+        first_name: r.req_text("first_name"),
+        last_name: r.req_text("last_name"),
+        nickname: r.req_text("nickname"),
+        birthday: r.req_text("birthday"),
+        user_id: r.opt_text("user_id"),
+        encapsulation_public_key: r.opt_text("encapsulation_public_key"),
+        is_self: r.req_bool("is_self"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec)
 }
 
 /// Returns `(has_contact_projection, has_calendar_projection)` for `local_id`
@@ -432,16 +434,18 @@ pub fn update_document_projection_container<S: StoragePort + ?Sized>(
 pub fn decode_document_projection_row(
     row: &crate::ports::SqlRow,
 ) -> Result<DocumentProjectionRecord, RepoError> {
-    Ok(DocumentProjectionRecord {
-        local_id: req_text(row, "document_projection", "local_id")?,
-        document_id: opt_text(row, "document_projection", "document_id")?,
-        container_id: opt_text(row, "document_projection", "container_id")?,
-        organization_id: opt_text(row, "document_projection", "organization_id")?,
-        document_kind: req_text(row, "document_projection", "document_kind")?,
-        icon: opt_text(row, "document_projection", "icon")?,
-        title: req_text(row, "document_projection", "title")?,
-        updated_at: req_text(row, "document_projection", "updated_at")?,
-    })
+    let mut r = super::RowReader::new(row, "document_projection");
+    let rec = DocumentProjectionRecord {
+        local_id: r.req_text("local_id"),
+        document_id: r.opt_text("document_id"),
+        container_id: r.opt_text("container_id"),
+        organization_id: r.opt_text("organization_id"),
+        document_kind: r.req_text("document_kind"),
+        icon: r.opt_text("icon"),
+        title: r.req_text("title"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec)
 }
 
 /// Reads one `document_projection` summary row by `local_id`, if present.

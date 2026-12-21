@@ -1,7 +1,8 @@
 //! Carried descendant rekey planning, ack persistence, and inaccessible-level
 //! error classification helpers for [`super::step_repair::RepairDocumentAncestorsStep`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
@@ -255,7 +256,8 @@ pub(super) fn people_of_descendants<P: StepPorts>(
                 .collect();
             retain_staged_for_group_refs(&group_refs, &[], &mut staged);
         }
-        let policy_vouched = VouchedUsers::signers_of_retained_policies(&staged, &BTreeSet::new())?;
+        let policy_vouched =
+            VouchedUsers::signers_of_retained_policies(&staged, &StringSet::new())?;
         vouched.extend(&policy_vouched);
         let stored_policy =
             persist_warmed_group_policies(tx, &mut staged, &policy_vouched, now_iso)?;

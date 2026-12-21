@@ -6,10 +6,9 @@
 //! `SAVEPOINT`, anchored by explicit `INTEGER PRIMARY KEY` rowids (`search_rowid`)
 //! so SQLite `VACUUM` never desynchronizes FTS5 rowids.
 
-use std::collections::BTreeSet;
-
 use crate::persistence::search::parse_hybrid_search_query;
 use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::{RepoError, exec_sql, opt_text_bind, req_i64, req_text, run_in_savepoint};
 
@@ -115,19 +114,19 @@ fn read_document_search_entry<S: StoragePort + ?Sized>(
     let Some(row) = stored.rows.first() else {
         return Ok(None);
     };
-    Ok(Some((
-        req_i64(row, TABLE, "search_rowid")?,
-        DocumentSearchEntry {
-            local_id: local_id.to_owned(),
-            title: req_text(row, TABLE, "title")?,
-            structured_text: req_text(row, TABLE, "structured_text")?,
-            attachment_text: req_text(row, TABLE, "attachment_text")?,
-            body_text: req_text(row, TABLE, "body_text")?,
-            type_text: req_text(row, TABLE, "type_text")?,
-            index_version: req_i64(row, TABLE, "index_version")?,
-            snapshot_end_version: req_text(row, TABLE, "snapshot_end_version")?,
-        },
-    )))
+    let mut r = super::RowReader::new(row, TABLE);
+    let rowid = r.req_i64("search_rowid");
+    let entry = DocumentSearchEntry {
+        local_id: local_id.to_owned(),
+        title: r.req_text("title"),
+        structured_text: r.req_text("structured_text"),
+        attachment_text: r.req_text("attachment_text"),
+        body_text: r.req_text("body_text"),
+        type_text: r.req_text("type_text"),
+        index_version: r.req_i64("index_version"),
+        snapshot_end_version: r.req_text("snapshot_end_version"),
+    };
+    r.finish((rowid, entry)).map(Some)
 }
 
 /// Atomically upserts one `document_search_content` row and keeps both
@@ -238,7 +237,7 @@ pub fn search_documents_hybrid<S: StoragePort + ?Sized>(
         return Ok(Vec::new());
     }
     let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut results = Vec::new();
 
     if let Some(word_expr) = parsed.word_match_expr {
@@ -434,7 +433,7 @@ pub fn search_containers_hybrid<S: StoragePort + ?Sized>(
         return Ok(Vec::new());
     }
     let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut results = Vec::new();
 
     for (table, bm25_expr, maybe_expr) in [

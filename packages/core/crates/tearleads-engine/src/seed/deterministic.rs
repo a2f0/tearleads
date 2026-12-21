@@ -3,8 +3,7 @@
 //! `@tearleads/app-domain`, `@tearleads/client-sdk`, and `@tearleads/crypto`
 //! bit-for-bit.
 
-use std::collections::BTreeSet;
-
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::{hkdf_sha256, hmac_sha256, sha256_bytes};
 use tearleads_core::identity::seed_phrase_from_entropy;
 use zeroize::Zeroizing;
@@ -290,7 +289,7 @@ pub fn derive_organization_roster_profile_system_slot(organization_id: &str) -> 
 /// Returns `name`, or `name (2)`, `name (3)`, ... when `sibling_names` already
 /// contains it, matching `uniqueFolderName` in `folderTree.ts`.
 #[must_use]
-pub fn unique_folder_name(name: &str, sibling_names: &BTreeSet<String>) -> String {
+pub fn unique_folder_name(name: &str, sibling_names: &StringSet) -> String {
     if !sibling_names.contains(name) {
         return name.to_owned();
     }

@@ -1,13 +1,12 @@
 //! A folder that a rotation cannot accept, when a group could not be read.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_client::schema::ensure_all_client_tables;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -151,7 +150,7 @@ fn a_broken_signature_stays_an_incident_if_the_folder_names_an_unread_group() {
 fn only_a_readable_grant_to_an_unread_group_excuses_a_folder() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_all_client_tables(&mut db, 1).unwrap();
-    let unread = BTreeSet::from([EDITORS_GRP.to_owned()]);
+    let unread = StringSet::from([EDITORS_GRP.to_owned()]);
     let path = |kind: &str, id: &str, level: &str| {
         let grants = json!([{ "subjectType": kind, "subjectId": id, "accessLevel": level }]);
         json!({ "path": [{ "state": { "directGrants": grants } }] })
@@ -216,7 +215,7 @@ fn a_foreign_group_on_a_folder_with_an_unread_group_stays_an_incident() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_all_client_tables(&mut db, 1).unwrap();
     let _ = pin_principal_policy_owner(&mut db, "group", FOREIGN_GRP, ANOTHER_ORG).unwrap();
-    let unread = BTreeSet::from([EDITORS_GRP.to_owned()]);
+    let unread = StringSet::from([EDITORS_GRP.to_owned()]);
 
     let direct_foreign = json!({
         "path": [{
@@ -285,7 +284,7 @@ fn an_unpinned_policy_group_on_a_folder_with_an_unread_group_stays_an_incident()
     const UNPINNED_GRP: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_all_client_tables(&mut db, 1).unwrap();
-    let unread = BTreeSet::from([EDITORS_GRP.to_owned()]);
+    let unread = StringSet::from([EDITORS_GRP.to_owned()]);
     let mut policies = StringMap::new();
     let _ = policies.insert(
         UNPINNED_GRP.to_owned(),

@@ -1,9 +1,8 @@
 //! Directory, group, and container-grant lane helpers for organization
 //! read-model transactional application.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::org_read_model::{load_org_directory_users, load_org_groups};
 use super::org_read_model_types::{
@@ -15,7 +14,7 @@ use super::{
 };
 
 fn validate_directory_users(users: &[OrgDirectoryUserRow]) -> Result<(), RepoError> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     for u in users {
         if !seen.insert(u.user_id.clone()) {
             return Err(RepoError::InvalidInput(format!(
@@ -28,7 +27,7 @@ fn validate_directory_users(users: &[OrgDirectoryUserRow]) -> Result<(), RepoErr
 }
 
 fn validate_groups(groups: &[OrgGroupRow]) -> Result<(), RepoError> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     for g in groups {
         if !seen.insert(g.group_id.clone()) {
             return Err(RepoError::InvalidInput(format!(
@@ -53,7 +52,7 @@ fn validate_groups(groups: &[OrgGroupRow]) -> Result<(), RepoError> {
 }
 
 fn validate_grants(grants: &[OrgContainerGrantRow]) -> Result<(), RepoError> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     for g in grants {
         let subject_type = g.subject.subject_type();
         let subject_id = g.subject.subject_id();
@@ -88,8 +87,9 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
         )?;
     } else {
         let existing = load_org_directory_users(tx, org_id)?;
-        let incoming_ids: BTreeSet<String> =
-            tearleads_core::canonical::collect_btree_set(users.iter().map(|u| u.user_id.clone()));
+        let incoming_ids: StringSet = tearleads_core::canonical::StringSet::from_iter(
+            users.iter().map(|u| u.user_id.clone()),
+        );
         let removed: Vec<String> = existing
             .into_iter()
             .filter(|u| !incoming_ids.contains(u.user_id.as_str()))
@@ -204,8 +204,8 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     validate_groups(groups)?;
     let existing = load_org_groups(tx, org_id)?;
-    let incoming_ids: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(groups.iter().map(|g| g.group_id.clone()));
+    let incoming_ids: StringSet =
+        tearleads_core::canonical::StringSet::from_iter(groups.iter().map(|g| g.group_id.clone()));
     let dropped_group_ids: Vec<String> = existing
         .iter()
         .filter(|g| g.group_id != member_group_id && !incoming_ids.contains(g.group_id.as_str()))

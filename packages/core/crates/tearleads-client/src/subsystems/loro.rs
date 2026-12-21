@@ -1,9 +1,8 @@
 //! Loro runtime health, read-window drain gate, orphan window judgement, and
 //! single-update document isolation state machines (`#3194`).
 
-use std::collections::BTreeSet;
-
 use super::same_js_number;
+use tearleads_core::canonical::StringSet;
 
 /// Health of a realm's Loro runtime (`#3194`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -263,7 +262,7 @@ pub fn transition_loro_isolation(
     pull_completed: bool,
 ) -> LoroIsolation {
     if is_orphan_isolated {
-        let mut seen = BTreeSet::new();
+        let mut seen = StringSet::new();
         let mut suspects = Vec::new();
         if let LoroIsolation::Isolating {
             document_id,

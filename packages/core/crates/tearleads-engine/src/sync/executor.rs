@@ -4,13 +4,12 @@
 //! upload/bind/detach/hydration, document creation, and document purge against
 //! real Tearleads APIs over target-neutral I/O ports.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use zeroize::Zeroizing;
@@ -52,7 +51,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) known_container_keks: StringMap<Zeroizing<[u8; 32]>>,
     recovered_kek_log_epochs: StringMap<u32>,
     removed_slot_states: StringMap<StringMap<RemovedSlotDetachState>>,
-    rejected_served_bindings: BTreeSet<String>,
+    rejected_served_bindings: StringSet,
     pub(super) prefetched_doc_projections: StringMap<Value>,
     pub(super) verified_doc_projections: StringMap<Value>,
     pub(super) verified_container_projections: StringMap<Value>,
@@ -106,7 +105,7 @@ impl DefaultSyncLaneExecutor {
             known_container_keks: StringMap::new(),
             recovered_kek_log_epochs: StringMap::new(),
             removed_slot_states: StringMap::new(),
-            rejected_served_bindings: BTreeSet::new(),
+            rejected_served_bindings: StringSet::new(),
             prefetched_doc_projections: StringMap::new(),
             verified_doc_projections: StringMap::new(),
             verified_container_projections: StringMap::new(),
@@ -154,7 +153,7 @@ impl DefaultSyncLaneExecutor {
 
     /// Drops any kept key-look chains behind `reasons` or this session's
     /// trusted chains so a newly learned key epoch is never skipped.
-    pub fn evict_stale_key_look_chains(&mut self, reasons: &BTreeSet<String>) {
+    pub fn evict_stale_key_look_chains(&mut self, reasons: &StringSet) {
         self.unfinished_key_look
             .drop_older_chains(reasons, &self.trusted_user_chains);
     }
@@ -463,7 +462,7 @@ impl DefaultSyncLaneExecutor {
             .insert(document_id.to_owned(), states);
     }
 
-    pub(super) fn rejected_served_bindings_mut(&mut self) -> &mut BTreeSet<String> {
+    pub(super) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
         &mut self.rejected_served_bindings
     }
 

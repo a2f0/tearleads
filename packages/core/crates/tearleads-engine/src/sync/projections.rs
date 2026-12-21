@@ -2,10 +2,9 @@
 //! and `POST /documents/writer-projections/query`) and KEK/DEK log pagination
 //! (`GET /containers/{id}/kek-log`, `GET /documents/{id}/dek-log`).
 
-use std::collections::BTreeSet;
-
 use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_core::canonical::StringSet;
 
 use super::http::SyncHttpClient;
 pub use super::projections_logs::{
@@ -204,11 +203,11 @@ pub(super) fn evict_cited_or_clear(resp: &Value, held: &mut HeldProjectionCitati
     }
 }
 
-fn collect_kek_level_digests(resp: &Value, out: &mut BTreeSet<String>) {
+fn collect_kek_level_digests(resp: &Value, out: &mut StringSet) {
     let Some(results) = resp.get("results").and_then(Value::as_array) else {
         return;
     };
-    let collect_keks = |obj: &Value, out: &mut BTreeSet<String>| {
+    let collect_keks = |obj: &Value, out: &mut StringSet| {
         if let Some(keks) = obj.get("containerKeks").and_then(Value::as_array) {
             for kek in keks {
                 if let Some(d) = kek.get("levelDigest").and_then(Value::as_str) {
@@ -427,7 +426,7 @@ fn deduplicate_non_empty(ids: &[String], label: &str) -> Result<Vec<String>, Syn
     if ids.is_empty() {
         return Err(SyncError::Protocol(format!("{label} must not be empty")));
     }
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         if id.is_empty() {

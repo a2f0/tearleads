@@ -2,11 +2,10 @@
 //! member-envelope target resolution for
 //! [`super::step_policy_warmup::GroupPolicyWarmupStep`].
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
+use tearleads_core::canonical::StringSet;
 
 use super::executor_peer_collect::collect_missing_policy_bundle_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
@@ -58,7 +57,7 @@ impl GroupPolicyWarmupStep {
         author_uid: &str,
         read: Box<PolicyRead>,
         raw: Result<HttpResponse, PortError>,
-        warmed_users: &BTreeSet<String>,
+        warmed_users: &StringSet,
     ) -> Result<Option<HttpRequest>, SyncError> {
         self.checking = None;
         let page = decode_step_json_response(raw)?;

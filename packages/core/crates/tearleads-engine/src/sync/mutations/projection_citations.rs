@@ -2,9 +2,8 @@
 //! descent checks (`NoBrickedDevice.tla` / `containerAncestorCitations.ts` parity)
 //! for [`super::projection_replay`] and [`super::projection_verify`].
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
@@ -31,7 +30,7 @@ pub(super) fn collect_ancestor_path_entries(
     memo: &VerificationMemo,
 ) -> Result<Vec<Value>, SyncError> {
     let mut chain = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut cursor = Some(leaf_parent_hash);
     while let Some(mh) = cursor {
         if !seen.insert(mh.to_owned()) || chain.len() >= MAX_HISTORY_CHAIN_STEPS {

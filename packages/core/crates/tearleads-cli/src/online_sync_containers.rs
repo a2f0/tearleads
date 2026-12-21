@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort, StringSet};
 use tearleads_client::repos::containers::{
     ContainerRecord, delete_containers_cascade, get_container, list_all_containers,
 };
@@ -71,7 +71,7 @@ where
 {
     let pre_existing = list_all_containers(storage)?;
     let pre_existing_ids: BTreeSet<String> = pre_existing.iter().map(|c| c.id.clone()).collect();
-    let mut paused_org_ids: BTreeSet<String> = skipped_paused_org_ids.iter().cloned().collect();
+    let mut paused_org_ids: StringSet = skipped_paused_org_ids.iter().cloned().collect();
     for ctr in &pre_existing {
         if !target_org_ids.contains(&ctr.organization_id) {
             let _ = paused_org_ids.insert(ctr.organization_id.clone());

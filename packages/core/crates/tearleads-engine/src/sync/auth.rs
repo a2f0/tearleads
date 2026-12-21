@@ -2,7 +2,7 @@
 //! `POST /auth/logout`) and verified immutable user-identity pinning
 //! (`GET /auth/user-identity/{userId}` -> `trusted_user_identity_pins`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
@@ -235,7 +235,7 @@ fn resolve_auth_challenge<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     }
     let challenge_resp = client.post_json(
         "/auth/challenge",
-        Some(&json!({ "fingerprint": fingerprint })),
+        Some(&crate::json_obj! { "fingerprint": fingerprint }),
         false,
     )?;
     challenge_resp

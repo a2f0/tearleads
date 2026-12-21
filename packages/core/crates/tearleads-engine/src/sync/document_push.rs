@@ -328,8 +328,10 @@ pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
         &req.frontier.document_id,
         req.frontier.content_key_epoch,
     )?;
-    let sent_set: std::collections::BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(sent_meta.iter().map(|(id, _, _)| id.clone()));
+    let sent_set: tearleads_core::canonical::StringSet =
+        tearleads_core::canonical::StringSet::from_iter(
+            sent_meta.iter().map(|(id, _, _)| id.clone()),
+        );
     for acc_id in &response.accepted_outgoing_update_ids {
         if !sent_set.contains(acc_id.as_str()) {
             return Err(SyncError::Protocol(format!(

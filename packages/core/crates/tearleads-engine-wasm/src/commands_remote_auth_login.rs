@@ -2,7 +2,7 @@
 //! signing key), `logout`, and `recoverWithSeedPhrase`, plus transactional
 //! in-memory pairing/session scratch for `WasmSyncRuntime`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -152,7 +152,7 @@ pub(crate) fn execute_login_logout_recovery<H: EngineHostCallbacks>(
             scratch.session_transition = AuthSessionTransition::Clear;
             logout_session(ctx.client)?;
             Ok((
-                json!({ "loggedOut": true }),
+                tearleads_engine::json_obj! { "loggedOut": true },
                 vec!["runtime", "sync-queues", "system-monitor"],
             ))
         }
@@ -317,7 +317,7 @@ fn exec_login<H: EngineHostCallbacks>(
         .as_ref()
         .map(|t| t.ticket.as_str());
     Ok((
-        json!({
+        tearleads_engine::json_obj! {
             "authenticated": true,
             "userId": authed.session.user_id,
             "token": authed.session.token,
@@ -332,7 +332,7 @@ fn exec_login<H: EngineHostCallbacks>(
             "usedEnrolledDeviceKey": *use_enrolled_device_key,
             "deviceId": resolved.device_id,
             "sessionInstalled": false,
-        }),
+        },
         vec!["runtime", "sync-queues", "system-monitor"],
     ))
 }
@@ -383,10 +383,10 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
     )?;
     match outcome {
         SeedPhraseRecoveryOutcome::InvalidSeedPhrase { reason } => Ok((
-            json!({
+            tearleads_engine::json_obj! {
                 "status": "invalid_seed_phrase",
                 "reason": reason,
-            }),
+            },
             Vec::new(),
         )),
         SeedPhraseRecoveryOutcome::Recovered(rec) => {
@@ -409,7 +409,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
                 .as_ref()
                 .map(|t| t.ticket.as_str());
             Ok((
-                json!({
+                tearleads_engine::json_obj! {
                     "status": "recovered",
                     "userId": rec.authenticated.session.user_id,
                     "deviceId": rec.enrollment.device_id,
@@ -427,7 +427,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
                     "rootRecoveryKeyFingerprint": rec.root_recovery_key_fingerprint,
                     "keyEpochCount": rec.key_epoch_secrets.len(),
                     "sessionInstalled": false,
-                }),
+                },
                 vec!["runtime", "sync-queues", "system-monitor"],
             ))
         }
