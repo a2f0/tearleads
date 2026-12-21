@@ -14,6 +14,7 @@ use crate::admin::policy_history::{
 };
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
+    build_rotate_group_key_policy,
 };
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
 use crate::admin_policy_tests::snapshot_from_output;
@@ -380,4 +381,102 @@ fn caller_supplied_unpinned_root_signer_can_follow_own_device_signed_successor()
         .unwrap();
     assert!(members.iter().any(|id| id == DAVE), "{members:?}");
     assert_eq!(device.stored_key(ALICE), Some(key_of(alice)));
+}
+
+/// An unpinned caller supplying their root key in `signers` MUST also be able to
+/// verify a history whose genesis state (`v1`) was signed by their enrolled device key.
+#[test]
+fn caller_supplied_unpinned_root_signer_can_verify_own_device_signed_genesis() {
+    let people = People::new(&mut TestRng(84));
+    let alice = &people.alice;
+    let fake_alice = RosterUser::create(&mut TestRng(85), ALICE);
+    let rng = &mut TestRng(86);
+    let dev_id = alice.device_signer_id();
+    let dev_signer = PrincipalSigner {
+        device_id: &dev_id,
+        signing_public_key: &alice.device_sig_pk,
+        signing_secret_key: &alice.device_sig_sk,
+        ..alice.root_signer()
+    };
+    let v1 = init_group(rng, &dev_signer, ADMIN_GRP, alice);
+    let mut forged = MockRosterHttp::new();
+    forged.register_user(&fake_alice);
+    forged.register_policy("group", ADMIN_GRP, &[&v1]);
+    let mut device = Device::unpinned();
+    let err = device.opens_admins(&mut (forged, v1.head.state_hash.clone()), alice);
+    assert!(matches!(err, Err(SyncError::Keying(_))), "{err:?}");
+    assert_eq!(device.stored_key(ALICE), None);
+
+    let mut honest = MockRosterHttp::new();
+    honest.register_user(alice);
+    honest.register_policy("group", ADMIN_GRP, &[&v1]);
+    let members = device
+        .opens_admins(&mut (honest, v1.head.state_hash), alice)
+        .unwrap();
+    assert!(members.iter().any(|id| id == ALICE), "{members:?}");
+    assert_eq!(device.stored_key(ALICE), Some(key_of(alice)));
+}
+
+/// Across multiple policy pages (>32 states), an unpinned admin who signs page 1 with
+/// their root key and page 2 with an enrolled device key upgrades their in-memory
+/// held identity with their verified device chain and commits atomically on finish.
+#[test]
+fn multi_page_unpinned_admin_upgrades_from_root_on_page_one_to_device_on_page_two() {
+    let people = People::new(&mut TestRng(87));
+    let People { alice, eve, .. } = &people;
+    let rng = &mut TestRng(88);
+    let founder = alice.root_signer();
+    let mut states = vec![init_group(rng, &founder, ADMIN_GRP, alice)];
+    states.push(add_member(
+        rng,
+        &founder,
+        states.last().unwrap(),
+        &[(alice, "admin")],
+        (eve, "admin"),
+        &alice.enc_sk,
+    ));
+    let projection = vec![alice.projection("admin"), eve.projection("admin")];
+    let targets = [alice.target(), eve.target()];
+    let rotate_with =
+        |rng: &mut TestRng, prev: &SignedPrincipalPolicyOutput, signer: &PrincipalSigner<'_>| {
+            let snap = snapshot_from_output(prev, projection.clone(), vec![]);
+            let ctx = GroupPolicyUpdateContext {
+                current: &snap,
+                external_authority: None,
+                signed_at: NOW_ISO,
+                container_mutations: None,
+            };
+            build_rotate_group_key_policy(rng, signer, &ctx, &targets).unwrap()
+        };
+    // v3 on page 1: signed by unpinned Eve's ROOT key.
+    let v3 = rotate_with(rng, states.last().unwrap(), &eve.root_signer());
+    states.push(v3);
+    // Advance past MockRosterHttp's 32-entry page boundary (v4..v34).
+    for _ in 4..=34 {
+        let next = rotate_with(rng, states.last().unwrap(), &founder);
+        states.push(next);
+    }
+    // v35 on page 2: signed by unpinned Eve's DEVICE key.
+    let eve_dev_id = eve.device_signer_id();
+    let eve_dev_signer = PrincipalSigner {
+        device_id: &eve_dev_id,
+        signing_public_key: &eve.device_sig_pk,
+        signing_secret_key: &eve.device_sig_sk,
+        ..eve.root_signer()
+    };
+    let v35 = rotate_with(rng, states.last().unwrap(), &eve_dev_signer);
+    states.push(v35);
+
+    let head = states.last().unwrap().head.state_hash.clone();
+    let state_refs: Vec<_> = states.iter().collect();
+    let mut http = MockRosterHttp::new();
+    http.register_user(alice);
+    http.register_user(eve);
+    http.register_policy("group", ADMIN_GRP, &state_refs);
+
+    let mut device = Device::of(alice);
+    let members = device.opens_admins(&mut (http, head), alice).unwrap();
+    assert!(members.iter().any(|id| id == EVE), "{members:?}");
+    assert_eq!(device.stored_key(EVE), Some(key_of(eve)));
+    assert_eq!(device.accepted_version(), Some(35));
 }

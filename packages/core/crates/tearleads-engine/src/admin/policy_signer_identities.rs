@@ -129,7 +129,10 @@ pub(super) fn check_held_signer_identities(
             continue;
         };
         let cites_ea = state.get("externalAuthority").is_some_and(Value::is_object);
-        let seeded_genesis = idx == 0 && !cites_ea && knows_signer(seed_signers, uid, fp);
+        let seeded_genesis = idx == 0
+            && !cites_ea
+            && (knows_signer(seed_signers, uid, fp)
+                || knows_signer(seed_signers, uid, person.root_signing_key_fingerprint()));
         if !seeded_genesis {
             let prev_entry = idx
                 .checked_sub(1)
@@ -326,5 +329,22 @@ pub(super) fn corroborate_vouched_signers<S: StoragePort + ?Sized>(
         &mut anchored,
         admins_anchored.as_ref(),
     )?;
+    for uid in cache.corroborated_user_ids() {
+        let Some(pin) = cache.known_pin(storage, &uid)? else {
+            continue;
+        };
+        for proj in members
+            .entries
+            .iter()
+            .filter_map(|e| e.get("projection"))
+            .chain(external_authority_projections(
+                members.external_authority.as_ref(),
+            ))
+        {
+            if let Some(member) = find_projection_member(proj, &uid) {
+                assert_identity_commitment(cache.api_origin(), member, &pin)?;
+            }
+        }
+    }
     Ok(())
 }

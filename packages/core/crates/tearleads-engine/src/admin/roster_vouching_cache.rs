@@ -186,6 +186,10 @@ impl StagedAdmissionCache {
         }
     }
 
+    pub(super) fn corroborated_user_ids(&self) -> Vec<String> {
+        self.corroborated.iter().cloned().collect()
+    }
+
     /// Records a vouched pin for commit unless a durable pin already exists.
     pub(super) fn record_corroborated_pin(&mut self, pin: &TrustedUserIdentityPin) {
         if self
