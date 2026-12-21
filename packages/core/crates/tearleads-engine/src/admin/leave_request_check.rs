@@ -14,7 +14,7 @@ use tearleads_client::repos::leave_request_checks::{
     LeaveRequestCheck, UncheckedLeaveRequest, list_unchecked_leave_requests,
     save_leave_request_check,
 };
-use tearleads_client::repos::org_anchors::{OrganizationFounderPin, get_organization_founder};
+use tearleads_client::repos::org_anchors::get_organization_founder;
 use tearleads_client::repos::org_read_model::load_org_read_model_state;
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::device::progress::HeldSigningKey;
@@ -27,6 +27,7 @@ use super::roster_vouching::{
 use super::roster_vouching_cache::{StagedAdmissionCache, decode_pin_root_keys};
 use super::roster_vouching_history::{
     VerifiedMembersHistory, load_verified_members_history, membership_start, req_state_field,
+    resolve_verified_founder_root,
 };
 use crate::sync::{SyncError, f64_to_u64};
 
@@ -93,8 +94,20 @@ where
         // The member list moved on, and the directory that goes with it is on its way.
         return Ok(report);
     }
-    let founder = get_organization_founder(storage, organization_id)?;
-    if !members_history_is_anchored(storage, client, &mut cache, &members, founder.as_ref())? {
+    let founder_root = match members.verified_founder.clone() {
+        Some(anchor) => Some(anchor),
+        None => match get_organization_founder(storage, organization_id)? {
+            Some(founder) => Some(resolve_verified_founder_root(
+                storage,
+                client,
+                &mut cache,
+                organization_id,
+                &founder,
+            )?),
+            None => None,
+        },
+    };
+    if !members_history_is_anchored(storage, client, &mut cache, &members, founder_root.as_ref())? {
         // Refuse to settle requests against a policy chain that is not anchored
         // to any durably trusted pin or pinned organization founder.
         return Ok(report);
@@ -238,10 +251,10 @@ fn belongs_to_current_membership(
     false
 }
 
-fn is_trust_anchor(pin: &TrustedUserIdentityPin, founder: Option<&OrganizationFounderPin>) -> bool {
+fn is_trust_anchor(pin: &TrustedUserIdentityPin, founder_root: Option<&(String, String)>) -> bool {
     pin.provenance >= IdentityPinProvenance::Link
-        || founder.is_some_and(|f| {
-            f.user_id == pin.user_id && f.signing_key_fingerprint == pin.signing_key_fingerprint
+        || founder_root.is_some_and(|(user_id, root_fp)| {
+            *user_id == pin.user_id && *root_fp == pin.signing_key_fingerprint
         })
 }
 
@@ -251,7 +264,7 @@ fn signer_is_anchored<S, H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     cache: &mut StagedAdmissionCache,
     members: &VerifiedMembersHistory,
-    founder: Option<&OrganizationFounderPin>,
+    founder_root: Option<&(String, String)>,
     user_id: &str,
     pin: &TrustedUserIdentityPin,
     at_version: u64,
@@ -262,7 +275,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if is_trust_anchor(pin, founder) {
+    if is_trust_anchor(pin, founder_root) {
         return Ok(true);
     }
     if !visited.insert(user_id.to_owned()) || visited.len() > 64 {
@@ -297,14 +310,14 @@ where
         .and_then(Value::as_u64)
         .ok_or_else(|| SyncError::protocol("verified Members entry missing version"))?;
     if start_version <= 1 {
-        return Ok(is_trust_anchor(&signer_pin, founder));
+        return Ok(is_trust_anchor(&signer_pin, founder_root));
     }
     signer_is_anchored(
         storage,
         client,
         cache,
         members,
-        founder,
+        founder_root,
         signer_user_id,
         &signer_pin,
         start_version - 1,
@@ -319,7 +332,7 @@ fn members_history_is_anchored<S, H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     cache: &mut StagedAdmissionCache,
     members: &VerifiedMembersHistory,
-    founder: Option<&OrganizationFounderPin>,
+    founder_root: Option<&(String, String)>,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -343,7 +356,7 @@ where
         client,
         cache,
         members,
-        founder,
+        founder_root,
         signer_user_id,
         &signer_pin,
         members.head.version,

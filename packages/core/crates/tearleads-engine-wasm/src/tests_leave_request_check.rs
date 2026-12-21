@@ -130,9 +130,12 @@ fn remote_org_roster_mutations_hide_unverified_leave_requests() {
         Value::Null
     );
 
-    // Once locally verified as genuine, the matching leaveRequest is preserved.
+    // Once locally verified as genuine, the matching leaveRequest is preserved,
+    // even when the stored directory JSON preserves extra wire fields.
     let members_hash = "c".repeat(64);
-    let verified_json = forged.to_string();
+    let mut stored_with_extra = forged.clone();
+    stored_with_extra["extraWireField"] = json!("kept-by-directory-lane");
+    let verified_json = stored_with_extra.to_string();
     seed_directory_with_leave_request(&host, &members_hash, &verified_json);
     {
         let mut storage = HostStoragePort::new(&host);

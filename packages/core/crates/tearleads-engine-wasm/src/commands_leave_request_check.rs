@@ -22,6 +22,7 @@ use tearleads_engine::admin::leave_request_check::{
     LeaveRequestCheckReport, check_pending_leave_requests,
 };
 use tearleads_engine::admin::org_grants::OrganizationRosterUser;
+use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::step_projection_checkpoints::{
     keying_incident_code, record_keying_security_incident,
@@ -46,12 +47,11 @@ pub(crate) fn encode_verified_roster_user<H: EngineHostCallbacks>(
     u: &OrganizationRosterUser,
 ) -> Result<Value, SyncError> {
     let leave_request = match &u.leave_request {
-        Some(req) => {
-            let served = req.to_json();
-            load_verified_leave_request(storage, organization_id, &u.user_id)?
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                .filter(|stored| *stored == served)
-        }
+        Some(req) => load_verified_leave_request(storage, organization_id, &u.user_id)?
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|val| OrganizationLeaveRequest::from_json(&val).ok())
+            .filter(|stored| stored == req)
+            .map(|stored| stored.to_json()),
         None => None,
     };
     Ok(json!({

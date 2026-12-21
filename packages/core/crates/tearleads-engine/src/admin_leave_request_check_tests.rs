@@ -8,9 +8,14 @@ use tearleads_client::repos::org_anchors::{OrganizationFounderPin, pin_organizat
 use tearleads_client::repos::org_read_model::load_org_directory_users;
 use tearleads_core::canonical::device_signer_name;
 
+use crate::admin::policy_mutations_ops::{
+    InitialOrgPolicyInput, build_initial_organization_policy,
+};
+use crate::admin::policy_types::PrincipalSigner;
 use crate::admin_leave_request_check_fixtures::{World, session};
 use crate::admin_roster_vouching_fixtures::{
-    ALICE, CAROL, DAVE, MEMBER_GRP, NOW_ISO, ORG_ID, ORIGIN, RosterUser, add_member, init_group,
+    ADMIN_GRP, ALICE, CAROL, DAVE, MEMBER_GRP, NOW_ISO, ORG_ID, ORIGIN, RosterUser, add_member,
+    init_group,
 };
 use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
 use crate::auth::device_management::DeviceMutationActor;
@@ -19,6 +24,7 @@ use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 const NOBODY: [&str; 0] = [];
@@ -289,6 +295,20 @@ fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
     assert_eq!(world.shown(), NOBODY);
 }
 
+fn pin_founder(world: &mut World, fp: String, genesis: String) {
+    world.exec(r#"DELETE FROM "organization_founders""#, &[]);
+    let _ = pin_organization_founder(
+        &mut world.db,
+        &OrganizationFounderPin {
+            organization_id: ORG_ID.to_owned(),
+            user_id: ALICE.to_owned(),
+            signing_key_fingerprint: fp,
+            genesis_state_hash: genesis,
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn a_forged_policy_chain_from_an_unpinned_founder_shows_nobody() {
     let mut world = World::new(10);
@@ -304,37 +324,18 @@ fn a_forged_policy_chain_from_an_unpinned_founder_shows_nobody() {
     assert_eq!(world.unchecked(), 1);
 
     // A pinned founder that disagrees with the served org genesis is refused.
-    let wrong_genesis = "f".repeat(64);
-    let _ = pin_organization_founder(
-        &mut world.db,
-        &OrganizationFounderPin {
-            organization_id: ORG_ID.to_owned(),
-            user_id: ALICE.to_owned(),
-            signing_key_fingerprint: world.alice.root_key_strings().1,
-            genesis_state_hash: wrong_genesis,
-        },
-    )
-    .unwrap();
+    let alice_root_fp = world.alice.root_key_strings().1;
+    pin_founder(&mut world, alice_root_fp.clone(), "f".repeat(64));
     assert!(matches!(world.check(), Err(SyncError::Keying(_))));
     assert_eq!(world.shown(), NOBODY);
 
     // Replacing with the genuine founder anchor lets the check settle with no Link pin.
-    world.exec(r#"DELETE FROM "organization_founders""#, &[]);
     let org_genesis = world.http.policies[&format!("/principals/organization/{ORG_ID}/policy")]
         ["currentState"]["stateHash"]
         .as_str()
         .unwrap()
         .to_owned();
-    let _ = pin_organization_founder(
-        &mut world.db,
-        &OrganizationFounderPin {
-            organization_id: ORG_ID.to_owned(),
-            user_id: ALICE.to_owned(),
-            signing_key_fingerprint: world.alice.root_key_strings().1,
-            genesis_state_hash: org_genesis,
-        },
-    )
-    .unwrap();
+    pin_founder(&mut world, alice_root_fp, org_genesis);
     assert_eq!(world.check().unwrap().settled, 1);
     assert_eq!(world.shown(), [DAVE]);
 }
@@ -397,4 +398,82 @@ fn an_unpinned_co_admin_with_a_swapped_key_is_refused() {
     world.list_in_directory(DAVE, &request);
     assert_eq!(world.check().unwrap().settled, 1);
     assert_eq!(world.shown(), [DAVE]);
+}
+
+#[test]
+fn a_device_signed_founder_org_and_members_chain_anchors_leave_checks() {
+    let mut world = World::new(12);
+    world.exec(r#"DELETE FROM "trusted_user_identity_pins""#, &[]);
+    let device_signer_id = world.alice.device_signer_id();
+    let device_signer = PrincipalSigner {
+        user_id: ALICE,
+        device_id: &device_signer_id,
+        signing_public_key: &world.alice.device_sig_pk,
+        signing_secret_key: &world.alice.device_sig_sk,
+        checkpoints: RecipientCheckpoints::none(),
+    };
+    let m1 = init_group(&mut world.rng, &device_signer, MEMBER_GRP, &world.alice);
+    let m2 = add_member(
+        &mut world.rng,
+        &device_signer,
+        &m1,
+        &[(&world.alice, "admin")],
+        (&world.dave, "member"),
+        &world.alice.enc_sk,
+    );
+    let admins = init_group(&mut world.rng, &device_signer, ADMIN_GRP, &world.alice);
+    let org = build_initial_organization_policy(
+        &mut world.rng,
+        &device_signer,
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: ADMIN_GRP,
+            member_group_id: MEMBER_GRP,
+            group_heads: &[admins.head.clone(), m2.head.clone()],
+            founder_projection: &world.alice.projection("admin"),
+            founder_target: &world.alice.target(),
+            signed_at: NOW_ISO,
+        },
+    )
+    .unwrap();
+    let org_genesis = org.head.state_hash.clone();
+    world.members = vec![m1, m2];
+    let head_hash = world.members.last().unwrap().head.state_hash.clone();
+    world.http.register_policy("organization", ORG_ID, &[&org]);
+    world.http.register_policy("group", ADMIN_GRP, &[&admins]);
+    let states: Vec<_> = world.members.iter().collect();
+    world.http.register_policy("group", MEMBER_GRP, &states);
+    let fp = "a".repeat(64);
+    world.exec(
+        r#"INSERT OR REPLACE INTO "organization_read_model_state"
+             (organization_id, cursor, profile_document_id, member_group_id,
+              member_group_state_hash, organization_state_hash, organization_state_version,
+              organization_key_epoch, organization_key_fingerprint,
+              organization_member_count, updated_at)
+           VALUES (?1, 'c', NULL, ?2, ?3, ?4, 1, 1, ?4, 2, ?5)"#,
+        &[ORG_ID, MEMBER_GRP, &head_hash, &fp, NOW_ISO],
+    );
+    let request = world.device_signed();
+    world.list_in_directory(DAVE, &request);
+
+    // 1. Founder pinned by root signing key fingerprint (organizations.rs contract).
+    let root_fp = world.alice.root_key_strings().1;
+    pin_founder(&mut world, root_fp, org_genesis.clone());
+    assert_eq!(world.check().unwrap().settled, 1);
+    assert_eq!(world.shown(), [DAVE]);
+
+    // 2. Founder pinned by device signing key fingerprint (org_replacement.rs).
+    world.exec(r#"DELETE FROM "organization_leave_request_checks""#, &[]);
+    let device_fp = crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(
+        &world.alice.device_sig_pk,
+    ));
+    pin_founder(&mut world, device_fp, org_genesis.clone());
+    assert_eq!(world.check().unwrap().settled, 1);
+    assert_eq!(world.shown(), [DAVE]);
+
+    // 3. Mismatched fingerprint is still refused as equivocation.
+    world.exec(r#"DELETE FROM "organization_leave_request_checks""#, &[]);
+    pin_founder(&mut world, "0".repeat(64), org_genesis);
+    assert!(matches!(world.check(), Err(SyncError::Keying(_))));
+    assert_eq!(world.shown(), NOBODY);
 }

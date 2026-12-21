@@ -10,15 +10,19 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
     upsert_trusted_user_identity_pin,
 };
+use tearleads_client::repos::org_anchors::OrganizationFounderPin;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
 use super::http::AdminHttpClient;
-use super::roster_vouching::{assert_identity_commitment, find_projection_member};
+use super::roster_vouching::{
+    assert_admission_signer_matches, assert_identity_commitment, find_projection_member,
+};
 use crate::sync::SyncError;
 use crate::sync::auth::ExpectedUserIdentityFingerprints;
 use crate::sync::device_chain_history::{
@@ -276,4 +280,61 @@ where
         }
     }
     Ok(())
+}
+
+/// Verifies that an organization's genesis policy entry matches `founder` for
+/// both root-signed and device-signed genesis states, returning the founder's
+/// verified `(user_id, root_signing_key_fingerprint)` anchor.
+pub(super) fn verify_org_genesis_founder<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    genesis_entry: Option<&Value>,
+    founder: &OrganizationFounderPin,
+) -> Result<(String, String), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let equivocation = || {
+        SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Equivocation,
+            "organization policy genesis disagrees with pinned founder",
+        ))
+    };
+    let Some(entry) = genesis_entry else {
+        return Err(equivocation());
+    };
+    let Some(state) = entry.get("state") else {
+        return Err(equivocation());
+    };
+    if state.get("signerUserId").and_then(Value::as_str) != Some(founder.user_id.as_str())
+        || state.get("stateHash").and_then(Value::as_str)
+            != Some(founder.genesis_state_hash.as_str())
+    {
+        return Err(equivocation());
+    }
+    let Some(founder_pin) = cache.load_pin(storage, client, &founder.user_id)? else {
+        return Err(equivocation());
+    };
+    assert_admission_signer_matches(storage, client, cache, state, &founder_pin)
+        .map_err(|_| equivocation())?;
+    let Some(member) = entry
+        .get("projection")
+        .and_then(|proj| find_projection_member(proj, &founder.user_id))
+    else {
+        return Err(equivocation());
+    };
+    assert_identity_commitment(cache.api_origin(), member, &founder_pin)
+        .map_err(|_| equivocation())?;
+    let signer_fp = state
+        .get("signerUserKeyFingerprint")
+        .and_then(Value::as_str);
+    let matches_pin = founder_pin.signing_key_fingerprint == founder.signing_key_fingerprint
+        || signer_fp == Some(founder.signing_key_fingerprint.as_str());
+    if !matches_pin {
+        return Err(equivocation());
+    }
+    Ok((founder.user_id.clone(), founder_pin.signing_key_fingerprint))
 }
