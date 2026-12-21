@@ -10,6 +10,7 @@ import type {
   FormalVerificationDay,
   FormalVerificationHistory,
 } from "./formalVerification";
+import { renderMilestoneMarkersSvg, type UnifiedMilestone } from "./milestones";
 import { buildSvgLinePath } from "./pageLogic";
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import {
@@ -136,7 +137,10 @@ function axisText(
   return `<text x="${x}" y="${y}" text-anchor="${anchor}" class="svg-axis">${escapeHtml(text)}</text>`;
 }
 
-function renderSurfaceChart(days: readonly FormalVerificationDay[]): string {
+function renderSurfaceChart(
+  days: readonly FormalVerificationDay[],
+  milestones?: readonly UnifiedMilestone[],
+): string {
   const maxValue =
     Math.max(
       1,
@@ -159,9 +163,20 @@ function renderSurfaceChart(days: readonly FormalVerificationDay[]): string {
   const last = days.at(-1)?.date ?? "";
   const baseY = (CHART_HEIGHT - PAD_BOTTOM).toFixed(1);
   const right = CHART_WIDTH - PAD_X;
+  const milestoneOverlay = renderMilestoneMarkersSvg(
+    days.map((d) => d.date),
+    milestones,
+    {
+      padLeft: PAD_X,
+      padTop: PAD_TOP,
+      innerW: CHART_WIDTH - PAD_X * 2,
+      innerH: CHART_HEIGHT - PAD_TOP - PAD_BOTTOM,
+    },
+  );
   return [
     `<svg class="cb-svg" id="formal-chart-surface" viewBox="0 0 ${CHART_WIDTH} ${CHART_HEIGHT}" role="img" aria-label="Formal verification surface over time">`,
     `<line x1="${PAD_X}" y1="${baseY}" x2="${CHART_WIDTH - PAD_X}" y2="${baseY}" stroke="var(--line)" />`,
+    milestoneOverlay,
     paths,
     `<g>${renderSurfaceHitPoints(days, maxValue)}</g>`,
     axisText(PAD_X, CHART_HEIGHT - 6, "start", formatIsoDate(first)),
@@ -179,7 +194,10 @@ function renderSurfaceKey(): string {
   return `<ul class="cb-key">${items}</ul>`;
 }
 
-function renderBudgetChart(days: readonly FormalVerificationDay[]): string {
+function renderBudgetChart(
+  days: readonly FormalVerificationDay[],
+  milestones?: readonly UnifiedMilestone[],
+): string {
   const labels = {
     primaryLabel: "TLC model checks",
     secondaryLabel: "Negative controls",
@@ -191,6 +209,7 @@ function renderBudgetChart(days: readonly FormalVerificationDay[]): string {
     secondary: days.map((day) => day.tla.negativeControlSeconds),
     ...labels,
     unit: "s",
+    ...(milestones ? { milestones } : {}),
   });
   return `<section class="panel"><div class="panel-head"><div><h3>TLC runtime budget</h3><p class="muted">Seconds recorded for each registered model and negative control in <code>formal/tla/protocol-*-durations.txt</code>, summed per commit day.</p></div>${renderCodebaseSeriesKey(labels)}</div>${chart}</section>`;
 }
@@ -277,6 +296,7 @@ function fromFirstFormalDay(
 
 export function renderFormalVerificationView(
   history: FormalVerificationHistory,
+  milestones?: readonly UnifiedMilestone[],
 ): string {
   const days = history.days;
   const latest = days.at(-1);
@@ -288,8 +308,8 @@ export function renderFormalVerificationView(
   return [
     `<div class="section-formal">`,
     renderKpis(latest),
-    `<section class="panel"><div class="panel-head"><div><h3>Verification surface over time</h3><p class="muted">Registered TLA+ models, Lean theorems and lemmas, Kani proof harnesses, and Bolero fuzz targets on the last commit of each day since the first formal file (${escapeHtml(formatIsoDate(since))}), read statically from each historic checkout.</p></div>${renderSurfaceKey()}</div>${renderSurfaceChart(charted)}</section>`,
-    renderBudgetChart(charted),
+    `<section class="panel"><div class="panel-head"><div><h3>Verification surface over time</h3><p class="muted">Registered TLA+ models, Lean theorems and lemmas, Kani proof harnesses, and Bolero fuzz targets on the last commit of each day since the first formal file (${escapeHtml(formatIsoDate(since))}), read statically from each historic checkout.</p></div>${renderSurfaceKey()}</div>${renderSurfaceChart(charted, milestones)}</section>`,
+    renderBudgetChart(charted, milestones),
     renderInventory(latest),
     `</div>`,
   ].join("\n");

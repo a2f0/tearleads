@@ -132,6 +132,20 @@ export function buildHeaders(environment: DeployEnvironment): string {
   if (environment === "staging") {
     lines.push(`  ${STAGING_ROBOTS_HEADER}`);
   }
-  lines.push("");
+  lines.push(
+    "",
+    "# Machine-readable JSON dataset exports.",
+    "/data/*",
+    "  Content-Type: application/json; charset=utf-8",
+    "  Cache-Control: public, max-age=300, must-revalidate",
+    "  Access-Control-Allow-Origin: *",
+    "",
+    "# Self-hosted SVG status badges.",
+    "/badges/*",
+    "  Content-Type: image/svg+xml",
+    "  Cache-Control: public, max-age=300, must-revalidate",
+    "  Access-Control-Allow-Origin: *",
+    "",
+  );
   return lines.join("\n");
 }
