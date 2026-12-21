@@ -47,15 +47,21 @@ pub(super) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
             bindings: vec![SqlValue::Text(organization_id.to_owned())],
         })?;
     }
-    tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "refuted_container_roles"
-                WHERE "container_id" IN (
-                  SELECT "lane_id" FROM "container_sync_watermarks"
-                  WHERE "lane_kind" = 'container_organization' AND "watermark_id" = ?1
-                )"#
-        .to_owned(),
-        bindings: vec![SqlValue::Text(organization_id.to_owned())],
-    })?;
+    for (table, col) in [
+        ("refuted_container_roles", "container_id"),
+        ("container_signed_places", "id"),
+    ] {
+        tx.exec(&SqlQuery {
+            sql: format!(
+                r#"DELETE FROM "{table}"
+                   WHERE "{col}" IN (
+                     SELECT "lane_id" FROM "container_sync_watermarks"
+                     WHERE "lane_kind" = 'container_organization' AND "watermark_id" = ?1
+                   )"#
+            ),
+            bindings: vec![SqlValue::Text(organization_id.to_owned())],
+        })?;
+    }
     clear_discovery_and_principal_caches(tx, snapshot)?;
     clear_container_and_placement_rows(tx, snapshot)?;
     clear_document_sync_rows(tx, &plans.attachment_uploads, snapshot)?;
@@ -141,6 +147,10 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 bindings: vec![SqlValue::Text(cid.clone())],
             })?;
         }
+        tx.exec(&SqlQuery {
+            sql: r#"DELETE FROM "container_signed_places" WHERE "id" = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(cid.clone())],
+        })?;
         forget_typed_places(tx, CONTAINER_METADATA_APP_KIND, cid)?;
     }
     for did in &snapshot.old_document_ids {

@@ -129,6 +129,7 @@ pub(crate) fn mark_parked_placement_reconciled_for_doc<S: StoragePort + ?Sized>(
 /// Deletes a parked `document.placement` intent when already `Reconciled`.
 pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
+    local_id: &str,
     server_doc_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "clear_parked_relink_intent", |tx| {
@@ -136,9 +137,7 @@ pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
             && !is_replayable_placement_intent(&prev)
             && classify_parked_placement_state(&prev) == ParkedPlacementState::Reconciled
         {
-            if let Some(local_id) = &prev.local_id {
-                choose_shown_folders(tx, local_id)?;
-            }
+            choose_shown_folders(tx, prev.local_id.as_deref().unwrap_or(local_id))?;
             return delete_local_intent_by_lane_subject(
                 tx,
                 LocalIntentLane::DocumentPlacement,

@@ -4,7 +4,9 @@
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-use tearleads_client::repos::containers::upsert_container;
+use tearleads_client::repos::containers::{
+    quarantine_containers_discovery_preserving, upsert_container,
+};
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas, new_container_move_intent,
@@ -40,6 +42,12 @@ fn signed_entry(folder_id: &str, path: &str, readers: &[&str]) -> String {
     json!([[folder_id, path, readers]]).to_string()
 }
 
+fn add_signed_places(conn: &mut NativeSqliteConnection, rows: &[(&str, Option<&str>, &str)]) {
+    for &(id, parent, readers) in rows {
+        save_signed_place(conn, id, parent, readers).unwrap();
+    }
+}
+
 fn add_folders(conn: &mut NativeSqliteConnection, entries: &[(&str, Option<&str>)]) {
     for &(id, parent) in entries {
         upsert_container(conn, &sample_container(id, parent, "admin", false)).unwrap();
@@ -55,6 +63,16 @@ fn empty_kept_fails_closed_for_other_readers_and_passes_for_author_only() {
 
     clear_held_place(&mut conn, DOCS, "note-1").unwrap();
     assert!(!has_held_place(&mut conn, DOCS, "note-1", "").unwrap());
+    let leftover = conn
+        .exec(&SqlQuery {
+            sql: "SELECT 1 FROM document_typed_places WHERE local_id='note-1'".to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert!(
+        leftover.rows.is_empty(),
+        "synthetic path='' row must be deleted"
+    );
 
     let solo = signed_entry("plans", "plans/root//", &["user:alice"]);
     assert!(!waits_for_place(&mut conn, DOCS, "note-1", &solo, "alice").unwrap());
@@ -131,11 +149,16 @@ fn unlisted_ancestor_and_missing_folder_behave_safely() {
 
     // Honest directly-granted nested folder: `d -> c -> [unlisted b]`, previously verified.
     add_folders(&mut conn, &[("c", Some("b")), ("d", Some("c"))]);
-    save_signed_place(&mut conn, "root", None, r#"["user:owner"]"#).unwrap();
-    save_signed_place(&mut conn, "a", Some("root"), r#"["group:team"]"#).unwrap();
-    save_signed_place(&mut conn, "b", Some("a"), "[]").unwrap();
-    save_signed_place(&mut conn, "c", Some("b"), r#"["user:dave"]"#).unwrap();
-    save_signed_place(&mut conn, "d", Some("c"), "[]").unwrap();
+    add_signed_places(
+        &mut conn,
+        &[
+            ("root", None, r#"["user:owner"]"#),
+            ("a", Some("root"), r#"["group:team"]"#),
+            ("b", Some("a"), "[]"),
+            ("c", Some("b"), r#"["user:dave"]"#),
+            ("d", Some("c"), "[]"),
+        ],
+    );
     insert_doc_in(&mut conn, "note-nested", &["d"]);
     keep_typed_places(&mut conn, DOCS, "note-nested").unwrap();
 
@@ -165,8 +188,13 @@ fn unlisted_ancestor_and_missing_folder_behave_safely() {
 fn known_reader_subset_passes_and_new_reader_holds() {
     let mut conn = open_migrated_db();
     add_folders(&mut conn, &[("root", None), ("plans", Some("root"))]);
-    save_signed_place(&mut conn, "root", None, r#"["user:alice","user:bob"]"#).unwrap();
-    save_signed_place(&mut conn, "plans", Some("root"), r#"["group:team"]"#).unwrap();
+    add_signed_places(
+        &mut conn,
+        &[
+            ("root", None, r#"["user:alice","user:bob"]"#),
+            ("plans", Some("root"), r#"["group:team"]"#),
+        ],
+    );
     insert_doc_in(&mut conn, "note-known", &["plans"]);
     keep_typed_places(&mut conn, DOCS, "note-known").unwrap();
 
@@ -334,4 +362,38 @@ fn legacy_placement_intent_without_local_id_is_tracked_as_unsent_work() {
     keep_typed_places(&mut conn, DOCS, "note-legacy").unwrap();
     let signed_shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
     assert!(waits_for_place(&mut conn, DOCS, "note-legacy", &signed_shared, "alice").unwrap());
+}
+
+fn open_with_folders(entries: &[(&str, Option<&str>)]) -> NativeSqliteConnection {
+    let mut conn = open_migrated_db();
+    add_folders(&mut conn, entries);
+    conn
+}
+
+#[test]
+fn unsigned_discovery_quarantine_preserves_signed_places_for_remaining_children() {
+    let mut conn = open_with_folders(&[
+        ("priv", None),
+        ("mid", Some("priv")),
+        ("child", Some("mid")),
+    ]);
+    add_signed_places(
+        &mut conn,
+        &[
+            ("priv", None, r#"["user:alice"]"#),
+            ("mid", Some("priv"), "[]"),
+            ("child", Some("mid"), "[]"),
+        ],
+    );
+    insert_doc_in(&mut conn, "note-q", &["child"]);
+
+    // Unsigned tombstone quarantines `mid` while preserving `child`. `mid` must stay in
+    // `container_signed_places` so `child` records `child/mid/priv//` rather than an open
+    // `child/mid/` prefix that would match `child/mid/shared//`.
+    let preserved = std::collections::BTreeSet::from(["child".to_owned()]);
+    let _ =
+        quarantine_containers_discovery_preserving(&mut conn, &[("mid", NOW)], &preserved).unwrap();
+    keep_typed_places(&mut conn, DOCS, "note-q").unwrap();
+    let moved_shared = signed_entry("child", "child/mid/shared//", &["user:alice", "user:bob"]);
+    assert!(waits_for_place(&mut conn, DOCS, "note-q", &moved_shared, "alice").unwrap());
 }

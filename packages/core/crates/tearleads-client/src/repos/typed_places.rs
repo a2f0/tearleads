@@ -277,7 +277,7 @@ pub fn forget_typed_places<S: StoragePort + ?Sized>(
 const CLEAR_HELD_PLACE_SQL: &str = "UPDATE document_typed_places SET held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path IS NOT NULL";
 
 /// Clears any provisional `held_path` recorded for `(app_kind, local_id)` while
-/// keeping its typed `path` rows intact.
+/// keeping its typed `path` rows intact and deleting synthetic `path = ''` rows.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -286,7 +286,13 @@ pub fn clear_held_place<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(storage, CLEAR_HELD_PLACE_SQL, document(app_kind, local_id))?;
+    let bindings = document(app_kind, local_id);
+    let _ = exec_sql(
+        storage,
+        "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path=''",
+        bindings.clone(),
+    )?;
+    let _ = exec_sql(storage, CLEAR_HELD_PLACE_SQL, bindings)?;
     Ok(())
 }
 
@@ -324,12 +330,18 @@ pub fn recheck_places_in<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
+    let bindings = vec![SqlValue::Text(container_id.to_owned())];
+    let dropped = exec_sql(
+        storage,
+        "DELETE FROM document_typed_places WHERE path='' AND instr('/'||held_path,'/'||?1||'/')>0",
+        bindings.clone(),
+    )?;
     let waited = exec_sql(
         storage,
         "UPDATE document_typed_places SET held_path=NULL WHERE instr('/'||held_path,'/'||?1||'/')>0",
-        vec![SqlValue::Text(container_id.to_owned())],
+        bindings,
     )?;
-    Ok(waited.rows_affected > 0)
+    Ok(dropped.rows_affected > 0 || waited.rows_affected > 0)
 }
 
 const HAS_HELD_PLACE_SQL: &str = "SELECT 1 FROM document_typed_places t WHERE t.app_kind=?1 AND t.held_path IS NOT NULL AND (t.local_id=?2 OR (?2='' AND t.local_id IN (SELECT local_id FROM documents WHERE app_kind=?1 AND document_id=?3))) LIMIT 1";

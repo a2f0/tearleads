@@ -486,6 +486,7 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
         let cleanup = [
             r#"DELETE FROM "document_history_updates" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "document_history_checkpoints" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
+            r#"DELETE FROM "document_typed_places" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "documents" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             delete_intents_sql,
             r#"DELETE FROM "containers" WHERE id = ?1"#,
