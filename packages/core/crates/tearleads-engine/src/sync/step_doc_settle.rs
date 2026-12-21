@@ -281,6 +281,7 @@ impl DocumentSyncStepMachine {
                 settlement,
                 ..
             } => {
+                self.budget.pushed_edit = true;
                 self.budget.rekey_passes = settlement.next_rekey_only_pass_count;
                 let proj = self.take_projection()?;
                 self.phase = DocSyncPhase::DrainPull {

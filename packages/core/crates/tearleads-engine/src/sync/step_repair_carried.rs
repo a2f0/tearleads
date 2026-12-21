@@ -95,9 +95,12 @@ pub(super) fn commit_rotation_ack<P: StepPorts>(
     Ok(())
 }
 
-/// Whether the author still holds a direct or group write grant on `target_proj`
+/// Whether the author holds a direct write/admin grant on `target_proj`
 /// strictly below `stale_level_id`. When true, an access refusal on `stale_level_id`
 /// cannot mean the author lost write access to the document's own folder.
+///
+/// Group grants are intentionally excluded because group removal does not change
+/// the folder manifest, so cached group policies may be stale.
 pub(super) fn has_write_grant_below(
     exec: &super::executor::DefaultSyncLaneExecutor,
     target_proj: &Value,
@@ -123,18 +126,9 @@ pub(super) fn has_write_grant_below(
             .flatten()
             .any(|grant| {
                 let field = |name| grant.get(name).and_then(Value::as_str);
-                if !matches!(field("accessLevel"), Some("write" | "admin")) {
-                    return false;
-                }
-                match (field("subjectType"), field("subjectId")) {
-                    (Some("user"), Some(id)) => id == author,
-                    (Some("group"), Some(id)) => {
-                        exec.group_policies().get(id).is_some_and(|group| {
-                            group.member_user_ids.iter().any(|member| member == author)
-                        })
-                    }
-                    _ => false,
-                }
+                matches!(field("accessLevel"), Some("write" | "admin"))
+                    && field("subjectType") == Some("user")
+                    && field("subjectId") == Some(author)
             })
     })
 }
@@ -343,6 +337,20 @@ fn named_people<P: StepPorts>(
 }
 
 impl RepairDocumentAncestorsStep {
+    pub(super) fn note_inaccessible_rekey_error(
+        &mut self,
+        exec: &super::executor::DefaultSyncLaneExecutor,
+        target_proj: &Value,
+        stale_level_id: &str,
+        err: &SyncError,
+    ) {
+        if matches!(err, SyncError::ContainerKekRepairInaccessible { .. })
+            && !has_write_grant_below(exec, target_proj, stale_level_id)
+        {
+            self.may_be_write_refusal = true;
+        }
+    }
+
     pub(super) fn handle_rekey_post<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -402,7 +410,19 @@ impl RepairDocumentAncestorsStep {
             self.read_target_again(ctx.target, &ctx.stale_level_id);
             return Ok(None);
         }
-        let (_, plan, _) = build_primary_rekey_request(deps, &ctx.stale_proj, &ctx.stale_level_id)?;
+        let (_, plan, _) =
+            match build_primary_rekey_request(deps, &ctx.stale_proj, &ctx.stale_level_id) {
+                Ok(built) => built,
+                Err(err) => {
+                    self.note_inaccessible_rekey_error(
+                        deps.exec,
+                        &ctx.target.projection,
+                        &ctx.stale_level_id,
+                        &err,
+                    );
+                    return Err(err);
+                }
+            };
         *ctx.primary_plan = plan;
         let planned = build_carried_rekey_request(
             deps,
@@ -422,7 +442,15 @@ impl RepairDocumentAncestorsStep {
             Err(err) if self.rollback.excuses(&err) => {
                 self.query_descendants(deps, ctx, unique_ids).map(Some)
             }
-            Err(err) => Err(err),
+            Err(err) => {
+                self.note_inaccessible_rekey_error(
+                    deps.exec,
+                    &ctx.target.projection,
+                    &ctx.stale_level_id,
+                    &err,
+                );
+                Err(err)
+            }
         }
     }
 

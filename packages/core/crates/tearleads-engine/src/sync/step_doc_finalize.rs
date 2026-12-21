@@ -3,9 +3,7 @@
 
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
-use tearleads_client::repos::history::{
-    HistoryUpdateState, has_queued_history_updates, list_queued_history_updates,
-};
+use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
@@ -200,18 +198,14 @@ impl DocumentSyncStepMachine {
                 message,
                 deps.env.now_iso,
             )?;
-        } else {
-            let clear_sync_failure = self.outgoing == OutgoingWrites::Send
-                || !has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-            if clear_sync_failure {
-                let _ = set_document_sync_failure(
-                    deps.storage,
-                    &self.app_kind,
-                    &self.local_id,
-                    &DocumentSyncFailure::None,
-                    deps.env.now_iso,
-                )?;
-            }
+        } else if self.should_clear_sync_failure(deps, proj)? {
+            let _ = set_document_sync_failure(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &DocumentSyncFailure::None,
+                deps.env.now_iso,
+            )?;
         }
         settle_listed_document_read(
             deps.storage,

@@ -44,6 +44,7 @@ pub(super) struct PushLoopBudget {
     pub(super) rebase_retries: u32,
     pub(super) conflict_retries: u32,
     pub(super) write_access_checked: bool,
+    pub(super) pushed_edit: bool,
 }
 
 #[derive(Debug)]

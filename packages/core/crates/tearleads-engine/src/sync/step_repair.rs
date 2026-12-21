@@ -21,9 +21,7 @@ use super::step_projection_checkpoints::container_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_carried::{
-    build_primary_rekey_request, has_write_grant_below, is_possible_write_refusal,
-};
+use super::step_repair_carried::{build_primary_rekey_request, is_possible_write_refusal};
 use super::verified_read::RollbackCheck;
 
 pub(super) struct TargetRepairState {
@@ -465,11 +463,12 @@ impl RepairDocumentAncestorsStep {
             match build_primary_rekey_request(deps, &stale_proj, &stale_level_id) {
                 Ok(built) => built,
                 Err(err) => {
-                    if matches!(err, SyncError::ContainerKekRepairInaccessible { .. })
-                        && !has_write_grant_below(deps.exec, &target.projection, &stale_level_id)
-                    {
-                        self.may_be_write_refusal = true;
-                    }
+                    self.note_inaccessible_rekey_error(
+                        deps.exec,
+                        &target.projection,
+                        &stale_level_id,
+                        &err,
+                    );
                     return Err(err);
                 }
             };

@@ -102,6 +102,8 @@ fn world(joins: bool) -> World {
 enum GroupReply {
     Current,
     Status(u16),
+    TwoFactor,
+    Malformed,
     Forged,
 }
 
@@ -160,6 +162,11 @@ fn sync_of_bob(joins: bool, reply: GroupReply, after_403: bool) -> Outcome {
             group_reads += usize::from(request.url.contains(TEAM));
             return match reply {
                 GroupReply::Status(status) => status_resp(status, &json!({ "error": "no" })),
+                GroupReply::TwoFactor => status_resp(
+                    403,
+                    &json!({ "code": "organization_two_factor_required", "error": "2fa" }),
+                ),
+                GroupReply::Malformed => status_resp(200, &json!({})),
                 GroupReply::Current => policy_answer(&now, request).unwrap(),
                 GroupReply::Forged => {
                     let resp = policy_answer(&now, request).unwrap();
@@ -251,22 +258,51 @@ fn a_group_that_cannot_be_read_leaves_the_reason_open() {
     }
 }
 
-/// A forged group policy during write-access check must abort immediately with
-/// `SyncError::Keying`, never pull from the untrusted server, and never hide
-/// behind a preceding HTTP 403.
+/// A forged, malformed, unauthorized, or 2FA-challenged group policy read must
+/// abort immediately, never pull from the server, and never hide behind a 403.
 #[test]
-fn a_forged_group_policy_stops_the_pass_without_pulling() {
+fn non_retryable_group_policy_errors_stop_the_pass_without_pulling() {
     for after_403 in [false, true] {
-        let outcome = sync_of_bob(true, GroupReply::Forged, after_403);
-        let case = format!("after_403={after_403}: {:?}", outcome.result);
+        let forged = sync_of_bob(true, GroupReply::Forged, after_403);
+        let case = format!("forged after_403={after_403}: {:?}", forged.result);
+        assert!(matches!(forged.result, Err(SyncError::Keying(_))), "{case}");
+        assert_eq!((forged.pulls, forged.queued), (0, 1), "{case}");
+        assert_eq!(forged.reason, None, "{case}");
+        assert!(forged.incidents >= 1, "{case}");
+
+        let malformed = sync_of_bob(true, GroupReply::Malformed, after_403);
+        let case = format!("malformed after_403={after_403}: {:?}", malformed.result);
         assert!(
-            matches!(outcome.result, Err(SyncError::Keying(_))),
+            matches!(malformed.result, Err(SyncError::Protocol(_))),
             "{case}"
         );
-        assert_eq!(outcome.pulls, 0, "{case}: pulled from untrusted server");
-        assert_eq!(outcome.queued, 1, "{case}");
-        assert_eq!(outcome.reason, None, "{case}");
-        assert!(outcome.incidents >= 1, "{case}");
+        assert_eq!((malformed.pulls, malformed.queued), (0, 1), "{case}");
+        assert_eq!(malformed.reason, None, "{case}");
+
+        let two_factor = sync_of_bob(true, GroupReply::TwoFactor, after_403);
+        let case = format!("2fa after_403={after_403}: {:?}", two_factor.result);
+        assert!(
+            matches!(
+                two_factor.result,
+                Err(SyncError::HttpStatus { status: 403, code: Some(ref code), .. })
+                    if code == "organization_two_factor_required"
+            ),
+            "{case}"
+        );
+        assert_eq!((two_factor.pulls, two_factor.queued), (0, 1), "{case}");
+        assert_eq!(two_factor.reason, None, "{case}");
+
+        let unauth = sync_of_bob(true, GroupReply::Status(401), after_403);
+        let case = format!("401 after_403={after_403}: {:?}", unauth.result);
+        assert!(
+            matches!(
+                unauth.result,
+                Err(SyncError::HttpStatus { status: 401, .. })
+            ),
+            "{case}"
+        );
+        assert_eq!((unauth.pulls, unauth.queued), (0, 1), "{case}");
+        assert_eq!(unauth.reason, None, "{case}");
     }
 }
 
