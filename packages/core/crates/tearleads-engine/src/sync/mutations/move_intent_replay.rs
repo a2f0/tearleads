@@ -25,11 +25,12 @@ use super::super::refused_moves::{
     park_unsendable, revert_structural_move_refusal, set_status, structural_move_refusal_code,
 };
 use super::super::refuted_roles::ensure_destination_role_unchanged;
+use super::super::signed_places::would_wait_for_signed_child_place;
 use super::plan_helpers::read_projection_leaf;
 use super::wire_types::{
     CODE_CONTAINER_MUTATION_STATE_STALE, is_forbidden_error, park_or_propagate_intent_http_error,
 };
-use super::workflows_move_recite::{MovedContainerOutcome, move_container};
+use super::workflows_move_recite::{MovedContainerOutcome, move_container_for_replay};
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::step_recipient_refresh::MutationPorts;
 
@@ -226,26 +227,27 @@ where
             return Ok(MoveAttempt::MovedSince(Box::new(source_proj)));
         }
         let already_applied = source_parent == Some(intent.target_container_id.as_str());
-        let Some(dest_proj) = ports
-            .destination_for_folder_move(
+        if !already_applied
+            && used_primed
+            && attempt == 0
+            && would_wait_for_signed_child_place(
+                ports.exec,
+                ports.storage,
                 &intent.subject_id,
-                dest_proj,
-                used_primed && attempt == 0,
-                already_applied,
-                now_iso,
+                &dest_proj,
             )
             .map_err(|e| Box::new((e, None)))?
-        else {
+        {
             forget_move_projections(ports.exec, intent);
             attempt = 1;
             continue;
-        };
+        }
         let author = ports.exec.author_for_organization(organization_id);
         let res = ports.retry_with_current(now_iso, |ports| {
             let (ctx, known_keks) = ports
                 .exec
                 .split_mutation_context_with_author_mut(&author, now_iso);
-            move_container(
+            move_container_for_replay(
                 ports.storage,
                 ports.client,
                 ports.crypto,
@@ -253,7 +255,6 @@ where
                 ports.held,
                 &source_proj,
                 &dest_proj,
-                true,
                 &ctx,
                 known_keks,
             )

@@ -10,7 +10,7 @@
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text_bind};
+use super::{RepoError, exec_sql, opt_text_bind, run_in_savepoint};
 
 const DOCUMENTS: &str = "documents";
 
@@ -180,8 +180,10 @@ pub fn keep_typed_places<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    exec_parts(storage, DEL_TYPED_PARTS, document(local_id, app_kind))?;
-    keep_shown_places(storage, "SELECT ?1,?2", document(app_kind, local_id))
+    run_in_savepoint(storage, "keep_typed_places", |tx| {
+        exec_parts(tx, DEL_TYPED_PARTS, document(local_id, app_kind))?;
+        keep_shown_places(tx, "SELECT ?1,?2", document(app_kind, local_id))
+    })
 }
 
 fn keep_unsent_places<S: StoragePort + ?Sized>(
@@ -226,16 +228,18 @@ pub fn choose_folders<S: StoragePort + ?Sized>(
     local_id: &str,
     linked: &[&str],
 ) -> Result<(), RepoError> {
-    keep_typed_places(storage, DOCUMENTS, local_id)?;
-    let mut bindings = document(DOCUMENTS, local_id);
-    bindings.push(SqlValue::Text(encode_json_string_array(linked)));
-    exec_parts(storage, CHOOSE_FOLDERS_PARTS, bindings.clone())?;
-    let _ = exec_sql(
-        storage,
-        "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND container_id NOT IN (SELECT value FROM json_each(?3))",
-        bindings,
-    )?;
-    Ok(())
+    run_in_savepoint(storage, "choose_folders", |tx| {
+        keep_typed_places(tx, DOCUMENTS, local_id)?;
+        let mut bindings = document(DOCUMENTS, local_id);
+        bindings.push(SqlValue::Text(encode_json_string_array(linked)));
+        exec_parts(tx, CHOOSE_FOLDERS_PARTS, bindings.clone())?;
+        let _ = exec_sql(
+            tx,
+            "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND container_id NOT IN (SELECT value FROM json_each(?3))",
+            bindings,
+        )?;
+        Ok(())
+    })
 }
 
 /// The user agrees with every folder in which a note is shown now.
@@ -246,8 +250,10 @@ pub fn choose_shown_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    forget_typed_places(storage, DOCUMENTS, local_id)?;
-    keep_typed_places(storage, DOCUMENTS, local_id)
+    run_in_savepoint(storage, "choose_shown_folders", |tx| {
+        forget_typed_places(tx, DOCUMENTS, local_id)?;
+        keep_typed_places(tx, DOCUMENTS, local_id)
+    })
 }
 
 /// The user has moved a folder. With it they have chosen a new place for what was written in
@@ -296,14 +302,16 @@ pub fn clear_held_place<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    let bindings = document(app_kind, local_id);
-    let _ = exec_sql(
-        storage,
-        "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path=''",
-        bindings.clone(),
-    )?;
-    let _ = exec_sql(storage, CLEAR_HELD_PLACE_SQL, bindings)?;
-    Ok(())
+    run_in_savepoint(storage, "clear_held_place", |tx| {
+        let bindings = document(app_kind, local_id);
+        let _ = exec_sql(
+            tx,
+            "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path=''",
+            bindings.clone(),
+        )?;
+        let _ = exec_sql(tx, CLEAR_HELD_PLACE_SQL, bindings)?;
+        Ok(())
+    })
 }
 
 fn waits_bindings(
@@ -354,20 +362,22 @@ pub fn waits_for_place<S: StoragePort + ?Sized>(
     signed: &str,
     author_user_id: &str,
 ) -> Result<bool, RepoError> {
-    clear_held_place(storage, app_kind, local_id)?;
-    let mut sql = String::from(
-        "INSERT INTO document_typed_places(app_kind,local_id,container_id,path,held_path) ",
-    );
-    sql.push_str(WAITS_SELECT_SQL);
-    sql.push_str(
-        " ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
-    );
-    let held = exec_sql(
-        storage,
-        &sql,
-        waits_bindings(app_kind, local_id, signed, author_user_id),
-    )?;
-    Ok(held.rows_affected > 0)
+    run_in_savepoint(storage, "waits_for_place", |tx| {
+        clear_held_place(tx, app_kind, local_id)?;
+        let mut sql = String::from(
+            "INSERT INTO document_typed_places(app_kind,local_id,container_id,path,held_path) ",
+        );
+        sql.push_str(WAITS_SELECT_SQL);
+        sql.push_str(
+            " ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
+        );
+        let held = exec_sql(
+            tx,
+            &sql,
+            waits_bindings(app_kind, local_id, signed, author_user_id),
+        )?;
+        Ok(held.rows_affected > 0)
+    })
 }
 
 /// The listing has changed a folder: what waits for a place in it is checked again. Returns
@@ -379,18 +389,20 @@ pub fn recheck_places_in<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
-    let bindings = vec![SqlValue::Text(container_id.to_owned())];
-    let dropped = exec_sql(
-        storage,
-        "DELETE FROM document_typed_places WHERE path='' AND instr('/'||held_path,'/'||?1||'/')>0",
-        bindings.clone(),
-    )?;
-    let waited = exec_sql(
-        storage,
-        "UPDATE document_typed_places SET held_path=NULL WHERE instr('/'||held_path,'/'||?1||'/')>0",
-        bindings,
-    )?;
-    Ok(dropped.rows_affected > 0 || waited.rows_affected > 0)
+    run_in_savepoint(storage, "recheck_places_in", |tx| {
+        let bindings = vec![SqlValue::Text(container_id.to_owned())];
+        let dropped = exec_sql(
+            tx,
+            "DELETE FROM document_typed_places WHERE path='' AND instr('/'||held_path,'/'||?1||'/')>0",
+            bindings.clone(),
+        )?;
+        let waited = exec_sql(
+            tx,
+            "UPDATE document_typed_places SET held_path=NULL WHERE instr('/'||held_path,'/'||?1||'/')>0",
+            bindings,
+        )?;
+        Ok(dropped.rows_affected > 0 || waited.rows_affected > 0)
+    })
 }
 
 const HAS_HELD_PLACE_SQL: &str = "SELECT 1 FROM document_typed_places t WHERE t.app_kind=?1 AND t.held_path IS NOT NULL AND (t.local_id=?2 OR (?2='' AND t.local_id IN (SELECT local_id FROM documents WHERE app_kind=?1 AND document_id=?3))) LIMIT 1";

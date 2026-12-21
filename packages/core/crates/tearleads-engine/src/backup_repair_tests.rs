@@ -101,3 +101,105 @@ fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
         ["folder"]
     );
 }
+
+#[test]
+fn restoring_backup_drops_container_signed_places() {
+    use tearleads_client::backup::table::{BackupRow, BackupSqlValue, BackupTable};
+    use tearleads_client::repos::typed_places::save_signed_place;
+
+    use crate::backup::database::restore_backup_database;
+
+    let dir = TempTestDir::new("backup-signed-places");
+    let query = |sql: &str| SqlQuery {
+        sql: sql.to_owned(),
+        bindings: Vec::new(),
+    };
+    let mut src = open_chacha_db(&dir, "src.db", 0x66);
+    save_signed_place(&mut src, "folder", None, r#"["user:alice","user:revoked"]"#).unwrap();
+    let mut blobs = MemoryBlobStore::new();
+    let exported = export_local_backup(
+        &mut src,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &mut TestRng(19),
+        &ExportLocalBackupOptions {
+            password: None,
+            kdf_iterations: None,
+            include_blobs: false,
+            created_at: "2026-06-15T10:00:00.000Z",
+            source: BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+        },
+    )
+    .unwrap();
+
+    let archive = decode_backup_archive(&PureRustBulkCrypto, &exported.bytes, None).unwrap();
+    assert!(
+        archive
+            .tables
+            .iter()
+            .all(|table| table.name != "container_signed_places"),
+        "container_signed_places must not be exported in backups"
+    );
+
+    let mut dst = open_chacha_db(&dir, "dst.db", 0x67);
+    save_signed_place(&mut dst, "folder", None, r#"["user:alice","user:revoked"]"#).unwrap();
+    let _ = restore_local_backup(
+        &mut dst,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &mut TestRng(37),
+        &FixedClock(1_781_518_830_000),
+        &exported.bytes,
+        &RestoreLocalBackupOptions {
+            password: None,
+            trust_domain: None,
+            now_iso: "2026-06-15T10:00:00.000Z",
+        },
+    )
+    .unwrap();
+    let rows = dst
+        .exec(&query("SELECT id FROM container_signed_places"))
+        .unwrap();
+    assert!(
+        rows.rows.is_empty(),
+        "container_signed_places must be empty after backup restore"
+    );
+
+    // Even a legacy archive explicitly containing `container_signed_places` must not restore it.
+    let mut legacy_tables = archive.tables;
+    legacy_tables.push(BackupTable {
+        name: "container_signed_places".to_owned(),
+        sql: r#"CREATE TABLE "container_signed_places" ("id" text PRIMARY KEY NOT NULL, "parent_id" text, "readers" text NOT NULL)"#.to_owned(),
+        columns: vec!["id".to_owned(), "parent_id".to_owned(), "readers".to_owned()],
+        rows: vec![BackupRow {
+            fields: vec![
+                ("id".to_owned(), BackupSqlValue::String("folder".to_owned())),
+                ("parent_id".to_owned(), BackupSqlValue::Null),
+                (
+                    "readers".to_owned(),
+                    BackupSqlValue::String(r#"["user:alice","user:revoked"]"#.to_owned()),
+                ),
+            ],
+        }],
+    });
+    let _ = restore_backup_database(
+        &mut dst,
+        &legacy_tables,
+        &archive.indexes,
+        "peer-salt",
+        1_781_518_830_000,
+        "2026-06-15T10:00:00.000Z",
+    )
+    .unwrap();
+    let rows = dst
+        .exec(&query("SELECT id FROM container_signed_places"))
+        .unwrap();
+    assert!(
+        rows.rows.is_empty(),
+        "legacy backup container_signed_places rows must be dropped on restore"
+    );
+}

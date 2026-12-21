@@ -212,24 +212,40 @@ pub(super) fn would_wait_for_signed_child_place<S: StoragePort + ?Sized>(
     )
 }
 
+/// Checks `parent_projection` for a `container.create` or `container.move` of
+/// `child_id`, recording `held_path` and returning [`SyncError::HeldByPlace`] if
+/// the signed path introduces an unconfirmed reader.
+pub(in crate::sync) fn assert_signed_child_place_is_known<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    author_user_id: &str,
+    child_id: &str,
+    parent_projection: &Value,
+) -> Result<(), SyncError> {
+    let places = encode_signed_places_json(parent_projection, Some(child_id))?;
+    if waits_for_place(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        child_id,
+        &places,
+        author_user_id,
+    )? {
+        return Err(SyncError::HeldByPlace);
+    }
+    Ok(())
+}
+
 fn assert_child_place_is_known<S: StoragePort + ?Sized>(
     exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
     child_id: &str,
     parent_projection: &Value,
 ) -> Result<(), SyncError> {
-    if check_signed_place(
-        exec,
+    assert_signed_child_place_is_known(
         storage,
-        CONTAINER_METADATA_APP_KIND,
+        &exec.author().signer_user_id,
         child_id,
-        Some(child_id),
         parent_projection,
-        true,
-    )? {
-        return Err(SyncError::HeldByPlace);
-    }
-    Ok(())
+    )
 }
 
 /// Resolves whether outgoing writes for `(app_kind, local_id, document_id)` wait on a move.
@@ -359,30 +375,6 @@ where
             return Ok(false);
         };
         cached_place_needs_refresh(self.exec, self.storage, DOCUMENTS, &note.local_id, folder)
-    }
-
-    /// Checks `dest_proj` for a `container.move` of `child_id`. Returns `Ok(None)`
-    /// when a cached `dest_proj` would hold so the caller fetches fresh; otherwise
-    /// verifies and renews `dest_proj` (skipping the check when `already_applied`).
-    pub(super) fn destination_for_folder_move(
-        &mut self,
-        child_id: &str,
-        dest_proj: Value,
-        used_primed: bool,
-        already_applied: bool,
-        now_iso: &str,
-    ) -> Result<Option<Value>, SyncError> {
-        if already_applied {
-            return Ok(Some(dest_proj));
-        }
-        if used_primed
-            && would_wait_for_signed_child_place(self.exec, self.storage, child_id, &dest_proj)?
-        {
-            return Ok(None);
-        }
-        Ok(Some(
-            self.folder_for_child_place(child_id, dest_proj, now_iso)?,
-        ))
     }
 
     /// The verified parent/destination folder that a child folder is created or
