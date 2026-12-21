@@ -117,6 +117,12 @@ export type EngineApplyDocumentSessionEditInput =
       readonly localId: string;
       readonly edit: EngineDocumentSessionEdit;
       readonly commitMode?: EngineDocumentSessionCommitMode;
+      /**
+       * `versionVector` of the snapshot that the edit was made for. If the
+       * document has changed since, nothing is edited and the answer is
+       * `overtaken`.
+       */
+      readonly baseVersion?: string;
       readonly userId?: string;
       readonly blobKeyBase64?: string;
       readonly blobNamespace?: string;
@@ -149,6 +155,8 @@ export interface EngineDocumentSessionSnapshot {
   readonly calendarChanged: boolean;
   readonly created?: boolean | undefined;
   readonly persisted?: boolean | undefined;
+  /** The edit was made for an older version and was not carried out. */
+  readonly overtaken?: boolean | undefined;
 }
 
 export interface EngineCloseDocumentSessionOptions {

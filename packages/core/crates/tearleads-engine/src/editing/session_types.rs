@@ -349,6 +349,25 @@ impl DocumentSessionWriteAccess {
     }
 }
 
+/// What became of an edit that may name the version it was made for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEditOutcome {
+    /// The document holds the edit.
+    Applied(DocumentSessionSnapshot),
+    /// The document has changes that the caller had not seen. Nothing was edited.
+    Overtaken(DocumentSessionSnapshot),
+}
+
+impl SessionEditOutcome {
+    /// The document as it is now.
+    #[must_use]
+    pub fn into_snapshot(self) -> DocumentSessionSnapshot {
+        match self {
+            Self::Applied(snapshot) | Self::Overtaken(snapshot) => snapshot,
+        }
+    }
+}
+
 /// Live projected snapshot of an open interactive CRDT document session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentSessionSnapshot {

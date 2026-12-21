@@ -23,6 +23,8 @@ export interface DirtySliceSaveHints {
   readonly metadataUpdated?: boolean | undefined;
   /** For `applyDocumentSessionEdit`: `false` for `stageOnly` / `markRelinkedElsewhere`. */
   readonly persisted?: boolean | undefined;
+  /** For `applyDocumentSessionEdit`: `true` when `baseVersion` did not match and nothing changed. */
+  readonly overtaken?: boolean | undefined;
   /** For `runIndexBackfillBatch`: explicit override, or derived from processed/pruned counts. */
   readonly backfillChanged?: boolean | undefined;
   readonly processedDocuments?: number | undefined;
@@ -254,6 +256,15 @@ const CONDITIONAL_DIRTY_SLICES: Readonly<
   },
 };
 
+function dirtySlicesForSessionEdit(
+  saveHints?: DirtySliceSaveHints,
+): ReadonlyArray<string> {
+  if (saveHints?.overtaken === true) return [];
+  return saveHints?.persisted === false
+    ? ["document-session"]
+    : dirtySlicesForSaveDocument(saveHints);
+}
+
 /**
  * Computes canonical {@link EngineSliceId} keys (plus backward-compatible
  * coarse tokens `"containers"`, `"documents"`, `"blobs"`) invalidated by a
@@ -283,9 +294,7 @@ export function dirtyEngineSlicesForMethod(
         ? dirtySlicesForSaveDocument(saveHints)
         : [];
     case "applyDocumentSessionEdit":
-      return saveHints?.persisted === false
-        ? ["document-session"]
-        : dirtySlicesForSaveDocument(saveHints);
+      return dirtySlicesForSessionEdit(saveHints);
     case "ensureSystemContainer":
       return dirtySlicesForEnsureSystemContainer(saveHints);
     case "runIndexBackfillBatch":

@@ -292,6 +292,8 @@ mod tests_proto_query_digests;
 #[cfg(test)]
 mod tests_proto_query_lookup;
 #[cfg(test)]
+mod tests_proto_session_versions;
+#[cfg(test)]
 mod tests_proto_sessions;
 #[cfg(test)]
 mod tests_proto_slices;
