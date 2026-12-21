@@ -285,14 +285,30 @@ fn refused_move_transition_table_covers_every_state_and_event() {
     let cases = [
         (S::Fresh, E::Wake, None),
         (S::Fresh, E::ParkDenied, Some(S::ParkedDenied)),
+        (S::Fresh, E::ParkMissingLocal, Some(S::ParkedMissingLocal)),
         (S::ParkedDenied, E::Wake, Some(S::WokenForRetry)),
         (S::ParkedDenied, E::ParkDenied, Some(S::ParkedDenied)),
+        (S::ParkedDenied, E::ParkMissingLocal, None),
+        (S::ParkedMissingLocal, E::Wake, Some(S::WokenForRetry)),
+        (S::ParkedMissingLocal, E::ParkDenied, Some(S::ParkedDenied)),
+        (
+            S::ParkedMissingLocal,
+            E::ParkMissingLocal,
+            Some(S::ParkedMissingLocal),
+        ),
         (S::TerminalStructuralLimit, E::Wake, None),
         (S::TerminalStructuralLimit, E::ParkDenied, None),
+        (S::TerminalStructuralLimit, E::ParkMissingLocal, None),
         (S::WokenForRetry, E::Wake, None),
         (S::WokenForRetry, E::ParkDenied, Some(S::ParkedDenied)),
+        (
+            S::WokenForRetry,
+            E::ParkMissingLocal,
+            Some(S::ParkedMissingLocal),
+        ),
         (S::Cancelled, E::Wake, None),
         (S::Cancelled, E::ParkDenied, None),
+        (S::Cancelled, E::ParkMissingLocal, None),
     ];
     for (state, event, expected) in cases {
         assert_eq!(
@@ -301,6 +317,38 @@ fn refused_move_transition_table_covers_every_state_and_event() {
             "transition({state:?}, {event:?})"
         );
     }
+}
+
+#[test]
+fn classify_refused_move_distinguishes_missing_local_and_deleted_unavailable_moves() {
+    let mut world = World::new();
+    seed_moved_child(&mut world, "ctr-root", "ctr-dest", 82);
+    let missing = park_move(
+        &mut world,
+        LocalIntentSyncStatus::Unavailable,
+        "missing_local_container",
+        "Destination folder is missing locally",
+    );
+    assert_eq!(
+        classify_refused_move(&missing),
+        RefusedMoveState::ParkedMissingLocal
+    );
+    let deleted = park_move(
+        &mut world,
+        LocalIntentSyncStatus::Unavailable,
+        "destination_deleted",
+        "Container not found",
+    );
+    assert_eq!(classify_refused_move(&deleted), RefusedMoveState::Fresh);
+    let mut cancelled = missing;
+    cancelled.hold = LocalIntentHold::Held {
+        kind: tearleads_client::repos::intents::CANCELLED_HOLD_KIND.to_owned(),
+        since: NOW.to_owned(),
+    };
+    assert_eq!(
+        classify_refused_move(&cancelled),
+        RefusedMoveState::Cancelled
+    );
 }
 
 #[test]
