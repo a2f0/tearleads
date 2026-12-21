@@ -17,7 +17,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
-use tearleads_client::repos::typed_places::choose_folder_place;
+use tearleads_client::repos::typed_places::{choose_folder_place, keep_typed_places};
 
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -131,6 +131,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
                 create_intent.last_error = None;
                 spec.now_iso.clone_into(&mut create_intent.updated_at);
                 upsert_local_intent(tx, &create_intent)?;
+                keep_typed_places(tx, super::CONTAINER_METADATA_APP_KIND, spec.container_id)?;
                 return Ok(true);
             }
             return Ok(false);
@@ -159,6 +160,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             spec.now_iso,
         );
         upsert_local_intent(tx, &move_intent)?;
+        keep_typed_places(tx, super::CONTAINER_METADATA_APP_KIND, spec.container_id)?;
         Ok(true)
     })?)
 }

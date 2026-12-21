@@ -348,3 +348,132 @@ fn cancelled_synced_folder_move_settled_under_shared_still_holds_queued_text() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 1);
 }
+
+fn assert_held_child_intent_and_confirm(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut Server,
+    signed: SignedUnder,
+    endpoint: &str,
+) {
+    server.serve(host, state);
+    if signed == SignedUnder::Private {
+        assert_eq!(server.sent_to(endpoint), 1, "honest {endpoint} must send");
+        return;
+    }
+    assert_eq!(server.sent_to(endpoint), 0, "{endpoint} must not leak");
+    let pending = call_ok(host, state, "listPendingWrites", &json!({}));
+    let held_path = format!("{SUB_ID}/{PLANS_ID}/{SHARED_ID}//");
+    assert_eq!(pending["heldPlaces"][0]["appKind"], "container-metadata");
+    assert_eq!(pending["heldPlaces"][0]["localId"], SUB_ID);
+    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path);
+    assert_eq!(
+        pending["localIntents"][0]["failureCode"],
+        "folder_place_changed"
+    );
+    assert!(confirm::confirm_place(
+        host,
+        state,
+        "container-metadata",
+        SUB_ID,
+        &held_path
+    ));
+    server.serve(host, state);
+    assert_eq!(server.sent_to(endpoint), 1);
+}
+
+#[test]
+fn new_subfolder_in_spoofed_parent_holds_and_sends_after_confirm() {
+    for signed in [SignedUnder::Shared, SignedUnder::Private] {
+        let (host, mut state, mut server) = device_showing_plans(signed, ROOT_ID);
+        let _ = call_ok(
+            &host,
+            &mut state,
+            "createChildContainer",
+            &json!({
+                "containerId": SUB_ID, "parentId": PLANS_ID, "organizationId": ORG_ID,
+                "name": "Secret Sub", "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
+            }),
+        );
+        assert_held_child_intent_and_confirm(
+            &host,
+            &mut state,
+            &mut server,
+            signed,
+            "/containers/with-metadata-document",
+        );
+    }
+}
+
+#[test]
+fn moving_folder_into_spoofed_destination_holds_and_sends_after_confirm() {
+    for signed in [SignedUnder::Shared, SignedUnder::Private] {
+        let (host, mut state, actor, other) = setup_foreign_collision_engine();
+        let mut rng = HostRng::new(&host);
+        let root =
+            build_container_fixture_impl(&mut rng, ORG_ID, ROOT_ID, None, None, &actor, None);
+        let shared = build_container_fixture_impl(
+            &mut rng,
+            ORG_ID,
+            SHARED_ID,
+            None,
+            None,
+            &other,
+            Some(&actor),
+        );
+        let (above, plans) = match signed {
+            SignedUnder::Shared => (
+                &shared,
+                build_container_fixture_impl(
+                    &mut rng,
+                    ORG_ID,
+                    PLANS_ID,
+                    Some((SHARED_ID, &shared)),
+                    None,
+                    &other,
+                    Some(&actor),
+                ),
+            ),
+            SignedUnder::Private => (
+                &root,
+                build_container_fixture_impl(
+                    &mut rng,
+                    ORG_ID,
+                    PLANS_ID,
+                    Some((ROOT_ID, &root)),
+                    None,
+                    &actor,
+                    None,
+                ),
+            ),
+        };
+        let sub = build_container_fixture_impl(
+            &mut rng,
+            ORG_ID,
+            SUB_ID,
+            Some((ROOT_ID, &root)),
+            None,
+            &actor,
+            None,
+        );
+        upsert_synced_ctr(&host, &mut state, PLANS_ID, Some(ROOT_ID), "Plans", None);
+        upsert_synced_ctr(&host, &mut state, SUB_ID, Some(ROOT_ID), "Sub", None);
+        let mut server = Server {
+            folders: vec![
+                (ROOT_ID, projection_batch(ORG_ID, &[&root])),
+                (PLANS_ID, projection_batch(ORG_ID, &[above, &plans])),
+                (SUB_ID, projection_batch(ORG_ID, &[&root, &sub])),
+            ],
+            document: Value::Null,
+            sent: Vec::new(),
+            asked: Vec::new(),
+        };
+        let _ = call_ok(
+            &host,
+            &mut state,
+            "moveContainer",
+            &json!({ "containerId": SUB_ID, "targetParentId": PLANS_ID }),
+        );
+        assert_held_child_intent_and_confirm(&host, &mut state, &mut server, signed, "/move");
+    }
+}

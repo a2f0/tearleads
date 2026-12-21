@@ -4,7 +4,9 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_client::repos::typed_places::{clear_held_place, push_json_escaped, waits_for_place};
+use tearleads_client::repos::typed_places::{
+    push_json_escaped, waits_for_place, would_wait_for_place,
+};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
@@ -14,7 +16,7 @@ use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::refuted_roles::fetch_and_verify_destination;
 use super::step_recipient_refresh::MutationPorts;
-use crate::editing::DOCUMENTS_APP_KIND as DOCUMENTS;
+use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND as DOCUMENTS};
 
 fn list<'v>(value: &'v Value, name: &str) -> &'v [Value] {
     value
@@ -59,6 +61,7 @@ fn push_signed_folder_place(
     path: &mut String,
     readers: &mut String,
     first_place: &mut bool,
+    child_prefix: Option<&str>,
     folder: &Value,
 ) -> Result<(), SyncError> {
     let levels = list(folder, "path");
@@ -67,7 +70,11 @@ fn push_signed_folder_place(
     }
     path.clear();
     readers.clear();
-    let mut folder_id = None;
+    let mut folder_id = child_prefix;
+    if let Some(child) = child_prefix {
+        path.push_str(child);
+        path.push('/');
+    }
     let mut first_reader = true;
     // The path is signed from the root down, and kept from the folder up.
     for level in levels.iter().rev() {
@@ -100,30 +107,27 @@ fn push_signed_folder_place(
     Ok(())
 }
 
-/// Whether the work of a document has to wait, because `projection` encrypts it for somebody
-/// new. `projection` is the verified one that the work is encrypted with, of the document or
-/// of the folder that it is put into.
 #[inline(never)]
-pub(super) fn waits_for_signed_place<S: StoragePort + ?Sized>(
-    exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
+fn encode_signed_places_json(
     projection: &Value,
-) -> Result<bool, SyncError> {
+    child_prefix: Option<&str>,
+) -> Result<String, SyncError> {
     let mut places = String::from("[");
     let mut path = String::new();
     let mut readers = String::new();
     let mut first_place = true;
-    for list_name in ["authorizingContainerPaths", "linkedContainerPublicPaths"] {
-        for folder in list(projection, list_name) {
-            push_signed_folder_place(
-                &mut places,
-                &mut path,
-                &mut readers,
-                &mut first_place,
-                folder,
-            )?;
+    if child_prefix.is_none() {
+        for list_name in ["authorizingContainerPaths", "linkedContainerPublicPaths"] {
+            for folder in list(projection, list_name) {
+                push_signed_folder_place(
+                    &mut places,
+                    &mut path,
+                    &mut readers,
+                    &mut first_place,
+                    None,
+                    folder,
+                )?;
+            }
         }
     }
     push_signed_folder_place(
@@ -131,13 +135,94 @@ pub(super) fn waits_for_signed_place<S: StoragePort + ?Sized>(
         &mut path,
         &mut readers,
         &mut first_place,
+        child_prefix,
         projection,
     )?;
     places.push(']');
+    Ok(places)
+}
+
+#[inline(never)]
+fn check_signed_place<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    child_prefix: Option<&str>,
+    projection: &Value,
+    persist: bool,
+) -> Result<bool, SyncError> {
+    let places = encode_signed_places_json(projection, child_prefix)?;
     let author = &exec.author().signer_user_id;
-    Ok(waits_for_place(
-        storage, app_kind, local_id, &places, author,
-    )?)
+    Ok(if persist {
+        waits_for_place(storage, app_kind, local_id, &places, author)?
+    } else {
+        would_wait_for_place(storage, app_kind, local_id, &places, author)?
+    })
+}
+
+/// Whether the work of a document has to wait, because `projection` encrypts it for somebody
+/// new. `projection` is the verified one that the work is encrypted with, of the document or
+/// of the folder that it is put into.
+pub(super) fn waits_for_signed_place<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    check_signed_place(exec, storage, app_kind, local_id, None, projection, true)
+}
+
+/// Read-only check of whether a cached projection would hold unsent work, without
+/// mutating or clearing any persisted `held_path` rows.
+pub(super) fn cached_place_needs_refresh<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    check_signed_place(exec, storage, app_kind, local_id, None, projection, false)
+}
+
+/// Read-only check of whether a cached parent/destination projection would hold a
+/// `container.create` or `container.move` for `child_id`.
+pub(super) fn would_wait_for_signed_child_place<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    child_id: &str,
+    parent_projection: &Value,
+) -> Result<bool, SyncError> {
+    check_signed_place(
+        exec,
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        child_id,
+        Some(child_id),
+        parent_projection,
+        false,
+    )
+}
+
+fn assert_child_place_is_known<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    child_id: &str,
+    parent_projection: &Value,
+) -> Result<(), SyncError> {
+    if check_signed_place(
+        exec,
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        child_id,
+        Some(child_id),
+        parent_projection,
+        true,
+    )? {
+        return Err(SyncError::HeldByPlace);
+    }
+    Ok(())
 }
 
 /// Resolves whether outgoing writes for `(app_kind, local_id, document_id)` wait on a move.
@@ -172,21 +257,8 @@ pub(super) fn outgoing_for_place<S: StoragePort + ?Sized>(
     Ok(outgoing)
 }
 
-/// Clears any provisional `held_path` for `document_id` (looked up by server ID)
-/// before retrying a move from a fresh projection.
-pub(super) fn clear_held_place_for_server_doc<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    document_id: &str,
-) -> Result<(), SyncError> {
-    if let Some(note) = find_document_by_server_id(storage, DOCUMENTS, document_id)? {
-        clear_held_place(storage, DOCUMENTS, &note.local_id)?;
-    }
-    Ok(())
-}
-
 /// Checks whether a cached document/attachment projection would hold unsent
-/// work (only when not already held by a move); if so, clears any provisional
-/// `held_path` and returns `true` so the caller fetches fresh.
+/// work (only when not already held by a move), without mutating `document_typed_places`.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cached_doc_place_needs_refresh<S: StoragePort + ?Sized>(
@@ -204,23 +276,6 @@ pub(super) fn cached_doc_place_needs_refresh<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     cached_place_needs_refresh(exec, storage, app_kind, local_id, projection)
-}
-
-/// Checks whether a cached projection would hold unsent work; if so, clears
-/// the provisional `held_path` and returns `true` so the caller fetches fresh.
-#[inline(never)]
-pub(super) fn cached_place_needs_refresh<S: StoragePort + ?Sized>(
-    exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    projection: &Value,
-) -> Result<bool, SyncError> {
-    if waits_for_signed_place(exec, storage, app_kind, local_id, projection)? {
-        clear_held_place(storage, app_kind, local_id)?;
-        return Ok(true);
-    }
-    Ok(false)
 }
 
 /// The folder that a new note is created in, and whether it was read earlier. `None` if the
@@ -279,6 +334,60 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    /// Read-only check of whether a cached destination projection would hold a
+    /// note link/move, without mutating `document_typed_places`.
+    pub(super) fn would_wait_for_moved_note(
+        &mut self,
+        document_id: &str,
+        folder: &Value,
+    ) -> Result<bool, SyncError> {
+        let Some(note) = find_document_by_server_id(self.storage, DOCUMENTS, document_id)? else {
+            return Ok(false);
+        };
+        cached_place_needs_refresh(self.exec, self.storage, DOCUMENTS, &note.local_id, folder)
+    }
+
+    /// Checks `dest_proj` for a `container.move` of `child_id`. Returns `Ok(None)`
+    /// when a cached `dest_proj` would hold so the caller fetches fresh; otherwise
+    /// verifies and renews `dest_proj` (skipping the check when `already_applied`).
+    pub(super) fn destination_for_folder_move(
+        &mut self,
+        child_id: &str,
+        dest_proj: Value,
+        used_primed: bool,
+        already_applied: bool,
+        now_iso: &str,
+    ) -> Result<Option<Value>, SyncError> {
+        if already_applied {
+            return Ok(Some(dest_proj));
+        }
+        if used_primed
+            && would_wait_for_signed_child_place(self.exec, self.storage, child_id, &dest_proj)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.folder_for_child_place(child_id, dest_proj, now_iso)?,
+        ))
+    }
+
+    /// The verified parent/destination folder that a child folder is created or
+    /// moved into, with current keys and signed place checked before and after renewal.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::HeldByPlace`] if the child folder's work has to wait.
+    pub(super) fn folder_for_child_place(
+        &mut self,
+        child_id: &str,
+        parent_proj: Value,
+        now_iso: &str,
+    ) -> Result<Value, SyncError> {
+        assert_child_place_is_known(self.exec, self.storage, child_id, &parent_proj)?;
+        let folder = self.folder_for_wrapping(parent_proj, now_iso)?;
+        assert_child_place_is_known(self.exec, self.storage, child_id, &folder)?;
+        Ok(folder)
+    }
+
     /// The folder that a document is put into, with current keys.
     ///
     /// # Errors

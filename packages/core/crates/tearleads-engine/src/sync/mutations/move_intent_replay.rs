@@ -219,14 +219,27 @@ where
                     return Err(Box::new((err, None)));
                 }
             };
-        if woken {
-            let parent_id = read_projection_leaf(&source_proj)
-                .map_err(|err| Box::new((err, None)))?
-                .parent_id;
-            if is_moved_since(intent, parent_id) {
-                return Ok(MoveAttempt::MovedSince(Box::new(source_proj)));
-            }
+        let source_parent = read_projection_leaf(&source_proj)
+            .map_err(|e| Box::new((e, None)))?
+            .parent_id;
+        if woken && is_moved_since(intent, source_parent) {
+            return Ok(MoveAttempt::MovedSince(Box::new(source_proj)));
         }
+        let already_applied = source_parent == Some(intent.target_container_id.as_str());
+        let Some(dest_proj) = ports
+            .destination_for_folder_move(
+                &intent.subject_id,
+                dest_proj,
+                used_primed && attempt == 0,
+                already_applied,
+                now_iso,
+            )
+            .map_err(|e| Box::new((e, None)))?
+        else {
+            forget_move_projections(ports.exec, intent);
+            attempt = 1;
+            continue;
+        };
         let author = ports.exec.author_for_organization(organization_id);
         let res = ports.retry_with_current(now_iso, |ports| {
             let (ctx, known_keks) = ports
@@ -347,8 +360,10 @@ where
         held,
     };
     if is_woken(intent) {
-        let ctr = get_container(ports.storage, &intent.subject_id)?;
-        let dst = get_container(ports.storage, &intent.target_container_id)?;
+        let (ctr, dst) = (
+            get_container(ports.storage, &intent.subject_id)?,
+            get_container(ports.storage, &intent.target_container_id)?,
+        );
         let synced = |r: &Option<tearleads_client::repos::containers::ContainerRecord>| {
             r.as_ref().is_some_and(|c| c.server_created_at.is_some())
         };
@@ -402,18 +417,15 @@ where
                 now_iso,
             )
         }
-        Err(failed) => {
-            let (err, verified_server_parent) = *failed;
-            handle_move_replay_error(
-                ports.storage,
-                ports.rng,
-                &organization_id,
-                intent,
-                err,
-                verified_server_parent.as_deref(),
-                now_iso,
-            )
-        }
+        Err(failed) => handle_move_replay_error(
+            ports.storage,
+            ports.rng,
+            &organization_id,
+            intent,
+            failed.0,
+            failed.1.as_deref(),
+            now_iso,
+        ),
     }
 }
 
@@ -453,6 +465,7 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             )?;
             Ok(ContainerMoveReplayOutcome::Parked)
         }
+        SyncError::HeldByPlace => Ok(ContainerMoveReplayOutcome::Parked),
         other => park_or_propagate_move_error(storage, intent, other, now_iso),
     }
 }

@@ -21,7 +21,9 @@ const SHOWN_PLACES_CTE: &str = "par(id,pid,m) AS (SELECT id,parent_id,0 FROM con
 const SHOWN_PLACES_TAIL: &str = " FROM a WHERE a.i IS NULL OR (a.m=0 AND a.i<>a.o AND NOT EXISTS(SELECT 1 FROM par n WHERE n.id=a.i))";
 
 /// Unsent work filtered by `?1`: empty string selects every row, otherwise only `local_id = ?1`.
-const UNSENT_BY_P1: &str = "SELECT k,l FROM (SELECT app_kind k,local_id l FROM document_history_updates WHERE update_id IS NOT NULL UNION ALL SELECT 'documents',local_id FROM document_pending_attachments WHERE local_id<>'' UNION ALL SELECT 'documents',COALESCE(NULLIF(local_id,''),(SELECT d.local_id FROM documents d WHERE d.app_kind='documents' AND d.document_id=local_intents.subject_id LIMIT 1)) FROM local_intents WHERE lane='document.placement' AND sync_status<>'synced' UNION ALL SELECT app_kind,local_id FROM documents WHERE document_id IS NULL) WHERE l IS NOT NULL AND (?1='' OR l=?1)";
+const UNSENT_BY_P1: &str = "SELECT k,l FROM (SELECT app_kind k,local_id l FROM document_history_updates WHERE update_id IS NOT NULL UNION ALL SELECT 'documents',local_id FROM document_pending_attachments WHERE local_id<>'' UNION ALL SELECT 'documents',COALESCE(NULLIF(local_id,''),(SELECT d.local_id FROM documents d WHERE d.app_kind='documents' AND d.document_id=local_intents.subject_id LIMIT 1)) FROM local_intents WHERE lane='document.placement' AND sync_status<>'synced' UNION ALL SELECT 'container-metadata',subject_id FROM local_intents WHERE lane IN ('container.create','container.move') AND sync_status<>'synced' UNION ALL SELECT app_kind,local_id FROM documents WHERE document_id IS NULL) WHERE l IS NOT NULL AND (?1='' OR l=?1)";
+
+const WAITS_SELECT_SQL: &str = "WITH RECURSIVE kept(p) AS (SELECT path FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>''),seg(p,id,rest) AS (SELECT p,'',p FROM kept UNION ALL SELECT p,substr(rest,1,instr(rest,'/')-1),substr(rest,instr(rest,'/')+1) FROM seg WHERE instr(rest,'/')>0),known(r) AS (SELECT r.value FROM seg f JOIN container_signed_places s ON s.id=f.id AND f.id<>'' AND instr('/'||f.p,'/'||s.id||'/'||coalesce(s.parent_id,'')||'/')>0 JOIN json_each(s.readers) r) SELECT ?1,?2,p.value->>0,'',p.value->>1 FROM json_each(?3) p WHERE NOT EXISTS(SELECT 1 FROM kept WHERE instr(p.value->>1,p)=1) AND EXISTS(SELECT 1 FROM json_each(p.value->2) r WHERE r.value<>?4 AND r.value NOT IN (SELECT r FROM known))";
 
 const DEL_TYPED_PARTS: &[&str] = &[
     "DELETE FROM document_typed_places WHERE app_kind=?2 AND local_id=?1 AND NOT EXISTS(SELECT 1 FROM (",
@@ -296,6 +298,41 @@ pub fn clear_held_place<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn waits_bindings(
+    app_kind: &str,
+    local_id: &str,
+    signed: &str,
+    author_user_id: &str,
+) -> Vec<SqlValue> {
+    let mut bindings = document(app_kind, local_id);
+    bindings.push(SqlValue::Text(signed.to_owned()));
+    bindings.push(SqlValue::Text(["user:", author_user_id].concat()));
+    bindings
+}
+
+/// Read-only check of whether `signed` would hold unsent work, without mutating
+/// or clearing any persisted `held_path` rows.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+#[inline(never)]
+pub fn would_wait_for_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    signed: &str,
+    author_user_id: &str,
+) -> Result<bool, RepoError> {
+    let mut sql = String::from(WAITS_SELECT_SQL);
+    sql.push_str(" LIMIT 1");
+    let res = exec_sql(
+        storage,
+        &sql,
+        waits_bindings(app_kind, local_id, signed, author_user_id),
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
 /// Whether the unsent work of a document has to wait, because somebody new could read it in
 /// one of the folders that it would go to.
 ///
@@ -310,13 +347,17 @@ pub fn waits_for_place<S: StoragePort + ?Sized>(
     author_user_id: &str,
 ) -> Result<bool, RepoError> {
     clear_held_place(storage, app_kind, local_id)?;
-    let mut bindings = document(app_kind, local_id);
-    bindings.push(SqlValue::Text(signed.to_owned()));
-    bindings.push(SqlValue::Text(["user:", author_user_id].concat()));
+    let mut sql = String::from(
+        "INSERT INTO document_typed_places(app_kind,local_id,container_id,path,held_path) ",
+    );
+    sql.push_str(WAITS_SELECT_SQL);
+    sql.push_str(
+        " ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
+    );
     let held = exec_sql(
         storage,
-        "INSERT INTO document_typed_places(app_kind,local_id,container_id,path,held_path) WITH RECURSIVE kept(p) AS (SELECT path FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>''),seg(p,id,rest) AS (SELECT p,'',p FROM kept UNION ALL SELECT p,substr(rest,1,instr(rest,'/')-1),substr(rest,instr(rest,'/')+1) FROM seg WHERE instr(rest,'/')>0),known(r) AS (SELECT r.value FROM seg f JOIN container_signed_places s ON s.id=f.id AND f.id<>'' AND instr('/'||f.p,'/'||s.id||'/'||coalesce(s.parent_id,'')||'/')>0 JOIN json_each(s.readers) r) SELECT ?1,?2,p.value->>0,'',p.value->>1 FROM json_each(?3) p WHERE NOT EXISTS(SELECT 1 FROM kept WHERE instr(p.value->>1,p)=1) AND EXISTS(SELECT 1 FROM json_each(p.value->2) r WHERE r.value<>?4 AND r.value NOT IN (SELECT r FROM known)) ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
-        bindings,
+        &sql,
+        waits_bindings(app_kind, local_id, signed, author_user_id),
     )?;
     Ok(held.rows_affected > 0)
 }

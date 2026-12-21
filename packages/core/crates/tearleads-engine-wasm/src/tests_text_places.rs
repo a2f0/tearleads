@@ -87,9 +87,41 @@ impl Server {
             return (200, json!({ "results": lanes.collect::<Vec<_>>() }));
         }
         if url.ends_with("/containers/writer-projections/query") {
-            let asked = body["containerIds"][0].as_str().unwrap();
-            if let Some((_, folder)) = self.folders.iter().find(|(id, _)| *id == asked) {
+            let ids: Vec<&str> = body["containerIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if ids.len() == 1
+                && let Some((_, folder)) = self.folders.iter().find(|(id, _)| *id == ids[0])
+            {
                 return (200, folder.clone());
+            }
+            if ids.len() > 1 {
+                let mut bundles = serde_json::Map::new();
+                let mut results = Vec::new();
+                let mut policies = serde_json::Map::new();
+                for asked in ids {
+                    if let Some((_, folder)) = self.folders.iter().find(|(id, _)| *id == asked) {
+                        if let Some(b) = folder["bundles"].as_object() {
+                            bundles.extend(b.clone());
+                        }
+                        if let Some(r) = folder["results"].as_array() {
+                            results.extend(r.iter().cloned());
+                        }
+                        if let Some(p) = folder["policyEvidenceByOrganization"].as_object() {
+                            policies.extend(p.clone());
+                        }
+                    }
+                }
+                return (
+                    200,
+                    json!({
+                        "bundles": bundles, "omittedBundles": [],
+                        "policyEvidenceByOrganization": policies, "results": results,
+                    }),
+                );
             }
         }
         if url.ends_with("/documents/writer-projections/query") {

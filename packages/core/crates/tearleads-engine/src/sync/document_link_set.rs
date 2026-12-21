@@ -36,7 +36,6 @@ use super::mutations::author::{
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
 use super::refuted_roles::ensure_destination_role_unchanged;
-use super::signed_places::clear_held_place_for_server_doc;
 use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
@@ -428,6 +427,14 @@ where
             }
             access => access?,
         }
+        if may_use_cache
+            && op != DocumentLinkSetOp::Unlink
+            && ports.would_wait_for_moved_note(document_id, &target_proj)?
+        {
+            evidence = evidence.max(Evidence::Served);
+            evict_link_set_projections(ports.exec, document_id, target_container_id);
+            continue;
+        }
         let sub = match prepare_link_set_submission(
             ports,
             document_id,
@@ -442,13 +449,8 @@ where
         ) {
             Ok(sub) => sub,
             Err(err)
-                if (matches!(err, SyncError::HeldByPlace) && may_use_cache)
-                    || (matches!(err, SyncError::Crypto(_) | SyncError::Keying(_))
-                        && doc_from_cache) =>
+                if matches!(err, SyncError::Crypto(_) | SyncError::Keying(_)) && doc_from_cache =>
             {
-                if matches!(err, SyncError::HeldByPlace) {
-                    clear_held_place_for_server_doc(ports.storage, document_id)?;
-                }
                 evidence = evidence.max(Evidence::Served);
                 evict_link_set_projections(ports.exec, document_id, target_container_id);
                 continue;

@@ -15,7 +15,7 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, upser
 use tearleads_client::repos::typed_places::{
     choose_folder_place, choose_folders, clear_held_place, confirm_held_place, forget_typed_places,
     has_held_place, keep_places_of_all_unsent_work, keep_typed_places, save_signed_place,
-    waits_for_place,
+    waits_for_place, would_wait_for_place,
 };
 
 use crate::NativeSqliteConnection;
@@ -60,6 +60,11 @@ fn empty_kept_fails_closed_for_other_readers_and_passes_for_author_only() {
     let shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
     assert!(waits_for_place(&mut conn, DOCS, "note-1", &shared, "alice").unwrap());
     assert!(has_held_place(&mut conn, DOCS, "note-1", "").unwrap());
+    // Read-only `would_wait_for_place` must never clear or overwrite a persisted `held_path`.
+    let solo = signed_entry("plans", "plans/root//", &["user:alice"]);
+    assert!(!would_wait_for_place(&mut conn, DOCS, "note-1", &solo, "alice").unwrap());
+    assert!(would_wait_for_place(&mut conn, DOCS, "note-1", &shared, "alice").unwrap());
+    assert!(has_held_place(&mut conn, DOCS, "note-1", "").unwrap());
 
     clear_held_place(&mut conn, DOCS, "note-1").unwrap();
     assert!(!has_held_place(&mut conn, DOCS, "note-1", "").unwrap());
@@ -74,7 +79,6 @@ fn empty_kept_fails_closed_for_other_readers_and_passes_for_author_only() {
         "synthetic path='' row must be deleted"
     );
 
-    let solo = signed_entry("plans", "plans/root//", &["user:alice"]);
     assert!(!waits_for_place(&mut conn, DOCS, "note-1", &solo, "alice").unwrap());
 }
 

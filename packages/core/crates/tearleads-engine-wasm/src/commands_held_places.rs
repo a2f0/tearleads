@@ -95,27 +95,34 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
                     }
                 }
             }
-            for intent in intents.iter_mut() {
-                if intent.lane != LocalIntentLane::DocumentPlacement {
-                    continue;
+        }
+        for intent in intents.iter_mut() {
+            let matches = if app_kind == DOCUMENTS_APP_KIND {
+                intent.lane == LocalIntentLane::DocumentPlacement
+                    && match intent.local_id.as_deref() {
+                        Some(lid) => lid == local_id,
+                        None => doc_id.as_deref() == Some(intent.subject_id.as_str()),
+                    }
+            } else {
+                app_kind == CONTAINER_METADATA_APP_KIND
+                    && matches!(
+                        intent.lane,
+                        LocalIntentLane::ContainerCreate | LocalIntentLane::ContainerMove
+                    )
+                    && intent.subject_id == local_id
+            };
+            if matches {
+                if app_kind == DOCUMENTS_APP_KIND && intent.local_id.is_none() {
+                    intent.local_id = Some(local_id.clone());
                 }
-                let matches = match intent.local_id.as_deref() {
-                    Some(lid) => lid == local_id,
-                    None => doc_id.as_deref() == Some(intent.subject_id.as_str()),
-                };
-                if matches {
-                    if intent.local_id.is_none() {
-                        intent.local_id = Some(local_id.clone());
-                    }
-                    active = true;
-                    if matches!(
-                        intent.sync_status,
-                        LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Blocked
-                    ) && intent.failure_code.is_none()
-                        && intent.hold == LocalIntentHold::None
-                    {
-                        intent.failure_code = Some(code.to_owned());
-                    }
+                active = true;
+                if matches!(
+                    intent.sync_status,
+                    LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Blocked
+                ) && intent.failure_code.is_none()
+                    && intent.hold == LocalIntentHold::None
+                {
+                    intent.failure_code = Some(code.to_owned());
                 }
             }
         }

@@ -15,6 +15,7 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
+use tearleads_client::repos::typed_places::keep_typed_places;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroize as _;
 
@@ -458,6 +459,7 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized, R: RngPor
             input.now_iso,
         );
         upsert_local_intent(storage, &intent)?;
+        keep_typed_places(storage, CONTAINER_METADATA_APP_KIND, &found.id)?;
         action = EnsureSystemContainerAction::Promoted;
         intent_enqueued = true;
     }
