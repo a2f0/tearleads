@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, renderHook } from "@testing-library/react";
-import { useContactsSlotHeldWhileDeriving } from "./contactsSystemSlot";
+import {
+  type ResolvedContactsContainer,
+  useContactsContainerHeldWhileTransitioning,
+  useContactsSlotHeldWhileDeriving,
+} from "./contactsSystemSlot";
 
 afterEach(cleanup);
 
@@ -65,4 +69,67 @@ test("a slot held for one identity does not come back after another identity der
   view.rerender({ deriving: true, identity: "alice", systemSlot: null });
   view.rerender({ deriving: true, identity: "bob", systemSlot: null });
   expect(view.result.current).toBeNull();
+});
+
+test("the Contacts container stays held read-only across a sign-in fold only for the same identity and live nodes", () => {
+  type HeldInput = Parameters<
+    typeof useContactsContainerHeldWhileTransitioning
+  >[0];
+  const nodes = [{ id: "local-root" }, { id: "local-contacts" }];
+  const local: ResolvedContactsContainer = {
+    canWrite: true,
+    id: "local-contacts",
+    organizationId: null,
+    rootContainerId: "local-root",
+  };
+  const empty: ResolvedContactsContainer = {
+    canWrite: false,
+    id: null,
+    organizationId: "org-1",
+    rootContainerId: "remote-root",
+  };
+  const view = renderHook(
+    (props: HeldInput) => useContactsContainerHeldWhileTransitioning(props),
+    {
+      initialProps: {
+        container: local,
+        holding: false,
+        identity: "bob",
+        nodes,
+      },
+    },
+  );
+  expect(view.result.current).toEqual(local);
+
+  // Sign-in advances documentContainerId before local-root folds into remote-root.
+  view.rerender({
+    container: empty,
+    holding: true,
+    identity: "bob",
+    nodes,
+  });
+  expect(view.result.current).toEqual({ ...local, canWrite: false });
+
+  // Disappears if the local nodes fold away, the identity changes, or holding ends.
+  view.rerender({
+    container: empty,
+    holding: true,
+    identity: "bob",
+    nodes: [{ id: "remote-root" }],
+  });
+  expect(view.result.current).toEqual(empty);
+  view.rerender({
+    container: empty,
+    holding: false,
+    identity: "bob",
+    nodes,
+  });
+  expect(view.result.current).toEqual(empty);
+  view.rerender({
+    container: empty,
+    holding: true,
+    identity: "bob",
+    nodes,
+  });
+  expect(view.result.current).toEqual(empty);
 });

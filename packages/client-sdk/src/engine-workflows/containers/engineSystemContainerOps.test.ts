@@ -11,11 +11,18 @@ const ROOT = { id: "own-root", organizationId: "org-1", parentId: null };
 const SHARED = { id: "shared", organizationId: "org-bob", parentId: null };
 
 /** Where Contacts is made when the session names these two folders. */
-async function parentOfContacts(state: {
-  containerId: string | null;
-  documentContainerId: string | null;
-}): Promise<unknown[]> {
+async function parentOfContacts(
+  state: {
+    containerId: string | null;
+    documentContainerId: string | null;
+  },
+  options: {
+    readonly initialNodes?: ReadonlyArray<typeof ROOT>;
+    readonly onRefresh?: () => ReadonlyArray<typeof ROOT>;
+  } = {},
+): Promise<unknown[]> {
   const parents: unknown[] = [];
+  let nodes = options.initialNodes ?? [SHARED, ROOT];
   const client = {
     async dispatch(command: {
       params: { organizationId: string; parentId: string };
@@ -26,7 +33,7 @@ async function parentOfContacts(state: {
   } as unknown as EngineClient;
   const context = {
     client,
-    getNodes: () => [SHARED, ROOT] as unknown as ContainerNode[],
+    getNodes: () => nodes as unknown as ContainerNode[],
     getReady: () => true,
     getRuntime: () =>
       ({
@@ -35,6 +42,9 @@ async function parentOfContacts(state: {
       }) as unknown as ContainerContentsStoreRuntime,
     logError: (message: string, error: unknown) => {
       throw new Error(message, { cause: error });
+    },
+    refreshLocalContainers: async () => {
+      if (options.onRefresh) nodes = options.onRefresh();
     },
   } as unknown as EngineContainerOpsContext;
   await ensureEngineSystemContainer(context, "contacts", "Contacts");
@@ -47,6 +57,15 @@ test("system folders are made in the verified root, not in the selected folder",
       containerId: "shared",
       documentContainerId: "own-root",
     }),
+  ).toEqual([["own-root", "org-1"]]);
+});
+
+test("refreshes stale container nodes when a newly bootstrapped root is not cached yet", async () => {
+  expect(
+    await parentOfContacts(
+      { containerId: "own-root", documentContainerId: "own-root" },
+      { initialNodes: [], onRefresh: () => [ROOT] },
+    ),
   ).toEqual([["own-root", "org-1"]]);
 });
 

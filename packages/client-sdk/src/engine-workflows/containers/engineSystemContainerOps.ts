@@ -220,7 +220,11 @@ export async function ensureEngineSystemContainer(
   try {
     if (!ctx.getReady()) await ctx.refreshLocalContainers();
     const runtime = ctx.getRuntime();
-    const target = resolveSystemContainerRootTarget(ctx.getNodes(), runtime);
+    let target = resolveSystemContainerRootTarget(ctx.getNodes(), runtime);
+    if (!target && runtime.state.documentContainerId) {
+      await ctx.refreshLocalContainers();
+      target = resolveSystemContainerRootTarget(ctx.getNodes(), runtime);
+    }
     if (!target) return null;
     const deferRemoteSync = options?.deferRemoteSync === true;
     const userId = runtime.auth.userId ?? undefined;
