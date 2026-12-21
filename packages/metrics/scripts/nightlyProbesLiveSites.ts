@@ -303,9 +303,10 @@ async function measureOneLocatorRun(
  * Utility-world Playwright locator fallback for strict-CSP sites (`script-src`
  * without `'unsafe-eval'`) where `agent-tool perf measure`'s string
  * `waitForFunction` triggers CSP `EvalError`. Matches `agent-tool perf measure`
- * browser launch (`channel: "chrome"`, `--ignore-gpu-blocklist`, `--enable-gpu`)
- * and CDP network conditions (40 ms RTT, 20 Mbps, cache disabled, 1600x900)
- * under the same total `--timeout-ms` deadline while respecting CSP.
+ * (`src/perf/browser.ts`) browser launch (`channel: "chrome"`,
+ * `--ignore-gpu-blocklist`, `--enable-gpu`), viewport (1600x900), and first-run
+ * CDP `Network.loadingFinished` `encodedDataLength` accounting under the same
+ * total `--timeout-ms` deadline while respecting CSP.
  */
 async function measureSiteWithLocatorFallback(
   url: NightlyLiveSiteUrl,
@@ -386,63 +387,108 @@ async function measureSiteWithLocatorFallback(
   }
 }
 
+export interface LiveSitesProbeDeps {
+  readonly runSubprocess?: typeof runSubprocess;
+  readonly resolvePlaywrightFromDir?: (repoRoot: string) => string | null;
+  readonly measureSiteWithLocatorFallback?: (
+    url: NightlyLiveSiteUrl,
+    readySelector: string,
+    pwFromDir: string,
+    timeoutMs: number,
+  ) => Promise<NightlyLiveSiteResult>;
+  readonly now?: () => number;
+}
+
+async function measureOneLiveSite(
+  spec: (typeof LIVE_SITE_SPECS)[number],
+  repoRoot: string,
+  pwFromDir: string,
+  timeoutMs: number,
+  deps: {
+    readonly exec: typeof runSubprocess;
+    readonly fallback: NonNullable<
+      LiveSitesProbeDeps["measureSiteWithLocatorFallback"]
+    >;
+    readonly now: () => number;
+  },
+): Promise<{ readonly ok: boolean; readonly result: NightlyLiveSiteResult }> {
+  const agentToolBin = join(repoRoot, "node_modules", ".bin", "agent-tool");
+  const deadlineMs = deps.now() + timeoutMs;
+  const cmd = [
+    agentToolBin,
+    "perf",
+    "measure",
+    spec.url,
+    "--from",
+    pwFromDir,
+    "--ready",
+    spec.readyJs,
+    "--runs",
+    String(LIVE_SITE_RUNS),
+    "--json",
+  ];
+  try {
+    const res = await deps.exec(cmd, repoRoot, timeoutMs);
+    if (res.exitCode === 0 && !res.timedOut) {
+      return {
+        ok: true,
+        result: extractLiveSiteResult(
+          spec.url,
+          extractJsonFromOutput(res.stdout),
+        ),
+      };
+    }
+    if (!res.timedOut && isCspEvalError(`${res.stderr}\n${res.stdout}`)) {
+      const remainingMs = deadlineMs - deps.now();
+      if (remainingMs > 0) {
+        return {
+          ok: true,
+          result: await deps.fallback(
+            spec.url,
+            spec.readySelector,
+            pwFromDir,
+            remainingMs,
+          ),
+        };
+      }
+    }
+  } catch {
+    // Fall through to soft-failed empty site reading.
+  }
+  return { ok: false, result: emptyLiveSiteResult(spec.url) };
+}
+
 export async function collectLiveSitesProbe(
   repoRoot: string,
   timeoutMs: number,
+  deps: LiveSitesProbeDeps = {},
 ): Promise<NightlyLiveSitesProbe> {
-  const pwFromDir = resolvePlaywrightFromDir(repoRoot);
+  const resolvePw = deps.resolvePlaywrightFromDir ?? resolvePlaywrightFromDir;
+  const pwFromDir = resolvePw(repoRoot);
   if (!pwFromDir) {
     return {
       status: "failed",
       sites: LIVE_SITE_SPECS.map((spec) => emptyLiveSiteResult(spec.url)),
     };
   }
-  const agentToolBin = join(repoRoot, "node_modules", ".bin", "agent-tool");
+  const resolved = {
+    exec: deps.runSubprocess ?? runSubprocess,
+    fallback:
+      deps.measureSiteWithLocatorFallback ?? measureSiteWithLocatorFallback,
+    now: deps.now ?? Date.now,
+  };
   const sites: NightlyLiveSiteResult[] = [];
   let allOk = true;
   for (const spec of LIVE_SITE_SPECS) {
-    try {
-      const res = await runSubprocess(
-        [
-          agentToolBin,
-          "perf",
-          "measure",
-          spec.url,
-          "--from",
-          pwFromDir,
-          "--ready",
-          spec.readyJs,
-          "--runs",
-          String(LIVE_SITE_RUNS),
-          "--json",
-        ],
-        repoRoot,
-        timeoutMs,
-      );
-      if (res.exitCode === 0 && !res.timedOut) {
-        sites.push(
-          extractLiveSiteResult(spec.url, extractJsonFromOutput(res.stdout)),
-        );
-      } else if (
-        !res.timedOut &&
-        isCspEvalError(`${res.stderr}\n${res.stdout}`)
-      ) {
-        sites.push(
-          await measureSiteWithLocatorFallback(
-            spec.url,
-            spec.readySelector,
-            pwFromDir,
-            timeoutMs,
-          ),
-        );
-      } else {
-        allOk = false;
-        sites.push(emptyLiveSiteResult(spec.url));
-      }
-    } catch {
-      allOk = false;
-      sites.push(emptyLiveSiteResult(spec.url));
-    }
+    const measured = await measureOneLiveSite(
+      spec,
+      repoRoot,
+      pwFromDir,
+      timeoutMs,
+      resolved,
+    );
+    if (!measured.ok) allOk = false;
+    sites.push(measured.result);
   }
   return { status: allOk ? "ok" : "failed", sites };
 }

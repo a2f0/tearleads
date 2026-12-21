@@ -295,10 +295,19 @@ function findSpanJsonObject(trimmed: string): unknown {
   const starts = collectCharOffsets(
     trimmed,
     (ch, i) => ch === "{" && (i === 0 || trimmed[i - 1] === "\n"),
-  );
-  const ends = collectCharOffsets(trimmed, (ch) => ch === "}").reverse();
+  ).slice(0, 32);
+  const lineEnds = collectCharOffsets(
+    trimmed,
+    (ch, i) =>
+      ch === "}" &&
+      (i === trimmed.length - 1 ||
+        trimmed[i + 1] === "\n" ||
+        trimmed[i + 1] === "\r"),
+  )
+    .reverse()
+    .slice(0, 32);
   for (const start of starts) {
-    for (const end of ends) {
+    for (const end of lineEnds) {
       if (end <= start) break;
       const parsed = tryParseJsonObject(trimmed.slice(start, end + 1));
       if (parsed !== undefined) return parsed;

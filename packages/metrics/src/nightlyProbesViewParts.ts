@@ -57,10 +57,10 @@ export function renderNightlySubpanel(
   id: string,
   title: string,
   subtitleHtml: string,
-  headRight: string,
-  body: string,
+  headRightHtml: string,
+  bodyHtml: string,
 ): string {
-  return `<div class="np-subpanel" id="${id}">\n<div class="panel-head"><div><h4>${title}</h4><p class="muted">${subtitleHtml}</p></div>${headRight}</div>\n${body}\n</div>`;
+  return `<div class="np-subpanel" id="${escapeHtml(id)}">\n<div class="panel-head"><div><h4>${escapeHtml(title)}</h4><p class="muted">${subtitleHtml}</p></div>${headRightHtml}</div>\n${bodyHtml}\n</div>`;
 }
 
 export type TrendChartInput = Parameters<typeof renderCodebaseDualSvg>[0] & {

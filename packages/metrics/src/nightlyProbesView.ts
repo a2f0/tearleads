@@ -9,6 +9,7 @@ import { detectNightlyRegressions } from "./nightlyProbes";
 import {
   NIGHTLY_BROWSERS,
   NIGHTLY_LIVE_SITE_URLS,
+  NIGHTLY_PROBE_NAMES,
   type NightlyBrowserName,
   type NightlyLiveSiteUrl,
   type NightlyProbeRegression,
@@ -75,26 +76,44 @@ export function nightlyProbesSubtitleClause(
   if (!latest) return "0 nightly hardware probe runs";
   const regressions = detectNightlyRegressions(history.runs);
   const regNote =
-    regressions.length === 0
-      ? "no step regressions"
-      : `${regressions.length} step ${regressions.length === 1 ? "regression" : "regressions"}`;
+    regressions.length > 0
+      ? `${regressions.length} step ${regressions.length === 1 ? "regression" : "regressions"}`
+      : latest.status === "ok"
+        ? "no step regressions"
+        : `latest run ${latest.status}`;
   return `${formatNumber(history.runs.length)} nightly hardware probe ${history.runs.length === 1 ? "run" : "runs"} through ${formatIsoDate(latest.date)} (${regNote})`;
 }
 
 function renderAlertsStrip(
+  latest: NightlyProbeRun,
   regressions: readonly NightlyProbeRegression[],
 ): string {
+  const failedProbes = NIGHTLY_PROBE_NAMES.filter(
+    (name) => latest[name].status === "failed",
+  );
+  const skippedProbes = NIGHTLY_PROBE_NAMES.filter(
+    (name) => latest[name].status === "skipped",
+  );
   if (regressions.length === 0) {
+    if (failedProbes.length > 0) {
+      return `<div class="np-alerts" id="nightly-probes-alerts"><span class="badge badge-bad">Probe failures (${escapeHtml(failedProbes.join(", "))})</span><span class="muted">No step regressions in completed probes; failed probes were not fully evaluated.</span></div>`;
+    }
+    if (skippedProbes.length > 0) {
+      return `<div class="np-alerts" id="nightly-probes-alerts"><span class="badge badge-warn">Partial coverage (${escapeHtml(skippedProbes.join(", "))} skipped)</span><span class="muted">Completed probes are within all step thresholds.</span></div>`;
+    }
     return `<div class="np-alerts" id="nightly-probes-alerts"><span class="badge badge-good">No regressions detected</span><span class="muted">Latest run within all WASM size, engine-worker, live-site, inventory, and canary step thresholds.</span></div>`;
   }
-  const pills = regressions
-    .map((item) => {
-      const cls =
-        item.severity === "alert" ? "badge badge-bad" : "badge badge-warn";
-      return `<span class="${cls}" data-regression-metric="${escapeHtml(item.metric)}">${escapeHtml(item.label)}: ${escapeHtml(item.detail)}</span>`;
-    })
-    .join("\n");
-  return `<div class="np-alerts" id="nightly-probes-alerts">${pills}</div>`;
+  const pills = regressions.map((item) => {
+    const cls =
+      item.severity === "alert" ? "badge badge-bad" : "badge badge-warn";
+    return `<span class="${cls}" data-regression-metric="${escapeHtml(item.metric)}">${escapeHtml(item.label)}: ${escapeHtml(item.detail)}</span>`;
+  });
+  if (failedProbes.length > 0) {
+    pills.push(
+      `<span class="badge badge-bad">Failed probes: ${escapeHtml(failedProbes.join(", "))}</span>`,
+    );
+  }
+  return `<div class="np-alerts" id="nightly-probes-alerts">${pills.join("\n")}</div>`;
 }
 
 function renderWasmCrateList(
@@ -148,7 +167,7 @@ function renderWasmPanel(
   const crates = `<div class="two-col-charts">\n${renderWasmCrateList("tearleads_wasm_bg.wasm", latest.wasmSize.crypto)}\n${renderWasmCrateList("tearleads_engine_wasm.wasm", latest.wasmSize.engine)}\n</div>`;
   return renderNightlySubpanel(
     "nightly-probes-wasm",
-    "WASM Size trend &amp; top crates",
+    "WASM Size trend & top crates",
     "Stripped gzip size trend for <code>tearleads_wasm_bg.wasm</code> and <code>tearleads_engine_wasm.wasm</code> with latest top-8 crate attribution.",
     statusBadge(latest.wasmSize.status),
     `${chart}\n${crates}`,
@@ -376,7 +395,7 @@ function renderInventoryAndCanariesPanel(
   ].join("\n");
   return renderNightlySubpanel(
     "nightly-probes-inventory",
-    "Inventory &amp; Canary Drift Watch",
+    "Inventory & Canary Drift Watch",
     "Schema/OpenAPI counts, canary budget ceilings, request/SQL volume, and historical nightly runs.",
     "",
     body,
@@ -414,7 +433,7 @@ export function renderNightlyProbesSection(
     `<div><h3>Nightly Performance &amp; Drift Watch</h3><p class="muted" id="nightly-probes-meta">${escapeHtml(metaParts.join(" · "))} · ${revisionLink(latest.revision)}</p></div>`,
     `<div class="np-head-badges"><span class="badge badge-good">Automated Nightly Watch · Fixed Hardware</span><span class="badge badge-neutral">Distinct from Manual Epoch Checkpoints</span>${statusBadge(latest.status)}</div>`,
     `</div>`,
-    renderAlertsStrip(regressions),
+    renderAlertsStrip(latest, regressions),
     renderWasmPanel(history.runs, latest),
     renderEngineWorkerPanel(history.runs, latest),
     renderLiveSitesPanel(history.runs, latest),

@@ -7,6 +7,7 @@
  * against the closed v1 schema, and writes it atomically.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -26,6 +27,7 @@ import {
 import {
   assertMatchingHardware,
   COLLECT_NIGHTLY_PROBES_USAGE,
+  type CollectNightlyProbesOptions,
   computeNextRecordedAt,
   computeRunStatus,
   extractCanaryReportPath,
@@ -47,6 +49,7 @@ import {
 } from "../src/nightlyProbesExtractors";
 import {
   NIGHTLY_BROWSERS,
+  NIGHTLY_PROBE_NAMES,
   type NightlyBrowserName,
   type NightlyCanariesProbe,
   type NightlyEngineWorkerProbe,
@@ -58,15 +61,52 @@ import {
   type NightlyWasmArtifactSize,
   type NightlyWasmSizeProbe,
 } from "../src/nightlyProbesTypes";
-import { collectLiveSitesProbe, runSubprocess } from "./nightlyProbesLiveSites";
+import {
+  collectLiveSitesProbe,
+  runSubprocess,
+  type SubprocessResult,
+} from "./nightlyProbesLiveSites";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(scriptDir, "..", "..", "..");
+const defaultRepoRoot = resolve(scriptDir, "..", "..", "..");
 
-async function resolveHeadRevision(): Promise<string> {
-  const result = await runSubprocess(
+type RunSubprocessFn = (
+  command: readonly string[],
+  cwd: string,
+  timeoutMs: number,
+) => Promise<SubprocessResult>;
+
+export interface NightlyCollectorDeps {
+  readonly repoRoot?: string;
+  readonly runSubprocess?: RunSubprocessFn;
+  readonly collectLiveSites?: (
+    repoRoot: string,
+    timeoutMs: number,
+  ) => Promise<NightlyLiveSitesProbe>;
+  readonly hardware?: NightlyHardwareInfo;
+  readonly now?: () => number;
+}
+
+type ResolvedDeps = Required<NightlyCollectorDeps>;
+
+function resolveDeps(deps: NightlyCollectorDeps): ResolvedDeps {
+  return {
+    repoRoot: deps.repoRoot ?? defaultRepoRoot,
+    runSubprocess: deps.runSubprocess ?? runSubprocess,
+    collectLiveSites: deps.collectLiveSites ?? collectLiveSitesProbe,
+    hardware: deps.hardware ?? {
+      platform: process.platform,
+      arch: process.arch,
+      cpuModel: sanitizeCpuModel(cpus()[0]?.model),
+    },
+    now: deps.now ?? Date.now,
+  };
+}
+
+async function resolveHeadRevision(deps: ResolvedDeps): Promise<string> {
+  const result = await deps.runSubprocess(
     ["git", "rev-parse", "HEAD"],
-    repoRoot,
+    deps.repoRoot,
     15_000,
   );
   const sha = result.stdout.trim();
@@ -79,35 +119,23 @@ async function resolveHeadRevision(): Promise<string> {
 async function loadExistingHistory(
   filePath: string,
 ): Promise<NightlyProbesHistory | null> {
-  if (!existsSync(filePath)) return null;
-  const raw: unknown = JSON.parse(await readFile(filePath, "utf8"));
-  return parseNightlyProbesHistory(raw);
+  return existsSync(filePath)
+    ? parseNightlyProbesHistory(JSON.parse(await readFile(filePath, "utf8")))
+    : null;
 }
 
-async function ensureRuntimeBuilt(timeoutMs: number): Promise<void> {
-  const required = [
-    join(repoRoot, "packages", "client-sdk", "dist", "index.js"),
-    join(
-      repoRoot,
-      "packages",
-      "client-sdk",
-      "dist",
-      "sqlite",
-      "engine-worker.js",
-    ),
-    join(
-      repoRoot,
-      "packages",
-      "client-sdk",
-      "dist",
-      "sqlite",
-      "tearleads_engine_wasm.wasm",
-    ),
-  ];
-  if (required.every((filePath) => existsSync(filePath))) return;
-  const res = await runSubprocess(
+/**
+ * Always refreshes runtime build artifacts via `build:runtime` (Turbo-cached)
+ * before measuring `engineWorker` or `canaries` so a new HEAD never records
+ * stale `packages/client-sdk/dist` outputs under the new revision.
+ */
+async function ensureRuntimeBuilt(
+  deps: ResolvedDeps,
+  timeoutMs: number,
+): Promise<void> {
+  const res = await deps.runSubprocess(
     [process.execPath, "run", "--silent", "build:runtime"],
-    repoRoot,
+    deps.repoRoot,
     Math.max(timeoutMs, 600_000),
   );
   if (res.exitCode !== 0 || res.timedOut) {
@@ -116,6 +144,7 @@ async function ensureRuntimeBuilt(timeoutMs: number): Promise<void> {
 }
 
 async function runWasmArtifactProbe(
+  deps: ResolvedDeps,
   engine: boolean,
   timeoutMs: number,
 ): Promise<NightlyWasmArtifactSize | null> {
@@ -129,26 +158,24 @@ async function runWasmArtifactProbe(
     "--symbols",
     "--json",
   ];
-  const res = await runSubprocess(args, repoRoot, timeoutMs);
+  const res = await deps.runSubprocess(args, deps.repoRoot, timeoutMs);
   if (res.exitCode !== 0 || res.timedOut) return null;
   return extractWasmArtifactSize(extractJsonFromOutput(res.stdout));
 }
 
 async function collectWasmSizeProbe(
+  deps: ResolvedDeps,
   timeoutMs: number,
 ): Promise<NightlyWasmSizeProbe> {
-  let crypto: NightlyWasmArtifactSize | null = null;
-  let engine: NightlyWasmArtifactSize | null = null;
-  try {
-    crypto = await runWasmArtifactProbe(false, timeoutMs);
-  } catch {
-    crypto = null;
-  }
-  try {
-    engine = await runWasmArtifactProbe(true, timeoutMs);
-  } catch {
-    engine = null;
-  }
+  const safeRun = async (engine: boolean) => {
+    try {
+      return await runWasmArtifactProbe(deps, engine, timeoutMs);
+    } catch {
+      return null;
+    }
+  };
+  const crypto = await safeRun(false);
+  const engine = await safeRun(true);
   return {
     status: crypto !== null && engine !== null ? "ok" : "failed",
     crypto,
@@ -157,36 +184,38 @@ async function collectWasmSizeProbe(
 }
 
 async function runSingleEngineWorkerBatch(
+  deps: ResolvedDeps,
   browsers: readonly NightlyBrowserName[],
   outJson: string,
   timeoutMs: number,
 ): Promise<NightlyEngineWorkerProbe | null> {
-  const res = await runSubprocess(
-    [
-      process.execPath,
-      "run",
-      "--silent",
-      "perf:engine-worker",
-      "--",
-      "--browsers",
-      browsers.join(","),
-      "--out-json",
-      outJson,
-    ],
-    repoRoot,
-    timeoutMs,
-  );
+  const args = [
+    process.execPath,
+    "run",
+    "--silent",
+    "perf:engine-worker",
+    "--",
+    "--browsers",
+    browsers.join(","),
+    "--out-json",
+    outJson,
+  ];
+  const res = await deps.runSubprocess(args, deps.repoRoot, timeoutMs);
   if (res.exitCode !== 0 || res.timedOut || !existsSync(outJson)) return null;
-  const parsed: unknown = JSON.parse(await readFile(outJson, "utf8"));
-  return extractEngineWorkerProbe(parsed, browsers);
+  return extractEngineWorkerProbe(
+    JSON.parse(await readFile(outJson, "utf8")),
+    browsers,
+  );
 }
 
 async function collectEngineWorkerProbe(
+  deps: ResolvedDeps,
   scratchDir: string,
   timeoutMs: number,
 ): Promise<NightlyEngineWorkerProbe> {
   try {
     const combined = await runSingleEngineWorkerBatch(
+      deps,
       NIGHTLY_BROWSERS,
       join(scratchDir, "engine-worker-all.json"),
       timeoutMs,
@@ -201,6 +230,7 @@ async function collectEngineWorkerProbe(
     try {
       batches.push(
         await runSingleEngineWorkerBatch(
+          deps,
           [browser],
           join(scratchDir, `engine-worker-${browser}.json`),
           timeoutMs,
@@ -213,13 +243,16 @@ async function collectEngineWorkerProbe(
   return mergeEngineWorkerBatches(batches, NIGHTLY_BROWSERS);
 }
 
-async function collectCanariesProbe(timeoutMs: number): Promise<{
+async function collectCanariesProbe(
+  deps: ResolvedDeps,
+  timeoutMs: number,
+): Promise<{
   readonly probe: NightlyCanariesProbe;
   readonly rawReport?: unknown;
   readonly completeReportPath?: string;
 }> {
   try {
-    const res = await runSubprocess(
+    const res = await deps.runSubprocess(
       [
         process.execPath,
         "run",
@@ -230,7 +263,7 @@ async function collectCanariesProbe(timeoutMs: number): Promise<{
         "1",
         "--statements",
       ],
-      repoRoot,
+      deps.repoRoot,
       timeoutMs,
     );
     if (res.timedOut) return { probe: emptyCanariesProbe("failed") };
@@ -251,6 +284,7 @@ async function collectCanariesProbe(timeoutMs: number): Promise<{
 }
 
 async function collectInventoryProbe(
+  deps: ResolvedDeps,
   timeoutMs: number,
   canaryInfo: {
     readonly rawReport?: unknown;
@@ -269,7 +303,7 @@ async function collectInventoryProbe(
         ? ["--canaries", canaryInfo.completeReportPath]
         : []),
     ];
-    const res = await runSubprocess(args, repoRoot, timeoutMs);
+    const res = await deps.runSubprocess(args, deps.repoRoot, timeoutMs);
     if (res.exitCode !== 0 || res.timedOut) {
       return emptyInventoryProbe("failed");
     }
@@ -289,7 +323,7 @@ async function writeAtomicJson(
   await mkdir(dirname(outPath), { recursive: true });
   const tmpPath = join(
     dirname(outPath),
-    `.nightly-probes.${process.pid}.${Date.now()}.tmp`,
+    `.nightly-probes.${process.pid}.${randomUUID()}.tmp`,
   );
   try {
     await writeFile(tmpPath, `${JSON.stringify(history, null, 2)}\n`, "utf8");
@@ -301,37 +335,37 @@ async function writeAtomicJson(
 }
 
 async function collectSelectedProbes(
+  deps: ResolvedDeps,
   selected: ReadonlySet<string>,
   scratchDir: string,
   timeoutMs: number,
-): Promise<{
-  readonly wasmSize: NightlyWasmSizeProbe;
-  readonly engineWorker: NightlyEngineWorkerProbe;
-  readonly liveSites: NightlyLiveSitesProbe;
-  readonly inventory: NightlyInventoryProbe;
-  readonly canaries: NightlyCanariesProbe;
-}> {
+): Promise<
+  Pick<
+    NightlyProbeRun,
+    "wasmSize" | "engineWorker" | "liveSites" | "inventory" | "canaries"
+  >
+> {
   if (selected.has("engineWorker") || selected.has("canaries")) {
     try {
-      await ensureRuntimeBuilt(timeoutMs);
+      await ensureRuntimeBuilt(deps, timeoutMs);
     } catch {
-      // Individual probes will record failed status if runtime artifacts remain missing.
+      // Individual probes record failed status if runtime build fails.
     }
   }
   const wasmSize: NightlyWasmSizeProbe = selected.has("wasmSize")
-    ? await collectWasmSizeProbe(timeoutMs)
+    ? await collectWasmSizeProbe(deps, timeoutMs)
     : { status: "skipped", crypto: null, engine: null };
   const engineWorker: NightlyEngineWorkerProbe = selected.has("engineWorker")
-    ? await collectEngineWorkerProbe(scratchDir, timeoutMs)
+    ? await collectEngineWorkerProbe(deps, scratchDir, timeoutMs)
     : { status: "skipped", bundleGzipBytes: null, browsers: [] };
   const liveSites: NightlyLiveSitesProbe = selected.has("liveSites")
-    ? await collectLiveSitesProbe(repoRoot, timeoutMs)
+    ? await deps.collectLiveSites(deps.repoRoot, timeoutMs)
     : { status: "skipped", sites: [] };
   const canaryResult = selected.has("canaries")
-    ? await collectCanariesProbe(timeoutMs)
+    ? await collectCanariesProbe(deps, timeoutMs)
     : { probe: emptyCanariesProbe("skipped") };
   const inventory: NightlyInventoryProbe = selected.has("inventory")
-    ? await collectInventoryProbe(timeoutMs, canaryResult)
+    ? await collectInventoryProbe(deps, timeoutMs, canaryResult)
     : emptyInventoryProbe("skipped");
   return {
     wasmSize,
@@ -348,7 +382,7 @@ function buildRecordedReceipt(
 ) {
   const regressions = detectNightlyRegressions(merged.runs);
   return {
-    skipped: false,
+    skipped: false as const,
     date: run.date,
     recordedAt: run.recordedAt,
     revision: run.revision,
@@ -362,35 +396,25 @@ function buildRecordedReceipt(
       canaries: run.canaries.status,
     },
     regressionCount: regressions.length,
-    regressions: regressions.map((item) => ({
-      probe: item.probe,
-      metric: item.metric,
-      severity: item.severity,
-      detail: item.detail,
+    regressions: regressions.map(({ probe, metric, severity, detail }) => ({
+      probe,
+      metric,
+      severity,
+      detail,
     })),
   };
 }
 
-async function main(): Promise<void> {
-  const options = parseCollectNightlyProbesArgs(
-    process.argv.slice(2),
-    repoRoot,
-  );
-  if (options.help) {
-    console.log(COLLECT_NIGHTLY_PROBES_USAGE);
-    return;
-  }
-
+export async function runNightlyProbesCollector(
+  options: CollectNightlyProbesOptions,
+  rawDeps: NightlyCollectorDeps = {},
+) {
+  const deps = resolveDeps(rawDeps);
   const [revision, existing] = await Promise.all([
-    resolveHeadRevision(),
+    resolveHeadRevision(deps),
     loadExistingHistory(options.outPath),
   ]);
-  const hardware: NightlyHardwareInfo = {
-    platform: process.platform,
-    arch: process.arch,
-    cpuModel: sanitizeCpuModel(cpus()[0]?.model),
-  };
-  assertMatchingHardware(existing, hardware);
+  assertMatchingHardware(existing, deps.hardware);
 
   if (
     existing &&
@@ -401,63 +425,72 @@ async function main(): Promise<void> {
       options.probes,
     )
   ) {
-    const refreshedAt = new Date().toISOString();
+    const refreshedAt = new Date(deps.now()).toISOString();
     await writeAtomicJson(
       options.outPath,
       touchNightlyProbesHistory(existing, refreshedAt),
     );
-    const receipt = {
-      skipped: true,
-      reason: "revision-unchanged",
+    return {
+      skipped: true as const,
+      reason: "revision-unchanged" as const,
       revision,
       generatedAt: refreshedAt,
     };
-    console.log(
-      options.json
-        ? JSON.stringify(receipt)
-        : `Skipped nightly probes: HEAD ${revision.slice(0, 9)} already recorded (refreshed generatedAt).`,
-    );
-    return;
   }
 
   const scratchDir = await mkdtemp(join(tmpdir(), "tearleads-nightly-probes-"));
   try {
     const probes = await collectSelectedProbes(
+      deps,
       new Set(options.probes),
       scratchDir,
       options.timeoutMs,
     );
-    const recordedAt = computeNextRecordedAt(existing);
+    // Re-read immediately before merging so concurrent runs do not silently overwrite each other.
+    const latestExisting = await loadExistingHistory(options.outPath);
+    assertMatchingHardware(latestExisting, deps.hardware);
+    const recordedAt = computeNextRecordedAt(latestExisting, deps.now());
     const run: NightlyProbeRun = {
       date: recordedAt.slice(0, 10),
       recordedAt,
       revision,
-      status: computeRunStatus([
-        probes.wasmSize.status,
-        probes.engineWorker.status,
-        probes.liveSites.status,
-        probes.inventory.status,
-        probes.canaries.status,
-      ]),
+      status: computeRunStatus(
+        NIGHTLY_PROBE_NAMES.map((name) => probes[name].status),
+      ),
       ...probes,
     };
     const merged = mergeNightlyProbesHistory(
-      existing,
+      latestExisting,
       run,
-      hardware,
+      deps.hardware,
       recordedAt,
     );
     await writeAtomicJson(options.outPath, merged);
-
-    const receipt = buildRecordedReceipt(run, merged);
-    console.log(
-      options.json
-        ? JSON.stringify(receipt)
-        : `Recorded nightly probe run ${run.date} (${run.revision.slice(0, 9)}, status=${run.status}, runs=${merged.runs.length}, regressions=${receipt.regressionCount}).`,
-    );
+    return buildRecordedReceipt(run, merged);
   } finally {
     await rm(scratchDir, { recursive: true, force: true });
   }
 }
 
-await main();
+async function main(): Promise<void> {
+  const options = parseCollectNightlyProbesArgs(
+    process.argv.slice(2),
+    defaultRepoRoot,
+  );
+  if (options.help) {
+    console.log(COLLECT_NIGHTLY_PROBES_USAGE);
+    return;
+  }
+  const receipt = await runNightlyProbesCollector(options);
+  console.log(
+    options.json
+      ? JSON.stringify(receipt)
+      : receipt.skipped
+        ? `Skipped nightly probes: HEAD ${receipt.revision.slice(0, 9)} already recorded (refreshed generatedAt).`
+        : `Recorded nightly probe run ${receipt.date} (${receipt.revision.slice(0, 9)}, status=${receipt.status}, runs=${receipt.runCount}, regressions=${receipt.regressionCount}).`,
+  );
+}
+
+if (import.meta.main) {
+  await main();
+}

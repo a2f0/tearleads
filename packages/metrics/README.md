@@ -152,9 +152,14 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
     production site load (`tearleads.com` and `app.tearleads.com`), and
     inventory / request-canary drift. Recorded with
     `bun run metrics:nightly-probes` (`--out`, `--force`, `--probes`,
-    `--timeout-ms`, `--json`), which skips unchanged `HEAD` revisions unless
-    `--force` is set, isolates each sub-probe with explicit timeouts, and
-    strips hostnames, usernames, and local paths before atomic writes.
+    `--timeout-ms`, `--json`; relative `--out` resolves against `INIT_CWD` or
+    the repository root), which skips unchanged `HEAD` revisions after a prior
+    `ok` run covering the selected probes (refreshing `generatedAt`; pass
+    `--force` or `--force --probes liveSites` to re-measure production sites
+    without a new commit), rebuilds runtime artifacts via `build:runtime`
+    before `engineWorker`/`canaries`, isolates each sub-probe with explicit
+    timeouts, and strips hostnames, usernames, and local paths before atomic
+    writes.
     Step regressions flag WASM / worker bundle gzip (+2% or +20 KB),
     engine-worker median latency (+15%), live-site ready median (+20%) or
     transferred bytes (+10%), inventory canary budget violations (`> 0`), and

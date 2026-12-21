@@ -24,13 +24,6 @@ function cloneHistory(history: NightlyProbesHistory): NightlyProbesHistory {
   return JSON.parse(JSON.stringify(history)) as NightlyProbesHistory;
 }
 
-function makeRun(
-  base: NightlyProbeRun,
-  patch: Partial<NightlyProbeRun>,
-): NightlyProbeRun {
-  return { ...base, ...patch };
-}
-
 describe("nightly-probes closed-schema loader", () => {
   test("parses v1 fixture, accepts empty runs, and validates freshness", async () => {
     const history = await loadNightlyProbes(fixturePath);
@@ -258,13 +251,14 @@ describe("detectNightlyRegressions", () => {
     const latest = history.runs[2];
     const prev = history.runs[0];
     if (!latest || !prev) throw new Error("expected runs");
-    const improved = makeRun(latest, {
+    const improved: NightlyProbeRun = {
+      ...latest,
       wasmSize: {
         status: "ok",
         crypto: { rawBytes: 1_000_000, gzipBytes: 380_000, topCrates: [] },
         engine: { rawBytes: 6_000_000, gzipBytes: 2_000_000, topCrates: [] },
       },
-    });
+    };
     expect(detectNightlyRegressions([prev, improved])).toEqual([]);
   });
 
@@ -403,7 +397,7 @@ describe("renderNightlyProbesSection", () => {
   test("renders clean watch panel, regression alerts, and empty state without fetch()", async () => {
     const history = await loadNightlyProbes(fixturePath);
     const html = renderNightlyProbesSection(history);
-    for (const id of [
+    const expectedIds = [
       "nightly-probes",
       "nightly-probes-meta",
       "nightly-probes-alerts",
@@ -419,9 +413,8 @@ describe("renderNightlyProbesSection", () => {
       "nightly-probes-live-sites-table",
       "nightly-probes-inventory",
       "nightly-probes-history",
-    ]) {
-      expect(html).toContain(`id="${id}"`);
-    }
+    ];
+    expect(expectedIds.every((id) => html.includes(`id="${id}"`))).toBe(true);
     expect(html).toContain("Automated Nightly Watch · Fixed Hardware");
     expect(html).toContain("No regressions detected");
     expect(html).toContain("Apple M2 Pro");
@@ -455,8 +448,7 @@ describe("renderNightlyProbesSection", () => {
     const emptyHtml = renderNightlyProbesSection({ ...history, runs: [] });
     expect(emptyHtml).toContain("No nightly probe runs recorded yet");
 
-    // Partial probe runs omit missing secondary series instead of plotting false zeros.
-    const partial = parseNightlyProbesHistory({
+    const partialHtml = renderNightlyProbesSection({
       ...history,
       runs: [
         {
@@ -484,8 +476,21 @@ describe("renderNightlyProbesSection", () => {
         },
       ],
     });
-    const partialHtml = renderNightlyProbesSection(partial);
     expect(partialHtml).not.toContain("cb-line-secondary");
     expect(partialHtml).not.toContain("0 (1 fail)");
+    expect(partialHtml).toContain("Failed probes: wasmSize");
+
+    const quietFailHtml = renderNightlyProbesSection({
+      ...history,
+      runs: [
+        {
+          ...lastRun,
+          status: "partial",
+          wasmSize: { status: "failed", crypto: null, engine: null },
+        },
+      ],
+    });
+    expect(quietFailHtml).not.toContain("No regressions detected");
+    expect(quietFailHtml).toContain("Probe failures (wasmSize)");
   });
 });
