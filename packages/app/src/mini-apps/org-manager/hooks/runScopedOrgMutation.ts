@@ -2,6 +2,7 @@ import { runAfterBusyPaint } from "../../../components/mini-app/MiniAppLayout";
 import { setUnknownError } from "../refresh";
 
 interface ScopedOrgMutationInput {
+  readonly formatError?: ((error: unknown) => string) | undefined;
   readonly isOperationActive: (organizationId: string) => boolean;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly operationOrganizationId: string;
@@ -30,7 +31,11 @@ export async function runScopedOrgMutation(
   } catch (error) {
     if (isOperationActive(operationOrganizationId)) {
       input.logError("Organization mutation failed", error);
-      setUnknownError(input.setError, error);
+      if (input.formatError) {
+        input.setError(input.formatError(error));
+      } else {
+        setUnknownError(input.setError, error);
+      }
     }
   } finally {
     if (isOperationActive(operationOrganizationId)) {

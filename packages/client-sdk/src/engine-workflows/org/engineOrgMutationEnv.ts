@@ -5,6 +5,7 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { OrganizationDirectoryAndGroups } from "../../client";
+import { PrincipalMutationOutcomeUnknownError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
@@ -172,6 +173,14 @@ export function assertJournalCommitted(
     if (isPlainRecord(response)) return response;
   }
   const errMsg = readNonEmptyString(readRecordField(outcome, "error"));
+  if (
+    readRecordField(outcome, "outcome") === "outcome_unknown" ||
+    readRecordField(outcome, "serverMayHaveCommitted") === true
+  ) {
+    throw new PrincipalMutationOutcomeUnknownError(
+      errMsg ? { cause: new Error(errMsg) } : undefined,
+    );
+  }
   throw new Error(errMsg ?? fallbackMessage);
 }
 

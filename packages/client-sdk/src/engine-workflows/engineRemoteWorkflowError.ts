@@ -1,4 +1,6 @@
 import { errorMessage as unknownErrorMessage } from "../data/shared/errorMessage";
+import { EngineLostError } from "../sqlite/engine-worker/engineLostError";
+import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 
 export class EngineRemoteWorkflowError extends Error {
   readonly errorCode: string | null;
@@ -34,6 +36,21 @@ export function isEngineSyncHttpBusyError(error: unknown): boolean {
   return (
     message.includes("sync_http_busy") ||
     message.includes("another sync HTTP operation is already in flight")
+  );
+}
+
+/**
+ * Whether a failed remote workflow may already have committed on the server:
+ * the engine flagged `serverMayHaveCommitted`, the client stopped waiting while
+ * the engine kept running (`WorkflowTimeoutError`), or the engine worker or tab
+ * was lost mid-flight (`EngineLostError`).
+ */
+export function isRemoteWorkflowOutcomeAmbiguous(error: unknown): boolean {
+  return (
+    (error instanceof EngineRemoteWorkflowError &&
+      error.serverMayHaveCommitted) ||
+    error instanceof WorkflowTimeoutError ||
+    error instanceof EngineLostError
   );
 }
 

@@ -7,7 +7,7 @@ use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::session_state::InstalledBlobEncryption;
+use crate::session_state::SyncHostDeps;
 use crate::sync_http_slots::MEMBERSHIPS_READ_MODEL;
 use crate::sync_memberships::load_org_pauses_from_storage;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -16,7 +16,7 @@ impl WasmSyncRuntime {
     pub(crate) fn pump_effects<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         effects: &mut Vec<HostEffect>,
     ) {
         let now_ms = host.now_ms();
@@ -43,7 +43,7 @@ impl WasmSyncRuntime {
             load_org_pauses_from_storage(&mut storage, &mut self.engine);
         }
         if self.admits_background(BackgroundPass::Other, None, now_ms) {
-            self.start_background_pass(host, blob_encryption, now_ms, effects);
+            self.start_background_pass(host, sync_deps, now_ms, effects);
         } else if self.admits_background(BackgroundPass::Discovery, None, now_ms) {
             self.try_admit_discovery_lane(host, now_ms, effects);
         }
@@ -54,7 +54,7 @@ impl WasmSyncRuntime {
     fn start_background_pass<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -78,7 +78,7 @@ impl WasmSyncRuntime {
             self.try_start_background_memberships_refresh(now_ms, effects);
         }
         if idle(self) {
-            self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
+            self.try_admit_next_lane(host, sync_deps, now_ms, effects);
         }
         self.start_pending_leave_request_checks(host, now_ms, effects);
     }

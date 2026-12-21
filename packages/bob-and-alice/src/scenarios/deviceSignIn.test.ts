@@ -165,6 +165,21 @@ test("an enrolled install shares, edits, and revokes like any other", async () =
   expectNoSecurityIncidents(world);
 }, 300_000);
 
+async function openEnrolledPair(
+  currentWorld: World,
+  alice: Awaited<ReturnType<World["register"]>>,
+) {
+  const laptop = await currentWorld.restartDevice(alice);
+  const phone = await currentWorld.restartDevice(
+    alice,
+    await currentWorld.newDevice(alice),
+  );
+  const laptopId = (await currentSession(laptop)).deviceId;
+  const phoneId = (await currentSession(phone)).deviceId;
+  if (!laptopId || !phoneId) throw new Error("expected device sessions");
+  return { laptop, laptopId, phone, phoneId };
+}
+
 test("a removed device loses its session and its device key", async () => {
   world = await World.create();
   const alice = await world.register("alice");
@@ -175,11 +190,10 @@ test("a removed device loses its session and its device key", async () => {
   await world.shareWithUser(alice, folder, bob);
 
   // Two installs of Alice's, each signed in with its own device key.
-  const laptop = await world.restartDevice(alice);
-  const phone = await world.restartDevice(alice, await world.newDevice(alice));
-  const laptopId = (await currentSession(laptop)).deviceId;
-  const phoneId = (await currentSession(phone)).deviceId;
-  if (!laptopId || !phoneId) throw new Error("expected device sessions");
+  const { laptop, laptopId, phone, phoneId } = await openEnrolledPair(
+    world,
+    alice,
+  );
   expect(await laptop.sdk.devices.list()).toMatchObject([
     { deviceId: laptopId, isThisInstall: true },
     { deviceId: phoneId, isThisInstall: false },
@@ -217,3 +231,209 @@ test("a removed device loses its session and its device key", async () => {
   alice.devices.splice(alice.devices.indexOf(phone), 1);
   expectNoSecurityIncidents(world);
 }, 300_000);
+
+test("a removed install re-enrolls with fresh keys after an explicit root-key sign-in", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const folder = await world.createFolder(alice, world.root(alice), "Private");
+  const document = await world.createDocument(alice, folder, "before removal");
+
+  const { laptop, laptopId, phone, phoneId } = await openEnrolledPair(
+    world,
+    alice,
+  );
+  await expect(phone.sdk.devices.remove(phoneId)).resolves.toEqual({
+    status: "removed",
+    thisInstall: true,
+  });
+  await world.editDocument(alice, document, "after rotation", laptop);
+
+  // Ordinary login fails closed because this install's stored enrollment is `removed`.
+  expect(await phone.sdk.session.login()).toBe(false);
+
+  // Explicitly signing back in with the root key re-enrolls the install with
+  // fresh device keys (`allow_recovery_replacement = true`).
+  const fingerprint = phone.sdk.identity.signingFingerprint;
+  if (!fingerprint) throw new Error("expected root fingerprint");
+  const challengeRes = await fetch(`${phone.transport.origin}/auth/challenge`, {
+    body: JSON.stringify({ fingerprint }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  });
+  expect(challengeRes.status).toBe(200);
+  const { challenge } = (await challengeRes.json()) as { challenge: string };
+  expect(await phone.sdk.session.login(challenge)).toBe(true);
+
+  const devicesAfter = await laptop.sdk.devices.list();
+  expect(devicesAfter).toHaveLength(2);
+  const reEnrolled = devicesAfter.find((d) => d.deviceId !== laptopId);
+  if (!reEnrolled) throw new Error("expected re-enrolled device");
+  expect(reEnrolled.deviceId).not.toBe(phoneId);
+
+  const restartedPhone = await world.restartDevice(alice, phone);
+  expect((await currentSession(restartedPhone)).deviceId).toBe(
+    reEnrolled.deviceId,
+  );
+  await until(
+    async () =>
+      (await readText(
+        restartedPhone,
+        world?.documentRef(document) ?? never(),
+      )) === "after rotation",
+    "re-enrolled install reads post-rotation edit",
+  );
+  expectNoSecurityIncidents(world);
+}, 300_000);
+
+function overrideDeviceStatePut(
+  device: Device,
+  maxOverrides: number,
+  status: number,
+  body: Record<string, string>,
+): () => number {
+  let count = 0;
+  device.transport.overrideResponses(
+    (req) => req.method === "PUT" && req.path === "/auth/device-state",
+    () => {
+      if (count >= maxOverrides) return null;
+      count += 1;
+      return new Response(JSON.stringify(body), {
+        headers: { "content-type": "application/json" },
+        status,
+      });
+    },
+  );
+  return () => count;
+}
+
+async function withFailedEnrollmentDevice(
+  currentWorld: World,
+  alice: Awaited<ReturnType<World["register"]>>,
+  input: {
+    readonly body: Record<string, string>;
+    readonly label: string;
+    readonly maxOverrides: number;
+    readonly status: number;
+  },
+  run: (device: Device, attempts: () => number) => Promise<void>,
+) {
+  const device = await currentWorld.openBlankDevice(input.label);
+  try {
+    const attempts = overrideDeviceStatePut(
+      device,
+      input.maxOverrides,
+      input.status,
+      input.body,
+    );
+    await device.sdk.identity.setKeyPairs(alice.keys);
+    expect(await device.sdk.session.login()).toBe(true);
+    expect(attempts()).toBe(1);
+    await run(device, attempts);
+  } finally {
+    device.dispose();
+  }
+}
+
+async function expectDeferredInstallEnrolls(
+  laptop: Device,
+  phone: Device,
+  expectedCount: number,
+  label: string,
+) {
+  await until(
+    () =>
+      phone.transport.history.some(
+        (req) =>
+          req.method === "PUT" &&
+          req.path === "/auth/device-state" &&
+          typeof req.status === "number" &&
+          req.status >= 200 &&
+          req.status < 300,
+      ),
+    label,
+  );
+  await until(
+    async () =>
+      (await phone.sdk.devices.list()).some((device) => device.isThisInstall),
+    `${label} (local enrollment persisted)`,
+  );
+  expect((await laptop.sdk.devices.list()).length).toBe(expectedCount);
+}
+
+test("a failed initial enrollment retries in the same session, and a permanent refusal does not", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const [laptop] = alice.devices;
+  if (!laptop) throw new Error("alice has no device");
+
+  // Case 1a: initial PUT /auth/device-state fails transiently (503). Without
+  // toggling the network or signing in again, the 5-second backoff timer
+  // retries automatically in the same session and enrolls the second install.
+  await withFailedEnrollmentDevice(
+    world,
+    alice,
+    {
+      body: { error: "temporary outage" },
+      label: "alice-enroll-backoff",
+      maxOverrides: 1,
+      status: 503,
+    },
+    async (backoffPhone) => {
+      expect((await laptop.sdk.devices.list()).length).toBe(1);
+      await expectDeferredInstallEnrolls(
+        laptop,
+        backoffPhone,
+        2,
+        "transiently failed enrollment to complete on backoff timer",
+      );
+    },
+  );
+
+  // Case 1b: initial PUT /auth/device-state fails transiently (503), then
+  // connectivity drops and returns before the 5-second timer elapses ->
+  // deferred enrollment retries immediately on network return.
+  await withFailedEnrollmentDevice(
+    world,
+    alice,
+    {
+      body: { error: "temporary outage" },
+      label: "alice-enroll-retry",
+      maxOverrides: 1,
+      status: 503,
+    },
+    async (transientPhone) => {
+      expect((await laptop.sdk.devices.list()).length).toBe(2);
+      transientPhone.sdk.network.setOnline(false);
+      transientPhone.sdk.network.setOnline(true);
+      await expectDeferredInstallEnrolls(
+        laptop,
+        transientPhone,
+        3,
+        "transiently failed enrollment to complete on network return",
+      );
+    },
+  );
+
+  // Case 2: initial PUT /auth/device-state gets a permanent 403 refusal.
+  // A network return does not retry it (bounded timer silence is covered by
+  // `engineEnrollmentRetry.test.ts`).
+  await withFailedEnrollmentDevice(
+    world,
+    alice,
+    {
+      body: { code: "forbidden", error: "permanent refusal" },
+      label: "alice-enroll-refused",
+      maxOverrides: Number.POSITIVE_INFINITY,
+      status: 403,
+    },
+    async (refusedPhone, attempts) => {
+      refusedPhone.sdk.network.setOnline(false);
+      refusedPhone.sdk.network.setOnline(true);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(attempts()).toBe(1);
+      expect((await laptop.sdk.devices.list()).length).toBe(3);
+    },
+  );
+
+  expectNoSecurityIncidents(world);
+}, 240_000);

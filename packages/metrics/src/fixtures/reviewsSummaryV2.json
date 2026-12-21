@@ -1,0 +1,488 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T12:00:00.000Z",
+  "newestEventAt": "2026-12-18T11:30:00.000Z",
+  "repositories": ["a2f0/agent-tool", "a2f0/tearleads"],
+  "agentToolVersionCoverage": {
+    "liveRuns": 10,
+    "liveWithVersion": 10,
+    "versions": {
+      "0.1.104": 10
+    }
+  },
+  "totals": {
+    "runs": 15,
+    "liveRuns": 10,
+    "backfillRuns": 5,
+    "reviewed": 12,
+    "blocking": 3,
+    "failed": 2,
+    "abandoned": 1,
+    "inProgress": 0,
+    "carried": 2,
+    "matchedPrs": 4,
+    "totalCostUsd": 2.45,
+    "usage": {
+      "runsWithUsage": 8,
+      "inputTokens": 410000,
+      "outputTokens": 52000,
+      "cacheReadTokens": 1230000,
+      "cacheCreationTokens": 96000
+    }
+  },
+  "groups": [
+    {
+      "reviewer": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "runs": 10,
+      "liveRuns": 8,
+      "backfillRuns": 2,
+      "reviewed": 9,
+      "blocking": 2,
+      "failed": 1,
+      "abandoned": 0,
+      "p50DurationMs": 82000,
+      "p90DurationMs": 145000,
+      "maxDurationMs": 160000,
+      "durationCount": 8,
+      "totalCostUsd": 2.45,
+      "usage": {
+        "runsWithUsage": 8,
+        "inputTokens": 410000,
+        "outputTokens": 52000,
+        "cacheReadTokens": 1230000,
+        "cacheCreationTokens": 96000
+      }
+    },
+    {
+      "reviewer": "agy",
+      "model": null,
+      "effort": "high",
+      "runs": 5,
+      "liveRuns": 2,
+      "backfillRuns": 3,
+      "reviewed": 3,
+      "blocking": 1,
+      "failed": 1,
+      "abandoned": 1,
+      "p50DurationMs": 120000,
+      "p90DurationMs": 150000,
+      "maxDurationMs": 150000,
+      "durationCount": 2,
+      "totalCostUsd": null,
+      "usage": {
+        "runsWithUsage": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      }
+    }
+  ],
+  "daily": [
+    {
+      "date": "2026-12-17",
+      "runs": 6,
+      "liveRuns": 3,
+      "backfillRuns": 3,
+      "reviewed": 5,
+      "blocking": 2,
+      "failed": 1,
+      "abandoned": 0
+    },
+    {
+      "date": "2026-12-18",
+      "runs": 9,
+      "liveRuns": 7,
+      "backfillRuns": 2,
+      "reviewed": 7,
+      "blocking": 1,
+      "failed": 1,
+      "abandoned": 1
+    }
+  ],
+  "failuresByReason": {
+    "timeout": 1,
+    "quota": 1
+  },
+  "blockingByRound": [
+    {
+      "round": 1,
+      "prs": 4,
+      "runs": 5,
+      "reviewed": 5,
+      "blockingRuns": 2,
+      "blockingPrs": 2
+    },
+    {
+      "round": 2,
+      "prs": 2,
+      "runs": 2,
+      "reviewed": 2,
+      "blockingRuns": 0,
+      "blockingPrs": 0
+    }
+  ],
+  "recentPrs": [
+    {
+      "repo": "a2f0/tearleads",
+      "number": 4077,
+      "url": "https://github.com/a2f0/tearleads/pull/4077",
+      "state": "MERGED",
+      "createdAt": "2026-12-18T09:00:00.000Z",
+      "mergedAt": "2026-12-18T11:30:00.000Z",
+      "rounds": 2,
+      "runs": 2,
+      "carried": 1,
+      "finalVerdict": "MINOR",
+      "reviewers": ["claude"],
+      "hasBackfill": false,
+      "lastReviewedAt": "2026-12-18T11:20:00.000Z"
+    },
+    {
+      "repo": "a2f0/agent-tool",
+      "number": 112,
+      "url": "https://github.com/a2f0/agent-tool/pull/112",
+      "state": "MERGED",
+      "createdAt": "2026-12-17T10:00:00.000Z",
+      "mergedAt": "2026-12-17T14:00:00.000Z",
+      "rounds": 1,
+      "runs": 1,
+      "carried": 0,
+      "finalVerdict": "SUGGESTION",
+      "reviewers": ["agy"],
+      "hasBackfill": true,
+      "lastReviewedAt": "2026-12-17T13:45:00.000Z"
+    }
+  ],
+  "callerReviewerMatrix": [
+    {
+      "requestedBy": "claude",
+      "reviewer": "agy",
+      "runs": 2,
+      "reviewed": 1,
+      "blocking": 0,
+      "failed": 0,
+      "medianRounds": 1
+    },
+    {
+      "requestedBy": "codex",
+      "reviewer": "claude",
+      "runs": 2,
+      "reviewed": 2,
+      "blocking": 0,
+      "failed": 0,
+      "medianRounds": null
+    },
+    {
+      "requestedBy": "hermes",
+      "reviewer": "claude",
+      "runs": 5,
+      "reviewed": 4,
+      "blocking": 2,
+      "failed": 1,
+      "medianRounds": 1.5
+    },
+    {
+      "requestedBy": "omp",
+      "reviewer": "claude",
+      "runs": 1,
+      "reviewed": 1,
+      "blocking": 0,
+      "failed": 0,
+      "medianRounds": null
+    },
+    {
+      "requestedBy": "unknown",
+      "reviewer": "agy",
+      "runs": 3,
+      "reviewed": 2,
+      "blocking": 1,
+      "failed": 1,
+      "medianRounds": null
+    },
+    {
+      "requestedBy": "unknown",
+      "reviewer": "claude",
+      "runs": 2,
+      "reviewed": 2,
+      "blocking": 0,
+      "failed": 0,
+      "medianRounds": null
+    }
+  ],
+  "byDiffSize": [
+    {
+      "bucket": "xs",
+      "runs": 2,
+      "reviewed": 2,
+      "blocking": 0,
+      "failed": 0,
+      "p50DurationMs": 70000,
+      "p90DurationMs": 70000,
+      "msPerKib": 12.4,
+      "usdPerKib": 0.01953
+    },
+    {
+      "bucket": "s",
+      "runs": 4,
+      "reviewed": 3,
+      "blocking": 0,
+      "failed": 1,
+      "p50DurationMs": 60000,
+      "p90DurationMs": 90000,
+      "msPerKib": 4.1,
+      "usdPerKib": 0.00488
+    },
+    {
+      "bucket": "m",
+      "runs": 4,
+      "reviewed": 2,
+      "blocking": 0,
+      "failed": 1,
+      "p50DurationMs": 82000,
+      "p90DurationMs": 120000,
+      "msPerKib": 1.3,
+      "usdPerKib": 0.00122
+    },
+    {
+      "bucket": "l",
+      "runs": 1,
+      "reviewed": 1,
+      "blocking": 1,
+      "failed": 0,
+      "p50DurationMs": 145000,
+      "p90DurationMs": 145000,
+      "msPerKib": 0.7,
+      "usdPerKib": null
+    },
+    {
+      "bucket": "xl",
+      "runs": 2,
+      "reviewed": 2,
+      "blocking": 1,
+      "failed": 0,
+      "p50DurationMs": 150000,
+      "p90DurationMs": 160000,
+      "msPerKib": 0.3,
+      "usdPerKib": 0.00031
+    },
+    {
+      "bucket": "unknown",
+      "runs": 2,
+      "reviewed": 2,
+      "blocking": 1,
+      "failed": 0,
+      "p50DurationMs": null,
+      "p90DurationMs": null,
+      "msPerKib": null,
+      "usdPerKib": null
+    }
+  ],
+  "retryStats": {
+    "runsWithAttempts": 10,
+    "multiAttemptRuns": 2,
+    "recoveredRuns": 1,
+    "totalAttempts": 12
+  },
+  "turnaround": {
+    "prs": 2,
+    "p50FirstReviewToCleanMs": 8400000,
+    "p90FirstReviewToCleanMs": 13500000,
+    "medianReviewShareOfLifetime": 0.1834
+  },
+  "byRepository": [
+    {
+      "repo": "a2f0/tearleads",
+      "runs": 8,
+      "liveRuns": 6,
+      "backfillRuns": 2,
+      "reviewed": 7,
+      "blocking": 2,
+      "failed": 1,
+      "abandoned": 0,
+      "prs": 3,
+      "totalCostUsd": 1.9
+    },
+    {
+      "repo": "a2f0/agent-tool",
+      "runs": 7,
+      "liveRuns": 4,
+      "backfillRuns": 3,
+      "reviewed": 5,
+      "blocking": 1,
+      "failed": 1,
+      "abandoned": 1,
+      "prs": 1,
+      "totalCostUsd": 0.55
+    }
+  ],
+  "runRows": [
+    [
+      "2026-12-17",
+      0,
+      "agy",
+      "high",
+      "backfill",
+      "blocking",
+      null,
+      "unknown",
+      "unknown"
+    ],
+    [
+      "2026-12-17",
+      0,
+      "agy",
+      "high",
+      "backfill",
+      "failed",
+      null,
+      "unknown",
+      "s"
+    ],
+    [
+      "2026-12-17",
+      0,
+      "agy",
+      "high",
+      "backfill",
+      "reviewed",
+      null,
+      "unknown",
+      "xs"
+    ],
+    [
+      "2026-12-17",
+      1,
+      "claude",
+      "xhigh",
+      "live",
+      "blocking",
+      145000,
+      "hermes",
+      "l"
+    ],
+    [
+      "2026-12-17",
+      1,
+      "claude",
+      "xhigh",
+      "live",
+      "reviewed",
+      82000,
+      "hermes",
+      "m"
+    ],
+    [
+      "2026-12-17",
+      1,
+      "claude",
+      "xhigh",
+      "live",
+      "reviewed",
+      60000,
+      "codex",
+      "s"
+    ],
+    [
+      "2026-12-18",
+      0,
+      "agy",
+      "high",
+      "live",
+      "abandoned",
+      120000,
+      "claude",
+      "m"
+    ],
+    [
+      "2026-12-18",
+      0,
+      "agy",
+      "high",
+      "live",
+      "reviewed",
+      150000,
+      "claude",
+      "xl"
+    ],
+    [
+      "2026-12-18",
+      1,
+      "claude",
+      "xhigh",
+      "live",
+      "blocking",
+      160000,
+      "hermes",
+      "xl"
+    ],
+    [
+      "2026-12-18",
+      1,
+      "claude",
+      "xhigh",
+      "live",
+      "failed",
+      30000,
+      "hermes",
+      "m"
+    ],
+    [
+      "2026-12-18",
+      1,
+      "claude",
+      "xhigh",
+      "live",
+      "reviewed",
+      90000,
+      "codex",
+      "s"
+    ],
+    [
+      "2026-12-18",
+      0,
+      "claude",
+      "xhigh",
+      "live",
+      "reviewed",
+      70000,
+      "hermes",
+      "xs"
+    ],
+    [
+      "2026-12-18",
+      0,
+      "claude",
+      "xhigh",
+      "live",
+      "reviewed",
+      100000,
+      "omp",
+      "m"
+    ],
+    [
+      "2026-12-18",
+      1,
+      "claude",
+      "xhigh",
+      "backfill",
+      "reviewed",
+      null,
+      "unknown",
+      "unknown"
+    ],
+    [
+      "2026-12-18",
+      1,
+      "claude",
+      "xhigh",
+      "backfill",
+      "reviewed",
+      null,
+      "unknown",
+      "s"
+    ]
+  ]
+}

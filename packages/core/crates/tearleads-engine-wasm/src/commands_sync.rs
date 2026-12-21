@@ -9,7 +9,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
-use crate::session_state::{InstalledBlobEncryption, WasmEngineState, decode_blob_key_params};
+use crate::session_state::{SyncHostDeps, WasmEngineState, decode_blob_key_params};
 use crate::sync_effects::{
     MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
 };
@@ -32,7 +32,7 @@ fn require_sync(
 
 fn split_sync(
     state: &mut WasmEngineState,
-) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), (&'static str, String)> {
+) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), (&'static str, String)> {
     state.split_sync_mut()
 }
 
@@ -134,10 +134,10 @@ pub(crate) fn cmd_sync_refresh_root_lane<H: EngineHostCallbacks>(
     let confirm_root_child_listing = opt_bool(params, "confirmRootChildListing", false)?;
     let include_active_root_child_lane = opt_bool(params, "includeActiveRootChildLane", false)?;
     let organization_id = opt_str(params, "organizationId")?;
-    let (runtime, blob_enc) = split_sync(state)?;
+    let (runtime, mut sync_deps) = split_sync(state)?;
     let effects = runtime.refresh_root_lane(
         host,
-        blob_enc,
+        &mut sync_deps,
         confirm_root_child_listing,
         include_active_root_child_lane,
         organization_id,
@@ -149,8 +149,8 @@ pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
-    let (runtime, blob_enc) = split_sync(state)?;
-    let effects = runtime.step(host, blob_enc);
+    let (runtime, mut sync_deps) = split_sync(state)?;
+    let effects = runtime.step(host, &mut sync_deps);
     Ok(runtime.status_json(&effects))
 }
 
@@ -160,17 +160,20 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
-    let (runtime, blob_enc) = split_sync(state)?;
+    let (runtime, mut sync_deps) = split_sync(state)?;
     let max_body_bytes = if runtime.driver.is_attachment_sync_request(request_id) {
         MAX_SYNC_HTTP_BLOB_BODY_BYTES
     } else {
         MAX_SYNC_HTTP_BODY_BYTES
     };
     let (effects, workflow) = match decode_http_response(params, max_body_bytes) {
-        Ok(response) => runtime.deliver_http(host, blob_enc, request_id, Ok(response)),
-        Err((_code, message)) => {
-            runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message)))
-        }
+        Ok(response) => runtime.deliver_http(host, &mut sync_deps, request_id, Ok(response)),
+        Err((_code, message)) => runtime.deliver_http(
+            host,
+            &mut sync_deps,
+            request_id,
+            Err(PortError::Io(message)),
+        ),
     };
     let status = runtime.status_json_with_workflow(&effects, workflow.as_ref());
     if runtime.take_primary_doc_cache_dirty() {
@@ -188,8 +191,8 @@ pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
     let message = req_str(params, "message")?.to_owned();
     let err =
         crate::cmd_errors::host_http_error(message, opt_bool(params, "responseRejected", false)?);
-    let (runtime, blob_enc) = split_sync(state)?;
-    let (effects, workflow) = runtime.deliver_http(host, blob_enc, request_id, Err(err));
+    let (runtime, mut sync_deps) = split_sync(state)?;
+    let (effects, workflow) = runtime.deliver_http(host, &mut sync_deps, request_id, Err(err));
     Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 
@@ -197,8 +200,8 @@ pub(crate) fn cmd_sync_ws_open<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
-    let (runtime, blob_enc) = split_sync(state)?;
-    let effects = runtime.on_ws_open(host, blob_enc)?;
+    let (runtime, mut sync_deps) = split_sync(state)?;
+    let effects = runtime.on_ws_open(host, &mut sync_deps)?;
     Ok(runtime.status_json(&effects))
 }
 
@@ -210,8 +213,8 @@ pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
     let text = params.get("text").and_then(Value::as_str).ok_or_else(|| {
         crate::cmd_errors::err_msg("invalid_params", "missing string field 'text'")
     })?;
-    let (runtime, blob_enc) = split_sync(state)?;
-    let effects = runtime.on_ws_frame(host, blob_enc, text)?;
+    let (runtime, mut sync_deps) = split_sync(state)?;
+    let effects = runtime.on_ws_frame(host, &mut sync_deps, text)?;
     Ok(runtime.status_json(&effects))
 }
 
@@ -239,8 +242,8 @@ pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let timer_id = req_u64(params, "timerId")?;
-    let (runtime, blob_enc) = split_sync(state)?;
-    let (effects, workflow) = runtime.on_timer(host, blob_enc, timer_id);
+    let (runtime, mut sync_deps) = split_sync(state)?;
+    let (effects, workflow) = runtime.on_timer(host, &mut sync_deps, timer_id);
     Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 
@@ -269,8 +272,8 @@ pub(crate) fn cmd_sync_set_online<H: EngineHostCallbacks>(
                 "missing required boolean field 'online'".to_owned(),
             )
         })?;
-    let (runtime, blob_enc) = split_sync(state)?;
-    let (effects, workflow) = runtime.set_online(host, blob_enc, online);
+    let (runtime, mut sync_deps) = split_sync(state)?;
+    let (effects, workflow) = runtime.set_online(host, &mut sync_deps, online);
     Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 

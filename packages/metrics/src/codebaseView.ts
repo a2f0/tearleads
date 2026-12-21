@@ -5,6 +5,7 @@
 
 import { renderCleanupPasses } from "./cleanupPassesView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
+import { renderLanguagesOverTime } from "./languageMix";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
@@ -262,6 +263,7 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     `</div>`,
     renderModuleBreakdown(modules),
     renderLargestDays(history, modules),
+    renderLanguagesOverTime(history.days),
     renderLanguageBreakdown(history),
     `</div>`,
   ].join("\n");

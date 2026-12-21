@@ -106,6 +106,8 @@ ${scopeRules(scopes)}
 .filter-bar span{margin-right:auto}
 .filter-bar button{padding:2px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-muted);color:var(--ink);font:inherit;cursor:pointer}
 .filter-bar button:hover{background:var(--hover)}
+.filter-selects{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--ink-2)}
+.filter-selects select{margin-left:4px;padding:2px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
 .pill-list{display:flex;flex-wrap:wrap;gap:6px}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 7px;border:1px solid var(--line);border-radius:999px;font-size:12px;cursor:pointer;user-select:none;background:var(--bg)}
 .pill:hover{background:var(--hover)}

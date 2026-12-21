@@ -13,6 +13,7 @@ use tearleads_client::ports::{
 };
 
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort};
+use crate::editing::DocumentSessionManager;
 
 use super::SyncError;
 use super::error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
@@ -305,6 +306,8 @@ pub struct StepRuntimeDeps<'a, P: StepPorts = DynStepPorts> {
     pub rng: &'a mut P::Rng,
     /// Held projection citation cache (`knownCitations`).
     pub held_citations: &'a mut HeldProjectionCitations,
+    /// Optional live editing session manager for preserving unsaved open edits.
+    pub editing_sessions: Option<&'a mut DocumentSessionManager>,
     /// HTTP origin, Bearer token, and wall-clock timestamps.
     pub env: StepHttpEnv<'a>,
 }
@@ -460,6 +463,7 @@ where
                 crypto,
                 rng,
                 held_citations,
+                editing_sessions: None,
                 env,
             };
             advance(&mut deps, incoming.take())?

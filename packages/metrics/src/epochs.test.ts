@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { METRIC_SPECS } from "./epochDescriptors";
+import { readWireWaste, WIRE_WASTE_FIELDS } from "./epochHotspots";
 import { fieldNum, largestHydrationRow } from "./epochMetricHelpers";
 import { sharedHydrationPair } from "./epochPairPickers";
 import {
@@ -78,6 +79,20 @@ describe("epochs", () => {
     expect(span.first).toBeDefined();
     expect(span.last).toBeDefined();
     expect(span.points.length).toBe(ledger.checkpoints.length);
+  });
+
+  test("every committed checkpoint splits its redundant bytes into the wire-waste fields", async () => {
+    const ledger = await loadEpochLedger(resultsDir);
+    for (const cp of ledger.checkpoints) {
+      const waste = readWireWaste(cp);
+      expect(waste.size).toBe(WIRE_WASTE_FIELDS.length);
+      const stacked = WIRE_WASTE_FIELDS.filter((field) => field.stacked).reduce(
+        (sum, field) => sum + (waste.get(field.key) ?? 0),
+        0,
+      );
+      expect(stacked).toBe(cp.values["canaries.redundantBytes"] ?? -1);
+      expect(cp.topApiRoutes.length).toBeGreaterThan(0);
+    }
   });
 
   test("stays in sync with every canonical metric key, direction, and noise threshold in packages/performance", async () => {

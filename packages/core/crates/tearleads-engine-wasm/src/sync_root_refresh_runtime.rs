@@ -381,7 +381,7 @@ impl WasmSyncRuntime {
     pub(crate) fn refresh_root_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&crate::session_state::InstalledBlobEncryption>,
+        sync_deps: &mut crate::session_state::SyncHostDeps<'_>,
         confirm_root_child_listing: bool,
         include_active_root_child_lane: bool,
         organization_id: Option<&str>,
@@ -446,6 +446,6 @@ impl WasmSyncRuntime {
             organization_id: effective_org,
             known_root_ids,
         });
-        Ok(self.step(host, blob_encryption))
+        Ok(self.step(host, sync_deps))
     }
 }
