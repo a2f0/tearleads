@@ -1,7 +1,7 @@
 /**
  * Renders the Checkpoint Inspector: one pane per checkpoint, rendered at build
  * time and switched by the client script, each showing the scorecard metrics
- * that moved since the previous checkpoint, the formatted notes, and the
+ * that moved since the previous checkpoint, the formatted notes, the
  * wire-waste fields, and the top API route and client SQLite hotspots.
  */
 

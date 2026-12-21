@@ -159,7 +159,7 @@ function renderHitPoints(mix: LanguageMix): string {
 
 /** Stacked 100% area chart of each series' share of all code lines. */
 export function renderLanguageMixSvg(mix: LanguageMix): string {
-  if (mix.dates.length < 2) return "";
+  if (mix.dates.length < 2 || mix.series.length === 0) return "";
   let lower: readonly number[] = mix.dates.map(() => 0);
   const bands = mix.series.map((item) => {
     const upper = lower.map((pct, index) => pct + (item.shares[index] ?? 0));

@@ -98,5 +98,7 @@ describe("renderLanguagesOverTime", () => {
     expect(renderLanguagesOverTime([])).toBe("");
     expect(renderLanguageMixSvg(buildLanguageMix([]))).toBe("");
     expect(renderLanguageMixSvg(buildLanguageMix(days.slice(0, 1)))).toBe("");
+    const empty = [day("2026-01-01", {}), day("2026-01-02", {})];
+    expect(renderLanguageMixSvg(buildLanguageMix(empty))).toBe("");
   });
 });
