@@ -21,10 +21,10 @@ const IGNORED_DIRECTORY_NAMES = new Set([
   "target",
 ]);
 const IGNORED_FILE_NAMES = new Set([".DS_Store"]);
-// Matches packages/client-sdk/tsconfig.build.json exclusions so editing only a
-// workspace dependency's test files does not falsely mark its built dist stale.
-const WORKSPACE_DEP_TEST_FILE_PATTERN =
-  /\.(?:test\.tsx?|testFixtures\.ts|testUtils\.ts)$/;
+// Matches packages/client-sdk/tsconfig.build.json exclusions and non-compiled
+// Markdown docs so editing tests or READMEs does not mark built dist stale.
+const WORKSPACE_DEP_IGNORED_FILE_PATTERN =
+  /\.(?:test\.tsx?|testFixtures\.ts|testUtils\.ts|md)$/;
 
 // Inputs under packages/core that feed packages/core/pkg/native/libtearleads_native.*.
 // target/, pkg/, and TypeScript files under src/ and scripts/ are excluded so
@@ -93,10 +93,23 @@ function isNonEmptyEnvVar(value: string | undefined): boolean {
 }
 
 function canonicalPathOrResolved(targetPath: string): string {
-  try {
-    return realpathSync(targetPath);
-  } catch {
-    return resolve(targetPath);
+  const resolvedPath = resolve(targetPath);
+  const missingSegments: string[] = [];
+  let cursor = resolvedPath;
+  while (true) {
+    try {
+      const realCursor = realpathSync(cursor);
+      return missingSegments.length === 0
+        ? realCursor
+        : join(realCursor, ...missingSegments.reverse());
+    } catch {
+      const parent = dirname(cursor);
+      if (parent === cursor) {
+        return resolvedPath;
+      }
+      missingSegments.push(basename(cursor));
+      cursor = parent;
+    }
   }
 }
 
@@ -253,7 +266,7 @@ export function checkBuiltWorkspaceDepFresh(
 ): BuiltArtifactCheckResult {
   const baseDir = resolve(dep.dir);
   const srcNewest = findNewestFileInInputs(baseDir, ["src"], (fileName) =>
-    WORKSPACE_DEP_TEST_FILE_PATTERN.test(fileName),
+    WORKSPACE_DEP_IGNORED_FILE_PATTERN.test(fileName),
   );
   if (srcNewest === null) {
     // Unexpected layout — do not let the freshness guard itself break the run;
@@ -324,22 +337,31 @@ export function checkNativeCoreLibraryFresh(
         ? envLibraryPath
         : join(defaultNativeDir, nativeLibraryFileNameForPlatform(platform))),
   );
+  const isCustomLibraryPath =
+    canonicalPathOrResolved(dirname(libraryPath)) !==
+    canonicalPathOrResolved(defaultNativeDir);
 
   const libraryMtimeMs = statFileMtimeMs(libraryPath);
   if (libraryMtimeMs === null) {
-    return allowMissing
-      ? { reason: "native library absent", status: "skipped" }
-      : {
-          message: formatGuardFailure(
-            `The native @tearleads/core library is missing (${libraryPath}).`,
-            `The ${suiteName} runs its engine tests on it and does not fall back to the WASM engine.`,
-            "bun run --cwd packages/core build:native",
-            "On a fresh checkout without built WASM bundles, build the full package instead:\n  bun run --filter='@tearleads/core' build",
-            "Build it:",
-          ),
-          reason: "missing",
-          status: "failed",
-        };
+    if (!isCustomLibraryPath && allowMissing) {
+      return { reason: "native library absent", status: "skipped" };
+    }
+    const message = isCustomLibraryPath
+      ? formatGuardFailure(
+          `The configured native @tearleads/core library is missing (${libraryPath}).`,
+          `The ${suiteName} cannot load a custom native library path that does not exist.`,
+          `unset ${NATIVE_CORE_LIBRARY_PATH_ENV}`,
+          `Check ${NATIVE_CORE_LIBRARY_PATH_ENV} (or any explicit native library path override), or unset it to use packages/core/pkg/native.`,
+          "Fix the path or unset the override:",
+        )
+      : formatGuardFailure(
+          `The native @tearleads/core library is missing (${libraryPath}).`,
+          `The ${suiteName} runs its engine tests on it and does not fall back to the WASM engine.`,
+          "bun run --cwd packages/core build:native",
+          "On a fresh checkout without built WASM bundles, build the full package instead:\n  bun run --filter='@tearleads/core' build",
+          "Build it:",
+        );
+    return { message, reason: "missing", status: "failed" };
   }
 
   if (isNonEmptyEnvVar(env[PREBUILT_CORE_WASM_ENV])) {
@@ -349,10 +371,7 @@ export function checkNativeCoreLibraryFresh(
     };
   }
 
-  if (
-    canonicalPathOrResolved(dirname(libraryPath)) !==
-    canonicalPathOrResolved(defaultNativeDir)
-  ) {
+  if (isCustomLibraryPath) {
     return { reason: "custom native library path", status: "skipped" };
   }
 

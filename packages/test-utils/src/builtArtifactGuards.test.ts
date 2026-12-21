@@ -280,16 +280,22 @@ describe("checkNativeCoreLibraryFresh", () => {
       }),
     ).toEqual({ reason: "custom native library path", status: "skipped" });
 
-    expectGuardFailed(
-      checkNativeCoreLibraryFresh({
-        coreDir,
-        env: {
-          TEARLEADS_NATIVE_LIBRARY_PATH: join(customDir, "nonexistent.dylib"),
-        },
-        platform: "darwin",
-      }),
-      "missing",
-    );
+    // Missing custom override always fails fast (even when allowMissing: true)
+    // and points at TEARLEADS_NATIVE_LIBRARY_PATH rather than build:native.
+    for (const allowMissing of [false, true]) {
+      expectGuardFailed(
+        checkNativeCoreLibraryFresh({
+          allowMissing,
+          coreDir,
+          env: {
+            TEARLEADS_NATIVE_LIBRARY_PATH: join(customDir, "nonexistent.dylib"),
+          },
+          platform: "darwin",
+        }),
+        "missing",
+        ["TEARLEADS_NATIVE_LIBRARY_PATH"],
+      );
+    }
   });
 });
 
@@ -309,6 +315,7 @@ describe("checkBuiltWorkspaceDepFresh", () => {
 
     writeTimedFile(depDir, "dist/index.js", 20);
     writeTimedFile(depDir, "src/.DS_Store", 30);
+    writeTimedFile(depDir, "src/README.md", 35);
     writeTimedFile(depDir, "src/index.test.ts", 35);
     writeTimedFile(depDir, "src/widget.test.tsx", 35);
     writeTimedFile(depDir, "src/helper.testFixtures.ts", 35);
