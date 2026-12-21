@@ -3,13 +3,17 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "description": "Tests validate the real performance epoch ledger, rust-core benchmarks, codebase line-count and API surface datasets, the API route probe, embedded page logic, and rendered HTML/SEO output.",
+      "description": "Tests validate the real performance epoch ledger, rust-core benchmarks, codebase line-count, code health, and API surface datasets (plus the committed baselines and generated artifacts the code health readers parse), the API route probe, embedded page logic, and rendered HTML/SEO output.",
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/packages/performance/results/**",
         "$TURBO_ROOT$/packages/performance/src/epoch/descriptors.ts",
         "$TURBO_ROOT$/packages/performance/src/epoch/probeDescriptors.ts",
+        "$TURBO_ROOT$/generated/database/sqlite.json",
+        "$TURBO_ROOT$/generated/openapi.json",
         "$TURBO_ROOT$/scripts/checks/countLines.ts",
+        "$TURBO_ROOT$/scripts/checks/duplicationBaseline.json",
+        "$TURBO_ROOT$/scripts/checks/sourceShapeBaseline.json",
         "$TURBO_ROOT$/scripts/deploy/deployStagingMetrics.sh",
         "$TURBO_ROOT$/scripts/deploy/deployProductionMetrics.sh",
         "$TURBO_ROOT$/terraform/scripts/run-metrics-stack.sh",

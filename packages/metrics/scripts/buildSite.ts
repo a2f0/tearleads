@@ -11,6 +11,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
+import { loadCodeHealthHistory } from "../src/codeHealth";
 import { loadEpochLedger } from "../src/epochs";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
@@ -25,6 +26,7 @@ const resultsDir = join(repoRoot, "packages", "performance", "results");
 const rustCoreBenchmarksPath = join(resultsDir, "rust-core", "benchmarks.json");
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
+const codeHealthPath = join(packageDir, "data", "codeHealth.json");
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -56,19 +58,22 @@ export async function buildSite(): Promise<{
     REVIEWS_SUMMARY_MAX_AGE_HOURS,
   } = process.env;
   const environment = parseDeployEnvironment(PUBLIC_ENVIRONMENT);
-  const [epochs, codebase, apiSurface, rustCore, reviews] = await Promise.all([
-    loadEpochLedger(resultsDir),
-    loadCodebaseLinesHistory(codebaseLinesPath),
-    loadApiSurfaceHistory(apiSurfacePath),
-    loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-    loadOptionalReviewsSummary(
-      REVIEWS_SUMMARY_PATH,
-      REVIEWS_SUMMARY_MAX_AGE_HOURS,
-    ),
-  ]);
+  const [epochs, codebase, codeHealth, apiSurface, rustCore, reviews] =
+    await Promise.all([
+      loadEpochLedger(resultsDir),
+      loadCodebaseLinesHistory(codebaseLinesPath),
+      loadCodeHealthHistory(codeHealthPath),
+      loadApiSurfaceHistory(apiSurfacePath),
+      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+      loadOptionalReviewsSummary(
+        REVIEWS_SUMMARY_PATH,
+        REVIEWS_SUMMARY_MAX_AGE_HOURS,
+      ),
+    ]);
   const rendered = renderSite({
     epochs,
     codebase,
+    codeHealth,
     apiSurface,
     rustCore,
     reviews,

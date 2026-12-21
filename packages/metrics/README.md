@@ -57,6 +57,35 @@ The static engineering, performance, and API surface metrics site at
   changes and rejects any day whose count disagrees. When a recorded day no
   longer matches HEAD's last commit for that date, it and every later day are
   measured again, since each day's changes depend on the day before.
+- **Code health**: read from `packages/metrics/data/codeHealth.json`
+  (`schemaVersion` 1, a closed key set), which `bun run metrics:health`
+  ([`scripts/collectCodeHealth.ts`](scripts/collectCodeHealth.ts)) updates
+  incrementally from the same first-parent commit days. Daily readings come
+  straight from Git objects, with no checkout: the duplication ratchet
+  (`scripts/checks/duplicationBaseline.json`: total, directories, the five
+  largest), the source-shape baseline (over-limit files, suppressions,
+  approved `export *` barrels), the schema and contract surface (tables,
+  indexes, and migrations of the newest Drizzle Postgres snapshot, tables and
+  migrations in `generated/database/sqlite.json`, and the OpenAPI artifact's
+  operations, named schemas, and response fields with references expanded),
+  test scale (`*.test.*` files and the lines opening a `test`/`it` case, Rust
+  `#[test]`s, Playwright `*.spec.ts` files and tests), and the committed
+  `test-timings.json` tables (total, p95 file, slowest file). A reading whose
+  file did not exist yet on that day is `null`. Sampled readings check the
+  sample commit out in a temporary worktree and are cached by commit, so a
+  run measures only new samples: weekly (the last commit day of each ISO
+  week, plus the newest day) `agent-tool deslop` and `agent-tool
+  state-machines` lead counts, run with this checkout's pinned agent-tool so
+  every era is scored alike, and that commit's own
+  `bun run report:dependencies:json` topology (modules, packages, subsystems,
+  cross-package edges, largest fan-in and fan-out); and monthly (the last
+  commit day of each month, plus the newest day) the built client footprint
+  (`tearleads_wasm_bg.wasm`, `tearleads_engine_wasm.wasm`, `sqlite3.wasm`,
+  and app-web JS and CSS, raw and gzip), built with that commit's pinned Bun
+  and Rust where installed. The file records both cadences under `sampling`.
+  A command or build an old commit lacks or fails records `null` and the
+  run continues. The Codebase tab shows these as its Code Health view
+  (`#health`), beside the Lines view.
 - **Agent reviews**: optional static tab rendered when `REVIEWS_SUMMARY_PATH`
   points to the closed-schema `summary.json` generated outside Git by
   `matrix`'s nightly `bun run reviews:report` job. During deploy,
@@ -79,7 +108,7 @@ The static engineering, performance, and API surface metrics site at
   test fixtures; point `REVIEWS_SUMMARY_PATH` at one (an absolute path)
   before `bun run build:metrics` to preview either version locally.
 
-The Codebase Lines tab's module filters (every module by default) redraw its
+The Codebase tab's Lines view module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar
 chart ranks the 50 commit days that added the most code (net source and test
 lines against the previous commit day), largest first; each bar is as tall as
@@ -107,6 +136,11 @@ bun run metrics:lines                     # append new commit days, cleanup pass
 bun run metrics:lines --full              # recompute all commit days, cleanup passes, and API surface
 bun run metrics:api                       # append new API surface days only
 bun run metrics:api --full                # re-probe every commit day's API routes
+bun run metrics:health                    # append new code health days and samples
+bun run metrics:health --full             # remeasure every day and sample
+bun run metrics:health --ref origin/main  # walk a specific ref's first-parent history
+bun run metrics:health --no-footprint     # skip the build-dependent footprint samples
+bun run metrics:health --footprint weekly # sample the footprint weekly instead of monthly
 bun run metrics:lines --pr <n> --agent "<agent>" --effort "<effort>"
 bun run --filter=metrics test             # validate data, logic, and SEO output
 ```
@@ -121,8 +155,8 @@ pass) or `greenfield` (a `greenfield-reset` scrub), such as
 recorded, so title passes that way; a `chore` subject never counts as one.
 `bun run metrics:lines` measures each pass at its first parent and at its squash
 commit, prints every recorded pass with its change in code lines, and the
-Codebase Lines tab lists each pass's agent/effort attribution (when recorded)
-and source, test, and file deltas.
+Codebase tab's Lines view lists each pass's agent/effort attribution (when
+recorded) and source, test, and file deltas.
 
 When a pass's pull requests have merged:
 
@@ -145,9 +179,9 @@ When a pass's pull requests have merged:
    `scripts/deploy/deployProductionMetrics.sh --skip-terraform`, plus
    `scripts/deploy/deployStagingMetrics.sh --skip-terraform` while staging
    runs (requires a fresh external reviews summary from matrix's
-   `bun run reviews:report`, or pass `--without-reviews`), and check the live
-   Codebase Lines tab shows the passes and the API Surface tab shows the latest
-   commit day.
+   `bun run reviews:report`, or pass `--without-reviews`), and check that the
+   live Codebase tab's Lines view shows the passes and the API Surface tab
+   shows the latest commit day.
 
 ## Deployment
 

@@ -8,6 +8,8 @@ import { apiSurfaceTabLabel, renderApiSurfaceView } from "./apiSurfaceView";
 import { buildClientScript } from "./clientScript";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
+import type { CodeHealthHistory } from "./codeHealthTypes";
+import { codeHealthSummary, renderCodeHealthView } from "./codeHealthView";
 import type { EpochLedger } from "./epochs";
 import { renderEpochsView } from "./epochsView";
 import type { ReviewsSummary } from "./reviewsTypes";
@@ -47,6 +49,7 @@ const DESCRIPTION =
 export interface RenderSiteInput {
   readonly epochs: EpochLedger;
   readonly codebase: CodebaseLinesHistory;
+  readonly codeHealth?: CodeHealthHistory | undefined;
   readonly apiSurface: ApiSurfaceHistory;
   readonly rustCore: RustCoreBenchmarkLedger;
   readonly reviews?: ReviewsSummary | undefined;
@@ -109,9 +112,24 @@ function joinClauses(clauses: readonly string[]): string {
   return `${clauses.slice(0, -1).join(", ")}, and ${clauses.at(-1)}`;
 }
 
+/** The Codebase tab: Lines and Code Health views behind one sub-navigation. */
+function renderCodebaseViews(
+  linesHtml: string,
+  codeHealth: CodeHealthHistory | undefined,
+): string {
+  if (!codeHealth) return linesHtml;
+  return [
+    `<div class="section-codebase">`,
+    `<nav class="scope-bar" aria-label="Codebase views"><label for="view-lines" class="scope-tab"><span>Lines</span><small>source, tests, languages</small></label><label for="view-health" class="scope-tab"><span>Code Health</span><small>ratchets, schema, tests, topology</small></label></nav>`,
+    `<div class="view-pane-lines">${linesHtml}</div>`,
+    `<div class="view-pane-health">${renderCodeHealthView(codeHealth)}</div>`,
+    `</div>`,
+  ].join("\n");
+}
+
 function renderIndexPage(input: RenderSiteInput): string {
   const epochsRendered = renderEpochsView(input.epochs);
-  const codebaseHtml = renderCodebaseView(input.codebase);
+  const codebaseHtml = renderCodebaseView(input.codebase, !input.codeHealth);
   const styles = renderStyles(epochsRendered.scopes);
   const latestEpoch = input.epochs.epochs.at(-1);
   const latestDay = input.codebase.days.at(-1);
@@ -134,9 +152,13 @@ function renderIndexPage(input: RenderSiteInput): string {
     latestApiDay
       ? `${formatNumber(latestApiDay.endpoints)} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
       : "",
+    input.codeHealth ? codeHealthSummary(input.codeHealth) : "",
     input.reviews ? reviewsSubtitleClause(input.reviews) : "",
   ].filter(Boolean);
   const subtitle = `Tracking ${joinClauses(clauses)}.`;
+  const codebaseViewRadios = input.codeHealth
+    ? '\n<input type="radio" class="scope-radio view-radio" name="codebase-view" id="view-lines" checked>\n<input type="radio" class="scope-radio view-radio" name="codebase-view" id="view-health">'
+    : "";
   const reviewsRadio = input.reviews
     ? '\n<input type="radio" class="tab-radio" name="primary-tab" id="tab-reviews">'
     : "";
@@ -159,7 +181,7 @@ ${renderHead(input.environment, styles)}
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-epochs" checked>
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-core">
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-codebase">
-<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${reviewsRadio}
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${reviewsRadio}${codebaseViewRadios}
 ${epochsRendered.radios}
 <div class="shell">
 <header class="topbar">
@@ -179,16 +201,16 @@ ${epochsRendered.radios}
 <nav class="primary-tabs" aria-label="Metric sections">
 <label for="tab-epochs" class="primary-tab">Performance Epochs (${input.epochs.checkpoints.length})</label>
 <label for="tab-core" class="primary-tab">${escapeHtml(rustCoreTabLabel(input.rustCore))}</label>
-<label for="tab-codebase" class="primary-tab">Codebase Lines (${input.codebase.days.length} days)</label>
+<label for="tab-codebase" class="primary-tab">Codebase (${input.codebase.days.length} days)</label>
 <label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${reviewsTab}
 </nav>
 ${epochsRendered.html}
 ${renderRustCoreView(input.rustCore)}
-${codebaseHtml}
+${renderCodebaseViews(codebaseHtml, input.codeHealth)}
 ${renderApiSurfaceView(input.apiSurface)}${reviewsSection}
 </main>
 <footer>
-<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, and <code>packages/metrics/data/apiSurface.json</code>.${reviewsFooterNote}</span>
+<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, <code>packages/metrics/data/codeHealth.json</code>, and <code>packages/metrics/data/apiSurface.json</code>.${reviewsFooterNote}</span>
 <span><a href="${WEBSITE_ORIGIN}/">tearleads.com</a> · <a href="${GITHUB_REPO_URL}">github.com/a2f0/tearleads</a></span>
 </footer>
 </div>
@@ -229,6 +251,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
   const lastMod = [
     input.epochs.latestRecordedAt,
     input.codebase.generatedAt,
+    ...(input.codeHealth ? [input.codeHealth.generatedAt] : []),
     input.apiSurface.generatedAt,
     input.rustCore.updatedAt,
     ...(input.reviews ? [input.reviews.generatedAt] : []),

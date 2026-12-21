@@ -12,6 +12,7 @@ import {
   nextTooltip,
   placeTooltip,
   resolveHashRoute,
+  routeRadioIds,
   stepGrid,
   sumSelectedSeries,
   type TooltipState,
@@ -176,8 +177,16 @@ describe("pageLogic state machine & pure helpers", () => {
       section: "epochs",
       checkpointKey: "e4/000-baseline",
     });
+    expect(resolveHashRoute("#health", ["e4/000-baseline"])).toEqual({
+      section: "health",
+    });
     expect(resolveHashRoute("#unknown", ["e4/000-baseline"])).toBeNull();
     const checkpoints = ["e4/000-baseline"];
+    expect(tabHashFor("view-health", null)).toBe("#health");
+    expect(tabHashFor("view-lines", null)).toBe("#codebase");
+    expect(routeRadioIds("health")).toEqual(["tab-codebase", "view-health"]);
+    expect(routeRadioIds("codebase")).toEqual(["tab-codebase", "view-lines"]);
+    expect(routeRadioIds("api")).toEqual(["tab-api"]);
     expect(tabHashFor("tab-epochs", null)).toBe("#epochs");
     expect(tabHashFor("tab-epochs", "e4/000-baseline")).toBe(
       "#e4/000-baseline",

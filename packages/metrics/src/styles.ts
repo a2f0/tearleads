@@ -50,6 +50,10 @@ main{max-width:1180px;margin:0 auto;padding:28px 20px 56px}
 #tab-epochs:checked~.shell label[for="tab-epochs"],#tab-core:checked~.shell label[for="tab-core"],#tab-codebase:checked~.shell label[for="tab-codebase"],#tab-api:checked~.shell label[for="tab-api"],#tab-reviews:checked~.shell label[for="tab-reviews"]{background:var(--accent);color:#fff;border-color:var(--accent)}
 #tab-epochs:focus-visible~.shell label[for="tab-epochs"],#tab-core:focus-visible~.shell label[for="tab-core"],#tab-codebase:focus-visible~.shell label[for="tab-codebase"],#tab-api:focus-visible~.shell label[for="tab-api"],#tab-reviews:focus-visible~.shell label[for="tab-reviews"]{outline:2px solid var(--ink);outline-offset:2px}
 .section-epochs,.section-core,.section-codebase,.section-api,.section-reviews,.scope-pane{display:none}
+#view-lines:checked~.shell .view-pane-health,#view-health:checked~.shell .view-pane-lines{display:none}
+#view-lines:checked~.shell label[for="view-lines"],#view-health:checked~.shell label[for="view-health"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#view-lines:checked~.shell label[for="view-lines"] small,#view-health:checked~.shell label[for="view-health"] small{color:var(--bg);opacity:.78}
+#view-lines:focus-visible~.shell label[for="view-lines"],#view-health:focus-visible~.shell label[for="view-health"]{outline:2px solid var(--accent);outline-offset:2px}
 ${scopeRules(scopes)}
 .scope-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 .scope-tab{display:flex;flex-direction:column;gap:1px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;font-size:13px;font-weight:600}

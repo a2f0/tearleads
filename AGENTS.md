@@ -167,6 +167,7 @@ deleted as soon as the default branch contains the new contract.
   and optional agent-review site (`metrics.tearleads.com` /
   `metrics-staging.tearleads.com`). Reads `packages/performance/results/`,
   `packages/metrics/data/codebaseLines.json`,
+  `packages/metrics/data/codeHealth.json`,
   `packages/metrics/data/apiSurface.json`, and optional
   `REVIEWS_SUMMARY_PATH` at build time; no inbound imports and
   no TypeScript imports from `packages/performance`.
