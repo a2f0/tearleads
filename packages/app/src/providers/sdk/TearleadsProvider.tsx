@@ -19,6 +19,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -279,7 +280,9 @@ function useRegisterContextCallback<T>(
   value: T | null,
 ): void {
   const register = useContext(context);
-  useEffect(() => {
+  // Register in useLayoutEffect so parent host bindings are installed before
+  // any descendant useEffect runs (including across StrictMode remounts).
+  useLayoutEffect(() => {
     if (!register) return;
     register(value);
     return () => {
@@ -314,7 +317,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
       documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
       loadDocumentFinalVoidUpdateIds: (documentId) =>
         documentFinalVoidUpdateIdsLoaderRef.current?.(documentId) ??
-        Promise.resolve([]),
+        Promise.resolve(null),
       logger: { log, logError },
       onSessionExpired: () =>
         sessionExpiredRenewerRef.current?.() ?? Promise.resolve(null),

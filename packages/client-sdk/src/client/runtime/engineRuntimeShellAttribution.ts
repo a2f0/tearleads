@@ -13,12 +13,15 @@ const MAX_RANGE_PAGES = MAX_RANGES / RANGE_PAGE_LIMIT;
 
 /**
  * Host-provided reader returning final void update IDs recorded by the active
- * verdict judge for a remote document (for example,
- * `listEngineDocumentFinalVoidUpdateIds` on the active Rust `EngineClient`).
+ * verdict judge for a remote document, or `null` when the local verdict store
+ * is unavailable (for example while the engine is opening, switching
+ * identities, or waiting on a tab lock). Returning `null` fails closed so
+ * attribution reads report unavailable rather than serving unfiltered server
+ * attribution.
  */
 export type EngineShellDocumentFinalVoidUpdateIdsLoader = (
   documentId: string,
-) => Promise<ReadonlyArray<string>>;
+) => Promise<ReadonlyArray<string> | null>;
 
 function appendCompactSegment(
   segments: DocumentEditAttributionSegmentResponse[],
@@ -52,7 +55,7 @@ function appendCompactSegment(
 async function resolveVoidUpdateIds(
   documentId: string,
   loader: EngineShellDocumentFinalVoidUpdateIdsLoader | undefined,
-): Promise<ReadonlyArray<string>> {
+): Promise<ReadonlyArray<string> | null> {
   if (!loader) return [];
   return loader(documentId);
 }
@@ -61,7 +64,8 @@ async function resolveVoidUpdateIds(
  * Loads one page of per-upload attribution ranges, removing any ranges whose
  * upload was locally judged final-void by this device and returning the active
  * final void update IDs so range readers invalidate cached history if local
- * void verdicts change.
+ * void verdicts change. Fails closed when the host's verdict reader reports
+ * the local verdict store unavailable (`null`).
  */
 export async function loadShellDocumentAttributionRanges(
   apiClient: Pick<ApiClient, "listDocumentEditAttributionRanges">,
@@ -70,14 +74,23 @@ export async function loadShellDocumentAttributionRanges(
     | EngineShellDocumentFinalVoidUpdateIdsLoader
     | undefined,
 ) {
-  const [page, voidUpdateIds] = await Promise.all([
-    apiClient.listDocumentEditAttributionRanges(query.documentId, {
+  const voidUpdateIds = await resolveVoidUpdateIds(
+    query.documentId,
+    loadFinalVoidUpdateIds,
+  );
+  if (voidUpdateIds === null) {
+    throw new Error(
+      `Edit attribution ranges were unavailable for document ${query.documentId}: local void verdicts are unavailable.`,
+    );
+  }
+  const page = await apiClient.listDocumentEditAttributionRanges(
+    query.documentId,
+    {
       cursor: query.cursor,
       expectedRevision: query.expectedRevision,
       limit: query.limit,
-    }),
-    resolveVoidUpdateIds(query.documentId, loadFinalVoidUpdateIds),
-  ]);
+    },
+  );
   if (!page) {
     throw new Error(
       `Edit attribution ranges were unavailable for document ${query.documentId}.`,
@@ -193,6 +206,9 @@ export async function loadShellDocumentEditAttribution(
     documentId,
     loadFinalVoidUpdateIds,
   );
+  if (voidUpdateIds === null) {
+    return null;
+  }
   if (voidUpdateIds.length === 0) {
     return requestKey === undefined
       ? apiClient.getDocumentEditAttribution(documentId)

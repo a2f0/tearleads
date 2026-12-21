@@ -82,7 +82,7 @@ function resolveDocumentLocalSyncStatus(input: {
   return input.hasPendingWork ? "pending" : "synced";
 }
 
-async function loadEngineLocalDocumentInfo(
+export async function loadEngineLocalDocumentInfo(
   engineClient: EngineClient,
   localId: string,
 ): Promise<{

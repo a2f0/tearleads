@@ -274,4 +274,32 @@ describe("engineRuntimeShellAttribution", () => {
     expect(truncated?.truncated).toBe(true);
     expect(truncated?.segments).toHaveLength(2_000);
   });
+
+  test("fails closed without issuing HTTP requests when the local verdict store is unavailable", async () => {
+    let compactCalls = 0;
+    let rangeCalls = 0;
+    const api = {
+      async getDocumentEditAttribution() {
+        compactCalls += 1;
+        return null;
+      },
+      async listDocumentEditAttributionRanges() {
+        rangeCalls += 1;
+        return null;
+      },
+    };
+
+    expect(
+      await loadShellDocumentEditAttribution(api, "doc-1", async () => null),
+    ).toBeNull();
+    await expect(
+      loadShellDocumentAttributionRanges(
+        api,
+        { cursor: null, documentId: "doc-1", limit: 100 },
+        async () => null,
+      ),
+    ).rejects.toThrow("local void verdicts are unavailable");
+    expect(compactCalls).toBe(0);
+    expect(rangeCalls).toBe(0);
+  });
 });

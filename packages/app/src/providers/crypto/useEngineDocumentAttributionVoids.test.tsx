@@ -6,7 +6,9 @@ import {
   type EngineClientCommandResult,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import { cleanup, render } from "@testing-library/react";
+import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { type PropsWithChildren, StrictMode, useEffect } from "react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import * as EngineProvider from "../engine/EngineProvider";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
@@ -29,7 +31,7 @@ afterEach(() => {
   for (const restore of restores.splice(0)) restore();
 });
 
-test("useEngineDocumentAttributionVoids wires TearleadsProvider attribution through listDocumentFinalVoidUpdateIds", async () => {
+function setupAttributionHarness() {
   const seenPaths: string[] = [];
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
     req: Parameters<typeof fetch>[0],
@@ -143,28 +145,80 @@ test("useEngineDocumentAttributionVoids wires TearleadsProvider attribution thro
   ];
   restores.push(...spies.map((spy) => () => spy.mockRestore()));
 
+  return { client, dispatched, seenPaths };
+}
+
+test("useEngineDocumentAttributionVoids registers before descendant useEffects and fails closed when unavailable", async () => {
+  const { client, dispatched, seenPaths } = setupAttributionHarness();
+
   let captured: Tearleads | null = null;
-  function Probe({ active }: { readonly active: EngineClient | null }) {
+  const childResults: Array<DocumentEditAttributionResponse | null> = [];
+
+  function Parent({
+    active,
+    children,
+  }: PropsWithChildren<{ readonly active: EngineClient | null }>) {
     captured = useTearleads();
     useEngineDocumentAttributionVoids(active);
+    return <>{children}</>;
+  }
+
+  function DescendantReader({ ready }: { readonly ready: boolean }) {
+    const tearleads = useTearleads();
+    useEffect(() => {
+      if (!ready) return;
+      tearleads.session.setContext({
+        authToken: "tok-1",
+        defaultOrganizationId: "org-1",
+        isAuthenticated: true,
+        organizationId: "org-1",
+        userId: TEST_USER_ALICE,
+      });
+      void tearleads.containerContents
+        .loadDocumentEditAttribution(TEST_DOC_ID)
+        .then((res) => {
+          childResults.push(res);
+        });
+    }, [ready, tearleads]);
     return null;
   }
 
+  // Under StrictMode, descendant useEffect runs on the same commit where
+  // Parent mounts with a ready client; layout registration guarantees it never
+  // observes an unregistered loader or hits the unfiltered compact endpoint.
   const view = render(
-    <TearleadsProvider>
-      <Probe active={client} />
-    </TearleadsProvider>,
+    <StrictMode>
+      <TearleadsProvider>
+        <Parent active={client}>
+          <DescendantReader ready />
+        </Parent>
+      </TearleadsProvider>
+    </StrictMode>,
   );
+
+  await waitFor(() => {
+    expect(childResults.length).toBeGreaterThanOrEqual(1);
+  });
+  for (const compact of childResults) {
+    expect(compact?.segments).toEqual([
+      {
+        authorityKind: "direct",
+        endCounter: 4,
+        peerId: "1",
+        startCounter: 0,
+        writerKeyFingerprint: TEST_FP_ALICE,
+        writerUserId: TEST_USER_ALICE,
+      },
+    ]);
+  }
+  expect(
+    seenPaths.every(
+      (path) => path === `/documents/${TEST_DOC_ID}/attribution/ranges`,
+    ),
+  ).toBe(true);
+
   if (!captured) throw new Error("Expected Tearleads context");
   const tearleads: Tearleads = captured;
-  tearleads.session.setContext({
-    authToken: "tok-1",
-    defaultOrganizationId: "org-1",
-    isAuthenticated: true,
-    organizationId: "org-1",
-    userId: TEST_USER_ALICE,
-  });
-
   const page = await tearleads.containerContents.loadDocumentAttributionRanges({
     cursor: null,
     documentId: TEST_DOC_ID,
@@ -172,35 +226,32 @@ test("useEngineDocumentAttributionVoids wires TearleadsProvider attribution thro
   });
   expect(page.items.map((item) => item.updateId)).toEqual(["upd-good"]);
   expect(page.voidUpdateIds).toEqual(["upd-void"]);
-
-  const compact =
-    await tearleads.containerContents.loadDocumentEditAttribution(TEST_DOC_ID);
-  expect(compact?.segments).toEqual([
-    {
-      authorityKind: "direct",
-      endCounter: 4,
-      peerId: "1",
-      startCounter: 0,
-      writerKeyFingerprint: TEST_FP_ALICE,
-      writerUserId: TEST_USER_ALICE,
-    },
-  ]);
-  expect(seenPaths).toEqual([
-    `/documents/${TEST_DOC_ID}/attribution/ranges`,
-    `/documents/${TEST_DOC_ID}/attribution/ranges`,
-  ]);
   expect(
-    dispatched.filter((c) => c.method === "listDocumentFinalVoidUpdateIds"),
-  ).toHaveLength(2);
+    dispatched.filter((c) => c.method === "listDocumentFinalVoidUpdateIds")
+      .length,
+  ).toBeGreaterThanOrEqual(2);
 
-  // Clearing the active engine deregisters the loader cleanly.
+  // When the active engine becomes unavailable (null), attribution fails closed
+  // with zero HTTP requests instead of serving unfiltered server attribution.
+  const pathsBeforeUnavailable = seenPaths.length;
   view.rerender(
-    <TearleadsProvider>
-      <Probe active={null} />
-    </TearleadsProvider>,
+    <StrictMode>
+      <TearleadsProvider>
+        <Parent active={null}>
+          <DescendantReader ready={false} />
+        </Parent>
+      </TearleadsProvider>
+    </StrictMode>,
   );
-  const afterDeregister =
-    await tearleads.containerContents.loadDocumentEditAttribution(TEST_DOC_ID);
-  expect(afterDeregister?.segments[0]?.writerUserId).toBe(TEST_USER_FORGER);
-  expect(seenPaths.at(-1)).toBe(`/documents/${TEST_DOC_ID}/attribution`);
+  expect(
+    await tearleads.containerContents.loadDocumentEditAttribution(TEST_DOC_ID),
+  ).toBeNull();
+  await expect(
+    tearleads.containerContents.loadDocumentAttributionRanges({
+      cursor: null,
+      documentId: TEST_DOC_ID,
+      limit: 100,
+    }),
+  ).rejects.toThrow("local void verdicts are unavailable");
+  expect(seenPaths.length).toBe(pathsBeforeUnavailable);
 });
