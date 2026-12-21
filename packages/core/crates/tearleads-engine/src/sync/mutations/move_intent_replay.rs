@@ -25,7 +25,9 @@ use super::super::refused_moves::{
     park_unsendable, revert_structural_move_refusal, set_status, structural_move_refusal_code,
 };
 use super::plan_helpers::read_projection_leaf;
-use super::wire_types::{CODE_CONTAINER_MUTATION_STATE_STALE, park_or_propagate_intent_http_error};
+use super::wire_types::{
+    CODE_CONTAINER_MUTATION_STATE_STALE, is_forbidden_error, park_or_propagate_intent_http_error,
+};
 use super::workflows_move_recite::{MovedContainerOutcome, move_container};
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::step_recipient_refresh::MutationPorts;
@@ -170,6 +172,10 @@ fn forget_move_projections(exec: &mut DefaultSyncLaneExecutor, intent: &LocalInt
     }
 }
 
+fn is_non_2fa_read_refusal(err: &SyncError) -> bool {
+    is_forbidden_error(err) || matches!(err, SyncError::HttpStatus { status: 404, .. })
+}
+
 fn execute_move_with_primed_retry<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     organization_id: &str,
@@ -193,11 +199,14 @@ where
             match load_move_projections(ports, intent, attempt == 0 && !woken, now_iso) {
                 Ok(loaded) => loaded,
                 Err(err) => {
-                    if woken
-                        && let Ok(Some(proj)) =
-                            fetch_superseded_source_projection(ports, intent, now_iso)
-                    {
-                        return Ok(MoveAttempt::MovedSince(Box::new(proj)));
+                    if woken && is_non_2fa_read_refusal(&err) {
+                        match fetch_superseded_source_projection(ports, intent, now_iso) {
+                            Ok(Some(proj)) => return Ok(MoveAttempt::MovedSince(Box::new(proj))),
+                            Err(fallback_err) if !is_non_2fa_read_refusal(&fallback_err) => {
+                                return Err(Box::new((fallback_err, None)));
+                            }
+                            Ok(None) | Err(_) => {}
+                        }
                     }
                     return Err(Box::new((err, None)));
                 }

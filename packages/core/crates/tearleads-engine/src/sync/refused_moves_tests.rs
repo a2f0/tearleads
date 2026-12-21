@@ -2,6 +2,8 @@
 //! recoding on woken 2FA moves, and missing-destination parking status.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::intent_ops::{
@@ -16,6 +18,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container;
+use crate::sync::SyncError;
 use crate::sync::mutations::{ContainerMoveReplayOutcome, replay_container_move_intent};
 use crate::sync::refused_moves::{
     RefusedMoveEvent, RefusedMoveState, classify_refused_move, transition_refused_move,
@@ -60,18 +63,16 @@ fn park_move(
     move_intent(world)
 }
 
-fn replay_once(
+fn replay_with<F>(
     world: &mut World,
     exec: &mut DefaultSyncLaneExecutor,
     intent: &LocalIntentRecord,
-    served: &[&Value],
-) -> ContainerMoveReplayOutcome {
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
-        if !served.is_empty() && req.url.ends_with("/containers/writer-projections/query") {
-            return encode_container_query_response(served);
-        }
-        status_resp(200, &json!({}))
-    });
+    handler: F,
+) -> Result<ContainerMoveReplayOutcome, SyncError>
+where
+    F: Fn(&HttpRequest) -> tearleads_client::ports::HttpResponse,
+{
+    let mut http = DynamicMockHttp::new(handler);
     let clock = FixedClock(2_000);
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
@@ -85,7 +86,28 @@ fn replay_once(
         intent,
         NOW,
     )
+}
+
+fn replay_once(
+    world: &mut World,
+    exec: &mut DefaultSyncLaneExecutor,
+    intent: &LocalIntentRecord,
+    served: &[&Value],
+) -> ContainerMoveReplayOutcome {
+    replay_with(world, exec, intent, |req| {
+        if !served.is_empty() && req.url.ends_with("/containers/writer-projections/query") {
+            return encode_container_query_response(served);
+        }
+        status_resp(200, &json!({}))
+    })
     .unwrap()
+}
+
+fn seed_moved_child(world: &mut World, root: &str, dest: &str, seed: u8) {
+    seed_container(&mut world.db, root, "org-1", None, true);
+    seed_container(&mut world.db, "ctr-child", "org-1", Some(root), false);
+    seed_container(&mut world.db, dest, "org-1", Some(root), false);
+    let _ = move_container(&mut world.db, &mut TestRng(seed), "ctr-child", dest, NOW).unwrap();
 }
 
 #[test]
@@ -115,23 +137,7 @@ fn permission_loss_on_a_2fa_move_replaces_its_code_with_move_access_denied() {
         NOW,
     )
     .unwrap();
-    seed_container(&mut world.db, "ctr-other", "org-1", None, true);
-    seed_container(
-        &mut world.db,
-        "ctr-child",
-        "org-1",
-        Some("ctr-other"),
-        false,
-    );
-    seed_container(&mut world.db, "ctr-next", "org-1", Some("ctr-other"), false);
-    let _ = move_container(
-        &mut world.db,
-        &mut TestRng(79),
-        "ctr-child",
-        "ctr-next",
-        NOW,
-    )
-    .unwrap();
+    seed_moved_child(&mut world, "ctr-other", "ctr-next", 79);
     assert_eq!(
         classify_refused_move(&move_intent(&mut world)),
         RefusedMoveState::Fresh
@@ -191,17 +197,7 @@ fn permission_loss_on_a_2fa_move_replaces_its_code_with_move_access_denied() {
 fn non_woken_move_with_prior_error_and_missing_destination_parks_unavailable() {
     let mut world = World::new();
     let mut exec = lane_of(&world.alice);
-    seed_container(&mut world.db, "ctr-root", "org-1", None, true);
-    seed_container(&mut world.db, "ctr-child", "org-1", Some("ctr-root"), false);
-    seed_container(&mut world.db, "ctr-gone", "org-1", Some("ctr-root"), false);
-    let _ = move_container(
-        &mut world.db,
-        &mut TestRng(80),
-        "ctr-child",
-        "ctr-gone",
-        NOW,
-    )
-    .unwrap();
+    seed_moved_child(&mut world, "ctr-root", "ctr-gone", 80);
     let pending = park_move(
         &mut world,
         LocalIntentSyncStatus::Pending,
@@ -227,4 +223,80 @@ fn non_woken_move_with_prior_error_and_missing_destination_parks_unavailable() {
             Some("missing_local_container")
         )
     );
+}
+
+fn replay_woken_err(responses: &[(u16, Value)]) -> (SyncError, usize, RefusedMoveState) {
+    let mut world = World::new();
+    let mut exec = lane_of(&world.alice);
+    seed_moved_child(&mut world, "ctr-root", "ctr-dest", 81);
+    let _ = park_move(
+        &mut world,
+        LocalIntentSyncStatus::Denied,
+        "two_factor_required",
+        "2fa",
+    );
+    assert_eq!(
+        wake_two_factor_denied_intents(&mut world.db, NOW).unwrap(),
+        1
+    );
+    let woken = move_intent(&mut world);
+    let calls = AtomicUsize::new(0);
+    let err = replay_with(&mut world, &mut exec, &woken, |_| {
+        let idx = calls.fetch_add(1, Ordering::SeqCst);
+        let (code, body) = &responses[idx.min(responses.len() - 1)];
+        status_resp(*code, body)
+    })
+    .unwrap_err();
+    (
+        err,
+        calls.load(Ordering::SeqCst),
+        classify_refused_move(&move_intent(&mut world)),
+    )
+}
+
+#[test]
+fn woken_move_transient_503_on_batch_or_fallback_keeps_woken_move_pending() {
+    let err503 = (503, json!({ "error": "unavailable" }));
+    let (err, calls, state) = replay_woken_err(std::slice::from_ref(&err503));
+    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert_eq!(
+        (calls, state),
+        (1, RefusedMoveState::WokenForRetry),
+        "batch 503 must not send a fallback request"
+    );
+
+    let err404 = (
+        404,
+        json!({ "code": "container_not_found", "error": "gone" }),
+    );
+    let (err, calls, state) = replay_woken_err(&[err404, err503]);
+    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert_eq!(
+        (calls, state),
+        (2, RefusedMoveState::WokenForRetry),
+        "fallback 503 must propagate instead of parking"
+    );
+}
+
+#[test]
+fn refused_move_transition_table_covers_every_state_and_event() {
+    use RefusedMoveEvent as E;
+    use RefusedMoveState as S;
+    let cases = [
+        (S::Fresh, E::Wake, None),
+        (S::Fresh, E::ParkDenied, Some(S::ParkedDenied)),
+        (S::ParkedDenied, E::Wake, Some(S::WokenForRetry)),
+        (S::ParkedDenied, E::ParkDenied, Some(S::ParkedDenied)),
+        (S::WokenForRetry, E::Wake, None),
+        (S::WokenForRetry, E::ParkDenied, Some(S::ParkedDenied)),
+        (S::Cancelled, E::Wake, None),
+        (S::Cancelled, E::ParkDenied, None),
+    ];
+    for (state, event, expected) in cases {
+        assert_eq!(
+            transition_refused_move(state, event),
+            expected,
+            "transition({state:?}, {event:?})"
+        );
+    }
 }

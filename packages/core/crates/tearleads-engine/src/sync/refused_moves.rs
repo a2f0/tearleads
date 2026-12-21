@@ -6,6 +6,8 @@
 //! woken moves from fresh moves, moves put aside with backoff, and cancelled
 //! moves.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -401,13 +403,16 @@ pub(super) fn wake_if_listed_elsewhere<S: StoragePort + ?Sized>(
 }
 
 /// Whether this device's levels allow the move, as the app asks for it:
-/// `admin` on the folder and write access on its destination.
+/// `admin` on the folder and write access on its destination, with neither
+/// container belonging to a paused organization.
 fn may_move_folder<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent: &LocalIntentRecord,
+    paused_org_ids: &BTreeSet<String>,
 ) -> Result<bool, RepoError> {
     let mut level = |id: &str| -> Result<Option<&'static str>, RepoError> {
         Ok(get_container(tx, id)?
+            .filter(|c| !paused_org_ids.contains(&c.organization_id))
             .map(|c| normalize_effective_access_level(&c.effective_access_level)))
     };
     Ok(level(&intent.subject_id)? == Some("admin")
@@ -417,10 +422,11 @@ fn may_move_folder<S: StoragePort + ?Sized>(
 /// The parked moves that this device's levels do not allow at present.
 pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
     tx: &mut S,
+    paused_org_ids: &BTreeSet<String>,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
     let mut waiting = Vec::new();
     for intent in list_parked_refused_folder_moves(tx)? {
-        if !may_move_folder(tx, &intent)? {
+        if !may_move_folder(tx, &intent, paused_org_ids)? {
             waiting.push(intent);
         }
     }
@@ -429,15 +435,16 @@ pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
 
 /// Queues each of `waiting` once more if the applied listing, restoration, or
 /// membership sweep has given the access back. Repeating the same levels wakes
-/// nothing.
+/// nothing, and paused organizations never wake.
 pub(super) fn wake_for_restored_access<S: StoragePort + ?Sized>(
     tx: &mut S,
     waiting: &[LocalIntentRecord],
+    paused_org_ids: &BTreeSet<String>,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     let mut woken = false;
     for intent in waiting {
-        if may_move_folder(tx, intent)? {
+        if may_move_folder(tx, intent, paused_org_ids)? {
             woken |= wake(tx, intent, now_iso)?;
         }
     }

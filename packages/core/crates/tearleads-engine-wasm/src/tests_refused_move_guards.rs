@@ -8,6 +8,7 @@ use tearleads_client::repos::intents::{
     CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentSyncStatus,
 };
 
+use crate::tests_live_sync::ORG_ID;
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_refused_move_world::{
     DEST, ELSEWHERE, FOLDER, NOTHING, World, listed, removed, restored, sent,
@@ -381,4 +382,43 @@ fn a_new_move_is_not_dropped_for_a_folder_out_of_reach() {
 
     let back = world.list(vec![restored(FOLDER)]);
     assert_eq!(back, [sent(FOLDER)], "access is back");
+}
+
+#[test]
+fn a_paused_org_quarantined_woken_move_sends_no_http_requests() {
+    let mut world = World::with_refused_move();
+    // Quarantine FOLDER by removing its optimistic parent DEST while parked.
+    world.remove(DEST, "deleted");
+    assert_eq!(world.parent_of(FOLDER), None);
+    let _ = world.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": ORG_ID, "paused": true }),
+    );
+    // Waking via relaunch or explicit retry while paused must not leak any
+    // writer-projections HTTP request for the quarantined folder.
+    world.relaunch();
+    let before = world.server.requests.len();
+    assert_eq!(world.run(), NOTHING);
+    world.retry(FOLDER);
+    assert_eq!(world.run(), NOTHING);
+    assert!(
+        !world.server.requests[before..]
+            .iter()
+            .any(|p| p.ends_with("/containers/writer-projections/query")),
+        "paused org quarantined move leaked projection HTTP: {:?}",
+        &world.server.requests[before..]
+    );
+
+    // Hydrating missing paused-org containers on the cross-org root lane must
+    // not wake a parked refused move while the organization remains paused.
+    let mut world2 = World::with_refused_move();
+    world2.remove(FOLDER, "access_revoked");
+    let _ = world2.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": ORG_ID, "paused": true }),
+    );
+    world2.server.listed = vec![restored(FOLDER)];
+    let _ = world2.call("syncRequestCrawl", &json!({}));
+    assert_eq!(world2.run(), NOTHING);
+    world2.assert_parked(FOLDER);
 }

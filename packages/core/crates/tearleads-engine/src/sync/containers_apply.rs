@@ -288,10 +288,11 @@ pub(super) fn apply_listed_containers_in_tx<S: StoragePort + ?Sized>(
     items: &[ContainerSummaryWire],
     buf: &mut ParentLanePageBuffer,
 ) -> Result<(), RepoError> {
-    let waiting = refused_moves::list_moves_without_access(tx)?;
+    let waiting = refused_moves::list_moves_without_access(tx, opts.paused_org_ids)?;
     let owed = apply_parent_lane_items_in_tx(tx, opts, items, buf)?;
     buf.woken_creates |= wake_hydrated_container_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
-    buf.woken_creates |= refused_moves::wake_for_restored_access(tx, &waiting, opts.now_iso)?;
+    buf.woken_creates |=
+        refused_moves::wake_for_restored_access(tx, &waiting, opts.paused_org_ids, opts.now_iso)?;
     let _ = clear_dormant_container_metadata(tx, &buf.hydrated)?;
     // Record owed document-lane revalidations BEFORE advancing parent watermark
     // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).

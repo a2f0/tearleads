@@ -334,7 +334,7 @@ impl RootMembershipSweep {
             return Ok(None);
         }
         run_in_savepoint(storage, "reconcile_root_membership_and_wakes", |tx| {
-            let waiting = refused_moves::list_moves_without_access(tx)?;
+            let waiting = refused_moves::list_moves_without_access(tx, paused_org_ids)?;
             let access = reconcile_root_membership_and_effective_access(
                 tx,
                 &self.observed_access_by_id,
@@ -343,7 +343,7 @@ impl RootMembershipSweep {
                 now_iso,
             )?;
             let woken_folder_moves =
-                refused_moves::wake_for_restored_access(tx, &waiting, now_iso)?;
+                refused_moves::wake_for_restored_access(tx, &waiting, paused_org_ids, now_iso)?;
             Ok(Some(RootSweepReconcileOutcome {
                 access,
                 woken_folder_moves,
