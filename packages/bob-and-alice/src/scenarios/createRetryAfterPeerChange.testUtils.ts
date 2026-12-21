@@ -182,6 +182,32 @@ async function requireNothingPending(
   ).toEqual([]);
 }
 
+/** Queues a local move of `document` out of `sourceContainerId` into `targetContainerId`. */
+export async function queueDocumentMove(
+  device: Device,
+  document: SharedDocument,
+  sourceContainerId: string,
+  targetContainerId: string,
+  options?: { readonly replaceLinkedContainers?: boolean },
+): Promise<void> {
+  const moved = await device.sdk.containerContents
+    .documentLinks()
+    .moveDocumentToContainer({
+      expandNode: () => undefined,
+      mergeDocumentSummary: () => undefined,
+      note: await heldSummary(device, document),
+      ...(options?.replaceLinkedContainers
+        ? { replaceLinkedContainers: true }
+        : {}),
+      setLinkedContainerIdsForDocument: () => undefined,
+      sourceContainerId,
+      targetContainerId,
+    });
+  if (!moved.note) {
+    throw device.failure(`could not move into ${targetContainerId}`);
+  }
+}
+
 /** `device` moves `document` out of `from` and into `to`. */
 export async function moveDocument(
   world: World,
@@ -191,18 +217,9 @@ export async function moveDocument(
   to: Folder,
 ): Promise<void> {
   await holdDocument(world, device, document, [to]);
-  const moved = await device.sdk.containerContents
-    .documentLinks()
-    .moveDocumentToContainer({
-      expandNode: () => undefined,
-      mergeDocumentSummary: () => undefined,
-      note: await heldSummary(device, document),
-      replaceLinkedContainers: true,
-      setLinkedContainerIdsForDocument: () => undefined,
-      sourceContainerId: from.id,
-      targetContainerId: to.id,
-    });
-  if (!moved.note) throw device.failure(`could not move into ${to.name}`);
+  await queueDocumentMove(device, document, from.id, to.id, {
+    replaceLinkedContainers: true,
+  });
   await requireNothingPending(device, document);
   world.model.linkDocument(document.documentId, to.id);
   world.model.unlinkDocument(document.documentId, from.id);

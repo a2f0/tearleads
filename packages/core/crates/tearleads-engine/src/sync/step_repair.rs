@@ -10,32 +10,41 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::mutations::ancestor_repair::{first_stale_kek_level_id, is_fetch_inaccessible_error};
-use super::mutations::stale_document_folders::{
-    collect_document_folders_to_renew, first_stale_document_container,
-};
-use super::mutations::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
+use super::mutations::stale_levels::StaleLevels;
+use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_carried::{build_primary_rekey_request, is_possible_write_refusal};
+use super::step_repair_carried::build_primary_rekey_request;
 use super::verified_read::RollbackCheck;
 
 pub(super) struct TargetRepairState {
     pub(super) container_id: String,
     pub(super) projection: Value,
+    pub(super) refetched: bool,
     pub(super) repaired_set: BTreeSet<String>,
     pub(super) iterations: usize,
 }
 
 impl TargetRepairState {
-    const fn new(container_id: String, projection: Value) -> Self {
+    const fn held(container_id: String, projection: Value) -> Self {
         Self {
             container_id,
             projection,
+            refetched: false,
+            repaired_set: BTreeSet::new(),
+            iterations: 0,
+        }
+    }
+
+    pub(super) const fn fetched(container_id: String, projection: Value) -> Self {
+        Self {
+            container_id,
+            projection,
+            refetched: true,
             repaired_set: BTreeSet::new(),
             iterations: 0,
         }
@@ -61,6 +70,23 @@ pub(super) enum CarriedReads {
 }
 
 pub(super) enum RepairPhase {
+    FindTargets {
+        refetched: bool,
+    },
+    RefetchDocument {
+        known: tearleads_core::canonical::StringMap<u64>,
+        sub: Box<FetchVerifiedProjectionStep>,
+    },
+    RefetchFolder {
+        target: Box<TargetRepairState>,
+        known: tearleads_core::canonical::StringMap<u64>,
+        sub: Box<FetchVerifiedProjectionStep>,
+    },
+    /// This device has verified a newer state of a group than the executor holds.
+    RefreshGroups {
+        refresh: RecipientRefreshStep,
+        then: Box<RepairPhase>,
+    },
     NextTarget,
     FetchTargetContainer {
         container_id: String,
@@ -110,11 +136,11 @@ pub(super) enum RepairPhase {
 /// [`Self::of_folder`] does so for one folder, and returns that one.
 pub(super) struct RepairDocumentAncestorsStep {
     /// `None` for a folder.
-    document_id: Option<String>,
+    pub(super) document_id: Option<String>,
     /// What it ends with, unless the document has to be read again.
-    result: Option<Value>,
-    was_stale: bool,
-    targets: VecDeque<String>,
+    pub(super) result: Option<Value>,
+    pub(super) was_stale: bool,
+    pub(super) targets: VecDeque<String>,
     visited_targets: BTreeSet<String>,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
@@ -141,12 +167,8 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn new(document_id: String, doc_projection: Value) -> Self {
         Self {
             document_id: Some(document_id),
-            was_stale: first_stale_document_container(&doc_projection).is_some(),
-            targets: collect_document_folders_to_renew(&doc_projection, None)
-                .into_iter()
-                .collect(),
             result: Some(doc_projection),
-            ..Self::at(RepairPhase::NextTarget)
+            ..Self::at(RepairPhase::FindTargets { refetched: false })
         }
     }
 
@@ -154,7 +176,7 @@ impl RepairDocumentAncestorsStep {
     #[must_use]
     pub(super) fn of_folder(container_id: String, projection: Value) -> Self {
         Self::at(RepairPhase::InspectTarget(Box::new(
-            TargetRepairState::new(container_id, projection),
+            TargetRepairState::held(container_id, projection),
         )))
     }
 
@@ -204,6 +226,33 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, RepairPhase::NextTarget) {
+                RepairPhase::FindTargets { refetched } => self.find_targets(deps, refetched)?,
+                RepairPhase::RefetchDocument { known, sub } => {
+                    if let Some(req) =
+                        self.step_refetch_document(deps, known, sub, incoming.take(), warmed_users)?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                }
+                RepairPhase::RefetchFolder { target, known, sub } => {
+                    if let Some(req) = self.step_refetch_folder(
+                        deps,
+                        target,
+                        known,
+                        sub,
+                        incoming.take(),
+                        warmed_users,
+                    )? {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                }
+                RepairPhase::RefreshGroups { refresh, then } => {
+                    if let Some(req) =
+                        self.step_refresh_groups(deps, refresh, then, incoming.take())?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                }
                 RepairPhase::NextTarget => {
                     if let Some(done) = self.enter_next_target()? {
                         return Ok(done);
@@ -283,7 +332,9 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(refreshed) => {
+                self.rollback.settle();
                 target.projection = refreshed;
+                target.refetched = true;
                 self.phase = RepairPhase::InspectTarget(target);
                 Ok(None)
             }
@@ -313,88 +364,35 @@ impl RepairDocumentAncestorsStep {
         Ok(None)
     }
 
-    fn fail_inaccessible_fetch(&mut self, container_id: String, write_refusal: bool) -> SyncError {
-        if write_refusal {
-            self.may_be_write_refusal = true;
-        }
-        SyncError::ContainerKekRepairInaccessible { container_id }
-    }
-
-    fn step_fetch_target_container<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        container_id: String,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, warmed_users) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchTargetContainer { container_id, sub };
-                Ok(Some(req))
-            }
-            Ok(SyncStepProgress::Done(proj)) => {
-                if first_stale_kek_level_id(&proj).is_some() {
-                    self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState::new(
-                        container_id,
-                        proj,
-                    )));
-                }
-                Ok(None)
-            }
-            Err(err) if is_fetch_inaccessible_error(&err) => {
-                let write_refusal =
-                    is_forbidden_error(&err) || matches!(err, SyncError::ContainerAuthorAccess(_));
-                Err(self.fail_inaccessible_fetch(container_id, write_refusal))
-            }
-            Err(err) => Err(err),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn step_fetch_stale_level<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
-        stale_level_id: String,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, warmed_users) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchStaleLevelContainer {
-                    target,
-                    stale_level_id,
-                    sub,
-                };
-                Ok(Some(req))
-            }
-            Ok(SyncStepProgress::Done(stale_proj)) => {
-                self.rollback.settle();
-                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
-            }
-            Err(err) if is_fetch_inaccessible_error(&err) => {
-                let write_refusal =
-                    is_possible_write_refusal(deps.exec, &target.projection, &stale_level_id, &err);
-                Err(self.fail_inaccessible_fetch(stale_level_id, write_refusal))
-            }
-            Err(err) => Err(err),
-        }
-    }
-
     fn inspect_target<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut target: Box<TargetRepairState>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let Some(stale_level_id) = first_stale_kek_level_id(&target.projection) else {
+        let groups = deps.exec.group_policies();
+        let stale = match StaleLevels::of(deps.storage, &target.projection, groups) {
+            Ok(stale) => stale,
+            Err(err) => {
+                self.read_groups_again(deps, err, RepairPhase::InspectTarget(target))?;
+                return Ok(None);
+            }
+        };
+        if !target.refetched && !stale.newer_group_keys.is_empty() {
+            self.phase = RepairPhase::RefetchFolder {
+                known: stale.newer_group_keys,
+                sub: Box::new(FetchVerifiedProjectionStep::container(
+                    target.container_id.clone(),
+                )),
+                target,
+            };
+            return Ok(None);
+        }
+        let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
             if self.document_id.is_none() {
                 self.result = Some(target.projection);
             }
             return Ok(None);
         };
-        self.rollback.settle();
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"

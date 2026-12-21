@@ -1,19 +1,25 @@
 //! The container mutations a group commit carries: plans them, resubmits with
 //! the descendants the server asks for, and stores the acknowledged ones.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_engine::admin::granted_folders::{renew_returned_ancestor, report_returned_folders};
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
+use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAck, ContainerMutationPlanHead, parse_and_verify_container_mutation_ack,
-    parse_descendant_rekeys_required, persist_acknowledged_container_mutations_atomically,
-    recite_held_pinned_descendants,
+    ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
+    parse_and_verify_container_mutation_ack, parse_descendant_rekeys_required,
+    persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
 };
+use zeroize::Zeroizing;
 
+use crate::commands_remote_containers::path_container_ids;
 use crate::commands_remote_org_groups::submit_group_commit;
 use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::commands_remote_org_remat_plan::{
@@ -30,6 +36,8 @@ pub(crate) struct ContainerRewrite {
     pub(crate) state: RematBatchState,
     member_heads: Vec<ContainerMutationPlanHead>,
     group_batch: PlannedGroupBatch,
+    /// The folders that got a new key before the commit, with those above them.
+    renewed: BTreeSet<String>,
 }
 
 fn verify_ack_slice(
@@ -84,6 +92,91 @@ fn set_container_mutations(
     Ok(())
 }
 
+/// Reads the folders that the commit rewrites. If an earlier key change left out one of
+/// them, or a folder above it, that folder gets its new key first, in a request of its
+/// own: the server takes one change of each folder in a commit, which is its grant here.
+/// So do the folders below it, whose keys open with the key that it had.
+///
+/// Only those who have access before the commit get those keys. If this user may not give
+/// the folder above a new one, a removal goes on without it: nothing is written below that
+/// folder until somebody else has.
+#[inline(never)]
+fn read_folders_to_rewrite<H: EngineHostCallbacks>(
+    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
+    inputs: &RematMutationInputs<'_>,
+    containers: &GrantedContainers,
+    container_ids: &[String],
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+    renewed: &mut BTreeSet<String>,
+) -> Result<BTreeMap<String, Value>, SyncError> {
+    let read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
+        fetch_verified_projections_batch(
+            ports.storage,
+            ports.client,
+            ports.held,
+            container_ids,
+            &containers.may_be_deleted,
+            ports.signers,
+            ports.warmed_chains,
+            inputs.author,
+            inputs.group_policies,
+            inputs.now_iso,
+        )
+    };
+    let mut before = inputs.group_policies.clone();
+    let member = containers.member.as_ref().map(|it| &it.before_commit);
+    for group in std::iter::once(&containers.group_before_commit).chain(member) {
+        let _ = before.insert(group.principal_id.clone(), group.clone());
+    }
+    let mut folders = read(ports)?;
+    for id in container_ids {
+        let Some(folder) = folders.get(id) else {
+            continue;
+        };
+        // The commit gives some folders at the end of the path their new key itself, which
+        // is wrapped for the folder above them. A revocation keeps the heads of any other
+        // groups on the folder, so if one of those is newer the folder itself has to be
+        // renewed first.
+        let path = path_container_ids(folder);
+        let keep_leaf = containers.revoked_container_id.as_deref() == Some(id.as_str())
+            && StaleLevels::leaf_has_newer_group_key(
+                ports.storage,
+                folder,
+                &before,
+                Some(containers.group_before_commit.principal_id.as_str()),
+            )?;
+        let index = if keep_leaf {
+            path.len().checked_sub(1)
+        } else {
+            path.iter().rposition(|id| !containers.rotates(id))
+        };
+        let Some(index) = index else {
+            continue;
+        };
+        let before_ctx = ContainerMutationContext {
+            group_policies: &before,
+            ..inputs.as_ctx(ports.signers)
+        };
+        if !renew_returned_ancestor(
+            ports.storage,
+            ports.client.as_sync_client_mut(),
+            &PureRustBulkCrypto,
+            ports.rng,
+            ports.held,
+            folder,
+            index,
+            &before_ctx,
+            known_keks,
+        )? {
+            continue;
+        }
+        renewed.extend(path.iter().cloned());
+        // The folders below it have changed as well.
+        folders = read(ports)?;
+    }
+    Ok(folders)
+}
+
 pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
     ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
     inputs: &RematMutationInputs<'_>,
@@ -98,29 +191,55 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
             container_ids.push(grant.container_id.clone());
         }
     }
-    let projections_by_id = fetch_verified_projections_batch(
-        ports.storage,
-        ports.client,
-        ports.held,
+    let (mut temp_keks, mut renewed) = (StringMap::new(), BTreeSet::new());
+    let projections_by_id = read_folders_to_rewrite(
+        ports,
+        inputs,
+        containers,
         &container_ids,
-        ports.signers,
-        ports.warmed_chains,
-        inputs.author,
-        inputs.group_policies,
-        inputs.now_iso,
+        &mut temp_keks,
+        &mut renewed,
     )?;
+    let member = containers.member.as_ref();
+    let rotated = [
+        containers.key_rotated.then_some(group_id),
+        member.and_then(|m| m.key_rotated.then_some(m.group_id.as_str())),
+    ];
+    let rotated: Vec<&str> = rotated.into_iter().flatten().collect();
+    report_returned_folders(
+        ports.storage,
+        projections_by_id.values(),
+        inputs.group_policies,
+        &rotated,
+        ports.client.as_sync_client().api_origin(),
+        inputs.now_iso,
+    );
+    let still_there = |grants: &[PrincipalGrantEntry]| -> Vec<PrincipalGrantEntry> {
+        let served =
+            |grant: &&PrincipalGrantEntry| projections_by_id.contains_key(&grant.container_id);
+        grants.iter().filter(served).cloned().collect()
+    };
+    let group_grants = still_there(&containers.grants);
+    let member_grants = containers.member.as_ref().map(|m| still_there(&m.grants));
     let ctx = inputs.as_ctx(ports.signers);
     let checkpoints = ctx.load_checkpoints(ports.storage)?;
     let mut state = RematBatchState {
         projections_by_id,
         authored_paths: Vec::new(),
         rotated_container_ids: BTreeSet::new(),
-        temp_keks: StringMap::new(),
+        temp_keks,
     };
-    let member_heads = match &containers.member {
-        Some(member) => {
-            let batch =
-                plan_member_policy_batch(ports.rng, &ctx, &checkpoints, &mut state, member)?;
+    let member_heads = match containers.member.as_ref().zip(member_grants.as_deref()) {
+        Some((member, grants)) => {
+            let batch = plan_member_policy_batch(
+                ports.rng,
+                &ctx,
+                &checkpoints,
+                &mut state,
+                &containers.group_before_commit,
+                member,
+                grants,
+            )?;
             set_container_mutations(mutation, "memberPolicy", batch.requests)?;
             batch.heads
         }
@@ -133,7 +252,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         &mut state,
         &GrantBatchTarget {
             group_id,
-            grants: &containers.grants,
+            grants: &group_grants,
             key_rotated: containers.key_rotated,
             revoked_container_id: containers.revoked_container_id.as_deref(),
         },
@@ -142,6 +261,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         state,
         member_heads,
         group_batch,
+        renewed,
     })
 }
 
@@ -198,7 +318,7 @@ pub(crate) fn persist_container_rewrite<H: EngineHostCallbacks>(
     let heads = member_heads.iter().chain(group_heads);
     let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         heads.zip(member_acks.iter().chain(&group_acks)).collect();
-    let mut evicted_container_ids = BTreeSet::new();
+    let mut evicted_container_ids = rewrite.renewed.clone();
     if !pairs.is_empty() {
         persist_acknowledged_container_mutations_atomically(ports.storage, &pairs, inputs.now_iso)?;
         let mut by_org: StringMap<Vec<String>> = StringMap::new();

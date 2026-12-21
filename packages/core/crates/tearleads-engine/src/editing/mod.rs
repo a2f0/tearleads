@@ -9,6 +9,7 @@ mod backfill_queries;
 /// Structured field-level, row-level, and text-span writer attribution/blame.
 pub mod blame;
 mod blame_types;
+pub(crate) mod cancelled_moves;
 mod container_metadata_ops;
 /// Container move, cancel-move, and blocked-create discard mutations.
 pub mod container_move;
@@ -70,6 +71,7 @@ pub use blame::{
     summarize_document_blame, summarize_document_contributors, summarize_field_blame,
     writer_by_peer_id,
 };
+pub use cancelled_moves::is_cancelled;
 pub use container_metadata_ops::{
     refresh_container_projection_from_metadata, rename_container, set_container_icon,
 };
@@ -132,7 +134,7 @@ pub use session_state::{
 pub use session_types::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
     DocumentSessionEdit, DocumentSessionSnapshot, DocumentSessionWriteAccess,
-    OpenDocumentSessionOptions, TextSpliceEncoding, can_write_effective_access_level,
-    normalize_effective_access_level, normalize_icon_id, read_stored_document_icon,
-    resolve_export_base_version, write_stored_document_icon,
+    OpenDocumentSessionOptions, SessionEditOutcome, TextSpliceEncoding,
+    can_write_effective_access_level, normalize_effective_access_level, normalize_icon_id,
+    read_stored_document_icon, resolve_export_base_version, write_stored_document_icon,
 };

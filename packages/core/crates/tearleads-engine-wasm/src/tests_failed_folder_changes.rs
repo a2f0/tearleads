@@ -51,6 +51,7 @@ struct Device {
     actor: LiveActor,
     root: Value,
     folder: Value,
+    outer: Option<Value>,
     note: Value,
     incoming: Option<Value>,
     refusal: u16,
@@ -80,6 +81,7 @@ impl Device {
         let mut device = Self {
             root: wrap_container_projection_batch(&root.projection, ROOT_ID),
             folder,
+            outer: None,
             note: note.projection,
             incoming: Some(incoming),
             refusal: 503,
@@ -140,7 +142,17 @@ impl Device {
                     ("move", self.refusal, json!({ "error": "no" }))
                 }
                 "/containers/writer-projections/query" if body.to_string().contains(CTR_ID) => {
-                    ("", 200, self.folder.clone())
+                    let mut batch = self.folder.clone();
+                    if body.to_string().contains(ROOT_ID) {
+                        batch["results"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(self.root["results"][0].clone());
+                    }
+                    ("", 200, batch)
+                }
+                "/containers/writer-projections/query" if body.to_string().contains(OUTER) => {
+                    ("", 200, self.outer.clone().unwrap())
                 }
                 "/containers/writer-projections/query" => ("", 200, self.root.clone()),
                 "/documents/writer-projections/query" if self.refuse_note_read => {
@@ -231,6 +243,9 @@ impl Device {
         let (host, state) = (&self.host, &mut self.state);
         upsert_synced_ctr(host, state, OUTER, Some(ROOT_ID), "Outer", None);
         upsert_synced_ctr(host, state, CTR_ID, Some(OUTER), "Shared", None);
+        let meta = "30000000-0000-4000-8000-000000000011";
+        let outer = build_doc_projection_fixture(&self.host, ORG_ID, OUTER, meta, &self.actor);
+        self.outer = Some(wrap_container_projection_batch(&outer.projection, OUTER));
     }
 
     /// Why a note's waiting text or file is not sent, as the app is told.
@@ -360,6 +375,10 @@ fn notes_below_a_moved_folder_wait_until_the_move_is_settled() {
         assert_eq!(device.reason("queuedUpdates", NEW_NOTE), json!(expected));
 
         device.cancel_move_of(CTR_ID);
+        if refusal == 503 {
+            assert_eq!(device.sync(), [""; 0], "{refusal}");
+            device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+        }
         let mut asked = device.sync();
         assert!(asked.contains(&"send"), "{refusal}: {asked:?}");
         assert!(!device.has_unsent_edits(), "{refusal}");
@@ -382,6 +401,7 @@ fn the_name_of_a_moved_folder_waits_until_the_move_is_settled() {
     assert_eq!(device.sync(), ["move", "read"]);
 
     device.cancel_move_of(CTR_ID);
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
     assert_eq!(device.sync(), ["send"]);
 }
 
@@ -396,26 +416,10 @@ fn a_file_added_below_a_moved_folder_waits_until_the_move_is_settled() {
     assert_eq!(device.sync(), ["move"]);
 
     device.cancel_move_of(CTR_ID);
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
     let asked = device.sync();
     assert!(asked.contains(&"send"), "{asked:?}");
     assert!(asked.contains(&"upload file"), "{asked:?}");
-}
-
-#[test]
-fn moving_a_refused_folder_back_by_hand_releases_its_notes() {
-    let mut device = Device::new();
-    let _ = device.sync();
-    device.refusal = 403;
-    device.move_folder();
-    device.edit("private");
-    device.save_new_note(&json!(CTR_ID));
-    assert_eq!(device.sync(), ["move", "read"]);
-
-    assert!(!device.moved_folder(CTR_ID, ROOT_ID).intent_enqueued);
-    let asked = device.sync();
-    assert!(asked.contains(&"send"), "{asked:?}");
-    assert!(asked.contains(&"create note"), "{asked:?}");
-    assert!(!device.has_unsent_edits());
 }
 
 #[test]
@@ -436,6 +440,7 @@ fn cancelling_the_lower_of_two_moves_leaves_the_upper_one_in_force() {
     assert!(device.has_unsent_edits());
 
     device.cancel_move_of(OUTER);
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
     assert!(device.sync().contains(&"send"));
     assert!(!device.has_unsent_edits());
 }
@@ -462,37 +467,4 @@ fn a_refused_folder_move_holds_its_notes_after_a_restart() {
     device.cancel_move_of(CTR_ID);
     assert!(device.sync().contains(&"send"));
     assert!(!device.has_unsent_edits());
-}
-
-#[test]
-fn a_refused_folder_move_is_the_named_reason_until_the_last_one_is_taken_back() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let _ = device.sync();
-    device.refusal = 403;
-    device.move_folder_to(OUTER, ARCHIVE);
-    device.move_folder();
-    let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");
-    device.save_new_note(&json!(CTR_ID));
-    let _ = device.sync();
-
-    let waiting = [
-        ("queuedUpdates", NOTE),
-        ("queuedUpdates", NEW_NOTE),
-        ("pendingAttachments", NOTE),
-    ];
-    for cancelled in [CTR_ID, OUTER] {
-        for (list, note) in waiting {
-            assert_eq!(
-                device.reason(list, note),
-                "folder_move_refused",
-                "{list}: {note}"
-            );
-        }
-        device.cancel_move_of(cancelled);
-    }
-    // Gone with the move, before anything is sent.
-    for (list, note) in waiting {
-        assert_eq!(device.reason(list, note), Value::Null, "{list}: {note}");
-    }
 }

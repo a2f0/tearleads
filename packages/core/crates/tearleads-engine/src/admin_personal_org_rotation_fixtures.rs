@@ -39,7 +39,8 @@ pub(crate) struct StatefulPersonalOrgHttp {
     /// The status that every commit fails with.
     pub(crate) commit_failure: Option<u16>,
     pub(crate) commit_count: usize,
-    /// What the server answers when it is asked for a container.
+    /// What the server answers when it is asked for a container. It says that the
+    /// container was deleted if this is null.
     pub(crate) container: Value,
 }
 
@@ -142,7 +143,18 @@ impl HttpPort for StatefulPersonalOrgHttp {
             }
         }
         if base == "/containers/writer-projections/query" {
-            return Ok(encode_container_query_response(&[&self.container]));
+            if !self.container.is_null() {
+                return Ok(encode_container_query_response(&[&self.container]));
+            }
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let failure = json!({
+                "status": 404, "code": "container_not_found", "error": "deleted",
+            });
+            let answer = json!({
+                "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+                "results": [{ "containerId": body["containerIds"][0], "failure": failure }],
+            });
+            return Ok(json_resp(200, &answer));
         }
         if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
             if let Some(status) = self.commit_failure {

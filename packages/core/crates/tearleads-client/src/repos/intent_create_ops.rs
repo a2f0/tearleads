@@ -448,6 +448,11 @@ pub fn wake_hydrated_container_creates_in_tx<S: StoragePort + ?Sized>(
             woken = true;
         }
     }
+    if !hydrated_ids.is_empty()
+        && super::intent_cancel_ops::wake_blocked_cancelled_container_moves_in_tx(tx, now_iso)? > 0
+    {
+        woken = true;
+    }
     Ok(woken)
 }
 
@@ -487,5 +492,7 @@ pub fn wake_hydrated_parked_container_creates_on_startup<S: StoragePort + ?Sized
              )"#,
         vec![SqlValue::Text(now_iso.to_owned())],
     )?;
-    Ok(res.rows_affected)
+    let woken_moves =
+        super::intent_cancel_ops::wake_blocked_cancelled_container_moves_in_tx(storage, now_iso)?;
+    Ok(res.rows_affected.saturating_add(woken_moves))
 }

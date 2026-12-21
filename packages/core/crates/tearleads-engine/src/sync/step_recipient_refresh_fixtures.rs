@@ -15,13 +15,20 @@ use crate::admin::group_commit::GroupCommitChange;
 use crate::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
 };
+use crate::admin::policy_mutations::PrincipalGrantEntry;
 use crate::admin::policy_snapshot::{
     group_policy_ref, load_cached_group_policy, opened_group_keys,
 };
-use crate::admin_group_commit_fixtures::{ADMINS, ALICE, BOB, ORG, Organization, SIGNED_AT, TEAM};
+use crate::admin_group_commit_fixtures::{
+    ADMINS, ALICE, BOB, CONTAINER, ORG, Organization, SIGNED_AT, TEAM,
+};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
-use crate::sync_container_stale_projection_helpers::{folder_in, opened_with, rekeyed};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response, share_container_to,
+};
+use crate::sync_container_stale_projection_helpers::{
+    folder_plan_in, opened_with, rekeyed, rekeyed_for,
+};
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
 };
@@ -33,10 +40,11 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_principals::build_external_authority_json;
 use super::executor_trust::{NoopRng, fetch_and_verify_container_projection};
 use super::mutations::{
-    ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
-    share_container,
+    ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    rebase_container_writer_projection, share_container,
 };
 use super::principal_sync::PrincipalPolicySignerKey;
+use super::projection_cache_stale_tests::document_in;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -44,6 +52,11 @@ use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_stale_tests::lane_of;
 use super::verified_read::run_verified_read;
+
+#[path = "step_recipient_refresh_report.rs"]
+mod report;
+
+pub(super) use self::report::{Repaired, cited_version, cites_an_older_group};
 
 pub(super) const CLOCK: FixedClock = FixedClock(2_000);
 /// Indexes into the states of the group: with Bob, and after his removal.
@@ -71,11 +84,41 @@ pub(super) fn policy_answer(
     Some(json_resp(200, policies.get(id).unwrap()))
 }
 
+/// Alice's organization with a group that Bob and Carol are in.
+fn organization_with_team() -> Organization {
+    let mut org = Organization::new();
+    let create = GroupCommitChange::Create {
+        payload_ciphertext: "sealed-name".to_owned(),
+    };
+    for (step, change) in [
+        ("create", create),
+        ("add-bob", org.bob.addition()),
+        ("add-carol", org.carol.addition()),
+    ] {
+        change_team(&mut org, step, &change);
+    }
+    org
+}
+
+fn change_team(org: &mut Organization, step: &str, change: &GroupCommitChange) {
+    let commit = org.author(step, TEAM, change).unwrap();
+    org.apply(&commit);
+}
+
+/// What the server answers about the groups and the organization.
+fn policies_of(org: &mut Organization) -> StringMap<Value> {
+    StringMap::from([
+        (ORG.to_owned(), org.served("organization", ORG)),
+        (ADMINS.to_owned(), org.served_group(ADMINS)),
+        (TEAM.to_owned(), org.served_group(TEAM)),
+    ])
+}
+
 /// Alice's organization with a group that Bob was in. Another device of hers has
 /// removed him, and this one has not heard of it yet.
-pub(super) struct Team {
-    pub(super) here: Organization,
-    pub(super) alice: UserActor,
+pub(crate) struct Team {
+    pub(crate) here: Organization,
+    pub(crate) alice: UserActor,
     /// The group with Bob, and after his removal.
     pub(super) states: [GroupPrincipalPolicyRef; 2],
     pub(super) served: [StringMap<Value>; 2],
@@ -84,37 +127,17 @@ pub(super) struct Team {
     /// The secret key of the group while Bob was in it.
     pub(super) bobs_group_key: Zeroizing<Vec<u8>>,
     /// The lane of this device, which has read the group with Bob in it.
-    pub(super) lane: DefaultSyncLaneExecutor,
+    pub(crate) lane: DefaultSyncLaneExecutor,
 }
 
 impl Team {
     pub(super) fn new() -> Self {
-        let mut here = Organization::new();
-        let mut elsewhere = Organization::new();
-        for org in [&mut here, &mut elsewhere] {
-            let create = GroupCommitChange::Create {
-                payload_ciphertext: "sealed-name".to_owned(),
-            };
-            for (step, change) in [
-                ("create", create),
-                ("add-bob", org.bob.addition()),
-                ("add-carol", org.carol.addition()),
-            ] {
-                let commit = org.author(step, TEAM, &change).unwrap();
-                org.apply(&commit);
-            }
-        }
-        let removal = elsewhere.author("remove-bob", TEAM, &remove(BOB)).unwrap();
-        elsewhere.apply(&removal);
+        let mut here = organization_with_team();
+        let mut elsewhere = organization_with_team();
+        change_team(&mut elsewhere, "remove-bob", &remove(BOB));
 
         let states = [team_of(&mut here), team_of(&mut elsewhere)];
-        let served = [&mut here, &mut elsewhere].map(|org| {
-            StringMap::from([
-                (ORG.to_owned(), org.served("organization", ORG)),
-                (ADMINS.to_owned(), org.served_group(ADMINS)),
-                (TEAM.to_owned(), org.served_group(TEAM)),
-            ])
-        });
+        let served = [&mut here, &mut elsewhere].map(policies_of);
         let directories = [&mut here, &mut elsewhere].map(|org| org.served("organization", ORG));
         let summary =
             load_cached_group_policy(&mut here.storage, TEAM, &states[BEFORE].state_hash).unwrap();
@@ -129,9 +152,25 @@ impl Team {
             directories,
             bobs_group_key,
         };
-        team.lane.register_user_target(team.alice.target.clone());
+        team.restart_lane();
         team.read_folder_shared_with(BEFORE, "ctr-before").unwrap();
         team
+    }
+
+    /// From now on the server has the group with these changes, without Bob's removal.
+    pub(super) fn serve_instead(&mut self, changes: &[(&str, GroupCommitChange)]) {
+        let mut other = organization_with_team();
+        for (step, change) in changes {
+            change_team(&mut other, step, change);
+        }
+        self.states[AFTER] = team_of(&mut other);
+        self.served[AFTER] = policies_of(&mut other);
+    }
+
+    /// The lane as it is after the app was restarted.
+    pub(super) fn restart_lane(&mut self) {
+        self.lane = lane_of(&self.alice);
+        self.lane.register_user_target(self.alice.target.clone());
     }
 
     pub(super) fn folder_shared_with(&self, state: usize, id: &str) -> Folder {
@@ -232,7 +271,7 @@ impl Team {
     }
 
     /// How many container keys in `writes` open with the group key that Bob has.
-    pub(super) fn opened_by_bob(&self, writes: &[RecordedRequest]) -> usize {
+    pub(crate) fn opened_by_bob(&self, writes: &[RecordedRequest]) -> usize {
         let key = (
             self.bobs_group_key.as_slice(),
             self.states[BEFORE].key_fingerprint.as_str(),
@@ -256,15 +295,24 @@ impl Team {
         state: usize,
         answer: impl FnMut(&Value) -> HttpResponse,
     ) -> Repaired {
+        let document = self.document_in(folder);
         let groups = &self.served[state];
         let reads = |request: &HttpRequest| policy_answer(groups, request);
-        repair(
-            &mut self.lane,
-            &mut self.here.storage,
-            folder,
-            reads,
-            answer,
-        )
+        let (lane, storage) = (&mut self.lane, &mut self.here.storage);
+        repair_document_while(lane, storage, document, folder, reads, answer, |_, _| ())
+    }
+
+    /// The document in a state of a folder that [`Self::folder_shared_with`] made.
+    pub(super) fn document_in(&self, folder: &Value) -> (String, Value) {
+        let id = folder["containerId"].as_str().unwrap();
+        let made = self.folder_shared_with(BEFORE, id);
+        made.document_in(&self.alice, folder)
+    }
+
+    /// `folder` once another device has given it a new key, after Bob's removal.
+    pub(super) fn renewed(&self, folder: &Value) -> Value {
+        let groups = StringMap::from([(TEAM.to_owned(), self.states[AFTER].clone())]);
+        rekeyed_for(folder, &self.alice, &groups)
     }
 }
 
@@ -286,6 +334,21 @@ pub(super) fn repair_while(
     storage: &mut NativeSqliteConnection,
     folder: &Value,
     reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
+    answer: impl FnMut(&Value) -> HttpResponse,
+    meanwhile: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
+) -> Repaired {
+    let document = json!({ "authorizingContainerPaths": [folder] });
+    let document = ("doc-1".to_owned(), document);
+    repair_document_while(lane, storage, document, folder, reads, answer, meanwhile)
+}
+
+/// [`repair_while`] for a document in `folder` that the server can be asked for.
+pub(super) fn repair_document_while(
+    lane: &mut DefaultSyncLaneExecutor,
+    storage: &mut NativeSqliteConnection,
+    (document_id, document): (String, Value),
+    folder: &Value,
+    reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
     mut answer: impl FnMut(&Value) -> HttpResponse,
     mut meanwhile: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
 ) -> Repaired {
@@ -299,10 +362,14 @@ pub(super) fn repair_while(
         {
             return encode_container_query_response(&[folder]);
         }
+        if request.url.ends_with("/documents/writer-projections/query")
+            && document.get("documentId").is_some()
+        {
+            return encode_document_query_response(&document);
+        }
         answer(&serde_json::from_slice(&request.body).unwrap())
     });
-    let document = json!({ "authorizingContainerPaths": [folder] });
-    let mut step = RepairDocumentAncestorsStep::new("doc-1".to_owned(), document);
+    let mut step = RepairDocumentAncestorsStep::new(document_id, document.clone());
     let mut warmed = BTreeSet::new();
     let result = run_step_machine_blocking(
         lane,
@@ -322,6 +389,8 @@ pub(super) fn repair_while(
 
 /// A folder that Alice shared.
 pub(super) struct Folder {
+    /// How it was made.
+    made: ContainerCreatePlan,
     pub(super) current: Value,
     /// The folder once its parent has a new key, so that it needs one too.
     pub(super) needs_key: Value,
@@ -334,14 +403,22 @@ impl Folder {
         id: &str,
     ) -> Self {
         let parent = make_root_plan(&mut TestRng(5), ORG, &format!("{id}-parent"), alice);
-        let folder = folder_in(&mut SplitMixRng(6), &parent.writer_projection, id, alice);
+        // Not the seed of `rekeyed_for`, which has to give the folder another key.
+        let made = folder_plan_in(&mut SplitMixRng(8), &parent.writer_projection, id, alice);
+        let folder = &made.writer_projection;
         let (current, _) =
-            share_container_to(&mut SplitMixRng(7), &folder, alice, recipient, SIGNED_AT);
+            share_container_to(&mut SplitMixRng(7), folder, alice, recipient, SIGNED_AT);
         let parent = rekeyed(&parent.writer_projection, alice);
         Self {
             needs_key: rebase_container_writer_projection(&current, &parent).unwrap(),
             current,
+            made,
         }
+    }
+
+    /// The document that was made with the folder, with the folder as `state` has it.
+    pub(super) fn document_in(&self, alice: &UserActor, state: &Value) -> (String, Value) {
+        document_in(alice, &self.made, state)
     }
 }
 
@@ -349,6 +426,14 @@ pub(super) fn remove(user_id: &str) -> GroupCommitChange {
     GroupCommitChange::RemoveUser {
         user_id: user_id.to_owned(),
     }
+}
+
+/// Access to another folder, which makes no new key.
+pub(super) fn grant() -> GroupCommitChange {
+    GroupCommitChange::SetGrant(PrincipalGrantEntry {
+        container_id: CONTAINER.to_owned(),
+        access_level: "write".to_owned(),
+    })
 }
 
 pub(super) fn stop(_: &Value) -> HttpResponse {
@@ -412,67 +497,4 @@ pub(super) fn share_from_the_page(
         )
         .map(drop)
     })
-}
-
-/// What became of a request for a new key or a share.
-pub(super) struct Repaired {
-    /// The requests for a user or a group.
-    pub(super) reads: Vec<String>,
-    pub(super) writes: Vec<RecordedRequest>,
-    pub(super) result: Result<(), SyncError>,
-}
-
-impl Repaired {
-    pub(super) fn new(requests: Vec<RecordedRequest>, result: Result<(), SyncError>) -> Self {
-        let (writes, reads): (Vec<_>, Vec<_>) = requests
-            .into_iter()
-            .partition(|request| request.body.is_some());
-        Self {
-            reads: reads.into_iter().map(|read| read.url).collect(),
-            writes: writes
-                .into_iter()
-                .filter(|write| !write.url.ends_with("/query"))
-                .collect(),
-            result,
-        }
-    }
-
-    /// How often the server was asked for the group.
-    pub(super) fn group_reads(&self) -> usize {
-        let path = format!("/principals/group/{TEAM}/policy");
-        self.reads.iter().filter(|url| url.contains(&path)).count()
-    }
-
-    /// The version of the group that each write cites.
-    pub(super) fn cited(&self) -> Vec<u64> {
-        let bodies = self.writes.iter().filter_map(|write| write.body.as_ref());
-        bodies.filter_map(cited_version).collect()
-    }
-}
-
-/// The version of the group that a request cites.
-pub(super) fn cited_version(body: &Value) -> Option<u64> {
-    // A new folder comes with its document.
-    [body, &body["container"]]
-        .into_iter()
-        .find_map(|request| request["principalPolicyRefs"][0]["version"].as_u64())
-}
-
-/// The server's refusal of a request that cites an older state of the group.
-pub(super) fn cites_an_older_group(head: &GroupPrincipalPolicyRef) -> HttpResponse {
-    json_resp(
-        409,
-        &json!({
-            "error": "a newer policy exists",
-            "code": "principal_policy_stale",
-            "principalHeads": [{
-                "principalType": "group",
-                "principalId": head.principal_id,
-                "version": head.version,
-                "keyEpoch": head.key_epoch,
-                "keyFingerprint": head.key_fingerprint,
-                "stateHash": head.state_hash,
-            }],
-        }),
-    )
 }

@@ -13,8 +13,7 @@ pub mod blob_thumbnails;
 /// Calendar index ledger and external-content FTS5 item repositories.
 pub mod calendar;
 mod checkpoint_decisions;
-/// Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
-/// `document_purge_checkpoints`, and `principal_policy_checkpoints`).
+/// Monotonic anti-rollback checkpoints.
 pub mod checkpoints;
 /// Local container and document effective-access derivation and propagation.
 pub mod container_access;
@@ -29,8 +28,7 @@ pub mod container_reconcile;
 pub mod container_restorations;
 /// Roles that listings claim for folders, and their proof by signed heads.
 pub mod container_roles;
-/// Containers, hydration tombstones, verified session roots, superseded
-/// bindings, and container delete/quarantine cascades.
+/// Containers, hydration tombstones, verified roots, and delete/quarantine cascades.
 pub mod containers;
 mod containers_removal;
 /// User device enrollments and pending personal-org key-epoch rotations.
@@ -58,13 +56,16 @@ mod history_types;
 pub mod identity_pins;
 /// Security incidents repository with canonical `incident_v1_<sha256>` IDs.
 pub mod incidents;
+mod intent_cancel_ops;
 mod intent_create_ops;
 /// CAS settlement, error/hold updates, move abandonment, and blocked-create discard for `local_intents`.
 pub mod intent_ops;
-/// Local outbox intents and local sync notices repositories.
+/// Local outbox intents repository, with the local sync notices.
 pub mod intents;
 /// When this install last looked at the member keys of an organization.
 pub mod key_looks;
+/// Local sync notices, and the folders that a key change left out.
+pub mod local_sync_notices;
 /// Immutable organization founders and terminal principal grant retirements.
 pub mod org_anchors;
 mod org_data_usage;

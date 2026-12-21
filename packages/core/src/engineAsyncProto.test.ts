@@ -45,7 +45,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         "async-proto-seed",
       );
 
-      expect((await asyncHost.version()).tableCount).toBe(80);
+      expect((await asyncHost.version()).tableCount).toBe(81);
       expect((await asyncHost.migrateSchema()).schemaVersion).toBe(28);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,
@@ -288,7 +288,15 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         paused: true,
         pausedCount: 1,
       });
-      expect(await asyncHost.listLocalIntents()).toEqual([]);
+      expect(await asyncHost.listLocalIntents()).toMatchObject([
+        {
+          holdKind: "cancelled",
+          lane: "container.move",
+          subjectId: "async-synced",
+          syncStatus: "pending",
+          targetContainerId: "async-root",
+        },
+      ]);
       expect(await asyncHost.listLocalSyncNotices()).toEqual([]);
       expect(
         await asyncHost.recordSecurityIncident({

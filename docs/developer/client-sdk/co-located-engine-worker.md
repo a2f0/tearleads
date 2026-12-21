@@ -219,6 +219,23 @@ next edit
 `subscribeEngineUnsavedDocuments` tells the same for all open documents
 together, also when a write has been waiting for an engine for three seconds.
 
+### Edits made for an older version
+
+The page learns of a change from another device or tab a moment after the engine
+has it. The editor sends the whole text at each key press, so a text made without
+that change would remove it. An edit can therefore name the version it was made
+for (`baseVersion`, the `versionVector` of a snapshot). If the document has moved
+on, the engine edits nothing and answers with the document as it is now, marked
+`overtaken`. The store merges the typing into that and sends it again. No extra
+request is sent: both steps stay between the page and the engine.
+
+The same version tells what became of an edit without an answer. If the
+document is still at the version the edit was made for, the edit was not stored.
+
+Only an edit that replaces a whole text needs this. Fields, rows and attachments
+name what they change, so they leave the rest alone. Two devices that change the
+same field at the same time keep the later value, also when it is a long text.
+
 ## SQLite locking
 
 The worker owns the only connection to its database, and that connection holds

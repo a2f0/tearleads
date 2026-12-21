@@ -15,6 +15,7 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
+use super::super::cancelled_moves::settle_cancelled_container_move;
 use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
@@ -22,11 +23,13 @@ use super::super::executor_trust::{
 };
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
+use super::plan_helpers::read_projection_leaf;
 use super::wire_types::{
     CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_MUTATION_STATE_STALE,
     CODE_CONTAINER_PATH_TOO_DEEP, park_or_propagate_intent_http_error,
 };
 use super::workflows_move_recite::{MovedContainerOutcome, move_container};
+use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::step_recipient_refresh::MutationPorts;
 
 /// Outcome of replaying one `container.move` local intent.
@@ -40,6 +43,13 @@ pub enum ContainerMoveReplayOutcome {
     Reverted,
     /// Permanent 4xx refusal parked in `local_intents`.
     Parked,
+    /// Cancelled move could not reparent locally yet (missing local parent or
+    /// hierarchy conflict); intent stays parked and these ancestor lanes
+    /// (or root when empty) should be crawled to catch up the local tree.
+    ParentCrawlNeeded {
+        /// Local ancestor container IDs to crawl (empty = crawl root).
+        parent_container_ids: Vec<String>,
+    },
 }
 
 enum MoveReplayPrep {
@@ -62,6 +72,16 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
         )?;
         return Ok(MoveReplayPrep::Outcome(ContainerMoveReplayOutcome::Settled));
     };
+    if container.server_created_at.is_none() {
+        return Ok(MoveReplayPrep::Outcome(
+            ContainerMoveReplayOutcome::Deferred,
+        ));
+    }
+    if is_cancelled(intent) {
+        return Ok(MoveReplayPrep::Ready {
+            organization_id: container.organization_id,
+        });
+    }
     let Some(target_parent) = get_container(storage, &intent.target_container_id)? else {
         let _ = record_local_intent_error_cas(
             storage,
@@ -79,7 +99,7 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
         )?;
         return Ok(MoveReplayPrep::Outcome(ContainerMoveReplayOutcome::Parked));
     };
-    if target_parent.server_created_at.is_none() || container.server_created_at.is_none() {
+    if target_parent.server_created_at.is_none() {
         return Ok(MoveReplayPrep::Outcome(
             ContainerMoveReplayOutcome::Deferred,
         ));
@@ -130,12 +150,31 @@ where
     Ok((source, dest, false))
 }
 
+fn is_structural_move_refusal(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::ContainerPathTooDeep | SyncError::ContainerCarriedRekeyLimit
+    ) || matches!(
+        err,
+        SyncError::HttpStatus {
+            status: 409,
+            code: Some(code),
+            ..
+        } if matches!(
+            code.as_str(),
+            CODE_CONTAINER_PATH_TOO_DEEP
+                | CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED
+                | "container_cycle"
+        )
+    )
+}
+
 fn execute_move_with_primed_retry<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     organization_id: &str,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<MovedContainerOutcome, SyncError>
+) -> Result<MovedContainerOutcome, Box<(SyncError, Option<String>)>>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -146,7 +185,8 @@ where
     let mut attempt = 0_u8;
     loop {
         let (source_proj, dest_proj, used_primed) =
-            load_move_projections(ports, intent, attempt == 0, now_iso)?;
+            load_move_projections(ports, intent, attempt == 0, now_iso)
+                .map_err(|err| Box::new((err, None)))?;
         let author = ports.exec.author_for_organization(organization_id);
         let res = ports.retry_with_current(now_iso, |ports| {
             let (ctx, known_keks) = ports
@@ -165,24 +205,18 @@ where
                 known_keks,
             )
         });
+        // Without a copy of its own, a lane has just read both folders, and
+        // only a change since then is a reason to read them again. A primed
+        // refusal cannot tell whether an earlier move landed on the server.
+        let retry_stale_409 = matches!(
+            &res,
+            Err(SyncError::HttpStatus { status: 409, code, .. })
+                if used_primed || code.as_deref() == Some(CODE_CONTAINER_MUTATION_STATE_STALE)
+        );
+        let retry_primed_structural =
+            used_primed && matches!(&res, Err(err) if is_structural_move_refusal(err));
         match res {
-            Err(SyncError::HttpStatus {
-                status: 409,
-                ref code,
-                ..
-            }) if attempt == 0
-                // Without a copy of its own, a lane has just read both folders, and
-                // only a change since then is a reason to read them again.
-                && (used_primed || code.as_deref() == Some(CODE_CONTAINER_MUTATION_STATE_STALE))
-                && !matches!(
-                    code.as_deref(),
-                    Some(
-                        CODE_CONTAINER_PATH_TOO_DEEP
-                            | CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED
-                            | "container_cycle"
-                    )
-                ) =>
-            {
+            Err(_) if attempt == 0 && (retry_stale_409 || retry_primed_structural) => {
                 ports
                     .exec
                     .remove_verified_container_projection(&intent.subject_id);
@@ -191,7 +225,24 @@ where
                     .remove_verified_container_projection(&intent.target_container_id);
                 attempt = 1;
             }
-            other => return other,
+            // The server can have moved it since, without an answer reaching here.
+            Ok(MovedContainerOutcome::AlreadyApplied(_)) if used_primed && attempt == 0 => {
+                ports
+                    .exec
+                    .remove_verified_container_projection(&intent.subject_id);
+                attempt = 1;
+            }
+            Ok(outcome) => return Ok(outcome),
+            Err(err) => {
+                let verified_parent = (!used_primed)
+                    .then(|| {
+                        read_projection_leaf(&source_proj)
+                            .ok()
+                            .and_then(|leaf| leaf.parent_id.map(str::to_owned))
+                    })
+                    .flatten();
+                return Err(Box::new((err, verified_parent)));
+            }
         }
     }
 }
@@ -261,16 +312,26 @@ where
         rng,
         held,
     };
+    if is_cancelled(intent) {
+        return match settle_cancelled_container_move(&mut ports, intent, now_iso) {
+            Ok(outcome) => Ok(outcome),
+            Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+        };
+    }
     match execute_move_with_primed_retry(&mut ports, &organization_id, intent, now_iso) {
         Ok(outcome) => settle_move_outcome(ports.exec, ports.storage, ports.held, intent, outcome),
-        Err(err) => handle_move_replay_error(
-            ports.storage,
-            ports.rng,
-            &organization_id,
-            intent,
-            err,
-            now_iso,
-        ),
+        Err(failed) => {
+            let (err, verified_server_parent) = *failed;
+            handle_move_replay_error(
+                ports.storage,
+                ports.rng,
+                &organization_id,
+                intent,
+                err,
+                verified_server_parent.as_deref(),
+                now_iso,
+            )
+        }
     }
 }
 
@@ -280,6 +341,7 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     organization_id: &str,
     intent: &LocalIntentRecord,
     err: SyncError,
+    verified_server_parent: Option<&str>,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
     match err {
@@ -289,6 +351,7 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             organization_id,
             intent,
             CODE_CONTAINER_PATH_TOO_DEEP,
+            verified_server_parent,
             now_iso,
         ),
         SyncError::ContainerCarriedRekeyLimit => revert_structural_move_refusal(
@@ -297,6 +360,7 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             organization_id,
             intent,
             CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
+            verified_server_parent,
             now_iso,
         ),
         SyncError::HttpStatus {
@@ -307,7 +371,15 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             || code == CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED
             || code == "container_cycle" =>
         {
-            revert_structural_move_refusal(storage, rng, organization_id, intent, code, now_iso)
+            revert_structural_move_refusal(
+                storage,
+                rng,
+                organization_id,
+                intent,
+                code,
+                verified_server_parent,
+                now_iso,
+            )
         }
         other => park_or_propagate_move_error(storage, intent, other, now_iso),
     }
@@ -319,6 +391,7 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     organization_id: &str,
     intent: &LocalIntentRecord,
     code: &str,
+    verified_server_parent: Option<&str>,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
     let (refusal_code, reason) = if code == CODE_CONTAINER_PATH_TOO_DEEP {
@@ -338,7 +411,12 @@ fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         )
     };
     let mut park_message = reason.to_owned();
-    if let Some(ref prev_parent) = intent.source_container_id {
+    // Only revert locally when a fresh server projection still puts the folder
+    // under `prev_parent`; otherwise an earlier move may have landed elsewhere.
+    if let Some(ref prev_parent) = intent.source_container_id
+        && *prev_parent != intent.target_container_id
+        && verified_server_parent == Some(prev_parent.as_str())
+    {
         let notice = LocalSyncNoticeRecord {
             id: random_uuid_v4(rng)?,
             kind: "container_move_reverted".to_owned(),

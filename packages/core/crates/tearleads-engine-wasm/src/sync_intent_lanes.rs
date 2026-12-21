@@ -360,6 +360,9 @@ impl WasmSyncRuntime {
                 self.engine.request_container_crawl(Some(pid.to_owned()));
             }
         }
+        if payload.get("crawlRoot").and_then(Value::as_bool) == Some(true) {
+            self.engine.request_container_crawl(None);
+        }
         let followup = if payload.get("crawlDocumentContainerId").is_some() {
             ReplayFollowup::AwaitDocCrawl
         } else {

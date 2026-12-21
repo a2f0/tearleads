@@ -8,6 +8,7 @@ pub mod adopt_decisions;
 pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
+mod cancelled_moves;
 /// Cited container-path reconstruction from signed `dependencyManifestHashes`.
 pub mod cited_paths;
 mod cited_paths_floors;
@@ -71,6 +72,8 @@ pub mod device_chain_history;
 pub(crate) mod device_chain_step;
 mod device_chain_warmup;
 pub use device_chain_warmup::warm_missing_projection_device_signers;
+#[cfg(test)]
+mod deleted_folder_names_tests;
 pub(crate) mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
@@ -294,6 +297,20 @@ pub mod step_doc_verify;
 pub mod step_http;
 mod step_key_logs;
 #[cfg(test)]
+mod step_left_out_folder_above_tests;
+#[cfg(test)]
+mod step_left_out_folder_attach_tests;
+#[cfg(test)]
+pub(crate) mod step_left_out_folder_fixtures;
+#[cfg(test)]
+mod step_left_out_folder_move_tests;
+#[cfg(test)]
+mod step_left_out_folder_path_tests;
+#[cfg(test)]
+mod step_left_out_folder_restart_tests;
+#[cfg(test)]
+mod step_left_out_folder_tests;
+#[cfg(test)]
 mod step_machine_attach_security_tests;
 #[cfg(test)]
 mod step_machine_detach_policy_security_tests;
@@ -323,7 +340,7 @@ mod step_projection_race_tests;
 mod step_projection_signers;
 pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
-mod step_recipient_refresh_fixtures;
+pub(crate) mod step_recipient_refresh_fixtures;
 #[cfg(test)]
 mod step_recipient_refresh_identity_tests;
 mod step_recipient_refresh_ports;
@@ -342,6 +359,7 @@ mod step_repair_overtaken_tests;
 mod step_repair_post;
 #[cfg(test)]
 mod step_repair_stale_tests;
+mod step_repair_targets;
 /// Mid-session self device-chain and key-epoch refresh sub-machine.
 pub mod step_self_keys;
 #[cfg(test)]

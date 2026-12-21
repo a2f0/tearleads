@@ -19,14 +19,13 @@ use super::super::projections_wire::HeldProjectionCitations;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::persist_acknowledged_container_recite_atomically;
 use super::ack_verify::parse_and_verify_container_recite_ack;
-use super::ancestor_repair::{
-    fetch_single_container_projection, first_stale_kek_level_id, projection_for_wrapping,
-};
+use super::ancestor_repair::{fetch_single_container_projection, projection_for_wrapping};
 use super::plan_helpers::read_projection_leaf;
 use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, build_container_move_plan, build_container_recite_plan,
 };
 use super::projection_verify::verify_container_writer_projection;
+use super::stale_levels::StaleLevels;
 use super::wire_types::{
     ContainerReciteAck, MAX_CONTAINER_PATH_LENGTH, MAX_RECITES_PER_PASS,
     classify_container_mutation_http_error,
@@ -76,25 +75,54 @@ where
         ctx.accept_held(storage, client, held, Cow::Borrowed(source_projection))?;
     let mut dest_projection =
         ctx.accept_held(storage, client, held, Cow::Borrowed(dest_projection))?;
-    let dest_id = read_projection_leaf(&dest_projection)?
-        .container_id
-        .to_owned();
     let is_applied = adopt_applied_move
-        && read_projection_leaf(&source_projection)?.parent_id == Some(dest_id.as_str());
-    if !is_applied && first_stale_kek_level_id(&dest_projection).is_some() {
-        dest_projection = Cow::Owned(projection_for_wrapping(
+        && read_projection_leaf(&source_projection)?.parent_id
+            == Some(read_projection_leaf(&dest_projection)?.container_id);
+    if !is_applied
+        && let Some(renewed) = projection_for_wrapping(
             storage,
             client,
             crypto,
             rng,
             held,
-            &dest_id,
-            dest_projection.into_owned(),
+            &dest_projection,
             ctx,
             known_keks,
-        )?);
+        )?
+    {
+        dest_projection = Cow::Owned(renewed);
         // The repair can change folders above the source too.
         source_projection = ctx.accept_held(storage, client, held, source_projection)?;
+    }
+    if !is_applied
+        && StaleLevels::leaf_has_newer_group_key(
+            storage,
+            &source_projection,
+            ctx.group_policies,
+            None,
+        )?
+        && let Some(renewed) = projection_for_wrapping(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &source_projection,
+            ctx,
+            known_keks,
+        )?
+    {
+        source_projection = Cow::Owned(renewed);
+        let refreshed = ctx.accept_held(storage, client, held, dest_projection)?;
+        if matches!(refreshed, Cow::Owned(_))
+            && let Some(container_id) = StaleLevels::of(storage, &refreshed, ctx.group_policies)?
+                .container_ids
+                .into_iter()
+                .next()
+        {
+            return Err(SyncError::ContainerKekRepairRequired { container_id });
+        }
+        dest_projection = refreshed;
     }
     let (source_projection, dest_projection) = (&*source_projection, &*dest_projection);
     let checkpoints = ctx.load_checkpoints(storage)?;

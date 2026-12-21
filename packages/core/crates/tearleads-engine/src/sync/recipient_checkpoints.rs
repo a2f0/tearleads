@@ -1,12 +1,15 @@
 //! The newest state this device has verified of each user, group and
 //! organization, compared right before a key is wrapped for one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, list_principal_policy_checkpoints};
+use tearleads_client::repos::checkpoints::{
+    PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
+    list_principal_policy_checkpoints,
+};
 use tearleads_client::repos::identity_pins::{
     VerifiedUserIdentity, list_user_device_chain_heads, list_verified_user_identities,
 };
@@ -18,6 +21,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::SyncError;
 use super::executor_chains::TrustedUserChainHistory;
 use super::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
+use super::principal_sync::ExpectedPrincipalHead;
 use crate::admin::policy_types::PrincipalProjectionEntry;
 
 /// Someone a key is wrapped for, or whose policy the next one follows.
@@ -27,6 +31,8 @@ pub enum Recipient {
     User(String),
     /// A group, by `principalId`.
     Group(String),
+    /// A group, by the state in which a folder cites it.
+    CitedGroup(Box<ExpectedPrincipalHead>),
     /// An organization, by `principalId`.
     Organization(String),
     /// A folder, by `containerId`, that this device has not verified yet.
@@ -38,6 +44,7 @@ impl fmt::Display for Recipient {
         let (kind, id) = match self {
             Self::User(id) => ("user", id),
             Self::Group(id) => ("group", id),
+            Self::CitedGroup(head) => ("group", &head.principal_id),
             Self::Organization(id) => ("organization", id),
             Self::Folder(id) => ("folder", id),
         };
@@ -88,15 +95,21 @@ impl RecipientCheckpoints {
             }
         }
         for row in list_principal_policy_checkpoints(storage)? {
-            if let PrincipalPolicyPin::Pinned {
-                version,
-                state_hash,
-                ..
-            } = row.pin
-            {
-                let version = u64::try_from(version).unwrap_or(u64::MAX);
-                let key = principal_key(&row.principal_type, &row.principal_id);
-                let _ = loaded.principals.insert(key, (version, state_hash));
+            loaded.add_principal(row);
+        }
+        Ok(loaded)
+    }
+
+    /// Loads the checkpoints of the groups `ids` and of nobody else, so it cannot check a
+    /// member.
+    pub(crate) fn of_groups<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        ids: &BTreeSet<&str>,
+    ) -> Result<Self, SyncError> {
+        let mut loaded = Self::empty(Identities::NotLoaded);
+        for id in ids {
+            if let Some(row) = get_principal_policy_checkpoint(storage, "group", id)? {
+                loaded.add_principal(row);
             }
         }
         Ok(loaded)
@@ -113,6 +126,19 @@ impl RecipientCheckpoints {
         let mut loaded = Self::load(storage)?;
         loaded.identities = Identities::Verified(list_verified_user_identities(storage)?);
         Ok(loaded)
+    }
+
+    fn add_principal(&mut self, row: PrincipalPolicyCheckpoint) {
+        if let PrincipalPolicyPin::Pinned {
+            version,
+            state_hash,
+            ..
+        } = row.pin
+        {
+            let version = u64::try_from(version).unwrap_or(u64::MAX);
+            let key = principal_key(&row.principal_type, &row.principal_id);
+            let _ = self.principals.insert(key, (version, state_hash));
+        }
     }
 
     const fn empty(identities: Identities) -> Self {
@@ -285,6 +311,12 @@ impl RecipientCheckpoints {
             policy.version,
             &policy.state_hash,
         )
+    }
+
+    /// Whether the state with `state_hash` is the recorded one of the group, or none is.
+    pub(crate) fn is_at(&self, group_id: &str, state_hash: Option<&str>) -> bool {
+        let recorded = self.principals.get(&principal_key("group", group_id));
+        recorded.is_none_or(|(_, hash)| Some(hash.as_str()) == state_hash)
     }
 
     /// Refuses a state older than the recorded one, or another state of the same

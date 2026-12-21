@@ -16,6 +16,7 @@ use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, build_container_share_plan,
 };
 
+use super::names::cached_group;
 use super::*;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
 pub(super) use crate::tests_remote_mutations_fixtures::served;
@@ -90,6 +91,8 @@ struct Shared {
     server: NativeCallbackHost,
     /// The group with Bob.
     newer: PrincipalHeadRef,
+    /// The container, which got a new key together with the group.
+    renewed: Value,
 }
 
 impl Shared {
@@ -123,7 +126,9 @@ impl Shared {
         let older = load_cached_group_policy(&mut storage, GROUP_ID, &older).unwrap();
         let older = group_policy_ref(&older);
         let projection = groups.shared_with(&older, &actor);
+        let with_bob = cached_group(&server, GROUP_ID);
         Self {
+            renewed: groups.rekeyed(&projection, with_bob, &actor),
             groups,
             older,
             projection,
@@ -185,25 +190,20 @@ impl Groups {
         groups
     }
 
-    fn install_credentials(&mut self) {
+    /// Starts the live executor, which has read nothing yet.
+    pub(super) fn sign_in(&mut self) {
+        self.install_credentials();
+    }
+
+    pub(super) fn install_credentials(&mut self) {
         let mut params = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
         params["author"]["signerDeviceId"] = json!("dev-1");
         let method = "syncInstallCredentials";
         let _ = call_ok(&self.host, &mut self.state, method, &params);
     }
 
-    /// Alice's container, shared with `group`.
-    fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let recipient = ContainerShareRecipient::Group {
-            policy: group,
-            access_level: "write",
-        };
-        let projection = create(&[&self.container])["metadataProjection"].clone();
-        self.share(&projection, &recipient, &StringMap::new(), actor)
-    }
-
     /// The container that `projection` describes, shared with `recipient` too.
-    fn share(
+    pub(super) fn share(
         &self,
         projection: &Value,
         recipient: &ContainerShareRecipient<'_>,
@@ -233,7 +233,12 @@ impl Groups {
     }
 
     /// Asks for a change of the container that `projection` describes.
-    fn ask_container(&mut self, operation: &str, projection: &Value, change: &Value) -> Value {
+    pub(super) fn ask_container(
+        &mut self,
+        operation: &str,
+        projection: &Value,
+        change: &Value,
+    ) -> Value {
         let alice = &self.fx.alice;
         let actor = live_actor(alice, ORG_ID);
         let mut params = actor.credentials_json("seed");
@@ -318,8 +323,13 @@ impl Groups {
     }
 }
 
+/// The server's answer to a request for a policy that this device has cached.
+pub(super) fn policy_of(host: &NativeCallbackHost, id: &str) -> Value {
+    served_policy(host, id)
+}
+
 /// The version of the group that a container request cites.
-fn cited(request: &Value) -> &Value {
+pub(super) fn cited(request: &Value) -> &Value {
     &request["principalPolicyRefs"][0]["version"]
 }
 
@@ -350,7 +360,22 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
         assert!(url.ends_with(&format!("/{operation}")), "{url}");
         assert_eq!(cited(&first), 1);
 
-        let (_, _, again, second) = first_http(&shared.refuse(id));
+        let mut next = shared.refuse(id);
+        // Nobody else is let in, nor another grant revoked, under the key from before
+        // the group's change.
+        let (id, _, read, _) = first_http(&next);
+        assert!(read.ends_with("/writer-projections/query"), "{read}");
+        let renewed = match operation {
+            "revoke" => {
+                let actor = live_actor(&shared.groups.fx.alice, ORG_ID);
+                let with_bob = cached_group(&shared.server, GROUP_ID);
+                served(&shared.groups.rekeyed(&projection, with_bob, &actor))
+            }
+            _ => served(&shared.renewed),
+        };
+        let groups = &mut shared.groups;
+        next = deliver_json(&groups.host, &mut groups.state, id, 200, &renewed);
+        let (_, _, again, second) = first_http(&next);
         assert_eq!((again, cited(&second)), (url, &json!(2)));
     }
 }

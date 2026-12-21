@@ -19,7 +19,6 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use super::SyncError;
 use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_keys::build_attachment_access_material;
-use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
@@ -29,6 +28,7 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
+use super::step_repair_targets::needs_repair;
 use crate::editing::DOCUMENTS_APP_KIND;
 
 enum AttachPhase {
@@ -237,7 +237,7 @@ impl AttachmentSyncStepMachine {
         // While a move holds the files back, nothing needs a new key.
         if uploads
             && folders == FolderKeys::AsServed
-            && first_stale_document_container(&doc_projection).is_some()
+            && needs_repair(deps, &doc_projection)?
             && self.outgoing.after_document_moves(
                 deps.storage,
                 &self.local_id,
