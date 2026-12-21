@@ -11,8 +11,9 @@ use tearleads_core::canonical::compare_canonical_strings;
 use super::SyncError;
 use super::cited_paths::{
     CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
-    container_path_entry_from_bundle, index_verified_projection_manifests,
-    intern_container_path_entry, pack_container_paths, reconstruct_cited_container_paths,
+    container_path_entry_from_bundle, index_all_verified_projection_manifests,
+    index_verified_projection_manifests, intern_container_path_entry, pack_container_paths,
+    reconstruct_cited_container_paths,
 };
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
 use super::document_stale_heal_support::req_field;
@@ -20,10 +21,18 @@ use super::document_sync_types::{DocumentSyncUpdateWire, DocumentWriteAuthorizat
 use super::mutations::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
 
 /// Builds `DocumentWriteAuthorizationEvidence` for the current verified
-/// `doc_projection` head (used for attachment hydration & current-head updates).
+/// `doc_projection` head (used for current-head updates).
 pub(super) fn build_current_document_authorization(
     doc_projection: &Value,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+    build_document_authorization(doc_projection, group_policies, false)
+}
+
+fn build_document_authorization(
+    doc_projection: &Value,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    include_public: bool,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
     let doc_manifest = doc_projection
         .get("documentManifest")
@@ -63,7 +72,11 @@ pub(super) fn build_current_document_authorization(
         flat_paths.push(chain_idx);
         flat_paths.push(len);
     }
-    let (doc_by_hash, ctr_by_hash) = index_verified_projection_manifests(doc_projection);
+    let (doc_by_hash, ctr_by_hash) = if include_public {
+        index_all_verified_projection_manifests(doc_projection)
+    } else {
+        index_verified_projection_manifests(doc_projection)
+    };
     for bundle in ctr_by_hash.values() {
         let _ = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
     }
@@ -90,13 +103,14 @@ pub(super) fn build_current_document_authorization(
 /// `document_manifest_hash` (either the current head or a verified historical
 /// manifest carried inside `doc_projection`), with `historical: true`
 /// (`authorizationMembership: "referenced"` parity for attachment binding &
-/// write-header verification, including detached grace-period recovery).
+/// write-header verification, including detached grace-period recovery and
+/// co-linked public-path folders).
 pub(super) fn build_attachment_document_authorization(
     doc_projection: &Value,
     document_manifest_hash: &str,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
-    let mut base = build_current_document_authorization(doc_projection, group_policies)?;
+    let mut base = build_document_authorization(doc_projection, group_policies, true)?;
     base.historical = true;
     if base
         .document_manifest
@@ -106,7 +120,7 @@ pub(super) fn build_attachment_document_authorization(
     {
         return Ok(base);
     }
-    let (doc_by_hash, _ctr_by_hash) = index_verified_projection_manifests(doc_projection);
+    let (doc_by_hash, _ctr_by_hash) = index_all_verified_projection_manifests(doc_projection);
     let doc_bundle = doc_by_hash
         .get(document_manifest_hash)
         .copied()

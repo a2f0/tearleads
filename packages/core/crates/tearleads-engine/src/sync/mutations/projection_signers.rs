@@ -198,6 +198,46 @@ fn collect_named_from_state<'s>(
     }
 }
 
+/// Folder manifest hashes cited directly by an already-verified document's
+/// `contentKeyBundle` and committed `documentManifest` -> `previousManifestHash` chain.
+pub(in crate::sync) fn collect_document_cited_folder_hashes<'s>(
+    document: &'s Value,
+    docs: &StringMap<&'s Value>,
+) -> Vec<&'s str> {
+    let mut hashes = Vec::new();
+    if let Some(bundle) = document.get("contentKeyBundle")
+        && let Ok(cited) = cited_folder_hashes(bundle)
+    {
+        hashes.extend(cited);
+    }
+    let mut doc_seen = BTreeSet::new();
+    let mut next_doc = document.get("documentManifest").and_then(hash_of);
+    while let Some(mh) = next_doc.filter(|mh| doc_seen.insert(*mh)) {
+        let Some(&doc_state) = docs.get(mh) else {
+            break;
+        };
+        if let Some(event) = doc_state.pointer("/event/event") {
+            for dep in list_in(event, "dependencyManifestHashes") {
+                if let Some(dep_mh) = dep.as_str().filter(|s| !s.is_empty()) {
+                    hashes.push(dep_mh);
+                }
+            }
+        }
+        if let Some(target_mh) = doc_state
+            .pointer("/event/body/containerManifestHash")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            hashes.push(target_mh);
+        }
+        next_doc = doc_state
+            .pointer("/state/previousManifestHash")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+    }
+    hashes
+}
+
 /// What the verified folder states that an already-verified document projection
 /// rests on (within `organization_id`, signed by somebody other than `user_id`)
 /// say of `user_id`.
@@ -213,36 +253,7 @@ pub(in crate::sync) fn named_in_verified_document<'s>(
         .flat_map(|field| on_paths(document, field))
         .filter_map(hash_of)
         .collect();
-    if let Some(bundle) = document.get("contentKeyBundle")
-        && let Ok(cited) = cited_folder_hashes(bundle)
-    {
-        stack.extend(cited);
-    }
-    let mut doc_seen = BTreeSet::new();
-    let mut next_doc = document.get("documentManifest").and_then(hash_of);
-    while let Some(mh) = next_doc.filter(|mh| doc_seen.insert(*mh)) {
-        let Some(&doc_state) = docs.get(mh) else {
-            break;
-        };
-        if let Some(event) = doc_state.pointer("/event/event") {
-            for dep in list_in(event, "dependencyManifestHashes") {
-                if let Some(dep_mh) = dep.as_str().filter(|s| !s.is_empty()) {
-                    stack.push(dep_mh);
-                }
-            }
-        }
-        if let Some(target_mh) = doc_state
-            .pointer("/event/body/containerManifestHash")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            stack.push(target_mh);
-        }
-        next_doc = doc_state
-            .pointer("/state/previousManifestHash")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
-    }
+    stack.extend(collect_document_cited_folder_hashes(document, &docs));
     let mut visited = BTreeSet::new();
     let mut named = Vec::new();
     while let Some(mh) = stack.pop() {
