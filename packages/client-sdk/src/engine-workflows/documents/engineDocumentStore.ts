@@ -118,6 +118,7 @@ function createOpsContext(
     openSession: lifecycle.openSession,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
+    runWithSessionHeld: lifecycle.runWithSessionHeld,
     setAttachmentMeta(nextKeys, nextStatuses) {
       state.storageKeysBySlot = nextKeys;
       state.statusBySlot = nextStatuses;

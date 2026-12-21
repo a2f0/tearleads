@@ -4,8 +4,11 @@
 //! Every run that shows no folder therefore doubles the time to the next.
 
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketPort,
 };
+use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_client::sync::lane::SyncLaneRun;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 
 use crate::blobs::BlobStorePort;
@@ -14,6 +17,7 @@ use super::step_container_restore::{
     ContainerRestorationOutcome, ContainerRestorationStep, RestorationResult,
 };
 use crate::sync::SyncError;
+use crate::sync::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::coordinator::SyncEngine;
 use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
 use crate::sync::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
@@ -95,6 +99,101 @@ impl SyncEngine {
         }
     }
 
+    /// Clears local backoff on lanes of folders that `ContainerRestorationStep`
+    /// just verified and restored, and marks each restored folder so its next
+    /// completed document-lane crawl wakes backed-off documents and attachments
+    /// once without loosening exponential backoff for persistent failures.
+    pub fn wake_restored_container_lanes(&mut self, listed: &ParentLaneCrawlOutcome) {
+        for cid in &listed.hydrated_container_ids {
+            self.clear_container_lane_backoffs(cid);
+            let _ = self.restored_document_lane_ids.insert(cid.clone());
+        }
+        for (cid, meta_id) in &listed.metadata_sync_container_ids {
+            self.scheduler
+                .clear_backoff(&format!("meta:{cid}:{meta_id}"));
+        }
+    }
+
+    fn clear_container_lane_backoffs(&mut self, container_id: &str) {
+        let keys: Vec<String> = self
+            .scheduler
+            .lanes
+            .iter()
+            .filter(|(_, lane)| {
+                matches!(lane.run, SyncLaneRun::BackingOff { .. })
+                    && lane.kind.target_container_id() == Some(container_id)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            self.scheduler.clear_backoff(&key);
+        }
+    }
+
+    /// Enqueues follow-up document sync lanes after a container document-lane
+    /// crawl, waking backed-off `doc:`/`blob:` lanes once when the container
+    /// was freshly restored (and for newly discovered documents whose prior
+    /// failure was an access refusal).
+    pub fn enqueue_document_lane_followups<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        container_id: &str,
+        discovered_ids: &[String],
+        lane_completed: bool,
+    ) {
+        let was_restored = lane_completed && self.restored_document_lane_ids.remove(container_id);
+        if was_restored {
+            self.wake_restored_container_documents(storage, container_id);
+        }
+        for doc_id in discovered_ids {
+            if let Ok(Some(doc)) = find_document_by_server_id(storage, app_kind, doc_id) {
+                self.clear_doc_and_blob_backoff_if_warranted(doc_id, was_restored);
+                self.request_document_sync(doc.local_id, doc_id.clone());
+            }
+        }
+    }
+
+    fn wake_restored_container_documents<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: &str,
+    ) {
+        let Ok(res) = storage.exec(&SqlQuery {
+            sql: r#"SELECT document_id FROM "document_container_projection"
+                    WHERE container_id = ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(container_id.to_owned())],
+        }) else {
+            return;
+        };
+        for row in &res.rows {
+            if let Some(SqlValue::Text(doc_id)) = row.columns.get("document_id") {
+                self.clear_doc_and_blob_backoff_if_warranted(doc_id, true);
+            }
+        }
+    }
+
+    fn clear_doc_and_blob_backoff_if_warranted(&mut self, doc_id: &str, was_restored: bool) {
+        let doc_key = format!("doc:{doc_id}");
+        let blob_key = format!("blob:{doc_id}");
+        if was_restored || self.lane_failed_with_access_loss(&doc_key) {
+            self.scheduler.clear_backoff(&doc_key);
+        }
+        if was_restored || self.lane_failed_with_access_loss(&blob_key) {
+            self.scheduler.clear_backoff(&blob_key);
+        }
+    }
+
+    fn lane_failed_with_access_loss(&self, key: &str) -> bool {
+        self.lane_failures.get(key).is_some_and(|failure| {
+            matches!(
+                failure.refusal,
+                Some(SyncRefusalCode::WriteAccessDenied | SyncRefusalCode::RemoteNotFoundUncoded)
+            )
+        })
+    }
+
     pub(in crate::sync) fn execute_container_restorations<S, H, W, B, C, K, R, E>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -136,6 +235,7 @@ impl SyncEngine {
             Ok(outcome) => (outcome, None),
             Err(err) => (step.take_outcome(), Some(err)),
         };
+        self.wake_restored_container_lanes(&outcome.listed);
         self.request_listed_followups(&outcome.listed);
         if outcome.listed.woken_create_intents {
             self.request_local_intents_replay();
@@ -241,3 +341,7 @@ mod tests {
         assert!(engine.may_restore_containers(3_000));
     }
 }
+
+#[cfg(test)]
+#[path = "coordinator_restorations_wake_tests.rs"]
+mod wake_tests;

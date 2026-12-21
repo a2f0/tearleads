@@ -5,7 +5,6 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,
@@ -447,11 +446,13 @@ impl SyncEngine {
             rev.as_deref(),
             now_iso,
         )?;
-        for doc_id in outcome.discovered_document_ids {
-            if let Some(doc) = find_document_by_server_id(deps.storage, &app_kind, &doc_id)? {
-                self.request_document_sync(doc.local_id, doc_id);
-            }
-        }
+        self.enqueue_document_lane_followups(
+            deps.storage,
+            &app_kind,
+            container_id,
+            &outcome.discovered_document_ids,
+            outcome.lane_failure.is_none(),
+        );
         if outcome.revalidation_settled && is_full_rescan_revalidation(rev.as_deref()) {
             self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
         }

@@ -50,6 +50,7 @@ impl SyncEngine {
         self.pause_gate.clear_parked();
         self.lane_failures.clear();
         self.purge_hint_document_ids.clear();
+        self.restored_document_lane_ids.clear();
         self.held_citations.bundles.clear();
         self.held_citations.kek_levels.clear();
         self.tree_ready = false;
@@ -141,19 +142,9 @@ impl SyncEngine {
     pub fn drop_container_lanes(&mut self, deleted_ids: &StringSet) {
         self.scheduler.cancel_container_lanes(deleted_ids);
         self.forget_cancelled_lane_failures();
-        self.pause_gate.retain_parked(|_, kind| match kind {
-            SyncLaneKind::ContainerParent {
-                parent_id: Some(id),
-            }
-            | SyncLaneKind::ContainerDocuments { container_id: id }
-            | SyncLaneKind::MetadataDocumentSync {
-                container_id: id, ..
-            } => !deleted_ids.contains(id),
-            SyncLaneKind::ContainerParent { parent_id: None }
-            | SyncLaneKind::ContainerRestorations
-            | SyncLaneKind::LocalIntents
-            | SyncLaneKind::DocumentSync { .. }
-            | SyncLaneKind::AttachmentSync { .. } => true,
+        self.pause_gate.retain_parked(|_, kind| {
+            kind.target_container_id()
+                .is_none_or(|id| !deleted_ids.contains(id))
         });
     }
 

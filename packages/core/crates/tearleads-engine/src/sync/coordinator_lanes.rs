@@ -89,6 +89,21 @@ pub(super) fn lane_key_of_failure(key: &str) -> Cow<'_, str> {
 }
 
 impl SyncLaneKind {
+    /// Container ID targeted by container-scoped structural or metadata lanes.
+    #[must_use]
+    pub fn target_container_id(&self) -> Option<&str> {
+        match self {
+            Self::ContainerParent {
+                parent_id: Some(id),
+            }
+            | Self::ContainerDocuments { container_id: id }
+            | Self::MetadataDocumentSync {
+                container_id: id, ..
+            } => Some(id.as_str()),
+            _ => None,
+        }
+    }
+
     /// Canonical stable lane key.
     #[must_use]
     pub fn key(&self) -> String {
@@ -227,20 +242,9 @@ impl SyncLaneScheduler {
             if lane.is_running() {
                 return true;
             }
-            match &lane.kind {
-                SyncLaneKind::ContainerParent {
-                    parent_id: Some(id),
-                }
-                | SyncLaneKind::ContainerDocuments { container_id: id }
-                | SyncLaneKind::MetadataDocumentSync {
-                    container_id: id, ..
-                } => !deleted_ids.contains(id),
-                SyncLaneKind::ContainerParent { parent_id: None }
-                | SyncLaneKind::ContainerRestorations
-                | SyncLaneKind::LocalIntents
-                | SyncLaneKind::DocumentSync { .. }
-                | SyncLaneKind::AttachmentSync { .. } => true,
-            }
+            lane.kind
+                .target_container_id()
+                .is_none_or(|id| !deleted_ids.contains(id))
         });
     }
 

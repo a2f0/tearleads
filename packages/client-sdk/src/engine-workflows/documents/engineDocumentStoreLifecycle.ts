@@ -387,6 +387,15 @@ export function createDocumentStoreLifecycle(
   const driver: SessionDriver = { dispatchEvent, ensureInitialized, state };
   const refreshOpenSnapshot = (): Promise<void> =>
     refreshOpenDocumentSnapshot(client, localId, state, applySessionSnapshot);
+  const runWithSessionHeld = async <T>(work: () => Promise<T>): Promise<T> => {
+    state.retainCount += 1;
+    try {
+      return await work();
+    } finally {
+      state.retainCount = Math.max(0, state.retainCount - 1);
+      requestCloseIfUnretained();
+    }
+  };
 
   return {
     applySessionSnapshot,
@@ -415,6 +424,7 @@ export function createDocumentStoreLifecycle(
     requestCloseIfUnretained,
     runExclusiveWhileClosed: <T>(work: () => Promise<T>) =>
       runWhileSessionClosed(driver, work),
+    runWithSessionHeld,
     scheduleCloseIfUnretainedIdle,
     showUnconfirmed,
   };

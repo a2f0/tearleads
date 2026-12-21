@@ -67,6 +67,7 @@ export interface EngineDocumentOpsContext {
   readonly openSession: () => Promise<EngineDocumentOpenOutcome>;
   readonly refreshOpenSnapshot: () => Promise<void>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
+  readonly runWithSessionHeld: <T>(work: () => Promise<T>) => Promise<T>;
   readonly setAttachmentMeta: (
     storageKeys: Readonly<Record<string, string>>,
     statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
@@ -459,13 +460,17 @@ export async function requestEngineDocumentSyncAndWait(
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (signal?.aborted) return false;
-  await ctx.ensureInitialized();
-  if (signal?.aborted) return false;
-  const dispatched = await requestEngineDocumentSync(ctx, true, false);
-  if (!dispatched || signal?.aborted) return false;
-  const targetDocId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
-  const settled = await waitForDocSyncSettlement(ctx, targetDocId, signal);
-  if (signal?.aborted) return false;
-  await ctx.refreshOpenSnapshot();
-  return settled;
+  return ctx.runWithSessionHeld(async () => {
+    await ctx.ensureInitialized();
+    if (signal?.aborted) return false;
+    const dispatched = await requestEngineDocumentSync(ctx, true, false);
+    if (!dispatched || signal?.aborted) return false;
+    const targetDocId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
+    const settled = await waitForDocSyncSettlement(ctx, targetDocId, signal);
+    if (signal?.aborted) return false;
+    await ctx.ensureInitialized();
+    if (signal?.aborted) return false;
+    await ctx.refreshOpenSnapshot();
+    return settled;
+  });
 }
