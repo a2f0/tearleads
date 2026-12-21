@@ -49,13 +49,13 @@ export function formatWasmSizeTextReport(
     ),
     "",
     "Top crate/module groups (code section):",
-    "| Crate / Module | Functions | Bytes | % Code |",
-    "| --- | ---: | ---: | ---: |",
+    "| Crate / Module | Functions | Bytes | Gzip | % Code |",
+    "| --- | ---: | ---: | ---: | ---: |",
     ...report.crateGroups
       .slice(0, 20)
       .map(
         (group) =>
-          `| ${group.crateGroup} | ${group.functionCount} | ${group.bytes.toLocaleString("en-US")} | ${group.pctOfCode.toFixed(2)}% |`,
+          `| ${group.crateGroup} | ${group.functionCount} | ${group.bytes.toLocaleString("en-US")} | ${group.gzipBytes.toLocaleString("en-US")} | ${group.pctOfCode.toFixed(2)}% |`,
       ),
     "",
     `Top ${report.topFunctions.length} functions (code section):`,

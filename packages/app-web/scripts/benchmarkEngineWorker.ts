@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { cpus } from "node:os";
+import { cpus, loadavg } from "node:os";
 import { dirname, resolve } from "node:path";
 import { type Browser, chromium, firefox, webkit } from "@playwright/test";
 import {
@@ -150,6 +150,7 @@ async function main(): Promise<void> {
     return;
   }
 
+  const loadAverage1m = Math.round((loadavg()[0] ?? 0) * 100) / 100;
   const server = await startBenchmarkServer();
   try {
     const bundleSizes = await measureArtifactSizes(server.assetPaths, repoRoot);
@@ -169,6 +170,7 @@ async function main(): Promise<void> {
         platform: process.platform,
         arch: process.arch,
         cpu: cpus()[0]?.model ?? null,
+        loadAverage1m,
       },
       config: {
         browsers: options.browsers,

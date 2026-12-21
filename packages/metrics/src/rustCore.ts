@@ -76,14 +76,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function requireRecord(value: unknown, path: string): Record<string, unknown> {
+export function requireRecord(
+  value: unknown,
+  path: string,
+): Record<string, unknown> {
   if (!isRecord(value)) {
     throw new Error(`Expected object at ${path}`);
   }
   return value;
 }
 
-function requireString(
+export function requireString(
   record: Record<string, unknown>,
   key: string,
   path: string,
@@ -95,7 +98,7 @@ function requireString(
   return value;
 }
 
-function requireNumber(
+export function requireNumber(
   record: Record<string, unknown>,
   key: string,
   path: string,
@@ -114,7 +117,7 @@ function parseBackend(value: unknown, path: string): ActiveCryptoBackend {
   throw new Error(`Expected 'js' or 'rust-wasm' at ${path}`);
 }
 
-function field(record: Record<string, unknown>, key: string): unknown {
+export function field(record: Record<string, unknown>, key: string): unknown {
   return record[key];
 }
 

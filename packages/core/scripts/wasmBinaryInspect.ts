@@ -5,7 +5,7 @@
 import { classifyCrateGroup, demangleSymbolName } from "./rustSymbolDemangle";
 import {
   BinaryReader,
-  parseCodeBodySizes,
+  parseCodeBodies,
   parseExportFunctionNames,
   parseFunctionNameSubsection,
   parseImportFunctionCount,
@@ -34,6 +34,8 @@ export interface WasmCrateGroupSize {
   readonly crateGroup: string;
   readonly functionCount: number;
   readonly bytes: number;
+  /** Gzip size of the group's function bodies compressed on their own. */
+  readonly gzipBytes: number;
   readonly pctOfCode: number;
 }
 
@@ -91,7 +93,7 @@ interface ParsedWasmSections {
   readonly importedFunctions: number;
   readonly exportNames: Map<number, string>;
   readonly functionNames: Map<number, string>;
-  readonly codeBodySizes: number[];
+  readonly codeBodies: Uint8Array[];
   readonly hasNameSection: boolean;
 }
 
@@ -136,7 +138,7 @@ function parseWasmSections(bytes: Uint8Array): ParsedWasmSections {
   let importedFunctions = 0;
   let exportNames = new Map<number, string>();
   let functionNames = new Map<number, string>();
-  let codeBodySizes: number[] = [];
+  let codeBodies: Uint8Array[] = [];
 
   while (reader.remaining > 0) {
     const sectionStart = reader.position;
@@ -168,7 +170,7 @@ function parseWasmSections(bytes: Uint8Array): ParsedWasmSections {
         exportNames = parseExportFunctionNames(bytes, payloadStart, payloadEnd);
         break;
       case 10:
-        codeBodySizes = parseCodeBodySizes(bytes, payloadStart, payloadEnd);
+        codeBodies = parseCodeBodies(bytes, payloadStart, payloadEnd);
         break;
       default:
         break;
@@ -187,30 +189,47 @@ function parseWasmSections(bytes: Uint8Array): ParsedWasmSections {
     importedFunctions,
     exportNames,
     functionNames,
-    codeBodySizes,
+    codeBodies,
     hasNameSection: functionNames.size > 0,
   };
 }
 
+/** Gzip size of `bodies` concatenated in module order. */
+function gzipConcatenated(bodies: readonly Uint8Array[]): number {
+  const total = bodies.reduce((sum, body) => sum + body.byteLength, 0);
+  const joined = new Uint8Array(total);
+  let offset = 0;
+  for (const body of bodies) {
+    joined.set(body, offset);
+    offset += body.byteLength;
+  }
+  return Bun.gzipSync(joined).byteLength;
+}
+
 function aggregateCrateGroups(
   allFunctions: readonly WasmFunctionSize[],
+  codeBodies: readonly Uint8Array[],
   codeBytes: number,
 ): WasmCrateGroupSize[] {
-  const groupMap = new Map<string, { functionCount: number; bytes: number }>();
-  for (const fn of allFunctions) {
-    const existing = groupMap.get(fn.crateGroup);
-    groupMap.set(fn.crateGroup, {
-      functionCount: (existing?.functionCount ?? 0) + 1,
-      bytes: (existing?.bytes ?? 0) + fn.bytes,
-    });
-  }
+  const groupMap = new Map<string, Uint8Array[]>();
+  allFunctions.forEach((fn, localIndex) => {
+    const body = codeBodies[localIndex];
+    if (!body) return;
+    const bodies = groupMap.get(fn.crateGroup) ?? [];
+    bodies.push(body);
+    groupMap.set(fn.crateGroup, bodies);
+  });
   return [...groupMap.entries()]
-    .map(([crateGroup, info]) => ({
-      crateGroup,
-      functionCount: info.functionCount,
-      bytes: info.bytes,
-      pctOfCode: roundPct(info.bytes, codeBytes),
-    }))
+    .map(([crateGroup, bodies]) => {
+      const bytes = bodies.reduce((sum, body) => sum + body.byteLength, 0);
+      return {
+        crateGroup,
+        functionCount: bodies.length,
+        bytes,
+        gzipBytes: gzipConcatenated(bodies),
+        pctOfCode: roundPct(bytes, codeBytes),
+      };
+    })
     .sort((left, right) => right.bytes - left.bytes);
 }
 
@@ -227,7 +246,10 @@ export function inspectWasmBinary(
 
   const rawBytes = bytes.byteLength;
   const gzipBytes = Bun.gzipSync(new Uint8Array(bytes)).byteLength;
-  const codeBytes = parsed.codeBodySizes.reduce((sum, size) => sum + size, 0);
+  const codeBytes = parsed.codeBodies.reduce(
+    (sum, body) => sum + body.byteLength,
+    0,
+  );
 
   const sections: WasmSectionSize[] = [...parsed.sections.entries()]
     .map(([name, info]) => ({
@@ -238,8 +260,8 @@ export function inspectWasmBinary(
     }))
     .sort((left, right) => right.bytes - left.bytes);
 
-  const allFunctions: WasmFunctionSize[] = parsed.codeBodySizes.map(
-    (bodyBytes, localIndex) => {
+  const allFunctions: WasmFunctionSize[] = parsed.codeBodies.map(
+    ({ byteLength: bodyBytes }, localIndex) => {
       const globalIndex = parsed.importedFunctions + localIndex;
       const rawName =
         parsed.functionNames.get(globalIndex) ??
@@ -256,7 +278,11 @@ export function inspectWasmBinary(
     },
   );
 
-  const crateGroups = aggregateCrateGroups(allFunctions, codeBytes);
+  const crateGroups = aggregateCrateGroups(
+    allFunctions,
+    parsed.codeBodies,
+    codeBytes,
+  );
   const topFunctions = [...allFunctions]
     .sort((left, right) => right.bytes - left.bytes)
     .slice(0, topLimit);
@@ -267,7 +293,7 @@ export function inspectWasmBinary(
     budgetGzipBytes,
     headroomGzipBytes: budgetGzipBytes - gzipBytes,
     importedFunctions: parsed.importedFunctions,
-    definedFunctions: parsed.codeBodySizes.length,
+    definedFunctions: parsed.codeBodies.length,
     codeBytes,
     hasNameSection: parsed.hasNameSection,
     sections,

@@ -11,6 +11,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
+import { loadEngineWorkerLedger } from "../src/engineWorker";
 import { loadEpochLedger } from "../src/epochs";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
@@ -23,6 +24,11 @@ const repoRoot = resolve(packageDir, "..", "..");
 const outDir = join(packageDir, "dist");
 const resultsDir = join(repoRoot, "packages", "performance", "results");
 const rustCoreBenchmarksPath = join(resultsDir, "rust-core", "benchmarks.json");
+const engineWorkerLedgerPath = join(
+  resultsDir,
+  "engine-worker",
+  "benchmarks.json",
+);
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
 
@@ -66,11 +72,13 @@ export async function buildSite(): Promise<{
       REVIEWS_SUMMARY_MAX_AGE_HOURS,
     ),
   ]);
+  const engineWorker = await loadEngineWorkerLedger(engineWorkerLedgerPath);
   const rendered = renderSite({
     epochs,
     codebase,
     apiSurface,
     rustCore,
+    engineWorker,
     reviews,
     environment,
   });
