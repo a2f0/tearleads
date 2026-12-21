@@ -258,12 +258,14 @@ and [blob](../../../glossary/content.md#blob) bytes hydrate. A coded
 `document_not_found` fetches a [signed purge
 proof](../../../sync/document-purge-verification.md); the SDK verifies it before
 local destruction. Proofs include signed history for recorded document readers;
-others receive a terminal snapshot. The SDK authenticates before reading local
-pins and verifies this single response. Deletion needs an exact pin or signed
-transitions from a pin or genesis. Later container pins [fail
-closed](../../../glossary/access.md#fail-closed): their order relative to the purge
-is unsigned. Missing history without a local pin defers deletion without an
-incident; bare 404s remain non-destructive, and 403s keep normal parking
+others receive a terminal snapshot. Deletion needs the organization that this device
+knows, an exact pin or signed transitions from a pin or genesis, and a pinned
+root folder on its path. A later container pin [fails
+closed](../../../glossary/access.md#fail-closed), since its order relative to the
+purge is unsigned, unless one read of that folder shows every folder in the same
+place and the signer still an admin. Missing history without a local pin defers
+deletion without an incident, and a proof that contradicts a pin is one; bare 404s
+remain non-destructive, and 403s keep normal parking
 behavior. The same coded-404 path completes a purge whose successful POST
 response was lost. Beyond those probes, the scope's discovered-document primer
 (above) opens each discovered document, so ordinary documents are not left lazy

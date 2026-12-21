@@ -41,7 +41,10 @@ fn map_checkpoint_err(err: RepoError) -> SyncError {
     }
 }
 
-fn collect_manifest_links(bundles: &[Value], out: &mut StringMap<(Option<String>, i64)>) {
+pub(super) fn collect_manifest_links(
+    bundles: &[Value],
+    out: &mut StringMap<(Option<String>, i64)>,
+) {
     for bundle in bundles {
         let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) else {
             continue;
@@ -61,7 +64,7 @@ fn collect_manifest_links(bundles: &[Value], out: &mut StringMap<(Option<String>
     }
 }
 
-fn collect_container_projection_links(
+pub(super) fn collect_container_projection_links(
     projection: &Value,
     out: &mut StringMap<(Option<String>, i64)>,
 ) {
@@ -147,7 +150,8 @@ pub(super) fn linked_folder_leaf_id(folder: &Value) -> Option<&str> {
         .pointer("/state/containerId")?
         .as_str()
 }
-fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
+
+pub(super) fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
     links: &StringMap<(Option<String>, i64)>,

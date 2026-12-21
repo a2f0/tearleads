@@ -49,17 +49,22 @@ authenticated control-plane operation without a signed artifact.
 
 ### Client Purge-Proof Verification (`TLP-06-R03`)
 
-Clients **MUST** authenticate before reading local pins (verified manifest
-checkpoints), verify the single response without refetching (checking redacted
+Clients **MUST** take the expected organization, document head, and folder path
+from their local pins (verified manifest checkpoints), never from the proof,
+verify the proof from the single response without refetching (checking redacted
 group signatures/commitments before using historical membership), and apply
-this exact decision matrix:
+this exact decision matrix. The one further read it allows is of a folder on the
+path, to judge a later checkpoint of it. A person first met in a proof **MUST NOT**
+be pinned unless a verified group or container state commits to that person's key:
 
 | Local Checkpoint State vs. Purge Proof | Normative Client Action |
 | --- | --- |
 | Exact local document pin or signed transitions from pin/genesis | Commit terminal purge checkpoint and delete local document row + side state in one SQLite transaction (stale generation, identity replacement, cleanup failure, or interruption rolls back both for safe retry) |
 | Missing history with no local checkpoint | Defer deletion without recording a security incident |
-| Conflicting document checkpoint | Record a security incident; snapshots **MUST NOT** advance a conflicting checkpoint |
-| Newer checkpoint anywhere on authorizing path (ancestors included) | Withhold deletion without incidents or retry loops (ancestry cannot order the purge signature) |
+| Conflicting document checkpoint, container checkpoint, organization, or committed key | Keep the document and record a security incident; snapshots **MUST NOT** advance a conflicting checkpoint |
+| No checkpoint of the root container on the authorizing path, or an unknown group or signer that no verified state commits to | Defer deletion without recording a security incident |
+| Newer checkpoint on the authorizing path (ancestors included) that changed a container's place, or under which the signer may no longer delete | Withhold deletion without incidents or retry loops (ancestry cannot order the purge signature) |
+| Newer checkpoint on the authorizing path that changed only members, keys, or names, and under which the signer may still delete, shown by one current read of the lowest such container | Commit the deletion as in the first row |
 | Lost `POST /purge` response followed by coded `404 document_not_found` | Fetch and verify the retained proof from `GET /documents/:documentId/purge` |
 
 Before signing `document.purge` or `document.unlink` for a folder deletion or an

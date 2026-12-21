@@ -18,7 +18,6 @@ use tearleads_client::repos::documents::{
     replace_document_container_links, set_document_sync_failure,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::delete_document_search_entry;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::container::access::{
@@ -32,6 +31,10 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 use crate::materializer::delete_document_projections;
 
 use super::http::SyncHttpClient;
+use super::purge_path::settle_path;
+use super::purge_standing::{PurgeGrounds, PurgeStanding, compare_with_verified};
+use super::remote_reset::run_sync_savepoint;
+use super::served_organization::settle_false_records;
 use super::{
     SyncError, artifact_from_json, hex_lower, is_sha256_hex, validate_path_segment,
     verify_obligations,
@@ -179,7 +182,9 @@ pub enum DocumentPurgeLocalMode {
 ///
 /// # Errors
 /// Returns [`SyncError`] on malformed proof, target/org mismatch, ML-DSA-87
-/// signature refusal, unauthorized signer, checkpoint rollback, or pin equivocation.
+/// signature refusal, unauthorized signer, checkpoint rollback, or pin equivocation,
+/// and [`SyncError::MissingPurgeProof`] if the proof deletes another head than the one
+/// this device has verified, or names another path.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -205,6 +210,7 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
         app_kind,
         now_iso,
         DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections,
+        &PurgeGrounds::default(),
     )
 }
 
@@ -275,11 +281,15 @@ fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
 /// Verifies a signed terminal `document.purge` proof and commits the local
 /// purge checkpoint and teardown/detachment state according to `local_mode`.
 ///
+/// The proof has to follow from what this device has verified of the document and of
+/// the folders on the path, or from what the caller has verified since: `grounds`.
+/// This is compared where the copy is removed, so that nothing can move in between.
+///
 /// # Errors
 /// Returns [`SyncError`] on malformed proof, target/org mismatch, ML-DSA-87
 /// signature refusal, unauthorized signer, checkpoint rollback, or pin equivocation.
 #[allow(clippy::too_many_arguments)]
-pub fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + ?Sized>(
+pub(super) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + ?Sized>(
     storage: &mut S,
     proof: &Value,
     expected_document_id: &str,
@@ -291,6 +301,7 @@ pub fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + ?Sized>
     app_kind: &str,
     now_iso: &str,
     local_mode: DocumentPurgeLocalMode,
+    grounds: &PurgeGrounds,
 ) -> Result<CommittedDocumentPurge, SyncError> {
     let extracted = extract_purge_proof(proof, expected_document_id, expected_organization_id)?;
 
@@ -310,7 +321,16 @@ pub fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + ?Sized>
         purge_event_hash,
         updated_at: now_iso.to_owned(),
     };
-    let committed_pin = run_in_savepoint(storage, "commit_doc_purge", |tx| {
+    let path = verified_authorizing_container_path.as_array();
+    let path = path.map_or(&[][..], Vec::as_slice);
+    let committed_pin = run_sync_savepoint(storage, "commit_doc_purge", |tx| {
+        let (_, standing, false_records) =
+            compare_with_verified(tx, proof, path, expected_document_id)?;
+        if standing != PurgeStanding::VerifiedHead && grounds.head.as_ref() != Some(&standing) {
+            return Err(SyncError::MissingPurgeProof);
+        }
+        settle_path(tx, path, expected_organization_id, grounds, now_iso)?;
+        settle_false_records(tx, false_records, now_iso)?;
         let _ = advance_access_manifest_checkpoint(
             tx,
             &AccessManifestCheckpoint {

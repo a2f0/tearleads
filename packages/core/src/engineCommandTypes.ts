@@ -31,6 +31,9 @@ export interface EngineDeleteDocumentResult {
   readonly failedBlobKeys: ReadonlyArray<string>;
 }
 
+/** What a local copy still has to be when `deleteDocument` deletes it: without a copy on the server, or shown in no folder. */
+export type EngineLocalCopyCondition = "never-sent" | "without-folder";
+
 export interface EngineDocumentHistoryItem {
   readonly id: string;
   readonly status: string;
@@ -230,10 +233,14 @@ export interface EngineDomainMethods
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult;
   readDocument(localId: string): EngineWasmReadDocumentResult;
-  /** Local-only document purge (refuses unsynced local updates or pending intents unless `force: true`; does not queue a server delete). */
+  /** Local-only document purge (refuses unsynced local updates or pending intents unless `force: true`; does not queue a server delete). With `onlyIf`, a copy that has changed since the caller read it stays, and counts as not deleted. */
   deleteDocument(
     localId: string,
-    options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
+    options?: {
+      readonly force?: boolean;
+      readonly onlyIf?: EngineLocalCopyCondition;
+      readonly purgeBlobs?: boolean;
+    },
   ): EngineDeleteDocumentResult;
   listDocumentContainerLinks(localId: string): ReadonlyArray<string>;
   listDocumentHistory(

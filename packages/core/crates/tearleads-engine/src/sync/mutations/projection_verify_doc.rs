@@ -101,6 +101,7 @@ pub(super) fn verify_document_writer_projection_with_memo(
         signer_public_keys,
         group_policies,
         &mut memo,
+        None,
     )?;
     assert_served_folders_are_linked(doc_projection, doc_manifest)?;
     assert_document_head_matches_targets(doc_projection, doc_manifest)?;
@@ -294,7 +295,7 @@ fn verify_public_paths<'a>(
 }
 
 #[inline(never)]
-fn verify_dependency_container_paths<'a>(
+pub(super) fn verify_dependency_container_paths<'a>(
     doc_projection: &'a Value,
     history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
     signer_public_keys: &super::super::WriterKeyMap,

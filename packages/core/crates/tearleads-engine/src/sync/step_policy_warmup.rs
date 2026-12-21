@@ -109,6 +109,7 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) held: HeldPeople,
     /// The policies that took many answers to read and are not verified yet.
     pub(super) long_reads: BTreeSet<String>,
+    pub(super) stores_all: bool,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
     /// Group IDs whose policies must be fetched from the server even if a stored bundle exists.
@@ -181,6 +182,7 @@ impl GroupPolicyWarmupStep {
             pending_child: None,
             held: HeldPeople::default(),
             long_reads: BTreeSet::new(),
+            stores_all: false,
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
             force_refresh_ids: BTreeSet::new(),

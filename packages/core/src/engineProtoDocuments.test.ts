@@ -191,6 +191,16 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
           mode: "local",
         });
 
+        const refusedWithoutFolder = engine.deleteDocument("doc-1", {
+          force: true,
+          onlyIf: "without-folder",
+        });
+        expect(refusedWithoutFolder.deleted).toBe(false);
+        const refusedNeverSent = engine.deleteDocument("doc-1", {
+          force: true,
+          onlyIf: "never-sent",
+        });
+        expect(refusedNeverSent.deleted).toBe(false);
         const deleted = engine.deleteDocument("doc-1", {
           force: true,
           purgeBlobs: false,

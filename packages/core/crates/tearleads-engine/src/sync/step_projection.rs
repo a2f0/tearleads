@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{HttpMethod, HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 
 use super::SyncError;
 use super::executor_peer_warmup::PeerChainWarmupStep;
@@ -26,11 +26,11 @@ use super::step_http::{
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::step_projection_checkpoints::record_keying_security_incident;
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result,
     verify_and_filter_staged_batch_with_signatures,
 };
+pub(super) use super::step_projection_signers::record_projection_incident;
 use super::step_projection_signers::{accept_and_commit_projection, read_missing_signers};
 use super::verified_read::RollbackCheck;
 
@@ -103,36 +103,6 @@ pub(super) fn is_checkpoint_conflict(err: &SyncError) -> bool {
             ..
         })
     )
-}
-
-/// Records `err`, refused while verifying `target`, as a security incident.
-pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    target: &ProjectionTarget,
-    api_origin: &str,
-    err: &SyncError,
-    now_iso: &str,
-) {
-    let (operation, object_kind, object_id) = match target {
-        ProjectionTarget::Container(id)
-        | ProjectionTarget::ContainerBatch { primary_id: id, .. }
-        | ProjectionTarget::ContainerMetadata {
-            container_id: id, ..
-        } => ("container.destination.verify", "container", id),
-        ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
-            ("document.sync", "document", id)
-        }
-    };
-    record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        operation,
-        object_kind,
-        Some(object_id),
-        None,
-        err,
-        now_iso,
-    );
 }
 
 impl FetchVerifiedProjectionStep {
@@ -214,6 +184,26 @@ impl FetchVerifiedProjectionStep {
         Ok(())
     }
 
+    fn refetch_or_record<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        projection: &Value,
+        err: SyncError,
+        may_be_of_extra: bool,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<(), SyncError> {
+        self.refetch_unless_final(err, may_be_of_extra, warmed_users)
+            .inspect_err(|err| {
+                record_projection_incident(
+                    deps.storage,
+                    &self.target.answered_by(projection),
+                    deps.env.api_origin,
+                    err,
+                    deps.env.now_iso,
+                );
+            })
+    }
+
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -262,7 +252,9 @@ impl FetchVerifiedProjectionStep {
                     used_citations,
                     mut warmup,
                 } => match warmup.step(deps, incoming.take(), warmed_users) {
-                    Err(err) => self.refetch_unless_final(err, true, warmed_users)?,
+                    Err(err) => {
+                        self.refetch_or_record(deps, &projection, err, true, warmed_users)?;
+                    }
                     Ok(SyncStepProgress::NeedHttp(req)) => {
                         self.phase = ProjectionStepPhase::WarmProjectionPeers {
                             projection,
@@ -308,16 +300,13 @@ impl FetchVerifiedProjectionStep {
                                 self.phase = ProjectionStepPhase::StartQuery;
                             }
                             Err(err) => {
-                                self.refetch_unless_final(err, false, warmed_users)
-                                    .inspect_err(|err| {
-                                        record_projection_incident(
-                                            deps.storage,
-                                            &self.target.answered_by(&projection),
-                                            deps.env.api_origin,
-                                            err,
-                                            deps.env.now_iso,
-                                        );
-                                    })?;
+                                self.refetch_or_record(
+                                    deps,
+                                    &projection,
+                                    err,
+                                    false,
+                                    warmed_users,
+                                )?;
                             }
                         }
                     }

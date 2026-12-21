@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use serde_json::json;
-use tearleads_client::ports::BulkCryptoPort as _;
+use tearleads_client::ports::{BulkCryptoPort as _, SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
@@ -15,13 +15,13 @@ use tearleads_proto::engine::v1::{
     InspectDocumentBlameRequest, InspectDocumentBlameResponse, InstallBlobKeyRequest,
     InstallBlobKeyResponse, ListDocumentContainerLinksRequest, ListDocumentContainerLinksResponse,
     ListDocumentHistoryRequest, ListDocumentHistoryResponse, ListDocumentsRequest,
-    ListDocumentsResponse, NullableStringValue, PurgeDocumentRequest, PurgeDocumentResponse,
-    ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest, RelinkDocumentResponse,
-    RestoreDocumentContentRequest, RestoreDocumentContentResponse, RestoreDocumentPayload,
-    RestoreIconUpdate, RunIndexBackfillBatchRequest, RunIndexBackfillBatchResponse,
-    SaveDocumentRequest, SaveDocumentResponse, SyncLifecycle, WriteBlobRequest, WriteBlobResponse,
-    document_raw_field_value, host_effect, purge_document_response,
-    restore_document_content_request,
+    ListDocumentsResponse, LocalCopyCondition, NullableStringValue, PurgeDocumentRequest,
+    PurgeDocumentResponse, ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest,
+    RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
+    RestoreDocumentPayload, RestoreIconUpdate, RunIndexBackfillBatchRequest,
+    RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse, SyncLifecycle,
+    WriteBlobRequest, WriteBlobResponse, document_raw_field_value, host_effect,
+    purge_document_response, restore_document_content_request,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -170,6 +170,7 @@ fn proto_documents_crud_links_history_and_delete() -> TestRes {
             purge_blobs: true,
             force: false,
             encryption: None,
+            only_if: 0,
         },
         ErrorCode::InvalidArgument,
     )?;
@@ -185,11 +186,65 @@ fn proto_documents_crud_links_history_and_delete() -> TestRes {
             purge_blobs: true,
             force: true,
             encryption: None,
+            only_if: 0,
         },
     )?;
     assert!(deleted.deleted);
     assert_eq!(deleted.purged_blob_count, 1);
     assert_eq!(deleted.failed_blob_keys, Vec::<String>::new());
+    Ok(())
+}
+
+/// What the sync does between the user's look and the click.
+fn change_doc_1(h: &ProtoHarness, sql: &str) -> TestRes {
+    let query = SqlQuery {
+        sql: format!("{sql} WHERE local_id = 'doc-1'"),
+        bindings: Vec::new(),
+    };
+    let _ = h.host.db.borrow_mut().exec(&query)?;
+    Ok(())
+}
+
+/// Deletes `doc-1` if it is still `only_if`, and returns whether it is gone.
+fn delete_only_if(
+    h: &mut ProtoHarness,
+    only_if: LocalCopyCondition,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let request = DeleteDocumentRequest {
+        local_id: "doc-1".to_owned(),
+        purge_blobs: true,
+        force: true,
+        encryption: None,
+        only_if: only_if.into(),
+    };
+    let deleted: DeleteDocumentResponse = h.call(&doc_rpc("DeleteDocument"), &request)?;
+    let read = ReadDocumentRequest {
+        local_id: "doc-1".to_owned(),
+    };
+    let read: Result<ReadDocumentResponse, _> = h.call(&doc_rpc("ReadDocument"), &read);
+    assert_eq!(read.is_err(), deleted.deleted);
+    Ok(deleted.deleted)
+}
+
+#[test]
+fn a_copy_is_deleted_only_if_it_is_still_what_the_user_was_shown() -> TestRes {
+    let mut h = ProtoHarness::open_migrated()?;
+    let _ = boot_root(&mut h, "root-d3", "org-doc")?;
+    let _ = create_child(&mut h, "root-d3", "org-doc", "ctr-a", "Folder A", true)?;
+    let _ = save_doc_with_attachment(&mut h)?;
+    // It is in a folder, and then the server takes it.
+    assert!(!delete_only_if(&mut h, LocalCopyCondition::WithoutFolder)?);
+    change_doc_1(&h, r#"UPDATE "documents" SET document_id = 'server-1'"#)?;
+    assert!(!delete_only_if(&mut h, LocalCopyCondition::NeverSent)?);
+    // Without a folder it can go, although the server has it.
+    change_doc_1(
+        &h,
+        r#"UPDATE "document_projection" SET container_id = NULL"#,
+    )?;
+    assert!(delete_only_if(&mut h, LocalCopyCondition::WithoutFolder)?);
+
+    let _ = save_doc_with_attachment(&mut h)?;
+    assert!(delete_only_if(&mut h, LocalCopyCondition::NeverSent)?);
     Ok(())
 }
 

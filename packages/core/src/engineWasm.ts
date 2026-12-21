@@ -15,6 +15,7 @@ export type {
   EngineDocumentHistoryItem,
   EngineDomainMethods,
   EngineListLocalIntentsOptions,
+  EngineLocalCopyCondition,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOrgContainerGrantSummary,

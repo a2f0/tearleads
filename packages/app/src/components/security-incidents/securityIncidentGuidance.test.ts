@@ -54,6 +54,17 @@ test("a false organization that was accepted is not called refused", () => {
   ).toBe(accepted);
 });
 
+test("a refused deletion says that the copy stays, whatever its code", () => {
+  for (const code of ["object_mismatch", "equivocation"] as const) {
+    const guidance = getSecurityIncidentGuidance({
+      code,
+      operation: "document.deletion",
+    });
+    expect(guidance.recovery).toBe("report");
+    expect(guidance.explanation).toContain("keeps its copy");
+  }
+});
+
 test("a folder that the founder did not make is named as that", () => {
   const guidance = getSecurityIncidentGuidance({
     code: "signer_mismatch",

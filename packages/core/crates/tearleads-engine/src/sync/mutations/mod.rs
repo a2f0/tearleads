@@ -38,6 +38,7 @@ pub(in crate::sync) mod projection_signers;
 pub(super) mod projection_verify;
 pub(in crate::sync) mod projection_verify_doc;
 mod projection_verify_doc_chain;
+pub(in crate::sync) mod projection_verify_doc_changes;
 pub(in crate::sync) mod projection_verify_doc_key;
 mod purge_limits;
 pub(in crate::sync) mod stale_document_folders;
@@ -111,7 +112,6 @@ pub use self::plan_revoke::build_container_revoke_plan;
 pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
-pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
 pub use self::purge_limits::purge_request_limit;
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.

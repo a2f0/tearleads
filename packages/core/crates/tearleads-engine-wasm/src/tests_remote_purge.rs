@@ -8,6 +8,9 @@
 use std::cell::RefCell;
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::repos::containers::{get_container, get_container_tombstone};
 use tearleads_client::repos::documents::{
     get_document_projection, replace_document_container_links,
@@ -90,9 +93,17 @@ pub(crate) fn purge_proof(proj: &Value, document_id: &str, request: &Value) -> V
     else {
         panic!("missing decoded projection");
     };
+    let folder = &request["body"]["containerId"];
+    let paths = dec["authorizingContainerPaths"].as_array().unwrap();
+    let leads_there = |path: &&Value| {
+        let leaf = path.as_array().and_then(|path| path.last());
+        leaf.is_some_and(|leaf| leaf["state"]["containerId"] == *folder)
+    };
     json!({
         "documentId": document_id, "purgedAt": "2026-04-07T00:05:00.000Z",
         "purgeEvent": { "event": request["event"], "body": request["body"] },
+        "authorizingContainerPath":
+            paths.iter().map(|path| &path["path"]).find(leads_there).unwrap(),
         "documentManifest": dec["documentManifest"],
     })
 }
@@ -183,6 +194,23 @@ pub(crate) fn drive_purge_tape(
         }
     }
     (cur, mutating_order)
+}
+
+/// Pins `path`'s container heads in SQLite so purge proof verification has a
+/// verified local folder anchor (as any synced device does).
+pub(crate) fn pin_container_path(host: &NativeCallbackHost, path: &[Value]) {
+    let mut storage = HostStoragePort::new(host);
+    for head in path {
+        let pin = AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            object_id: head["state"]["containerId"].as_str().unwrap().to_owned(),
+            epoch: head["state"]["epoch"].as_i64().unwrap(),
+            manifest_hash: head["manifestHash"].as_str().unwrap().to_owned(),
+            updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+        };
+        let _ = advance_access_manifest_checkpoint(&mut storage, &pin).unwrap();
+    }
 }
 
 pub(crate) fn setup_trash_tree(
@@ -320,6 +348,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         forbidden_contains: None,
         meanwhile: None,
     };
+    pin_container_path(&host, &projs.child_path);
     let _ = call_ok(
         &host,
         &mut state,

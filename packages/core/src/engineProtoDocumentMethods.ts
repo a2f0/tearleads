@@ -19,6 +19,7 @@ import {
   mapRestoreDocumentContentResponse,
   mapRunIndexBackfillBatchResponse,
   mapSaveDocumentResponse,
+  toProtoLocalCopyCondition,
 } from "./engineProtoDocumentMappers";
 import { mapDocumentSummary } from "./engineProtoDocumentShared";
 import type { AsyncifyMethods } from "./transport";
@@ -53,6 +54,7 @@ export function createDocumentProtoMethods(
         clients.documents.deleteDocument({
           force: options?.force === true,
           localId,
+          onlyIf: toProtoLocalCopyCondition(options?.onlyIf),
           purgeBlobs: options?.purgeBlobs === true,
         }),
       );
@@ -132,6 +134,7 @@ export function createAsyncDocumentProtoMethods(
         await clients.documents.deleteDocument({
           force: options?.force === true,
           localId,
+          onlyIf: toProtoLocalCopyCondition(options?.onlyIf),
           purgeBlobs: options?.purgeBlobs === true,
         }),
       );

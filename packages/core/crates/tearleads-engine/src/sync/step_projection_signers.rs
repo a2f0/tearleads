@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
@@ -14,6 +15,7 @@ use super::held_people::{HeldPeople, StoredPeople};
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
+use super::step_projection_checkpoints::record_keying_security_incident;
 use super::step_projection_codec::VerifiedServedBatch;
 use super::vouched_users::{VouchedUsers, accept_served};
 use super::{SyncError, WriterKeyMap};
@@ -174,4 +176,34 @@ pub(super) fn retain_staged_for_group_refs(
             .flat_map(|ids| ids.iter().cloned()),
     );
     staged.policy_signers.retain_users(&kept_signers);
+}
+
+/// Records `err`, refused while verifying `target`, as a security incident.
+pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    target: &ProjectionTarget,
+    api_origin: &str,
+    err: &SyncError,
+    now_iso: &str,
+) {
+    let (operation, object_kind, object_id) = match target {
+        ProjectionTarget::Container(id)
+        | ProjectionTarget::ContainerBatch { primary_id: id, .. }
+        | ProjectionTarget::ContainerMetadata {
+            container_id: id, ..
+        } => ("container.destination.verify", "container", id),
+        ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
+            ("document.sync", "document", id)
+        }
+    };
+    record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        object_kind,
+        Some(object_id),
+        None,
+        err,
+        now_iso,
+    );
 }

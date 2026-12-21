@@ -29,11 +29,13 @@ derivation:
   the verified manifest hash and derived target hash; projection hashes are
   cache keys, not authorization sources.
 - **Document purge:** Requires a signed terminal event, verified admin
-  authority, and an exact local document pin or a signed chain from a pin or
-  genesis. Later checkpoints anywhere on its
-  [authorizing path](../glossary/access.md#authorizing-container-path) withhold
-  deletion without a false integrity incident; signatures and visible forks are
-  still checked, and currency is rechecked inside atomic teardown (see
+  authority, the organization that this device knows the document in, and an exact
+  local document pin or a signed chain from a pin or genesis. So a server
+  cannot remove a local copy with people, folders or an organization of its own
+  making. If this device has pinned a later head on the
+  [authorizing path](../glossary/access.md#authorizing-container-path), the
+  folders must still be in the same place and the signer still an admin there;
+  otherwise the copy stays. Both are rechecked inside atomic teardown (see
   [document purge verification](../sync/document-purge-verification.md)).
 - **Purge selection:** Deleting a folder or emptying the Trash signs a purge only
   for a document whose verified head is still in the selection, below a Trash with

@@ -90,7 +90,7 @@ pub enum SyncError {
         /// Container whose metadata document was omitted by the projection response.
         container_id: String,
     },
-    /// Server reported `404 document_not_found` but `GET /documents/{id}/purge` returned `404`.
+    /// Server reported `404 document_not_found`, without a purge proof that this device can follow.
     #[error("Remote document deletion is missing its signed purge proof")]
     MissingPurgeProof,
     /// Stale ancestor KEK cannot be repaired by this caller (`ContainerKekRepairInaccessibleError`).

@@ -213,11 +213,21 @@ message ReadDocumentResponse {
   string version_vector = 7;
 }
 
+// What a local copy still has to be when it is deleted.
+enum LocalCopyCondition {
+  LOCAL_COPY_CONDITION_UNSPECIFIED = 0;
+  // The server has no copy of it.
+  LOCAL_COPY_CONDITION_NEVER_SENT = 1;
+  // It is shown in no folder.
+  LOCAL_COPY_CONDITION_WITHOUT_FOLDER = 2;
+}
+
 message DeleteDocumentRequest {
   string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   bool purge_blobs = 2;
   bool force = 3;
   optional BlobEncryptionOverride encryption = 4;
+  LocalCopyCondition only_if = 5;
 }
 
 message DeleteDocumentResponse {

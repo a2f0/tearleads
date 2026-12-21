@@ -215,6 +215,8 @@ mod tests_false_deletions;
 #[cfg(test)]
 mod tests_foreign_doc_create;
 #[cfg(test)]
+mod tests_foreign_purge_proof;
+#[cfg(test)]
 mod tests_group_names_root;
 #[cfg(test)]
 mod tests_held_births;

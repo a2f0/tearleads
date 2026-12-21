@@ -126,12 +126,16 @@ async function foldLocalContainerIntoRemoteSibling(
         siblingDocumentIds,
       ))
     ) {
-      await ctx.client.dispatch({
+      const response = await ctx.client.dispatch({
         force: true,
         localId: doc.id,
         method: "deleteDocument",
+        onlyIf: "never-sent",
       });
-      continue;
+      // One that was registered since moves with the others.
+      if (response.kind === "documentDeleted" && response.result.deleted) {
+        continue;
+      }
     }
     await ctx.client.dispatch({
       method: "relinkDocument",
