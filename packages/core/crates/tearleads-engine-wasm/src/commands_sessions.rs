@@ -269,9 +269,10 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
                     &live_slot_ids,
                 )
             });
-        let attachment_touched = state
-            .editing_sessions
-            .take_staged_attachment_edits(local_id);
+        let attachment_touched = (matches!(action, SessionActionKind::Flush) || persisted)
+            && state
+                .editing_sessions
+                .take_staged_attachment_edits(local_id);
         if has_durable_work {
             auto_enqueue_document_sync(
                 state,

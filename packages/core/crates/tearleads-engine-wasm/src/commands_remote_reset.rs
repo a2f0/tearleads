@@ -70,7 +70,8 @@ fn resolve_replacement_core<H: EngineHostCallbacks>(
     })
 }
 
-/// Core pure-local `clearRemoteSyncState` shared by Protobuf and JSON handlers.
+/// Drops queued, parked, and in-flight sync lanes whose target document or
+/// metadata record was cleared by `clearRemoteSyncState`.
 fn drop_reset_sync_lanes<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     sync: &mut crate::sync_runtime::WasmSyncRuntime,
@@ -135,6 +136,7 @@ fn drop_reset_sync_lanes<H: EngineHostCallbacks>(
     }
 }
 
+/// Core pure-local `clearRemoteSyncState` shared by Protobuf and JSON handlers.
 pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

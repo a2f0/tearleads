@@ -316,29 +316,34 @@ fn seed_session_for_attachment_backoff(
     Ok(())
 }
 
+fn put_blob_in_backoff(
+    host: &NativeCallbackHost,
+    st: &mut WasmEngineState,
+    doc_id: &str,
+) -> Result<(), String> {
+    let _ = call_ok(
+        host,
+        st,
+        "syncRequestAttachmentSync",
+        &json!({ "localId": "loc-att", "documentId": doc_id }),
+    )?;
+    let mut s = call_ok(host, st, "syncStep", &json!({}))?;
+    while let Some(req) = s["pendingHttpRequestId"].as_u64() {
+        s = call_ok(
+            host,
+            st,
+            "syncDeliverHttpError",
+            &json!({ "requestId": req, "message": "blob fail" }),
+        )?;
+    }
+    Ok(())
+}
+
 #[test]
 fn staged_attachment_flush_clears_blob_backoff_and_close_discards_flag() -> Result<(), String> {
     let (host, mut state, _actor) = crate::tests_live_sync::setup_authed_engine(true);
     seed_session_for_attachment_backoff(&host, &mut state)?;
     let doc_id = crate::tests_live_sync::DOC_ID;
-    let put_blob_in_backoff = |st: &mut WasmEngineState| -> Result<(), String> {
-        let _ = call_ok(
-            &host,
-            st,
-            "syncRequestAttachmentSync",
-            &json!({ "localId": "loc-att", "documentId": doc_id }),
-        )?;
-        let mut s = call_ok(&host, st, "syncStep", &json!({}))?;
-        while let Some(req) = s["pendingHttpRequestId"].as_u64() {
-            s = call_ok(
-                &host,
-                st,
-                "syncDeliverHttpError",
-                &json!({ "requestId": req, "message": "blob fail" }),
-            )?;
-        }
-        Ok(())
-    };
     let att_count = |st: &mut WasmEngineState| -> Result<usize, String> {
         Ok(
             call_ok(&host, st, "syncStatus", &json!({}))?["pendingAttachmentSyncs"]
@@ -348,7 +353,7 @@ fn staged_attachment_flush_clears_blob_backoff_and_close_discards_flag() -> Resu
     };
 
     // Plain-text immediate edit must NOT clear blob backoff.
-    put_blob_in_backoff(&mut state)?;
+    put_blob_in_backoff(&host, &mut state, doc_id)?;
     assert_eq!(att_count(&mut state)?, 0);
     let _ = call_ok(
         &host,
@@ -378,6 +383,15 @@ fn staged_attachment_flush_clears_blob_backoff_and_close_discards_flag() -> Resu
             },
         }),
     )?;
+    // A no-op settleDeferredInitialUpdate (not in DeferredBirth) must neither
+    // clear blob backoff prematurely nor drop the staged-attachment flag.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({ "localId": "loc-att", "action": "settleDeferredInitialUpdate" }),
+    )?;
+    assert_eq!(att_count(&mut state)?, 0);
     let _ = call_ok(
         &host,
         &mut state,
@@ -387,7 +401,7 @@ fn staged_attachment_flush_clears_blob_backoff_and_close_discards_flag() -> Resu
     assert_eq!(att_count(&mut state)?, 1);
 
     // Closing a session with a discarded staged attachment edit drops the flag.
-    put_blob_in_backoff(&mut state)?;
+    put_blob_in_backoff(&host, &mut state, doc_id)?;
     let _ = call_ok(
         &host,
         &mut state,
