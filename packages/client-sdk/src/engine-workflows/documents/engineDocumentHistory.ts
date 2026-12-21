@@ -320,9 +320,12 @@ export async function listEngineDocumentFinalVoidUpdateIds(
     documentId,
     method: "listDocumentFinalVoidUpdateIds",
   });
-  return response.kind === "documentFinalVoidUpdateIds"
-    ? response.updateIds
-    : [];
+  if (response.kind !== "documentFinalVoidUpdateIds") {
+    throw new Error(
+      `Unexpected engine response kind for listDocumentFinalVoidUpdateIds: ${response.kind}`,
+    );
+  }
+  return response.updateIds;
 }
 
 export async function listEngineDocumentHistoryEntries(

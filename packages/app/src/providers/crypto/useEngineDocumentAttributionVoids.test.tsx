@@ -6,15 +6,27 @@ import {
   type EngineClientCommandResult,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import {
+  generateKemSeedAndKeyPair,
+  generateSigningSeedAndKeyPair,
+} from "@tearleads/crypto";
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { type PropsWithChildren, StrictMode, useEffect } from "react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { useAttributionRangesForDocument } from "../../stores/documents/useDocumentAttributionRanges";
+import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
+import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import * as EngineProvider from "../engine/EngineProvider";
+import type { EngineHostContextValue } from "../engine/engineProviderTypes";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
 import * as LogProvider from "../logging/LogProvider";
-import { TearleadsProvider, useTearleads } from "../sdk/TearleadsProvider";
+import {
+  TearleadsProvider,
+  TearleadsRuntimeInfraOverlay,
+  useTearleads,
+} from "../sdk/TearleadsProvider";
 import * as SyncModeProvider from "../sync-mode/SyncModeProvider";
 import { useEngineDocumentAttributionVoids } from "./useEngineDocumentAttributionVoids";
 
@@ -119,6 +131,10 @@ function setupAttributionHarness() {
     },
   }).client;
 
+  const engineHostSpy = spyOn(
+    EngineProvider,
+    "useOptionalEngineHost",
+  ).mockReturnValue(null);
   const spies = [
     spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue({
       apiBaseUrl: TEST_API_ORIGIN,
@@ -141,11 +157,11 @@ function setupAttributionHarness() {
       setSyncEnabled: () => undefined,
       syncEnabled: true,
     } as unknown as ReturnType<typeof SyncModeProvider.useSyncMode>),
-    spyOn(EngineProvider, "useOptionalEngineHost").mockReturnValue(null),
+    engineHostSpy,
   ];
   restores.push(...spies.map((spy) => () => spy.mockRestore()));
 
-  return { client, dispatched, seenPaths };
+  return { client, dispatched, engineHostSpy, seenPaths };
 }
 
 test("useEngineDocumentAttributionVoids registers before descendant useEffects and fails closed when unavailable", async () => {
@@ -254,4 +270,207 @@ test("useEngineDocumentAttributionVoids registers before descendant useEffects a
     }),
   ).rejects.toThrow("local void verdicts are unavailable");
   expect(seenPaths.length).toBe(pathsBeforeUnavailable);
+});
+
+function createMockEngineHost(input: {
+  readonly state: EngineHostContextValue["state"];
+  readonly lifecycleSnapshot: EngineHostContextValue["lifecycleSnapshot"];
+}): EngineHostContextValue {
+  return {
+    available: true,
+    client: input.state.status === "ready" ? input.state.client : null,
+    close: async () => undefined,
+    deleteDatabase: async () => undefined,
+    engineWait: null,
+    getHostSnapshot: () => ({
+      engineState: input.state,
+      lifecycle: input.lifecycleSnapshot,
+    }),
+    lifecycleSnapshot: input.lifecycleSnapshot,
+    open: async () => {
+      throw new Error("unused");
+    },
+    publishLifecycle: () => undefined,
+    purgeIdentityDatabase: async () => undefined,
+    reopenLifecycle: () => undefined,
+    retryLifecycle: () => undefined,
+    state: input.state,
+    subscribeHostState: () => () => undefined,
+    terminateNow: () => undefined,
+  };
+}
+
+function createReadyEngineHost(input: {
+  readonly client: EngineClient;
+  readonly dbName: string;
+  readonly generation: number;
+  readonly signingFingerprint: string;
+}): EngineHostContextValue {
+  return createMockEngineHost({
+    lifecycleSnapshot: {
+      activeDbName: input.dbName,
+      activeSigningFingerprint: input.signingFingerprint,
+      hasLifecycleOwner: true,
+      runtimeState: {
+        generation: input.generation,
+        status: "ready",
+      },
+    },
+    state: {
+      client: input.client,
+      requestId: input.generation,
+      status: "ready",
+      target: {
+        dbName: input.dbName,
+        persistence: "memory",
+        scopeKey: input.dbName,
+      },
+    },
+  });
+}
+
+test("engineHost snapshot gating fails closed while opening or mismatched and recovers once ready", async () => {
+  const { client, engineHostSpy, seenPaths } = setupAttributionHarness();
+  const aliceSigningKeyPair = generateSigningSeedAndKeyPair();
+  const aliceEncapsulationKeyPair = generateKemSeedAndKeyPair();
+  const otherDbName = sqliteDbNameForSigningFingerprint(TEST_FP_FORGER);
+  const openingDbName = sqliteDbNameForSigningFingerprint(TEST_FP_ALICE);
+
+  const openingHost = createMockEngineHost({
+    lifecycleSnapshot: {
+      activeDbName: null,
+      activeSigningFingerprint: null,
+      hasLifecycleOwner: true,
+      runtimeState: {
+        generation: 1,
+        status: "opening_engine",
+      },
+    },
+    state: {
+      requestId: 1,
+      status: "opening",
+      target: {
+        dbName: openingDbName,
+        persistence: "memory",
+        scopeKey: openingDbName,
+      },
+    },
+  });
+  engineHostSpy.mockReturnValue(openingHost);
+
+  let captured: Tearleads | null = null;
+  let latestWriter: string | null = null;
+  let latestRangeIds: string[] | null = null;
+
+  function HostShell({
+    dbId,
+    dbStatus,
+  }: {
+    readonly dbId: string | null;
+    readonly dbStatus: "idle" | "ready";
+  }) {
+    const tearleads = useTearleads();
+    captured = tearleads;
+    useEngineDocumentAttributionVoids(client);
+    return (
+      <TearleadsRuntimeInfraOverlay dbId={dbId} dbStatus={dbStatus}>
+        <AttributionReaders />
+      </TearleadsRuntimeInfraOverlay>
+    );
+  }
+
+  function AttributionReaders() {
+    const resolveWriter = useRowWritersForDocument({
+      documentId: TEST_DOC_ID,
+      enabled: true,
+      syncing: false,
+    });
+    const ranges = useAttributionRangesForDocument({
+      documentId: TEST_DOC_ID,
+      enabled: true,
+      syncing: false,
+    });
+    latestWriter = resolveWriter("1");
+    latestRangeIds = ranges?.map((item) => item.updateId) ?? null;
+    return null;
+  }
+
+  const view = render(
+    <TearleadsProvider>
+      <HostShell dbId={null} dbStatus="idle" />
+    </TearleadsProvider>,
+  );
+
+  if (!captured) throw new Error("Expected Tearleads context");
+  const tearleads: Tearleads = captured;
+  await act(async () => {
+    await tearleads.identity.setKeyPairs({
+      encapsulationKeyPair: aliceEncapsulationKeyPair,
+      signingKeyPair: aliceSigningKeyPair,
+    });
+    tearleads.session.setContext({
+      authToken: "tok-1",
+      defaultOrganizationId: "org-1",
+      isAuthenticated: true,
+      organizationId: "org-1",
+      userId: TEST_USER_ALICE,
+    });
+  });
+  const aliceFp = tearleads.identity.signingFingerprint;
+  if (!aliceFp) throw new Error("Expected active signing fingerprint");
+  const aliceDbName = sqliteDbNameForSigningFingerprint(aliceFp);
+
+  // 1. Engine opening (not ready): direct reads fail closed and hooks stay idle.
+  expect(
+    await tearleads.containerContents.loadDocumentEditAttribution(TEST_DOC_ID),
+  ).toBeNull();
+  expect(seenPaths).toEqual([]);
+  expect(latestWriter).toBeNull();
+
+  // 2. Engine ready for a different identity: resolveReadyEngineClientForIdentity
+  // returns null, so even with dbStatus="ready" reads fail closed and hooks stay idle.
+  engineHostSpy.mockReturnValue(
+    createReadyEngineHost({
+      client,
+      dbName: otherDbName,
+      generation: 1,
+      signingFingerprint: TEST_FP_FORGER,
+    }),
+  );
+  view.rerender(
+    <TearleadsProvider>
+      <HostShell dbId={otherDbName} dbStatus="ready" />
+    </TearleadsProvider>,
+  );
+  expect(
+    await tearleads.containerContents.loadDocumentEditAttribution(TEST_DOC_ID),
+  ).toBeNull();
+  expect(seenPaths).toEqual([]);
+  expect(latestWriter).toBeNull();
+
+  // 3. Engine becomes ready for Alice without rotating domainScope or cycling sync:
+  // both row writers and attribution ranges automatically recover with void filtering.
+  engineHostSpy.mockReturnValue(
+    createReadyEngineHost({
+      client,
+      dbName: aliceDbName,
+      generation: 2,
+      signingFingerprint: aliceFp,
+    }),
+  );
+  view.rerender(
+    <TearleadsProvider>
+      <HostShell dbId={aliceDbName} dbStatus="ready" />
+    </TearleadsProvider>,
+  );
+
+  await waitFor(() => {
+    expect(latestWriter).toBe(TEST_USER_ALICE);
+    expect(latestRangeIds).toEqual(["upd-good"]);
+  });
+  expect(
+    seenPaths.every(
+      (path) => path === `/documents/${TEST_DOC_ID}/attribution/ranges`,
+    ),
+  ).toBe(true);
 });

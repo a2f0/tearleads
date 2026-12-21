@@ -59,7 +59,7 @@ function setupRuntime() {
       userId: null,
     },
     crypto: { signingFingerprint: null },
-    infra: { blobStore: {} },
+    infra: { blobStore: {}, dbId: "db-1", dbStatus: "ready" },
     state: { online: false, domainScope: createDomainScope() },
   };
   const runtimeSpy = spyOn(Runtime, "useTearleadsRuntime").mockReturnValue(
