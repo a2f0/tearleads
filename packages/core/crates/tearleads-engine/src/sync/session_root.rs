@@ -349,7 +349,11 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if let RootAuthority::Owner(user_id) = authority {
+    let signer_user_id = exec.author().signer_user_id.clone();
+    require_own_identity_pin(storage, client.api_origin(), &signer_user_id)?;
+    if let RootAuthority::Owner(user_id) = authority
+        && user_id != signer_user_id
+    {
         require_own_identity_pin(storage, client.api_origin(), user_id)?;
     }
     let Some(projection) = fetch_and_verify_available_container_projection(
@@ -371,11 +375,29 @@ where
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
+    use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
     use tearleads_client::repos::RepoError;
+    use tearleads_client::schema::ensure_full_database_schema;
+    use tearleads_sqlite::NativeSqliteConnection;
 
-    use super::root_refusal_code;
+    use super::{RootAuthority, root_refusal_code, verify_organization_root};
     use crate::sync::SyncError;
+    use crate::sync::executor::DefaultSyncLaneExecutor;
+    use crate::sync::http::SyncHttpClient;
+    use crate::sync::mutations::wraps::CallerUnwrapKeys;
+    use crate::sync::projections_wire::HeldProjectionCitations;
+    use crate::sync::step_machine_repair_fixture::TestActor;
+    use crate::test_support::FixedClock;
+
+    struct NoHttp;
+
+    impl HttpPort for NoHttp {
+        fn send(&mut self, _req: &HttpRequest) -> Result<HttpResponse, PortError> {
+            Err(PortError::Network("unexpected HTTP call".to_owned()))
+        }
+    }
 
     #[test]
     fn false_group_policy_is_classified_as_a_root_refusal() {
@@ -384,5 +406,33 @@ mod tests {
             group_id: "grp-1".to_owned(),
         });
         assert_eq!(root_refusal_code(&err), Some("unauthorized"));
+    }
+
+    #[test]
+    fn verify_organization_root_requires_own_identity_pin_for_first_verified() {
+        let mut storage = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut storage, 1_000).unwrap();
+        let actor = TestActor::new(91, "org-own", "user-own", "dev-own");
+        let mut exec =
+            DefaultSyncLaneExecutor::new(actor.author, CallerUnwrapKeys::default(), "documents", 1);
+        let mut http = NoHttp;
+        let clock = FixedClock(1_000);
+        let mut client = SyncHttpClient::new("https://api.example", &mut http, &clock).unwrap();
+        let mut held = HeldProjectionCitations::default();
+        let err = verify_organization_root(
+            &mut exec,
+            &mut storage,
+            &mut client,
+            &mut held,
+            "root-other",
+            "org-other",
+            RootAuthority::FirstVerified,
+            "2026-04-01T00:00:00.000Z",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, SyncError::Protocol(ref msg) if msg.contains("not pinned")),
+            "got {err:?}"
+        );
     }
 }

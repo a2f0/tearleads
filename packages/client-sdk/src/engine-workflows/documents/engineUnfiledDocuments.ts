@@ -86,6 +86,7 @@ function fileWaitingDocuments(client: EngineClient, logError: LogError): void {
             "Failed to file a document that waited for its folder",
             error,
           );
+        if (!isFailure) fileWaitingDocuments(client, logError);
       },
     );
   }

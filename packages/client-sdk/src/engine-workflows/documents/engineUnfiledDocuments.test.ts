@@ -230,21 +230,29 @@ test("a root that is dropped before a switch takes no document", async () => {
   expect(folders.get("note")).toBe("bobs-root");
 });
 
-test("a session that ended during the look files and reports nothing", async () => {
-  for (const fails of [false, true]) {
+test("a session that ended during the look reports nothing, and files only if the new binding knows its folder", async () => {
+  for (const [fails, nextOrg, nextRoot, expected] of [
+    [false, "own-org", "own-root", null],
+    [true, "own-org", "own-root", null],
+    [false, "bobs-org", "bobs-root-2", "bobs-root-2"],
+    [true, "bobs-org", "bobs-root-2", "bobs-root-2"],
+  ] as const) {
     const folders = new Map<string, string | null>();
     const engine = createEngine(folders);
     await engine.make("note", "bobs-org");
     engine.afterNextLook(() => {
       void engine.stop();
-      engine.knowNow("own-org", "own-root");
+      engine.knowNow(nextOrg, nextRoot);
       if (fails) throw new Error("the engine is gone");
     });
     await engine.know("bobs-org", "bobs-root");
-    expect(folders.get("note")).toBeNull();
+    await engine.settle();
+    expect(folders.get("note")).toBe(expected);
     expect(engine.errors).toEqual([]);
-    await engine.know("bobs-org", "bobs-root");
-    expect(folders.get("note")).toBe("bobs-root");
+    if (expected === null) {
+      await engine.know("bobs-org", "bobs-root");
+      expect(folders.get("note")).toBe("bobs-root");
+    }
   }
 });
 
