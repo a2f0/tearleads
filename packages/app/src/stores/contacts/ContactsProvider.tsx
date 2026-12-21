@@ -28,7 +28,10 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
-import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
+import {
+  useTearleadsExternalStoreSnapshot,
+  useTearleadsExternalValue,
+} from "../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import {
@@ -249,9 +252,15 @@ function useContactsTrashResolver(input: {
   );
 }
 
+const noopSubscribe = () => () => undefined;
+
 export function ContactsProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
   const appData = useTearleadsRuntime();
+  const pendingInitialSignIn = useTearleadsExternalValue(
+    tearleads.session?.subscribe ?? noopSubscribe,
+    () => tearleads.session?.snapshot?.pendingInitialSignIn === true,
+  );
   const containerContentsRuntime = useRuntimeScopedMemo(
     () => tearleads.containerContents.workflowRuntime(),
     [tearleads],
@@ -265,8 +274,7 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     useContactsSystemContainerResolution({
       appData,
       nodes: containerContentsSnapshot.nodes,
-      pendingInitialSignIn:
-        tearleads.session?.snapshot?.pendingInitialSignIn === true,
+      pendingInitialSignIn,
     });
   const { engineClient, engineSlice } = useContactsEngineState({
     contactsContainerId: contactsContainer.id,
