@@ -243,59 +243,69 @@ fn stale_folder_repair_refusal_still_pulls_and_stores_write_access_denied() {
     note.assert_edit_kept("stale ancestor repair refused");
 }
 
-/// On a multi-linked document, omitting a linked container from both
-/// `authorizingContainerPaths` and `linkedContainerPublicPaths` leaves write
-/// access unproven: never store `write_access_denied`, and still pull newer text.
+/// On a multi-linked document with an unshared co-linked folder, honest read-only
+/// projections omit `linkedContainerPublicPaths` (`writerProjection.ts`). Bob still
+/// stores `write_access_denied`, receives newer text, and sends once write returns.
 #[test]
-fn an_omitted_linked_folder_does_not_store_write_access_denied() {
+fn a_multi_linked_note_with_an_unshared_folder_stores_write_access_denied() {
+    let serve_multi =
+        |note: &mut Note, alice: &_, shared: &Value, private: &Value, writer: bool| {
+            let spec = BundleSpec {
+                signer: alice,
+                epoch: 1,
+                key: &FIRST_KEY,
+                opening: &[shared, private],
+                targets: &[shared, private],
+            };
+            let mut served = note.folder.serve(&spec, &[shared, private]);
+            served["authorizingContainerPaths"] = json!([shared]);
+            served["linkedContainerPublicPaths"] = if writer {
+                json!([{
+                    "containerId": "ctr-private",
+                    "containerKeyEpoch": 1,
+                    "path": private["path"],
+                }])
+            } else {
+                json!([])
+            };
+            served
+        };
     for after_403 in [false, true] {
         let mut note = Note::new();
         let alice = twin(&note.alice);
-        let (_, first_read) = lowered(&mut note);
-        let other_root =
-            make_root_plan(&mut TestRng(77), ORG, "ctr-other", &alice).writer_projection;
-        let other_write = note.share(&other_root, "write");
-        let first_doc = link_document(&mut note.folder.rng, &first_read, &alice, &FIRST_KEY, None);
+        let (first_write, first_read) = lowered(&mut note);
+        let private_other =
+            make_root_plan(&mut TestRng(77), ORG, "ctr-private", &alice).writer_projection;
+        let first_doc = link_document(&mut note.folder.rng, &first_write, &alice, &FIRST_KEY, None);
         note.folder.document = link_document(
             &mut note.folder.rng,
-            &other_write,
+            &private_other,
             &alice,
             &FIRST_KEY,
             Some(&first_doc),
         );
-        let spec = BundleSpec {
-            signer: &alice,
-            epoch: 1,
-            key: &FIRST_KEY,
-            opening: &[&first_read, &other_write],
-            targets: &[&first_read, &other_write],
-        };
-        let full_served = note.folder.serve(&spec, &[&first_read, &other_write]);
-        note.alice_writes(&full_served);
-        let mut omitted = full_served.clone();
-        omitted["authorizingContainerPaths"] = json!([first_read]);
-        omitted["linkedContainerPublicPaths"] = json!([]);
+        let served_write = serve_multi(&mut note, &alice, &first_write, &private_other, true);
+        let served_read = serve_multi(&mut note, &alice, &first_read, &private_other, false);
+        note.alice_writes(&served_write);
 
         let states: Vec<&Value> = if after_403 {
-            vec![&full_served, &omitted]
+            vec![&served_write, &served_read]
         } else {
-            vec![&omitted]
+            vec![&served_read]
         };
         let outcome = note.sync(&states, true);
         let case = format!("after_403={after_403}: {:?}", outcome.result);
-        if after_403 {
-            assert!(outcome.is_refused(), "{case}");
-            assert_eq!(outcome.sent.len(), 1, "{case}");
-        } else {
-            assert!(
-                matches!(outcome.result, Err(SyncError::Protocol(_))),
-                "{case}"
-            );
-            assert_eq!(outcome.sent, [] as [Value; 0], "{case}");
-        }
+        outcome.result.unwrap();
+        assert_eq!(outcome.sent.len(), usize::from(after_403), "{case}");
+        note.assert_edit_kept(&case);
+
+        let restored = note.share(&first_read, "write");
+        let served_restored = serve_multi(&mut note, &alice, &restored, &private_other, true);
+        let recovered = note.sync(&[&served_restored], false);
+        recovered.result.unwrap();
+        assert_eq!(recovered.sent.len(), 1, "{case}");
+        assert_eq!(note.device.queued(), 0, "{case}");
         assert_eq!(note.stored_reason(), None, "{case}");
-        assert_eq!(note.device.queued(), 1, "{case}");
-        assert!(note.text().contains(ALICES), "{case}: newer text missing");
     }
 }
 

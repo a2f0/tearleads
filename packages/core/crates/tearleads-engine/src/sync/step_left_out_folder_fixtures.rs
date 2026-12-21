@@ -30,7 +30,7 @@ use super::mutations::{
 };
 use super::projection_cache_stale_tests::document_in;
 use super::projections_wire::HeldProjectionCitations;
-use super::step_doc_refused_fixtures::carries_an_edit;
+use super::step_doc_refused_fixtures::{answer_sync, carries_an_edit};
 use super::step_http::{
     ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
 };
@@ -214,6 +214,10 @@ impl LeftOut {
             }
             if request.url.ends_with("/rekey") {
                 return accept_new_key(&mut folders, &body);
+            }
+            if request.url.ends_with("/sync") && !carries_an_edit(&body) {
+                let doc_id = request.url.rsplit('/').nth(1).unwrap_or("doc");
+                return answer_sync(doc_id, &body, None, false);
             }
             stop(&body)
         });

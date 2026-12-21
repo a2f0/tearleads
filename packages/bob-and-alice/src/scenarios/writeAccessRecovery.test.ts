@@ -101,55 +101,71 @@ async function waitsBecause(device: Device, documentId: string) {
 
 // Each text is an edit of the one before, so both people's words are still there
 // when the two edits meet.
-test("a refused edit keeps no newer text away and is sent once its writer may write again", async () => {
-  const scene = await World.create();
-  world = scene;
-  const alice = await scene.register("alice");
-  const bob = await scene.register("bob");
-  await scene.addToOrganization(alice, bob);
-  const folder = await scene.createFolder(alice, scene.root(alice), "Shared");
-  const document = await scene.createDocument(alice, folder, "draft");
-  const editors = await scene.createGroup(alice, "Editors");
-  await scene.addToGroup(alice, editors, bob);
-  await scene.shareWithGroup(alice, folder, editors, "write");
-  await scene.editDocument(bob, document, "start");
-  const device = bob.devices[0];
-  if (!device) throw new Error("Expected Bob's device");
-  // Bob writes while offline, before his device learns of the downgrade.
-  const bobStore = await readDocument(device, scene.documentRef(document));
-  if (!bobStore) throw new Error("Expected Bob's held editor");
-  device.setOnline(false);
-  bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
-  await bobStore.setText("start, Bob was here");
-  await scene.shareWithGroup(alice, folder, editors, "read");
-  device.setOnline(true);
-  bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
-  await observeAccess(device, folder.id, document.documentId, "read");
+test.each(["single-folder", "multi-linked"] as const)(
+  "a refused edit keeps no newer text away and is sent once its writer may write again (%s)",
+  async (layout) => {
+    const scene = await World.create();
+    world = scene;
+    const alice = await scene.register("alice");
+    const bob = await scene.register("bob");
+    await scene.addToOrganization(alice, bob);
+    const folder = await scene.createFolder(alice, scene.root(alice), "Shared");
+    const document = await scene.createDocument(alice, folder, "draft");
+    if (layout === "multi-linked") {
+      // A private co-linked folder that read-only projections intentionally omit
+      // from `linkedContainerPublicPaths`.
+      const privateFolder = await scene.createFolder(
+        alice,
+        scene.root(alice),
+        "Private",
+      );
+      await scene.linkDocument(alice, document, privateFolder);
+    }
+    const editors = await scene.createGroup(alice, "Editors");
+    await scene.addToGroup(alice, editors, bob);
+    await scene.shareWithGroup(alice, folder, editors, "write");
+    await scene.editDocument(bob, document, "start");
+    const device = bob.devices[0];
+    if (!device) throw new Error("Expected Bob's device");
+    // Bob writes while offline, before his device learns of the downgrade.
+    const bobStore = await readDocument(device, scene.documentRef(document));
+    if (!bobStore) throw new Error("Expected Bob's held editor");
+    device.setOnline(false);
+    bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
+    await bobStore.setText("start, Bob was here");
+    await scene.shareWithGroup(alice, folder, editors, "read");
+    device.setOnline(true);
+    bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
+    await observeAccess(device, folder.id, document.documentId, "read");
 
-  // The second text must arrive on a device that has already stored the refusal.
-  for (const added of ["first", "second"]) {
-    await scene.editDocument(alice, document, `${added} news. start`);
-    const held = scene.documentRef(document);
+    // The second text must arrive on a device that has already stored the refusal.
+    for (const added of ["first", "second"]) {
+      await scene.editDocument(alice, document, `${added} news. start`);
+      const held = scene.documentRef(document);
+      await until(async () => {
+        const store = await readDocument(device, held);
+        const shown = store?.getSnapshot().text ?? "";
+        return (
+          shown.includes(`${added} news`) && shown.includes("Bob was here")
+        );
+      }, `Bob sees the ${added} news beside his edit`);
+      expect(await waitsBecause(device, document.documentId)).toBe(
+        "write_access_denied",
+      );
+    }
+
+    await scene.shareWithGroup(alice, folder, editors, "write");
+    // Live online restoration must wake the held edit from parent-lane access
+    // propagation without requiring a manual container document discovery call.
+    const hers = alice.devices[0];
+    if (!hers) throw new Error("Expected Alice's device");
     await until(async () => {
-      const store = await readDocument(device, held);
-      const shown = store?.getSnapshot().text ?? "";
-      return shown.includes(`${added} news`) && shown.includes("Bob was here");
-    }, `Bob sees the ${added} news beside his edit`);
-    expect(await waitsBecause(device, document.documentId)).toBe(
-      "write_access_denied",
-    );
-  }
-
-  await scene.shareWithGroup(alice, folder, editors, "write");
-  // Live online restoration must wake the held edit from parent-lane access
-  // propagation without requiring a manual container document discovery call.
-  const hers = alice.devices[0];
-  if (!hers) throw new Error("Expected Alice's device");
-  await until(async () => {
-    const store = await readDocument(hers, scene.documentRef(document));
-    return store?.getSnapshot().text.includes("Bob was here") ?? false;
-  }, "Alice sees the edit that had waited");
-  // Nothing waits any more.
-  expect(await waitsBecause(device, document.documentId)).toBeUndefined();
-  expectNoSecurityIncidents(scene);
-}, 180_000);
+      const store = await readDocument(hers, scene.documentRef(document));
+      return store?.getSnapshot().text.includes("Bob was here") ?? false;
+    }, "Alice sees the edit that had waited");
+    // Nothing waits any more.
+    expect(await waitsBecause(device, document.documentId)).toBeUndefined();
+    expectNoSecurityIncidents(scene);
+  },
+  180_000,
+);

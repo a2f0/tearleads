@@ -347,7 +347,6 @@ impl RepairDocumentAncestorsStep {
                     self.note_inaccessible_rekey_error(
                         deps.exec,
                         &ctx.target.projection,
-                        &ctx.stale_proj,
                         &ctx.stale_level_id,
                         &err,
                     );
@@ -377,7 +376,6 @@ impl RepairDocumentAncestorsStep {
                 self.note_inaccessible_rekey_error(
                     deps.exec,
                     &ctx.target.projection,
-                    &ctx.stale_proj,
                     &ctx.stale_level_id,
                     &err,
                 );

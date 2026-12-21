@@ -5,8 +5,6 @@
 //! not signed, so the reason is stored only if the folders and groups that this
 //! device has verified give the user less than "write".
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::attachments::list_pending_attachments;
@@ -25,7 +23,7 @@ use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFini
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::{linked_folder_leaf_id, linked_folder_paths};
+use super::step_projection_checkpoints::linked_folder_paths;
 use super::step_recipient_refresh::RecipientRefreshStep;
 use super::step_repair::RepairDocumentAncestorsStep;
 
@@ -48,25 +46,6 @@ enum WriteAccess {
     Lost,
     /// Some of it could not be read.
     Unproven(SyncError),
-}
-
-/// Whether the server gave verified current states for every folder named in the
-/// signed `documentManifest.state.linkedContainerIds`. Without all of them, an
-/// omitted folder could still grant `"write"` to this user.
-fn all_linked_folders_served(doc_proj: &Value) -> Result<bool, SyncError> {
-    let linked = doc_proj
-        .pointer("/documentManifest/state/linkedContainerIds")
-        .and_then(Value::as_array)
-        .and_then(|ids| ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
-        .ok_or_else(|| SyncError::protocol("documentManifest missing linkedContainerIds"))?;
-    let served: BTreeSet<&str> = linked_folder_paths(doc_proj)
-        .filter_map(linked_folder_leaf_id)
-        .collect();
-    Ok(linked.iter().all(|id| served.contains(id)))
-}
-
-fn missing_linked_folder_error() -> SyncError {
-    SyncError::protocol("document projection omitted a linked container")
 }
 
 /// Whether an error from reading a group policy only leaves membership unproven
@@ -188,24 +167,24 @@ impl DocumentSyncStepMachine {
                             return Ok(Some(request));
                         }
                         Ok(SyncStepProgress::Done(doc_proj)) => {
+                            // Read-only projections intentionally omit `linkedContainerPublicPaths`
+                            // for unshared co-linked folders (`writerProjection.ts`), so write
+                            // access is decided from all served verified paths and their groups.
                             let is_allowed = may_write(deps.exec, &doc_proj)?;
                             let groups = groups_without_author(
                                 deps.exec,
                                 linked_folder_paths(&doc_proj),
                                 &extract_doc_org_id(&doc_proj)?,
                             );
-                            let all_served = all_linked_folders_served(&doc_proj)?;
                             self.doc_projection = Some(doc_proj);
                             if is_allowed {
                                 WriteAccess::Held
-                            } else if !groups.is_empty() {
+                            } else if groups.is_empty() {
+                                WriteAccess::Lost
+                            } else {
                                 let read = RecipientRefreshStep::new(groups);
                                 check.evidence = EvidenceRead::Groups(Box::new(read));
                                 continue;
-                            } else if all_served {
-                                WriteAccess::Lost
-                            } else {
-                                WriteAccess::Unproven(missing_linked_folder_error())
                             }
                         }
                         Err(err) if is_authoritative_doc_not_found(&err) => {
@@ -221,13 +200,10 @@ impl DocumentSyncStepMachine {
                         return Ok(Some(request));
                     }
                     Ok(SyncStepProgress::Done(())) => {
-                        let doc_proj = self.current_projection()?;
-                        if may_write(deps.exec, doc_proj)? {
+                        if may_write(deps.exec, self.current_projection()?)? {
                             WriteAccess::Held
-                        } else if all_linked_folders_served(doc_proj)? {
-                            WriteAccess::Lost
                         } else {
-                            WriteAccess::Unproven(missing_linked_folder_error())
+                            WriteAccess::Lost
                         }
                     }
                     Err(err) if is_unread_group_error(&err) => WriteAccess::Unproven(err),

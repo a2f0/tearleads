@@ -464,7 +464,6 @@ impl RepairDocumentAncestorsStep {
                     self.note_inaccessible_rekey_error(
                         deps.exec,
                         &target.projection,
-                        &stale_proj,
                         &stale_level_id,
                         &err,
                     );
