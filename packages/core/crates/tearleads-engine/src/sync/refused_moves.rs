@@ -268,10 +268,14 @@ pub(super) fn list_parked_refused_folder_moves<S: StoragePort + ?Sized>(
 }
 
 /// Whether the folder has left the parent it was moved from, other than for the
-/// destination itself: somebody has moved it since.
+/// destination itself: somebody has moved it since. A root projection
+/// (`parent_id == None`) cannot represent a moved child folder.
 pub(super) fn is_moved_since(intent: &LocalIntentRecord, server_parent_id: Option<&str>) -> bool {
-    intent.source_container_id.as_deref() != server_parent_id
-        && server_parent_id != Some(intent.target_container_id.as_str())
+    let Some(parent_id) = server_parent_id else {
+        return false;
+    };
+    intent.source_container_id.as_deref() != Some(parent_id)
+        && parent_id != intent.target_container_id.as_str()
 }
 
 /// Fetches and verifies `intent.subject_id` alone to detect whether a newer
@@ -397,7 +401,11 @@ pub(super) fn wake_if_listed_elsewhere<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     match parked.iter().find(|i| i.subject_id == listed.id) {
-        Some(intent) if intent.source_container_id != listed.parent_id => wake(tx, intent, now_iso),
+        Some(intent)
+            if listed.parent_id.is_some() && intent.source_container_id != listed.parent_id =>
+        {
+            wake(tx, intent, now_iso)
+        }
         _ => Ok(false),
     }
 }
