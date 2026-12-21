@@ -279,7 +279,7 @@ pub(super) fn assert_identity_commitment(
     Ok(())
 }
 
-fn assert_admission_signer_matches<S, H, K>(
+pub(super) fn assert_admission_signer_matches<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     cache: &mut StagedAdmissionCache,

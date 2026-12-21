@@ -4,12 +4,13 @@ use serde_json::json;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
+use tearleads_client::repos::org_anchors::{OrganizationFounderPin, pin_organization_founder};
 use tearleads_client::repos::org_read_model::load_org_directory_users;
 use tearleads_core::canonical::device_signer_name;
 
 use crate::admin_leave_request_check_fixtures::{World, session};
 use crate::admin_roster_vouching_fixtures::{
-    CAROL, DAVE, MEMBER_GRP, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
+    ALICE, CAROL, DAVE, MEMBER_GRP, NOW_ISO, ORG_ID, ORIGIN, RosterUser, add_member, init_group,
 };
 use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
 use crate::auth::device_management::DeviceMutationActor;
@@ -286,4 +287,114 @@ fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
     assert_eq!(world.shown(), NOBODY, "the check was for the older chain");
     assert_eq!(world.check().unwrap().settled, 1);
     assert_eq!(world.shown(), NOBODY);
+}
+
+#[test]
+fn a_forged_policy_chain_from_an_unpinned_founder_shows_nobody() {
+    let mut world = World::new(10);
+    world.exec(r#"DELETE FROM "trusted_user_identity_pins""#, &[]);
+    let request = world.device_signed();
+    world.list_in_directory(DAVE, &request);
+
+    // Without a Link/SelfPin pin or pinned organization founder, an unanchored
+    // server-served policy chain must not settle any leave requests.
+    let report = world.check().unwrap();
+    assert_eq!((report.settled, report.refusal.is_none()), (0, true));
+    assert_eq!(world.shown(), NOBODY);
+    assert_eq!(world.unchecked(), 1);
+
+    // A pinned founder that disagrees with the served org genesis is refused.
+    let wrong_genesis = "f".repeat(64);
+    let _ = pin_organization_founder(
+        &mut world.db,
+        &OrganizationFounderPin {
+            organization_id: ORG_ID.to_owned(),
+            user_id: ALICE.to_owned(),
+            signing_key_fingerprint: world.alice.root_key_strings().1,
+            genesis_state_hash: wrong_genesis,
+        },
+    )
+    .unwrap();
+    assert!(matches!(world.check(), Err(SyncError::Keying(_))));
+    assert_eq!(world.shown(), NOBODY);
+
+    // Replacing with the genuine founder anchor lets the check settle with no Link pin.
+    world.exec(r#"DELETE FROM "organization_founders""#, &[]);
+    let org_genesis = world.http.policies[&format!("/principals/organization/{ORG_ID}/policy")]
+        ["currentState"]["stateHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = pin_organization_founder(
+        &mut world.db,
+        &OrganizationFounderPin {
+            organization_id: ORG_ID.to_owned(),
+            user_id: ALICE.to_owned(),
+            signing_key_fingerprint: world.alice.root_key_strings().1,
+            genesis_state_hash: org_genesis,
+        },
+    )
+    .unwrap();
+    assert_eq!(world.check().unwrap().settled, 1);
+    assert_eq!(world.shown(), [DAVE]);
+}
+
+#[test]
+fn an_unpinned_co_admin_with_a_swapped_key_is_refused() {
+    let mut world = World::new(11);
+    let v1 = init_group(
+        &mut world.rng,
+        &world.alice.root_signer(),
+        MEMBER_GRP,
+        &world.alice,
+    );
+    let v2 = add_member(
+        &mut world.rng,
+        &world.alice.root_signer(),
+        &v1,
+        &[(&world.alice, "admin")],
+        (&world.carol, "admin"),
+        &world.alice.enc_sk,
+    );
+    let v3 = add_member(
+        &mut world.rng,
+        &world.carol.root_signer(),
+        &v2,
+        &[(&world.alice, "admin"), (&world.carol, "admin")],
+        (&world.dave, "member"),
+        &world.carol.enc_sk,
+    );
+    let impostor = RosterUser::create(&mut world.rng, CAROL);
+    // Keep real Carol's committed projection entry unchanged in v3 while
+    // signing v3 with the impostor key served at /auth/user-identity/CAROL.
+    let forged_v3 = add_member(
+        &mut world.rng,
+        &impostor.root_signer(),
+        &v2,
+        &[(&world.alice, "admin"), (&world.carol, "admin")],
+        (&world.dave, "member"),
+        &world.carol.enc_sk,
+    );
+    world.members = vec![v1, v2, v3];
+    world.publish();
+    let request = world.device_signed();
+    world.list_in_directory(DAVE, &request);
+
+    // Server swaps unpinned co-admin Carol's /auth/user-identity key and
+    // serves forged v3 signed by that impostor key.
+    world.http.register_user(&impostor);
+    let real_v3 = std::mem::replace(&mut world.members[2], forged_v3);
+    world.publish();
+    let forged_req = world.device_signed();
+    world.list_in_directory(DAVE, &forged_req);
+    assert!(matches!(world.check(), Err(SyncError::Keying(_))));
+    assert_eq!(world.shown(), NOBODY);
+
+    // With Carol's real committed identity restored, the anchored co-admin chain succeeds.
+    world.http.register_user(&world.carol);
+    world.members[2] = real_v3;
+    world.publish();
+    world.list_in_directory(DAVE, &request);
+    assert_eq!(world.check().unwrap().settled, 1);
+    assert_eq!(world.shown(), [DAVE]);
 }

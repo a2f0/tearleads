@@ -206,11 +206,14 @@ in that history. Org Manager shows the member as having asked to leave and
 offers to approve the request.
 
 The check runs in the background after a directory arrived, with a read or with
-the answer to a change, so a request appears a moment after the member does. The
-client stores the result in `organization_leave_request_checks` and does not
-check again until something it depends on changes: the request, the Members head,
-or a newer device chain of the member that this client has verified, for example
-one that removes the signing device. A stored result is used offline.
+the answer to a change, so a request appears a moment after the member does.
+Direct roster updates (`updateRosterEntry`, `setRosterTwoFactorRequired`) also
+omit any unverified `leaveRequest` from the server's response and return it only
+when it matches a current genuine check. The client stores the result in
+`organization_leave_request_checks` and does not check again until something it
+depends on changes: the request, the Members head, or a newer device chain of
+the member that this client has verified, for example one that removes the
+signing device. A stored result is used offline.
 
 - **Not genuine:** the result is stored and the request is not shown.
 - **Not checked,** because the evidence did not arrive or the directory is older

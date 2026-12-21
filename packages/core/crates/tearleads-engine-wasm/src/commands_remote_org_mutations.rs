@@ -13,9 +13,9 @@ use tearleads_engine::admin::org_create::{
     finalize_organization_replacement, submit_organization_creation,
 };
 use tearleads_engine::admin::org_grants::{
-    OrganizationMembership, OrganizationRosterUser, file_organization_leave_request,
-    list_organization_memberships, set_organization_roster_two_factor,
-    sign_organization_leave_request, update_organization_membership, update_organization_profile,
+    OrganizationMembership, file_organization_leave_request, list_organization_memberships,
+    set_organization_roster_two_factor, sign_organization_leave_request,
+    update_organization_membership, update_organization_profile,
     update_organization_roster_profile, withdraw_organization_leave_request,
 };
 use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
@@ -26,6 +26,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
+use crate::commands_leave_request_check::encode_verified_roster_user;
 use crate::commands_remote_org_admission::exec_verify_roster_recipient;
 use crate::commands_remote_org_groups::execute_group_commit;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -57,26 +58,6 @@ fn encode_membership(m: &OrganizationMembership) -> Value {
         "isPersonalOrganizationOwner": m.is_personal_organization_owner,
         "syncPaused": m.sync_paused,
         "leaveRequestedAt": m.leave_requested_at,
-    })
-}
-
-#[inline(never)]
-fn encode_roster_user(u: &OrganizationRosterUser) -> Value {
-    json!({
-        "userId": u.user_id,
-        "status": u.status,
-        "isPersonalOrganizationOwner": u.is_personal_organization_owner,
-        "isSelf": u.is_self,
-        "twoFactorRequired": u.two_factor_required,
-        "signingKeyFingerprint": u.signing_key_fingerprint,
-        "encapsulationKeyFingerprint": u.encapsulation_key_fingerprint,
-        "profileDocumentId": u.profile_document_id,
-        "leaveRequest": u.leave_request.as_ref().map(OrganizationLeaveRequest::to_json),
-        "createdAt": u.created_at,
-        "joinedAt": u.joined_at,
-        "updatedAt": u.updated_at,
-        "disabledAt": u.disabled_at,
-        "disabledByUserId": u.disabled_by_user_id,
     })
 }
 
@@ -178,7 +159,8 @@ fn exec_provision_org<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
-fn exec_org_grant_or_roster(
+fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &OrgWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
@@ -229,8 +211,9 @@ fn exec_org_grant_or_roster(
                 user_id,
                 profile_document_id.as_deref(),
             )?;
+            let encoded = encode_verified_roster_user(storage, organization_id, &roster)?;
             Ok((
-                json!({ "rosterUser": encode_roster_user(&roster) }),
+                json!({ "rosterUser": encoded }),
                 vec!["org-manager", "system-monitor"],
             ))
         }
@@ -241,8 +224,9 @@ fn exec_org_grant_or_roster(
         } => {
             let roster =
                 set_organization_roster_two_factor(client, organization_id, user_id, *required)?;
+            let encoded = encode_verified_roster_user(storage, organization_id, &roster)?;
             Ok((
-                json!({ "rosterUser": encode_roster_user(&roster) }),
+                json!({ "rosterUser": encoded }),
                 vec!["org-manager", "system-monitor"],
             ))
         }
@@ -289,7 +273,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::UpdateOrgProfile { .. }
         | OrgWorkflowSpec::UpdateRosterEntry { .. }
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
-            exec_org_grant_or_roster(client, spec)
+            exec_org_grant_or_roster(storage, client, spec)
         }
         OrgWorkflowSpec::LoadPolicyHistory { .. }
         | OrgWorkflowSpec::LoadPolicyHistoryPage(_)

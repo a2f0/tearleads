@@ -5,21 +5,29 @@
 //! membership. A request that cannot be checked yet keeps no result and is
 //! checked again at the next refresh.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserIdentityPin};
 use tearleads_client::repos::leave_request_checks::{
     LeaveRequestCheck, UncheckedLeaveRequest, list_unchecked_leave_requests,
     save_leave_request_check,
 };
+use tearleads_client::repos::org_anchors::{OrganizationFounderPin, get_organization_founder};
 use tearleads_client::repos::org_read_model::load_org_read_model_state;
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::device::progress::HeldSigningKey;
 
 use super::http::AdminHttpClient;
 use super::org_leave::{OrganizationLeaveRequest, verify_organization_leave_request};
-use super::roster_vouching::{assert_identity_commitment, find_projection_member};
+use super::roster_vouching::{
+    assert_admission_signer_matches, assert_identity_commitment, find_projection_member,
+};
 use super::roster_vouching_cache::{StagedAdmissionCache, decode_pin_root_keys};
-use super::roster_vouching_history::{VerifiedMembersHistory, load_verified_members_history};
+use super::roster_vouching_history::{
+    VerifiedMembersHistory, load_verified_members_history, membership_start, req_state_field,
+};
 use crate::sync::{SyncError, f64_to_u64};
 
 /// What one pass over an organization's unchecked leave requests did.
@@ -83,6 +91,12 @@ where
     let directory = load_org_read_model_state(storage, organization_id)?;
     if directory.is_none_or(|state| state.member_group_state_hash != members.head.state_hash) {
         // The member list moved on, and the directory that goes with it is on its way.
+        return Ok(report);
+    }
+    let founder = get_organization_founder(storage, organization_id)?;
+    if !members_history_is_anchored(storage, client, &mut cache, &members, founder.as_ref())? {
+        // Refuse to settle requests against a policy chain that is not anchored
+        // to any durably trusted pin or pinned organization founder.
         return Ok(report);
     }
     for entry in &pending {
@@ -222,4 +236,117 @@ fn belongs_to_current_membership(
         }
     }
     false
+}
+
+fn is_trust_anchor(pin: &TrustedUserIdentityPin, founder: Option<&OrganizationFounderPin>) -> bool {
+    pin.provenance >= IdentityPinProvenance::Link
+        || founder.is_some_and(|f| {
+            f.user_id == pin.user_id && f.signing_key_fingerprint == pin.signing_key_fingerprint
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn signer_is_anchored<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    members: &VerifiedMembersHistory,
+    founder: Option<&OrganizationFounderPin>,
+    user_id: &str,
+    pin: &TrustedUserIdentityPin,
+    at_version: u64,
+    visited: &mut BTreeSet<String>,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    if is_trust_anchor(pin, founder) {
+        return Ok(true);
+    }
+    if !visited.insert(user_id.to_owned()) || visited.len() > 64 {
+        return Ok(false);
+    }
+    let Some(start) = membership_start(&members.entries, user_id, at_version, false) else {
+        return Ok(false);
+    };
+    let state = start
+        .get("state")
+        .ok_or_else(|| SyncError::protocol("verified Members entry missing state"))?;
+    let signer_user_id = req_state_field(state, "signerUserId")?;
+    if signer_user_id == user_id {
+        return Ok(false);
+    }
+    let projection = start
+        .get("projection")
+        .ok_or_else(|| SyncError::protocol("verified Members entry missing projection"))?;
+    let Some(member) = find_projection_member(projection, user_id) else {
+        return Ok(false);
+    };
+    assert_identity_commitment(cache.api_origin(), member, pin)?;
+    let Some(signer_pin) = cache.load_pin(storage, client, signer_user_id)? else {
+        return Ok(false);
+    };
+    assert_admission_signer_matches(storage, client, cache, state, &signer_pin)?;
+    if let Some(signer_member) = find_projection_member(projection, signer_user_id) {
+        assert_identity_commitment(cache.api_origin(), signer_member, &signer_pin)?;
+    }
+    let start_version = state
+        .get("version")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| SyncError::protocol("verified Members entry missing version"))?;
+    if start_version <= 1 {
+        return Ok(is_trust_anchor(&signer_pin, founder));
+    }
+    signer_is_anchored(
+        storage,
+        client,
+        cache,
+        members,
+        founder,
+        signer_user_id,
+        &signer_pin,
+        start_version - 1,
+        visited,
+    )
+}
+
+/// Verifies that the verified `Members` history head itself is signed by an
+/// identity anchored to a durable `Link`/`SelfPin` pin or pinned org founder.
+fn members_history_is_anchored<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    cache: &mut StagedAdmissionCache,
+    members: &VerifiedMembersHistory,
+    founder: Option<&OrganizationFounderPin>,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let Some(head_state) = members.entries.last().and_then(|e| e.get("state")) else {
+        return Ok(false);
+    };
+    let signer_user_id = req_state_field(head_state, "signerUserId")?;
+    let Some(signer_pin) = cache.load_pin(storage, client, signer_user_id)? else {
+        return Ok(false);
+    };
+    assert_admission_signer_matches(storage, client, cache, head_state, &signer_pin)?;
+    if let Some(member) = find_projection_member(&members.current_projection, signer_user_id) {
+        assert_identity_commitment(cache.api_origin(), member, &signer_pin)?;
+    }
+    let mut visited = BTreeSet::new();
+    signer_is_anchored(
+        storage,
+        client,
+        cache,
+        members,
+        founder,
+        signer_user_id,
+        &signer_pin,
+        members.head.version,
+        &mut visited,
+    )
 }

@@ -6,17 +6,26 @@
 //! the start with the answers it has so far. It stores each result as soon as it
 //! has one, moves no trust checkpoint, and pins nobody.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
+use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::leave_request_checks::list_organizations_with_unchecked_leave_requests;
+use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::leave_request_checks::{
+    list_organizations_with_unchecked_leave_requests, load_verified_leave_request,
+};
 use tearleads_client::sync::http_slots::BackgroundPass;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::leave_request_check::{
     LeaveRequestCheckReport, check_pending_leave_requests,
 };
-use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::admin::org_grants::OrganizationRosterUser;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::step_projection_checkpoints::{
+    keying_incident_code, record_keying_security_incident,
+};
 use tearleads_engine::sync::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
@@ -26,6 +35,42 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::StepHttpPort;
 use crate::sync_runtime::WasmSyncRuntime;
+
+/// Encodes a direct roster-update response while keeping `leaveRequest` only
+/// when it matches a current genuine check in `organization_leave_request_checks`,
+/// so roster mutations never leak an unverified server-supplied leave request.
+#[inline(never)]
+pub(crate) fn encode_verified_roster_user<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    organization_id: &str,
+    u: &OrganizationRosterUser,
+) -> Result<Value, SyncError> {
+    let leave_request = match &u.leave_request {
+        Some(req) => {
+            let served = req.to_json();
+            load_verified_leave_request(storage, organization_id, &u.user_id)?
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .filter(|stored| *stored == served)
+        }
+        None => None,
+    };
+    Ok(json!({
+        "userId": u.user_id,
+        "status": u.status,
+        "isPersonalOrganizationOwner": u.is_personal_organization_owner,
+        "isSelf": u.is_self,
+        "twoFactorRequired": u.two_factor_required,
+        "signingKeyFingerprint": u.signing_key_fingerprint,
+        "encapsulationKeyFingerprint": u.encapsulation_key_fingerprint,
+        "profileDocumentId": u.profile_document_id,
+        "leaveRequest": leave_request,
+        "createdAt": u.created_at,
+        "joinedAt": u.joined_at,
+        "updatedAt": u.updated_at,
+        "disabledAt": u.disabled_at,
+        "disabledByUserId": u.disabled_by_user_id,
+    }))
+}
 
 /// The check of one organization's leave requests and the answers it has so far.
 struct LeaveRequestCheckRun {
@@ -66,11 +111,16 @@ impl fmt::Debug for LeaveRequestCheckOpState {
 impl WasmSyncRuntime {
     /// Plans a check wherever the directory holds a leave request without one. Runs
     /// after a directory may have arrived, also with the answer to a change.
-    pub(crate) fn plan_leave_request_checks<H: EngineHostCallbacks>(&mut self, host: &H) {
+    /// Returns whether any organization currently has an unchecked request.
+    pub(crate) fn plan_leave_request_checks<H: EngineHostCallbacks>(&mut self, host: &H) -> bool {
+        self.leave_check_trust_epoch = Some(self.trust_epoch());
         let mut storage = HostStoragePort::new(host);
         if let Ok(due) = list_organizations_with_unchecked_leave_requests(&mut storage) {
+            let found = !due.is_empty();
             self.pending_leave_request_checks.extend(due);
+            return found;
         }
+        false
     }
 
     /// Starts the checks that are due. One with nothing to check sends nothing.
@@ -80,6 +130,13 @@ impl WasmSyncRuntime {
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
+        if self.leave_check_trust_epoch != Some(self.trust_epoch())
+            && self.plan_leave_request_checks(host)
+        {
+            // A trust checkpoint advanced outside directory sync (e.g., a newer
+            // member device chain invalidated a stored check); drop stale UI now.
+            push_invalidation_effect(effects, &["org-manager"]);
+        }
         while self.admits_background(BackgroundPass::Other, None, now_ms) {
             let Some(organization_id) = self.pending_leave_request_checks.pop_first() else {
                 return;
@@ -190,16 +247,36 @@ impl WasmSyncRuntime {
                 run.asked_at_epoch = self.trust_epoch();
                 continue;
             }
-            record_keying_security_incident(
-                &mut storage,
-                Some(&self.engine.config().api_origin),
-                "organization.leave_request.verify",
-                "principal",
-                Some(&run.organization_id),
-                Some(&run.organization_id),
-                &err,
-                &run.now_iso,
-            );
+            if keying_incident_code(&err).is_some() {
+                record_keying_security_incident(
+                    &mut storage,
+                    Some(&self.engine.config().api_origin),
+                    "organization.leave_request.verify",
+                    "principal",
+                    Some(&run.organization_id),
+                    Some(&run.organization_id),
+                    &err,
+                    &run.now_iso,
+                );
+                push_invalidation_effect(effects, &["system-monitor"]);
+            } else if matches!(err, SyncError::Crypto(_)) {
+                let _ = append_security_incident(
+                    &mut storage,
+                    &SecurityIncidentWrite {
+                        trust_domain: Some(self.engine.config().api_origin.clone()),
+                        code: "crypto_verification_failed".to_owned(),
+                        operation: "organization.leave_request.verify".to_owned(),
+                        object_kind: "principal".to_owned(),
+                        object_id: Some(run.organization_id.clone()),
+                        organization_id: Some(run.organization_id.clone()),
+                        evidence_hashes: BTreeMap::new(),
+                        detected_at: run.now_iso.clone(),
+                        last_detected_at: run.now_iso.clone(),
+                        occurrence_count: 1,
+                    },
+                );
+                push_invalidation_effect(effects, &["system-monitor"]);
+            }
             return None;
         }
     }

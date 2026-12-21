@@ -104,6 +104,42 @@ pub fn list_organizations_with_unchecked_leave_requests<S: StoragePort + ?Sized>
         .collect()
 }
 
+/// Loads the locally verified leave request JSON for `(organization_id, user_id)`,
+/// or `None` when no current genuine check exists in `organization_leave_request_checks`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn load_verified_leave_request<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    user_id: &str,
+) -> Result<Option<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        &format!(
+            r#"SELECT u.leave_request
+               FROM "organization_read_model_directory_users" u
+               WHERE u.organization_id = ?1 AND u.user_id = ?2
+                 AND u.leave_request IS NOT NULL
+                 AND EXISTS ({CURRENT_CHECK_SQL} AND c.genuine = 1)"#
+        ),
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(user_id.to_owned()),
+        ],
+    )?;
+    res.rows
+        .first()
+        .map(|row| {
+            req_text(
+                row,
+                "organization_read_model_directory_users",
+                "leave_request",
+            )
+        })
+        .transpose()
+}
+
 /// Remembers the outcome of a check. A later one for the same member replaces it.
 ///
 /// # Errors

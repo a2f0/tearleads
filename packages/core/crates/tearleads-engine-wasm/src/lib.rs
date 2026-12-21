@@ -235,6 +235,8 @@ mod tests_intent_undo_folders;
 #[cfg(test)]
 mod tests_intent_undo_sync;
 #[cfg(test)]
+mod tests_leave_request_check;
+#[cfg(test)]
 mod tests_listed_name_twice;
 #[cfg(test)]
 mod tests_listed_roles;

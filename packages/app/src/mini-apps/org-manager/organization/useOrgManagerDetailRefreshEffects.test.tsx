@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
+import { StrictMode } from "react";
 import type {
   GroupDetailsEffectKey,
   GroupDetailsRefreshOptions,
@@ -421,4 +422,29 @@ test("an open member shows a leave request that was checked after the directory 
   expect(quiet).toEqual([false]);
   show(directory("2026-12-19T00:00:00.000Z"));
   expect(quiet).toEqual([false, true]);
+});
+
+test("StrictMode double-effect mount keeps the initial directory load foreground", () => {
+  const optionsSeen: Array<GroupDetailsRefreshOptions | undefined> = [];
+  render(
+    <StrictMode>
+      <DetailRefreshProbe
+        directory={{ users: [{ leaveRequest: null, userId: "user-a" }] }}
+        readModelCursor="cursor-1"
+        refreshSelectedGroupContainers={async () => {}}
+        refreshSelectedGroupDetails={async () => {}}
+        refreshSelectedUserDetail={async (_userId, options) => {
+          optionsSeen.push(options);
+        }}
+        selectedGroupAvailable={false}
+        selectedGroupId={null}
+        selectedGroupStateHash={null}
+        selectedUserId="user-a"
+        skippedGroupDetailsEffectRef={{ current: null }}
+        view="directory"
+      />
+    </StrictMode>,
+  );
+
+  expect(optionsSeen).toEqual([undefined, undefined]);
 });

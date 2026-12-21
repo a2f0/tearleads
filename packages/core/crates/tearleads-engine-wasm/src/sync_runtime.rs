@@ -82,6 +82,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
     /// Organizations whose directory holds a leave request that is due for a check.
     pub(crate) pending_leave_request_checks: BTreeSet<String>,
+    /// Last `trust_epoch()` at which unchecked leave requests were planned.
+    pub(crate) leave_check_trust_epoch: Option<u64>,
     /// Whether network connectivity is enabled for background sync & WebSocket connections.
     pub(crate) online: bool,
     /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
@@ -128,6 +130,7 @@ impl WasmSyncRuntime {
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
             pending_leave_request_checks: BTreeSet::new(),
+            leave_check_trust_epoch: None,
             online: true,
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
@@ -185,6 +188,7 @@ impl WasmSyncRuntime {
             self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.pending_leave_request_checks.clear();
+            self.leave_check_trust_epoch = None;
             self.memberships.clear();
             let _ = self.download_history.clear();
             self.engine

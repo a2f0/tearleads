@@ -87,6 +87,7 @@ export function useOrgManagerDetailRefreshEffects(
     input.directory?.users.find((user) => user.userId === input.selectedUserId)
       ?.leaveRequest?.requestedAt ?? null;
   const previousUserDetailTriggerRef = useRef<{
+    leaveRequestedAt: string | null;
     readModelCursor: string | null;
     refreshSelectedUserDetail: OrgManagerDetailRefreshEffectsInput["refreshSelectedUserDetail"];
     selectedUserId: string | null;
@@ -96,6 +97,7 @@ export function useOrgManagerDetailRefreshEffects(
   useEffect(() => {
     const previous = previousUserDetailTriggerRef.current;
     previousUserDetailTriggerRef.current = {
+      leaveRequestedAt,
       readModelCursor: input.readModelCursor,
       refreshSelectedUserDetail: input.refreshSelectedUserDetail,
       selectedUserId: input.selectedUserId,
@@ -111,7 +113,9 @@ export function useOrgManagerDetailRefreshEffects(
       previous !== null &&
       previous.view === "directory" &&
       previous.selectedUserId === input.selectedUserId &&
-      previous.refreshSelectedUserDetail === input.refreshSelectedUserDetail;
+      previous.refreshSelectedUserDetail === input.refreshSelectedUserDetail &&
+      (previous.readModelCursor !== input.readModelCursor ||
+        previous.leaveRequestedAt !== leaveRequestedAt);
     if (isBackgroundRefresh) {
       if (input.selectedUserId === null) {
         return;
