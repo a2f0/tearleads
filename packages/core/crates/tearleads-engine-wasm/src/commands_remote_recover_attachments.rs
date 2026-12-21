@@ -100,19 +100,19 @@ fn encode_recover_result(res: &RecoverDetachedAttachmentsResult) -> Value {
         .iter()
         .map(|item| {
             tearleads_engine::json_obj! {
-                            "slotId": &item.slot_id,
-                            "storageKey": &item.storage_key,
-                            "source": match item.source {
-                                RecoverDetachedSource::Local => "local",
-                                RecoverDetachedSource::Remote => "remote",
-                            },
-                            "sourceBlobId": &item.source_blob_id,
+                "slotId": &item.slot_id,
+                "storageKey": &item.storage_key,
+                "source": match item.source {
+                    RecoverDetachedSource::Local => "local",
+                    RecoverDetachedSource::Remote => "remote",
+                },
+                "sourceBlobId": &item.source_blob_id,
             }
         })
         .collect();
     tearleads_engine::json_obj! {
-            "recovered": recovered,
-            "unrecoveredSlotIds": &res.unrecovered_slot_ids,
+        "recovered": recovered,
+        "unrecoveredSlotIds": &res.unrecovered_slot_ids,
     }
 }
 

@@ -161,16 +161,16 @@ pub(crate) fn exec_verify_roster_recipient<H: EngineHostCallbacks>(
     match verify_roster_vouched_recipient(storage, client, &input) {
         Ok(RosterRecipientAdmission::Verified { pin }) => Ok((
             tearleads_engine::json_obj! {
-                            "status": "verified",
-                            "pin": encode_user_identity_pin(&pin, false),
+                "status": "verified",
+                "pin": encode_user_identity_pin(&pin, false),
             },
             Vec::new(),
         )),
         Ok(RosterRecipientAdmission::RosterVouched { pin, members_head }) => Ok((
             tearleads_engine::json_obj! {
-                            "status": "roster_vouched",
-                            "pin": encode_user_identity_pin(&pin, false),
-                            "membersHead": members_head.to_json(),
+                "status": "roster_vouched",
+                "pin": encode_user_identity_pin(&pin, false),
+                "membersHead": members_head.to_json(),
             },
             vec!["contacts", "org-manager"],
         )),
@@ -188,9 +188,9 @@ pub(crate) fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'sta
     matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)).then(|| {
         (
             tearleads_engine::json_obj! {
-                            "status": "refused",
-                            "code": keying_refusal_code(err),
-                            "error": err.to_string(),
+                "status": "refused",
+                "code": keying_refusal_code(err),
+                "error": err.to_string(),
             },
             vec!["system-monitor"],
         )
@@ -452,9 +452,9 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
     match outcome {
         PendingPersonalOrgRotationFlushOutcome::None => Ok((
             tearleads_engine::json_obj! {
-                            "status": "none",
-                            "rotatedAdmins": false,
-                            "rotatedMembers": false,
+                "status": "none",
+                "rotatedAdmins": false,
+                "rotatedMembers": false,
             },
             Vec::new(),
         )),
@@ -473,9 +473,9 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
             );
             Ok((
                 tearleads_engine::json_obj! {
-                                    "status": "rotated",
-                                    "rotatedAdmins": rotated_admins,
-                                    "rotatedMembers": rotated_members,
+                    "status": "rotated",
+                    "rotatedAdmins": rotated_admins,
+                    "rotatedMembers": rotated_members,
                 },
                 vec!["org-manager", "explorer", "system-monitor"],
             ))

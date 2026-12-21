@@ -119,20 +119,20 @@ fn execute_register<H: EngineHostCallbacks>(
             scratch.primed_bootstrap = Some((id.user_id.clone(), id.primed));
             (
                 tearleads_engine::json_obj! {
-                                    "outcome": "registered",
-                                    "userId": id.user_id,
-                                    "organizationId": id.organization_id,
-                                    "rootContainerId": id.root_container_id,
-                                    "rootBundleDigest": id.root_bundle_digest,
-                                    "rootMetadataDocumentId": id.root_metadata_document_id,
-                                    "organizationMetadataContainerId": id.organization_metadata_container_id,
-                                    "rosterProfileContainerId": id.roster_profile_container_id,
-                                    "deviceId": id.device_keys.device_id,
-                                    "deviceChainStateHash": id.device_chain_state_hash,
-                                    "loginChallenge": id.login_challenge,
-                                    "commitLsn": id.commit_lsn,
-                                    "commitLsnMode": id.commit_lsn_mode,
-                                    "committedUpdateIds": id.committed_update_ids,
+                    "outcome": "registered",
+                    "userId": id.user_id,
+                    "organizationId": id.organization_id,
+                    "rootContainerId": id.root_container_id,
+                    "rootBundleDigest": id.root_bundle_digest,
+                    "rootMetadataDocumentId": id.root_metadata_document_id,
+                    "organizationMetadataContainerId": id.organization_metadata_container_id,
+                    "rosterProfileContainerId": id.roster_profile_container_id,
+                    "deviceId": id.device_keys.device_id,
+                    "deviceChainStateHash": id.device_chain_state_hash,
+                    "loginChallenge": id.login_challenge,
+                    "commitLsn": id.commit_lsn,
+                    "commitLsnMode": id.commit_lsn_mode,
+                    "committedUpdateIds": id.committed_update_ids,
                 },
                 vec!["runtime", "explorer", "org-manager", "system-monitor"],
             )
@@ -142,16 +142,16 @@ fn execute_register<H: EngineHostCallbacks>(
             message,
         } => (
             tearleads_engine::json_obj! {
-                            "outcome": "legal_terms_outdated",
-                            "acceptedVersion": accepted_version,
-                            "message": message,
+                "outcome": "legal_terms_outdated",
+                "acceptedVersion": accepted_version,
+                "message": message,
             },
             Vec::new(),
         ),
         RegisterUserOutcome::DuplicateSigningKey { message } => (
             tearleads_engine::json_obj! {
-                            "outcome": "duplicate_signing_key",
-                            "message": message,
+                "outcome": "duplicate_signing_key",
+                "message": message,
             },
             Vec::new(),
         ),
@@ -181,9 +181,9 @@ fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
             )?;
             Ok((
                 tearleads_engine::json_obj! {
-                                    "otpauthUri": setup.otpauth_uri.as_str(),
-                                    "secret": setup.secret.as_str(),
-                                    "setupChallenge": setup.setup_challenge,
+                    "otpauthUri": setup.otpauth_uri.as_str(),
+                    "secret": setup.secret.as_str(),
+                    "setupChallenge": setup.setup_challenge,
                 },
                 Vec::new(),
             ))
@@ -207,9 +207,9 @@ fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
             let codes: Vec<&str> = res.recovery_codes.iter().map(|c| c.as_str()).collect();
             Ok((
                 tearleads_engine::json_obj! {
-                                    "enabled": res.enabled,
-                                    "recoveryCodes": codes,
-                                    "deviceToken": res.device_token.as_deref().map(String::as_str),
+                    "enabled": res.enabled,
+                    "recoveryCodes": codes,
+                    "deviceToken": res.device_token.as_deref().map(String::as_str),
                 },
                 vec!["runtime", "system-monitor"],
             ))
@@ -276,9 +276,9 @@ fn encode_active_sessions(
 
 fn encode_two_factor_status(st: &TwoFactorStatus) -> Value {
     tearleads_engine::json_obj! {
-            "enabled": st.enabled,
-            "recoveryCodesRemaining": st.recovery_codes_remaining,
-            "requiredByOrganizationIds": &st.required_by_organization_ids,
-            "sessionVerified": st.session_verified,
+        "enabled": st.enabled,
+        "recoveryCodesRemaining": st.recovery_codes_remaining,
+        "requiredByOrganizationIds": &st.required_by_organization_ids,
+        "sessionVerified": st.session_verified,
     }
 }

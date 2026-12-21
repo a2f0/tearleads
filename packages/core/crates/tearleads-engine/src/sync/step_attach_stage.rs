@@ -223,9 +223,9 @@ fn build_initiate_stage_request<P: StepPorts>(
         .iter()
         .map(|p| {
             crate::json_obj! {
-                            "partNumber": p.part_number,
-                            "byteLength": p.byte_length,
-                            "contentMd5": &p.content_md5,
+                "partNumber": p.part_number,
+                "byteLength": p.byte_length,
+                "contentMd5": &p.content_md5,
             }
         })
         .collect();

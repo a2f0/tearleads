@@ -215,10 +215,10 @@ pub fn build_authorizing_paths_evidence(
 ) -> Value {
     let (containers, chains, auth_paths) = pack_container_paths(dep_paths);
     crate::json_obj! {
-            "containers": containers,
-            "chains": chains,
-            "authorizingContainerPaths": auth_paths,
-            "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
+        "containers": containers,
+        "chains": chains,
+        "authorizingContainerPaths": auth_paths,
+        "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
     }
 }
 
@@ -473,9 +473,9 @@ pub(super) fn container_path_entry_from_bundle(bundle: &Value) -> Result<Value, 
         .cloned()
         .unwrap_or_else(|| crate::json_arr![]);
     Ok(crate::json_obj! {
-            "manifestHash": mh,
-            "state": state,
-            "principals": principals,
+        "manifestHash": mh,
+        "state": state,
+        "principals": principals,
     })
 }
 

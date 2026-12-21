@@ -98,10 +98,10 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 now_iso,
             )?;
             tearleads_engine::json_obj! {
-                            "mode": "remote",
-                            "containerId": out.container_id,
-                            "deleted": true,
-                            "deletedAt": out.deleted_at,
+                "mode": "remote",
+                "containerId": out.container_id,
+                "deleted": true,
+                "deletedAt": out.deleted_at,
             }
         }
         ContainerDeletePurgeSpec::PurgeTree(run) => {
@@ -119,15 +119,15 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
             )?;
             let left = out.not_reached.as_deref();
             tearleads_engine::json_obj! {
-                            "mode": "remote",
-                            "rootContainerId": out.root_container_id,
-                            "purgedDocumentCount": out.purged_document_count,
-                            "unlinkedDocumentCount": out.unlinked_document_count,
-                            "keptDocumentCount": out.kept_document_count,
-                            "keptContainerIds": out.kept_container_ids,
-                            "deletedContainerIds": out.deleted_container_ids,
-                            "notReachedCount": left.map_or(0, PurgeSelection::remaining_count),
-                            "continuation": left.map(PurgeSelection::continuation),
+                "mode": "remote",
+                "rootContainerId": out.root_container_id,
+                "purgedDocumentCount": out.purged_document_count,
+                "unlinkedDocumentCount": out.unlinked_document_count,
+                "keptDocumentCount": out.kept_document_count,
+                "keptContainerIds": out.kept_container_ids,
+                "deletedContainerIds": out.deleted_container_ids,
+                "notReachedCount": left.map_or(0, PurgeSelection::remaining_count),
+                "continuation": left.map(PurgeSelection::continuation),
             }
         }
         ContainerDeletePurgeSpec::PurgeDocument {
@@ -153,10 +153,10 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 exec.evict_document_projections(&evicted);
                 purge_local_document_rows(storage, local_id)?;
                 tearleads_engine::json_obj! {
-                                    "mode": "remote",
-                                    "documentId": document_id,
-                                    "purgedAt": committed.purge_checkpoint.updated_at,
-                                    "reclaimedBlobStorageKeys": committed.reclaimed_blob_storage_keys,
+                    "mode": "remote",
+                    "documentId": document_id,
+                    "purgedAt": committed.purge_checkpoint.updated_at,
+                    "reclaimedBlobStorageKeys": committed.reclaimed_blob_storage_keys,
                 }
             } else {
                 tearleads_engine::json_obj! { "mode": "remote", "keptDocumentId": document_id }

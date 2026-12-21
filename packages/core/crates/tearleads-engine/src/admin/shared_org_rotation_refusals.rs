@@ -43,9 +43,9 @@ pub fn encode_key_refusals(refusals: &[KeyRefusal]) -> Vec<Value> {
         .iter()
         .map(|refusal| {
             crate::json_obj! {
-                            "groupId": &refusal.group_id,
-                            "userId": &refusal.user_id,
-                            "reason": refusal.error.to_string(),
+                "groupId": &refusal.group_id,
+                "userId": &refusal.user_id,
+                "reason": refusal.error.to_string(),
             }
         })
         .collect()

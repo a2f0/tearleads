@@ -124,11 +124,11 @@ pub(super) fn build_key_envelopes<R: RngPort + ?Sized>(
                 None => ("recovery", Value::Null),
             };
             crate::json_obj! {
-                            "recipientKind": kind,
-                            "deviceId": dev_val,
-                            "recipientKeyFingerprint": w.key_fingerprint,
-                            "kemCipherText": encode_canonical_base64(&w.kem_ciphertext),
-                            "wrappedKey": encode_canonical_base64(&w.wrapped_key),
+                "recipientKind": kind,
+                "deviceId": dev_val,
+                "recipientKeyFingerprint": w.key_fingerprint,
+                "kemCipherText": encode_canonical_base64(&w.kem_ciphertext),
+                "wrappedKey": encode_canonical_base64(&w.wrapped_key),
             }
         })
         .collect();
@@ -150,13 +150,13 @@ pub(super) fn build_sealed_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
         .ok_or_else(|| SyncError::crypto("invalid predecessor secret slice"))?;
     let wire = seal_user_keyring(crypto, rng, user_id, current_secret, predecessors)?;
     let json_val = crate::json_obj! {
-            "version": wire.version,
-            "sealingSuite": wire.sealing_suite,
-            "userId": wire.user_id,
-            "keyEpoch": wire.key_epoch,
-            "userEncryptionKeyFingerprint": wire.user_encryption_key_fingerprint,
-            "iv": wire.iv,
-            "sealed": wire.sealed,
+        "version": wire.version,
+        "sealingSuite": wire.sealing_suite,
+        "userId": wire.user_id,
+        "keyEpoch": wire.key_epoch,
+        "userEncryptionKeyFingerprint": wire.user_encryption_key_fingerprint,
+        "iv": wire.iv,
+        "sealed": wire.sealed,
     };
     let art = artifact_from_json(&json_val)?;
     let hash_hex = read_artifact(Some(&art), "sealedUserKeyring", |v| {

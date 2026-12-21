@@ -432,10 +432,10 @@ pub(super) fn verify_content_key_bundle_signature(
     let expected_signed_hash = expected_opening_manifest_hash.unwrap_or(link_set_hash);
 
     let expected = crate::json_obj! {
-            "expectedDocumentId": document_id,
-            "expectedOrganizationId": expected_organization_id,
-            "expectedContentKeyCommitment": commitment,
-            "expectedLinkSetManifestHash": expected_signed_hash,
+        "expectedDocumentId": document_id,
+        "expectedOrganizationId": expected_organization_id,
+        "expectedContentKeyCommitment": commitment,
+        "expectedLinkSetManifestHash": expected_signed_hash,
     };
     let bundle_art = artifact_from_json(signed_bundle)?;
     let expected_art = artifact_from_json(&expected)?;

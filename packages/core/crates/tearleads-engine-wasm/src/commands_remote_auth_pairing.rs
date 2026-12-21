@@ -224,20 +224,20 @@ fn exec_poll_pairing<H: EngineHostCallbacks>(
     let outcome = poll_device_pairing(api_origin, ctx.client.http_mut(), session)?;
     let data = match outcome {
         DevicePairingPollOutcome::Pending { expires_at } => tearleads_engine::json_obj! {
-                    "status": "pending",
-                    "pairingId": pairing_id,
-                    "expiresAt": expires_at,
+            "status": "pending",
+            "pairingId": pairing_id,
+            "expiresAt": expires_at,
         },
         DevicePairingPollOutcome::Approved(payload) => tearleads_engine::json_obj! {
-                    "status": "approved",
-                    "pairingId": pairing_id,
-                    "userId": payload.user_id,
-                    "rootSigningKeyFingerprint": hex_lower(&sha256_bytes(&payload.root_signing_public_key)),
-                    "rootRecoveryKeyFingerprint": hex_lower(&sha256_bytes(&payload.root_recovery_public_key)),
-                    "rootSigningPublicKeyBase64": encode_canonical_base64(&payload.root_signing_public_key),
-                    "rootEncapsulationPublicKeyBase64": encode_canonical_base64(&payload.root_recovery_public_key),
-                    "headStateHash": payload.head_state_hash,
-                    "expiresAt": payload.expires_at,
+            "status": "approved",
+            "pairingId": pairing_id,
+            "userId": payload.user_id,
+            "rootSigningKeyFingerprint": hex_lower(&sha256_bytes(&payload.root_signing_public_key)),
+            "rootRecoveryKeyFingerprint": hex_lower(&sha256_bytes(&payload.root_recovery_public_key)),
+            "rootSigningPublicKeyBase64": encode_canonical_base64(&payload.root_signing_public_key),
+            "rootEncapsulationPublicKeyBase64": encode_canonical_base64(&payload.root_recovery_public_key),
+            "headStateHash": payload.head_state_hash,
+            "expiresAt": payload.expires_at,
         },
         DevicePairingPollOutcome::Expired => {
             scratch.initiator_pairings.remove(pairing_id);
@@ -284,8 +284,8 @@ fn exec_export_pairing(
     scratch.initiator_pairings.remove(pairing_id);
     Ok((
         tearleads_engine::json_obj! {
-                    "pairingId": pairing_id,
-                    "pairingSessionHandoff": handoff,
+            "pairingId": pairing_id,
+            "pairingSessionHandoff": handoff,
         },
         Vec::new(),
     ))
@@ -355,21 +355,21 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
         .map(|t| t.ticket.as_str());
     Ok((
         tearleads_engine::json_obj! {
-                    "pairingId": pairing_id,
-                    "userId": finished.authenticated.session.user_id,
-                    "deviceId": finished.enrollment.device_id,
-                    "token": finished.authenticated.session.token,
-                    "wsTicket": ws_ticket,
-                    "organizationId": finished.authenticated.organization_id,
-                    "rootContainerId": root_container_id,
-                    "rootSigningPublicKeyBase64": root_signing_pk_b64,
-                    "rootEncapsulationPublicKeyBase64": root_encap_pk_b64,
-                    "isRoot": finished.authenticated.is_root,
-                    "twoFactorDeviceToken": finished.authenticated.two_factor_device_token,
-                    "chainVersion": finished.chain_version,
-                    "chainStateHash": finished.chain_state_hash,
-                    "keyEpochCount": finished.key_epoch_secrets.len(),
-                    "sessionInstalled": false,
+            "pairingId": pairing_id,
+            "userId": finished.authenticated.session.user_id,
+            "deviceId": finished.enrollment.device_id,
+            "token": finished.authenticated.session.token,
+            "wsTicket": ws_ticket,
+            "organizationId": finished.authenticated.organization_id,
+            "rootContainerId": root_container_id,
+            "rootSigningPublicKeyBase64": root_signing_pk_b64,
+            "rootEncapsulationPublicKeyBase64": root_encap_pk_b64,
+            "isRoot": finished.authenticated.is_root,
+            "twoFactorDeviceToken": finished.authenticated.two_factor_device_token,
+            "chainVersion": finished.chain_version,
+            "chainStateHash": finished.chain_state_hash,
+            "keyEpochCount": finished.key_epoch_secrets.len(),
+            "sessionInstalled": false,
         },
         vec!["runtime", "sync-queues", "system-monitor"],
     ))
@@ -384,8 +384,8 @@ fn exec_inspect_pairing<H: EngineHostCallbacks>(
     let candidate = inspect_device_pairing(ctx.client, &PureRustBulkCrypto, pairing_token)?;
     let descriptor = candidate.descriptor.as_ref().map(|d| {
         tearleads_engine::json_obj! {
-                    "platform": d.platform.as_str(),
-                    "os": &d.os,
+            "platform": d.platform.as_str(),
+            "os": &d.os,
         }
     });
     let resp = tearleads_engine::json_obj! {
@@ -475,11 +475,11 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
     scratch.inspected_pairings.remove(pairing_id);
     Ok((
         tearleads_engine::json_obj! {
-                    "pairingId": outcome.pairing_id,
-                    "deviceId": outcome.device_id,
-                    "version": outcome.version,
-                    "stateHash": outcome.state_hash,
-                    "approvalTag": outcome.approval_tag,
+            "pairingId": outcome.pairing_id,
+            "deviceId": outcome.device_id,
+            "version": outcome.version,
+            "stateHash": outcome.state_hash,
+            "approvalTag": outcome.approval_tag,
         },
         vec!["runtime", "system-monitor"],
     ))

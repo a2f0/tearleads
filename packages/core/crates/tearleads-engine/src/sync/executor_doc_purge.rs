@@ -284,9 +284,9 @@ where
         exec.author(),
     )?;
     let req_body = crate::json_obj! {
-            "authorizingContainerPathRefs": path_refs,
-            "body": body,
-            "event": signed.event,
+        "authorizingContainerPathRefs": path_refs,
+        "body": body,
+        "event": signed.event,
     };
     let proof = match submit_document_purge(client, document_id, &req_body) {
         Ok(proof) => proof,

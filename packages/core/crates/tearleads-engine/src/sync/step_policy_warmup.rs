@@ -484,14 +484,14 @@ impl GroupPolicyWarmupStep {
             return Ok(None);
         };
         Ok(Some(crate::json_obj! {
-                    "principalType": "group",
-                    "principalId": pid,
-                    "currentState": cur_st,
-                    "currentPayload": cur_pay,
-                    "currentProjection": cur_proj,
-                    "currentGrants": cur_gr,
-                    "currentMemberEnvelopes": cur_env,
-                    "previousStates": prev,
+            "principalType": "group",
+            "principalId": pid,
+            "currentState": cur_st,
+            "currentPayload": cur_pay,
+            "currentProjection": cur_proj,
+            "currentGrants": cur_gr,
+            "currentMemberEnvelopes": cur_env,
+            "previousStates": prev,
         }))
     }
 }

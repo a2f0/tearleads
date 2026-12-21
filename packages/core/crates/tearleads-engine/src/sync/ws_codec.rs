@@ -181,9 +181,9 @@ impl WsClientDeclaration {
                     ));
                 }
                 crate::json_obj! {
-                                    "type": "known_organizations",
-                                    "declarationId": declaration_id,
-                                    "organizationIds": organization_ids,
+                    "type": "known_organizations",
+                    "declarationId": declaration_id,
+                    "organizationIds": organization_ids,
                 }
             }
         };

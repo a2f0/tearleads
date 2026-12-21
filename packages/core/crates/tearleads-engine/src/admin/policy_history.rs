@@ -106,8 +106,8 @@ impl VerifiedPrincipalHistorySummary {
     #[must_use]
     pub fn external_authority(&self) -> Value {
         crate::json_obj! {
-                    "currentHead": self.head.to_json(),
-                    "states": &self.authority_states,
+            "currentHead": self.head.to_json(),
+            "states": &self.authority_states,
         }
     }
 }

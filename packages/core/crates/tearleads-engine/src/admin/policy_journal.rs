@@ -77,19 +77,19 @@ impl AuthoredPrincipalMutation {
     pub fn to_json(&self) -> Value {
         match self {
             Self::Compound { group_id, request } => crate::json_obj! {
-                            "kind": "compound",
-                            "groupId": group_id,
-                            "request": request,
+                "kind": "compound",
+                "groupId": group_id,
+                "request": request,
             },
             Self::GroupCreate { group_id, request } => crate::json_obj! {
-                            "kind": "group-create",
-                            "groupId": group_id,
-                            "request": request,
+                "kind": "group-create",
+                "groupId": group_id,
+                "request": request,
             },
             Self::GroupDelete { group_id, request } => crate::json_obj! {
-                            "kind": "group-delete",
-                            "groupId": group_id,
-                            "request": request,
+                "kind": "group-delete",
+                "groupId": group_id,
+                "request": request,
             },
         }
     }

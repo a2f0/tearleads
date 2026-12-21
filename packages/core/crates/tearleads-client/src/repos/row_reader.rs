@@ -122,3 +122,70 @@ impl<'a> RowReader<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use crate::ports::{SqlRow, SqlRowLayout, SqlValue};
+
+    use super::{RepoError, RowReader};
+
+    fn sample_row() -> SqlRow {
+        let layout = SqlRowLayout::new(vec![
+            "id".to_owned(),
+            "bad_text".to_owned(),
+            "bad_int".to_owned(),
+            "flag".to_owned(),
+        ]);
+        let mut cells = [
+            SqlValue::Text("doc-1".to_owned()),
+            SqlValue::Integer(42),
+            SqlValue::Text("not-an-int".to_owned()),
+            SqlValue::Integer(1),
+        ];
+        layout.row_from_cells(&mut cells)
+    }
+
+    #[test]
+    fn captures_first_error_and_skips_later_take_or_closure() {
+        let row = sample_row();
+        let mut r = RowReader::new(&row, "items");
+        let id = r.req_text("id");
+        let _first_fail = r.req_text("bad_text");
+        let _second_fail = r.req_i64("bad_int");
+        let invoked = Cell::new(false);
+        let fallback = r.take_or(
+            || {
+                invoked.set(true);
+                Ok(99_i64)
+            },
+            -1_i64,
+        );
+        assert_eq!(id, "doc-1");
+        assert_eq!(fallback, -1);
+        assert!(!invoked.get());
+        assert!(matches!(
+            r.finish(()),
+            Err(RepoError::CorruptRow {
+                table: "items",
+                column: "bad_text",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn take_or_captures_closure_error_when_clean() {
+        let row = sample_row();
+        let mut r = RowReader::new(&row, "items");
+        let flag = r.req_bool("flag");
+        let out = r.take_or(|| Err(RepoError::invalid_input("bad sub-field")), 7_i64);
+        assert!(flag);
+        assert_eq!(out, 7);
+        assert_eq!(
+            r.finish(()),
+            Err(RepoError::InvalidInput("bad sub-field".to_owned()))
+        );
+    }
+}

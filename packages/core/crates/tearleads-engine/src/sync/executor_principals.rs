@@ -424,12 +424,12 @@ fn head_json_from_policy_state(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SyncError::protocol("authority state missing keyFingerprint"))?;
     let head = crate::json_obj! {
-            "principalType": "group",
-            "principalId": expected_principal_id,
-            "version": version,
-            "keyEpoch": key_epoch,
-            "stateHash": state_hash,
-            "keyFingerprint": key_fp,
+        "principalType": "group",
+        "principalId": expected_principal_id,
+        "version": version,
+        "keyEpoch": key_epoch,
+        "stateHash": state_hash,
+        "keyFingerprint": key_fp,
     };
     let key = format!(
         "{version}:{key_epoch}:{}:{state_hash}{key_fp}",
@@ -467,7 +467,7 @@ pub(super) fn build_external_authority_json(
         states.push(crate::json_obj! { "head": current_head.clone(), "projection": cur_proj });
     }
     Ok(crate::json_obj! {
-            "currentHead": current_head,
-            "states": states,
+        "currentHead": current_head,
+        "states": states,
     })
 }

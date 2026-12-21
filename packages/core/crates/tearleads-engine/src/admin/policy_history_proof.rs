@@ -186,9 +186,9 @@ fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(
                         node.left_hash.clone()
                     });
                     node_values.push(crate::json_obj! {
-                                            "hash": &node.hash,
-                                            "leftHash": &node.left_hash,
-                                            "rightHash": &node.right_hash,
+                        "hash": &node.hash,
+                        "leftHash": &node.left_hash,
+                        "rightHash": &node.right_hash,
                     });
                 } else {
                     node_values.push(Value::Null);

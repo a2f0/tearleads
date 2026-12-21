@@ -112,9 +112,9 @@ fn build_stored_policy_bundle(
                 .cloned()
                 .unwrap_or_else(|| Value::Array(Vec::new()));
             Some(crate::json_obj! {
-                            "state": entry_state,
-                            "projection": projection,
-                            "grants": grants,
+                "state": entry_state,
+                "projection": projection,
+                "grants": grants,
             })
         })
         .collect();

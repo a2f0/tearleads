@@ -429,13 +429,13 @@ fn build_external_authority_from_entries(
             .ok_or_else(|| SyncError::protocol("authority entry missing projection"))?;
         let entry_head = parse_head_from_state(st)?;
         states.push(crate::json_obj! {
-                    "head": entry_head.to_json(),
-                    "projection": proj,
+            "head": entry_head.to_json(),
+            "projection": proj,
         });
     }
     Ok(crate::json_obj! {
-            "currentHead": head.to_json(),
-            "states": states,
+        "currentHead": head.to_json(),
+        "states": states,
     })
 }
 

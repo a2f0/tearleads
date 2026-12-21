@@ -70,9 +70,9 @@ impl PrincipalProjectionEntry {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "userId": &self.user_id,
-                    "role": &self.role,
-                    "identityBundleFingerprint": &self.identity_bundle_fingerprint,
+            "userId": &self.user_id,
+            "role": &self.role,
+            "identityBundleFingerprint": &self.identity_bundle_fingerprint,
         }
     }
 }
@@ -91,8 +91,8 @@ impl PrincipalGrantEntry {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "containerId": &self.container_id,
-                    "accessLevel": &self.access_level,
+            "containerId": &self.container_id,
+            "accessLevel": &self.access_level,
         }
     }
 }
@@ -119,12 +119,12 @@ impl PrincipalMemberEnvelope {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "userId": &self.user_id,
-                    "userDeviceStateHash": &self.user_device_state_hash,
-                    "userKeyEpoch": self.user_key_epoch,
-                    "memberKeyFingerprint": &self.member_key_fingerprint,
-                    "kemCipherText": &self.kem_cipher_text,
-                    "wrappedKey": &self.wrapped_key,
+            "userId": &self.user_id,
+            "userDeviceStateHash": &self.user_device_state_hash,
+            "userKeyEpoch": self.user_key_epoch,
+            "memberKeyFingerprint": &self.member_key_fingerprint,
+            "kemCipherText": &self.kem_cipher_text,
+            "wrappedKey": &self.wrapped_key,
         }
     }
 }
@@ -151,12 +151,12 @@ impl PrincipalHeadRef {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "principalType": &self.principal_type,
-                    "principalId": &self.principal_id,
-                    "version": self.version,
-                    "keyEpoch": self.key_epoch,
-                    "stateHash": &self.state_hash,
-                    "keyFingerprint": &self.key_fingerprint,
+            "principalType": &self.principal_type,
+            "principalId": &self.principal_id,
+            "version": self.version,
+            "keyEpoch": self.key_epoch,
+            "stateHash": &self.state_hash,
+            "keyFingerprint": &self.key_fingerprint,
         }
     }
 
@@ -349,11 +349,11 @@ pub fn encode_organization_authority_descriptor(
         ));
     }
     let encoded = serde_json::to_string(&crate::json_obj! {
-            "version": 2,
-            "organizationId": &descriptor.organization_id,
-            "adminGroupId": &descriptor.admin_group_id,
-            "memberGroupId": &descriptor.member_group_id,
-            "groupHeads": sorted.iter().map(PrincipalHeadRef::to_json).collect::<Vec<_>>(),
+        "version": 2,
+        "organizationId": &descriptor.organization_id,
+        "adminGroupId": &descriptor.admin_group_id,
+        "memberGroupId": &descriptor.member_group_id,
+        "groupHeads": sorted.iter().map(PrincipalHeadRef::to_json).collect::<Vec<_>>(),
     })
     .map_err(|e| SyncError::Protocol(format!("failed to encode org descriptor: {e}")))?;
     Ok(encode_canonical_base64(encoded.as_bytes()))

@@ -76,15 +76,15 @@ impl DocumentDekPredecessorBridgeWire {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "version": self.version,
-                    "wrappingSuite": &self.wrapping_suite,
-                    "documentId": &self.document_id,
-                    "predecessorEpoch": self.predecessor_epoch,
-                    "predecessorCommitment": &self.predecessor_commitment,
-                    "successorEpoch": self.successor_epoch,
-                    "successorCommitment": &self.successor_commitment,
-                    "iv": &self.iv,
-                    "wrappedKey": &self.wrapped_key,
+            "version": self.version,
+            "wrappingSuite": &self.wrapping_suite,
+            "documentId": &self.document_id,
+            "predecessorEpoch": self.predecessor_epoch,
+            "predecessorCommitment": &self.predecessor_commitment,
+            "successorEpoch": self.successor_epoch,
+            "successorCommitment": &self.successor_commitment,
+            "iv": &self.iv,
+            "wrappedKey": &self.wrapped_key,
         }
     }
 }
@@ -113,13 +113,13 @@ impl DocumentDekKeyringWire {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "version": self.version,
-                    "sealingSuite": &self.sealing_suite,
-                    "documentId": &self.document_id,
-                    "contentKeyEpoch": self.content_key_epoch,
-                    "contentKeyCommitment": &self.content_key_commitment,
-                    "iv": &self.iv,
-                    "sealed": &self.sealed,
+            "version": self.version,
+            "sealingSuite": &self.sealing_suite,
+            "documentId": &self.document_id,
+            "contentKeyEpoch": self.content_key_epoch,
+            "contentKeyCommitment": &self.content_key_commitment,
+            "iv": &self.iv,
+            "sealed": &self.sealed,
         }
     }
 }
@@ -431,8 +431,8 @@ fn verify_sealed_dek_keyring_roundtrip<C: BulkCryptoPort + ?Sized>(
     entries: &[DocumentDekKeyringEntryInput],
 ) -> Result<(), SyncError> {
     let check_art = artifact_from_json(&crate::json_obj! {
-            "sealed": &wire.sealed,
-            "contentKeyEpoch": wire.content_key_epoch,
+        "sealed": &wire.sealed,
+        "contentKeyEpoch": wire.content_key_epoch,
     })?;
     read_artifact(Some(&check_art), "documentDekKeyring", |v| {
         assert_sealed_keyring_length(v, f64::from(content_key_epoch), SealedText::Whole)

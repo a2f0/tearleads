@@ -230,26 +230,26 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
     )?;
     let signer_fp = hex_lower(&sha256_bytes(signer.signing_public_key));
     let mut state_val = crate::json_obj! {
-            "principalType": input.principal_type,
-            "principalId": input.principal_id,
-            "version": input.version,
-            "prevStateHash": input.prev_state_hash,
-            "keyEpoch": input.key_epoch,
-            "encapsulationPublicKey": input.encapsulation_public_key,
-            "keyFingerprint": input.key_fingerprint,
-            "membershipMode": "projection",
-            "membershipRoot": roots.membership_root,
-            "memberEnvelopesRoot": roots.member_envelopes_root,
-            "projectionRoot": roots.projection_root,
-            "grantRoot": roots.grant_root,
-            "payloadCiphertextHash": roots.payload_ciphertext_hash,
-            "memberCount": input.projection.len(),
-            "grantCount": input.grants.len(),
-            "externalAuthority": input.external_authority.map_or(Value::Null, PrincipalHeadRef::to_json),
-            "signedAt": input.signed_at,
-            "signerDeviceId": signer.device_id,
-            "signerUserId": signer.user_id,
-            "signerUserKeyFingerprint": signer_fp,
+        "principalType": input.principal_type,
+        "principalId": input.principal_id,
+        "version": input.version,
+        "prevStateHash": input.prev_state_hash,
+        "keyEpoch": input.key_epoch,
+        "encapsulationPublicKey": input.encapsulation_public_key,
+        "keyFingerprint": input.key_fingerprint,
+        "membershipMode": "projection",
+        "membershipRoot": roots.membership_root,
+        "memberEnvelopesRoot": roots.member_envelopes_root,
+        "projectionRoot": roots.projection_root,
+        "grantRoot": roots.grant_root,
+        "payloadCiphertextHash": roots.payload_ciphertext_hash,
+        "memberCount": input.projection.len(),
+        "grantCount": input.grants.len(),
+        "externalAuthority": input.external_authority.map_or(Value::Null, PrincipalHeadRef::to_json),
+        "signedAt": input.signed_at,
+        "signerDeviceId": signer.device_id,
+        "signerUserId": signer.user_id,
+        "signerUserKeyFingerprint": signer_fp,
     };
     let st_art = artifact_from_json(&state_val)?;
     let (frame, state_hash) = read_artifact(Some(&st_art), "state", |val| {
@@ -271,11 +271,11 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
         );
     }
     let mut request_json = crate::json_obj! {
-            "state": state_val,
-            "encryptedPayload": crate::json_obj! { "ciphertext": input.payload_ciphertext },
-            "projection": proj_json,
-            "grants": grants_json,
-            "memberEnvelopes": envs_json,
+        "state": state_val,
+        "encryptedPayload": crate::json_obj! { "ciphertext": input.payload_ciphertext },
+        "projection": proj_json,
+        "grants": grants_json,
+        "memberEnvelopes": envs_json,
     };
     if let Some(mutations) = input.container_mutations
         && let Some(obj) = request_json.as_object_mut()

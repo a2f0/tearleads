@@ -61,9 +61,9 @@ fn build_author_path_evidence(
             })
             .unwrap_or_default();
         path_evidence.push(crate::json_obj! {
-                    "manifestHash": mh,
-                    "state": state,
-                    "principals": principals,
+            "manifestHash": mh,
+            "state": state,
+            "principals": principals,
         });
     }
     Ok(path_evidence)

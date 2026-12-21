@@ -65,20 +65,20 @@ impl OrganizationReplacementAuthorization {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "replacesOrganizationId": &self.replaces_organization_id,
-                    "organizationId": &self.organization_id,
-                    "rootContainerId": &self.root_container_id,
-                    "userId": &self.user_id,
-                    "organizationStateHash": &self.organization_state_hash,
-                    "adminGroupId": &self.admin_group_id,
-                    "adminGroupStateHash": &self.admin_group_state_hash,
-                    "memberGroupId": &self.member_group_id,
-                    "memberGroupStateHash": &self.member_group_state_hash,
-                    "rootManifestHash": &self.root_manifest_hash,
-                    "rootMetadataDocumentId": &self.root_metadata_document_id,
-                    "signerDeviceId": &self.signer_device_id,
-                    "signerKeyFingerprint": &self.signer_key_fingerprint,
-                    "signature": &self.signature,
+            "replacesOrganizationId": &self.replaces_organization_id,
+            "organizationId": &self.organization_id,
+            "rootContainerId": &self.root_container_id,
+            "userId": &self.user_id,
+            "organizationStateHash": &self.organization_state_hash,
+            "adminGroupId": &self.admin_group_id,
+            "adminGroupStateHash": &self.admin_group_state_hash,
+            "memberGroupId": &self.member_group_id,
+            "memberGroupStateHash": &self.member_group_state_hash,
+            "rootManifestHash": &self.root_manifest_hash,
+            "rootMetadataDocumentId": &self.root_metadata_document_id,
+            "signerDeviceId": &self.signer_device_id,
+            "signerKeyFingerprint": &self.signer_key_fingerprint,
+            "signature": &self.signature,
         }
     }
 

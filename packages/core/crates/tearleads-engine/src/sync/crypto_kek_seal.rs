@@ -73,13 +73,13 @@ impl ContainerKekPredecessorBridgeWire {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "version": self.version,
-                    "wrappingSuite": &self.wrapping_suite,
-                    "containerId": &self.container_id,
-                    "predecessorContainerKeyEpochId": &self.predecessor_container_key_epoch_id,
-                    "successorContainerKeyEpochId": &self.successor_container_key_epoch_id,
-                    "iv": &self.iv,
-                    "wrappedKey": &self.wrapped_key,
+            "version": self.version,
+            "wrappingSuite": &self.wrapping_suite,
+            "containerId": &self.container_id,
+            "predecessorContainerKeyEpochId": &self.predecessor_container_key_epoch_id,
+            "successorContainerKeyEpochId": &self.successor_container_key_epoch_id,
+            "iv": &self.iv,
+            "wrappedKey": &self.wrapped_key,
         }
     }
 }

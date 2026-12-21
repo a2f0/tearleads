@@ -170,12 +170,12 @@ impl ContainerKekKeyringWire {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "version": self.version,
-                    "sealingSuite": &self.sealing_suite,
-                    "containerId": &self.container_id,
-                    "containerKeyEpochId": &self.container_key_epoch_id,
-                    "iv": &self.iv,
-                    "sealed": &self.sealed,
+            "version": self.version,
+            "sealingSuite": &self.sealing_suite,
+            "containerId": &self.container_id,
+            "containerKeyEpochId": &self.container_key_epoch_id,
+            "iv": &self.iv,
+            "sealed": &self.sealed,
         }
     }
 }

@@ -463,8 +463,8 @@ where
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())?;
                 Some(crate::json_obj! {
-                                    "containerKeyEpoch": 1,
-                                    "containerKeyEpochId": key_epoch_id,
+                    "containerKeyEpoch": 1,
+                    "containerKeyEpochId": key_epoch_id,
                 })
             })
             .collect();

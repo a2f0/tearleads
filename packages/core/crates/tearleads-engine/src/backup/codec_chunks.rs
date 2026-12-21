@@ -141,22 +141,22 @@ pub(super) fn write_manifest_and_schema<C: BulkCryptoPort + ?Sized, W: BackupByt
     indexes: &[BackupIndex],
 ) -> Result<(), EngineBackupError> {
     let manifest_json = crate::json_obj! {
-            "createdAt": &manifest.created_at,
-            "format": &manifest.format,
-            "missingBlobStorageKeys": &manifest.missing_blob_storage_keys,
-            "source": crate::json_obj! {
-                "databaseId": &manifest.source.database_id,
-                "signingFingerprint": &manifest.source.signing_fingerprint,
-                "userAgent": &manifest.source.user_agent,
-    },
-            "summary": crate::json_obj! {
-                "blobBytes": manifest.summary.blob_bytes,
-                "blobCount": manifest.summary.blob_count,
-                "missingBlobCount": manifest.summary.missing_blob_count,
-                "rowCount": manifest.summary.row_count,
-                "tableCount": manifest.summary.table_count,
-    },
-            "version": manifest.version,
+        "createdAt": &manifest.created_at,
+        "format": &manifest.format,
+        "missingBlobStorageKeys": &manifest.missing_blob_storage_keys,
+        "source": crate::json_obj! {
+            "databaseId": &manifest.source.database_id,
+            "signingFingerprint": &manifest.source.signing_fingerprint,
+            "userAgent": &manifest.source.user_agent,
+        },
+        "summary": crate::json_obj! {
+            "blobBytes": manifest.summary.blob_bytes,
+            "blobCount": manifest.summary.blob_count,
+            "missingBlobCount": manifest.summary.missing_blob_count,
+            "rowCount": manifest.summary.row_count,
+            "tableCount": manifest.summary.table_count,
+        },
+        "version": manifest.version,
     };
     enc.write_json_chunk(BACKUP_CHUNK_MANIFEST, &manifest_json)?;
 
@@ -253,11 +253,11 @@ pub(super) fn write_single_blob_part_chunks<
             )));
         }
         let part_header = serde_json::to_vec(&crate::json_obj! {
-                    "byteLength": byte_length,
-                    "partByteLength": part_bytes.len(),
-                    "partIndex": part_index,
-                    "storageKey": storage_key,
-                    "totalParts": total_parts,
+            "byteLength": byte_length,
+            "partByteLength": part_bytes.len(),
+            "partIndex": part_index,
+            "storageKey": storage_key,
+            "totalParts": total_parts,
         })
         .map_err(|e| EngineBackupError::InvalidArchive(e.to_string()))?;
         let header_len = u32::try_from(part_header.len()).map_err(|_| {

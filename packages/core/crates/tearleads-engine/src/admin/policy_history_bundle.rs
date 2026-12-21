@@ -190,10 +190,10 @@ pub(super) fn verify_and_build_current_bundle(
         )));
     }
     Ok(Some(crate::json_obj! {
-            "currentState": current_state,
-            "currentProjection": current_projection,
-            "currentGrants": current_grants,
-            "currentPayload": payload,
-            "currentMemberEnvelopes": member_envelopes,
+        "currentState": current_state,
+        "currentProjection": current_projection,
+        "currentGrants": current_grants,
+        "currentPayload": payload,
+        "currentMemberEnvelopes": member_envelopes,
     }))
 }

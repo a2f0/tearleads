@@ -114,8 +114,8 @@ pub(super) fn verify_document_manifest_chain_with_core(
         record_document_chain_floors(&dep_paths, &mut floor_by_container_id);
         let _ = verified_hashes.insert(claimed_hash.to_owned());
         prev_manifest = Some(crate::json_obj! {
-                    "manifestHash": claimed_hash,
-                    "state": derived_state,
+            "manifestHash": claimed_hash,
+            "state": derived_state,
         });
     }
     Ok((verified_hashes, floor_by_container_id))

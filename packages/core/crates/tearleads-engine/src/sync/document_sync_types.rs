@@ -123,13 +123,13 @@ impl DocumentOutgoingUpdateWire {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "id": &self.id,
-                    "dependencyVersionVector": &self.dependency_version_vector,
-                    "partialStartVersionVector": &self.partial_start_version_vector,
-                    "partialEndVersionVector": &self.partial_end_version_vector,
-                    "plaintextHash": &self.plaintext_hash,
-                    "encryptedData": &self.encrypted_data,
-                    "writeHeader": &self.write_header,
+            "id": &self.id,
+            "dependencyVersionVector": &self.dependency_version_vector,
+            "partialStartVersionVector": &self.partial_start_version_vector,
+            "partialEndVersionVector": &self.partial_end_version_vector,
+            "plaintextHash": &self.plaintext_hash,
+            "encryptedData": &self.encrypted_data,
+            "writeHeader": &self.write_header,
         }
     }
 }

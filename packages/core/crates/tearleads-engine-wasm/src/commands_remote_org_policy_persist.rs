@@ -114,9 +114,9 @@ fn load_previous_policy_states<S: StoragePort + ?Sized>(
         previous_states.extend(prior);
     }
     previous_states.push(tearleads_engine::json_obj! {
-            "state": prev_st,
-            "projection": prev_proj,
-            "grants": prev_grants,
+        "state": prev_st,
+        "projection": prev_proj,
+        "grants": prev_grants,
     });
     Some(previous_states)
 }
@@ -142,10 +142,10 @@ fn persist_single_committed_policy<S: StoragePort + ?Sized>(
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
 
     let payload_val = tearleads_engine::json_obj! {
-            "principalType": kind,
-            "principalId": pid,
-            "stateHash": &head.state_hash,
-            "ciphertext": fields.ciphertext,
+        "principalType": kind,
+        "principalId": pid,
+        "stateHash": &head.state_hash,
+        "ciphertext": fields.ciphertext,
     };
     let (
         Ok(current_state_json),

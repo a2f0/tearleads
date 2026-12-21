@@ -304,10 +304,13 @@ pub(super) fn canonical_history_identity(
 
 #[cfg(test)]
 mod tests {
-    use loro::{LoroDoc, LoroList, LoroMap, LoroValue, StyleConfig, StyleConfigMap, VersionVector};
+    use loro::{
+        CommitOptions, LoroDoc, LoroList, LoroMap, LoroValue, StyleConfig, StyleConfigMap,
+        VersionVector,
+    };
     use serde_json::Value;
 
-    use super::json_op_to_value;
+    use super::{convert_peer_change, json_op_to_value, serialize_canonical_schema};
 
     #[test]
     fn direct_json_op_conversion_matches_serde_json_to_value() {
@@ -328,10 +331,24 @@ mod tests {
         map.insert("i", 7_i64).unwrap();
         map.insert("f", 1.5_f64).unwrap();
         map.insert("s", "abc").unwrap();
-        map.insert("bin", vec![1_u8, 2, 3]).unwrap();
+        map.insert("bin0", Vec::<u8>::new()).unwrap();
+        map.insert("bin1", vec![0xff_u8]).unwrap();
+        map.insert("bin2", vec![1_u8, 2]).unwrap();
+        map.insert("bin3", vec![1_u8, 2, 3]).unwrap();
+        let mut nested_map = std::collections::HashMap::new();
+        nested_map.insert("k".to_owned(), LoroValue::from(vec![9_u8, 10]));
+        map.insert(
+            "nested_val",
+            LoroValue::from(vec![
+                LoroValue::from(nested_map),
+                LoroValue::from(vec![LoroValue::from(1_i64), LoroValue::Bool(false)]),
+            ]),
+        )
+        .unwrap();
         let sub_list = map.insert_container("sub", LoroList::new()).unwrap();
         sub_list.push("x").unwrap();
         map.delete("i").unwrap();
+        doc.commit_with(CommitOptions::new().commit_msg("first commit"));
 
         let list = doc.get_list("items");
         list.insert(0, "one").unwrap();
@@ -351,7 +368,7 @@ mod tests {
         tree.mov(n2, None).unwrap();
         tree.delete(n2).unwrap();
         let _nested = map.insert_container("m", LoroMap::new()).unwrap();
-        doc.commit();
+        doc.commit_with(CommitOptions::new().commit_msg("second commit"));
 
         let schema = doc
             .export_json_updates_without_peer_compression(&VersionVector::new(), &doc.oplog_vv())
@@ -359,6 +376,7 @@ mod tests {
         let expected_root = serde_json::to_value(&schema).unwrap();
         let expected_changes = expected_root["changes"].as_array().unwrap();
         assert_eq!(schema.changes.len(), expected_changes.len());
+        assert!(schema.changes.len() >= 2);
         for (change, expected_change) in schema.changes.iter().zip(expected_changes.iter()) {
             let expected_ops = expected_change["ops"].as_array().unwrap();
             let actual_ops: Vec<Value> = change
@@ -367,6 +385,25 @@ mod tests {
                 .map(|op| json_op_to_value(op).unwrap())
                 .collect();
             assert_eq!(actual_ops, *expected_ops);
+
+            let (peer, parsed) = convert_peer_change(change).unwrap();
+            assert_eq!(parsed.id, format!("{}@{peer}", change.id.counter));
+            assert_eq!(
+                parsed.id,
+                expected_change["id"].as_str().unwrap().to_owned()
+            );
+            let expected_deps: Vec<String> = expected_change["deps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d.as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(parsed.deps, expected_deps);
+            assert_eq!(parsed.msg.as_deref(), expected_change["msg"].as_str());
+            assert_eq!(parsed.lamport, expected_change["lamport"].as_i64().unwrap());
         }
+        let canonical = serialize_canonical_schema(&schema).unwrap();
+        assert!(canonical.contains("first commit") && canonical.contains("second commit"));
+        assert!(canonical.contains("🦜:binary:/w==") && canonical.contains("🦜:binary:AQI="));
     }
 }

@@ -72,8 +72,8 @@ pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
         ));
     }
     let served = crate::json_obj! {
-            "documentManifest": head,
-            "authorizingContainerPaths": crate::json_arr![crate::json_obj! { "path": authorizing_path }],
+        "documentManifest": head,
+        "authorizingContainerPaths": crate::json_arr![crate::json_obj! { "path": authorizing_path }],
     };
     let false_records =
         hold_to_known_organization(storage, &served).map_err(refused_as_contradiction)?;

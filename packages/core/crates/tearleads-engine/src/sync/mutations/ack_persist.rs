@@ -243,14 +243,14 @@ pub(super) fn served_bundle_from_plan_head(
     plan: &ContainerMutationPlanHead,
 ) -> Result<Value, SyncError> {
     let full = crate::json_obj! {
-            "event": crate::json_obj! {
-                "body": &plan.body,
-                "event": &plan.event,
-                "eventHash": &plan.event_hash,
-    },
-            "manifest": &plan.manifest,
-            "manifestHash": &plan.manifest_hash,
-            "state": &plan.state,
+        "event": crate::json_obj! {
+            "body": &plan.body,
+            "event": &plan.event,
+            "eventHash": &plan.event_hash,
+        },
+        "manifest": &plan.manifest,
+        "manifestHash": &plan.manifest_hash,
+        "state": &plan.state,
     };
     to_served_access_manifest_bundle(&full)
 }
@@ -307,18 +307,18 @@ fn build_verified_kek_level_row(
     // in TS): full container manifest history lives in the `"container"` verified-manifest
     // rows persisted alongside this row, so `containerManifestHistory` is intentionally empty.
     let level = crate::json_obj! {
-            "containerId": &plan.container_id,
-            "accessManifestHash": &plan.manifest_hash,
-            "containerKeyEpochId": &ack.container_kek.container_key_epoch_id,
-            "containerKeyEpoch": ack.container_kek.container_key_epoch,
-            "keyring": keyring_val,
-            "keyEpoch": key_epoch,
-            "keyEpochHash": &ack.container_kek.key_epoch_hash,
-            "keyTargetHash": &ack.container_kek.key_target_hash,
-            "parentContainerKeyEpochId": &ack.container_kek.parent_container_key_epoch_id,
-            "containerManifestHistory": crate::json_arr![],
-            "recipientTargets": targets,
-            "wraps": sorted_wraps,
+        "containerId": &plan.container_id,
+        "accessManifestHash": &plan.manifest_hash,
+        "containerKeyEpochId": &ack.container_kek.container_key_epoch_id,
+        "containerKeyEpoch": ack.container_kek.container_key_epoch,
+        "keyring": keyring_val,
+        "keyEpoch": key_epoch,
+        "keyEpochHash": &ack.container_kek.key_epoch_hash,
+        "keyTargetHash": &ack.container_kek.key_target_hash,
+        "parentContainerKeyEpochId": &ack.container_kek.parent_container_key_epoch_id,
+        "containerManifestHistory": crate::json_arr![],
+        "recipientTargets": targets,
+        "wraps": sorted_wraps,
     };
     let digest = compute_container_kek_level_digest(&level)?;
     let epoch_i64 =

@@ -303,8 +303,8 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             )?;
             let data = match outcome {
                 OrgDataUsageSyncOutcome::Synced(usage) => tearleads_engine::json_obj! {
-                                    "outcome": "synced",
-                                    "usage": encode_org_data_usage(&usage),
+                    "outcome": "synced",
+                    "usage": encode_org_data_usage(&usage),
                 },
                 OrgDataUsageSyncOutcome::AccessDenied => {
                     tearleads_engine::json_obj! { "outcome": "access_denied" }
@@ -366,8 +366,8 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                 }
                 JournalRecoveryOutcome::OutcomeUnknown { error } => (
                     tearleads_engine::json_obj! {
-                                            "outcome": "outcome_unknown",
-                                            "error": error.to_string(),
+                        "outcome": "outcome_unknown",
+                        "error": error.to_string(),
                     },
                     Vec::new(),
                 ),
@@ -399,21 +399,21 @@ pub(crate) fn encode_org_read_model_outcome(outcome: &OrgReadModelReconcileOutco
 
 fn encode_org_read_model_snapshot(snap: &OrgReadModelSnapshot) -> Value {
     tearleads_engine::json_obj! {
-            "organizationId": &snap.state.organization_id,
-            "cursor": &snap.state.cursor,
-            "profileDocumentId": &snap.state.profile_document_id,
-            "memberGroupId": &snap.state.member_group_id,
-            "memberGroupStateHash": &snap.state.member_group_state_hash,
-            "organizationStateHash": &snap.state.organization_state_hash,
-            "organizationStateVersion": snap.state.organization_state_version,
-            "organizationKeyEpoch": snap.state.organization_key_epoch,
-            "organizationKeyFingerprint": &snap.state.organization_key_fingerprint,
-            "organizationMemberCount": snap.state.organization_member_count,
-            "directoryUserCount": snap.directory_users.len(),
-            "groupCount": snap.groups.len(),
-            "groupMemberCount": snap.group_members.len(),
-            "grantCount": snap.grants.len(),
-            "updatedAt": &snap.state.updated_at,
+        "organizationId": &snap.state.organization_id,
+        "cursor": &snap.state.cursor,
+        "profileDocumentId": &snap.state.profile_document_id,
+        "memberGroupId": &snap.state.member_group_id,
+        "memberGroupStateHash": &snap.state.member_group_state_hash,
+        "organizationStateHash": &snap.state.organization_state_hash,
+        "organizationStateVersion": snap.state.organization_state_version,
+        "organizationKeyEpoch": snap.state.organization_key_epoch,
+        "organizationKeyFingerprint": &snap.state.organization_key_fingerprint,
+        "organizationMemberCount": snap.state.organization_member_count,
+        "directoryUserCount": snap.directory_users.len(),
+        "groupCount": snap.groups.len(),
+        "groupMemberCount": snap.group_members.len(),
+        "grantCount": snap.grants.len(),
+        "updatedAt": &snap.state.updated_at,
     }
 }
 
@@ -424,26 +424,26 @@ fn encode_org_data_usage(usage: &OrganizationDataUsage) -> Value {
         .iter()
         .map(|b| {
             tearleads_engine::json_obj! {
-                            "category": b.category.as_str(),
-                            "byteLength": b.byte_length,
-                            "documentCount": b.document_count,
-                            "updateCount": b.update_count,
+                "category": b.category.as_str(),
+                "byteLength": b.byte_length,
+                "documentCount": b.document_count,
+                "updateCount": b.update_count,
             }
         })
         .collect();
     tearleads_engine::json_obj! {
-            "organizationId": &usage.organization_id,
-            "blobs": tearleads_engine::json_obj! {
-                "blobCount": usage.blobs.blob_count,
-                "byteLength": usage.blobs.byte_length,
-    },
-            "documents": tearleads_engine::json_obj! {
-                "breakdown": breakdown,
-                "byteLength": usage.documents.byte_length,
-                "documentCount": usage.documents.document_count,
-                "updateCount": usage.documents.update_count,
-    },
-            "totalByteLength": usage.total_byte_length,
+        "organizationId": &usage.organization_id,
+        "blobs": tearleads_engine::json_obj! {
+            "blobCount": usage.blobs.blob_count,
+            "byteLength": usage.blobs.byte_length,
+        },
+        "documents": tearleads_engine::json_obj! {
+            "breakdown": breakdown,
+            "byteLength": usage.documents.byte_length,
+            "documentCount": usage.documents.document_count,
+            "updateCount": usage.documents.update_count,
+        },
+        "totalByteLength": usage.total_byte_length,
     }
 }
 

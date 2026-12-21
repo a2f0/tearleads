@@ -412,4 +412,40 @@ mod tests {
         });
         assert_eq!(built, expected);
     }
+
+    #[test]
+    fn parse_json_slice_and_extended_field_impls() {
+        let mut set = tearleads_core::canonical::StringSet::new();
+        let _ = set.insert("b".to_owned());
+        let _ = set.insert("a".to_owned());
+        let built = json_obj! {
+            "set": &set,
+            "finite": 2.5_f64,
+            "nan": f64::NAN,
+            "optFinite": Some(1.25_f64),
+            "optInf": Some(f64::INFINITY),
+            "optNone": Option::<f64>::None,
+            "flat": vec![1_usize, 2],
+            "nested": vec![vec![0_usize], vec![1, 2]],
+        };
+        assert_eq!(
+            built,
+            json!({
+                "set": ["a", "b"],
+                "finite": 2.5,
+                "nan": null,
+                "optFinite": 1.25,
+                "optInf": null,
+                "optNone": null,
+                "flat": [1, 2],
+                "nested": [[0], [1, 2]],
+            })
+        );
+        assert_eq!(
+            super::parse_json_slice(br#"{"ok":true}"#),
+            Ok(json!({"ok": true}))
+        );
+        assert!(super::parse_json_slice(&[0xff, 0xfe]).is_err());
+        assert!(super::parse_json_slice(b"{bad").is_err());
+    }
 }

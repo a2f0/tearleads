@@ -46,12 +46,12 @@ impl BlobContentKeyTargetRef {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "bindingId": &self.binding_id,
-                    "documentId": &self.document_id,
-                    "containerId": &self.container_id,
-                    "containerManifestHash": &self.container_manifest_hash,
-                    "containerKeyEpochId": &self.container_key_epoch_id,
-                    "containerKeyEpoch": self.container_key_epoch,
+            "bindingId": &self.binding_id,
+            "documentId": &self.document_id,
+            "containerId": &self.container_id,
+            "containerManifestHash": &self.container_manifest_hash,
+            "containerKeyEpochId": &self.container_key_epoch_id,
+            "containerKeyEpoch": self.container_key_epoch,
         }
     }
 }
@@ -154,17 +154,17 @@ pub fn wrap_blob_content_key_targets<R: RngPort + ?Sized>(
         let wrapped = wrap_content_key(pk, &*seed, blob_dek, &aad)
             .map_err(|e| SyncError::Crypto(format!("blob content-key wrap failed: {e}")))?;
         wrapped_targets.push(crate::json_obj! {
-                    "bindingId": &target.binding_id,
-                    "documentId": &target.document_id,
-                    "containerId": &target.container_id,
-                    "containerManifestHash": &target.container_manifest_hash,
-                    "containerKeyEpochId": &target.container_key_epoch_id,
-                    "containerKeyEpoch": target.container_key_epoch,
-                    "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
-                    "wrappingMetadata": crate::json_obj! {
-                        "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
-                        "suite": BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
-        },
+            "bindingId": &target.binding_id,
+            "documentId": &target.document_id,
+            "containerId": &target.container_id,
+            "containerManifestHash": &target.container_manifest_hash,
+            "containerKeyEpochId": &target.container_key_epoch_id,
+            "containerKeyEpoch": target.container_key_epoch,
+            "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
+            "wrappingMetadata": crate::json_obj! {
+                "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
+                "suite": BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
+            },
         });
     }
     Ok(wrapped_targets)

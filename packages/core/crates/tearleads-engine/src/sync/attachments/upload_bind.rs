@@ -176,8 +176,8 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
     base_body.insert(
         "stagedBlob".to_owned(),
         crate::json_obj! {
-                    "stageId": stage_id,
-                    "writeHeader": signed_hdr.header_json,
+            "stageId": stage_id,
+            "writeHeader": signed_hdr.header_json,
         },
     );
     Ok(PreparedBindEnvelope {

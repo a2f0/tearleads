@@ -42,12 +42,12 @@ impl DocumentContentKeyTargetEnvelopeWire {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "containerId": &self.container_id,
-                    "containerManifestHash": &self.container_manifest_hash,
-                    "containerKeyEpochId": &self.container_key_epoch_id,
-                    "containerKeyEpoch": self.container_key_epoch,
-                    "wrappedKey": &self.wrapped_key,
-                    "wrappingMetadata": &self.wrapping_metadata,
+            "containerId": &self.container_id,
+            "containerManifestHash": &self.container_manifest_hash,
+            "containerKeyEpochId": &self.container_key_epoch_id,
+            "containerKeyEpoch": self.container_key_epoch,
+            "wrappedKey": &self.wrapped_key,
+            "wrappingMetadata": &self.wrapping_metadata,
         }
     }
 
@@ -55,10 +55,10 @@ impl DocumentContentKeyTargetEnvelopeWire {
     #[must_use]
     pub fn target_ref_json(&self) -> Value {
         crate::json_obj! {
-                    "containerId": &self.container_id,
-                    "containerManifestHash": &self.container_manifest_hash,
-                    "containerKeyEpochId": &self.container_key_epoch_id,
-                    "containerKeyEpoch": self.container_key_epoch,
+            "containerId": &self.container_id,
+            "containerManifestHash": &self.container_manifest_hash,
+            "containerKeyEpochId": &self.container_key_epoch_id,
+            "containerKeyEpoch": self.container_key_epoch,
         }
     }
 }
@@ -139,8 +139,8 @@ pub fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
         container_key_epoch: target.container_key_epoch,
         wrapped_key: encode_canonical_base64(&wrapped.wrapped_key),
         wrapping_metadata: crate::json_obj! {
-                    "suite": DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-                    "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
+            "suite": DOCUMENT_CONTENT_KEY_WRAP_SUITE,
+            "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
         },
     })
 }

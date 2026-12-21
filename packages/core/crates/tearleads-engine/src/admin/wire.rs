@@ -392,3 +392,56 @@ impl<'a> JsonObjReader<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use serde_json::{Value, json};
+
+    use crate::sync::SyncError;
+
+    use super::{JsonObjReader, map_json_array};
+
+    #[test]
+    fn json_obj_reader_keeps_first_error_and_check_drains_it() {
+        let mut obj = serde_json::Map::new();
+        let _ = obj.insert("ok".to_owned(), json!("hi"));
+        let _ = obj.insert("bad_str".to_owned(), json!(123));
+        let _ = obj.insert("bad_u64".to_owned(), json!("nope"));
+        let mut r = JsonObjReader::new(&obj, "ctx");
+        assert_eq!(r.req_str("ok"), "hi");
+        assert_eq!(r.req_str("bad_str"), "");
+        assert_eq!(r.req_u64("bad_u64"), 0);
+        let first = r.check();
+        assert!(
+            first
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains("bad_str"))
+        );
+        // After draining via check(), subsequent valid reads succeed.
+        assert_eq!(r.req_str("ok"), "hi");
+        assert!(matches!(r.finish(42_u64), Ok(42)));
+    }
+
+    #[test]
+    fn map_json_array_stops_at_first_error() {
+        thread_local! {
+            static SEEN: Cell<usize> = const { Cell::new(0) };
+        }
+        fn parse_u64_item(v: &Value) -> Result<u64, SyncError> {
+            SEEN.with(|c| c.set(c.get() + 1));
+            v.as_u64()
+                .ok_or_else(|| SyncError::protocol("expected unsigned integer"))
+        }
+
+        SEEN.with(|c| c.set(0));
+        let items = [json!(1), json!("boom"), json!(3)];
+        let res = map_json_array(&items, parse_u64_item);
+        assert!(
+            res.as_ref()
+                .is_err_and(|e| e.to_string().contains("expected unsigned integer"))
+        );
+        assert_eq!(SEEN.with(Cell::get), 2);
+    }
+}

@@ -147,10 +147,10 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
     }
     let dep_hash_vec: Vec<String> = dep_hashes.into_iter().collect();
     let body = crate::json_obj! {
-            "blobRewraps": blob_rewraps,
-            "eventType": event_type,
-            "containerId": &target_wrap.id,
-            "containerManifestHash": &target_wrap.manifest_hash,
+        "blobRewraps": blob_rewraps,
+        "eventType": event_type,
+        "containerId": &target_wrap.id,
+        "containerManifestHash": &target_wrap.manifest_hash,
     };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(

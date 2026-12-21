@@ -121,10 +121,10 @@ pub fn to_served_access_manifest_bundle(bundle: &Value) -> Result<Value, SyncErr
         }
     }
     Ok(crate::json_obj! {
-            "event": obj.get("event").cloned().unwrap_or(Value::Null),
-            "manifest": obj.get("manifest").cloned().unwrap_or(Value::Null),
-            "manifestHash": obj.get("manifestHash").cloned().unwrap_or(Value::Null),
-            "state": Value::Object(state),
+        "event": obj.get("event").cloned().unwrap_or(Value::Null),
+        "manifest": obj.get("manifest").cloned().unwrap_or(Value::Null),
+        "manifestHash": obj.get("manifestHash").cloned().unwrap_or(Value::Null),
+        "state": Value::Object(state),
     })
 }
 
@@ -175,11 +175,11 @@ pub fn compute_access_manifest_bundle_digest(bundle: &Value) -> Result<String, S
         .as_object()
         .ok_or_else(|| SyncError::protocol("access manifest bundle must be a JSON object"))?;
     let served = crate::json_obj! {
-            "event": obj.get("event").ok_or_else(|| SyncError::protocol("bundle missing event"))?,
-            "manifest": obj.get("manifest").ok_or_else(|| SyncError::protocol("bundle missing manifest"))?,
-            "manifestHash": obj.get("manifestHash").and_then(Value::as_str)
-                .ok_or_else(|| SyncError::protocol("bundle missing manifestHash"))?,
-            "state": obj.get("state").ok_or_else(|| SyncError::protocol("bundle missing state"))?,
+        "event": obj.get("event").ok_or_else(|| SyncError::protocol("bundle missing event"))?,
+        "manifest": obj.get("manifest").ok_or_else(|| SyncError::protocol("bundle missing manifest"))?,
+        "manifestHash": obj.get("manifestHash").and_then(Value::as_str)
+            .ok_or_else(|| SyncError::protocol("bundle missing manifestHash"))?,
+        "state": obj.get("state").ok_or_else(|| SyncError::protocol("bundle missing state"))?,
     };
     let raw = serde_json::to_string(&served)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize bundle digest: {err}")))?;

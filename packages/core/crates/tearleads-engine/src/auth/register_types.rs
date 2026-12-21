@@ -287,15 +287,15 @@ pub(super) fn assemble_org_provisioning_body_fields(
     req.insert(
         "initialAdminGroup".to_owned(),
         crate::json_obj! {
-                    "groupId": &admin_policy.principal_id,
-                    "initialGroupPolicy": &admin_policy.request_json,
+            "groupId": &admin_policy.principal_id,
+            "initialGroupPolicy": &admin_policy.request_json,
         },
     );
     req.insert(
         "initialMemberGroup".to_owned(),
         crate::json_obj! {
-                    "groupId": &member_policy.principal_id,
-                    "initialGroupPolicy": &member_policy.request_json,
+            "groupId": &member_policy.principal_id,
+            "initialGroupPolicy": &member_policy.request_json,
         },
     );
     req.insert(
@@ -425,9 +425,9 @@ fn system_container_request_json(
     metadata_doc: &BuiltSeededDocument,
 ) -> Value {
     crate::json_obj! {
-            "systemSlot": system_slot,
-            "container": &plan.request_json,
-            "metadataDocument": &metadata_doc.base_create_json,
-            "initialMetadataSync": &metadata_doc.initial_sync_json,
+        "systemSlot": system_slot,
+        "container": &plan.request_json,
+        "metadataDocument": &metadata_doc.base_create_json,
+        "initialMetadataSync": &metadata_doc.initial_sync_json,
     }
 }

@@ -279,10 +279,10 @@ where
             .iter()
             .map(|b| {
                 crate::json_obj! {
-                                    "category": b.category.as_str(),
-                                    "byteLength": b.byte_length,
-                                    "documentCount": b.document_count,
-                                    "updateCount": b.update_count,
+                    "category": b.category.as_str(),
+                    "byteLength": b.byte_length,
+                    "documentCount": b.document_count,
+                    "updateCount": b.update_count,
                 }
             })
             .collect::<Vec<_>>(),
@@ -335,18 +335,18 @@ pub fn load_local_organization_data_usage<S: StoragePort + ?Sized>(
         SyncError::Protocol(format!("corrupt local data-usage breakdown JSON: {e}"))
     })?;
     let wire = crate::json_obj! {
-            "organizationId": row.organization_id,
-            "blobs": crate::json_obj! {
-                "blobCount": row.blob_count,
-                "byteLength": row.blob_byte_length,
-    },
-            "documents": crate::json_obj! {
-                "breakdown": breakdown_val,
-                "byteLength": row.document_byte_length,
-                "documentCount": row.document_count,
-                "updateCount": row.document_update_count,
-    },
-            "totalByteLength": row.total_byte_length,
+        "organizationId": row.organization_id,
+        "blobs": crate::json_obj! {
+            "blobCount": row.blob_count,
+            "byteLength": row.blob_byte_length,
+        },
+        "documents": crate::json_obj! {
+            "breakdown": breakdown_val,
+            "byteLength": row.document_byte_length,
+            "documentCount": row.document_count,
+            "updateCount": row.document_update_count,
+        },
+        "totalByteLength": row.total_byte_length,
     };
     parse_organization_data_usage(&wire).map(Some)
 }

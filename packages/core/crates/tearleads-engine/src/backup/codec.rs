@@ -180,12 +180,12 @@ where
     }
 
     let end_json = crate::json_obj! {
-            "blobBytes": summary.blob_bytes,
-            "blobCount": summary.blob_count,
-            "chunkCount": u64::from(enc.chunk_index) + 1,
-            "missingBlobCount": summary.missing_blob_count,
-            "rowCount": summary.row_count,
-            "tableCount": summary.table_count,
+        "blobBytes": summary.blob_bytes,
+        "blobCount": summary.blob_count,
+        "chunkCount": u64::from(enc.chunk_index) + 1,
+        "missingBlobCount": summary.missing_blob_count,
+        "rowCount": summary.row_count,
+        "tableCount": summary.table_count,
     };
     enc.write_json_chunk(BACKUP_CHUNK_END, &end_json)?;
     Ok((manifest, enc.bytes_written))

@@ -275,19 +275,19 @@ where
                 .iter()
                 .map(|c| {
                     crate::json_obj! {
-                                            "icon": &c.icon,
-                                            "name": &c.name,
-                                            "slotNamespace": &c.slot_namespace,
+                        "icon": &c.icon,
+                        "name": &c.name,
+                        "slotNamespace": &c.slot_namespace,
                     }
                 })
                 .collect();
             crate::json_obj! {
-                            "encapsulationPublicKey": root_pin.encapsulation_public_key,
-                            "organizationProfileName": input.organization_profile_name,
-                            "provisionedSystemContainers": sys_json,
-                            "rosterProfileNickname": input.roster_profile_nickname,
-                            "signingPublicKey": root_pin.signing_public_key,
-                            "userId": input.user_id,
+                "encapsulationPublicKey": root_pin.encapsulation_public_key,
+                "organizationProfileName": input.organization_profile_name,
+                "provisionedSystemContainers": sys_json,
+                "rosterProfileNickname": input.roster_profile_nickname,
+                "signingPublicKey": root_pin.signing_public_key,
+                "userId": input.user_id,
             }
             .to_string()
         });

@@ -245,10 +245,10 @@ where
     let root_signature = sign_with_ml_dsa87(&signing_bytes, root_signing_secret_key, rng)?;
 
     let body = crate::json_obj! {
-            "code": totp_code,
-            "rememberDevice": remember_device,
-            "rootSignature": root_signature,
-            "setupChallenge": setup_challenge,
+        "code": totp_code,
+        "rememberDevice": remember_device,
+        "rootSignature": root_signature,
+        "setupChallenge": setup_challenge,
     };
     let resp = client.post_json("/auth/two-factor/enable", Some(&body), true)?;
     let enabled = resp
@@ -285,8 +285,8 @@ where
         ));
     }
     let body = crate::json_obj! {
-            "code": code,
-            "method": method.as_str(),
+        "code": code,
+        "method": method.as_str(),
     };
     let resp = client.post_json("/auth/two-factor/disable", Some(&body), true)?;
     parse_two_factor_status(&resp, "POST /auth/two-factor/disable")
@@ -311,8 +311,8 @@ where
         ));
     }
     let body = crate::json_obj! {
-            "code": code,
-            "method": method.as_str(),
+        "code": code,
+        "method": method.as_str(),
     };
     let resp = client.post_json("/auth/two-factor/recovery-codes", Some(&body), true)?;
     let recovery_codes = parse_recovery_codes(&resp, "two-factor recovery-codes")?;

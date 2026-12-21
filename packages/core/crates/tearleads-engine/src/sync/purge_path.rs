@@ -211,8 +211,8 @@ pub(super) fn current_folder_for(folder: &Value, target_folder_id: &str) -> Valu
         .and_then(|pos| path.get(..=pos))
         .unwrap_or(path);
     crate::json_obj! {
-            "path": sliced,
-            "containerKeks": folder.get("containerKeks").cloned().unwrap_or(Value::Null),
+        "path": sliced,
+        "containerKeks": folder.get("containerKeks").cloned().unwrap_or(Value::Null),
     }
 }
 

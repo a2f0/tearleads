@@ -128,14 +128,14 @@ pub(crate) fn encode_policy_history(
         );
     }
     tearleads_engine::json_obj! {
-            "scopeId": summary.scope_id,
-            "head": head_json,
-            "currentBundle": summary.current_bundle,
-            "groupRole": group_role.map(GroupRole::as_str),
-            "externalAuthority": external_authority,
-            "indexRootHash": summary.index_root_hash,
-            "treeSize": summary.tree_size,
-            "pagesFetched": summary.pages_fetched,
+        "scopeId": summary.scope_id,
+        "head": head_json,
+        "currentBundle": summary.current_bundle,
+        "groupRole": group_role.map(GroupRole::as_str),
+        "externalAuthority": external_authority,
+        "indexRootHash": summary.index_root_hash,
+        "treeSize": summary.tree_size,
+        "pagesFetched": summary.pages_fetched,
     }
 }
 
@@ -172,14 +172,14 @@ pub(crate) fn encode_imported_user(pin: &TrustedUserIdentityPin) -> ReadOutput {
 
 pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_found: bool) -> Value {
     let mut val = tearleads_engine::json_obj! {
-            "identityTrustDomain": &pin.identity_trust_domain,
-            "userId": &pin.user_id,
-            "signingPublicKey": &pin.signing_public_key,
-            "signingKeyFingerprint": &pin.signing_key_fingerprint,
-            "encapsulationPublicKey": &pin.encapsulation_public_key,
-            "encapsulationKeyFingerprint": &pin.encapsulation_key_fingerprint,
-            "provenance": pin.provenance.as_str(),
-            "firstSeenAt": &pin.first_seen_at,
+        "identityTrustDomain": &pin.identity_trust_domain,
+        "userId": &pin.user_id,
+        "signingPublicKey": &pin.signing_public_key,
+        "signingKeyFingerprint": &pin.signing_key_fingerprint,
+        "encapsulationPublicKey": &pin.encapsulation_public_key,
+        "encapsulationKeyFingerprint": &pin.encapsulation_key_fingerprint,
+        "provenance": pin.provenance.as_str(),
+        "firstSeenAt": &pin.first_seen_at,
     };
     if include_found && let Some(obj) = val.as_object_mut() {
         obj.insert("found".to_owned(), Value::Bool(true));

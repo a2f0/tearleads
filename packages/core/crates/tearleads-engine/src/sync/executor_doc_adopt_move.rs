@@ -181,20 +181,20 @@ pub(super) fn build_primed_doc_projection_from_create(
         obj.remove("policyEvidence");
     }
     Some(crate::json_obj! {
-            "documentId": &plan.document_id, "organizationId": &target.org_id,
-            "documentManifest": completed_manifest, "documentManifestHistory": crate::json_arr![],
-            "documentContainerManifestHistory": crate::json_arr![], "documentManifestContainerPaths": crate::json_arr![ctr_path],
-            "authorizingContainerPaths": crate::json_arr![auth_entry], "linkedContainerPublicPaths": crate::json_arr![],
-            "contentKeyBundle": ckb, "policyEvidence": policy_evidence,
-            "documentKekTargets": crate::json_obj! {
-                "documentId": &plan.document_id, "documentKeyTargetHash": &plan.target_hash,
-                "linkSetManifestHash": &plan.manifest_hash, "linkedContainerKeyEpochIds": crate::json_arr![&target.ctr_ke_id],
-                "linkedContainerManifestHashes": crate::json_arr![&target.ctr_mh],
-                "targets": crate::json_arr![crate::json_obj! {
-                    "containerId": container_id, "containerManifestHash": &target.ctr_mh,
-                    "containerKeyEpochId": &target.ctr_ke_id, "containerKeyEpoch": target.ctr_ke,
-    }],
-    },
+        "documentId": &plan.document_id, "organizationId": &target.org_id,
+        "documentManifest": completed_manifest, "documentManifestHistory": crate::json_arr![],
+        "documentContainerManifestHistory": crate::json_arr![], "documentManifestContainerPaths": crate::json_arr![ctr_path],
+        "authorizingContainerPaths": crate::json_arr![auth_entry], "linkedContainerPublicPaths": crate::json_arr![],
+        "contentKeyBundle": ckb, "policyEvidence": policy_evidence,
+        "documentKekTargets": crate::json_obj! {
+            "documentId": &plan.document_id, "documentKeyTargetHash": &plan.target_hash,
+            "linkSetManifestHash": &plan.manifest_hash, "linkedContainerKeyEpochIds": crate::json_arr![&target.ctr_ke_id],
+            "linkedContainerManifestHashes": crate::json_arr![&target.ctr_mh],
+            "targets": crate::json_arr![crate::json_obj! {
+                "containerId": container_id, "containerManifestHash": &target.ctr_mh,
+                "containerKeyEpochId": &target.ctr_ke_id, "containerKeyEpoch": target.ctr_ke,
+            }],
+        },
     })
 }
 

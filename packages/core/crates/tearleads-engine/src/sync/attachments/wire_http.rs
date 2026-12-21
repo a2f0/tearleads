@@ -38,19 +38,19 @@ pub fn initiate_multipart_blob_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized
         .iter()
         .map(|p| {
             crate::json_obj! {
-                            "partNumber": p.part_number,
-                            "byteLength": p.byte_length,
-                            "contentMd5": &p.content_md5,
+                "partNumber": p.part_number,
+                "byteLength": p.byte_length,
+                "contentMd5": &p.content_md5,
             }
         })
         .collect();
     let resp = client.post_json(
         "/blobs/stages/multipart",
         Some(&crate::json_obj! {
-                    "organizationId": organization_id,
-                    "byteLength": byte_length,
-                    "sha256": sha256,
-                    "firstParts": parts_json,
+            "organizationId": organization_id,
+            "byteLength": byte_length,
+            "sha256": sha256,
+            "firstParts": parts_json,
         }),
         true,
     )?;
@@ -112,9 +112,9 @@ pub fn request_multipart_part_upload_grant<H: HttpPort + ?Sized, K: ClockPort + 
     let resp = client.post_json(
         &path,
         Some(&crate::json_obj! {
-                    "uploadId": upload_id,
-                    "byteLength": byte_length,
-                    "contentMd5": content_md5,
+            "uploadId": upload_id,
+            "byteLength": byte_length,
+            "contentMd5": content_md5,
         }),
         true,
     )?;

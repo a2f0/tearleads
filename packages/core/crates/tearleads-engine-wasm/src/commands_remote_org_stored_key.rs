@@ -75,9 +75,9 @@ pub(crate) fn keep_verified_key_state<H: EngineHostCallbacks>(
     );
     Ok((
         tearleads_engine::json_obj! {
-                    "outcome": "failed",
-                    "code": code,
-                    "error": err.to_string(),
+            "outcome": "failed",
+            "code": code,
+            "error": err.to_string(),
         },
         vec!["runtime", "system-monitor"],
     ))

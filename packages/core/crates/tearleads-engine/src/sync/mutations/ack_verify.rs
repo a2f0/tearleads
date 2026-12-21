@@ -244,10 +244,10 @@ pub(super) fn expected_targets_json(wraps: &[Value]) -> Result<Vec<Value>, SyncE
         rows.push((
             key,
             crate::json_obj! {
-                            "recipientKind": kind,
-                            "recipientId": rid,
-                            "recipientKeyEpochId": ep_id,
-                            "recipientKeyFingerprint": fp,
+                "recipientKind": kind,
+                "recipientId": rid,
+                "recipientKeyEpochId": ep_id,
+                "recipientKeyFingerprint": fp,
             },
         ));
     }

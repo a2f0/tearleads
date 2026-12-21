@@ -51,16 +51,16 @@ impl VerifiedBlobKekProjection {
     #[must_use]
     pub fn to_evidence_json(&self) -> Value {
         crate::json_obj! {
-                    "blobId": &self.blob_id,
-                    "organizationId": &self.organization_id,
-                    "activeBindings": self.active_binding_ids.len(),
-                    "activeBindingIds": &self.active_binding_ids,
-                    "documentManifestHashes": &self.document_manifest_hashes,
-                    "linkedContainerManifestHashes": &self.linked_container_manifest_hashes,
-                    "linkedContainerKeyEpochIds": &self.linked_container_key_epoch_ids,
-                    "targets": self.targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
-                    "blobKeyTargetHash": &self.blob_key_target_hash,
-                    "blobAccessManifestHash": &self.blob_access_manifest_hash,
+            "blobId": &self.blob_id,
+            "organizationId": &self.organization_id,
+            "activeBindings": self.active_binding_ids.len(),
+            "activeBindingIds": &self.active_binding_ids,
+            "documentManifestHashes": &self.document_manifest_hashes,
+            "linkedContainerManifestHashes": &self.linked_container_manifest_hashes,
+            "linkedContainerKeyEpochIds": &self.linked_container_key_epoch_ids,
+            "targets": self.targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
+            "blobKeyTargetHash": &self.blob_key_target_hash,
+            "blobAccessManifestHash": &self.blob_access_manifest_hash,
         }
     }
 }
@@ -284,16 +284,16 @@ fn verify_signed_attachment_bind_event(
         .get("documentManifest")
         .ok_or_else(|| SyncError::crypto("missing verified documentManifest"))?;
     let evi_json = crate::json_obj! {
-            "kind": "attachment.bind",
-            "documentManifest": doc_manifest,
-            "historical": input.document_authorization.historical,
-            "expected": crate::json_obj! {
-                "bindingId": input.binding_id,
-                "blobId": input.blob_id,
-                "documentId": input.document_id,
-                "documentManifestHash": input.document_manifest_hash,
-                "previousBindingId": input.previous_binding_id,
-    },
+        "kind": "attachment.bind",
+        "documentManifest": doc_manifest,
+        "historical": input.document_authorization.historical,
+        "expected": crate::json_obj! {
+            "bindingId": input.binding_id,
+            "blobId": input.blob_id,
+            "documentId": input.document_id,
+            "documentManifestHash": input.document_manifest_hash,
+            "previousBindingId": input.previous_binding_id,
+        },
     };
     let (event_art, body_art, evi_art, paths_art, undef_art) = (
         artifact_from_json(event)?,
@@ -372,18 +372,18 @@ fn verify_signed_blob_write_header(
     )?;
     assert_write_header_deps_anchored(&doc_auth_json, input.write_header, &anchored_targets)?;
     let blob_auth_json = crate::json_obj! {
-            "blobKekTargets": write_targets.to_evidence_json(),
+        "blobKekTargets": write_targets.to_evidence_json(),
     };
     let evi_json = crate::json_obj! {
-            "expectedAccessManifestHash": &write_targets.blob_access_manifest_hash,
-            "expectedTargetHash": &write_targets.blob_key_target_hash,
-            "expectedObject": crate::json_obj! {
-                "objectKind": "blob",
-                "objectId": input.blob_id,
-                "organizationId": input.organization_id,
-    },
-            "historical": input.document_authorization.historical,
-            "blobAuthorization": blob_auth_json,
+        "expectedAccessManifestHash": &write_targets.blob_access_manifest_hash,
+        "expectedTargetHash": &write_targets.blob_key_target_hash,
+        "expectedObject": crate::json_obj! {
+            "objectKind": "blob",
+            "objectId": input.blob_id,
+            "organizationId": input.organization_id,
+        },
+        "historical": input.document_authorization.historical,
+        "blobAuthorization": blob_auth_json,
     };
     let (hdr_art, evi_art, paths_art, undef_art) = (
         artifact_from_json(input.write_header)?,

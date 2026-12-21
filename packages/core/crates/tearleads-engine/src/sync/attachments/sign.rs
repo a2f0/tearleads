@@ -85,13 +85,13 @@ pub fn sign_blob_attachment_bind_event<R: RngPort + ?Sized>(
     expected_binding_id: Option<&str>,
 ) -> Result<SignedAttachmentAccessEvent, SyncError> {
     let body_json = crate::json_obj! {
-            "eventType": "attachment.bind",
-            "bindingId": input.binding_id,
-            "blobId": input.blob_id,
-            "documentId": input.document_id,
-            "slotId": input.slot_id,
-            "expectedBindingId": expected_binding_id,
-            "documentManifestHash": input.document_manifest_hash,
+        "eventType": "attachment.bind",
+        "bindingId": input.binding_id,
+        "blobId": input.blob_id,
+        "documentId": input.document_id,
+        "slotId": input.slot_id,
+        "expectedBindingId": expected_binding_id,
+        "documentManifestHash": input.document_manifest_hash,
     };
     sign_attachment_event_with_body(rng, signer, input, "attachment.bind", body_json)
 }
@@ -106,12 +106,12 @@ pub fn sign_blob_attachment_detach_event<R: RngPort + ?Sized>(
     input: &AttachmentEventSignInput<'_>,
 ) -> Result<SignedAttachmentAccessEvent, SyncError> {
     let body_json = crate::json_obj! {
-            "eventType": "attachment.detach",
-            "bindingId": input.binding_id,
-            "blobId": input.blob_id,
-            "documentId": input.document_id,
-            "slotId": input.slot_id,
-            "documentManifestHash": input.document_manifest_hash,
+        "eventType": "attachment.detach",
+        "bindingId": input.binding_id,
+        "blobId": input.blob_id,
+        "documentId": input.document_id,
+        "slotId": input.slot_id,
+        "documentManifestHash": input.document_manifest_hash,
     };
     sign_attachment_event_with_body(rng, signer, input, "attachment.detach", body_json)
 }
@@ -136,19 +136,19 @@ fn sign_attachment_event_with_body<R: RngPort + ?Sized>(
     deps.dedup();
     let signer_fp = hex_lower(&sha256_bytes(signer.signer_public_key));
     let unsigned_json = crate::json_obj! {
-            "version": 1,
-            "eventId": input.event_id,
-            "eventType": event_type,
-            "objectKind": "blob",
-            "objectId": input.blob_id,
-            "organizationId": input.organization_id,
-            "previousManifestHash": Value::Null,
-            "dependencyManifestHashes": deps,
-            "bodyHash": body_hash,
-            "signerUserId": signer.signer_user_id,
-            "signerDeviceId": signer.signer_device_id,
-            "signerKeyFingerprint": signer_fp,
-            "signedAt": input.signed_at,
+        "version": 1,
+        "eventId": input.event_id,
+        "eventType": event_type,
+        "objectKind": "blob",
+        "objectId": input.blob_id,
+        "organizationId": input.organization_id,
+        "previousManifestHash": Value::Null,
+        "dependencyManifestHashes": deps,
+        "bodyHash": body_hash,
+        "signerUserId": signer.signer_user_id,
+        "signerDeviceId": signer.signer_device_id,
+        "signerKeyFingerprint": signer_fp,
+        "signedAt": input.signed_at,
     };
     let unsigned_art = artifact_from_json(&unsigned_json)?;
     let signing_bytes = read_artifact(Some(&unsigned_art), "unsignedAccessEvent", |val| {

@@ -226,10 +226,10 @@ impl VerifyDocumentHistoryStepMachine {
                             let scratch = sub.take_verify_scratch().unwrap_or_default();
                             if scratch.served_update_count == 0 {
                                 return Ok(SyncStepProgress::Done(crate::json_obj! {
-                                                                    "status": "unavailable",
-                                                                    "reason": "not_synced",
-                                                                    "servedUpdateCount": 0,
-                                                                    "voidUpdateCount": scratch.void_update_count,
+                                    "status": "unavailable",
+                                    "reason": "not_synced",
+                                    "servedUpdateCount": 0,
+                                    "voidUpdateCount": scratch.void_update_count,
                                 }));
                             }
                             let recon = reconstruct_document_from_storage(
@@ -248,7 +248,7 @@ impl VerifyDocumentHistoryStepMachine {
                                     crate::json_obj! {
                                         "peerId": entry.peer_id.to_string(),
                                         "counter": entry.counter,
-}
+                                    }
                                 })
                                 .collect();
                             let encoded_ranges: Vec<Value> = ranges
@@ -264,28 +264,28 @@ impl VerifyDocumentHistoryStepMachine {
                                         "updateId": r.update_id,
                                         "writerKeyFingerprint": r.writer_key_fingerprint,
                                         "writerUserId": r.writer_user_id,
-}
+                                    }
                                 })
                                 .collect();
                             if comparison.matches {
                                 return Ok(SyncStepProgress::Done(crate::json_obj! {
-                                                                    "status": "verified",
-                                                                    "localVersion": local_version,
-                                                                    "ranges": encoded_ranges,
-                                                                    "serverAhead": comparison.server_ahead,
-                                                                    "servedUpdateCount": scratch.served_update_count,
-                                                                    "voidUpdateCount": scratch.void_update_count,
+                                    "status": "verified",
+                                    "localVersion": local_version,
+                                    "ranges": encoded_ranges,
+                                    "serverAhead": comparison.server_ahead,
+                                    "servedUpdateCount": scratch.served_update_count,
+                                    "voidUpdateCount": scratch.void_update_count,
                                 }));
                             }
                             let signed_snap = export_full_history_snapshot(&scratch.signed)?;
                             return Ok(SyncStepProgress::Done(crate::json_obj! {
-                                                            "status": "mismatch",
-                                                            "localVersion": local_version,
-                                                            "ranges": encoded_ranges,
-                                                            "serverAhead": comparison.server_ahead,
-                                                            "servedUpdateCount": scratch.served_update_count,
-                                                            "voidUpdateCount": scratch.void_update_count,
-                                                            "signedSnapshotBase64": encode_base64(&signed_snap),
+                                "status": "mismatch",
+                                "localVersion": local_version,
+                                "ranges": encoded_ranges,
+                                "serverAhead": comparison.server_ahead,
+                                "servedUpdateCount": scratch.served_update_count,
+                                "voidUpdateCount": scratch.void_update_count,
+                                "signedSnapshotBase64": encode_base64(&signed_snap),
                             }));
                         }
                     }

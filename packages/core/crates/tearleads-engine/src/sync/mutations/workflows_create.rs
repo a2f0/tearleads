@@ -221,8 +221,8 @@ fn build_create_container_payload(
     meta_seed: Option<&PreparedInitialSeedUpdate>,
 ) -> Value {
     let mut payload = crate::json_obj! {
-            "container": ctr_request,
-            "metadataDocument": meta_request,
+        "container": ctr_request,
+        "metadataDocument": meta_request,
     };
     if let (Some(slot), Some(obj)) = (system_slot, payload.as_object_mut()) {
         obj.insert("systemSlot".to_owned(), Value::String(slot.to_owned()));

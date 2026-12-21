@@ -55,19 +55,19 @@ impl OrganizationLeaveRequest {
     #[must_use]
     pub fn to_json(&self) -> Value {
         crate::json_obj! {
-                    "organizationId": &self.organization_id,
-                    "userId": &self.user_id,
-                    "requestedAt": &self.requested_at,
-                    "membersHead": crate::json_obj! {
-                        "principalId": &self.members_head.principal_id,
-                        "version": self.members_head.version,
-                        "keyEpoch": self.members_head.key_epoch,
-                        "stateHash": &self.members_head.state_hash,
-                        "keyFingerprint": &self.members_head.key_fingerprint,
-        },
-                    "signerDeviceId": &self.signer_device_id,
-                    "signerKeyFingerprint": &self.signer_key_fingerprint,
-                    "signature": &self.signature,
+            "organizationId": &self.organization_id,
+            "userId": &self.user_id,
+            "requestedAt": &self.requested_at,
+            "membersHead": crate::json_obj! {
+                "principalId": &self.members_head.principal_id,
+                "version": self.members_head.version,
+                "keyEpoch": self.members_head.key_epoch,
+                "stateHash": &self.members_head.state_hash,
+                "keyFingerprint": &self.members_head.key_fingerprint,
+            },
+            "signerDeviceId": &self.signer_device_id,
+            "signerKeyFingerprint": &self.signer_key_fingerprint,
+            "signature": &self.signature,
         }
     }
 
@@ -134,19 +134,19 @@ pub fn sign_organization_leave_request<R: RngPort + ?Sized>(
 ) -> Result<OrganizationLeaveRequest, SyncError> {
     let signer_fp = hex_lower(&sha256_bytes(signer.signing_public_key));
     let unsigned = crate::json_obj! {
-            "organizationId": organization_id,
-            "userId": signer.user_id,
-            "requestedAt": requested_at,
-            "membersHead": crate::json_obj! {
-                "principalId": &members_head.principal_id,
-                "version": members_head.version,
-                "keyEpoch": members_head.key_epoch,
-                "stateHash": &members_head.state_hash,
-                "keyFingerprint": &members_head.key_fingerprint,
-    },
-            "signerDeviceId": signer.device_id,
-            "signerKeyFingerprint": &signer_fp,
-        };
+        "organizationId": organization_id,
+        "userId": signer.user_id,
+        "requestedAt": requested_at,
+        "membersHead": crate::json_obj! {
+            "principalId": &members_head.principal_id,
+            "version": members_head.version,
+            "keyEpoch": members_head.key_epoch,
+            "stateHash": &members_head.state_hash,
+            "keyFingerprint": &members_head.key_fingerprint,
+        },
+        "signerDeviceId": signer.device_id,
+        "signerKeyFingerprint": &signer_fp,
+    };
     let art = artifact_from_json(&unsigned)?;
     let frame = read_artifact(
         Some(&art),

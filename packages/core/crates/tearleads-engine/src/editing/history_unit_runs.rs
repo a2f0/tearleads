@@ -19,7 +19,7 @@ fn sequence_kind(container: &str) -> Option<SequenceKind> {
     }
 }
 
-pub(super) fn parse_id_str(id: &str) -> Option<(i32, String)> {
+fn parse_id_str(id: &str) -> Option<(i32, String)> {
     let (counter_str, peer) = id.split_once('@')?;
     let counter = counter_str.parse::<i32>().ok()?;
     Some((counter, peer.to_owned()))

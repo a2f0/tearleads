@@ -329,9 +329,9 @@ pub(super) fn path_entry_json(node: &VerifiedContainerNode) -> Value {
         .cloned()
         .unwrap_or_else(|| crate::json_arr![]);
     crate::json_obj! {
-            "manifestHash": &node.manifest_hash,
-            "state": &node.state,
-            "principals": principals,
+        "manifestHash": &node.manifest_hash,
+        "state": &node.state,
+        "principals": principals,
     }
 }
 

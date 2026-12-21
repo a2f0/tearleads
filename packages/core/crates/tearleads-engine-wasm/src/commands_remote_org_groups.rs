@@ -130,11 +130,11 @@ fn finish_commit<H: EngineHostCallbacks>(
     );
     Ok((
         tearleads_engine::json_obj! {
-                    "outcome": "committed",
-                    "groupId": &spec.group_id,
-                    "groupHead": group_head.map(PrincipalHeadRef::to_json),
-                    "response": response,
-                    "readModelApplied": read_model_applied,
+            "outcome": "committed",
+            "groupId": &spec.group_id,
+            "groupHead": group_head.map(PrincipalHeadRef::to_json),
+            "response": response,
+            "readModelApplied": read_model_applied,
         },
         vec!["org-manager", "explorer", "system-monitor"],
     ))

@@ -94,8 +94,7 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     let table = "trusted_user_identity_pins";
-    let text = |col| req_text(row, table, col);
-    let raw_prov = text("provenance")?;
+    let raw_prov = req_text(row, table, "provenance")?;
     let provenance =
         IdentityPinProvenance::parse(&raw_prov).ok_or_else(|| RepoError::CorruptRow {
             table,

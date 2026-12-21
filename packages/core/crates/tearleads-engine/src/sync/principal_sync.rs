@@ -257,20 +257,20 @@ fn build_policy_bundle_artifacts(
             .iter()
             .map(|s| {
                 crate::json_obj! {
-                                    "userId": &s.user_id,
-                                    "signingKeyFingerprint": &s.signing_key_fingerprint,
+                    "userId": &s.user_id,
+                    "signingKeyFingerprint": &s.signing_key_fingerprint,
                 }
             })
             .collect(),
     );
     let exp_ref_json = expected_reference.map_or(Value::Null, |r| {
         crate::json_obj! {
-                    "principalType": &r.principal_type,
-                    "principalId": &r.principal_id,
-                    "version": r.version,
-                    "keyEpoch": r.key_epoch,
-                    "keyFingerprint": &r.key_fingerprint,
-                    "stateHash": &r.state_hash,
+            "principalType": &r.principal_type,
+            "principalId": &r.principal_id,
+            "version": r.version,
+            "keyEpoch": r.key_epoch,
+            "keyFingerprint": &r.key_fingerprint,
+            "stateHash": &r.state_hash,
         }
     });
     let cp_json = match &existing_cp.pin {

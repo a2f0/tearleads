@@ -113,10 +113,10 @@ pub(super) fn verified_targets(doc_projection: &Value) -> Result<Vec<Value>, Syn
             ))
         })?;
         targets.push(crate::json_obj! {
-                    "containerId": folder,
-                    "containerManifestHash": manifest_hash,
-                    "containerKeyEpochId": key_epoch_id,
-                    "containerKeyEpoch": key_epoch,
+            "containerId": folder,
+            "containerManifestHash": manifest_hash,
+            "containerKeyEpochId": key_epoch_id,
+            "containerKeyEpoch": key_epoch,
         });
     }
     Ok(targets)
