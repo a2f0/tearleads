@@ -4,12 +4,25 @@
  * browser executes the exact pure functions covered by unit tests.
  */
 
+import * as checkpointCompareLogic from "./checkpointCompareLogic";
+import {
+  checkpointCompareWiring,
+  timeSeriesControlsWiring,
+  timeSeriesSvgHelperWiring,
+} from "./clientAnalyticsWiring";
 import * as pageLogic from "./pageLogic";
 import * as reviewsExplorer from "./reviewsExplorer";
 import * as reviewsExplorerState from "./reviewsExplorerState";
+import * as timeSeriesLogic from "./timeSeriesLogic";
 
 function embeddedPureFunctions(): string {
-  return [pageLogic, reviewsExplorer, reviewsExplorerState]
+  return [
+    pageLogic,
+    timeSeriesLogic,
+    checkpointCompareLogic,
+    reviewsExplorer,
+    reviewsExplorerState,
+  ]
     .flatMap((module) => Object.values(module))
     .filter((value) => typeof value === "function")
     .map((fn) => fn.toString())
@@ -108,7 +121,7 @@ function tooltipWiring(): string {
     if (pt) {
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
-        const pts = [...pt.closest("svg").querySelectorAll(".pt")];
+        const pts = [...pt.closest("svg").querySelectorAll(".pt")].filter(el => !el.closest("[hidden]"));
         const idx = pts.indexOf(pt);
         const next = pts[idx + (event.key === "ArrowRight" ? 1 : -1)];
         if (next) { roveSvgPoint(next); next.focus(); }
@@ -143,13 +156,15 @@ function inspectorAndDimensionWiring(): string {
   const inspectorPanes = inspector ? [...inspector.querySelectorAll("[data-insp-cp]")] : [];
   const checkpointKeys = inspectorPanes.map(pane => pane.dataset.inspCp);
   let pickedCheckpoint = null;
+  let syncCompareToSelected = () => {};
 
-  const selectCheckpoint = cpKey => {
+  const selectCheckpoint = (cpKey, fromCompare) => {
     if (!inspector || !checkpointKeys.includes(cpKey)) return;
     pickedCheckpoint = cpKey;
     inspector.dataset.activeCp = cpKey;
     for (const pane of inspectorPanes) pane.hidden = pane.dataset.inspCp !== cpKey;
     for (const chip of document.querySelectorAll(".cp-chip")) chip.classList.toggle("is-active", chip.dataset.selectCp === cpKey);
+    if (!fromCompare) syncCompareToSelected(cpKey);
   };
 
   const activateCheckpoint = cpKey => {
@@ -193,34 +208,6 @@ function codebaseFilterAndHashWiring(): string {
     const boxes = [...modPanel.querySelectorAll('input[name="mod"]')];
     const dates = cbData.days.map(day => day.date);
     const largest = document.getElementById("cb-largest-chart");
-    const padX = 10, padTop = 18, padBottom = 26, innerH = 210 - padTop - padBottom;
-    const updateSvg = (svgId, primary, secondary, unit) => {
-      const svg = document.getElementById(svgId);
-      if (!svg) return;
-      const maxVal = Math.max(1, ...primary, ...(secondary || [])) * 1.06;
-      const pLine = svg.querySelector(".cb-line-primary");
-      const pArea = svg.querySelector(".cb-area-primary");
-      const sLine = svg.querySelector(".cb-line-secondary");
-      if (pLine) pLine.setAttribute("d", buildSvgLinePath(primary, 760, 210, padX, padTop, padBottom, 0, maxVal));
-      if (pArea) pArea.setAttribute("d", buildSvgAreaPath(primary, 760, 210, padX, padTop, padBottom, 0, maxVal));
-      if (sLine && secondary) sLine.setAttribute("d", buildSvgLinePath(secondary, 760, 210, padX, padTop, padBottom, 0, maxVal));
-      const maxLbl = svg.querySelector(".cb-max-label");
-      const midLbl = svg.querySelector(".cb-mid-label");
-      if (maxLbl) maxLbl.textContent = Math.round(maxVal).toLocaleString("en-US") + " " + unit;
-      if (midLbl) midLbl.textContent = Math.round(maxVal / 2).toLocaleString("en-US") + " " + unit;
-      const pLabel = svg.dataset.primaryLabel || "Value";
-      const sLabel = svg.dataset.secondaryLabel || "";
-      for (const dot of svg.querySelectorAll(".cb-pt")) {
-        const idx = Number(dot.dataset.dayIndex);
-        const val = primary[idx] || 0;
-        const y = padTop + innerH - (val / maxVal) * innerH;
-        dot.setAttribute("cy", y.toFixed(1));
-        const date = cbData.days[idx]?.date || "";
-        const sVal = secondary ? secondary[idx] : undefined;
-        const sTxt = sVal !== undefined && sLabel ? ", " + sLabel + ": " + sVal.toLocaleString("en-US") + " " + unit : "";
-        dot.setAttribute("aria-label", formatShortIsoDate(date) + " — " + pLabel + ": " + val.toLocaleString("en-US") + " " + unit + sTxt);
-      }
-    };
     const recountModules = () => {
       const selected = boxes.filter(b => b.checked).map(b => b.value);
       const selectedSet = new Set(selected);
@@ -233,9 +220,9 @@ function codebaseFilterAndHashWiring(): string {
       document.getElementById("cb-kpi-test").textContent = lastTest.toLocaleString("en-US");
       document.getElementById("cb-kpi-total").textContent = (lastSrc + lastTest).toLocaleString("en-US");
       document.getElementById("cb-kpi-ratio").textContent = lastRatio.toFixed(1) + "%";
-      updateSvg("cb-chart-loc", series.sourceCode, series.testCode, "lines");
-      updateSvg("cb-chart-ratio", series.testRatioPct, null, "%");
-      updateSvg("cb-chart-files", series.sourceFiles, series.testFiles, "files");
+      applyDualSvgSeries("cb-chart-loc", dates, series.sourceCode, series.testCode, "lines");
+      applyDualSvgSeries("cb-chart-ratio", dates, series.testRatioPct, null, "%");
+      applyDualSvgSeries("cb-chart-files", dates, series.sourceFiles, series.testFiles, "files");
       for (const row of document.querySelectorAll("[data-mod-row]")) row.hidden = !selectedSet.has(row.dataset.modRow);
       if (largest) {
         const chart = largestDaysChart(dates, series.sourceCode, series.testCode, Number(largest.dataset.columns), Number(largest.dataset.height));
@@ -249,6 +236,7 @@ function codebaseFilterAndHashWiring(): string {
       }
       document.getElementById("mod-summary").textContent = chosenSummary(boxes.map(b => b.checked), "module", "modules");
     };
+    onTsChanged = recountModules;
     modPanel.addEventListener("change", recountModules);
     for (const btn of modPanel.querySelectorAll("[data-mod-choose]")) {
       btn.addEventListener("click", () => {
@@ -264,8 +252,10 @@ function codebaseFilterAndHashWiring(): string {
     const route = resolveHashRoute(location.hash, checkpointKeys);
     if (!route) return;
     if (route.section !== "epochs") {
-      const tab = document.getElementById("tab-" + route.section);
-      if (tab) tab.checked = true;
+      for (const id of routeRadioIds(route.section)) {
+        const radio = document.getElementById(id);
+        if (radio) radio.checked = true;
+      }
       return;
     }
     const epochsTab = document.getElementById("tab-epochs");
@@ -275,11 +265,22 @@ function codebaseFilterAndHashWiring(): string {
   for (const radio of document.querySelectorAll(".tab-radio, .scope-radio")) {
     radio.addEventListener("change", () => {
       dispatchTip({ type: "dismiss" });
-      if (!radio.classList.contains("tab-radio")) return;
-      const hash = tabHashFor(radio.id, pickedCheckpoint);
+      if (!radio.classList.contains("tab-radio") && !radio.classList.contains("view-radio")) return;
+      // Returning to the Codebase tab keeps its Code Health view in the hash.
+      const viewHealth = document.getElementById("view-health");
+      const hashId = radio.id === "tab-codebase" && viewHealth && viewHealth.checked ? "view-health" : radio.id;
+      const hash = tabHashFor(hashId, pickedCheckpoint);
       if (hash) history.replaceState(null, "", hash);
     });
   }
+  document.addEventListener("click", event => {
+    const jump = event.target instanceof Element ? event.target.closest("[data-jump-hash]") : null;
+    if (!jump) return;
+    const hash = jump.getAttribute("data-jump-hash");
+    if (hash) {
+      if (location.hash === hash) openHash();
+    }
+  });
   addEventListener("hashchange", openHash);
   openHash();`;
 }
@@ -315,5 +316,5 @@ function reviewsExplorerWiring(): string {
 }
 
 export function buildClientScript(): string {
-  return `(() => {\n${embeddedPureFunctions()}\n${tooltipWiring()}\n${inspectorAndDimensionWiring()}\n${codebaseFilterAndHashWiring()}\n${reviewsExplorerWiring()}\n})();`;
+  return `(() => {\n${embeddedPureFunctions()}\n${tooltipWiring()}\n${timeSeriesSvgHelperWiring()}\n${inspectorAndDimensionWiring()}\n${checkpointCompareWiring()}\n${timeSeriesControlsWiring()}\n${codebaseFilterAndHashWiring()}\n${reviewsExplorerWiring()}\n})();`;
 }

@@ -3,10 +3,15 @@
 
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::verdicts::{
+    DocumentSyncVerdictInput, DocumentVoidStage, DocumentVoidVerdict, MAX_LORO_RUNTIME_ATTEMPTS,
+    record_document_sync_verdicts,
+};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
+use tearleads_engine::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use tearleads_proto::engine::v1::{
-    FindDocumentSummaryRequest, FindDocumentSummaryResponse, SaveDocumentRequest,
-    SaveDocumentResponse,
+    FindDocumentSummaryRequest, FindDocumentSummaryResponse, ListDocumentFinalVoidUpdateIdsRequest,
+    ListDocumentFinalVoidUpdateIdsResponse, SaveDocumentRequest, SaveDocumentResponse,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -16,6 +21,7 @@ use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_documents::doc_rpc;
 
 const FIND: &str = "tearleads.engine.v1.EngineQueryService/FindDocumentSummary";
+const VOIDS: &str = "tearleads.engine.v1.EngineQueryService/ListDocumentFinalVoidUpdateIds";
 const REMOTE: &str = "7b0f6f9e-5f0e-4c3e-9c5c-0c1f3f0a0001";
 
 fn save(
@@ -126,5 +132,114 @@ fn a_placeholder_is_found_until_content_is_required() -> TestRes<()> {
     })?;
     assert_eq!(find(&mut h, REMOTE, None, true)?, None);
     assert_eq!(find(&mut h, REMOTE, None, false)?.as_deref(), Some(REMOTE));
+    Ok(())
+}
+
+fn list_final_voids(h: &mut ProtoHarness, document_id: &str) -> TestRes<Vec<String>> {
+    let resp: ListDocumentFinalVoidUpdateIdsResponse = h.call(
+        VOIDS,
+        &ListDocumentFinalVoidUpdateIdsRequest {
+            document_id: document_id.to_owned(),
+        },
+    )?;
+    Ok(resp.update_ids)
+}
+
+fn void_verdict(
+    update_id: &str,
+    stage: DocumentVoidStage,
+    attempts: Option<i64>,
+) -> DocumentVoidVerdict {
+    DocumentVoidVerdict {
+        update_id: update_id.to_owned(),
+        stage,
+        message: "void".to_owned(),
+        attempts,
+    }
+}
+
+fn record_voids(
+    h: &ProtoHarness,
+    local_id: &str,
+    document_id: &str,
+    judge: &str,
+    voids: &[DocumentVoidVerdict],
+) -> TestRes<()> {
+    let mut storage = HostStoragePort::new(&h.host);
+    let _ = record_document_sync_verdicts(
+        &mut storage,
+        &DocumentSyncVerdictInput {
+            app_kind: "documents",
+            local_id,
+            document_id,
+            judge,
+            now_iso: "2026-12-21T00:00:00.000Z",
+            accepted_update_ids: &[],
+            voids,
+            preemptions: &[],
+            pull_page: None,
+        },
+    )?;
+    Ok(())
+}
+
+#[test]
+fn final_void_update_ids_filter_unsettled_and_other_judges() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let root = boot_root(&mut h, "root-v", "org-v")?.container_id;
+    let empty = ListDocumentFinalVoidUpdateIdsRequest::default();
+    h.expect_err(VOIDS, &empty, ErrorCode::InvalidArgument)?;
+    assert_eq!(list_final_voids(&mut h, REMOTE)?.len(), 0);
+
+    save(&mut h, &root, "loc-v", Some(REMOTE), "note")?;
+    save(&mut h, &root, "loc-v-old", Some(REMOTE), "note")?;
+    save(&mut h, &root, "loc-other", Some("other-doc"), "note")?;
+
+    record_voids(
+        &h,
+        "loc-v",
+        REMOTE,
+        DOCUMENT_VERDICT_JUDGE,
+        &[
+            void_verdict("upd-span", DocumentVoidStage::Decrypt, None),
+            void_verdict(
+                "upd-runtime-pending",
+                DocumentVoidStage::LoroRuntime,
+                Some(MAX_LORO_RUNTIME_ATTEMPTS - 1),
+            ),
+            void_verdict(
+                "upd-runtime-final",
+                DocumentVoidStage::LoroRuntime,
+                Some(MAX_LORO_RUNTIME_ATTEMPTS),
+            ),
+        ],
+    )?;
+    record_voids(
+        &h,
+        "loc-v-old",
+        REMOTE,
+        "void-rules-old:loro-rs-0.0.0",
+        &[void_verdict(
+            "upd-stale-judge",
+            DocumentVoidStage::Decrypt,
+            None,
+        )],
+    )?;
+    record_voids(
+        &h,
+        "loc-other",
+        "other-doc",
+        DOCUMENT_VERDICT_JUDGE,
+        &[void_verdict(
+            "upd-other-doc",
+            DocumentVoidStage::Decrypt,
+            None,
+        )],
+    )?;
+
+    assert_eq!(
+        list_final_voids(&mut h, REMOTE)?,
+        vec!["upd-runtime-final".to_owned(), "upd-span".to_owned()]
+    );
     Ok(())
 }

@@ -11,6 +11,7 @@ import {
   type DeliverySummary,
   type DeliveryTraffic,
 } from "./ciDeliveryTypes";
+import type { UnifiedMilestone } from "./milestones";
 import {
   formatRate,
   formatSpan,
@@ -35,7 +36,10 @@ function sizeBucketLabel(def: DeliverySizeBucketDef): string {
     : `${code} (${formatNumber(def.minLines)}–${formatNumber(def.maxLines)} lines)`;
 }
 
-function renderThroughputAndLeadTime(summary: DeliverySummary): string {
+function renderThroughputAndLeadTime(
+  summary: DeliverySummary,
+  milestones?: readonly UnifiedMilestone[],
+): string {
   const useWeekly = summary.weekly.length > 0;
   const buckets: readonly {
     readonly date: string;
@@ -65,6 +69,7 @@ function renderThroughputAndLeadTime(summary: DeliverySummary): string {
     primary: buckets.map((item) => item.stats.mergedPrs),
     primaryLabel: "Merged PRs",
     unit: "PRs",
+    ...(milestones ? { milestones } : {}),
   });
   const leadLabels = {
     primaryLabel: "Median lead time",
@@ -77,6 +82,7 @@ function renderThroughputAndLeadTime(summary: DeliverySummary): string {
     secondary: buckets.map((item) => roundMinutes(item.stats.p90LeadTimeMs)),
     ...leadLabels,
     unit: "min",
+    ...(milestones ? { milestones } : {}),
   });
   const medianLines =
     summary.totals.medianLinesChanged !== null
@@ -127,7 +133,10 @@ function renderSizeAndTypeMix(summary: DeliverySummary): string {
   });
 }
 
-function renderTrafficPanel(traffic: DeliveryTraffic): string {
+function renderTrafficPanel(
+  traffic: DeliveryTraffic,
+  milestones?: readonly UnifiedMilestone[],
+): string {
   const totalViews = traffic.daily.reduce((sum, day) => sum + day.views, 0);
   const totalUniques = traffic.daily.reduce((sum, day) => sum + day.uniques, 0);
   const labels = {
@@ -143,6 +152,7 @@ function renderTrafficPanel(traffic: DeliveryTraffic): string {
           secondary: traffic.daily.map((day) => day.uniques),
           ...labels,
           unit: "visits",
+          ...(milestones ? { milestones } : {}),
         })
       : '<p class="muted">No daily traffic data recorded yet.</p>';
   const weeklyRows = traffic.weekly.map((week) =>
@@ -202,10 +212,15 @@ export function deliveryKpiCards(delivery: DeliverySummary): KpiTuple[] {
   ];
 }
 
-export function renderDeliveryPanels(summary: DeliverySummary): string {
+export function renderDeliveryPanels(
+  summary: DeliverySummary,
+  milestones?: readonly UnifiedMilestone[],
+): string {
   return [
-    renderThroughputAndLeadTime(summary),
+    renderThroughputAndLeadTime(summary, milestones),
     renderSizeAndTypeMix(summary),
-    ...(summary.traffic ? [renderTrafficPanel(summary.traffic)] : []),
+    ...(summary.traffic
+      ? [renderTrafficPanel(summary.traffic, milestones)]
+      : []),
   ].join("\n");
 }

@@ -134,6 +134,8 @@ const ignoredPathPatterns = [
   /^packages\/metrics\/data\/codebaseLines\.json$/,
   // `bun run metrics:lines` (or `metrics:api`) records daily API endpoints.
   /^packages\/metrics\/data\/apiSurface\.json$/,
+  // `bun run metrics:health` records daily and sampled code health readings.
+  /^packages\/metrics\/data\/codeHealth\.json$/,
   // `bun run metrics:lines` (or `metrics:formal`) records the daily formal verification surface.
   /^packages\/metrics\/data\/formalVerification\.json$/,
   /^packages\/app-capacitor\/ios\/App\/App\.xcodeproj\/project\.pbxproj$/,

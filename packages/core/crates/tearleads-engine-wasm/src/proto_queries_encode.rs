@@ -7,19 +7,22 @@ use tearleads_proto::engine::v1::{
     CalendarItem, CalendarSourceSummary, CompletedAttachmentDownloadItem,
     CompletedContainerDownloadItem, CompletedDocumentDownloadItem,
     CompletedDownloadItem as ProtoCompletedDownloadItem, ContactIdentityCandidate,
-    ListAllDocumentsSort, PendingAttachmentDownloadItem, PendingAttachmentUploadItem,
-    PendingContentDownloadItem, PendingDownloadItem as ProtoPendingDownloadItem,
+    ContainerSearchItem, DocumentSummary, ListAllDocumentsSort, PendingAttachmentDownloadItem,
+    PendingAttachmentUploadItem, PendingContentDownloadItem,
+    PendingDownloadItem as ProtoPendingDownloadItem,
     PendingDownloadObjectKind as ProtoPendingDownloadObjectKind,
     PendingDownloadReason as ProtoPendingDownloadReason, PendingQueuedUpdateItem, QueryScopeFilter,
-    QueryScopeKind, SearchItemKind, SearchItemKindFilter, SearchSortDirection, SearchSortKey,
-    SearchSortOption, StringListFilter, completed_download_item, pending_download_item,
+    QueryScopeKind, SearchDocumentsResponse, SearchItemKind, SearchItemKindFilter,
+    SearchResultItem, SearchSortDirection, SearchSortKey, SearchSortOption, StringListFilter,
+    completed_download_item, pending_download_item, search_result_item,
 };
 
 use crate::commands_calendar_queries::{CalendarItemJoined, CalendarSourceRow};
 use crate::commands_contacts::ContactIdentityCandidateRow;
 use crate::commands_pending_writes::{PendingAttachmentRow, QueuedUpdateRow};
 use crate::commands_query_scope::ParsedScopeParams;
-use crate::commands_search::{SearchSortDirCore, SearchSortKeyCore};
+use crate::commands_search::{SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore};
+use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{EngineProtoError, validate_opt_non_empty};
 use crate::sync_download_history::CompletedDownloadItem;
 
@@ -368,5 +371,46 @@ pub(crate) fn encode_completed_download_proto(
     };
     ProtoCompletedDownloadItem {
         item: Some(variant),
+    }
+}
+
+pub(crate) fn encode_search_documents_response(
+    raw_items: Vec<SearchResultItemCore>,
+    rich_docs: Vec<DocumentSummary>,
+    total_count: usize,
+    unhydrated_document_count: u64,
+) -> SearchDocumentsResponse {
+    let mut rich_iter = rich_docs.into_iter();
+    let mut local_ids = Vec::new();
+    let mut items = Vec::with_capacity(raw_items.len());
+    for item in raw_items {
+        match item {
+            SearchResultItemCore::Document(p) => {
+                local_ids.push(p.local_id);
+                if let Some(doc) = rich_iter.next() {
+                    items.push(SearchResultItem {
+                        item: Some(search_result_item::Item::Document(doc)),
+                    });
+                }
+            }
+            SearchResultItemCore::Container(c) => {
+                items.push(SearchResultItem {
+                    item: Some(search_result_item::Item::Container(ContainerSearchItem {
+                        id: c.id,
+                        parent_id: c.parent_id,
+                        organization_id: c.organization_id,
+                        title: c.title,
+                        icon: c.icon,
+                        updated_at: c.updated_at,
+                    })),
+                });
+            }
+        }
+    }
+    SearchDocumentsResponse {
+        local_ids,
+        items,
+        total_count: usize_to_u64(total_count),
+        unhydrated_document_count,
     }
 }

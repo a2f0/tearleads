@@ -15,6 +15,7 @@ use crate::admin::group_metadata::{
     open_group_name,
 };
 use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
+use crate::admin::policy_history_directory::GroupRole;
 use crate::admin::policy_mutations::compute_authored_policy_head;
 use crate::admin::policy_snapshot::load_cached_group_policy;
 use crate::admin_group_commit_fixtures::{
@@ -248,9 +249,13 @@ fn team_policy(payload_ciphertext: String) -> VerifiedPrincipalHistorySummary {
 fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
     let policy = team_policy(seal(&key(), TEAM, "Family"));
     let open = |organization_id: &str, keks: &StringMap<_>| {
-        open_group_name(&PureRustBulkCrypto, &policy, organization_id, || {
-            Ok(keks.clone())
-        })
+        open_group_name(
+            &PureRustBulkCrypto,
+            &policy,
+            organization_id,
+            GroupRole::Custom,
+            || Ok(keks.clone()),
+        )
     };
     // The container's key has moved on since; its readers hold both.
     let held = keks(&[(EPOCH, KEY), ("epoch-3", [7; 32])]);
@@ -268,22 +273,55 @@ fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
     );
     let copied = team_policy(seal(&key(), "other-group", "Family"));
     assert!(
-        open_group_name(&PureRustBulkCrypto, &copied, ORG, || Ok(held.clone()))
-            .unwrap_err()
-            .to_string()
-            .contains("scope does not match")
+        open_group_name(&PureRustBulkCrypto, &copied, ORG, GroupRole::Custom, || Ok(
+            held.clone()
+        ),)
+        .unwrap_err()
+        .to_string()
+        .contains("scope does not match")
     );
 }
 
 #[test]
-fn a_builtin_group_is_named_by_its_role() {
-    for (role, name) in [("admins", "Admins"), ("members", "Members")] {
-        let payload = json!({ "format": "group-metadata-v1", "role": role }).to_string();
+fn a_builtin_group_is_named_by_its_verified_role() {
+    for (role_str, expected_role, name) in [
+        ("admins", GroupRole::Admins, "Admins"),
+        ("members", GroupRole::Members, "Members"),
+    ] {
+        let payload = json!({ "format": "group-metadata-v1", "role": role_str }).to_string();
         let policy = team_policy(encode_canonical_base64(payload.as_bytes()));
-        let opened = open_group_name(&PureRustBulkCrypto, &policy, ORG, || {
+        let opened = open_group_name(&PureRustBulkCrypto, &policy, ORG, expected_role, || {
             panic!("a built-in group's name needs no key")
         });
         assert_eq!(opened.unwrap(), name);
+
+        for wrong_role in [GroupRole::Custom, GroupRole::Admins, GroupRole::Members]
+            .into_iter()
+            .filter(|&candidate| candidate != expected_role)
+        {
+            let refused = open_group_name(&PureRustBulkCrypto, &policy, ORG, wrong_role, || {
+                panic!("mismatched role must fail before opening container keys")
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains("scope does not match"),
+                "{role_str} as {wrong_role:?}: {refused}"
+            );
+        }
+    }
+
+    let sealed = team_policy(seal(&key(), TEAM, "Family"));
+    for builtin_role in [GroupRole::Admins, GroupRole::Members] {
+        let refused = open_group_name(&PureRustBulkCrypto, &sealed, ORG, builtin_role, || {
+            panic!("a built-in group must reject sealed custom metadata")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains("scope does not match"),
+            "sealed as {builtin_role:?}: {refused}"
+        );
     }
 }
 

@@ -52,6 +52,7 @@ function setup() {
       userId: "reader-1",
     },
     crypto: { signingFingerprint: "reader-fp-1" },
+    infra: { dbId: "db-1" as string | null, dbStatus: "ready" as string },
     state: { online: true, domainScope: createDomainScope() },
   };
   const requests: Array<{
@@ -265,6 +266,29 @@ test("nothing is read, or shown, offline or for a document that is not synced", 
   local.view.rerender({ ...local.input, documentId: null });
   expect(local.updateIds()).toEqual([]);
   expect(local.requests).toHaveLength(1);
+});
+
+test("waits for db readiness and recovers once the engine database opens without rotating domainScope", async () => {
+  const fixture = setup();
+  // Reset back to an unready database before mounting a fresh hook.
+  cleanup();
+  fixture.requests.length = 0;
+  fixture.runtime.infra = { dbId: null, dbStatus: "idle" };
+  const view = renderHook((props) => useAttributionRangesForDocument(props), {
+    initialProps: fixture.input,
+  });
+  expect(fixture.requests).toHaveLength(0);
+  expect(view.result.current).toEqual([]);
+
+  // TearleadsRuntimeInfraOverlay updates only runtime.infra when the Rust
+  // engine opens; domainScope and syncing stay unchanged.
+  fixture.runtime.infra = { dbId: "db-1", dbStatus: "ready" };
+  view.rerender({ ...fixture.input });
+  expect(fixture.requests).toHaveLength(1);
+  await fixture.settle(0, page("doc-1", "update-ready"));
+  expect(view.result.current?.map((range) => range.updateId)).toEqual([
+    "update-ready",
+  ]);
 });
 
 test("once a first read fails, a refresh is not pending again", async () => {

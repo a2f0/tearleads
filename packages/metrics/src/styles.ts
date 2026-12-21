@@ -5,6 +5,7 @@
  */
 
 import type { EpochScope } from "./epochsView";
+import { renderExtraStyles } from "./stylesExtras";
 import { DARK, FONT_MONO, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
 
 function scopeRules(scopes: readonly EpochScope[]): string {
@@ -52,6 +53,10 @@ main{max-width:1180px;margin:0 auto;padding:28px 20px 56px}
 #tab-epochs:checked~.shell label[for="tab-epochs"],#tab-core:checked~.shell label[for="tab-core"],#tab-codebase:checked~.shell label[for="tab-codebase"],#tab-api:checked~.shell label[for="tab-api"],#tab-formal:checked~.shell label[for="tab-formal"],#tab-ci:checked~.shell label[for="tab-ci"],#tab-reviews:checked~.shell label[for="tab-reviews"]{background:var(--accent);color:#fff;border-color:var(--accent)}
 #tab-epochs:focus-visible~.shell label[for="tab-epochs"],#tab-core:focus-visible~.shell label[for="tab-core"],#tab-codebase:focus-visible~.shell label[for="tab-codebase"],#tab-api:focus-visible~.shell label[for="tab-api"],#tab-formal:focus-visible~.shell label[for="tab-formal"],#tab-ci:focus-visible~.shell label[for="tab-ci"],#tab-reviews:focus-visible~.shell label[for="tab-reviews"]{outline:2px solid var(--ink);outline-offset:2px}
 .section-epochs,.section-core,.section-codebase,.section-api,.section-formal,.section-ci,.section-reviews,.scope-pane{display:none}
+#view-lines:checked~.shell .view-pane-health,#view-health:checked~.shell .view-pane-lines{display:none}
+#view-lines:checked~.shell label[for="view-lines"],#view-health:checked~.shell label[for="view-health"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#view-lines:checked~.shell label[for="view-lines"] small,#view-health:checked~.shell label[for="view-health"] small{color:var(--bg);opacity:.78}
+#view-lines:focus-visible~.shell label[for="view-lines"],#view-health:focus-visible~.shell label[for="view-health"]{outline:2px solid var(--accent);outline-offset:2px}
 ${scopeRules(scopes)}
 .scope-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 .scope-tab{display:flex;flex-direction:column;gap:1px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;font-size:13px;font-weight:600}
@@ -196,5 +201,6 @@ ${scopeRules(scopes)}
 .tooltip{position:absolute;top:0;left:0;z-index:100;max-width:340px;padding:5px 9px;border-radius:6px;background:var(--tooltip);color:var(--tooltip-ink);font:12px/1.45 ${FONT_SANS};pointer-events:none;box-shadow:0 4px 14px rgb(0 0 0 / 24%)}
 .tooltip[hidden]{display:none}
 footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;font-size:12px;color:var(--ink-3);display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+${renderExtraStyles()}
 @media (max-width:700px){main{padding:20px 14px 44px}.change-table,.change-table tbody{display:block}.change-table thead{display:none}.change-table tr{display:grid;grid-template-columns:auto auto auto 1fr;align-items:baseline;column-gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}.change-table td,.change-table th{padding:0;border:0}.change-table .ch-metric{grid-column:1/-1;margin-bottom:2px}.change-table .num{width:auto;padding:0;text-align:left}.change-table .num:last-child{justify-self:end}.change-table .ch-group{display:block;padding:12px 0 4px}.ch-dim{min-width:0;margin-right:6px}.chart-grid{grid-template-columns:1fr}.two-col-charts{grid-template-columns:1fr}}`;
 }

@@ -6,6 +6,7 @@
 import { renderCleanupPasses } from "./cleanupPassesView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import { renderLanguagesOverTime } from "./languageMix";
+import type { UnifiedMilestone } from "./milestones";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
@@ -206,7 +207,15 @@ export function buildCodebaseClientPayload(history: CodebaseLinesHistory): {
   };
 }
 
-export function renderCodebaseView(history: CodebaseLinesHistory): string {
+export function renderCodebaseView(
+  history: CodebaseLinesHistory,
+  options?: {
+    readonly wrapSection?: boolean;
+    readonly milestones?: readonly UnifiedMilestone[];
+  },
+): string {
+  const wrapSection = options?.wrapSection ?? true;
+  const milestones = options?.milestones;
   const dates = history.days.map((day) => day.date);
   const sourceCode = history.days.map((day) => day.source.code);
   const testCode = history.days.map((day) => day.test.code);
@@ -234,6 +243,7 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     secondary: testCode,
     ...locLabels,
     unit: "lines",
+    ...(milestones ? { milestones } : {}),
   });
   const ratioChart = renderCodebaseDualSvg({
     id: "cb-chart-ratio",
@@ -241,6 +251,7 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     primary: ratios,
     primaryLabel: "Test / source ratio",
     unit: "%",
+    ...(milestones ? { milestones } : {}),
   });
   const filesChart = renderCodebaseDualSvg({
     id: "cb-chart-files",
@@ -249,10 +260,10 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     secondary: testFiles,
     ...fileLabels,
     unit: "files",
+    ...(milestones ? { milestones } : {}),
   });
 
-  return [
-    `<div class="section-codebase">`,
+  const body = [
     renderCodebaseKpis(history),
     renderModuleFilters(modules),
     `<section class="panel"><div class="panel-head"><h3>Source vs. test code over time</h3>${renderCodebaseSeriesKey(locLabels)}</div>${locChart}</section>`,
@@ -263,8 +274,10 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     `</div>`,
     renderModuleBreakdown(modules),
     renderLargestDays(history, modules),
-    renderLanguagesOverTime(history.days),
+    renderLanguagesOverTime(history.days, milestones),
     renderLanguageBreakdown(history),
-    `</div>`,
-  ].join("\n");
+  ];
+  return (
+    wrapSection ? [`<div class="section-codebase">`, ...body, `</div>`] : body
+  ).join("\n");
 }

@@ -373,6 +373,10 @@ impl OrganizationPauseGate {
         self.parked_lanes.retain(|key, kind| keep(key, kind));
     }
 
+    pub(super) fn parked_lane_kinds(&self) -> impl Iterator<Item = &SyncLaneKind> {
+        self.parked_lanes.values()
+    }
+
     pub(super) fn clear_parked(&mut self) {
         self.parked_lanes.clear();
     }

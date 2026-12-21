@@ -3,40 +3,48 @@
  * metrics-staging.tearleads.com.
  */
 
-import type { ApiSurfaceHistory } from "./apiSurface";
 import { apiSurfaceTabLabel, renderApiSurfaceView } from "./apiSurfaceView";
-import type { CiTimingsSummary, DeliverySummary } from "./ciDeliveryTypes";
+import { renderAllBadges } from "./badges";
+import { buildCheckpointComparePayload } from "./checkpointInspector";
 import {
   ciDeliverySubtitleClause,
   ciDeliveryTabLabel,
   renderCiDeliveryView,
 } from "./ciDeliveryView";
 import { buildClientScript } from "./clientScript";
-import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
-import type { EngineWorkerLedger } from "./engineWorker";
-import type { EpochLedger } from "./epochs";
+import type { CodeHealthHistory } from "./codeHealthTypes";
+import { codeHealthSummary, renderCodeHealthView } from "./codeHealthView";
 import { renderEpochsView } from "./epochsView";
-import type { FormalVerificationHistory } from "./formalVerification";
 import {
   formalSubtitleClause,
   formalTabLabel,
   renderFormalVerificationView,
 } from "./formalVerificationView";
-import type { ReviewsSummary } from "./reviewsTypes";
+import {
+  buildUnifiedMilestones,
+  type MilestoneRegistry,
+  type UnifiedMilestone,
+} from "./milestones";
+import { renderPulseOverview } from "./pulseOverview";
 import {
   renderReviewsView,
   reviewsSubtitleClause,
   reviewsTabLabel,
 } from "./reviewsView";
-import type { RustCoreBenchmarkLedger } from "./rustCore";
 import {
   renderRustCoreView,
   rustCoreSummary,
   rustCoreTabLabel,
 } from "./rustCoreView";
+import type { MetricsDatasets } from "./staticExportMappers";
+import { buildStaticDataExports } from "./staticExports";
 import { renderStyles } from "./styles";
 import { DARK, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
+import {
+  buildTimeSeriesChartsPayload,
+  renderTimeSeriesControls,
+} from "./timeSeriesPayload";
 import {
   buildHeaders,
   type DeployEnvironment,
@@ -57,17 +65,10 @@ const TITLE =
 const DESCRIPTION =
   "Longitudinal performance epoch scorecards, step-delta matrices, daily codebase line counts, and API endpoint counts across Tearleads.";
 
-export interface RenderSiteInput {
-  readonly epochs: EpochLedger;
-  readonly codebase: CodebaseLinesHistory;
-  readonly apiSurface: ApiSurfaceHistory;
-  /** Omitted only by tests that do not exercise the Formal Verification tab. */
-  readonly formal?: FormalVerificationHistory | undefined;
-  readonly rustCore: RustCoreBenchmarkLedger;
-  readonly engineWorker?: EngineWorkerLedger | undefined;
-  readonly ciTimings?: CiTimingsSummary | undefined;
-  readonly delivery?: DeliverySummary | undefined;
-  readonly reviews?: ReviewsSummary | undefined;
+export interface RenderSiteInput extends MetricsDatasets {
+  readonly milestones?: MilestoneRegistry | undefined;
+  /** Optional reference ISO timestamp for deterministic collector freshness checks. */
+  readonly referenceNowIso?: string | undefined;
   readonly environment: DeployEnvironment;
 }
 
@@ -127,6 +128,22 @@ function joinClauses(clauses: readonly string[]): string {
   return `${clauses.slice(0, -1).join(", ")}, and ${clauses.at(-1)}`;
 }
 
+/** The Codebase tab: Lines and Code Health views behind one sub-navigation. */
+function renderCodebaseViews(
+  linesHtml: string,
+  codeHealth: CodeHealthHistory | undefined,
+  milestones: readonly UnifiedMilestone[],
+): string {
+  if (!codeHealth) return linesHtml;
+  return [
+    `<div class="section-codebase">`,
+    `<nav class="scope-bar" aria-label="Codebase views"><label for="view-lines" class="scope-tab"><span>Lines</span><small>source, tests, languages</small></label><label for="view-health" class="scope-tab"><span>Code Health</span><small>ratchets, schema, tests, topology</small></label></nav>`,
+    `<div class="view-pane-lines">${linesHtml}</div>`,
+    `<div class="view-pane-health">${renderCodeHealthView(codeHealth, milestones)}</div>`,
+    `</div>`,
+  ].join("\n");
+}
+
 function buildSiteSubtitle(input: RenderSiteInput): string {
   const latestEpoch = input.epochs.epochs.at(-1);
   const latestDay = input.codebase.days.at(-1);
@@ -149,6 +166,7 @@ function buildSiteSubtitle(input: RenderSiteInput): string {
     latestApiDay
       ? `${formatNumber(latestApiDay.endpoints)} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
       : "",
+    input.codeHealth ? codeHealthSummary(input.codeHealth) : "",
     input.formal ? formalSubtitleClause(input.formal) : "",
     input.ciTimings || input.delivery
       ? ciDeliverySubtitleClause(input.ciTimings, input.delivery)
@@ -158,7 +176,10 @@ function buildSiteSubtitle(input: RenderSiteInput): string {
   return `Tracking ${joinClauses(clauses)}.`;
 }
 
-function buildOptionalTabs(input: RenderSiteInput): {
+function buildOptionalTabs(
+  input: RenderSiteInput,
+  milestones: readonly UnifiedMilestone[],
+): {
   readonly radios: string;
   readonly tabs: string;
   readonly sections: string;
@@ -173,14 +194,18 @@ function buildOptionalTabs(input: RenderSiteInput): {
     items.push({
       id: "tab-formal",
       label: formalTabLabel(input.formal),
-      section: renderFormalVerificationView(input.formal),
+      section: renderFormalVerificationView(input.formal, milestones),
     });
   }
   if (input.ciTimings || input.delivery) {
     items.push({
       id: "tab-ci",
       label: ciDeliveryTabLabel(input.ciTimings, input.delivery),
-      section: renderCiDeliveryView(input.ciTimings, input.delivery),
+      section: renderCiDeliveryView(
+        input.ciTimings,
+        input.delivery,
+        milestones,
+      ),
     });
   }
   if (input.reviews) {
@@ -216,12 +241,27 @@ function buildOptionalTabs(input: RenderSiteInput): {
   };
 }
 
-function renderIndexPage(input: RenderSiteInput): string {
+function renderIndexPage(
+  input: RenderSiteInput,
+  milestones: readonly UnifiedMilestone[],
+  referenceIso: string,
+): string {
   const epochsRendered = renderEpochsView(input.epochs);
-  const codebaseHtml = renderCodebaseView(input.codebase);
+  const codebaseHtml = renderCodebaseView(input.codebase, {
+    wrapSection: !input.codeHealth,
+    milestones,
+  });
   const styles = renderStyles(epochsRendered.scopes);
   const subtitle = buildSiteSubtitle(input);
-  const optionalTabs = buildOptionalTabs(input);
+  const optionalTabs = buildOptionalTabs(input, milestones);
+  const pulseHtml = renderPulseOverview({ ...input, referenceIso });
+  const tsChartsPayload = buildTimeSeriesChartsPayload(input);
+  const comparePayload = buildCheckpointComparePayload(
+    input.epochs.checkpoints,
+  );
+  const codebaseViewRadios = input.codeHealth
+    ? '\n<input type="radio" class="scope-radio view-radio" name="codebase-view" id="view-lines" checked>\n<input type="radio" class="scope-radio view-radio" name="codebase-view" id="view-health">'
+    : "";
 
   return `<!doctype html>
 <html lang="en">
@@ -232,7 +272,7 @@ ${renderHead(input.environment, styles)}
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-epochs" checked>
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-core">
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-codebase">
-<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${optionalTabs.radios}
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">${optionalTabs.radios}${codebaseViewRadios}
 ${epochsRendered.radios}
 <div class="shell">
 <header class="topbar">
@@ -249,24 +289,28 @@ ${epochsRendered.radios}
 <h1>Engineering &amp; Performance Metrics</h1>
 <p>${escapeHtml(subtitle)}</p>
 </section>
+${pulseHtml}
 <nav class="primary-tabs" aria-label="Metric sections">
 <label for="tab-epochs" class="primary-tab">Performance Epochs (${input.epochs.checkpoints.length})</label>
 <label for="tab-core" class="primary-tab">${escapeHtml(rustCoreTabLabel(input.rustCore))}</label>
-<label for="tab-codebase" class="primary-tab">Codebase Lines (${input.codebase.days.length} days)</label>
+<label for="tab-codebase" class="primary-tab">Codebase (${input.codebase.days.length} days)</label>
 <label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${optionalTabs.tabs}
 </nav>
+${renderTimeSeriesControls()}
 ${epochsRendered.html}
 ${renderRustCoreView(input.rustCore, input.engineWorker)}
-${codebaseHtml}
-${renderApiSurfaceView(input.apiSurface)}${optionalTabs.sections}
+${renderCodebaseViews(codebaseHtml, input.codeHealth, milestones)}
+${renderApiSurfaceView(input.apiSurface, milestones)}${optionalTabs.sections}
 </main>
 <footer>
-<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, <code>packages/metrics/data/apiSurface.json</code>, and <code>packages/metrics/data/formalVerification.json</code>.${optionalTabs.footerNote}</span>
-<span><a href="${WEBSITE_ORIGIN}/">tearleads.com</a> · <a href="${GITHUB_REPO_URL}">github.com/a2f0/tearleads</a></span>
+<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, <code>packages/metrics/data/codeHealth.json</code>, <code>packages/metrics/data/apiSurface.json</code>, <code>packages/metrics/data/formalVerification.json</code>, and <code>packages/metrics/data/milestones.json</code>.${optionalTabs.footerNote}</span>
+<span><a href="/data/index.json">/data/index.json</a> · <a href="${WEBSITE_ORIGIN}/">tearleads.com</a> · <a href="${GITHUB_REPO_URL}">github.com/a2f0/tearleads</a></span>
 </footer>
 </div>
 <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 <script type="application/json" id="codebase-data">${scriptJson(buildCodebaseClientPayload(input.codebase))}</script>
+<script type="application/json" id="ts-charts-data">${scriptJson(tsChartsPayload)}</script>
+<script type="application/json" id="cp-compare-data">${scriptJson(comparePayload)}</script>
 <script>
 ${buildClientScript()}
 </script>
@@ -302,6 +346,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
   const lastMod = [
     input.epochs.latestRecordedAt,
     input.codebase.generatedAt,
+    ...(input.codeHealth ? [input.codeHealth.generatedAt] : []),
     input.apiSurface.generatedAt,
     ...(input.formal ? [input.formal.generatedAt] : []),
     input.rustCore.updatedAt,
@@ -310,11 +355,26 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     ...(input.delivery ? [input.delivery.generatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),
   ].reduce((latest, value) => (value > latest ? value : latest));
+  const referenceIso = input.referenceNowIso ?? lastMod;
+  const unifiedMilestones = buildUnifiedMilestones({
+    curated: input.milestones,
+    epochs: input.epochs,
+    engineWorker: input.engineWorker,
+  });
+  const dataExports = buildStaticDataExports({
+    ...input,
+    generatedAt: lastMod,
+    milestones: unifiedMilestones,
+  });
+  const badges = renderAllBadges(input);
+
   const files = new Map<string, string>([
-    ["index.html", renderIndexPage(input)],
+    ["index.html", renderIndexPage(input, unifiedMilestones, referenceIso)],
     ["404.html", renderNotFoundPage()],
     ["robots.txt", robotsTxt(isProduction)],
     ["_headers", buildHeaders(input.environment)],
+    ...dataExports,
+    ...badges,
   ]);
   if (isProduction) {
     files.set("sitemap.xml", sitemapXml(lastMod));

@@ -168,23 +168,31 @@ impl WasmSyncRuntime {
             PendingHttpOp::DocumentSync(mut op) => {
                 self.unsettled_deletion_orgs
                     .extend(op.machine.take_unsettled_deletion_orgs());
-                self.engine
-                    .scheduler_mut()
-                    .settle_interrupted(&op.admitted_key, op.admitted_token);
-                if op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
-                    self.engine
-                        .request_metadata_document_sync(op.local_id, op.document_id);
+                if op.cancelled {
+                    self.engine.settle_lane(&op.admitted_key, op.admitted_token);
                 } else {
                     self.engine
-                        .request_document_sync(op.local_id, op.document_id);
+                        .scheduler_mut()
+                        .settle_interrupted(&op.admitted_key, op.admitted_token);
+                    if op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
+                        self.engine
+                            .request_metadata_document_sync(op.local_id, op.document_id);
+                    } else {
+                        self.engine
+                            .request_document_sync(op.local_id, op.document_id);
+                    }
                 }
             }
             PendingHttpOp::AttachmentSync(op) => {
-                self.engine
-                    .scheduler_mut()
-                    .settle_interrupted(&op.admitted_key, op.admitted_token);
-                self.engine
-                    .request_attachment_sync(op.local_id, op.document_id);
+                if op.cancelled {
+                    self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+                } else {
+                    self.engine
+                        .scheduler_mut()
+                        .settle_interrupted(&op.admitted_key, op.admitted_token);
+                    self.engine
+                        .request_attachment_sync(op.local_id, op.document_id);
+                }
             }
             PendingHttpOp::ContainerRestorations(mut op) => {
                 let done = op.machine.take_outcome();

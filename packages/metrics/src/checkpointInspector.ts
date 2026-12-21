@@ -5,12 +5,19 @@
  * wire-waste fields, and the top API route and client SQLite hotspots.
  */
 
+import type {
+  CompareCheckpointRecord,
+  CompareMetricSpec,
+  CompareWireWasteSpec,
+} from "./checkpointCompareLogic";
 import { renderNotesHtml, summarizeSql } from "./checkpointText";
 import { METRIC_SPECS, type MetricSpec } from "./epochDescriptors";
 import {
   formatRankShift,
+  readWireWaste,
   renderWireWasteChanges,
   stepRankShift,
+  WIRE_WASTE_FIELDS,
 } from "./epochHotspots";
 import {
   computeCheckpointDelta,
@@ -238,6 +245,81 @@ function renderPane(
   ].join("\n");
 }
 
+function renderCompareOptions(
+  checkpoints: readonly EpochCheckpoint[],
+  selectedKey: string,
+): string {
+  const byEpoch = new Map<number, EpochCheckpoint[]>();
+  for (const cp of checkpoints) {
+    const list = byEpoch.get(cp.epoch);
+    if (list) list.push(cp);
+    else byEpoch.set(cp.epoch, [cp]);
+  }
+  return [...byEpoch.entries()]
+    .map(([epoch, group]) => {
+      const opts = group
+        .map((cp) => {
+          const sel = cp.key === selectedKey ? " selected" : "";
+          return `<option value="${escapeHtml(cp.key)}"${sel}>${escapeHtml(`${cp.shortName} · ${cp.label}`)}</option>`;
+        })
+        .join("");
+      return `<optgroup label="Epoch ${epoch}">${opts}</optgroup>`;
+    })
+    .join("");
+}
+
+function renderCompareControls(
+  checkpoints: readonly EpochCheckpoint[],
+  latest: EpochCheckpoint,
+): string {
+  if (checkpoints.length < 2) return "";
+  const prev = checkpoints[checkpoints.length - 2] ?? latest;
+  return [
+    `<div class="cp-compare-bar" id="cp-compare-controls" hidden>`,
+    `<label for="cp-compare-a">Compare A <select id="cp-compare-a" data-compare-role="baseline">${renderCompareOptions(checkpoints, prev.key)}</select></label>`,
+    `<button type="button" id="cp-compare-swap" aria-label="Swap baseline and target">⇄</button>`,
+    `<label for="cp-compare-b">→ B <select id="cp-compare-b" data-compare-role="target">${renderCompareOptions(checkpoints, latest.key)}</select></label>`,
+    `<button type="button" id="cp-compare-prev">Prev → Selected</button>`,
+    `</div>`,
+    `<div class="cp-compare-output" id="cp-compare-output" data-compare-status="static" hidden></div>`,
+  ].join("\n");
+}
+
+/** Compact public numeric payload embedded for the `Compare A -> B` selector. */
+export function buildCheckpointComparePayload(
+  checkpoints: readonly EpochCheckpoint[],
+): {
+  readonly specs: readonly CompareMetricSpec[];
+  readonly wireSpecs: readonly CompareWireWasteSpec[];
+  readonly checkpoints: readonly CompareCheckpointRecord[];
+} {
+  return {
+    specs: METRIC_SPECS.map(
+      ({ key, dimension, label, unit, direction, noiseThresholdPct }) => ({
+        key,
+        dimension,
+        label,
+        unit,
+        direction,
+        noiseThresholdPct,
+      }),
+    ),
+    wireSpecs: WIRE_WASTE_FIELDS.map(({ key, label, unit }) => ({
+      key,
+      label,
+      unit,
+    })),
+    checkpoints: checkpoints.map((cp) => ({
+      key: cp.key,
+      epoch: cp.epoch,
+      shortName: cp.shortName,
+      label: cp.label,
+      values: cp.values,
+      wireWaste: Object.fromEntries(readWireWaste(cp)),
+    })),
+  };
+}
+
 export function renderCheckpointInspector(
   checkpoints: readonly EpochCheckpoint[],
 ): string {
@@ -248,6 +330,7 @@ export function renderCheckpointInspector(
   );
   return [
     `<section class="panel inspector" id="cp-inspector" data-active-cp="${escapeHtml(latest.key)}">`,
+    renderCompareControls(checkpoints, latest),
     ...panes,
     `</section>`,
   ].join("\n");

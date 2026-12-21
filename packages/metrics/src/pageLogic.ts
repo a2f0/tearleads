@@ -326,6 +326,7 @@ export function resolveHashRoute(
   | { readonly section: "epochs"; readonly checkpointKey: string | null }
   | { readonly section: "core" }
   | { readonly section: "codebase" }
+  | { readonly section: "health" }
   | { readonly section: "api" }
   | { readonly section: "formal" }
   | { readonly section: "ci" }
@@ -334,8 +335,9 @@ export function resolveHashRoute(
   const clean = hash.replace(/^#/u, "");
   if (!clean) return null;
   if (clean === "epochs") return { section: "epochs", checkpointKey: null };
-  if (clean === "core") return { section: "core" };
+  if (clean === "core" || clean === "rust") return { section: "core" };
   if (clean === "codebase") return { section: "codebase" };
+  if (clean === "health") return { section: "health" };
   if (clean === "api") return { section: "api" };
   if (clean === "formal") return { section: "formal" };
   if (clean === "ci") return { section: "ci" };
@@ -350,6 +352,8 @@ export function tabHashFor(
   tabId: string,
   pickedCheckpoint: string | null,
 ): string | null {
+  if (tabId === "view-health") return "#health";
+  if (tabId === "view-lines") return "#codebase";
   if (!tabId.startsWith("tab-")) return null;
   const section = tabId.slice(4);
   if (section === "epochs") {
@@ -357,4 +361,14 @@ export function tabHashFor(
   }
   const route = resolveHashRoute(`#${section}`, []);
   return route && route.section === section ? `#${section}` : null;
+}
+
+/**
+ * The radios a non-epoch hash route checks: Code Health (`#health`) is the
+ * Codebase tab's second view, so it checks the tab and that view.
+ */
+export function routeRadioIds(section: string): string[] {
+  if (section === "health") return ["tab-codebase", "view-health"];
+  if (section === "codebase") return ["tab-codebase", "view-lines"];
+  return [`tab-${section}`];
 }

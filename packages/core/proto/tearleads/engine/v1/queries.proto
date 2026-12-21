@@ -16,6 +16,7 @@ service EngineQueryService {
   rpc DigestDocumentFolders(DigestDocumentFoldersRequest) returns (DigestDocumentFoldersResponse);
   rpc LoadDocumentSummary(LoadDocumentSummaryRequest) returns (LoadDocumentSummaryResponse);
   rpc FindDocumentSummary(FindDocumentSummaryRequest) returns (FindDocumentSummaryResponse);
+  rpc ListDocumentFinalVoidUpdateIds(ListDocumentFinalVoidUpdateIdsRequest) returns (ListDocumentFinalVoidUpdateIdsResponse);
   rpc SearchDocuments(SearchDocumentsRequest) returns (SearchDocumentsResponse);
   rpc QueryCalendar(QueryCalendarRequest) returns (QueryCalendarResponse);
   rpc ListCalendarSources(ListCalendarSourcesRequest) returns (ListCalendarSourcesResponse);
@@ -180,6 +181,16 @@ message FindDocumentSummaryRequest {
 
 message FindDocumentSummaryResponse {
   optional DocumentSummary document = 1;
+}
+
+// Lists final void update IDs recorded by the running verdict judge for one
+// remote document so attribution views exclude locally rejected updates.
+message ListDocumentFinalVoidUpdateIdsRequest {
+  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListDocumentFinalVoidUpdateIdsResponse {
+  repeated string update_ids = 1;
 }
 
 message SearchDocumentsRequest {

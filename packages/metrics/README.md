@@ -63,6 +63,35 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
   changes and rejects any day whose count disagrees. When a recorded day no
   longer matches HEAD's last commit for that date, it and every later day are
   measured again, since each day's changes depend on the day before.
+- **Code health**: read from `packages/metrics/data/codeHealth.json`
+  (`schemaVersion` 1, a closed key set), which `bun run metrics:health`
+  ([`scripts/collectCodeHealth.ts`](scripts/collectCodeHealth.ts)) updates
+  incrementally from the same first-parent commit days. Daily readings come
+  straight from Git objects, with no checkout: the duplication ratchet
+  (`scripts/checks/duplicationBaseline.json`: total, directories, the five
+  largest), the source-shape baseline (over-limit files, suppressions,
+  approved `export *` barrels), the schema and contract surface (tables,
+  indexes, and migrations of the newest Drizzle Postgres snapshot, tables and
+  migrations in `generated/database/sqlite.json`, and the OpenAPI artifact's
+  operations, named schemas, and response fields with references expanded),
+  test scale (`*.test.*` files and the lines opening a `test`/`it` case, Rust
+  `#[test]`s, Playwright `*.spec.ts` files and tests), and the committed
+  `test-timings.json` tables (total, p95 file, slowest file). A reading whose
+  file did not exist yet on that day is `null`. Sampled readings check the
+  sample commit out in a temporary worktree and are cached by commit, so a
+  run measures only new samples: weekly (the last commit day of each ISO
+  week, plus the newest day) `agent-tool deslop` and `agent-tool
+  state-machines` lead counts, run with this checkout's pinned agent-tool so
+  every era is scored alike, and that commit's own
+  `bun run report:dependencies:json` topology (modules, packages, subsystems,
+  cross-package edges, largest fan-in and fan-out); and monthly (the last
+  commit day of each month, plus the newest day) the built client footprint
+  (`tearleads_wasm_bg.wasm`, `tearleads_engine_wasm.wasm`, `sqlite3.wasm`,
+  and app-web JS and CSS, raw and gzip), built with that commit's pinned Bun
+  and Rust where installed. The file records both cadences under `sampling`.
+  A command or build an old commit lacks or fails records `null` and the
+  run continues. The Codebase tab shows these as its Code Health view
+  (`#health`), beside the Lines view.
 - **Formal verification**: read from
   `packages/metrics/data/formalVerification.json`, which `bun run metrics:lines`
   (or `bun run metrics:formal` alone) updates incrementally from the same
@@ -84,6 +113,13 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
   `schemaVersion: 1` row per day; the reader rejects any missing, extra, or
   mistyped key. The Formal Verification tab draws each layer's growth, the
   recorded TLC runtime budget, and the latest layer inventory.
+- **Milestones**: read from `packages/metrics/data/milestones.json`
+  (`schemaVersion: 1`, closed schema validated in
+  [`src/milestones.ts`](src/milestones.ts)), combining curated architecture,
+  performance, formal verification, and quality events with derived Epoch
+  boundaries and engine-worker baseline markers. Synchronized dashed vertical
+  milestone lines and accessible hover/focus markers appear on every daily and
+  weekly time-series SVG chart whose date span includes them.
 - **External feeds (Agent Reviews, CI & Delivery, and Nightly Probes)**:
   optional static feeds generated outside Git into `matrix-artifacts` and
   preflighted before deploys by
@@ -124,7 +160,7 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
   their env vars at absolute fixture paths before `bun run build:metrics` to
   preview locally.
 
-The Codebase Lines tab's module filters (every module by default) redraw its
+The Codebase tab's Lines view module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar
 chart ranks the 50 commit days that added the most code (net source and test
 lines against the previous commit day), largest first; each bar is as tall as
@@ -143,6 +179,40 @@ checkpoints with their rank shift; the checkpoint inspector lists the same
 fields against the previous checkpoint
 ([`src/epochHotspots.ts`](src/epochHotspots.ts)).
 
+## Interactive UX & Static Exports
+
+- **Executive Pulse Overview** (`#pulse-overview`): compact landing strip above
+  the tabs summarizing each loaded domain with its headline KPI, 30-day inline
+  SVG sparkline, delta badge, collector freshness timestamp, stale-collector
+  warning pill (>48h lag behind the newest build feed), and direct jump link to
+  each section.
+- **Time-Window & Moving-Average controls** (`#ts-controls`): pure explicit
+  state machine in [`src/timeSeriesLogic.ts`](src/timeSeriesLogic.ts) toggling
+  `30d`, `90d`, and `All` windows plus `Off`, `7d MA`, and `30d MA` overlays
+  across daily/weekly SVG charts (re-projecting milestone markers cleanly as
+  you zoom, and degrading to static `All` SVGs when JS is disabled).
+- **Checkpoint `Compare A -> B` selector** (`#cp-compare-controls`): pure
+  explicit state machine in
+  [`src/checkpointCompareLogic.ts`](src/checkpointCompareLogic.ts) inside the
+  Epoch Inspector comparing any two checkpoints within or across epochs
+  (defaulting to previous → selected) across scorecard metrics and wire waste.
+- **Public static JSON exports** (`/data/*.json`): fail-closed allowlisted
+  exports built by [`src/staticExports.ts`](src/staticExports.ts) with
+  `data/index.json` indexing every active dataset (`epochs.json`,
+  `codebase.json`, `code-health.json`, `api-surface.json`, `formal.json`,
+  `rust-core.json`, `engine-worker.json`, `milestones.json`, and loaded
+  external feeds `reviews.json`, `ci-timings.json`, `delivery.json`). Every
+  dataset passes closed-schema loading and explicit allowlist field projection,
+  and `assertPublicExportSafe` fails closed on forbidden keys (`branch`,
+  `machineId`, `hostname`, `email`, `secret`, `token`, `rawSnapshot`, etc.) and
+  leaked local path, email, or secret token patterns.
+- **Self-hosted SVG badges** (`/badges/*.svg`): accessible flat shields-style
+  badges built by [`src/badges.ts`](src/badges.ts) for `endpoints.svg`,
+  `tla-models.svg`, `lean-theorems.svg`, `engine-wasm.svg`, `ci-p50.svg`, and
+  `review-runs.svg` (emitting `n/a` when an optional feed is absent). `_headers`
+  serves `/data/*` as `application/json; charset=utf-8` and `/badges/*` as
+  `image/svg+xml`.
+
 ## Commands
 
 ```sh
@@ -154,6 +224,11 @@ bun run metrics:api                       # append new API surface days only
 bun run metrics:api --full                # re-probe every commit day's API routes
 bun run metrics:formal                    # append new formal verification days only
 bun run metrics:formal --full             # re-read every commit day's formal files
+bun run metrics:health                    # append new code health days and samples
+bun run metrics:health --full             # remeasure every day and sample
+bun run metrics:health --ref origin/main  # walk a specific ref's first-parent history
+bun run metrics:health --no-footprint     # skip the build-dependent footprint samples
+bun run metrics:health --footprint weekly # sample the footprint weekly instead of monthly
 bun run metrics:lines --pr <n> --agent "<agent>" --effort "<effort>"
 bun run --filter=metrics test             # validate data, logic, and SEO output
 ```
@@ -168,8 +243,8 @@ pass) or `greenfield` (a `greenfield-reset` scrub), such as
 recorded, so title passes that way; a `chore` subject never counts as one.
 `bun run metrics:lines` measures each pass at its first parent and at its squash
 commit, prints every recorded pass with its change in code lines, and the
-Codebase Lines tab lists each pass's agent/effort attribution (when recorded)
-and source, test, and file deltas.
+Codebase tab's Lines view lists each pass's agent/effort attribution (when
+recorded) and source, test, and file deltas.
 
 When a pass's pull requests have merged:
 
@@ -192,9 +267,9 @@ When a pass's pull requests have merged:
    `scripts/deploy/deployProductionMetrics.sh --skip-terraform`, plus
    `scripts/deploy/deployStagingMetrics.sh --skip-terraform` while staging
    runs (requires a fresh external reviews summary from matrix's
-   `bun run reviews:report`, or pass `--without-reviews`), and check the live
-   Codebase Lines tab shows the passes and the API Surface tab shows the latest
-   commit day.
+   `bun run reviews:report`, or pass `--without-reviews`), and check that the
+   live Codebase tab's Lines view shows the passes and the API Surface tab
+   shows the latest commit day.
 
 ## Deployment
 

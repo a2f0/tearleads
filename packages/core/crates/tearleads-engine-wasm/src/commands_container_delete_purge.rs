@@ -166,10 +166,29 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
     Ok((payload, PURGE_INVALIDATION_SLICES.to_vec()))
 }
 
-/// Drops queued sync lanes for containers removed by a remote delete/purge/emptyTrash
-/// workflow and marks the primary-document summary cache dirty for `WasmEngineState`.
-pub(crate) fn on_remote_container_delete_purge_committed(
+fn drop_purged_document_sync_entries(
     rt: &mut crate::sync_runtime::WasmSyncRuntime,
+    local_id: Option<&str>,
+    document_id: &str,
+) {
+    let matches = |lid: &str, doc_id: &str| {
+        local_id.is_some_and(|l| !l.is_empty() && lid == l) || doc_id == document_id
+    };
+    rt.pending_document_syncs
+        .retain(|_, (lid, doc_id)| !matches(lid, doc_id));
+    rt.pending_attachment_syncs
+        .retain(|_, (lid, doc_id)| !matches(lid, doc_id));
+    rt.engine
+        .drop_document_lanes(local_id.unwrap_or(""), Some(document_id));
+}
+
+/// Drops queued sync lanes for containers and documents removed by a remote
+/// delete/purge/emptyTrash workflow and marks the primary-document summary cache
+/// dirty for `WasmEngineState`.
+pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>(
+    host: &H,
+    rt: &mut crate::sync_runtime::WasmSyncRuntime,
+    purged_local_id: Option<&str>,
     payload: &Value,
 ) {
     let mut ids = StringSet::new();
@@ -193,10 +212,56 @@ pub(crate) fn on_remote_container_delete_purge_committed(
     if let Some(did) = payload.get("documentId").and_then(Value::as_str)
         && !did.is_empty()
     {
-        rt.pending_document_syncs
-            .retain(|_, (_, doc_id)| doc_id != did);
-        rt.pending_attachment_syncs
-            .retain(|_, (_, doc_id)| doc_id != did);
+        drop_purged_document_sync_entries(rt, purged_local_id, did);
+    }
+    if payload
+        .get("purgedDocumentCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0
+    {
+        let mut candidates: Vec<(String, String)> = rt
+            .engine
+            .tracked_document_lane_pairs(false)
+            .into_iter()
+            .map(|(_, lid, did)| (lid, did))
+            .collect();
+        for (lid, did) in rt
+            .pending_document_syncs
+            .values()
+            .chain(rt.pending_attachment_syncs.values())
+        {
+            let pair = (lid.clone(), did.clone());
+            if !candidates.contains(&pair) {
+                candidates.push(pair);
+            }
+        }
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let app_kind = rt.engine.config().app_kind.clone();
+        for (lid, did) in candidates {
+            let purged = tearleads_client::repos::checkpoints::get_document_purge_checkpoint(
+                &mut storage,
+                &did,
+            )
+            .is_ok_and(|cp| cp.is_some())
+                && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
+                    &mut storage,
+                    &did,
+                )
+                .is_ok_and(|orgs| orgs.is_empty())
+                && tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
+                    .is_ok_and(|doc| {
+                        doc.is_none_or(|doc| {
+                            matches!(
+                                doc.sync_failure,
+                                tearleads_client::repos::documents::DocumentSyncFailure::RemotelyPurged { .. }
+                            )
+                        })
+                    });
+            if purged {
+                drop_purged_document_sync_entries(rt, Some(&lid), &did);
+            }
+        }
     }
     rt.primary_doc_cache_dirty = true;
 }

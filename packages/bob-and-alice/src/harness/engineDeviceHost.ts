@@ -4,10 +4,15 @@ import {
   type BlobStore,
   createDirectEngineTransport,
   createEngineClient,
+  createEngineRuntimeShell,
   type EngineClient,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
+import {
+  listEngineDocumentFinalVoidUpdateIds,
+  renewSessionViaEngine,
+  resolveCanonicalApiOrigin,
+} from "@tearleads/client-sdk/engine-workflows";
 import { readEnrolledDeviceCryptoFromDb } from "./engineDeviceDb";
 import {
   flushEngineSyncControl,
@@ -282,6 +287,33 @@ function wireSyncErrorRecording(
       }
     }
   });
+}
+
+export function createDeviceRuntimeShell(input: {
+  readonly engine: EngineClient;
+  readonly online: boolean;
+  readonly origin: string;
+  readonly storage: EngineDeviceStorage;
+}): Tearleads {
+  const { engine, online, origin, storage } = input;
+  let shell!: Tearleads;
+  shell = createEngineRuntimeShell({
+    apiBaseUrl: storage.transport.origin,
+    blobStore: createEngineBackedBlobStore(engine),
+    identityTrustDomain: origin,
+    loadDocumentFinalVoidUpdateIds: (documentId) =>
+      listEngineDocumentFinalVoidUpdateIds(engine, documentId),
+    logger: {
+      log: () => undefined,
+      logError: (message, cause) => storage.errors.push({ cause, message }),
+    },
+    onSecurityIncident: (incident) => {
+      storage.incidents.push(incident);
+    },
+    onSessionExpired: async () => renewSessionViaEngine(engine, shell, origin),
+    online,
+  });
+  return shell;
 }
 
 export async function openDeviceEngineClient(

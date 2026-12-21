@@ -1,4 +1,3 @@
-import type { ApiClient } from "@tearleads/api-client";
 import {
   type DocumentHistoryVerification,
   type DocumentHistoryVerifiedRange,
@@ -13,126 +12,16 @@ import {
   EngineRemoteWorkflowError,
   ensureAuthenticatedEngineSyncSession,
   isPlainRecord,
+  listEngineDocumentFinalVoidUpdateIds,
   loadEngineDocumentSummary,
   openEngineDocumentHistoryFromSnapshot,
   parseSyncRefusalCode,
   readRecordField,
   runEngineRemoteContainerMutation,
 } from "@tearleads/client-sdk/engine-workflows";
-import type {
-  DocumentEditAttributionRangeResponse,
-  DocumentEditAttributionResponse,
-  DocumentEditAttributionSegmentResponse,
-} from "@tearleads/validators/response";
-import { readDeviceRows } from "./engineDeviceDb";
-import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
-
-const MAX_COMPACT_SEGMENTS = 2_000;
-const RANGE_PAGE_LIMIT = 500;
-const MAX_RANGES = 20_000;
 
 type DocumentInfoAttachment = DocumentInfo["attachments"][number];
 type DocumentInfoLocalDetails = DocumentInfo["local"];
-
-export function readFinalVoidUpdateIds(
-  deps: EngineAuthFacadeDeps,
-  documentId: string,
-): Set<string> {
-  const voids = new Set<string>();
-  const rows = readDeviceRows(
-    deps.storage.sql,
-    'SELECT "update_id", "stage", "attempts" FROM "document_void_updates" WHERE "app_kind" = \'documents\' AND "document_id" = ?',
-    [documentId],
-  );
-  for (const row of rows) {
-    if (typeof row !== "object" || row === null) continue;
-    const updateId = Reflect.get(row, "update_id");
-    const stage = Reflect.get(row, "stage");
-    const attempts = Reflect.get(row, "attempts");
-    if (typeof updateId !== "string") continue;
-    if (
-      stage === "loro_runtime" &&
-      (typeof attempts !== "number" || attempts < 3)
-    ) {
-      continue;
-    }
-    voids.add(updateId);
-  }
-  return voids;
-}
-
-function appendCompactSegment(
-  segments: DocumentEditAttributionSegmentResponse[],
-  range: DocumentEditAttributionRangeResponse,
-): boolean {
-  const next: DocumentEditAttributionSegmentResponse = {
-    authorityKind: range.authorityKind,
-    endCounter: range.endCounter,
-    peerId: range.peerId,
-    startCounter: range.startCounter,
-    writerKeyFingerprint: range.writerKeyFingerprint,
-    writerUserId: range.writerUserId,
-  };
-  const prev = segments.at(-1);
-  if (
-    prev &&
-    prev.endCounter === next.startCounter &&
-    prev.peerId === next.peerId &&
-    prev.writerUserId === next.writerUserId &&
-    prev.writerKeyFingerprint === next.writerKeyFingerprint &&
-    prev.authorityKind === next.authorityKind
-  ) {
-    prev.endCounter = next.endCounter;
-    return true;
-  }
-  if (segments.length >= MAX_COMPACT_SEGMENTS) return false;
-  segments.push(next);
-  return true;
-}
-
-export async function loadVoidFilteredEditAttribution(
-  deps: EngineAuthFacadeDeps,
-  apiClient: ApiClient,
-  documentId: string,
-): Promise<DocumentEditAttributionResponse | null> {
-  const voids = readFinalVoidUpdateIds(deps, documentId);
-  if (voids.size === 0) {
-    return apiClient.getDocumentEditAttribution(documentId);
-  }
-  const segments: DocumentEditAttributionSegmentResponse[] = [];
-  let cursor: string | null = null;
-  let revision: number | undefined;
-  let read = 0;
-  do {
-    const page = await apiClient.listDocumentEditAttributionRanges(documentId, {
-      cursor,
-      expectedRevision: revision,
-      limit: RANGE_PAGE_LIMIT,
-    });
-    if (!page || page.documentId !== documentId) return null;
-    revision = page.attributionRevision;
-    read += page.items.length;
-    const kept = page.items.filter((range) => !voids.has(range.updateId));
-    const complete = kept.every((range) =>
-      appendCompactSegment(segments, range),
-    );
-    if (!complete || (page.hasMore && read >= MAX_RANGES)) {
-      return {
-        attributionRevision: revision,
-        documentId,
-        segments,
-        truncated: true,
-      };
-    }
-    cursor = page.nextCursor;
-  } while (cursor !== null);
-  return {
-    attributionRevision: revision,
-    documentId,
-    segments,
-    truncated: false,
-  };
-}
 
 function collectLocalDocumentAttachments(
   blobRes: Awaited<ReturnType<EngineClient["dispatch"]>>,
@@ -190,7 +79,6 @@ function resolveLocalSyncStatus(
 export async function loadEngineLocalDocumentInfo(
   engine: EngineClient,
   localId: string,
-  voidUpdateCount: number,
 ): Promise<{
   readonly attachments: DocumentInfoAttachment[];
   readonly contentSnapshot: string | null;
@@ -201,6 +89,10 @@ export async function loadEngineLocalDocumentInfo(
     engine.dispatch({ method: "listPendingWrites" }),
     engine.dispatch({ input: { limit: 999 }, method: "listBlobInfo" }),
   ]);
+  const voidUpdateCount = summary?.documentId
+    ? (await listEngineDocumentFinalVoidUpdateIds(engine, summary.documentId))
+        .length
+    : 0;
   const pendingWrites =
     pendingRes.kind === "pendingWrites" ? pendingRes.result : null;
   const pendingUpdate =
