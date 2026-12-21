@@ -8,14 +8,11 @@ import {
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
-import * as DatabaseProvider from "../db/DatabaseProvider";
-import * as EngineProvider from "../engine/EngineProvider";
-import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
-import * as IdentityProvider from "../identity/IdentityProvider";
-import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
-import * as LogProvider from "../logging/LogProvider";
-import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
+import {
+  mockProviderSurroundings,
+  TEST_API_BASE_URL,
+} from "./cryptoSessionProvider.testFixtures";
 
 const restores: Array<() => void> = [];
 
@@ -47,44 +44,22 @@ function mountOverEngine() {
     },
   };
   const tearleads = createEngineRuntimeShell({
-    apiBaseUrl: "https://api.example.test",
+    apiBaseUrl: TEST_API_BASE_URL,
   });
   restores.push(() => tearleads.dispose());
   const renewExpired = spyOn(
     tearleads.session,
     "renewExpired",
   ).mockResolvedValue(true);
-  const spies = [
-    renewExpired,
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
-    spyOn(LogProvider, "useLog").mockReturnValue({
-      log: () => undefined,
-      logError: () => undefined,
+  restores.push(
+    () => renewExpired.mockRestore(),
+    ...mockProviderSurroundings({
+      client,
+      database: "idle",
+      identity: null,
+      tearleads,
     }),
-    spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue({
-      apiBaseUrl: "https://api.example.test",
-    } as ReturnType<typeof AppHostConfigProvider.useAppHostConfig>),
-    spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
-      client: null,
-      ensureIdentityReady: () => Promise.resolve(),
-      status: "idle",
-    } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(EngineProvider, "useOptionalEngineHost").mockReturnValue({
-      getHostSnapshot: () => null,
-      lifecycleSnapshot: { hasLifecycleOwner: false },
-      state: { client, status: "ready" },
-    } as unknown as EngineProvider.EngineHostContextValue),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      localIdentities: [],
-      signingFingerprint: null,
-      signingKeyPair: null,
-    } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
-    spyOn(LocalKeyringLockProvider, "useLocalKeyringLock").mockReturnValue({
-      createLocalKeyring: undefined,
-      isLocked: true,
-    } as ReturnType<typeof LocalKeyringLockProvider.useLocalKeyringLock>),
-  ];
-  for (const spy of spies) restores.push(() => spy.mockRestore());
+  );
 
   const view = render(<CryptoSessionProvider>{null}</CryptoSessionProvider>);
   return {
@@ -132,7 +107,7 @@ test("the app finishes a removed device's key rotation once it connects", async 
   // check is covered beside the SDK's binding.
   await waitFor(() =>
     expect(app.dispatched).toContainEqual({
-      identityTrustDomain: "https://api.example.test",
+      identityTrustDomain: TEST_API_BASE_URL,
       method: "getDeviceEnrollment",
       userId: "user-1",
     }),

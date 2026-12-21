@@ -161,6 +161,7 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
     next_links: &BTreeSet<String>,
     to_link: &BTreeSet<String>,
     proj_org: Option<String>,
+    is_uploaded: bool,
 ) -> Result<(Option<String>, StringMap<ContainerRecord>), EditingError> {
     let mut expected_org = proj_org;
     if expected_org.is_none() {
@@ -176,8 +177,14 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
     for cid in next_links {
         let ctr = get_container(storage, cid)?
             .ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
+        // A root made on this device has no organization until it is folded into
+        // the account's one. A document that had no folder yet may go there.
+        let is_local_birth_folder = !is_uploaded
+            && current_links.is_empty()
+            && ctr.organization_id.is_empty()
+            && ctr.server_created_at.is_none();
         if let Some(ref org) = expected_org {
-            if ctr.organization_id != *org {
+            if ctr.organization_id != *org && !is_local_birth_folder {
                 return Err(EditingError::InvalidInput(format!(
                     "cannot relink document across organizations ('{org}' vs '{}')",
                     ctr.organization_id
@@ -345,6 +352,21 @@ fn clear_foreign_create_failure_on_move<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn validate_next_links(is_synced: bool, next_links: &BTreeSet<String>) -> Result<(), EditingError> {
+    if next_links.is_empty() {
+        return Err(EditingError::InvalidInput(
+            "document must remain linked to at least one container".to_owned(),
+        ));
+    }
+    if !is_synced && next_links.len() > 1 {
+        return Err(EditingError::InvalidInput(
+            "cannot link an unsynced local-only document to multiple containers; sync the document first"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Applies a durable device-first document relink locally and queues/coalesces
 /// a `document.placement` intent when the document is synced.
 ///
@@ -376,17 +398,7 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
 
     let (next_links, to_link, to_unlink) = resolve_target_sets(&current_links, input);
-    if next_links.is_empty() {
-        return Err(EditingError::InvalidInput(
-            "document must remain linked to at least one container".to_owned(),
-        ));
-    }
-    if doc_row.document_id.is_none() && next_links.len() > 1 {
-        return Err(EditingError::InvalidInput(
-            "cannot link an unsynced local-only document to multiple containers; sync the document first"
-                .to_owned(),
-        ));
-    }
+    validate_next_links(doc_row.document_id.is_some(), &next_links)?;
 
     let (expected_org, target_records) = validate_relink_targets(
         storage,
@@ -394,6 +406,7 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &next_links,
         &to_link,
         proj.as_ref().and_then(|p| p.organization_id.clone()),
+        doc_row.document_id.is_some(),
     )?;
     let primary_container_id =
         resolve_relink_primary(input.target_container_id, existing_primary, &next_links)?;

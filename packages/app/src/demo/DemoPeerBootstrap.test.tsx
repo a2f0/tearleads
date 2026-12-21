@@ -63,6 +63,7 @@ function createRuntimeSnapshot(input: {
     },
     state: {
       containerId: rootContainerId,
+      documentContainerId: rootContainerId,
       online: true,
     },
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>;

@@ -306,12 +306,16 @@ test("server root acknowledgements survive encrypted session restore", async () 
     });
     sdk.session.setContext(restored);
     expect(sdk.session.containerId).toBe("container-root");
-    expect(sdk.runtime.input().auth.rootContainerId).toBe("server-root");
+    expect(sdk.session.snapshot.rootAcknowledgments).toEqual(
+      context.rootAcknowledgments,
+    );
+    // It counts again only once the engine has confirmed it.
+    expect(sdk.runtime.input().auth.rootContainerId).toBeNull();
     sdk.session.setContext({
       organizationId: "org-root",
       containerId: "forged-listed-root",
     });
-    expect(sdk.runtime.input().auth.rootContainerId).toBe("server-root");
+    expect(sdk.runtime.input().auth.rootContainerId).toBeNull();
   } finally {
     sdk.dispose();
   }

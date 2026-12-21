@@ -29,29 +29,16 @@ export interface EngineContainerOpsContext {
   readonly refreshLocalContainers: () => Promise<void>;
 }
 
+/** System folders are made in a root the engine verified, or a local one. */
 function resolveSystemContainerRootTarget(
   nodes: ReadonlyArray<ContainerNode>,
   runtime: ContainerContentsStoreRuntime,
 ): { readonly organizationId: string; readonly parentId: string } | null {
-  const preferredRootId =
-    runtime.state.containerId ?? runtime.auth.rootContainerId;
-  const preferredOrgId =
-    runtime.auth.organizationId ?? runtime.auth.defaultOrganizationId;
-  const rootById = preferredRootId
-    ? nodes.find((node) => node.id === preferredRootId)
-    : undefined;
-  const rootNode =
-    rootById ??
-    nodes.find(
-      (node) =>
-        node.parentId === null &&
-        (!preferredOrgId || node.organizationId === preferredOrgId),
-    ) ??
-    nodes.find((node) => node.parentId === null);
-  const parentId = rootNode?.id ?? preferredRootId;
-  const organizationId = rootNode?.organizationId ?? preferredOrgId ?? "";
-  if (!parentId) return null;
-  return { organizationId, parentId };
+  const parentId = runtime.state.documentContainerId ?? null;
+  const root = nodes.find((node) => node.id === parentId);
+  return parentId === null || !root
+    ? null
+    : { organizationId: root.organizationId, parentId };
 }
 
 function isLocalOnlySummary(summary: EngineWasmContainerSummary): boolean {
@@ -233,7 +220,11 @@ export async function ensureEngineSystemContainer(
   try {
     if (!ctx.getReady()) await ctx.refreshLocalContainers();
     const runtime = ctx.getRuntime();
-    const target = resolveSystemContainerRootTarget(ctx.getNodes(), runtime);
+    let target = resolveSystemContainerRootTarget(ctx.getNodes(), runtime);
+    if (!target && runtime.state.documentContainerId) {
+      await ctx.refreshLocalContainers();
+      target = resolveSystemContainerRootTarget(ctx.getNodes(), runtime);
+    }
     if (!target) return null;
     const deferRemoteSync = options?.deferRemoteSync === true;
     const userId = runtime.auth.userId ?? undefined;

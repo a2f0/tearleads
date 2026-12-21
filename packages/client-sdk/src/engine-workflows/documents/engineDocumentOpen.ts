@@ -12,6 +12,7 @@ import type {
 } from "./engineDocumentSessionMachine";
 import { normalizeInitialFields } from "./engineDocumentStoreHelpers";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
+import { fileDocumentWhenFolderIsKnown } from "./engineUnfiledDocuments";
 
 export function buildOpenSessionParams(
   localId: string,
@@ -87,6 +88,7 @@ export async function runEngineOpenSessionEffect(input: {
   const { applySessionSnapshot, client, dispatchEvent, localId, requestId } =
     input;
   const { state } = input;
+  const { organizationId } = state.runtime.auth;
   const reopening =
     state.sessionState.status === "opening" && state.sessionState.reopening;
   try {
@@ -101,6 +103,13 @@ export async function runEngineOpenSessionEffect(input: {
     if (response.kind !== "documentSessionSnapshot") {
       dispatchEvent({ cause: "refused", requestId, type: "open-failed" });
       return;
+    }
+    if (response.snapshot.created === true && !response.snapshot.containerId) {
+      fileDocumentWhenFolderIsKnown(
+        client,
+        { localId, organizationId },
+        (message, error) => state.runtime.util.logError?.(message, error),
+      );
     }
     const stillWantsOpen =
       state.sessionState.status === "opening" &&

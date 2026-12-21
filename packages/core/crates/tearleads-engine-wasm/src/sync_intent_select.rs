@@ -21,11 +21,14 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::refused_moves::wake_refused_folder_moves;
+use tearleads_engine::sync::session_root::{
+    RootAuthority, RootCheck, root_refusal_code, verify_organization_root,
+};
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::sync_effects::IntentReplayOpState;
 pub(crate) use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
-use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_intent_roots::ReplayWorkItem;
 use crate::sync_runtime::WasmSyncRuntime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +39,15 @@ pub(crate) enum ReplayFollowup {
 }
 
 pub(crate) const MAX_INTENT_SCAN: usize = 4_096;
+
+/// Replay result for a folder whose history proves that it is not the target.
+fn refused_target(err: &SyncError, target_id: &str) -> Value {
+    json_obj! {
+        "outcome": "rejected_reconcile_target",
+        "rejectedTargetId": target_id,
+        "refusalCode": root_refusal_code(err),
+    }
+}
 
 fn encode_move_replay_outcome(out: ContainerMoveReplayOutcome) -> Value {
     match out {
@@ -139,6 +151,42 @@ where
                 json_obj! { "outcome": "create_conflict" }
             }
         })
+    }
+
+    /// Verifies the root a sign-in or the folder list named. A folder that the
+    /// server does not hand out is left alone until the next sign-in or a switch
+    /// to its organization, so that it cannot hold up the other work on this lane.
+    /// Any other failed read is an error, and the check is repeated.
+    fn verify_root(
+        &mut self,
+        root_id: &str,
+        organization_id: &str,
+        own: bool,
+    ) -> Result<Value, SyncError> {
+        let user_id = self.exec.author().signer_user_id.clone();
+        let authority = if own {
+            RootAuthority::Owner(&user_id)
+        } else {
+            RootAuthority::FirstVerified
+        };
+        match verify_organization_root(
+            self.exec,
+            self.tx,
+            self.client,
+            self.held,
+            root_id,
+            organization_id,
+            authority,
+            self.now_iso,
+        ) {
+            Ok(RootCheck::Verified) => Ok(json_obj! { "outcome": "verified_root" }),
+            Ok(RootCheck::Unavailable) => Ok(json_obj! {
+                "outcome": "root_unavailable",
+                "rejectedTargetId": root_id,
+            }),
+            Err(err) if root_refusal_code(&err).is_some() => Ok(refused_target(&err, root_id)),
+            Err(err) => Err(err),
+        }
     }
 
     fn replay_local_intent(
@@ -258,6 +306,11 @@ where
         now_iso,
     };
     match work {
+        ReplayWorkItem::VerifyOrganizationRoot {
+            root_id,
+            organization_id,
+            own,
+        } => ctx.verify_root(root_id, organization_id, *own),
         ReplayWorkItem::ReconcileLocalRoot {
             local_root_id,
             remote_root_id,
@@ -273,10 +326,9 @@ where
             ctx.now_iso,
         ) {
             Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_root" }),
-            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json_obj! {
-                "outcome": "rejected_reconcile_target",
-                "rejectedTargetId": remote_root_id.as_str(),
-            }),
+            Err(err) if root_refusal_code(&err).is_some() => {
+                Ok(refused_target(&err, remote_root_id))
+            }
             Err(err) => Err(err),
         },
         ReplayWorkItem::ReconcileLocalSystemContainer {
@@ -298,10 +350,9 @@ where
             ctx.now_iso,
         ) {
             Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_system" }),
-            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json_obj! {
-                "outcome": "rejected_reconcile_target",
-                "rejectedTargetId": remote_container_id.as_str(),
-            }),
+            Err(err) if root_refusal_code(&err).is_some() => {
+                Ok(refused_target(&err, remote_container_id))
+            }
             Err(err) => Err(err),
         },
         ReplayWorkItem::Intent(intent) => ctx.replay_local_intent(intent, adopt_hydrated),
@@ -373,14 +424,14 @@ impl WasmSyncRuntime {
         } else {
             false
         };
-        self.clear_adoption_retry_backoff();
+        let cleared_backoff = self.clear_adoption_retry_backoff();
         self.engine.scheduler_mut().retry_failed_lanes_first();
         self.engine.realtime_mut().clear_reconnect_backoff();
         if manual_retry {
             self.session_renewal
                 .apply(crate::session_renewal::SessionEvent::RetryNow);
         }
-        if manual_retry || woken > 0 || woken_moves {
+        if manual_retry || woken > 0 || woken_moves || cleared_backoff {
             self.engine.request_local_intents_replay();
         }
         Ok(())
@@ -409,82 +460,5 @@ impl WasmSyncRuntime {
         self.engine.scheduler_mut().clear_backoff("struct:intents");
         self.engine.request_local_intents_replay();
         Ok(())
-    }
-
-    pub(crate) fn clear_adoption_retry_backoff(&mut self) {
-        self.adoption_retry_state.clear();
-        self.refused_move_retry_state.clear();
-    }
-
-    pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {
-        self.adoption_retry_state
-            .get(subject_id)
-            .map(|r| r.retry_at_ms)
-    }
-
-    pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) -> u64 {
-        let prev = self
-            .adoption_retry_state
-            .get(subject_id)
-            .map_or(0_u8, |r| r.attempts);
-        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
-        let retry_at_ms = now_ms.saturating_add(delay);
-        self.adoption_retry_state.insert(
-            subject_id.to_owned(),
-            crate::sync_runtime::AdoptionRetry {
-                attempts: prev.saturating_add(1).min(5),
-                retry_at_ms,
-            },
-        );
-        retry_at_ms
-    }
-
-    pub(crate) fn defer_adoption_retry_until(&mut self, subject_id: &str, min_retry_at_ms: u64) {
-        if let Some(entry) = self.adoption_retry_state.get_mut(subject_id) {
-            entry.retry_at_ms = entry.retry_at_ms.max(min_retry_at_ms);
-        }
-    }
-
-    pub(crate) fn earliest_adoption_retry_after(&self) -> Option<u64> {
-        self.adoption_retry_state
-            .values()
-            .map(|r| r.retry_at_ms)
-            .min()
-    }
-
-    pub(crate) fn clear_adoption_retry_for(&mut self, subject_id: &str) {
-        self.adoption_retry_state.remove(subject_id);
-    }
-
-    pub(crate) fn defer_or_schedule_refused_adoption(
-        &mut self,
-        next: Option<&ReplayWorkItem>,
-        now_ms: u64,
-    ) -> bool {
-        let min_retry = now_ms.saturating_add(2_000);
-        if let Some(work) = next {
-            let Some(next_id) = self.adoption_retry_subject_id(work) else {
-                return false;
-            };
-            self.defer_adoption_retry_until(&next_id, min_retry);
-        }
-        let wakeup = self
-            .earliest_adoption_retry_after()
-            .unwrap_or(min_retry)
-            .max(min_retry);
-        self.engine.request_local_intents_replay_after(wakeup);
-        true
-    }
-
-    pub(crate) fn adoption_retry_subject_id(&self, work: &ReplayWorkItem) -> Option<String> {
-        match work {
-            ReplayWorkItem::Intent(i)
-                if i.lane == LocalIntentLane::ContainerCreate
-                    && self.adoption_retry_state.contains_key(&i.subject_id) =>
-            {
-                Some(i.subject_id.clone())
-            }
-            _ => None,
-        }
     }
 }

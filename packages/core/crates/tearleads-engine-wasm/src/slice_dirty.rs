@@ -235,7 +235,9 @@ pub(crate) fn dirty_slices_for_command(
                 SliceId::SystemMonitor,
             ]
         }
-        "setIdentityAccountBinding" => vec![SliceId::Runtime, SliceId::SystemMonitor],
+        "setIdentityAccountBinding" => {
+            vec![SliceId::Runtime, SliceId::Explorer, SliceId::SystemMonitor]
+        }
         "recordSecurityIncident" => vec![SliceId::SystemMonitor],
         "dismissLocalSyncNotice"
             if result.get("dismissed").and_then(Value::as_bool) == Some(true) =>

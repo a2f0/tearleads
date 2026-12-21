@@ -23,6 +23,7 @@ export function usePaneLockMenuAction(onClose: () => void) {
       defaultOrganizationId: null,
       isAuthenticated: false,
       isRoot: false,
+      localRoot: null,
       organizationId: null,
       userId: null,
     });

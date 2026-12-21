@@ -303,16 +303,8 @@ fn exec_login<H: EngineHostCallbacks>(
     if *use_enrolled_device_key {
         follow_device_head(ctx, &authed);
     }
-    if let (Some(org_id), Some(root_id)) = (
-        authed.organization_id.as_ref(),
-        authed.root_container_id.as_ref(),
-    ) {
-        scratch.authenticated_root = Some((
-            authed.session.user_id.clone(),
-            org_id.clone(),
-            root_id.clone(),
-        ));
-    }
+    let root_container_id =
+        scratch.accept_root(ctx.storage, ctx.client.api_origin(), &authed, ctx.now_iso)?;
     if install_session.unwrap_or(true) {
         scratch.session_transition = AuthSessionTransition::install(
             &authed,
@@ -331,7 +323,7 @@ fn exec_login<H: EngineHostCallbacks>(
             "token": authed.session.token,
             "wsTicket": ws_ticket,
             "organizationId": authed.organization_id,
-            "rootContainerId": authed.root_container_id,
+            "rootContainerId": root_container_id,
             "isRoot": authed.is_root,
             "twoFactorDeviceToken": authed.two_factor_device_token,
             "userDeviceHeadVersion": authed.user_device_head_version,
@@ -398,16 +390,12 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
             Vec::new(),
         )),
         SeedPhraseRecoveryOutcome::Recovered(rec) => {
-            if let (Some(org_id), Some(root_id)) = (
-                rec.authenticated.organization_id.as_ref(),
-                rec.authenticated.root_container_id.as_ref(),
-            ) {
-                scratch.authenticated_root = Some((
-                    rec.authenticated.session.user_id.clone(),
-                    org_id.clone(),
-                    root_id.clone(),
-                ));
-            }
+            let root_container_id = scratch.accept_root(
+                ctx.storage,
+                ctx.client.api_origin(),
+                &rec.authenticated,
+                ctx.now_iso,
+            )?;
             if install_session.unwrap_or(true) {
                 scratch.session_transition = AuthSessionTransition::install(
                     &rec.authenticated,
@@ -428,7 +416,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
                     "token": rec.authenticated.session.token,
                     "wsTicket": ws_ticket,
                     "organizationId": rec.authenticated.organization_id,
-                    "rootContainerId": rec.authenticated.root_container_id,
+                    "rootContainerId": root_container_id,
                     "isRoot": rec.authenticated.is_root,
                     "twoFactorDeviceToken": rec.authenticated.two_factor_device_token,
                     "chainVersion": rec.chain_version,

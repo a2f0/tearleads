@@ -396,6 +396,7 @@ where
     persist_organization_bootstrap(
         storage,
         &OrgBootstrapPersistInput {
+            founder_user_id: input.user_id,
             organization_id: &response.organization_id,
             policies: &[
                 &bundle.admin_policy,

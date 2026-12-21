@@ -53,7 +53,7 @@ test("derives user system containers once per identity and organization for all 
   spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
     () =>
       ({
-        state: { containerId: "root" },
+        state: { containerId: "root", documentContainerId: "root" },
         auth: { organizationId },
         crypto: { signingKeyPair: { signingPrivateKey } },
       }) as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>,
@@ -363,7 +363,7 @@ test("derives identical v2 Contacts slot before and after key-epoch rotation (ne
           signingKeyPair: null,
           userEncryptionSecretKeys,
         },
-        state: { containerId: "root-1" },
+        state: { containerId: "root-1", documentContainerId: "root-1" },
       }) as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>,
   );
   spyOn(TearleadsProvider, "useTearleads").mockReturnValue({

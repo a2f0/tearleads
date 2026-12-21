@@ -49,6 +49,7 @@ function appData(): RuntimeSnapshot {
     },
     state: {
       containerId: "root-container-id",
+      documentContainerId: "root-container-id",
     },
   } as RuntimeSnapshot;
 }

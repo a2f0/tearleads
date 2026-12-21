@@ -12,10 +12,10 @@ create a decoy.
 | --- | --- |
 | `SelectView` / `PreserveSessionAcknowledgment` | [`restoreSessionRoots`](../../../packages/client-sdk/src/client/session/sessionRootAuthority.ts) and [`mergeSessionContext`](../../../packages/client-sdk/src/client/session/sessionContext.ts) preserve identity-bound acknowledgements independently of view selections |
 | `Hydrate` / `VerifyDestination` | [`fetch_and_verify_container_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs) and [`verify_container_writer_projection`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify.rs) verify the projection and read its signed fields |
-| `MergeRoot` / `RequireSessionRoot` / `RequireRootScope` | [`select_local_container_reconciliation`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs) checks the session root binding before [`reconcile_local_root_container`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs) verifies the signed organization and root topology via [`verify_root_reconciliation_target`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs) |
+| `MergeRoot` / `RequireSessionRoot` / `RequireRootScope` | [`select_root_work`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_roots.rs) checks the session root binding before [`reconcile_local_root_container`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs) verifies the signed organization and root topology via [`verify_root_reconciliation_target`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs) |
 | `MergeRoot` / `RequireRootCreator` | `verify_root_reconciliation_target` and [`verify_system_reconciliation_target`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs) walk the verified container manifest history via [`trace_create_manifest_signer`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs) and require the epoch-1 create of the root (and system child) to be signed by the session user before [`reconcile_local_root_container`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs) or [`reconcile_local_system_container`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs) folds local data |
 | Local destination lookup and restart self-healing (boundary assumption) | [`commit_verified_reconciliation`](../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs) persists verified root and system bindings to `verified_session_roots` via [`upsert_verified_session_root`](../../../packages/core/crates/tearleads-client/src/repos/containers.rs) exclusively after full cryptographic verification; [`WasmSyncRuntime.refresh_root_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_root_refresh_runtime.rs) and [`WasmSyncRuntime.on_parent_lane_completed`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_root_refresh_runtime.rs) drive root and root-child lane listings on refresh and startup |
-| `Login` / `RefuseRootSwap` | [`acknowledgedSessionRoot`](../../../packages/client-sdk/src/client/session/sessionRootAuthority.ts) and `restoreSessionRoots` bind per-organization acknowledged roots to the active signing fingerprint and user, while [`exec_login`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_auth_login.rs) records the authenticated root binding for `select_local_container_reconciliation` and `reconcile_local_root_container` refuses any target whose verified creator or organization disagrees |
+| `Login` / `RefuseRootSwap` | [`accept_served_root`](../../../packages/core/crates/tearleads-engine/src/sync/session_root.rs) compares the root a sign-in, renewal, recovery, or pairing names with the verified one, keeps the verified one, and records an incident; [`verify_organization_root`](../../../packages/core/crates/tearleads-engine/src/sync/session_root.rs) is the only other writer, after the signed history passed. [`acknowledgeSessionRoot`](../../../packages/client-sdk/src/client/session/sessionRootAuthority.ts) takes the engine's answer alone, and `restoreSessionRoots` binds stored roots to the active signing fingerprint and user |
 | `RestoreBackup` / `PreserveAcknowledgmentsOnRestore` | `prepareForRestoreReload` rewrites the session with [`restoreReloadCryptoSessionContext`](../../../packages/app/src/providers/crypto/localCryptoSessionPersistence.ts), signed out but keeping its acknowledgements (from the saved record when the live session has not loaded it), and [`clearRestoredLocalCaches`](../../../packages/app/src/providers/db/clearRestoredLocalCaches.ts) leaves sessions in place |
 | `MoveDestination` / `PreserveDestinationIdentity` | [`verifyContainerAccessManifest`](../../../packages/crypto/src/keying/containerAccess/containerAccess.ts), answered by the Rust core's [move rule](../../../packages/core/crates/tearleads-core/src/keying/container/grants/change.rs), forbids moves of roots and system containers |
 | `UseSystem` / `RequireSystemScope` | [`ensure_system_container`](../../../packages/core/crates/tearleads-engine/src/editing/container_mutations.rs) and [`find_existing_system_container`](../../../packages/core/crates/tearleads-engine/src/editing/container_mutations.rs) (called by [`ensureEngineSystemContainer`](../../../packages/client-sdk/src/engine-workflows/containers/engineSystemContainerOps.ts)) select the authenticated slot in the active organization and acknowledged root |
@@ -60,32 +60,35 @@ organization/metadata binding, durable restart roles, and cache eviction are
 covered by runtime tests, not by this model.
 
 Session root acknowledgements are stored separately from the local root
-awaiting reconciliation. The first login for an organization records the
-acknowledgement; reconciliation updates the view after moving local document
-references. Local bootstrap and view selection cannot replace the
-acknowledgement. Encrypted session persistence retains the per-organization
-acknowledgements under the signing fingerprint, and a backup restore keeps
-them: it rewrites the session signed out, with no pinned root, before reloading
-(`RestoreBackup`; the negative control `restore-clears-root-acknowledgements`
-reproduces a restore that clears them). Before the live session has loaded
-the saved record, the rewrite reads that record instead. A rewrite that fails,
-or waits more than five seconds behind a stalled session write, drops the record
-and logs why. That failure path is the negative control's restore and is not
-part of the checked configuration. Registration and organization creation also
-record server acknowledgements; organization switching selects among them
-without trusting listing roots.
+awaiting reconciliation. The model takes the root of a first login as given. The
+client is stricter: it acknowledges that root only once the engine has verified
+it, and new documents go to the local root until then. Reconciliation updates
+the view after moving local document references. Local bootstrap and view
+selection cannot replace the acknowledgement. Encrypted session persistence
+retains the per-organization acknowledgements under the signing fingerprint, and
+a backup restore keeps them: it rewrites the session signed out, with no pinned
+root, before reloading (`RestoreBackup`; the negative control
+`restore-clears-root-acknowledgements` reproduces a restore that clears them).
+Before the live session has loaded the saved record, the rewrite reads that
+record instead. A rewrite that fails, or waits more than five seconds behind a
+stalled session write, drops the record and logs why. That failure path is the
+negative control's restore and is not part of the checked configuration.
+Registration and organization creation record the root that the device has just
+signed; organization switching selects among verified roots without trusting
+listing roots.
 
-The login response is unsigned, so two further rules bind the root it names.
-A later login may repeat an organization's acknowledged root or report it
-purged (null), the only transitions an honest server produces, but a different
-root id for an already acknowledged organization is refused and recorded as a
-security incident; a purged organization never regrows a root. Independently,
-the acknowledged root only becomes the pre-login merge target when its verified
-epoch-1 `container.create` was signed by the session user: every acknowledged
-organization was created by that user, whose device signed the root, so a root
-created by anyone else is a substitution however it is granted. The lineage is
-already verified when the [head](../../../docs/glossary/sync.md#head) is, and the
-creator check also runs on cached role reuse. The model keeps
+The login response is unsigned, so two further rules bind the root it names. A
+different root id for an organization whose root is known is refused and recorded
+as a security incident, once for each folder. Independently, a root of the
+user's own organization is acknowledged, and becomes the pre-login merge target,
+only when its verified epoch-1 `container.create` was signed by the session user,
+whose identity this device pinned from its own keys. The user's device signed
+that root, so one created by anyone else is a substitution however it is
+granted. The signer is checked in the state the event cites, so a device removed
+since still counts. The root of an organization that somebody else may have
+founded is taken from the first projection that verifies, and then kept. The
+lineage is already verified when the [head](../../../docs/glossary/sync.md#head)
+is, and the creator check also runs on cached role reuse. The model keeps
 `rootCreatorIsUser` as an unconstrained boolean and `Login` as a free action;
 the negative controls flip each rule alone.
 

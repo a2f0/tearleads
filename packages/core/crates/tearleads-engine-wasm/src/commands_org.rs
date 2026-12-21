@@ -117,7 +117,7 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
         sync.engine
             .load_organization_pauses(current.paused.clone(), current.resume_resets.clone());
         if !paused {
-            sync.clear_adoption_retry_backoff();
+            let _ = sync.clear_adoption_retry_backoff();
             let mut rng = crate::host_bridge::HostRng::new(host);
             sync.enqueue_durable_pending_syncs(&mut storage, &mut rng, false);
             sync.engine.request_container_crawl(None);

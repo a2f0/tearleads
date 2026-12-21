@@ -19,7 +19,6 @@ import {
   unsavedInputOf,
   unsavedReasonOf,
 } from "./engineDocumentStoreState";
-
 import { attachEngineDocumentSubscriptions } from "./engineDocumentSubscriptions";
 import { showTypedFields } from "./engineDocumentTypedFields";
 
@@ -81,7 +80,8 @@ function applyEngineSessionSnapshotToState(
   state.unsavedLocalEdits = session.unsavedLocalEdits;
   state.config.deferInitialUpdate = session.deferInitialUpdate;
   if (session.documentId) state.config.documentId = session.documentId;
-  if (session.containerId) state.config.containerId = session.containerId;
+  // Null as well: the folder that the page named was only for a new document.
+  state.config.containerId = session.containerId;
   const activeSlots = new Set(session.attachments.map((att) => att.slotId));
   const nextStorageKeys: Record<string, string> = {};
   for (const [slotId, storageKey] of Object.entries(state.storageKeysBySlot)) {

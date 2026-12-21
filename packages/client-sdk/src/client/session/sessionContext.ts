@@ -1,4 +1,7 @@
-import { restoreSessionRoots } from "./sessionRootAuthority";
+import {
+  restoreSessionRoots,
+  takeEngineRootAcknowledgments,
+} from "./sessionRootAuthority";
 import type { SessionContext, SessionSnapshot } from "./sessionTypes";
 
 function mergedUserId(
@@ -53,14 +56,52 @@ function mergedSignInRefusal(
   return previous.signInRefusal;
 }
 
+/**
+ * The engine answers for one user and one organization. Once the session has
+ * another, its answer no longer counts, and above all not an answer of "none".
+ */
+function mergedLocalRoot(
+  previous: SessionSnapshot,
+  context: SessionContext,
+  next: Pick<
+    SessionSnapshot,
+    "defaultOrganizationId" | "organizationId" | "userId"
+  >,
+): SessionSnapshot["localRoot"] {
+  if ("localRoot" in context) return context.localRoot ?? null;
+  return next.userId === previous.userId &&
+    next.organizationId === previous.organizationId &&
+    next.defaultOrganizationId === previous.defaultOrganizationId
+    ? previous.localRoot
+    : null;
+}
+
+function localRootsEqual(
+  previous: SessionSnapshot["localRoot"],
+  next: SessionSnapshot["localRoot"],
+): boolean {
+  return (
+    previous?.containerId === next?.containerId &&
+    previous?.signingFingerprint === next?.signingFingerprint
+  );
+}
+
 export function mergeSessionContext(
   previous: SessionSnapshot,
   context: SessionContext,
   signingFingerprint: string | null,
 ): SessionSnapshot {
   const userId = mergedUserId(previous, context);
+  const defaultOrganizationId =
+    "defaultOrganizationId" in context
+      ? (context.defaultOrganizationId ?? null)
+      : previous.defaultOrganizationId;
+  const organizationId =
+    "organizationId" in context
+      ? (context.organizationId ?? null)
+      : previous.organizationId;
   const rootAcknowledgments = restoreSessionRoots(
-    previous.rootAcknowledgments,
+    takeEngineRootAcknowledgments(context) ?? previous.rootAcknowledgments,
     context.rootAcknowledgments,
     signingFingerprint,
     userId,
@@ -77,16 +118,15 @@ export function mergeSessionContext(
       "containerId" in context
         ? (context.containerId ?? null)
         : previous.containerId,
-    defaultOrganizationId:
-      "defaultOrganizationId" in context
-        ? (context.defaultOrganizationId ?? null)
-        : previous.defaultOrganizationId,
+    defaultOrganizationId,
     isAuthenticated,
+    localRoot: mergedLocalRoot(previous, context, {
+      defaultOrganizationId,
+      organizationId,
+      userId,
+    }),
     isRoot: "isRoot" in context ? (context.isRoot ?? false) : previous.isRoot,
-    organizationId:
-      "organizationId" in context
-        ? (context.organizationId ?? null)
-        : previous.organizationId,
+    organizationId,
     pendingInitialSignIn: mergedPendingInitialSignIn(
       previous,
       context,
@@ -110,6 +150,7 @@ export function sessionSnapshotsEqual(
     previous.rootAcknowledgments === next.rootAcknowledgments &&
     previous.authToken === next.authToken &&
     previous.containerId === next.containerId &&
+    localRootsEqual(previous.localRoot, next.localRoot) &&
     previous.defaultOrganizationId === next.defaultOrganizationId &&
     previous.isAuthenticated === next.isAuthenticated &&
     previous.isRoot === next.isRoot &&
@@ -128,6 +169,7 @@ export function emptySessionSnapshot(): SessionSnapshot {
     containerId: null,
     defaultOrganizationId: null,
     isAuthenticated: false,
+    localRoot: null,
     isRoot: false,
     organizationId: null,
     pendingInitialSignIn: false,

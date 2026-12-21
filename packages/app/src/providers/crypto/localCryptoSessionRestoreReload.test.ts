@@ -109,7 +109,7 @@ test("a restore reload signs out and unpins the root but keeps acknowledgements"
   });
   if (!restored) throw new Error("expected the restore-reload record");
 
-  // The acknowledged root still governs the organization after the restore.
+  // The stored root survives, and no folder named meanwhile takes its place.
   const sdk = createEngineRuntimeShell({
     blobStoreFactory: () => createMemoryBlobStore(),
   });
@@ -124,7 +124,10 @@ test("a restore reload signs out and unpins the root but keeps acknowledgements"
       organizationId: "org-1",
       containerId: "forged-listed-root",
     });
-    expect(sdk.runtime.input().auth.rootContainerId).toBe("server-root");
+    expect(sdk.session.snapshot.rootAcknowledgments).toEqual(
+      context.rootAcknowledgments,
+    );
+    expect(sdk.runtime.input().auth.rootContainerId).toBeNull();
   } finally {
     sdk.dispose();
   }

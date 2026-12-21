@@ -28,7 +28,10 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
-import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
+import {
+  useTearleadsExternalStoreSnapshot,
+  useTearleadsExternalValue,
+} from "../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import {
@@ -39,6 +42,7 @@ import {
 import type { ContactsStore } from "./contactStore";
 import {
   resolveContactsProjectionRootContainerId,
+  useContactsContainerHeldWhileTransitioning,
   useContactsSlotHeldWhileDeriving,
 } from "./contactsSystemSlot";
 import type { ContactsContextValue } from "./types";
@@ -116,20 +120,33 @@ function resolveContactsContainer(input: {
 function useContactsSystemContainerResolution(input: {
   appData: RuntimeSnapshot;
   nodes: Parameters<typeof resolveContactsContainer>[0]["nodes"];
+  pendingInitialSignIn: boolean;
 }) {
-  const { appData, nodes } = input;
+  const { appData, nodes, pendingInitialSignIn } = input;
   const systemContainers = useUserSystemContainers();
   const contactsSystemContainer = findUserSystemContainer(
     systemContainers,
     "contacts",
   );
+  // Contacts is a personal system container. Activating a custom org changes
+  // the tree runtime, but the Contacts projection must stay on the
+  // authoritative default org.
+  const projectionOrganizationId = appData.auth.isAuthenticated
+    ? (appData.auth.defaultOrganizationId ?? null)
+    : appData.auth.organizationId;
+  const resolvedRootContainerId = appData.auth.isAuthenticated
+    ? resolveContactsProjectionRootContainerId({
+        activeOrganizationId: appData.auth.organizationId,
+        activeRootContainerId: appData.state.documentContainerId,
+        nodes,
+        projectionOrganizationId,
+      })
+    : appData.state.documentContainerId;
   const contactsSystemSlot = resolveActiveUserSystemContainerSlot(
     nodes,
     contactsSystemContainer,
-    appData.auth.isAuthenticated
-      ? (appData.auth.defaultOrganizationId ?? null)
-      : appData.auth.organizationId,
-    appData.state.containerId,
+    projectionOrganizationId,
+    resolvedRootContainerId,
     { allowLegacyPersonalContacts: true },
   );
   // Hold the displayed slot while the derived slot transitions; folder creation
@@ -139,14 +156,8 @@ function useContactsSystemContainerResolution(input: {
     identity: appData.crypto.signingFingerprint,
     systemSlot: contactsSystemSlot,
   });
-  const contactsContainer = useMemo(() => {
-    // Contacts is a personal system container. Activating a custom org changes
-    // the tree runtime, but the Contacts projection must stay on the
-    // authoritative default org.
-    const organizationId = appData.auth.isAuthenticated
-      ? (appData.auth.defaultOrganizationId ?? null)
-      : appData.auth.organizationId;
-    if (appData.auth.isAuthenticated && !organizationId) {
+  const resolvedContactsContainer = useMemo(() => {
+    if (appData.auth.isAuthenticated && !projectionOrganizationId) {
       return {
         canWrite: false,
         id: null,
@@ -155,29 +166,27 @@ function useContactsSystemContainerResolution(input: {
       };
     }
 
-    const rootContainerId = appData.auth.isAuthenticated
-      ? resolveContactsProjectionRootContainerId({
-          activeOrganizationId: appData.auth.organizationId,
-          activeRootContainerId: appData.state.containerId,
-          nodes,
-          projectionOrganizationId: organizationId,
-        })
-      : appData.state.containerId;
-
     return resolveContactsContainer({
       nodes,
-      organizationId,
-      rootContainerId,
+      organizationId: projectionOrganizationId,
+      rootContainerId: resolvedRootContainerId,
       systemSlot: shownContactsSystemSlot,
     });
   }, [
     appData.auth.isAuthenticated,
-    appData.auth.defaultOrganizationId,
-    appData.auth.organizationId,
-    appData.state.containerId,
+    projectionOrganizationId,
+    resolvedRootContainerId,
     shownContactsSystemSlot,
     nodes,
   ]);
+  const contactsContainer = useContactsContainerHeldWhileTransitioning({
+    container: resolvedContactsContainer,
+    holding:
+      (appData.auth.isAuthenticated || pendingInitialSignIn) &&
+      resolvedContactsContainer.id === null,
+    identity: appData.crypto.signingFingerprint,
+    nodes,
+  });
 
   const trashSystemSlot = contactsContainer.organizationId
     ? deriveOrganizationTrashSystemSlot(contactsContainer.organizationId)
@@ -243,9 +252,15 @@ function useContactsTrashResolver(input: {
   );
 }
 
+const noopSubscribe = () => () => undefined;
+
 export function ContactsProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
   const appData = useTearleadsRuntime();
+  const pendingInitialSignIn = useTearleadsExternalValue(
+    tearleads.session?.subscribe ?? noopSubscribe,
+    () => tearleads.session?.snapshot?.pendingInitialSignIn === true,
+  );
   const containerContentsRuntime = useRuntimeScopedMemo(
     () => tearleads.containerContents.workflowRuntime(),
     [tearleads],
@@ -259,13 +274,15 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     useContactsSystemContainerResolution({
       appData,
       nodes: containerContentsSnapshot.nodes,
+      pendingInitialSignIn,
     });
   const { engineClient, engineSlice } = useContactsEngineState({
     contactsContainerId: contactsContainer.id,
     containerContentsReady: containerContentsSnapshot.ready,
   });
   const resolveTrashContainerForDocument = useContactsTrashResolver({
-    activeRootContainerId: containerContentsRuntime.state.containerId,
+    activeRootContainerId:
+      containerContentsRuntime.state.documentContainerId ?? null,
     containerContentsStore,
     contactsOrganizationId: contactsContainer.organizationId,
     contactsRootContainerId: contactsContainer.rootContainerId,

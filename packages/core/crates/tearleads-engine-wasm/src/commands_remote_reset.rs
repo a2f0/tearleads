@@ -106,6 +106,15 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         let _ = sync.pending_org_read_model_syncs.remove(organization_id);
         let _ = sync.pending_leave_request_checks.remove(organization_id);
         *sync.engine.held_citations_mut() = HeldProjectionCitations::default();
+        // The replaced organization is gone, and its root with it.
+        if replacement_in.is_some()
+            && sync
+                .session_root_binding
+                .as_ref()
+                .is_some_and(|(_, bound, _)| bound == organization_id)
+        {
+            sync.session_root_binding = None;
+        }
         if let Some(exec) = sync.executor.as_mut() {
             exec.clear_prefetched_doc_caches();
         }

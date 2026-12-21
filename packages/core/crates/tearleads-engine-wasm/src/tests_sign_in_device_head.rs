@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::containers::upsert_verified_session_root;
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
@@ -16,6 +17,7 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
 };
 use crate::tests_remote_unanswered_rotation::{Install, pending};
+use crate::tests_session_root::verified_root;
 
 const ORIGIN: &str = "https://api.tearleads.test";
 
@@ -134,6 +136,12 @@ fn removed_elsewhere() -> (MockAuthServer, RootKeys, Install, Install) {
 #[test]
 fn a_sign_in_brings_the_key_that_another_device_made() {
     let (mut server, _keys, laptop, mut tablet) = removed_elsewhere();
+    // The tablet already verified its root, so the first sign-in does not leave a root check in flight.
+    upsert_verified_session_root(
+        &mut HostStoragePort::new(&tablet.host),
+        &verified_root("org-personal", "ctr-root", TEST_USER_ID),
+    )
+    .unwrap();
     go_live(&tablet.host, &mut tablet.state);
     assert_eq!(live_key_epoch(&mut tablet.state), 1);
     let (paths, result) = sign_in(&mut tablet, &mut server, None);

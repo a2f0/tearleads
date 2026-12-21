@@ -12,12 +12,16 @@ use tearleads_client::ports::{
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
 };
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::{
+    ContainerRecord, get_verified_organization_root, upsert_container,
+};
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
 };
 use tearleads_client::schema::ensure_full_database_schema;
+
+use crate::auth::register::RegisteredIdentity;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -325,4 +329,13 @@ pub(crate) fn seed_document_stub(
         },
     )
     .unwrap();
+}
+/// Registration has just signed the root, so this device trusts it at once.
+pub(crate) fn assert_own_root<S: StoragePort + ?Sized>(
+    db: &mut S,
+    registered: &RegisteredIdentity,
+) {
+    let (organization, user) = (&registered.organization_id, &registered.user_id);
+    let root = get_verified_organization_root(db, organization, Some(user)).unwrap();
+    assert_eq!(root.unwrap(), registered.root_container_id);
 }

@@ -273,7 +273,7 @@ impl WasmSyncDriverState {
                 PendingHttpOp::IntentReplay(state)
                     if matches!(
                         &state.work,
-                        crate::sync_intent_lanes::ReplayWorkItem::Intent(intent)
+                        crate::sync_intent_roots::ReplayWorkItem::Intent(intent)
                             if intent.lane == lane && intent.subject_id == subject_id
                     )
             )

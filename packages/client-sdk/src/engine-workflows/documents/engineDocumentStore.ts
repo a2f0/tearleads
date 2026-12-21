@@ -193,8 +193,14 @@ function updateEngineDocumentStoreRuntime(
   const prevOrgId = state.runtime.auth.organizationId;
   const prevUserId = state.runtime.auth.userId;
   state.runtime = nextRuntime;
-  if (state.config.containerId === null && nextRuntime.state.containerId) {
-    state.config.containerId = nextRuntime.state.containerId;
+  // Only for a document that is not stored yet. The folder of the page may be
+  // one of another organization by now.
+  if (
+    state.engineSession === null &&
+    state.config.containerId === null &&
+    nextRuntime.state.documentContainerId
+  ) {
+    state.config.containerId = nextRuntime.state.documentContainerId;
   }
   if (state.snapshot.currentAuthorId !== nextRuntime.auth.userId) {
     state.snapshot = {

@@ -14,6 +14,10 @@ import {
   sessionLifetime,
 } from "./sessionLifetime";
 import { userSessionsFromResponse } from "./sessionListing";
+import {
+  sessionDocumentContainerId,
+  sessionNeedsLocalRoot,
+} from "./sessionRootAuthority";
 import type {
   Session,
   SessionContext,
@@ -75,6 +79,18 @@ export class EngineShellSession implements Session {
   }
   get containerId() {
     return this.snapshotValue.containerId;
+  }
+  get documentContainerId() {
+    return sessionDocumentContainerId(
+      this.snapshotValue,
+      this.dependencies.identity.snapshot.signingFingerprint,
+    );
+  }
+  get needsLocalRoot() {
+    return sessionNeedsLocalRoot(
+      this.snapshotValue,
+      this.dependencies.identity.snapshot.signingFingerprint,
+    );
   }
   get defaultOrganizationId() {
     return this.snapshotValue.defaultOrganizationId;
@@ -223,7 +239,13 @@ export class EngineShellSession implements Session {
   }
 
   setOrganizationId(organizationId: string | null): void {
-    this.setSnapshot({ ...this.snapshotValue, organizationId });
+    this.setSnapshot(
+      mergeSessionContext(
+        this.snapshotValue,
+        { organizationId },
+        this.dependencies.identity.snapshot.signingFingerprint,
+      ),
+    );
   }
 
   setSyncEnabled(enabled: boolean): void {

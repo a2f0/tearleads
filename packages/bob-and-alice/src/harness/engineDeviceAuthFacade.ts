@@ -139,7 +139,27 @@ function createSessionAuthActions(
   };
 }
 
-function createSessionGetters(shell: Tearleads) {
+const SESSION_FIELDS = [
+  "authToken",
+  "containerId",
+  "defaultOrganizationId",
+  "deviceSignInRemoved",
+  "documentContainerId",
+  "isAuthenticated",
+  "isRoot",
+  "needsLocalRoot",
+  "organizationId",
+  "pendingInitialSignIn",
+  "snapshot",
+  "syncEnabled",
+  "userId",
+  "userIdAcknowledged",
+] as const satisfies ReadonlyArray<keyof Session>;
+
+/** Reads each field from the shell's session at the time of the call. */
+function createSessionGetters(
+  shell: Tearleads,
+): Pick<Session, (typeof SESSION_FIELDS)[number]> {
   return {
     get authToken() {
       return shell.session.authToken;
@@ -153,11 +173,17 @@ function createSessionGetters(shell: Tearleads) {
     get deviceSignInRemoved() {
       return shell.session.deviceSignInRemoved;
     },
+    get documentContainerId() {
+      return shell.session.documentContainerId;
+    },
     get isAuthenticated() {
       return shell.session.isAuthenticated;
     },
     get isRoot() {
       return shell.session.isRoot;
+    },
+    get needsLocalRoot() {
+      return shell.session.needsLocalRoot;
     },
     get organizationId() {
       return shell.session.organizationId;

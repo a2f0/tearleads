@@ -217,6 +217,85 @@ impl WasmSyncRuntime {
             }
         }
     }
+
+    /// Clears every waiting time, and says whether anything was waiting.
+    pub(crate) fn clear_adoption_retry_backoff(&mut self) -> bool {
+        let had_adoption = !std::mem::take(&mut self.adoption_retry_state).is_empty();
+        let had_moves = !std::mem::take(&mut self.refused_move_retry_state).is_empty();
+        had_adoption || had_moves
+    }
+
+    pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {
+        self.adoption_retry_state
+            .get(subject_id)
+            .map(|r| r.retry_at_ms)
+    }
+
+    pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) -> u64 {
+        let prev = self
+            .adoption_retry_state
+            .get(subject_id)
+            .map_or(0_u8, |r| r.attempts);
+        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
+        let retry_at_ms = now_ms.saturating_add(delay);
+        self.adoption_retry_state.insert(
+            subject_id.to_owned(),
+            AdoptionRetry {
+                attempts: prev.saturating_add(1).min(5),
+                retry_at_ms,
+            },
+        );
+        retry_at_ms
+    }
+
+    pub(crate) fn defer_adoption_retry_until(&mut self, subject_id: &str, min_retry_at_ms: u64) {
+        if let Some(entry) = self.adoption_retry_state.get_mut(subject_id) {
+            entry.retry_at_ms = entry.retry_at_ms.max(min_retry_at_ms);
+        }
+    }
+
+    pub(crate) fn earliest_adoption_retry_after(&self) -> Option<u64> {
+        self.adoption_retry_state
+            .values()
+            .map(|r| r.retry_at_ms)
+            .min()
+    }
+
+    pub(crate) fn clear_adoption_retry_for(&mut self, subject_id: &str) {
+        self.adoption_retry_state.remove(subject_id);
+    }
+
+    pub(crate) fn defer_or_schedule_refused_adoption(
+        &mut self,
+        next: Option<&ReplayWorkItem>,
+        now_ms: u64,
+    ) -> bool {
+        let min_retry = now_ms.saturating_add(2_000);
+        if let Some(work) = next {
+            let Some(next_id) = self.adoption_retry_subject_id(work) else {
+                return false;
+            };
+            self.defer_adoption_retry_until(&next_id, min_retry);
+        }
+        let wakeup = self
+            .earliest_adoption_retry_after()
+            .unwrap_or(min_retry)
+            .max(min_retry);
+        self.engine.request_local_intents_replay_after(wakeup);
+        true
+    }
+
+    pub(crate) fn adoption_retry_subject_id(&self, work: &ReplayWorkItem) -> Option<String> {
+        match work {
+            ReplayWorkItem::Intent(i)
+                if i.lane == LocalIntentLane::ContainerCreate
+                    && self.adoption_retry_state.contains_key(&i.subject_id) =>
+            {
+                Some(i.subject_id.clone())
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

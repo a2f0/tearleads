@@ -17,6 +17,8 @@ import type {
   EngineListCalendarSourcesResult,
   EngineListContactIdentityCandidatesOptions,
   EngineLocalOrganizationSummary,
+  EngineOrganizationRootInput,
+  EngineOrganizationRootResult,
   EnginePendingWritesResult,
   EngineQueryCalendarDetailedInput,
   EngineQueryCalendarDetailedResult,
@@ -39,6 +41,11 @@ export type CoLocatedRustEngineQueryRequest =
       readonly method: "getBoundUserId";
       readonly identityTrustDomain: string;
       readonly signingKeyFingerprint: string;
+    }
+  | {
+      readonly id: number;
+      readonly method: "getOrganizationRoot";
+      readonly input: EngineOrganizationRootInput;
     }
   | {
       readonly id: number;
@@ -179,6 +186,10 @@ export type CoLocatedRustEngineQueryResultPayload =
   | {
       readonly kind: "boundUserId";
       readonly userId: string | null;
+    }
+  | {
+      readonly kind: "organizationRoot";
+      readonly root: EngineOrganizationRootResult;
     }
   | {
       readonly kind: "identityAccountBinding";

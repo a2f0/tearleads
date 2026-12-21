@@ -118,7 +118,7 @@ export function createInitialStoreState(
     closeWaiters: [],
     config: {
       containerId:
-        options.containerId ?? initialRuntime.state.containerId ?? null,
+        options.containerId ?? initialRuntime.state.documentContainerId ?? null,
       createIfMissing: options.createIfMissing !== false,
       deferInitialUpdate: options.deferInitialUpdate === true,
       documentId,

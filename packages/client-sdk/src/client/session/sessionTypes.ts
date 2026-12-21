@@ -19,10 +19,16 @@ export interface ClearRemoteSyncStateResult {
 export type SessionSignInRefusal = "device_removed" | null;
 
 export interface SessionContext {
-  /** Fingerprint-bound host restore only; view selections never acknowledge roots. */
+  /**
+   * Fingerprint-bound host restore only; view selections never acknowledge
+   * roots. A restored one is not `confirmed`, whatever it says.
+   */
   rootAcknowledgments?: SessionSnapshot["rootAcknowledgments"] | undefined;
   authToken?: string | null | undefined;
+  /** The folder shown as selected; new documents never take it. */
   containerId?: string | null | undefined;
+  /** What the engine answered about the root made on this device. */
+  localRoot?: SessionSnapshot["localRoot"] | undefined;
   /** Server-backed personal organization; independent of the active org. */
   defaultOrganizationId?: string | null | undefined;
   isAuthenticated?: boolean | undefined;
@@ -44,17 +50,28 @@ export interface SessionContext {
 
 export interface SessionSnapshot {
   /**
-   * Server acknowledgements retained independently of the selected container.
-   * Bound to (signing fingerprint, user, organization): once acknowledged, an
-   * organization's root id may only be re-acknowledged or reported purged.
+   * Roots the engine verified, retained independently of the selected
+   * container and bound to (signing fingerprint, user, organization). An entry
+   * restored from storage counts only once the engine has `confirmed` it.
    */
   rootAcknowledgments: ReadonlyArray<{
     readonly signingFingerprint: string;
     readonly userId: string;
     readonly organizationId: string;
     readonly rootContainerId: string | null;
+    readonly confirmed?: true | undefined;
   }>;
+  /**
+   * The root made on this device before it belonged to an organization. Null
+   * until the engine answered for this user and organization; its
+   * `containerId` is null when there is none.
+   */
+  localRoot: {
+    readonly containerId: string | null;
+    readonly signingFingerprint: string;
+  } | null;
   authToken: string | null;
+  /** The folder shown as selected; new documents never take it. */
   containerId: string | null;
   /** Server-backed personal organization; independent of the active org. */
   defaultOrganizationId: string | null;
@@ -159,7 +176,16 @@ export interface UserSession {
 
 export interface Session {
   readonly authToken: string | null;
+  /** The folder shown as selected; new documents never take it. */
   readonly containerId: string | null;
+  /**
+   * Where new documents and system folders go: a root the engine verified for
+   * the selected organization, or the one made on this device. Null until one
+   * is known.
+   */
+  readonly documentContainerId: string | null;
+  /** The engine answered that this device has no root to write to yet. */
+  readonly needsLocalRoot: boolean;
   /** Server-backed personal organization; independent of the active org. */
   readonly defaultOrganizationId: string | null;
   /**

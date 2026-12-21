@@ -148,18 +148,34 @@ fn validate_root_bundle_state(
     Ok(())
 }
 
+/// The record of an organization's root folder that `creator` made.
+pub(crate) fn organization_root(
+    organization_id: &str,
+    root_id: &str,
+    creator: &str,
+) -> VerifiedSessionRoot {
+    VerifiedSessionRoot {
+        organization_id: organization_id.to_owned(),
+        container_id: root_id.to_owned(),
+        create_signer_user_id: creator.to_owned(),
+        root_container_id: root_id.to_owned(),
+        root_create_signer_user_id: creator.to_owned(),
+        parent_id: None,
+        system_slot: None,
+    }
+}
+
 /// Validates that an already-verified `ContainerWriterProjection` describes the
-/// session user's own root container (epoch-1 `container.create` signed by
-/// `session_user_id`, `parentContainerId == null`, `systemSlot == null`).
+/// root container of `expected_org_id` (`parentContainerId == null`,
+/// `systemSlot == null`) and reports who signed its epoch-1 `container.create`.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] when the target does not match identity,
-/// topology, or creator-signer requirements.
-pub fn verify_root_reconciliation_target(
+/// Returns [`SyncError::Crypto`] when the target does not match identity or
+/// topology, or its history does not reach the first manifest.
+pub fn verify_root_projection(
     projection: &Value,
     expected_root_id: &str,
     expected_org_id: &str,
-    session_user_id: &str,
 ) -> Result<VerifiedSessionRoot, SyncError> {
     let Some([root_bundle]) = projection
         .get("path")
@@ -179,20 +195,54 @@ pub fn verify_root_reconciliation_target(
     let bundles_by_hash = collect_projection_bundles_by_hash(projection);
     let create_signer =
         trace_create_manifest_signer(root_bundle, &bundles_by_hash, expected_root_id)?;
-    if create_signer != session_user_id {
+    Ok(organization_root(
+        expected_org_id,
+        expected_root_id,
+        &create_signer,
+    ))
+}
+
+/// Like [`verify_root_projection`], for the session user's own root: the user
+/// signed its epoch-1 `container.create`.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] when the target does not match identity,
+/// topology, or creator-signer requirements.
+pub fn verify_root_reconciliation_target(
+    projection: &Value,
+    expected_root_id: &str,
+    expected_org_id: &str,
+    session_user_id: &str,
+) -> Result<VerifiedSessionRoot, SyncError> {
+    let verified = verify_root_projection(projection, expected_root_id, expected_org_id)?;
+    if verified.create_signer_user_id != session_user_id {
         return Err(SyncError::Crypto(format!(
-            "refusing to fold local root into foreign root {expected_root_id} created by {create_signer}"
+            "refusing foreign root {expected_root_id} created by {}",
+            verified.create_signer_user_id
         )));
     }
-    Ok(VerifiedSessionRoot {
-        organization_id: expected_org_id.to_owned(),
-        container_id: expected_root_id.to_owned(),
-        create_signer_user_id: create_signer.clone(),
-        root_container_id: expected_root_id.to_owned(),
-        root_create_signer_user_id: create_signer,
-        parent_id: None,
-        system_slot: None,
-    })
+    Ok(verified)
+}
+
+/// Who signed the epoch-1 `container.create` of the root that `head` belongs
+/// to, read from manifests that this install verified before.
+pub(super) fn root_creator_in_history(
+    head: &Value,
+    bundles: &tearleads_core::canonical::StringMap<Value>,
+    root_id: &str,
+    organization_id: &str,
+) -> Result<String, SyncError> {
+    validate_root_bundle_state(
+        head,
+        root_id,
+        organization_id,
+        "stored manifest is not the organization's root",
+    )?;
+    let mut by_hash = tearleads_core::canonical::StringMap::new();
+    for (hash, bundle) in bundles {
+        let _ = by_hash.insert(hash.clone(), bundle);
+    }
+    trace_create_manifest_signer(head, &by_hash, root_id)
 }
 
 /// Validates that an already-verified `ContainerWriterProjection` describes a

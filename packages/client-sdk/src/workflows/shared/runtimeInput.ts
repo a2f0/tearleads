@@ -21,7 +21,7 @@ export type WorkflowRuntimeDatabaseStatus =
 export interface WorkflowRuntimeAuthInput {
   /** Server-backed personal organization; independent of organizationId. */
   readonly defaultOrganizationId?: string | null;
-  /** Session root identity, independent of a document/pane target. */
+  /** The selected organization's root, once the engine has verified it. */
   readonly rootContainerId?: string | null | undefined;
   readonly isAuthenticated: boolean;
   /** Platform-operator flag from the server; the API enforces root access. */
@@ -47,7 +47,13 @@ export interface WorkflowRuntimeCryptoInput {
 }
 
 export interface WorkflowRuntimeStateInput {
+  /** The selected folder, for display; `documentContainerId` takes writes. */
   readonly containerId: string | null;
+  /**
+   * Where new documents and system folders go: a root the engine verified, or
+   * the one made on this device. Null until one is known.
+   */
+  readonly documentContainerId?: string | null | undefined;
   readonly domainScope: DomainScope;
   readonly events: ReadonlyArray<unknown>;
   readonly online: boolean;

@@ -34,7 +34,6 @@ struct ProvisionedAlice {
     api_origin: String,
     user_id: String,
     organization_id: String,
-    root_container_id: String,
     root_signing_pk: Vec<u8>,
     root_recovery_pk: Vec<u8>,
     device_id: String,
@@ -95,10 +94,6 @@ fn load_alice_provision() -> ProvisionedAlice {
         organization_id: alice["organizationId"]
             .as_str()
             .expect("organizationId")
-            .to_owned(),
-        root_container_id: alice["rootContainerId"]
-            .as_str()
-            .expect("rootContainerId")
             .to_owned(),
         root_signing_pk: decode_base64(
             alice["rootSigningPublicKeyB64"]
@@ -191,9 +186,9 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
         unredacted["organizationId"].as_str(),
         Some(alice.organization_id.as_str())
     );
-    assert_eq!(
-        unredacted["rootContainerId"].as_str(),
-        Some(alice.root_container_id.as_str())
+    assert!(
+        unredacted.get("rootContainerId").is_none_or(Value::is_null),
+        "login must not publish an unverified served rootContainerId"
     );
     assert_ne!(unredacted["token"].as_str().unwrap_or_default(), "");
 

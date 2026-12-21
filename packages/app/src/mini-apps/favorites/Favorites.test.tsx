@@ -162,6 +162,7 @@ function setupFavoritesRuntimeMocks(options: {
     },
     state: {
       containerId: "root-folder",
+      documentContainerId: "root-folder",
       domainScope,
       online: true,
     },

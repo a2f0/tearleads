@@ -8,7 +8,9 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::{
+    ContainerRecord, upsert_container, upsert_verified_session_root,
+};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, save_user_device_enrollment,
 };
@@ -35,6 +37,7 @@ use crate::crdt::create_document;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
+use crate::sync::local_root_reconcile::organization_root;
 
 pub(super) struct SeededContainerPersistence<'a> {
     pub(super) plan: &'a BuiltContainerPlan,
@@ -65,6 +68,8 @@ pub(super) struct RegistrationPersistInput<'a> {
 }
 
 pub(super) struct OrgBootstrapPersistInput<'a> {
+    /// The user who signed the organization into being on this install.
+    pub(super) founder_user_id: &'a str,
     pub(super) organization_id: &'a str,
     pub(super) policies: &'a [&'a BuiltPrincipalPolicy],
     pub(super) containers: &'a [SeededContainerPersistence<'a>],
@@ -171,6 +176,7 @@ fn persist_inner<S: StoragePort + ?Sized>(
     persist_organization_bootstrap_rows(
         tx,
         &OrgBootstrapPersistInput {
+            founder_user_id: input.user_id,
             organization_id: input.organization_id,
             policies: input.policies,
             containers: input.containers,
@@ -294,11 +300,24 @@ fn persist_containers<S: StoragePort + ?Sized>(
             input.now_iso,
         )?;
     }
+    // The organization's metadata folder has no parent either, but it has a slot.
+    let root = input
+        .containers
+        .iter()
+        .find(|entry| entry.plan.parent_container_id.is_none() && entry.plan.system_slot.is_none());
+    if let Some(root) = root {
+        // This install has just signed the root itself, so nothing is left to verify.
+        upsert_verified_session_root(
+            tx,
+            &organization_root(
+                input.organization_id,
+                &root.plan.container_id,
+                input.founder_user_id,
+            ),
+        )?;
+    }
     if input.adopt_local_tree
-        && let Some(root) = input
-            .containers
-            .iter()
-            .find(|entry| entry.plan.parent_container_id.is_none())
+        && let Some(root) = root
     {
         adopt_pre_registration_local_tree(tx, &root.plan.container_id, input.organization_id)?;
     }

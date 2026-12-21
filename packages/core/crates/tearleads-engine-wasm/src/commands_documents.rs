@@ -5,15 +5,14 @@ use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 #[cfg(test)]
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_pending_attachments,
 };
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
-#[cfg(test)]
-use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
+    DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
+    list_document_container_links,
 };
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRow, RawFieldValue, initialize_document_kind,
@@ -132,7 +131,19 @@ fn resolve_container_links_and_org<H: EngineHostCallbacks>(
         })
         .map(|c| c.organization_id)
         .filter(|org| !org.is_empty());
-    let effective_org_id = container_org_id.or_else(|| fallback_org_id.map(str::to_owned));
+    // A save that names no folder leaves a document in the organization it was
+    // made in, whichever one the page shows meanwhile.
+    let stored_org_id = if container_id.is_none() {
+        get_document_projection(storage, local_id)
+            .map_err(crate::cmd_errors::repo_err)?
+            .and_then(|projection| projection.organization_id)
+            .filter(|org| !org.is_empty())
+    } else {
+        None
+    };
+    let effective_org_id = container_org_id
+        .or(stored_org_id)
+        .or_else(|| fallback_org_id.map(str::to_owned));
     Ok((existing_links, effective_org_id))
 }
 
@@ -438,61 +449,4 @@ pub(crate) fn read_document_core<H: EngineHostCallbacks>(
 }
 
 #[cfg(test)]
-pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let out = read_document_core(host, local_id)?;
-    let mut fields = Map::new();
-    for (k, v) in out.fields {
-        let jv = match v {
-            RawFieldValue::Null | RawFieldValue::Other => Value::Null,
-            RawFieldValue::String(s) | RawFieldValue::NonString(s) => Value::String(s),
-            RawFieldValue::Bool(b) => Value::Bool(b),
-            RawFieldValue::Integer(n) => Value::from(n),
-            RawFieldValue::Float(f) => Value::from(f),
-        };
-        fields.insert(k, jv);
-    }
-    let rows: Vec<Value> = out
-        .rows
-        .into_iter()
-        .map(|r| json!({ "id": r.id, "fields": Value::Object(r.fields.into_iter().map(|(k, v)| (k, Value::String(v))).collect()) }))
-        .collect();
-    let attachments: Vec<Value> = out
-        .attachments
-        .into_iter()
-        .map(|a| {
-            json!({
-                "slotId": a.slot_id,
-                "name": a.name,
-                "mimeType": a.mime_type,
-                "byteLength": a.byte_length,
-                "contentSha256": a.content_sha256,
-            })
-        })
-        .collect();
-    Ok(json!({
-        "localId": local_id,
-        "documentKind": out.document_kind,
-        "text": out.text,
-        "fields": Value::Object(fields),
-        "rows": rows,
-        "attachments": attachments,
-        "versionVector": out.version_vector,
-    }))
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = req_str(params, "containerId")?;
-    let mut storage = HostStoragePort::new(host);
-    let docs = list_document_projections_in_container(&mut storage, container_id)
-        .map_err(crate::cmd_errors::repo_err)?;
-    let items = crate::commands_queries::encode_rich_document_summaries(&mut storage, &docs)?;
-    Ok(json!({ "documents": items }))
-}
+pub(crate) use crate::commands_doc_mutations::{cmd_list_documents, cmd_read_document};

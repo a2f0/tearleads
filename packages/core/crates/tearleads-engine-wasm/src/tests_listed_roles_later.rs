@@ -11,6 +11,7 @@ use tearleads_client::repos::container_roles::{
     find_container_role_claim, save_container_role_claim,
 };
 use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_proto::engine::v1::{ListContainersRequest, ListContainersResponse};
@@ -31,6 +32,7 @@ use crate::tests_mutations::ROOT_ID;
 use crate::tests_owed_reads::seed_read_name;
 use crate::tests_proto_containers::{TestRes, boot_root, create_child, ctr_rpc};
 use crate::tests_proto_dispatch::ProtoHarness;
+use crate::tests_session_root::pin_identity;
 
 /// The session ended after the listing and before the signed head. The folder's
 /// name had been read earlier, and a later read of it failed, so nothing else
@@ -282,7 +284,8 @@ fn a_refresh_waits_for_a_role_that_arrives_after_its_parents_listing() {
 /// the group names. Those notes still go to the account's own root.
 #[test]
 fn the_folder_of_group_names_is_not_taken_for_the_accounts_root() {
-    let (host, mut state, _actor) = setup_authed_engine(true);
+    let (host, mut state, actor) = setup_authed_engine(true);
+    pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let mut storage = HostStoragePort::new(&host);
     let mut root = get_container(&mut storage, ROOT_ID).unwrap().unwrap();

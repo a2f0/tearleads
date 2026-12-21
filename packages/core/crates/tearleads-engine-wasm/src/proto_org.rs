@@ -18,13 +18,14 @@ use tearleads_proto::engine::v1::{
     DiscardUnreadablePolicyJournalRequest, DiscardUnreadablePolicyJournalResponse,
     EngineOrgServiceHandler, GetBoundUserIdRequest, GetBoundUserIdResponse,
     GetDeviceEnrollmentRequest, GetDeviceEnrollmentResponse, GetOrgReadModelRequest,
-    GetOrgReadModelResponse, GetPolicyJournalStatusRequest, GetPolicyJournalStatusResponse,
-    ListLocalIntentsRequest, ListLocalIntentsResponse, ListLocalOrganizationsRequest,
-    ListLocalOrganizationsResponse, ListLocalSyncNoticesRequest, ListLocalSyncNoticesResponse,
-    ListOrgSyncPausesRequest, ListOrgSyncPausesResponse, ListSecurityIncidentsRequest,
-    ListSecurityIncidentsResponse, LocalOrganizationSummary, MeasureOrgDeviceDataUsageRequest,
-    MeasureOrgDeviceDataUsageResponse, OrgDeviceBlobsUsage, OrgDeviceDocumentUsageBreakdown,
-    OrgDeviceDocumentsUsage, PolicyJournalEmpty, PolicyJournalPending, PolicyJournalUnreadable,
+    GetOrgReadModelResponse, GetOrganizationRootRequest, GetOrganizationRootResponse,
+    GetPolicyJournalStatusRequest, GetPolicyJournalStatusResponse, ListLocalIntentsRequest,
+    ListLocalIntentsResponse, ListLocalOrganizationsRequest, ListLocalOrganizationsResponse,
+    ListLocalSyncNoticesRequest, ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest,
+    ListOrgSyncPausesResponse, ListSecurityIncidentsRequest, ListSecurityIncidentsResponse,
+    LocalOrganizationSummary, MeasureOrgDeviceDataUsageRequest, MeasureOrgDeviceDataUsageResponse,
+    OrgDeviceBlobsUsage, OrgDeviceDocumentUsageBreakdown, OrgDeviceDocumentsUsage,
+    PolicyJournalEmpty, PolicyJournalPending, PolicyJournalUnreadable,
     RecordSecurityIncidentRequest, RecordSecurityIncidentResponse,
     SetIdentityAccountBindingRequest, SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest,
     SetOrgSyncPauseResponse, get_policy_journal_status_response,
@@ -37,6 +38,7 @@ use crate::commands_org::{
     record_security_incident_core, set_org_sync_pause_core,
 };
 use crate::commands_org_read_model::{get_org_read_model_core, list_local_organizations_core};
+use crate::commands_session_root::get_organization_root_core;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{
@@ -99,8 +101,13 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             first_seen_at,
         )
         .map_err(EngineProtoError::from_cmd_err)?;
+        if let Some(sync) = self.state.sync.as_mut() {
+            // A served root waits for this pin.
+            sync.engine.request_local_intents_replay();
+        }
+        // The pin may also be what a root verified earlier has waited for.
         self.state
-            .bump_slices(&[SliceId::Runtime, SliceId::SystemMonitor]);
+            .bump_slices(&[SliceId::Runtime, SliceId::Explorer, SliceId::SystemMonitor]);
         Ok(SetIdentityAccountBindingResponse {
             identity_trust_domain: saved.identity_trust_domain,
             user_id: saved.user_id,
@@ -109,6 +116,13 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             provenance: encode_pin_provenance(saved.provenance),
             first_seen_at: saved.first_seen_at,
         })
+    }
+
+    fn get_organization_root(
+        &mut self,
+        request: GetOrganizationRootRequest,
+    ) -> Result<GetOrganizationRootResponse, Self::Error> {
+        get_organization_root_core(self.host, &request)
     }
 
     fn list_local_organizations(

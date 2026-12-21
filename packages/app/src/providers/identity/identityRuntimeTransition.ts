@@ -9,6 +9,7 @@ function clearSessionForIdentityTransition(tearleads: Tearleads): void {
     defaultOrganizationId: null,
     isAuthenticated: false,
     isRoot: false,
+    localRoot: null,
     organizationId: null,
     // The remembered device was for the old identity's account.
     twoFactorDeviceToken: null,

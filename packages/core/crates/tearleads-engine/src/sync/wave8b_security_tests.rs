@@ -198,7 +198,7 @@ fn local_root_reconcile_enforces_creator_and_topology_gates() {
     assert!(
         err_foreign_root
             .to_string()
-            .contains("refusing to fold local root into foreign root")
+            .contains("refusing foreign root")
     );
 
     let sys_proj = json!({ "path": [root_b.clone(), sys_b], "containerKeks": [] });

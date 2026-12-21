@@ -180,7 +180,7 @@ function createMutableRuntimeHarness(initial: {
     },
     crypto: { signingFingerprint },
     infra: { blobStore: null, dbId: "db-1", dbStatus: "ready" },
-    state: { containerId: "root-folder", domainScope, online: true },
+    state: { documentContainerId: "root-folder", domainScope, online: true },
     util: { logError: () => undefined },
   };
 

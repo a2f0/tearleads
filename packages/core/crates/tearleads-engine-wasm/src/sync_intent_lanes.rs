@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
@@ -27,6 +27,7 @@ use crate::sync_intent_eligible::{
     apply_placement_doc_projection_snapshot, record_create_target_if_posting_document,
     record_intent_keying_incident, snapshot_placement_doc_projection,
 };
+pub(crate) use crate::sync_intent_roots::ReplayWorkItem;
 use crate::sync_intent_select::{
     ReplayFollowup, SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
 };
@@ -34,29 +35,6 @@ use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 use crate::sync_step_lanes::push_refusal_effect;
-
-/// Work item executed on the structural `LocalIntents` replay lane.
-#[derive(Debug)]
-pub(crate) enum ReplayWorkItem {
-    ReconcileLocalRoot {
-        local_root_id: String,
-        remote_root_id: String,
-        remote_org_id: String,
-    },
-    ReconcileLocalSystemContainer {
-        local_container_id: String,
-        remote_container_id: String,
-        remote_root_id: String,
-        remote_org_id: String,
-        system_slot: String,
-    },
-    Intent(Box<LocalIntentRecord>),
-    CreateLocalDocument {
-        local_id: String,
-        container_id: String,
-        frozen_seed: Option<tearleads_engine::sync::document_push::FrozenInitialSeed>,
-    },
-}
 
 pub(crate) const INTENT_REPLAY_SLICES: [&str; 6] = [
     "explorer",
@@ -254,7 +232,12 @@ impl WasmSyncRuntime {
                         .and_then(Value::as_str)
                         .unwrap_or("local intent replay failed");
                     let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
-                    self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
+                    let now_ms = host.now_ms();
+                    if self.put_off_listed_root(&op.work, &err, now_ms) {
+                        self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal);
+                    } else {
+                        self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
+                    }
                 }
                 LaneStartOutcome::Settled
             }
@@ -269,12 +252,12 @@ impl WasmSyncRuntime {
         invalidate_slices: &[&str],
         effects: &mut Vec<HostEffect>,
     ) {
-        if let Some(rejected) = payload
-            .get("rejectedTargetId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            self.rejected_reconcile_targets.insert(rejected.to_owned());
+        if let Err(err) = self.note_refused_root(host, &op.work, payload, &op.now_iso) {
+            self.engine
+                .record_lane_failure("local_intents:refused_root", &err);
+        }
+        if let ReplayWorkItem::VerifyOrganizationRoot { ref root_id, .. } = op.work {
+            self.clear_adoption_retry_for(root_id);
         }
         if matches!(
             op.work,

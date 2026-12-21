@@ -34,6 +34,11 @@ export class ReplaceableEngine {
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
+  readonly saves: SaveCommand["params"][] = [];
+  /** The folder that every document is in, if any. */
+  folder: string | null = "c-1";
+  /** The folder that each opening named. */
+  readonly openedIn: Array<string | null | undefined> = [];
   /** How many of the next openings find no engine. */
   lostOpenings = 0;
   /** What happens to the next edits, one each: the default is to store them. */
@@ -184,10 +189,12 @@ export class ReplaceableEngine {
   }
 
   private open(params: {
+    readonly containerId?: string | null | undefined;
     readonly createIfMissing?: boolean | undefined;
     readonly localId: string;
   }): EngineClientCommandResult {
     this.openings.push(params.createIfMissing !== false);
+    this.openedIn.push(params.containerId);
     if (this.lostOpenings > 0) {
       this.lostOpenings -= 1;
       throw new EngineLostError("The engine stopped.");
@@ -324,6 +331,7 @@ export class ReplaceableEngine {
 
   private save(params: SaveCommand["params"]): EngineClientCommandResult {
     const { documentKind = "note", fields = {}, localId, text = "" } = params;
+    this.saves.push(params);
     if (this.nextEdits[0] === "refused") {
       this.nextEdits.shift();
       throw new Error("[INTERNAL] [repo_error] disk full");
@@ -405,7 +413,7 @@ export class ReplaceableEngine {
         ...document,
         calendarChanged: false,
         contactChanged: false,
-        containerId: "c-1",
+        containerId: this.folder,
         deferInitialUpdate: false,
         effectiveAccessLevel: document.canWrite ? "admin" : "read",
         fieldValidationIssues: [],
