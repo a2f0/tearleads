@@ -5,8 +5,8 @@
  * against its own exact key set.
  */
 
-import { readFile } from "node:fs/promises";
 import {
+  createExternalJsonLoader,
   expectArray,
   expectCountMap,
   expectExactObject,
@@ -59,7 +59,6 @@ const KNOWN_FAILURE_REASONS = new Set<string>([
   "reviewer-exit",
   "internal",
 ]);
-const MAX_FUTURE_SKEW_HOURS = 5 / 60;
 
 function parsePrState(value: unknown, label: string): PrState {
   if (value === "OPEN" || value === "MERGED" || value === "CLOSED") {
@@ -382,54 +381,17 @@ export function parseReviewsSummary(raw: unknown): ReviewsSummary {
   );
 }
 
-/** Reject a summary whose `generatedAt` is older than `maxAgeHours`. */
-export function assertReviewsSummaryFresh(
-  summary: ReviewsSummary,
-  maxAgeHours: number,
-  nowMs: number = Date.now(),
-): void {
-  if (!Number.isFinite(maxAgeHours) || maxAgeHours <= 0) {
-    throw new Error(
-      `REVIEWS_SUMMARY_MAX_AGE_HOURS must be positive (got ${maxAgeHours})`,
-    );
-  }
-  const ageHours = (nowMs - Date.parse(summary.generatedAt)) / 3_600_000;
-  if (ageHours < -MAX_FUTURE_SKEW_HOURS) {
-    throw new Error(
-      `Reviews summary generatedAt is in the future (${summary.generatedAt})`,
-    );
-  }
-  if (ageHours > maxAgeHours) {
-    throw new Error(
-      `Reviews summary is stale (${ageHours.toFixed(1)}h old, generatedAt=${summary.generatedAt}, max ${maxAgeHours}h)`,
-    );
-  }
-}
+const reviewsLoader = createExternalJsonLoader(parseReviewsSummary, {
+  label: "Reviews summary",
+  envName: "REVIEWS_SUMMARY_MAX_AGE_HOURS",
+});
 
-export async function loadReviewsSummary(
-  filePath: string,
-): Promise<ReviewsSummary> {
-  const source = await readFile(filePath, "utf8");
-  const parsed: unknown = JSON.parse(source);
-  return parseReviewsSummary(parsed);
-}
+/** Reject a summary whose `generatedAt` is older than `maxAgeHours`. */
+export const assertReviewsSummaryFresh = reviewsLoader.assertFresh;
+export const loadReviewsSummary = reviewsLoader.load;
 
 /**
  * Load `REVIEWS_SUMMARY_PATH` when set; return `undefined` when unset or empty
  * so CI builds remain independent of external review artifacts.
  */
-export async function loadOptionalReviewsSummary(
-  summaryPath: string | undefined,
-  maxAgeHoursRaw?: string,
-  nowMs?: number,
-): Promise<ReviewsSummary | undefined> {
-  const trimmed = summaryPath?.trim();
-  if (!trimmed) return undefined;
-  const summary = await loadReviewsSummary(trimmed);
-  const maxTrimmed = maxAgeHoursRaw?.trim();
-  if (maxTrimmed) {
-    const parsedMax = Number(maxTrimmed);
-    assertReviewsSummaryFresh(summary, parsedMax, nowMs);
-  }
-  return summary;
-}
+export const loadOptionalReviewsSummary = reviewsLoader.loadOptional;

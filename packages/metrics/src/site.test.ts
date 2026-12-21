@@ -92,6 +92,8 @@ describe("renderSite", () => {
     );
     expect(html).toContain('id="api-chart-endpoints"');
     expect(html).toContain('id="api-changes"');
+    expect(html).not.toContain('id="tab-ci"');
+    expect(html).not.toContain('id="section-ci"');
     expect(html).toContain(
       `${formatNumber(latestApiDay?.endpoints ?? 0)} API endpoints as of`,
     );

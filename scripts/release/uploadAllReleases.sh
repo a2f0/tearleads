@@ -17,10 +17,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+# shellcheck source=packages/metrics/scripts/externalFeeds.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/packages/metrics/scripts/externalFeeds.sh"
+metrics_feeds_init
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") [--without-reviews]
+Usage: $(basename "$0") [--without-reviews] [--without-ci] [--without-delivery] [--without-nightly-probes]
 
 Runs, in order:
   1. scripts/release/uploadIosRelease.sh
@@ -32,18 +36,20 @@ Reports the iOS build number and Android version code from steps 1-2, plus a
 per-step timing summary, once every step succeeds.
 
 Options:
-  --without-reviews  Deploy metrics without the optional external agent-reviews summary.
-  -h, --help         Show this help and exit.
+  --without-reviews         Deploy metrics without the optional external agent-reviews summary.
+  --without-ci              Deploy metrics without the optional external CI timings summary.
+  --without-delivery        Deploy metrics without the optional external delivery summary.
+  --without-nightly-probes  Deploy metrics without the optional external nightly-probes summary.
+  -h, --help                Show this help and exit.
 EOF
 }
 
-WITHOUT_REVIEWS=false
 while [[ $# -gt 0 ]]; do
+  if metrics_feeds_try_arg false "$@"; then
+    shift "$METRICS_FEED_SHIFT"
+    continue
+  fi
   case "$1" in
-    --without-reviews)
-      WITHOUT_REVIEWS=true
-      shift
-      ;;
     -h | --help)
       usage
       exit 0
@@ -56,10 +62,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-VERIFIED_SUMMARY=""
-if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  VERIFIED_SUMMARY="$("$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
-fi
+metrics_feeds_preflight "$REPO_ROOT"
 
 BUILD_NUMBERS=()
 CAPTURE_FILES=()
@@ -107,12 +110,8 @@ print_build_number_summary() {
 echo "=== Tearleads Full Release ==="
 echo ""
 
-DEPLOY_ARGS=(--skip-terraform)
-if [[ "$WITHOUT_REVIEWS" == true ]]; then
-  DEPLOY_ARGS+=(--without-reviews)
-else
-  DEPLOY_ARGS+=(--verified-reviews-summary "$VERIFIED_SUMMARY")
-fi
+metrics_feeds_build_args
+DEPLOY_ARGS=(--skip-terraform "${METRICS_FEED_ARGS[@]+"${METRICS_FEED_ARGS[@]}"}")
 
 # Staging store uploads are intentionally separate:
 # uploadIosStagingRelease.sh and uploadAndroidStagingRelease.sh.

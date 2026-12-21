@@ -174,7 +174,8 @@ const baseConfig = {
         "scripts/**/*.test.ts",
         // collectApiSurface.ts runs it by path inside historic checkouts.
         "scripts/probeApiRoutes.ts",
-        // checkReviewsSummary.sh runs it by path before builds and deploys.
+        // checkExternalFeed.sh / checkReviewsSummary.sh run these by path before builds and deploys.
+        "scripts/validateExternalFeed.ts",
         "scripts/validateReviewsSummary.ts",
       ],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
@@ -348,6 +349,7 @@ const productionConfig = {
         "scripts/collectFormalMetrics.ts!",
         "scripts/collectLines.ts!",
         "scripts/probeApiRoutes.ts!",
+        "scripts/validateExternalFeed.ts!",
         "scripts/validateReviewsSummary.ts!",
       ],
       project: [

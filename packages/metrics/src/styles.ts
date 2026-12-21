@@ -47,10 +47,11 @@ main{max-width:1180px;margin:0 auto;padding:28px 20px 56px}
 #tab-codebase:checked~.shell .section-codebase{display:block}
 #tab-api:checked~.shell .section-api{display:block}
 #tab-formal:checked~.shell .section-formal{display:block}
+#tab-ci:checked~.shell .section-ci{display:block}
 #tab-reviews:checked~.shell .section-reviews{display:block}
-#tab-epochs:checked~.shell label[for="tab-epochs"],#tab-core:checked~.shell label[for="tab-core"],#tab-codebase:checked~.shell label[for="tab-codebase"],#tab-api:checked~.shell label[for="tab-api"],#tab-formal:checked~.shell label[for="tab-formal"],#tab-reviews:checked~.shell label[for="tab-reviews"]{background:var(--accent);color:#fff;border-color:var(--accent)}
-#tab-epochs:focus-visible~.shell label[for="tab-epochs"],#tab-core:focus-visible~.shell label[for="tab-core"],#tab-codebase:focus-visible~.shell label[for="tab-codebase"],#tab-api:focus-visible~.shell label[for="tab-api"],#tab-formal:focus-visible~.shell label[for="tab-formal"],#tab-reviews:focus-visible~.shell label[for="tab-reviews"]{outline:2px solid var(--ink);outline-offset:2px}
-.section-epochs,.section-core,.section-codebase,.section-api,.section-formal,.section-reviews,.scope-pane{display:none}
+#tab-epochs:checked~.shell label[for="tab-epochs"],#tab-core:checked~.shell label[for="tab-core"],#tab-codebase:checked~.shell label[for="tab-codebase"],#tab-api:checked~.shell label[for="tab-api"],#tab-formal:checked~.shell label[for="tab-formal"],#tab-ci:checked~.shell label[for="tab-ci"],#tab-reviews:checked~.shell label[for="tab-reviews"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+#tab-epochs:focus-visible~.shell label[for="tab-epochs"],#tab-core:focus-visible~.shell label[for="tab-core"],#tab-codebase:focus-visible~.shell label[for="tab-codebase"],#tab-api:focus-visible~.shell label[for="tab-api"],#tab-formal:focus-visible~.shell label[for="tab-formal"],#tab-ci:focus-visible~.shell label[for="tab-ci"],#tab-reviews:focus-visible~.shell label[for="tab-reviews"]{outline:2px solid var(--ink);outline-offset:2px}
+.section-epochs,.section-core,.section-codebase,.section-api,.section-formal,.section-ci,.section-reviews,.scope-pane{display:none}
 #view-lines:checked~.shell .view-pane-health,#view-health:checked~.shell .view-pane-lines{display:none}
 #view-lines:checked~.shell label[for="view-lines"],#view-health:checked~.shell label[for="view-health"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #view-lines:checked~.shell label[for="view-lines"] small,#view-health:checked~.shell label[for="view-health"] small{color:var(--bg);opacity:.78}
