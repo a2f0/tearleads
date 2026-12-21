@@ -166,7 +166,7 @@ pub(super) struct ScheduledLane {
 }
 
 impl ScheduledLane {
-    const fn is_running(&self) -> bool {
+    pub(super) const fn is_running(&self) -> bool {
         matches!(self.run, SyncLaneRun::Running { .. })
     }
 }

@@ -112,6 +112,40 @@ impl SyncEngine {
         }
     }
 
+    /// Lists `(local_id, document_id)` pairs for every tracked non-running
+    /// `DocumentSync` and `AttachmentSync` lane (queued, backed off, delayed, or
+    /// parked behind an organization pause), excluding synthetic empty-`local_id`
+    /// deletion-check lanes.
+    #[must_use]
+    pub fn tracked_document_lane_pairs(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut push = |kind: &SyncLaneKind| match kind {
+            SyncLaneKind::DocumentSync {
+                local_id,
+                document_id,
+            }
+            | SyncLaneKind::AttachmentSync {
+                local_id,
+                document_id,
+            } if !local_id.is_empty() => {
+                let pair = (local_id.clone(), document_id.clone());
+                if !out.contains(&pair) {
+                    out.push(pair);
+                }
+            }
+            _ => {}
+        };
+        for lane in self.scheduler.lanes.values() {
+            if !lane.is_running() {
+                push(&lane.kind);
+            }
+        }
+        for kind in self.pause_gate.parked_lane_kinds() {
+            push(kind);
+        }
+        out
+    }
+
     /// Removes any queued or parked document/attachment sync lanes matching
     /// `local_id` or `server_doc_id` so a locally deleted document is neither
     /// admitted on the next step nor replayed when an org resumes.

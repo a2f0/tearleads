@@ -215,12 +215,17 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
         .unwrap_or(0)
         > 0
     {
-        let candidates: Vec<(String, String)> = rt
-            .collect_pending_sync_pairs(false)
-            .into_iter()
-            .chain(rt.collect_pending_sync_pairs(true))
-            .map(|(lid, did)| (lid.to_owned(), did.to_owned()))
-            .collect();
+        let mut candidates = rt.engine.tracked_document_lane_pairs();
+        for (lid, did) in rt
+            .pending_document_syncs
+            .values()
+            .chain(rt.pending_attachment_syncs.values())
+        {
+            let pair = (lid.clone(), did.clone());
+            if !candidates.contains(&pair) {
+                candidates.push(pair);
+            }
+        }
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
         let app_kind = rt.engine.config().app_kind.clone();
         for (lid, did) in candidates {
@@ -234,7 +239,12 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
                 && tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
                     .ok()
                     .flatten()
-                    .is_none();
+                    .is_none_or(|doc| {
+                        matches!(
+                            doc.sync_failure,
+                            tearleads_client::repos::documents::DocumentSyncFailure::RemotelyPurged { .. }
+                        )
+                    });
             if purged {
                 drop_purged_document_sync_entries(rt, &lid, &did);
             }
