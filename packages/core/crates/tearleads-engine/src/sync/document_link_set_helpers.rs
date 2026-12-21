@@ -446,7 +446,9 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "park_document_placement", |tx| {
         let already_refuted = matches!(&err, SyncError::FolderRoleRefuted)
             && get_local_intent(tx, LocalIntentLane::DocumentPlacement, &intent.subject_id)?
-                .is_some_and(|cur| cur.failure_code.as_deref() == Some(code));
+                .is_some_and(|cur| {
+                    cur.id == intent.id && cur.failure_code.as_deref() == Some(code)
+                });
         let parked = already_refuted
             || record_local_intent_error_cas(
                 tx,

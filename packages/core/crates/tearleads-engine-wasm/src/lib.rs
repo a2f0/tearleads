@@ -329,6 +329,8 @@ mod tests_refused_moves;
 #[cfg(test)]
 mod tests_refused_roots;
 #[cfg(test)]
+mod tests_refuted_roles_recovery;
+#[cfg(test)]
 mod tests_remote;
 #[cfg(test)]
 mod tests_remote_auth_edge;

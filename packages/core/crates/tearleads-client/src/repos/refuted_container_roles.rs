@@ -2,6 +2,7 @@
 //! a system folder until their signed head said otherwise, and the unsent
 //! documents that were put there because of it.
 
+use super::container_access::CONTAINER_METADATA_APP_KIND;
 use super::documents::{
     DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE, REFUTED_FOLDER_ROLE_REFUSAL_CODE,
     REMOTELY_PURGED_REFUSAL_CODE, set_document_sync_failure,
@@ -34,6 +35,16 @@ fn query_ids<S: StoragePort + ?Sized>(
         .collect()
 }
 
+fn write_refuted_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    system_slot: &str,
+    sql: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(storage, sql, text_binds(&[container_id, system_slot]))?;
+    Ok(())
+}
+
 /// Remembers the role that a folder lost, for the documents held because of it.
 ///
 /// # Errors
@@ -43,13 +54,34 @@ pub fn save_refuted_container_role<S: StoragePort + ?Sized>(
     container_id: &str,
     system_slot: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    write_refuted_role(
         storage,
-        r#"INSERT INTO "refuted_container_roles" (container_id, system_slot) VALUES (?1, ?2)
-           ON CONFLICT (container_id) DO UPDATE SET system_slot = excluded.system_slot"#,
-        text_binds(&[container_id, system_slot]),
-    )?;
-    Ok(())
+        container_id,
+        system_slot,
+        r#"INSERT INTO "refuted_container_roles" (container_id, system_slot, is_believed)
+           VALUES (?1, ?2, 1)
+           ON CONFLICT (container_id, system_slot) DO UPDATE SET is_believed = 1"#,
+    )
+}
+
+/// Remembers that `container_id` was listed as `system_slot` and refuted by its
+/// signed head without overwriting any believed role held on `container_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn record_refuted_listed_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    system_slot: &str,
+) -> Result<(), RepoError> {
+    write_refuted_role(
+        storage,
+        container_id,
+        system_slot,
+        r#"INSERT INTO "refuted_container_roles" (container_id, system_slot, is_believed)
+           VALUES (?1, ?2, 0)
+           ON CONFLICT (container_id, system_slot) DO NOTHING"#,
+    )
 }
 
 /// Lists the documents of the moves into `container_id` that were not sent yet.
@@ -161,10 +193,13 @@ pub fn list_documents_held_for_role<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT d.local_id, r.container_id FROM "refuted_container_roles" r
-           INNER JOIN "containers" c ON c.id = r.container_id
+           LEFT JOIN "containers" c ON c.id = r.container_id
+           LEFT JOIN "container_sync_watermarks" co
+             ON co.lane_kind = 'container_organization' AND co.lane_id = r.container_id
            INNER JOIN "documents" d ON d.app_kind = ?1
            LEFT JOIN "document_projection" p ON p.local_id = d.local_id
-           WHERE r.system_slot = ?3 AND c.organization_id = ?2
+           WHERE r.is_believed = 1 AND r.system_slot = ?3
+             AND COALESCE(NULLIF(c.organization_id, ''), co.watermark_id) = ?2
              AND d.document_id IS NULL AND d.sync_failure_code = ?4
              AND COALESCE(NULLIF(p.container_id, ''), (
                SELECT l.container_id FROM "document_container_projection" l
@@ -204,8 +239,12 @@ pub fn is_slot_seeking_signed_owner<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT 1 FROM "refuted_container_roles" r
-           INNER JOIN "containers" c ON c.id = r.container_id
-           WHERE c.organization_id = ?1 AND r.system_slot = ?3
+           LEFT JOIN "containers" c ON c.id = r.container_id
+           LEFT JOIN "container_sync_watermarks" co
+             ON co.lane_kind = 'container_organization' AND co.lane_id = r.container_id
+           WHERE r.is_believed = 1
+             AND COALESCE(NULLIF(c.organization_id, ''), co.watermark_id) = ?1
+             AND r.system_slot = ?3
              AND NOT EXISTS (
                SELECT 1 FROM "refuted_container_roles" self_ref
                WHERE self_ref.container_id = ?2 AND self_ref.system_slot = ?3
@@ -222,7 +261,7 @@ pub fn is_slot_seeking_signed_owner<S: StoragePort + ?Sized>(
 
 /// Lists confirmed system folders (`container_id`, `organization_id`, `system_slot`)
 /// that currently have held unsent documents waiting in a refuted folder of the
-/// same organization and role.
+/// same organization and role. Remote folders must have a proven signed identity.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -234,24 +273,49 @@ pub fn list_confirmed_system_folders_with_held_documents<S: StoragePort + ?Sized
         storage,
         r#"SELECT DISTINCT owner.id, owner.organization_id, owner.system_slot
            FROM "refuted_container_roles" r
-           INNER JOIN "containers" c ON c.id = r.container_id
+           LEFT JOIN "containers" c ON c.id = r.container_id
+           LEFT JOIN "container_sync_watermarks" co
+             ON co.lane_kind = 'container_organization' AND co.lane_id = r.container_id
            INNER JOIN "containers" owner
-             ON owner.organization_id = c.organization_id
+             ON owner.organization_id = COALESCE(NULLIF(c.organization_id, ''), co.watermark_id)
             AND owner.system_slot = r.system_slot
             AND owner.id <> r.container_id
-           WHERE EXISTS (
-             SELECT 1 FROM "documents" d
-             LEFT JOIN "document_projection" p ON p.local_id = d.local_id
-             WHERE d.app_kind = ?1
-               AND d.document_id IS NULL
-               AND d.sync_failure_code = ?2
-               AND COALESCE(NULLIF(p.container_id, ''), (
-                 SELECT l.container_id FROM "document_container_projection" l
-                 WHERE l.document_id = d.local_id
-                 ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1)) = r.container_id
-           )
+           WHERE r.is_believed = 1
+             AND (
+               owner.server_created_at IS NULL
+               OR (
+                 owner.metadata_document_id IS NOT NULL
+                 AND NOT EXISTS (
+                   SELECT 1 FROM "container_role_claims" rc
+                   WHERE rc.container_id = owner.id
+                 )
+                 AND EXISTS (
+                   SELECT 1 FROM "documents" md
+                   WHERE md.app_kind = ?3
+                     AND md.local_id = owner.id
+                     AND md.document_id = owner.metadata_document_id
+                     AND md.access_state_hash IS NOT NULL
+                     AND md.snapshot_end_version <> ''
+                 )
+               )
+             )
+             AND EXISTS (
+               SELECT 1 FROM "documents" d
+               LEFT JOIN "document_projection" p ON p.local_id = d.local_id
+               WHERE d.app_kind = ?1
+                 AND d.document_id IS NULL
+                 AND d.sync_failure_code = ?2
+                 AND COALESCE(NULLIF(p.container_id, ''), (
+                   SELECT l.container_id FROM "document_container_projection" l
+                   WHERE l.document_id = d.local_id
+                   ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1)) = r.container_id
+             )
            ORDER BY owner.id ASC"#,
-        text_binds(&[app_kind, REFUTED_FOLDER_ROLE_REFUSAL_CODE]),
+        text_binds(&[
+            app_kind,
+            REFUTED_FOLDER_ROLE_REFUSAL_CODE,
+            CONTAINER_METADATA_APP_KIND,
+        ]),
     )?;
     res.rows
         .iter()
@@ -278,7 +342,8 @@ pub fn list_parents_seeking_refuted_roles<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT DISTINCT c.parent_id FROM "refuted_container_roles" r
            INNER JOIN "containers" c ON c.id = r.container_id
-           WHERE c.parent_id IS NOT NULL AND c.parent_id <> ''
+           WHERE r.is_believed = 1
+             AND c.parent_id IS NOT NULL AND c.parent_id <> ''
              AND NOT EXISTS (
                SELECT 1 FROM "containers" owner
                WHERE owner.organization_id = c.organization_id

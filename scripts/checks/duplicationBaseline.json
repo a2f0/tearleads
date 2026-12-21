@@ -155,7 +155,7 @@
     "packages/core/crates/tearleads-client/src/projectors": 181,
     "packages/core/crates/tearleads-client/src/repos": 3008,
     "packages/core/crates/tearleads-client/src/schema": 118,
-    "packages/core/crates/tearleads-client/src/schema/tables": 965,
+    "packages/core/crates/tearleads-client/src/schema/tables": 966,
     "packages/core/crates/tearleads-client/src/storage": 105,
     "packages/core/crates/tearleads-client/src/subsystems": 122,
     "packages/core/crates/tearleads-core/src": 150,

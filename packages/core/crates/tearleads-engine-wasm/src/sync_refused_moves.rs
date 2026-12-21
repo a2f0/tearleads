@@ -244,19 +244,15 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Schedules parent-lane crawls for refuted roles still seeking a signed
-    /// owner, and releases held documents once any confirmed system folder
-    /// matches a refuted role (even if confirmed outside metadata sync).
-    pub(crate) fn settle_refuted_role_followups<H: EngineHostCallbacks>(
+    /// Releases held documents once any confirmed system folder matches a
+    /// refuted role (even if confirmed outside metadata sync or across restarts).
+    pub(crate) fn release_held_documents_for_confirmed_folders<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
         let mut storage = HostStoragePort::new(host);
-        for parent_id in list_parents_seeking_refuted_roles(&mut storage).unwrap_or_default() {
-            self.engine.request_container_crawl(Some(parent_id));
-        }
         let app_kind = self.engine.config().app_kind.clone();
         let owners = list_confirmed_system_folders_with_held_documents(&mut storage, &app_kind)
             .unwrap_or_default();
@@ -274,6 +270,22 @@ impl WasmSyncRuntime {
             self.engine.request_local_intents_replay();
             effects.push(live_sync_invalidation_effect());
         }
+    }
+
+    /// Schedules parent-lane crawls for refuted roles still seeking a signed
+    /// owner, and releases held documents once any confirmed system folder
+    /// matches a refuted role (even if confirmed outside metadata sync).
+    pub(crate) fn settle_refuted_role_followups<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let mut storage = HostStoragePort::new(host);
+        for parent_id in list_parents_seeking_refuted_roles(&mut storage).unwrap_or_default() {
+            self.engine.request_container_crawl(Some(parent_id));
+        }
+        self.release_held_documents_for_confirmed_folders(host, now_ms, effects);
     }
 }
 

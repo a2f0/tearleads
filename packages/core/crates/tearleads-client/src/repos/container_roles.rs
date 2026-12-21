@@ -4,7 +4,7 @@
 use super::container_access::CONTAINER_METADATA_APP_KIND;
 use super::containers::{ContainerRecord, get_container};
 use super::documents::get_document;
-use super::refuted_container_roles::{is_slot_seeking_signed_owner, save_refuted_container_role};
+use super::refuted_container_roles::{is_slot_seeking_signed_owner, record_refuted_listed_role};
 use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
 use crate::ports::{SqlValue, StoragePort};
 
@@ -270,7 +270,7 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
                 slot,
             )?
         {
-            save_refuted_container_role(storage, signed.container_id, slot)?;
+            record_refuted_listed_role(storage, signed.container_id, slot)?;
         }
         return Ok(None);
     }

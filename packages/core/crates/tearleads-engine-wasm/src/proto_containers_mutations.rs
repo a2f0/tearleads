@@ -149,8 +149,9 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
     }
     let created = res.action == EnsureSystemContainerAction::Created;
     let promoted = res.action == EnsureSystemContainerAction::Promoted;
-    if created || promoted || res.intent_enqueued || res.metadata_updated || res.released_documents
-    {
+    if res.released_documents {
+        ctx.state.bump_slices(DELETE_PURGE_SLICES);
+    } else if created || promoted || res.intent_enqueued || res.metadata_updated {
         ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     }
     Ok(EnsureSystemContainerResponse {

@@ -136,6 +136,7 @@ impl WasmSyncRuntime {
                 );
             }
         }
+        self.release_held_documents_for_confirmed_folders(host, host.now_ms(), effects);
         self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, cold_start);
         if self.online
             && !self.engine.realtime().is_acknowledged()
