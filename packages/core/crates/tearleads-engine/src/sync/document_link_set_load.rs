@@ -126,7 +126,7 @@ pub(super) fn load_target_container_projection<S, H, K, C, R>(
     chosen_role: Option<&str>,
     use_cache: bool,
     now_iso: &str,
-) -> Result<Value, SyncError>
+) -> Result<(Value, bool), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -134,14 +134,14 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let proj = if use_cache
+    let (proj, from_cache) = if use_cache
         && let Some(cached) = ports
             .exec
             .cached_container_projection(ports.storage, target_container_id)?
     {
-        cached.clone()
+        (cached.clone(), true)
     } else {
-        match op {
+        let fetched = match op {
             DocumentLinkSetOp::Link => fetch_and_verify_destination(
                 ports.exec,
                 ports.storage,
@@ -159,10 +159,11 @@ where
                 target_container_id,
                 now_iso,
             )?,
-        }
+        };
+        (fetched, false)
     };
     ensure_destination_role_unchanged(ports.storage, target_container_id, chosen_role)?;
-    Ok(proj)
+    Ok((proj, from_cache))
 }
 
 /// The document with the keys of its folders current, rekeying them if needed,

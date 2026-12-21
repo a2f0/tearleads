@@ -4,13 +4,10 @@
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-use tearleads_client::repos::containers::{
-    quarantine_containers_discovery_preserving, upsert_container,
-};
+use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{
-    AbandonContainerMoveInput, abandon_container_move_intent_cas,
-    discard_blocked_local_container_create, new_container_move_intent,
+    AbandonContainerMoveInput, abandon_container_move_intent_cas, new_container_move_intent,
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, upsert_local_intent};
 use tearleads_client::repos::typed_places::{
@@ -18,6 +15,9 @@ use tearleads_client::repos::typed_places::{
     has_held_place, keep_places_of_all_unsent_work, keep_typed_places, save_signed_place,
     waits_for_place, would_wait_for_place,
 };
+
+#[path = "repo_typed_places_edges_tests.rs"]
+mod edges;
 
 use crate::NativeSqliteConnection;
 use crate::repo_containers_tests::{open_migrated_db, sample_container};
@@ -96,20 +96,31 @@ fn parent_cycle_and_depth_limit_fail_closed() {
     let signed = signed_entry("cyc-a", "cyc-a/shared//", &["user:alice", "user:eve"]);
     assert!(waits_for_place(&mut conn, DOCS, "note-cyc", &signed, "alice").unwrap());
 
-    // Chain of depth 65 exceeds the 64-step limit and must also fail closed.
+    // Chain of 100 containers (`d0..=d99`, `MAX_CONTAINER_PATH_LENGTH`) succeeds without false
+    // holds, while 101 containers (`d0..=d100`) exceeds the bound and fails closed.
     add_folders(&mut conn, &[("d0", None)]);
-    for depth in 1..=65 {
-        let id = format!("d{depth}");
-        let parent = format!("d{}", depth - 1);
+    for depth in 1..=100 {
+        let (id, parent) = (format!("d{depth}"), format!("d{}", depth - 1));
         upsert_container(
             &mut conn,
             &sample_container(&id, Some(&parent), "admin", false),
         )
         .unwrap();
     }
-    insert_doc_in(&mut conn, "note-deep", &["d65"]);
+    insert_doc_in(&mut conn, "note-ok-deep", &["d99"]);
+    keep_typed_places(&mut conn, DOCS, "note-ok-deep").unwrap();
+    let ok_path = (0..=99)
+        .rev()
+        .map(|d| format!("d{d}"))
+        .collect::<Vec<_>>()
+        .join("/")
+        + "//";
+    let ok_signed = signed_entry("d99", &ok_path, &["user:alice", "user:eve"]);
+    assert!(!waits_for_place(&mut conn, DOCS, "note-ok-deep", &ok_signed, "alice").unwrap());
+
+    insert_doc_in(&mut conn, "note-deep", &["d100"]);
     keep_typed_places(&mut conn, DOCS, "note-deep").unwrap();
-    let deep_signed = signed_entry("d65", "d65/shared//", &["user:alice", "user:eve"]);
+    let deep_signed = signed_entry("d100", "d100/shared//", &["user:alice", "user:eve"]);
     assert!(waits_for_place(&mut conn, DOCS, "note-deep", &deep_signed, "alice").unwrap());
 }
 
@@ -373,101 +384,4 @@ fn open_with_folders(entries: &[(&str, Option<&str>)]) -> NativeSqliteConnection
     let mut conn = open_migrated_db();
     add_folders(&mut conn, entries);
     conn
-}
-
-#[test]
-fn unsigned_discovery_quarantine_preserves_signed_places_for_remaining_children() {
-    let mut conn = open_with_folders(&[
-        ("priv", None),
-        ("mid", Some("priv")),
-        ("child", Some("mid")),
-    ]);
-    add_signed_places(
-        &mut conn,
-        &[
-            ("priv", None, r#"["user:alice"]"#),
-            ("mid", Some("priv"), "[]"),
-            ("child", Some("mid"), "[]"),
-        ],
-    );
-    insert_doc_in(&mut conn, "note-q", &["child"]);
-
-    // Unsigned tombstone quarantines `mid` while preserving `child`. `mid` must stay in
-    // `container_signed_places` so `child` records `child/mid/priv//` rather than an open
-    // `child/mid/` prefix that would match `child/mid/shared//`.
-    let preserved = tearleads_client::ports::StringSet::from(["child".to_owned()]);
-    let _ =
-        quarantine_containers_discovery_preserving(&mut conn, &[("mid", NOW)], &preserved).unwrap();
-    keep_typed_places(&mut conn, DOCS, "note-q").unwrap();
-    let moved_shared = signed_entry("child", "child/mid/shared//", &["user:alice", "user:bob"]);
-    assert!(waits_for_place(&mut conn, DOCS, "note-q", &moved_shared, "alice").unwrap());
-}
-
-#[test]
-fn held_local_folder_create_can_be_discarded_and_moved_out_of_empty_path() {
-    let mut conn = open_with_folders(&[("root", None), ("sub", Some("root"))]);
-    // Put a synthetic empty-path held row on `sub`'s container-metadata entry (e.g. after cycle).
-    let held_shared = signed_entry("sub", "sub/plans/shared//", &["user:alice", "user:bob"]);
-    assert!(
-        waits_for_place(
-            &mut conn,
-            "container-metadata",
-            "sub",
-            &held_shared,
-            "alice"
-        )
-        .unwrap()
-    );
-    assert!(has_held_place(&mut conn, "container-metadata", "sub", "").unwrap());
-
-    // Major #2: moving `sub` under `root` must clear its stale `held_path` and rebuild `path`.
-    choose_folder_place(&mut conn, "sub").unwrap();
-    assert!(!has_held_place(&mut conn, "container-metadata", "sub", "").unwrap());
-    let under_root = signed_entry("sub", "sub/root//", &["user:alice", "user:bob"]);
-    assert!(
-        !waits_for_place(&mut conn, "container-metadata", "sub", &under_root, "alice").unwrap()
-    );
-
-    // Major #1: a local-only folder held ONLY via `document_typed_places.held_path` must be
-    // discardable via `discard_blocked_local_container_create`, cleaning up `document_typed_places`.
-    let mut local_ctr = sample_container("new-dir", Some("root"), "admin", false);
-    local_ctr.server_created_at = None;
-    local_ctr.metadata_document_id = None;
-    upsert_container(&mut conn, &local_ctr).unwrap();
-    upsert_local_intent(
-        &mut conn,
-        &LocalIntentRecord {
-            lane: LocalIntentLane::ContainerCreate,
-            intent_type: "container.create".to_owned(),
-            local_id: None,
-            source_container_id: None,
-            ..new_container_move_intent(
-                "create-1".to_owned(),
-                "new-dir",
-                "root",
-                String::new(),
-                false,
-                NOW.to_owned(),
-                NOW,
-            )
-        },
-    )
-    .unwrap();
-    let held_create = signed_entry(
-        "new-dir",
-        "new-dir/plans/shared//",
-        &["user:alice", "user:bob"],
-    );
-    assert!(
-        waits_for_place(
-            &mut conn,
-            "container-metadata",
-            "new-dir",
-            &held_create,
-            "alice"
-        )
-        .unwrap()
-    );
-    assert!(discard_blocked_local_container_create(&mut conn, "new-dir").unwrap());
-    assert!(!has_held_place(&mut conn, "container-metadata", "new-dir", "").unwrap());
 }

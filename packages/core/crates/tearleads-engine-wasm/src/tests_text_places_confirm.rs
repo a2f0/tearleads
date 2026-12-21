@@ -358,3 +358,24 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 1);
 }
+
+#[test]
+fn held_only_count_does_not_double_count_truncated_queued_updates() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
+    type_a_new_note(&host, &mut state);
+    save_diary_note(&host, &mut state, "note-second", false, PLANS_ID, None);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/documents"), 0);
+
+    // Both local-only notes have queued updates AND held_path rows. With `limit = 1`,
+    // `queuedUpdates` truncates the second note, so `totalCount` must still equal 2 (not 3).
+    let limited = call_ok(
+        &host,
+        &mut state,
+        "listPendingWrites",
+        &json!({ "limit": 1 }),
+    );
+    assert_eq!(limited["queuedUpdates"].as_array().unwrap().len(), 1);
+    assert_eq!(limited["heldPlaces"].as_array().unwrap().len(), 2);
+    assert_eq!(limited["totalCount"], 2, "{limited}");
+}

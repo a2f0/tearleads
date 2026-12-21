@@ -410,7 +410,7 @@ where
         )? {
             return Ok(idempotent);
         }
-        let target_proj = load_target_container_projection(
+        let (target_proj, target_from_cache) = load_target_container_projection(
             ports,
             target_container_id,
             op,
@@ -428,7 +428,7 @@ where
             }
             access => access?,
         }
-        if may_use_cache
+        if target_from_cache
             && op != DocumentLinkSetOp::Unlink
             && ports.would_wait_for_moved_note(document_id, &target_proj)?
         {

@@ -73,6 +73,11 @@ fn push_signed_folder_place(
     readers.clear();
     let mut folder_id = child_prefix;
     if let Some(child) = child_prefix {
+        if child.is_empty() || child.contains('/') {
+            return Err(SyncError::protocol(
+                "folder path names an invalid folder id",
+            ));
+        }
         path.push_str(child);
         path.push('/');
     }
@@ -83,7 +88,8 @@ fn push_signed_folder_place(
         let id = state
             .and_then(|s| s.get("containerId"))
             .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::protocol("folder path names no folder"))?;
+            .filter(|id| !id.is_empty() && !id.contains('/'))
+            .ok_or_else(|| SyncError::protocol("folder path names an invalid folder id"))?;
         folder_id.get_or_insert(id);
         path.push_str(id);
         path.push('/');
@@ -425,5 +431,34 @@ where
             return Err(SyncError::HeldByPlace);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rejects_slash_in_signed_folder_id_and_child_prefix() {
+        let spoofed = json!({
+            "path": [
+                { "state": { "containerId": "shared", "directGrants": [{ "subjectType": "user", "subjectId": "eve" }] } },
+                { "state": { "containerId": "root//", "directGrants": [] } },
+                { "state": { "containerId": "plans", "directGrants": [] } }
+            ]
+        });
+        assert!(matches!(
+            encode_signed_places_json(&spoofed, None),
+            Err(SyncError::Protocol(_))
+        ));
+
+        let honest = json!({
+            "path": [{ "state": { "containerId": "plans", "directGrants": [] } }]
+        });
+        assert!(matches!(
+            encode_signed_places_json(&honest, Some("sub/root")),
+            Err(SyncError::Protocol(_))
+        ));
     }
 }
