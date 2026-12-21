@@ -403,14 +403,14 @@ impl WasmSyncRuntime {
             &now_iso,
         )
         .map_err(crate::cmd_errors::repo_err)?;
-        let _ = self.clear_adoption_retry_backoff();
+        let cleared_backoff = self.clear_adoption_retry_backoff();
         self.engine.scheduler_mut().retry_failed_lanes_first();
         self.engine.realtime_mut().clear_reconnect_backoff();
         if manual_retry {
             self.session_renewal
                 .apply(crate::session_renewal::SessionEvent::RetryNow);
         }
-        if manual_retry || woken > 0 {
+        if manual_retry || woken > 0 || cleared_backoff {
             self.engine.request_local_intents_replay();
         }
         Ok(())

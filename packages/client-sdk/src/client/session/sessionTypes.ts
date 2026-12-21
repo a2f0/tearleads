@@ -24,10 +24,6 @@ export interface SessionContext {
    * roots. A restored one is not `confirmed`, whatever it says.
    */
   rootAcknowledgments?: SessionSnapshot["rootAcknowledgments"] | undefined;
-  /** What the engine verified. Set by `bindEngineSessionRoot` alone. */
-  engineRootAcknowledgments?:
-    | SessionSnapshot["rootAcknowledgments"]
-    | undefined;
   authToken?: string | null | undefined;
   /** The folder shown as selected; new documents never take it. */
   containerId?: string | null | undefined;

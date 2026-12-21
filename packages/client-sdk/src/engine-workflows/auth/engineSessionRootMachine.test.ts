@@ -93,3 +93,35 @@ test("without an identity nothing is read, and stopping is final", () => {
     transitionSessionRootReader(stopped, { question: FIRST, type: "changed" }),
   ).toBe(stopped);
 });
+
+test("a busy read waits and retries, or re-reads at once on change", () => {
+  const waiting = transitionSessionRootReader(READING, {
+    next: FIRST,
+    question: FIRST,
+    type: "busy",
+  });
+  expect(waiting).toEqual({ question: FIRST, status: "waitingBusy" });
+  expect(
+    transitionSessionRootReader(waiting, {
+      next: NEXT,
+      question: { ...FIRST },
+      type: "busyPauseEnded",
+    }),
+  ).toBe(waiting);
+  expect(
+    transitionSessionRootReader(waiting, {
+      next: NEXT,
+      question: FIRST,
+      type: "busyPauseEnded",
+    }),
+  ).toEqual({ question: NEXT, stale: false, status: "reading" });
+  expect(
+    transitionSessionRootReader(waiting, { question: NEXT, type: "changed" }),
+  ).toEqual({ question: NEXT, stale: false, status: "reading" });
+  expect(
+    transitionSessionRootReader(
+      { ...READING, stale: true },
+      { next: NEXT, question: FIRST, type: "busy" },
+    ),
+  ).toEqual({ question: NEXT, stale: false, status: "reading" });
+});

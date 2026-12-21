@@ -49,6 +49,9 @@ export function transitionDocumentFolders(
   const isBound = state.status === "bound";
   const folders = new Map(isBound ? state.folders : []);
   folders.set(folder.organizationId, folder.containerId);
+  if (folder.isOwn && folder.organizationId !== null) {
+    folders.set(null, folder.containerId);
+  }
   return {
     active: folder,
     binding: isBound ? state.binding : state.binding + 1,

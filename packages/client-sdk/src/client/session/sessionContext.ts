@@ -1,4 +1,7 @@
-import { restoreSessionRoots } from "./sessionRootAuthority";
+import {
+  restoreSessionRoots,
+  takeEngineRootAcknowledgments,
+} from "./sessionRootAuthority";
 import type { SessionContext, SessionSnapshot } from "./sessionTypes";
 
 function mergedUserId(
@@ -98,7 +101,7 @@ export function mergeSessionContext(
       ? (context.organizationId ?? null)
       : previous.organizationId;
   const rootAcknowledgments = restoreSessionRoots(
-    context.engineRootAcknowledgments ?? previous.rootAcknowledgments,
+    takeEngineRootAcknowledgments(context) ?? previous.rootAcknowledgments,
     context.rootAcknowledgments,
     signingFingerprint,
     userId,

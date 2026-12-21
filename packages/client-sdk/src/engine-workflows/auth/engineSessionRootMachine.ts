@@ -15,6 +15,11 @@ export type SessionRootReaderState =
       readonly question: SessionRootQuestion;
       readonly stale: boolean;
     }
+  /** Waits out another tab's SQLite lock before asking the engine again. */
+  | {
+      readonly status: "waitingBusy";
+      readonly question: SessionRootQuestion;
+    }
   /** The answer goes into the session, which reports that change itself. */
   | {
       readonly status: "committing";
@@ -31,6 +36,18 @@ export type SessionRootReaderEvent =
     }
   /** An answer that still counts arrived. */
   | { readonly type: "answered"; readonly question: SessionRootQuestion }
+  /** The read hit a transient busy lock and should retry after a pause. */
+  | {
+      readonly type: "busy";
+      readonly question: SessionRootQuestion;
+      readonly next: SessionRootQuestion | null;
+    }
+  /** The busy pause finished; start reading the current question. */
+  | {
+      readonly type: "busyPauseEnded";
+      readonly question: SessionRootQuestion;
+      readonly next: SessionRootQuestion | null;
+    }
   /** The read ended, with or without an answer. */
   | {
       readonly type: "read";
@@ -47,6 +64,20 @@ function startReading(
   return question ? { question, stale: false, status: "reading" } : IDLE;
 }
 
+function finishReading(
+  state: SessionRootReaderState,
+  question: SessionRootQuestion,
+  next: SessionRootQuestion | null,
+  onFresh: SessionRootReaderState,
+): SessionRootReaderState {
+  if (
+    (state.status !== "reading" && state.status !== "committing") ||
+    state.question !== question
+  )
+    return state;
+  return state.stale ? startReading(next) : onFresh;
+}
+
 /**
  * Pure transition of the reader that asks the engine for the session's root.
  * One read runs at a time; changes during a read lead to exactly one more.
@@ -60,15 +91,24 @@ export function transitionSessionRootReader(
     case "stopped":
       return { status: "stopped" };
     case "changed":
-      if (state.status === "idle") return startReading(event.question);
+      if (state.status === "idle" || state.status === "waitingBusy")
+        return startReading(event.question);
       return state.stale ? state : { ...state, stale: true };
     case "answered":
       return state.status === "reading" && state.question === event.question
         ? { ...state, status: "committing" }
         : state;
+    case "busy":
+      if (state.status !== "reading") return state;
+      return finishReading(state, event.question, event.next, {
+        question: event.question,
+        status: "waitingBusy",
+      });
+    case "busyPauseEnded":
+      return state.status === "waitingBusy" && state.question === event.question
+        ? startReading(event.next)
+        : state;
     case "read":
-      if (state.status === "idle" || state.question !== event.question)
-        return state;
-      return state.stale ? startReading(event.next) : IDLE;
+      return finishReading(state, event.question, event.next, IDLE);
   }
 }

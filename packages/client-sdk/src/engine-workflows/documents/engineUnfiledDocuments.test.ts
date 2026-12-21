@@ -258,13 +258,20 @@ test("a document made before any session goes to the user's own root only", asyn
   expect(folders.get("note")).toBe("own-root");
 });
 
-test("a switch during the look still files it in its own organization", async () => {
-  const folders = new Map<string, string | null>();
-  const engine = createEngine(folders);
-  await engine.make("note", "bobs-org");
-  engine.afterNextLook(() => engine.knowNow("own-org", "own-root"));
-  await engine.know("bobs-org", "bobs-root");
-  expect(folders.get("note")).toBe("bobs-root");
+test("a switch during the look keeps its org, and signing into own org replaces a pre-sign-in local root", async () => {
+  for (const [org, firstRoot, expected] of [
+    ["bobs-org", "bobs-root", "bobs-root"],
+    [null, "local-root", "own-root"],
+  ] as const) {
+    const folders = new Map<string, string | null>();
+    const engine = createEngine(folders);
+    await engine.make("note", org);
+    engine.afterNextLook(() => engine.knowNow("own-org", "own-root"));
+    await engine.know(org, firstRoot);
+    await engine.settle();
+    expect(folders.get("note")).toBe(expected);
+    expect(engine.errors).toEqual([]);
+  }
 });
 
 test("a document waits again when its session ends during the look", async () => {

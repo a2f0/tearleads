@@ -14,7 +14,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::mutations::GroupPrincipalPolicyRef;
 
 use crate::WasmEngineState;
-use crate::host_bridge::{HostRng, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{
     Reader, build_shared_container_fixture, projection_batch,
@@ -366,4 +366,30 @@ fn the_users_own_root_stays_in_use_while_another_policy_is_unreadable() {
         let (_, _, _, body) = find_http_effect(&next).expect("the note is on its way");
         assert!(body.to_string().contains(ROOT_ID), "{body}");
     }
+}
+
+/// A refreshed session (for example after 2FA) wakes a listed-root check that
+/// was waiting in backoff, without waiting for manual retry or the next minute.
+#[test]
+fn a_session_refresh_wakes_a_backed_off_listed_root_check() {
+    let [_, _, mut check] = checks();
+    let step = replay_step(&check.host, &mut check.state);
+    let refused = json!({ "error": "2fa", "code": "organization_two_factor_required" });
+    let _ = answer_projection(&check.host, &mut check.state, &step, 403, &refused);
+    assert_eq!(selected_root(&check.host, &check.state), None);
+
+    let session = json!({
+        "userId": USER_ID,
+        "token": "bearer-live-2",
+        "issuedAtMs": check.host.now_ms(),
+        "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": check.host.now_ms() },
+    });
+    let _ = call_ok(&check.host, &mut check.state, "syncSetSession", &session);
+    let resumed = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
+    let (_, _, url, body) = find_http_effect(&resumed).expect("woken without waiting");
+    assert!(
+        url.contains("/containers/writer-projections/query"),
+        "{url}"
+    );
+    assert!(body.to_string().contains(SHARED), "{body}");
 }

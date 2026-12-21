@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { emptySessionSnapshot, mergeSessionContext } from "./sessionContext";
 import {
   acknowledgeSessionRoot,
   restoreSessionRoots,
+  sessionDocumentContainerId,
+  sessionRootsContext,
 } from "./sessionRootAuthority";
 
 const verified = {
@@ -42,5 +45,35 @@ test("a repeated answer changes nothing", () => {
   const known = [acknowledged];
   expect(acknowledgeSessionRoot(known, verified).rootAcknowledgments).toBe(
     known,
+  );
+});
+
+test("only sessionRootsContext commits confirmed roots into a session", () => {
+  const { signingFingerprint, userId } = verified;
+  const base = {
+    ...emptySessionSnapshot(),
+    defaultOrganizationId: verified.organizationId,
+    organizationId: verified.organizationId,
+    userId,
+  };
+  const publicRestore = mergeSessionContext(
+    base,
+    { rootAcknowledgments: [acknowledged] },
+    signingFingerprint,
+  );
+  expect(
+    sessionDocumentContainerId(publicRestore, signingFingerprint),
+  ).toBeNull();
+  const engineContext = sessionRootsContext(base, {
+    localRoot: { containerId: null, signingFingerprint },
+    rootAcknowledgments: [acknowledged],
+  });
+  const confirmed = mergeSessionContext(
+    base,
+    engineContext,
+    signingFingerprint,
+  );
+  expect(sessionDocumentContainerId(confirmed, signingFingerprint)).toBe(
+    verified.rootContainerId,
   );
 });

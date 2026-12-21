@@ -158,6 +158,18 @@ export function sessionDocumentContainerId(
   );
 }
 
+const engineConfirmedRoots = new WeakMap<SessionContext, RootAcknowledgments>();
+
+/**
+ * Package-internal accessor for `mergeSessionContext`: only contexts created
+ * by `sessionRootsContext` carry engine-confirmed root acknowledgments.
+ */
+export function takeEngineRootAcknowledgments(
+  context: SessionContext,
+): RootAcknowledgments | undefined {
+  return engineConfirmedRoots.get(context);
+}
+
 /**
  * The session with `roots` in it. It shows the root that documents go to: the
  * selected folder is always a root of the selected organization.
@@ -174,13 +186,14 @@ export function sessionRootsContext(
     { ...snapshot, ...roots },
     localRoot.signingFingerprint,
   );
-  return {
+  const context: SessionContext = {
     localRoot,
-    ...(rootAcknowledgments
-      ? { engineRootAcknowledgments: rootAcknowledgments }
-      : {}),
     ...(selected === null ? {} : { containerId: selected }),
   };
+  if (rootAcknowledgments) {
+    engineConfirmedRoots.set(context, rootAcknowledgments);
+  }
+  return context;
 }
 
 /**

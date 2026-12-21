@@ -314,11 +314,10 @@ pub fn record_refused_root<S: StoragePort + ?Sized>(
 /// an error that says nothing about it, such as a lost connection.
 #[must_use]
 pub fn root_refusal_code(err: &SyncError) -> Option<&'static str> {
-    match err {
-        SyncError::Keying(_) => keying_incident_code(err),
+    keying_incident_code(err).or(match err {
         SyncError::Crypto(_) => Some("object_mismatch"),
         _ => None,
-    }
+    })
 }
 
 /// What the check of a root came to when nothing proved it wrong.
@@ -371,4 +370,21 @@ where
     };
     upsert_verified_session_root(storage, &verified)?;
     Ok(RootCheck::Verified)
+}
+
+#[cfg(test)]
+mod tests {
+    use tearleads_client::repos::RepoError;
+
+    use super::root_refusal_code;
+    use crate::sync::SyncError;
+
+    #[test]
+    fn false_group_policy_is_classified_as_a_root_refusal() {
+        let err = SyncError::Repo(RepoError::FalseGroupPolicy {
+            organization_id: "org-1".to_owned(),
+            group_id: "grp-1".to_owned(),
+        });
+        assert_eq!(root_refusal_code(&err), Some("unauthorized"));
+    }
 }

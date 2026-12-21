@@ -6,6 +6,10 @@ import {
   sessionRootsAreUnanswered,
   sessionRootsContext,
 } from "../../client/session/sessionRootAuthority";
+import {
+  classifyDatabaseFailure,
+  retryWhileDatabaseBusy,
+} from "../../data/sqlite/availability/databaseBusyRetry";
 import type { EngineClient } from "../../engine";
 import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { Tearleads } from "../../Tearleads";
@@ -159,6 +163,95 @@ function namesNoRoot(answer: SessionRootAnswer): boolean {
   );
 }
 
+/** Pause before retrying a session-root read after SQLite reports busy. */
+const BUSY_SESSION_ROOT_RETRY_MS = 1_000;
+const SQLITE_BUSY_PATTERN = /\bSQLITE_BUSY\b|database is locked/i;
+
+function isBusyReadError(error: unknown): boolean {
+  if (classifyDatabaseFailure(error) === "busy") return true;
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
+    if (SQLITE_BUSY_PATTERN.test(current.message)) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+async function readSessionRootAnswer(
+  client: EngineClient,
+  tearleads: Tearleads,
+  trustDomain: string,
+  question: SessionRootQuestion,
+  getState: () => SessionRootReaderState,
+  dispatch: (event: SessionRootReaderEvent) => void,
+): Promise<void> {
+  const stillAsking = () => {
+    const state = getState();
+    return (
+      state.status === "reading" &&
+      state.question === question &&
+      sameQuestion(question, currentQuestion(tearleads))
+    );
+  };
+  let retryBusy = false;
+  const answer = await retryWhileDatabaseBusy(
+    () => askEngine(client, trustDomain, question),
+    { isCurrent: stillAsking },
+  ).catch((error: unknown) => {
+    if (
+      getState().status === "stopped" ||
+      isEngineLostError(error) ||
+      classifyDatabaseFailure(error) === "unavailable" ||
+      !stillAsking()
+    )
+      return null;
+    if (isBusyReadError(error)) {
+      retryBusy = true;
+      return null;
+    }
+    tearleads.logError("Failed to read the root of the session", error);
+    return null;
+  });
+  const state = getState();
+  const isCurrent =
+    stillAsking() &&
+    // The folders changed meanwhile, so "none" may be out of date. A root that
+    // was found stays one, and a long sync must not hold it back.
+    !(
+      state.status === "reading" &&
+      state.stale &&
+      answer !== null &&
+      namesNoRoot(answer)
+    );
+  try {
+    if (answer && isCurrent) {
+      dispatch({ question, type: "answered" });
+      commitAnswer(client, tearleads, trustDomain, question, answer);
+    }
+  } finally {
+    dispatch({
+      next: currentQuestion(tearleads),
+      question,
+      type: retryBusy ? "busy" : "read",
+    });
+  }
+}
+
+function publishUnfiledFolder(
+  client: EngineClient,
+  tearleads: Tearleads,
+): void {
+  setUnfiledDocumentFolder(
+    client,
+    {
+      containerId: tearleads.session.documentContainerId,
+      isOwn: ownsSelectedOrganization(tearleads.session.snapshot),
+      organizationId: tearleads.session.organizationId,
+    },
+    tearleads.logError,
+  );
+}
+
 /**
  * Keeps the session's acknowledged root in step with what the engine has
  * verified. Answers to a sign-in are not signed, so they never name it
@@ -172,53 +265,42 @@ export function bindEngineSessionRoot(
   const trustDomain =
     resolveCanonicalApiOrigin(options.apiBaseUrl) ?? options.apiBaseUrl;
   let state: SessionRootReaderState = { status: "idle" };
-  const read = async (question: SessionRootQuestion): Promise<void> => {
-    const answer = await askEngine(client, trustDomain, question).catch(
-      (error: unknown) => {
-        if (state.status !== "stopped" && !isEngineLostError(error))
-          tearleads.logError("Failed to read the root of the session", error);
-        return null;
-      },
-    );
-    const isCurrent =
-      state.status === "reading" &&
-      state.question === question &&
-      sameQuestion(question, currentQuestion(tearleads)) &&
-      // The folders changed meanwhile, so "none" may be out of date. A root that
-      // was found stays one, and a long sync must not hold it back.
-      !(state.stale && answer !== null && namesNoRoot(answer));
-    try {
-      if (answer && isCurrent) {
-        dispatch({ question, type: "answered" });
-        commitAnswer(client, tearleads, trustDomain, question, answer);
-      }
-    } finally {
-      dispatch({ next: currentQuestion(tearleads), question, type: "read" });
-    }
-  };
+  let busyPause: ReturnType<typeof setTimeout> | undefined;
   const dispatch = (event: SessionRootReaderEvent) => {
     const previous = state;
-    state = transitionSessionRootReader(previous, event);
+    const next = transitionSessionRootReader(previous, event);
+    if (next === previous) return;
+    state = next;
+    if (previous.status === "waitingBusy") clearTimeout(busyPause);
+    if (state.status === "waitingBusy") {
+      const { question } = state;
+      busyPause = setTimeout(
+        () =>
+          dispatch({
+            next: currentQuestion(tearleads),
+            question,
+            type: "busyPauseEnded",
+          }),
+        BUSY_SESSION_ROOT_RETRY_MS,
+      );
+    }
     if (
       state.status === "reading" &&
       (previous.status !== "reading" || previous.question !== state.question)
     )
-      void read(state.question);
+      void readSessionRootAnswer(
+        client,
+        tearleads,
+        trustDomain,
+        state.question,
+        () => state,
+        dispatch,
+      );
   };
   let asked = currentQuestion(tearleads);
   let seen = tearleads.session.snapshot;
-  const publishFolder = () =>
-    setUnfiledDocumentFolder(
-      client,
-      {
-        containerId: tearleads.session.documentContainerId,
-        isOwn: ownsSelectedOrganization(tearleads.session.snapshot),
-        organizationId: tearleads.session.organizationId,
-      },
-      tearleads.logError,
-    );
   const onSession = () => {
-    publishFolder();
+    publishUnfiledFolder(client, tearleads);
     const question = currentQuestion(tearleads);
     const { snapshot } = tearleads.session;
     // A restore or a reset by somebody else, not the commit of an answer.
@@ -241,7 +323,7 @@ export function bindEngineSessionRoot(
   };
   const askAgain = () => {
     // A document that could not be filed may fit in now.
-    publishFolder();
+    publishUnfiledFolder(client, tearleads);
     dispatch({ question: currentQuestion(tearleads), type: "changed" });
   };
   const unsubscribers = [
@@ -251,7 +333,7 @@ export function bindEngineSessionRoot(
     // The engine before this one may have left a question unanswered.
     client.onEngineRestart?.(askAgain),
   ];
-  publishFolder();
+  publishUnfiledFolder(client, tearleads);
   dispatch({ question: asked, type: "changed" });
   return () => {
     dispatch({ type: "stopped" });
