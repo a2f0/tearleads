@@ -296,7 +296,6 @@ async function runHydrateCustomGroupNames(
   const signers = await resolvePolicyReaderSigners({
     apiBaseUrl: input.apiBaseUrl,
     client: input.client,
-    directoryUsers: readModelRes.readModel.directoryUsers,
     rootSigningFingerprint: auth.rootSigningFingerprint,
     runtime: auth.runtime,
     signer: auth.signer,

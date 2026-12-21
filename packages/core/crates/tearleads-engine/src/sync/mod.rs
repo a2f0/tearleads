@@ -189,7 +189,7 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
-mod named_identity;
+pub(crate) mod named_identity;
 mod organization_admins;
 #[cfg(test)]
 mod organization_admins_directory_tests;

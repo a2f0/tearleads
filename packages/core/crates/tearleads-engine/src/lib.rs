@@ -101,6 +101,8 @@ mod admin_roster_vouching_fixtures;
 #[cfg(test)]
 mod admin_roster_vouching_tests;
 #[cfg(test)]
+mod admin_roster_vouching_unknown_signer_tests;
+#[cfg(test)]
 mod admin_shared_org_rotation_fixtures;
 #[cfg(test)]
 mod admin_shared_org_rotation_folder_fixtures;
@@ -114,6 +116,8 @@ mod admin_shared_org_rotation_recipient_tests;
 mod admin_shared_org_rotation_refusal_tests;
 #[cfg(test)]
 mod admin_shared_org_rotation_tests;
+#[cfg(test)]
+mod admin_unknown_signer_tests;
 #[cfg(test)]
 mod auth_device_descriptor_peer_tests;
 #[cfg(test)]

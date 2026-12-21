@@ -26,6 +26,7 @@ use super::policy_history_bundle::{
 use super::policy_history_directory::directory_in;
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
 use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
+use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
@@ -41,6 +42,7 @@ pub(super) struct FinalizeHistoryContext<'a> {
     pub(super) current_payload: Option<&'a Value>,
     pub(super) current_member_envelopes: Option<&'a Value>,
     pub(super) existing_pin: &'a PrincipalPolicyPin,
+    pub(super) held_signers: &'a [UnstoredIdentity],
     pub(super) now_iso: &'a str,
     pub(super) now_epoch_ms: i64,
     pub(super) stage_id_opt: Option<&'a str>,
@@ -168,6 +170,9 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
     payload: &HistoryPersistPayload<'_>,
 ) -> Result<(), SyncError> {
     run_in_savepoint(storage, "finalize_verified_history", |tx| {
+        for person in ctx.held_signers {
+            person.store_verified_in(tx)?;
+        }
         write_principal_history_entries(tx, payload.entry_rows)?;
         write_principal_history_nodes(tx, scope_id, ctx.organization_id, payload.node_rows, &[])?;
         if let Some(stage_row) = payload.stage {

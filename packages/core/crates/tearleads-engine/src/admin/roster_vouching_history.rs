@@ -8,6 +8,7 @@ use tearleads_client::repos::org_anchors::{OrganizationFounderPin, get_organizat
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
+use super::policy_history::authority_states_of;
 use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_directory::{directory_in, held_directory};
 use super::policy_history_persist::assert_no_checkpoint_rollback;
@@ -33,6 +34,8 @@ pub(super) struct VerifiedMembersHistory {
     pub(super) member_group_id: String,
     pub(super) head: PrincipalHeadRef,
     pub(super) entries: Vec<Value>,
+    pub(super) admins_entries: Option<Vec<Value>>,
+    pub(super) external_authority: Option<Value>,
     pub(super) current_projection: Value,
     pub(super) current_member_envelopes: Value,
     /// Verified `(user_id, root_signing_key_fingerprint)` when `organization_founders`
@@ -178,6 +181,13 @@ fn check_members_group_id(explicit: Option<&str>, member_group_id: &str) -> Resu
     Ok(())
 }
 
+struct MembersRetryOutput {
+    members: VerifiedStagedPolicy,
+    verified_founder: Option<(String, String)>,
+    admins_entries: Vec<Value>,
+    external_authority: Value,
+}
+
 /// Reads `Members` again at the state that the organization's newest policy names,
 /// with the `Admins` that its states may cite.
 fn read_members_again<S, H, K>(
@@ -187,7 +197,7 @@ fn read_members_again<S, H, K>(
     signers: &mut Vec<PrincipalPolicySignerKey>,
     organization_id: &str,
     explicit: Option<&str>,
-) -> Result<(VerifiedStagedPolicy, Option<(String, String)>), SyncError>
+) -> Result<MembersRetryOutput, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -216,7 +226,12 @@ where
         named_state(&directory, &directory.member_group_id),
         Some(&authority),
     )?;
-    Ok((members, verified_founder))
+    Ok(MembersRetryOutput {
+        members,
+        verified_founder,
+        admins_entries: admins.entries,
+        external_authority: authority,
+    })
 }
 
 /// Resolves and cryptographically verifies the organization's `Members` group
@@ -250,6 +265,8 @@ where
         )?,
     };
     check_members_group_id(explicit_members_group_id, &directory.member_group_id)?;
+    let mut admins_entries = None;
+    let mut external_authority = None;
     let members = match read_members(
         storage,
         client,
@@ -267,7 +284,11 @@ where
             if contradicts_checkpoint(&err) && listed.is_none() {
                 return Err(err);
             }
-            let (members, founder_anchor) = read_members_again(
+            // Discard any signers staged during the failed first read so they
+            // cannot leak into the retry's commit set.
+            cache.forget_staged();
+            signers = seed_signers.to_vec();
+            let retried = read_members_again(
                 storage,
                 client,
                 cache,
@@ -275,11 +296,13 @@ where
                 organization_id,
                 explicit_members_group_id,
             )?;
-            verified_founder = verified_founder.or(founder_anchor);
-            if listed.is_some() && !has_state(&members, listed) {
+            verified_founder = verified_founder.or(retried.verified_founder);
+            admins_entries = Some(retried.admins_entries);
+            external_authority = Some(retried.external_authority);
+            if listed.is_some() && !has_state(&retried.members, listed) {
                 return Err(err);
             }
-            members
+            retried.members
         }
         first => first?,
     };
@@ -290,6 +313,8 @@ where
         member_group_id: members.head.principal_id.clone(),
         head: members.head,
         entries: members.entries,
+        admins_entries,
+        external_authority,
         current_projection: members.current_projection,
         current_member_envelopes,
         verified_founder,
@@ -364,6 +389,7 @@ where
             signers,
             &walk.leaf_entries,
             &slice.entries,
+            external_authority,
         )?;
         walk_and_verify_page(
             &mut walk,
@@ -419,20 +445,8 @@ fn build_external_authority_from_entries(
     head: &PrincipalHeadRef,
     entries: &[Value],
 ) -> Result<Value, SyncError> {
-    let mut states = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let st = entry
-            .get("state")
-            .ok_or_else(|| SyncError::protocol("authority entry missing state"))?;
-        let proj = entry
-            .get("projection")
-            .ok_or_else(|| SyncError::protocol("authority entry missing projection"))?;
-        let entry_head = parse_head_from_state(st)?;
-        states.push(crate::json_obj! {
-            "head": entry_head.to_json(),
-            "projection": proj,
-        });
-    }
+    let states = authority_states_of(entries)
+        .ok_or_else(|| SyncError::protocol("authority entry missing state or projection"))?;
     Ok(crate::json_obj! {
         "currentHead": head.to_json(),
         "states": states,

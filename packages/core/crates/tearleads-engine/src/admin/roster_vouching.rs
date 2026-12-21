@@ -12,6 +12,7 @@ use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
+use super::policy_signer_identities::corroborate_vouched_signers;
 use super::policy_types::PrincipalHeadRef;
 use super::roster_vouching_history::{
     StagedAdmissionCache, VerifiedMembersHistory, load_verified_members_history, membership_start,
@@ -136,6 +137,7 @@ where
     )?;
 
     let mut visited = StringSet::new();
+    let mut vouched_pins = Vec::new();
     let vouched = authenticate(
         storage,
         client,
@@ -146,10 +148,12 @@ where
         members.head.version,
         true,
         &mut visited,
+        &mut vouched_pins,
     )?;
     if !vouched {
         return Ok(RosterRecipientAdmission::Unvouched);
     }
+    corroborate_vouched_signers(storage, cache, members, &vouched_pins)?;
     cache.commit_staged_pins(storage)?;
     let final_pin = get_trusted_user_identity_pin(storage, &api_origin, input.user_id)?
         .unwrap_or(recipient_pin);
@@ -170,6 +174,7 @@ fn authenticate<S, H, K>(
     at_version: u64,
     current: bool,
     visited: &mut StringSet,
+    vouched_pins: &mut Vec<TrustedUserIdentityPin>,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -228,20 +233,26 @@ where
         .get("version")
         .and_then(Value::as_u64)
         .ok_or_else(|| SyncError::protocol("verified Members entry missing version"))?;
-    if start_version <= 1 {
-        return Ok(signer_pin.provenance >= IdentityPinProvenance::Link);
+    let signer_ok = if start_version <= 1 {
+        signer_pin.provenance >= IdentityPinProvenance::Link
+    } else {
+        authenticate(
+            storage,
+            client,
+            cache,
+            members,
+            signer_user_id,
+            &signer_pin,
+            start_version - 1,
+            false,
+            visited,
+            vouched_pins,
+        )?
+    };
+    if signer_ok {
+        vouched_pins.push(pin.clone());
     }
-    authenticate(
-        storage,
-        client,
-        cache,
-        members,
-        signer_user_id,
-        &signer_pin,
-        start_version - 1,
-        false,
-        visited,
-    )
+    Ok(signer_ok)
 }
 
 pub(super) fn find_projection_member<'a>(

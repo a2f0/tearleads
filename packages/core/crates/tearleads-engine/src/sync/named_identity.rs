@@ -30,12 +30,14 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
 use super::executor_peer_warmup::decode_pin_public_keys;
 use super::mutations::projection_signers::Named;
+use super::principal_sync::PrincipalPolicySignerKey;
 use super::vouched_users::VouchedUsers;
 use super::{SyncError, WriterKeyMap, hex_lower};
 
 /// An identity as the server gave it, with its devices if they are read.
-pub(super) struct UnstoredIdentity {
+pub(crate) struct UnstoredIdentity {
     pin: TrustedUserIdentityPin,
+    bundle_fingerprint: String,
     root_signing_pk: Vec<u8>,
     root_recovery_pk: Vec<u8>,
     devices: Option<SyncedUserDeviceChain>,
@@ -50,7 +52,7 @@ impl UnstoredIdentity {
     ///
     /// # Errors
     /// Returns [`SyncError`] if it is not an identity of that user.
-    pub(super) fn served(
+    pub(crate) fn served(
         api_origin: &str,
         user_id: &str,
         response: &Value,
@@ -65,9 +67,16 @@ impl UnstoredIdentity {
             ExpectedUserIdentityFingerprints::default(),
         )?;
         let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(&pin)?;
+        let signers = root_signers(user_id, &root_signing_pk);
         Ok(Self {
-            signers: root_signers(user_id, &root_signing_pk),
+            signers,
             histories: StringMap::new(),
+            bundle_fingerprint: user_identity_bundle_fingerprint(
+                &pin.identity_trust_domain,
+                user_id,
+                &root_signing_pk,
+                &root_recovery_pk,
+            ),
             pin,
             root_signing_pk,
             root_recovery_pk,
@@ -75,8 +84,48 @@ impl UnstoredIdentity {
         })
     }
 
-    pub(super) fn user_id(&self) -> &str {
+    pub(crate) fn user_id(&self) -> &str {
         &self.pin.user_id
+    }
+
+    pub(crate) fn root_signing_key_fingerprint(&self) -> &str {
+        &self.pin.signing_key_fingerprint
+    }
+
+    pub(crate) fn root_signer_key(&self) -> PrincipalPolicySignerKey {
+        PrincipalPolicySignerKey {
+            user_id: self.pin.user_id.clone(),
+            signing_key_fingerprint: self.pin.signing_key_fingerprint.clone(),
+            signing_public_key: self.root_signing_pk.clone(),
+        }
+    }
+
+    pub(crate) const fn has_devices(&self) -> bool {
+        self.devices.is_some()
+    }
+
+    pub(crate) const fn synced_devices(&self) -> Option<&SyncedUserDeviceChain> {
+        self.devices.as_ref()
+    }
+
+    /// Whether `fingerprint` matches this identity's bundle fingerprint.
+    pub(crate) fn matches_identity(&self, fingerprint: &str) -> bool {
+        self.matches(Named::Identity(fingerprint))
+    }
+
+    /// Whether this identity's verified device chain authorizes `(device_id, fingerprint)`
+    /// at `state_hash`.
+    pub(crate) fn resolves_device_signer(
+        &self,
+        state_hash: &str,
+        device_id: &str,
+        fingerprint: &str,
+    ) -> bool {
+        self.histories.get(self.user_id()).is_some_and(|history| {
+            history
+                .resolve_device_citation(device_id, state_hash, fingerprint)
+                .is_some()
+        })
     }
 
     /// Whether `named` is this identity.
@@ -86,15 +135,7 @@ impl UnstoredIdentity {
                 let history = self.histories.get(self.user_id());
                 history.is_some_and(|history| history.has_state_hash(state))
             }
-            Named::Identity(fingerprint) => {
-                let own = user_identity_bundle_fingerprint(
-                    &self.pin.identity_trust_domain,
-                    self.user_id(),
-                    &self.root_signing_pk,
-                    &self.root_recovery_pk,
-                );
-                own == fingerprint
-            }
+            Named::Identity(fingerprint) => self.bundle_fingerprint == fingerprint,
         }
     }
 
@@ -102,7 +143,7 @@ impl UnstoredIdentity {
     ///
     /// # Errors
     /// Returns [`SyncError`] if they are not valid.
-    pub(super) fn add_devices(&mut self, pages: FetchedDeviceChainPages) -> Result<(), SyncError> {
+    pub(crate) fn add_devices(&mut self, pages: FetchedDeviceChainPages) -> Result<(), SyncError> {
         if pages.links.is_empty() {
             return Ok(());
         }
@@ -132,6 +173,25 @@ impl UnstoredIdentity {
         Ok(())
     }
 
+    /// Stores this verified identity and its devices inside a caller savepoint.
+    ///
+    /// # Errors
+    /// Returns [`RepoError`] if this device has stored another identity meanwhile.
+    pub(crate) fn store_verified_in<S: StoragePort + ?Sized>(
+        &self,
+        tx: &mut S,
+    ) -> Result<(), RepoError> {
+        let _ = upsert_trusted_user_identity_pin(tx, &self.pin)?;
+        let Some(devices) = &self.devices else {
+            return Ok(());
+        };
+        match advance_user_device_chain_checkpoint(tx, &devices.checkpoint) {
+            // The app has read them further meanwhile.
+            Ok(_) | Err(RepoError::RollbackDetected { .. }) => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Stores the identity with its devices, inside a transaction of the caller. Returns
     /// `false` and stores nothing if `vouched` does not name them.
     ///
@@ -145,15 +205,8 @@ impl UnstoredIdentity {
         if !vouched.contains(self.user_id()) {
             return Ok(false);
         }
-        let _ = upsert_trusted_user_identity_pin(tx, &self.pin)?;
-        let Some(devices) = &self.devices else {
-            return Ok(true);
-        };
-        match advance_user_device_chain_checkpoint(tx, &devices.checkpoint) {
-            // The app has read them further meanwhile.
-            Ok(_) | Err(RepoError::RollbackDetected { .. }) => Ok(true),
-            Err(err) => Err(err.into()),
-        }
+        self.store_verified_in(tx)?;
+        Ok(true)
     }
 
     /// Hands the stored identity and its devices to the executor.

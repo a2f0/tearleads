@@ -2,7 +2,6 @@
 //! [`super::policy_history::fetch_and_verify_principal_policy_history`] and
 //! [`super::policy_history::fetch_and_verify_projection_policy_history`].
 
-use std::collections::VecDeque;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
@@ -18,19 +17,18 @@ use super::policy_history_directory::false_group_held;
 use super::policy_history_persist::{
     FinalizeHistoryContext, finalize_verified_history, outdated_directory,
 };
-use super::policy_history_signers::{
-    add_device_signers, add_pinned_root_signers, lacks_only_unpinned_signers,
-    missing_device_signers, pinned_chain_target,
-};
+use super::policy_history_signers::SignerWarmup;
 use super::policy_history_walk::{
     HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext,
     check_missing_signer_against_checkpoint, checkpoint_to_json, extract_state_hash,
     parse_policy_page, validate_principal_kind, walk_and_verify_page,
 };
+use super::policy_signer_identities::{
+    check_held_signer_identities, lacks_only_unpinned_signers, retain_used_held_signers,
+};
 use super::policy_types::PrincipalHeadRef;
-use super::shared_org_rotation_refusals::is_temporary;
 use super::wire::push_query_param;
-use crate::sync::device_chain_step::DeviceChainSyncStep;
+use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::{
     MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
@@ -88,14 +86,8 @@ struct Walk {
     requested_head: Option<String>,
     active_pin: Option<String>,
     signers: Vec<PrincipalPolicySignerKey>,
+    held: Vec<UnstoredIdentity>,
     warmed_users: StringSet,
-}
-
-/// Device chains still to read before a page's signatures can be checked.
-struct SignerWarmup {
-    page: VerifiedPageSlice,
-    remaining: VecDeque<String>,
-    active: Option<(String, DeviceChainSyncStep)>,
 }
 
 enum Phase {
@@ -219,6 +211,7 @@ impl PolicyHistoryReadStep {
             active_pin: requested_head.clone(),
             requested_head,
             signers: self.read.signers.clone(),
+            held: Vec::new(),
             warmed_users: StringSet::new(),
         })))
     }
@@ -266,17 +259,21 @@ impl PolicyHistoryReadStep {
     ) -> Result<Progress, SyncError> {
         let page = parse_policy_page(body, walk.after_version, self.known_current_state())?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page.current_state)?;
-        add_pinned_root_signers(storage, api_origin, &page.entries, &mut walk.signers);
-        let remaining = missing_device_signers(&page.entries, &walk.signers, &walk.warmed_users);
-        let warmup = Box::new(SignerWarmup {
+        let warmup = Box::new(SignerWarmup::begin(
+            storage,
+            api_origin,
+            &walk.state.leaf_entries,
             page,
-            remaining,
-            active: None,
-        });
+            &mut walk.signers,
+            &walk.held,
+            &walk.warmed_users,
+            self.read.external_authority.as_ref(),
+        ));
         self.warm_signers(storage, api_origin, now_iso, walk, warmup, None)
     }
 
-    /// Reads the device chains that `warmup` still needs, then checks its page.
+    /// Reads the signer identities and device chains that `warmup` still needs,
+    /// then checks its page.
     fn warm_signers<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -284,37 +281,24 @@ impl PolicyHistoryReadStep {
         now_iso: &str,
         mut walk: Box<Walk>,
         mut warmup: Box<SignerWarmup>,
-        mut incoming: Option<Result<Value, SyncError>>,
+        incoming: Option<Result<Value, SyncError>>,
     ) -> Result<Progress, SyncError> {
-        loop {
-            if warmup.active.is_none() {
-                let Some(user_id) = warmup.remaining.pop_front() else {
-                    return self.check_page(storage, api_origin, now_iso, walk, &warmup.page);
-                };
-                let _ = walk.warmed_users.insert(user_id.clone());
-                let Some(target) = pinned_chain_target(storage, api_origin, &user_id) else {
-                    continue;
-                };
-                warmup.active = Some((user_id, DeviceChainSyncStep::new(target)));
+        match warmup.step(
+            storage,
+            api_origin,
+            now_iso,
+            &mut walk.signers,
+            &mut walk.held,
+            &mut walk.warmed_users,
+            incoming,
+        )? {
+            VerifiedReadProgress::Get(path) => {
+                self.phase = Phase::AwaitSigners(walk, warmup);
+                Ok(VerifiedReadProgress::Get(path))
             }
-            let Some((user_id, chain)) = warmup.active.as_mut() else {
-                continue;
-            };
-            match chain.step(storage, api_origin, now_iso, incoming.take()) {
-                Ok(VerifiedReadProgress::Get(path)) => {
-                    self.phase = Phase::AwaitSigners(walk, warmup);
-                    return Ok(VerifiedReadProgress::Get(path));
-                }
-                Ok(VerifiedReadProgress::Done(synced)) => {
-                    add_device_signers(&mut walk.signers, user_id, &synced);
-                }
-                Err(err) if is_temporary(&err) || matches!(err, SyncError::Keying(_)) => {
-                    return Err(err);
-                }
-                // The page check reports a signer that stays unknown.
-                Err(_) => {}
+            VerifiedReadProgress::Done(()) => {
+                self.check_page(storage, api_origin, now_iso, walk, &warmup.page)
             }
-            warmup.active = None;
         }
     }
 
@@ -343,31 +327,38 @@ impl PolicyHistoryReadStep {
                 walk.after_version,
                 page,
             )? {
-                self.unpinned_signers_only =
-                    lacks_only_unpinned_signers(storage, api_origin, &page.entries, &walk.signers);
+                self.unpinned_signers_only = lacks_only_unpinned_signers(
+                    storage,
+                    api_origin,
+                    &page.entries,
+                    &walk.signers,
+                    &walk.held,
+                );
             }
             return Err(err);
         }
+        check_held_signer_identities(
+            &walk.held,
+            &walk.state.leaf_entries,
+            &self.read.signers,
+            self.read.external_authority.as_ref(),
+        )?;
         let Some(next) = page.next_after_version else {
             return self.finish(storage, now_iso, *walk, page);
         };
+        let kind = match self.read.source {
+            PolicyHistorySource::Principal { .. } => "principal",
+            PolicyHistorySource::Projection { .. } => "projection",
+        };
         if next <= walk.after_version {
-            return Err(SyncError::protocol(match self.read.source {
-                PolicyHistorySource::Principal { .. } => "principal history cursor did not advance",
-                PolicyHistorySource::Projection { .. } => {
-                    "projection history cursor did not advance"
-                }
-            }));
+            return Err(SyncError::Protocol(format!(
+                "{kind} history cursor did not advance"
+            )));
         }
         if walk.state.pages_fetched >= MAX_HISTORY_PAGES {
-            return Err(SyncError::protocol(match self.read.source {
-                PolicyHistorySource::Principal { .. } => {
-                    "principal policy history exceeded maximum page cap"
-                }
-                PolicyHistorySource::Projection { .. } => {
-                    "projection policy history exceeded maximum page cap"
-                }
-            }));
+            return Err(SyncError::Protocol(format!(
+                "{kind} policy history exceeded maximum page cap"
+            )));
         }
         walk.after_version = next;
         Ok(self.request_page(walk))
@@ -391,6 +382,13 @@ impl PolicyHistoryReadStep {
                 ))
             });
         }
+        retain_used_held_signers(&mut walk.held, &walk.state.leaf_entries);
+        check_held_signer_identities(
+            &walk.held,
+            &walk.state.leaf_entries,
+            &read.signers,
+            read.external_authority.as_ref(),
+        )?;
         let checkpoint = pin_principal_policy_owner(
             storage,
             &read.principal_type,
@@ -410,6 +408,7 @@ impl PolicyHistoryReadStep {
                 current_payload: page.current_payload.as_ref(),
                 current_member_envelopes: page.current_member_envelopes.as_ref(),
                 existing_pin: &checkpoint.pin,
+                held_signers: &walk.held,
                 now_iso,
                 now_epoch_ms: read.now_epoch_ms,
                 stage_id_opt: match &read.source {

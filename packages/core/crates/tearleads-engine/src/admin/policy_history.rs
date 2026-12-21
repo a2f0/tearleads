@@ -151,7 +151,7 @@ where
 ///
 /// # Errors
 /// Like [`fetch_and_verify_principal_policy_history`].
-pub(super) fn read_principal_history<S, H, K>(
+pub(crate) fn read_principal_history<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     req: &PrincipalHistoryFetchRequest<'_>,

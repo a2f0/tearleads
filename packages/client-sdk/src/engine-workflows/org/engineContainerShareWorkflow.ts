@@ -365,7 +365,6 @@ async function runGroupShareAttempt(
       userId: ctx.callerUserId,
     },
     client,
-    directoryUsers: readModel.directoryUsers,
   });
   const history = await runEngineRemoteOrgWorkflow(client, {
     operation: "loadPolicyHistory",
