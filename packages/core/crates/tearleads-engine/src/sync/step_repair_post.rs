@@ -15,7 +15,7 @@ use super::step_repair::{
     CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use super::step_repair_carried::{
-    decode_descendant_batch_response, people_of_descendants, rekey_error,
+    decode_descendant_batch_response, is_possible_write_refusal, people_of_descendants, rekey_error,
 };
 
 impl RepairDocumentAncestorsStep {
@@ -195,6 +195,14 @@ impl RepairDocumentAncestorsStep {
         )?;
         if cited.is_empty() {
             let classified = classify_container_mutation_http_error(err);
+            if is_possible_write_refusal(
+                deps.exec,
+                &ctx.target.projection,
+                &ctx.stale_level_id,
+                &classified,
+            ) {
+                self.may_be_write_refusal = true;
+            }
             return Err(rekey_error(classified, &ctx.stale_level_id));
         }
         self.rollback.query_sent();

@@ -190,13 +190,6 @@ impl WasmSyncRuntime {
     ) -> LaneStartOutcome {
         let now_ms = host.now_ms();
         let max_unranged = u64::try_from(MAX_SYNC_HTTP_BLOB_BODY_BYTES).unwrap_or(u64::MAX);
-        let app_kind = self.engine.config().app_kind.clone();
-        let note = get_document(&mut HostStoragePort::new(host), &app_kind, local_id);
-        // New files reach a reader also while an own one waits to be sent.
-        let may_only_read = note.ok().flatten().is_some_and(|note| {
-            note.sync_failure.is_write_access_denied()
-                && !matches!(note.effective_access_level.as_str(), "write" | "admin")
-        });
         let op = LiveSyncOp::Attachment(AttachmentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
@@ -204,7 +197,6 @@ impl WasmSyncRuntime {
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
             machine: AttachmentSyncStepMachine::new(local_id, document_id)
-                .with_hydrate_only(may_only_read)
                 .with_max_download_bytes(MAX_HYDRATE_BLOB_BYTES)
                 .with_max_unranged_download_bytes(max_unranged),
             cancelled: false,

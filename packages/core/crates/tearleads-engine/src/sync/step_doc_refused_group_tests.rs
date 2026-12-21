@@ -97,10 +97,33 @@ fn world(joins: bool) -> World {
     }
 }
 
+/// What the server returns when Bob asks for `TEAM` a second time.
+#[derive(Clone, Copy)]
+enum GroupReply {
+    Current,
+    Status(u16),
+    Forged,
+}
+
+fn forge_policy_response(
+    mut resp: tearleads_client::ports::HttpResponse,
+) -> tearleads_client::ports::HttpResponse {
+    let mut body: Value = serde_json::from_slice(&resp.body).unwrap();
+    let sig = body["currentState"]["signature"].as_str().unwrap();
+    let bad = if let Some(rest) = sig.strip_prefix('A') {
+        format!("B{rest}")
+    } else {
+        format!("A{}", &sig[1..])
+    };
+    body["currentState"]["signature"] = json!(bad);
+    resp.body = serde_json::to_vec(&body).unwrap();
+    resp
+}
+
 /// Bob's device syncs the note. It reads the team without him first, and then
-/// asks for it again. The server answers that with the team of that moment or with
-/// `failure`. It accepts whatever it is sent.
-fn sync_of_bob(joins: bool, failure: Option<u16>) -> Outcome {
+/// asks for it again. When `after_403` is true, the first projection still grants
+/// Bob direct `"write"`, his push gets 403, and the re-read switches to `note`.
+fn sync_of_bob(joins: bool, reply: GroupReply, after_403: bool) -> Outcome {
     let World {
         mut org,
         before,
@@ -108,6 +131,16 @@ fn sync_of_bob(joins: bool, failure: Option<u16>) -> Outcome {
         note,
     } = world(joins);
     let (alice, bob) = (org.alice.actor(), org.bob.actor());
+    let initial_note = if after_403 {
+        let direct_write = ContainerShareRecipient::User {
+            target: &bob.target,
+            access_level: "write",
+        };
+        let folder = Folder::new(&alice, &direct_write, "ctr-team").current;
+        document_in(&alice, &folder)
+    } else {
+        note.clone()
+    };
     let db = &mut org.storage;
     let mut lane = lane_of(&bob);
     for (identity, key) in signer_keys_for(&[&alice, &bob]) {
@@ -117,16 +150,25 @@ fn sync_of_bob(joins: bool, failure: Option<u16>) -> Outcome {
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if request.url.ends_with("/documents/writer-projections/query") {
             reads += 1;
-            return encode_document_query_response(&note);
+            let served = if reads == 1 { &initial_note } else { &note };
+            return encode_document_query_response(served);
         }
         if request.url.contains("/principals/") {
             if reads < 2 {
                 return policy_answer(&before, request).unwrap();
             }
             group_reads += usize::from(request.url.contains(TEAM));
-            return match failure {
-                Some(status) => status_resp(status, &json!({ "error": "no" })),
-                None => policy_answer(&now, request).unwrap(),
+            return match reply {
+                GroupReply::Status(status) => status_resp(status, &json!({ "error": "no" })),
+                GroupReply::Current => policy_answer(&now, request).unwrap(),
+                GroupReply::Forged => {
+                    let resp = policy_answer(&now, request).unwrap();
+                    if request.url.contains(TEAM) {
+                        forge_policy_response(resp)
+                    } else {
+                        resp
+                    }
+                }
             };
         }
         if request.url.ends_with("/sync") {
@@ -134,21 +176,25 @@ fn sync_of_bob(joins: bool, failure: Option<u16>) -> Outcome {
             let has_edit = carries_an_edit(&body);
             sent += usize::from(has_edit);
             pulls += usize::from(!has_edit);
-            return answer_sync(DOCUMENT, &body, None, false);
+            return answer_sync(DOCUMENT, &body, None, after_403);
         }
         status_resp(404, &json!({ "error": "not found" }))
     });
     let mut machine = DocumentSyncStepMachine::new("documents", LOCAL, DOCUMENT);
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut rng = SplitMixRng(0xED17);
+    let mut held = HeldProjectionCitations::default();
     let result = run_step_machine_blocking(
         &mut lane,
         db,
-        &mut authed_mock_client(&mut http, &CLOCK),
+        &mut client,
         &PureRustBulkCrypto,
-        &mut SplitMixRng(0xED17),
-        &mut HeldProjectionCitations::default(),
+        &mut rng,
+        &mut held,
         SIGNED_AT,
         |deps, incoming| machine.step(deps, incoming),
     );
+    drop(client);
     drop(http);
     let stored = get_document(db, "documents", LOCAL).unwrap().unwrap();
     Outcome {
@@ -169,7 +215,7 @@ fn sync_of_bob(joins: bool, failure: Option<u16>) -> Outcome {
 
 #[test]
 fn an_edit_is_kept_back_once_the_group_is_known_not_to_have_its_author() {
-    let outcome = sync_of_bob(false, None);
+    let outcome = sync_of_bob(false, GroupReply::Current, false);
     outcome.result.unwrap();
     assert_eq!((outcome.sent, outcome.queued), (0, 1));
     assert_eq!((outcome.pulls, outcome.group_reads), (1, 1));
@@ -183,7 +229,7 @@ fn an_edit_is_kept_back_once_the_group_is_known_not_to_have_its_author() {
 /// The folder is not signed again when somebody joins the group.
 #[test]
 fn an_edit_is_sent_once_its_author_has_joined_a_group_that_may_write() {
-    let outcome = sync_of_bob(true, None);
+    let outcome = sync_of_bob(true, GroupReply::Current, false);
     outcome.result.unwrap();
     assert_eq!((outcome.sent, outcome.queued), (1, 0));
     assert_eq!(outcome.group_reads, 1);
@@ -195,13 +241,32 @@ fn an_edit_is_sent_once_its_author_has_joined_a_group_that_may_write() {
 #[test]
 fn a_group_that_cannot_be_read_leaves_the_reason_open() {
     for status in [403, 404, 429, 503] {
-        let outcome = sync_of_bob(true, Some(status));
+        let outcome = sync_of_bob(true, GroupReply::Status(status), false);
         let case = format!("{status}: {:?}", outcome.result);
         assert!(outcome.result.is_err(), "{case}");
         assert_eq!((outcome.sent, outcome.queued), (0, 1), "{case}");
         assert_eq!((outcome.pulls, outcome.group_reads), (1, 1), "{case}");
         assert_eq!(outcome.reason, None, "{case}");
         assert_eq!(outcome.incidents, 0, "{case}");
+    }
+}
+
+/// A forged group policy during write-access check must abort immediately with
+/// `SyncError::Keying`, never pull from the untrusted server, and never hide
+/// behind a preceding HTTP 403.
+#[test]
+fn a_forged_group_policy_stops_the_pass_without_pulling() {
+    for after_403 in [false, true] {
+        let outcome = sync_of_bob(true, GroupReply::Forged, after_403);
+        let case = format!("after_403={after_403}: {:?}", outcome.result);
+        assert!(
+            matches!(outcome.result, Err(SyncError::Keying(_))),
+            "{case}"
+        );
+        assert_eq!(outcome.pulls, 0, "{case}: pulled from untrusted server");
+        assert_eq!(outcome.queued, 1, "{case}");
+        assert_eq!(outcome.reason, None, "{case}");
+        assert!(outcome.incidents >= 1, "{case}");
     }
 }
 

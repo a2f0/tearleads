@@ -193,7 +193,13 @@ impl SyncEngine {
                 document_id,
             } => {
                 let app_kind = self.config().app_kind.clone();
-                self.run_document_or_doubtful(
+                let was_refused = tearleads_client::repos::documents::get_document(
+                    deps.storage,
+                    &app_kind,
+                    local_id,
+                )?
+                .is_some_and(|rec| rec.sync_failure.is_write_access_denied());
+                let ran = self.run_document_or_doubtful(
                     deps,
                     executor,
                     &app_kind,
@@ -201,7 +207,19 @@ impl SyncEngine {
                     document_id,
                     true,
                     now_iso,
-                )
+                )?;
+                if ran
+                    && was_refused
+                    && tearleads_client::repos::documents::get_document(
+                        deps.storage,
+                        &app_kind,
+                        local_id,
+                    )?
+                    .is_some_and(|rec| !rec.sync_failure.is_write_access_denied())
+                {
+                    self.enqueue_pending_attachments(deps.storage, &app_kind, 256);
+                }
+                Ok(ran)
             }
             SyncLaneKind::AttachmentSync {
                 local_id,
@@ -324,6 +342,10 @@ impl SyncEngine {
             let citations = self.held_citations_mut();
             citations.bundles.clear();
             citations.kek_levels.clear();
+        }
+        if outcome.access_changed || outcome.updated_document_count > 0 {
+            let app_kind = self.config().app_kind.clone();
+            self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
         }
         self.request_listed_followups(&outcome);
         if let Some(crawl_id) = root_crawl_id {

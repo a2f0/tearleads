@@ -10,6 +10,10 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, get_document, set_document_sync_failure,
+};
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
@@ -216,6 +220,15 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
         folders: FolderKeys,
     ) -> Result<(), SyncError> {
+        // New files reach a reader also while an own one waits to be sent.
+        let may_only_read = get_document(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
+            .is_some_and(|note| {
+                note.sync_failure.is_write_access_denied()
+                    && !matches!(note.effective_access_level.as_str(), "write" | "admin")
+            });
+        if may_only_read {
+            self.outgoing = OutgoingWrites::ReadOnly;
+        }
         if self.outgoing == OutgoingWrites::ReadOnly {
             self.phase = self.hydrate_missing(doc_projection);
             return Ok(());
@@ -245,6 +258,30 @@ impl AttachmentSyncStepMachine {
             )));
         }
         Ok(())
+    }
+
+    fn finish_hydrate_missing<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        downloads: Vec<HydratedAttachmentDownload>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        self.completed_downloads.extend(downloads);
+        if self.outgoing == OutgoingWrites::Send
+            && list_pending_attachments(deps.storage, &self.local_id)?.is_empty()
+            && !has_queued_history_updates(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
+            && get_document(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
+                .is_some_and(|note| note.sync_failure.is_write_access_denied())
+        {
+            let _ = set_document_sync_failure(
+                deps.storage,
+                DOCUMENTS_APP_KIND,
+                &self.local_id,
+                &DocumentSyncFailure::None,
+                deps.env.now_iso,
+            )?;
+        }
+        deps.exec.stats_mut().incr_attachment_sync();
+        Ok(Some(SyncStepProgress::Done(())))
     }
 
     fn step_phase<P: StepPorts>(
@@ -339,10 +376,8 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(()) => {
-                        self.completed_downloads
-                            .extend(sub.take_completed_downloads());
-                        deps.exec.stats_mut().incr_attachment_sync();
-                        Ok(Some(SyncStepProgress::Done(())))
+                        let downloads = sub.take_completed_downloads();
+                        self.finish_hydrate_missing(deps, downloads)
                     }
                 }
             }

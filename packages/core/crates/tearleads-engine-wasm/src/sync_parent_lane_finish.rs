@@ -57,6 +57,11 @@ impl WasmSyncRuntime {
         if outcome.owes_restoration {
             self.engine.request_container_restorations();
         }
+        if outcome.access_changed || outcome.updated_document_count > 0 {
+            let mut storage = HostStoragePort::new(host);
+            let mut rng = HostRng::new(host);
+            self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
+        }
     }
 
     pub(crate) fn flush_committed_parent_lane_outcome<H: EngineHostCallbacks>(

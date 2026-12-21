@@ -14,14 +14,16 @@ use super::mutations::ancestor_repair::{first_stale_kek_level_id, is_fetch_inacc
 use super::mutations::stale_document_folders::{
     collect_document_folders_to_renew, first_stale_document_container,
 };
-use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use super::mutations::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_carried::build_primary_rekey_request;
+use super::step_repair_carried::{
+    build_primary_rekey_request, has_write_grant_below, is_possible_write_refusal,
+};
 use super::verified_read::RollbackCheck;
 
 pub(super) struct TargetRepairState {
@@ -121,6 +123,8 @@ pub(super) struct RepairDocumentAncestorsStep {
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
     pub(super) rollback: RollbackCheck,
+    /// Whether an inaccessible-repair error may be due to lost write access on the document.
+    pub(super) may_be_write_refusal: bool,
     pub(super) phase: RepairPhase,
 }
 
@@ -166,8 +170,13 @@ impl RepairDocumentAncestorsStep {
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
+            may_be_write_refusal: false,
             phase,
         }
+    }
+
+    pub(super) const fn may_be_write_refusal(&self) -> bool {
+        self.may_be_write_refusal
     }
 
     pub(super) fn step<P: StepPorts>(
@@ -306,6 +315,13 @@ impl RepairDocumentAncestorsStep {
         Ok(None)
     }
 
+    fn fail_inaccessible_fetch(&mut self, container_id: String, write_refusal: bool) -> SyncError {
+        if write_refusal {
+            self.may_be_write_refusal = true;
+        }
+        SyncError::ContainerKekRepairInaccessible { container_id }
+    }
+
     fn step_fetch_target_container<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -329,7 +345,9 @@ impl RepairDocumentAncestorsStep {
                 Ok(None)
             }
             Err(err) if is_fetch_inaccessible_error(&err) => {
-                Err(SyncError::ContainerKekRepairInaccessible { container_id })
+                let write_refusal =
+                    is_forbidden_error(&err) || matches!(err, SyncError::ContainerAuthorAccess(_));
+                Err(self.fail_inaccessible_fetch(container_id, write_refusal))
             }
             Err(err) => Err(err),
         }
@@ -359,9 +377,9 @@ impl RepairDocumentAncestorsStep {
                 self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
             }
             Err(err) if is_fetch_inaccessible_error(&err) => {
-                Err(SyncError::ContainerKekRepairInaccessible {
-                    container_id: stale_level_id,
-                })
+                let write_refusal =
+                    is_possible_write_refusal(deps.exec, &target.projection, &stale_level_id, &err);
+                Err(self.fail_inaccessible_fetch(stale_level_id, write_refusal))
             }
             Err(err) => Err(err),
         }
@@ -444,7 +462,17 @@ impl RepairDocumentAncestorsStep {
             return Ok(None);
         }
         let (endpoint, plan, req) =
-            build_primary_rekey_request(deps, &stale_proj, &stale_level_id)?;
+            match build_primary_rekey_request(deps, &stale_proj, &stale_level_id) {
+                Ok(built) => built,
+                Err(err) => {
+                    if matches!(err, SyncError::ContainerKekRepairInaccessible { .. })
+                        && !has_write_grant_below(deps.exec, &target.projection, &stale_level_id)
+                    {
+                        self.may_be_write_refusal = true;
+                    }
+                    return Err(err);
+                }
+            };
         self.phase = RepairPhase::AwaitRekeyPost(Box::new(RekeyContext {
             target,
             stale_level_id,

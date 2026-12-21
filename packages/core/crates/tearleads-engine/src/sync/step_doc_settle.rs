@@ -28,8 +28,8 @@ use super::step_doc::{
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_push::{
-    PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
-    init_stale_heal_state, settle_push_http_response,
+    PendingPushMeta, PushPassContext, build_stale_heal_push_request, init_stale_heal_state,
+    settle_push_http_response,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
@@ -128,24 +128,16 @@ impl DocumentSyncStepMachine {
             &proj,
             doc_peer_id,
         )?;
+        let pass = PushPassContext {
+            base_frontier,
+            sent_cursor,
+            queued,
+            after_409_repair,
+        };
         if is_content_key_bundle_stale(&proj)? {
-            self.enter_stale_heal_push(
-                deps,
-                proj,
-                base_frontier,
-                sent_cursor,
-                queued,
-                after_409_repair,
-            )
+            self.enter_stale_heal_push(deps, proj, pass)
         } else {
-            self.enter_current_dek_push(
-                deps,
-                proj,
-                base_frontier,
-                sent_cursor,
-                queued,
-                after_409_repair,
-            )
+            self.enter_current_dek_push(deps, proj, pass)
         }
     }
 
@@ -153,10 +145,7 @@ impl DocumentSyncStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         proj: Value,
-        base_frontier: super::document_sync_wire::DocumentPullFrontier,
-        sent_cursor: Option<String>,
-        queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
-        after_409_repair: bool,
+        pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let collected = collect_document_container_keks(
             deps.crypto,
@@ -182,48 +171,31 @@ impl DocumentSyncStepMachine {
         .is_none()
         {
             self.phase = DocSyncPhase::HydratePushKeks(Box::new(HydratePushKeksState {
-                base_frontier,
-                sent_cursor,
-                queued,
-                after_409_repair,
+                base_frontier: pass.base_frontier,
+                sent_cursor: pass.sent_cursor,
+                queued: pass.queued,
+                after_409_repair: pass.after_409_repair,
                 sub: Box::new(HydrateContainerKeksStep::new(proj, true, true)),
             }));
             return Ok(None);
         }
-        let (req, meta) = build_current_dek_push_request(
-            deps,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            &proj,
-            self.budget.rekey_passes,
-            &base_frontier,
-            sent_cursor,
-            &queued,
-            after_409_repair,
-            false,
-        )?;
-        self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
-        Ok(Some(req))
+        self.start_current_dek_push(deps, &proj, &pass, false)
     }
 
     fn enter_stale_heal_push<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         proj: Value,
-        base_frontier: super::document_sync_wire::DocumentPullFrontier,
-        sent_cursor: Option<String>,
-        queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
-        after_409_repair: bool,
+        pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let state = init_stale_heal_state(
             deps,
             &self.document_id,
             &proj,
-            base_frontier,
-            sent_cursor,
-            queued,
-            after_409_repair,
+            pass.base_frontier,
+            pass.sent_cursor,
+            pass.queued,
+            pass.after_409_repair,
         )?;
         let stale_bundle = proj
             .get("contentKeyBundle")

@@ -352,7 +352,38 @@ pub(super) fn settle_push_http_response<P: StepPorts>(
     }
 }
 
+pub(super) struct PushPassContext {
+    pub(super) base_frontier: DocumentPullFrontier,
+    pub(super) sent_cursor: Option<String>,
+    pub(super) queued: Vec<DocumentHistoryUpdate>,
+    pub(super) after_409_repair: bool,
+}
+
 impl DocumentSyncStepMachine {
+    pub(super) fn start_current_dek_push<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        proj: &Value,
+        pass: &PushPassContext,
+        hydrated_keks: bool,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let (req, meta) = build_current_dek_push_request(
+            deps,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            proj,
+            self.budget.rekey_passes,
+            &pass.base_frontier,
+            pass.sent_cursor.clone(),
+            &pass.queued,
+            pass.after_409_repair,
+            hydrated_keks,
+        )?;
+        self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
+        Ok(Some(req))
+    }
+
     pub(super) fn step_hydrate_push_keks<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -366,21 +397,13 @@ impl DocumentSyncStepMachine {
             }
             SyncStepProgress::Done(()) => {
                 let proj = self.current_projection()?.clone();
-                let (req, meta) = build_current_dek_push_request(
-                    deps,
-                    &self.app_kind,
-                    &self.local_id,
-                    &self.document_id,
-                    &proj,
-                    self.budget.rekey_passes,
-                    &state.base_frontier,
-                    state.sent_cursor,
-                    &state.queued,
-                    state.after_409_repair,
-                    true,
-                )?;
-                self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
-                Ok(Some(req))
+                let pass = PushPassContext {
+                    base_frontier: state.base_frontier,
+                    sent_cursor: state.sent_cursor,
+                    queued: state.queued,
+                    after_409_repair: state.after_409_repair,
+                };
+                self.start_current_dek_push(deps, &proj, &pass, true)
             }
         }
     }

@@ -20,7 +20,7 @@ use super::mutations::carried_rekeys::{
 };
 use super::mutations::projection_signers::Signatures;
 use super::mutations::wire_types::{
-    ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck,
+    ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck, is_forbidden_error,
     parse_descendant_rekeys_required,
 };
 use super::mutations::{ContainerRotationPlan, build_container_rekey_plan};
@@ -93,6 +93,62 @@ pub(super) fn commit_rotation_ack<P: StepPorts>(
             .insert(ep_id.clone(), kek.clone());
     }
     Ok(())
+}
+
+/// Whether the author still holds a direct or group write grant on `target_proj`
+/// strictly below `stale_level_id`. When true, an access refusal on `stale_level_id`
+/// cannot mean the author lost write access to the document's own folder.
+pub(super) fn has_write_grant_below(
+    exec: &super::executor::DefaultSyncLaneExecutor,
+    target_proj: &Value,
+    stale_level_id: &str,
+) -> bool {
+    let Some(path) = target_proj.get("path").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(pos) = path.iter().position(|bundle| {
+        bundle.pointer("/state/containerId").and_then(Value::as_str) == Some(stale_level_id)
+    }) else {
+        return false;
+    };
+    let author = exec.author().signer_user_id.as_str();
+    let Some(below) = path.get(pos + 1..) else {
+        return false;
+    };
+    below.iter().any(|bundle| {
+        bundle
+            .pointer("/state/directGrants")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|grant| {
+                let field = |name| grant.get(name).and_then(Value::as_str);
+                if !matches!(field("accessLevel"), Some("write" | "admin")) {
+                    return false;
+                }
+                match (field("subjectType"), field("subjectId")) {
+                    (Some("user"), Some(id)) => id == author,
+                    (Some("group"), Some(id)) => {
+                        exec.group_policies().get(id).is_some_and(|group| {
+                            group.member_user_ids.iter().any(|member| member == author)
+                        })
+                    }
+                    _ => false,
+                }
+            })
+    })
+}
+
+/// Whether `err` is an access refusal on `stale_level_id` that could mean the
+/// author lost write access to the document itself.
+pub(super) fn is_possible_write_refusal(
+    exec: &super::executor::DefaultSyncLaneExecutor,
+    target_proj: &Value,
+    stale_level_id: &str,
+    err: &SyncError,
+) -> bool {
+    (is_forbidden_error(err) || matches!(err, SyncError::ContainerAuthorAccess(_)))
+        && !has_write_grant_below(exec, target_proj, stale_level_id)
 }
 
 /// What the failed rekey of `stale_level_id` means for the document below it.

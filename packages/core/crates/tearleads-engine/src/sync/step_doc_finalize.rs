@@ -152,6 +152,15 @@ impl DocumentSyncStepMachine {
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
+        self.finalize_sync_with_failure(deps, None)
+    }
+
+    #[inline(never)]
+    pub(super) fn finalize_sync_with_failure<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        recorded_failure: Option<(&str, &str)>,
+    ) -> Result<(), SyncError> {
         let proj = self.current_projection()?;
         sync_document_access_metadata(
             deps.storage,
@@ -182,16 +191,27 @@ impl DocumentSyncStepMachine {
             )
             .map_err(|err| SyncError::Protocol(err.to_string()))?;
         }
-        let clear_sync_failure = self.outgoing == OutgoingWrites::Send
-            || !has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if clear_sync_failure {
-            let _ = set_document_sync_failure(
+        if let Some((code, message)) = recorded_failure {
+            record_sync_failure(
                 deps.storage,
                 &self.app_kind,
                 &self.local_id,
-                &DocumentSyncFailure::None,
+                code,
+                message,
                 deps.env.now_iso,
             )?;
+        } else {
+            let clear_sync_failure = self.outgoing == OutgoingWrites::Send
+                || !has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
+            if clear_sync_failure {
+                let _ = set_document_sync_failure(
+                    deps.storage,
+                    &self.app_kind,
+                    &self.local_id,
+                    &DocumentSyncFailure::None,
+                    deps.env.now_iso,
+                )?;
+            }
         }
         settle_listed_document_read(
             deps.storage,

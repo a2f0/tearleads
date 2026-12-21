@@ -141,7 +141,8 @@ test("a refused edit keeps no newer text away and is sent once its writer may wr
   }
 
   await scene.shareWithGroup(alice, folder, editors, "write");
-  await observeAccess(device, folder.id, document.documentId, "write");
+  // Live online restoration must wake the held edit from parent-lane access
+  // propagation without requiring a manual container document discovery call.
   const hers = alice.devices[0];
   if (!hers) throw new Error("Expected Alice's device");
   await until(async () => {

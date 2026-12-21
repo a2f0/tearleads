@@ -9,7 +9,9 @@ use tearleads_client::repos::documents::{
 };
 
 use crate::crdt::document_shape::read_document_text;
-use crate::sync_container_query_helpers::{encode_document_query_response, share_container_at};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response, share_container_at,
+};
 use crate::sync_container_test_helpers::{UserActor, status_resp};
 use crate::test_support::seed_founder;
 
@@ -35,10 +37,10 @@ const ALICES_EDIT: Edit = Edit {
 /// The folder in the states that Alice gave it, and Bob's device.
 pub(super) struct Note {
     pub(super) folder: Folder,
-    alice: UserActor,
+    pub(super) alice: UserActor,
     pub(super) device: Device,
     /// Alice's text as the server hands it out, once it is written.
-    newer: Option<Value>,
+    pub(super) newer: Option<Value>,
 }
 
 /// What became of one pass of Bob's device.
@@ -105,6 +107,16 @@ impl Note {
     /// Bob's device syncs. The server hands out each of `states` in turn and stays
     /// at the last one. It `refuses` what carries an edit.
     pub(super) fn sync(&mut self, states: &[&Value], refuses: bool) -> Outcome {
+        self.sync_with_containers(states, &[], refuses)
+    }
+
+    /// [`Self::sync`], also answering container projection queries with `containers`.
+    pub(super) fn sync_with_containers(
+        &mut self,
+        states: &[&Value],
+        containers: &[&Value],
+        refuses: bool,
+    ) -> Outcome {
         let newer = self.newer.as_ref();
         let (mut sent, mut folder_reads) = (Vec::new(), 0);
         let pass = self.device.sync_answering(&[&self.alice], |_, request| {
@@ -112,6 +124,13 @@ impl Note {
                 let state = states[folder_reads.min(states.len() - 1)];
                 folder_reads += 1;
                 return Some(encode_document_query_response(state));
+            }
+            if !containers.is_empty()
+                && request
+                    .url
+                    .ends_with("/containers/writer-projections/query")
+            {
+                return Some(encode_container_query_response(containers));
             }
             if !request.url.ends_with(&format!("/documents/{DOC}/sync")) {
                 return None;

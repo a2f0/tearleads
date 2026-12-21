@@ -15,6 +15,7 @@ use crate::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, setup_authed_engine, start_
 use crate::tests_live_sync_fixtures::{
     DocProjectionFixture, LiveActor, build_doc_projection_fixture, call_ok,
 };
+use crate::tests_query_ops::exec_sql;
 
 use super::{AttachmentHttpTrace, drive_attachment_sync_http, seed_pending_attachment_doc};
 
@@ -94,6 +95,40 @@ fn a_waiting_file_is_sent_once_its_user_may_write_again() {
         &host,
         &mut state,
         "syncRequestDocumentSync",
+        &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
+    );
+    let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
+    assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
+    assert_eq!(waiting_files(&host), 0);
+    let note = get_document(&mut HostStoragePort::new(&host), "documents", LOCAL_ID);
+    assert_eq!(
+        note.unwrap().unwrap().sync_failure,
+        DocumentSyncFailure::None
+    );
+}
+
+/// If only a waiting file remains on a restored note (no queued text edit),
+/// uploading the file clears `write_access_denied` too.
+#[test]
+fn an_attachment_only_note_clears_refusal_once_sent() {
+    let (host, mut state, _actor, fixture) = refused_device();
+    exec_sql(
+        &host,
+        r#"DELETE FROM "document_history_updates" WHERE local_id = 'local-att-1' AND origin = 'outbox'"#,
+        Vec::new(),
+    );
+    exec_sql(
+        &host,
+        r#"UPDATE "document_history_updates"
+           SET update_id = NULL, partial_start_version_vector = NULL, partial_end_version_vector = NULL
+           WHERE local_id = 'local-att-1'"#,
+        Vec::new(),
+    );
+    set_level(&host, "write");
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestAttachmentSync",
         &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
     );
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);

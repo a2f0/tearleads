@@ -15,7 +15,7 @@ use super::SyncError;
 use super::document_link_set_authority::{groups_without_author, may_write_to_one_of};
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_doc_purge::record_sync_failure;
+use super::mutations::wire_types::is_forbidden_error;
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFinishAction};
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -84,7 +84,7 @@ impl DocumentSyncStepMachine {
         sent: Result<T, SyncError>,
     ) -> Result<Option<T>, SyncError> {
         match sent {
-            Err(refusal @ SyncError::HttpStatus { status: 403, .. }) => {
+            Err(refusal) if is_forbidden_error(&refusal) => {
                 self.check_write_access(Some(refusal));
                 Ok(None)
             }
@@ -99,7 +99,15 @@ impl DocumentSyncStepMachine {
         mut sub: Box<RepairDocumentAncestorsStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let repaired = sub.step(deps, incoming, &mut self.warmed_users);
+        let repaired = match sub.step(deps, incoming, &mut self.warmed_users) {
+            Err(err @ SyncError::ContainerKekRepairInaccessible { .. })
+                if sub.may_be_write_refusal() =>
+            {
+                self.check_write_access(Some(err));
+                return Ok(None);
+            }
+            other => other,
+        };
         let Some(progress) = self.unless_refused(repaired)? else {
             return Ok(None);
         };
@@ -184,6 +192,21 @@ impl DocumentSyncStepMachine {
                             WriteAccess::Lost
                         }
                     }
+                    Err(err)
+                        if matches!(
+                            &err,
+                            SyncError::Keying(_)
+                                | SyncError::AccountSuspended(_)
+                                | SyncError::TwoFactorRequired { .. }
+                                | SyncError::SessionActorChanged { .. }
+                        ) || matches!(
+                            &err,
+                            SyncError::HttpStatus { status: 403, code, .. }
+                                if code.as_deref() == Some("organization_two_factor_required")
+                        ) =>
+                    {
+                        return Err(err);
+                    }
                     Err(err) => WriteAccess::Unproven(err),
                 },
             };
@@ -232,14 +255,12 @@ impl DocumentSyncStepMachine {
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
-        self.finalize_sync(deps)?;
-        record_sync_failure(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            WRITE_ACCESS_DENIED_REFUSAL_CODE,
-            "The edits on this device were not sent. Their user may only read the document.",
-            deps.env.now_iso,
+        self.finalize_sync_with_failure(
+            deps,
+            Some((
+                WRITE_ACCESS_DENIED_REFUSAL_CODE,
+                "The edits on this device were not sent. Their user may only read the document.",
+            )),
         )
     }
 }
