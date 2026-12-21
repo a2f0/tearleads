@@ -102,5 +102,26 @@ describe("folder_place_changed confirmation presentation", () => {
       canDiscardLocalCopy: true,
       canRetry: false,
     });
+
+    // Even when an item retains an earlier retryable refusal code alongside `heldPlace`,
+    // `folder_place_changed` disables blind retry and enables explicit confirmation.
+    const withPriorRetryable = resolveWriteQueueEntryCapabilities({
+      billingBlocked: false,
+      item: {
+        ...item,
+        operations: [
+          {
+            ...createOp,
+            refusalCode: "two_factor_required",
+          },
+        ],
+        primaryRefusalCode: "two_factor_required",
+      },
+    });
+    expect(withPriorRetryable).toMatchObject({
+      canConfirmHeldPlace: true,
+      canEnableTwoFactor: true,
+      canRetry: false,
+    });
   });
 });

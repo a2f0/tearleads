@@ -91,6 +91,7 @@ function getWriteQueueEntryBlockedReasons(
   const reasons = new Set<string>();
   const codes = [
     item.primaryRefusalCode,
+    item.heldPlace !== undefined ? ("folder_place_changed" as const) : null,
     ...item.operations.map((operation) => operation.refusalCode),
   ];
   for (const code of codes) {

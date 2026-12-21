@@ -1,5 +1,3 @@
-import type { DocumentBannerActionId } from "../../shared/syncAttentionPresentation";
-
 export type BannerConfirmDialogState =
   | { readonly status: "idle" }
   | { readonly status: "cancel-move"; readonly documentId: string }
@@ -19,7 +17,8 @@ export type BannerConfirmDialogEvent =
   | { readonly type: "close" }
   | {
       readonly type: "reconcile";
-      readonly actions: ReadonlyArray<DocumentBannerActionId>;
+      readonly canCancelMove: boolean;
+      readonly canConfirmHeldPlace: boolean;
       readonly documentId: string;
       readonly hasControls: boolean;
       readonly heldPath: string | null;
@@ -47,15 +46,14 @@ export function transitionBannerConfirmDialog(
     case "reconcile": {
       if (!event.hasControls) return INITIAL_BANNER_CONFIRM_DIALOG_STATE;
       if (state.status === "cancel-move") {
-        return state.documentId === event.documentId &&
-          event.actions.includes("cancel-move")
+        return state.documentId === event.documentId && event.canCancelMove
           ? state
           : INITIAL_BANNER_CONFIRM_DIALOG_STATE;
       }
       if (state.status === "confirm-place") {
         return state.documentId === event.documentId &&
           state.heldPath === event.heldPath &&
-          event.actions.includes("confirm-held-place")
+          event.canConfirmHeldPlace
           ? state
           : INITIAL_BANNER_CONFIRM_DIALOG_STATE;
       }

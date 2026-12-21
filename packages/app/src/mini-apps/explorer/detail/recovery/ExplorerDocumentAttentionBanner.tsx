@@ -81,8 +81,6 @@ function runDocumentBannerAction(
   }
 }
 
-const EMPTY_BANNER_ACTIONS: ReadonlyArray<DocumentBannerActionId> = [];
-
 function useBannerConfirmDialogState(params: {
   banner: DocumentAttentionBanner | null;
   controls?: ExplorerDocumentBannerControls | undefined;
@@ -94,11 +92,14 @@ function useBannerConfirmDialogState(params: {
     transitionBannerConfirmDialog,
     INITIAL_BANNER_CONFIRM_DIALOG_STATE,
   );
-  const actions = banner?.actions ?? EMPTY_BANNER_ACTIONS;
+  const canCancelMove = banner?.actions.includes("cancel-move") ?? false;
+  const canConfirmHeldPlace =
+    banner?.actions.includes("confirm-held-place") ?? false;
   const hasControls = Boolean(controls);
   const heldPath = heldPlace?.heldPath ?? null;
   const effective = transitionBannerConfirmDialog(dialog, {
-    actions,
+    canCancelMove,
+    canConfirmHeldPlace,
     documentId,
     hasControls,
     heldPath,
@@ -106,13 +107,14 @@ function useBannerConfirmDialogState(params: {
   });
   useEffect(() => {
     dispatch({
-      actions,
+      canCancelMove,
+      canConfirmHeldPlace,
       documentId,
       hasControls,
       heldPath,
       type: "reconcile",
     });
-  }, [actions, documentId, hasControls, heldPath]);
+  }, [canCancelMove, canConfirmHeldPlace, documentId, hasControls, heldPath]);
   return { dialog: effective, dispatch };
 }
 

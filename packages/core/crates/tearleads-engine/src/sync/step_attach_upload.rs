@@ -117,7 +117,7 @@ pub(super) enum UploadPhase {
 
 /// Resumable sub-machine uploading and binding all pending attachments for a document.
 pub(super) struct UploadPendingAttachmentsStep {
-    local_id: String,
+    pub(super) local_id: String,
     pub(super) document_id: String,
     pub(super) doc_projection: Value,
     pub(super) access: AttachmentAccessMaterial,
@@ -227,7 +227,10 @@ impl UploadPendingAttachmentsStep {
         }
     }
 
-    fn finished(&mut self, outgoing: OutgoingWrites) -> SyncStepProgress<UploadPendingOutcome> {
+    pub(super) fn finished(
+        &mut self,
+        outgoing: OutgoingWrites,
+    ) -> SyncStepProgress<UploadPendingOutcome> {
         SyncStepProgress::Done(UploadPendingOutcome::Ready {
             doc_projection: std::mem::take(&mut self.doc_projection),
             access: Box::new(self.access.clone()),

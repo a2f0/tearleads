@@ -313,3 +313,42 @@ fn unsent_work_holds_for_unconfirmed_linked_container_public_path() {
         "edit should send once linkedContainerPublicPaths is confirmed"
     );
 }
+
+/// A `409 attachment_access_state_stale` bind refresh can return a document newly linked into an
+/// unreadable shared folder. `RefreshBindAccess` must re-check `outgoing_attachments` and hold
+/// instead of binding the pending attachment's DEK to the new readers.
+#[test]
+fn stale_bind_access_refresh_holds_when_document_gains_unconfirmed_public_path() {
+    let mut case = Removed::new();
+    let (alice, carol) = (&case.world.alice, &case.world.carol);
+    let home = &case.world.other.writer_projection;
+    let rng = &mut SplitMixRng(0xCA04);
+    let (home, _) = share_container_at(rng, home, alice, carol, "write", NOW);
+    let initial_doc = case.document_in(&home);
+    let made_in = case.made_in.clone();
+    let linked_doc = relinked(
+        &mut case,
+        initial_doc.clone(),
+        &[&home, &made_in],
+        (DocumentLinkSetOp::Link, SUB),
+    );
+    let refreshed_doc = served_to_carol(&linked_doc, &home, &made_in, &made_in);
+
+    case.world.db = device_from_before();
+    case.write_note(Some(DOCUMENT), HOME);
+    case.nothing_queued();
+    let mut blobs = case.attach_file();
+
+    let server = Server::of(&[&home], Some(&initial_doc)).changing_access_to(refreshed_doc);
+    let sent = case.run(case.lane_for(&case.world.carol), &server, |l| {
+        sync_the_file(l, &mut blobs)
+    });
+    sent.result.as_ref().unwrap();
+    assert_eq!(
+        sent.bodies("/attachment-bindings").len(),
+        1,
+        "must not re-bind attachment after 409 refresh introduces unconfirmed shared folder: {:?}",
+        sent.steps()
+    );
+    assert!(has_held_place(&mut case.world.db, "documents", NOTE, "").unwrap());
+}

@@ -42,8 +42,8 @@ pub(super) struct Server {
     closed: Option<(&'static str, &'static str)>,
     /// The status and the body that refuse each new folder key.
     refused_rekey: Option<(u16, Value)>,
-    /// What the document has become when a file is first bound to it.
-    next_document: Option<Value>,
+    /// What the document has become when a file is first bound to it, and the 409 code.
+    next_document: RefCell<Option<(Value, &'static str)>>,
     /// The only person whom it says something of.
     person: Option<Rc<DeviceChainFixture>>,
 }
@@ -55,13 +55,18 @@ impl Server {
             document: RefCell::new(document.cloned()),
             closed: None,
             refused_rekey: None,
-            next_document: None,
+            next_document: RefCell::new(None),
             person: None,
         }
     }
 
-    pub(super) fn changing_to(mut self, document: Value) -> Self {
-        self.next_document = Some(document);
+    pub(super) fn changing_to(self, document: Value) -> Self {
+        *self.next_document.borrow_mut() = Some((document, "attachment_document_changed"));
+        self
+    }
+
+    pub(super) fn changing_access_to(self, document: Value) -> Self {
+        *self.next_document.borrow_mut() = Some((document, "attachment_access_state_stale"));
         self
     }
 
@@ -193,12 +198,12 @@ impl Server {
         if req.url.ends_with("/attachments") {
             return json_resp(200, &json!([]));
         }
-        if req.url.ends_with("/attachment-bindings")
-            && let Some(next) = &self.next_document
-        {
-            *self.document.borrow_mut() = Some(next.clone());
-            let code = "attachment_document_changed";
-            return status_resp(409, &json!({ "code": code, "error": "changed" }));
+        if req.url.ends_with("/attachment-bindings") {
+            if let Some((next, code)) = self.next_document.borrow_mut().take() {
+                *self.document.borrow_mut() = Some(next);
+                return status_resp(409, &json!({ "code": code, "error": "changed" }));
+            }
+            return json_resp(200, &json!({ "bindingId": "bind-1" }));
         }
         if req.url.ends_with("/blobs/stages/multipart") {
             return json_resp(

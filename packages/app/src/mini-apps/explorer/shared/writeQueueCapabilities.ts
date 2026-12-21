@@ -60,6 +60,7 @@ function collectItemRefusalCodes(
 ): ReadonlySet<SyncRefusalCode> {
   const codes = new Set<SyncRefusalCode>();
   if (item.primaryRefusalCode) codes.add(item.primaryRefusalCode);
+  if (item.heldPlace !== undefined) codes.add("folder_place_changed");
   for (const operation of item.operations) {
     if (operation.refusalCode) codes.add(operation.refusalCode);
   }

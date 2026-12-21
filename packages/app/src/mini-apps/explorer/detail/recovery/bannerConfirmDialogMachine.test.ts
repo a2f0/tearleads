@@ -34,7 +34,7 @@ describe("bannerConfirmDialogMachine", () => {
     );
   });
 
-  test("reconcile closes confirm-place when heldPath, documentId, actions, or controls change", () => {
+  test("reconcile closes confirm-place when heldPath, documentId, action availability, or controls change", () => {
     const opened = transitionBannerConfirmDialog(
       INITIAL_BANNER_CONFIRM_DIALOG_STATE,
       {
@@ -45,7 +45,8 @@ describe("bannerConfirmDialogMachine", () => {
     );
 
     const unchanged = transitionBannerConfirmDialog(opened, {
-      actions: ["confirm-held-place", "discard-local-edits"],
+      canCancelMove: false,
+      canConfirmHeldPlace: true,
       documentId: "doc-1",
       hasControls: true,
       heldPath: "folder/shared-a//",
@@ -55,7 +56,8 @@ describe("bannerConfirmDialogMachine", () => {
 
     expect(
       transitionBannerConfirmDialog(opened, {
-        actions: ["confirm-held-place"],
+        canCancelMove: false,
+        canConfirmHeldPlace: true,
         documentId: "doc-1",
         hasControls: true,
         heldPath: "folder/shared-b//",
@@ -65,7 +67,8 @@ describe("bannerConfirmDialogMachine", () => {
 
     expect(
       transitionBannerConfirmDialog(opened, {
-        actions: ["confirm-held-place"],
+        canCancelMove: false,
+        canConfirmHeldPlace: true,
         documentId: "doc-2",
         hasControls: true,
         heldPath: "folder/shared-a//",
@@ -75,7 +78,8 @@ describe("bannerConfirmDialogMachine", () => {
 
     expect(
       transitionBannerConfirmDialog(opened, {
-        actions: ["discard-local-edits"],
+        canCancelMove: false,
+        canConfirmHeldPlace: false,
         documentId: "doc-1",
         hasControls: true,
         heldPath: "folder/shared-a//",
@@ -85,7 +89,8 @@ describe("bannerConfirmDialogMachine", () => {
 
     expect(
       transitionBannerConfirmDialog(opened, {
-        actions: ["confirm-held-place"],
+        canCancelMove: false,
+        canConfirmHeldPlace: true,
         documentId: "doc-1",
         hasControls: false,
         heldPath: "folder/shared-a//",
@@ -94,7 +99,7 @@ describe("bannerConfirmDialogMachine", () => {
     ).toBe(INITIAL_BANNER_CONFIRM_DIALOG_STATE);
   });
 
-  test("reconcile closes cancel-move when documentId changes or cancel-move action disappears", () => {
+  test("reconcile closes cancel-move when documentId changes or cancel-move becomes unavailable", () => {
     const opened = transitionBannerConfirmDialog(
       INITIAL_BANNER_CONFIRM_DIALOG_STATE,
       {
@@ -105,7 +110,8 @@ describe("bannerConfirmDialogMachine", () => {
 
     expect(
       transitionBannerConfirmDialog(opened, {
-        actions: ["cancel-move"],
+        canCancelMove: true,
+        canConfirmHeldPlace: false,
         documentId: "doc-1",
         hasControls: true,
         heldPath: null,
@@ -115,7 +121,8 @@ describe("bannerConfirmDialogMachine", () => {
 
     expect(
       transitionBannerConfirmDialog(opened, {
-        actions: ["cancel-move"],
+        canCancelMove: true,
+        canConfirmHeldPlace: false,
         documentId: "doc-2",
         hasControls: true,
         heldPath: null,
@@ -125,7 +132,8 @@ describe("bannerConfirmDialogMachine", () => {
 
     expect(
       transitionBannerConfirmDialog(opened, {
-        actions: ["retry-sync"],
+        canCancelMove: false,
+        canConfirmHeldPlace: false,
         documentId: "doc-1",
         hasControls: true,
         heldPath: null,
