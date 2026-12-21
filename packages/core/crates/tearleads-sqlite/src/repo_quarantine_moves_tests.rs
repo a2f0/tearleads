@@ -6,12 +6,13 @@
 use tearleads_client::ports::StringSet;
 use tearleads_client::repos::containers::{
     get_container, get_container_tombstone, quarantine_containers_discovery,
-    quarantine_containers_discovery_preserving, upsert_container,
+    quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
+    upsert_container,
 };
 use tearleads_client::repos::documents::{
     list_document_container_links, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::intent_ops::new_container_move_intent;
+use tearleads_client::repos::intent_ops::{get_local_intent, new_container_move_intent};
 use tearleads_client::repos::intents::{
     CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus,
     upsert_local_intent,
@@ -215,4 +216,65 @@ fn quarantine_distinguishes_cancelled_moves_from_local_creates() {
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn update_unsynced_move_source_preserves_missing_local_container_row() {
+    let cases = [
+        (
+            "missing-local",
+            LocalIntentSyncStatus::Unavailable,
+            Some("missing_local_container"),
+            false,
+            "root",
+        ),
+        (
+            "unavail-none",
+            LocalIntentSyncStatus::Unavailable,
+            None,
+            true,
+            "elsewhere",
+        ),
+        (
+            "dest-deleted",
+            LocalIntentSyncStatus::Unavailable,
+            Some("destination_deleted"),
+            true,
+            "elsewhere",
+        ),
+        (
+            "pending-move",
+            LocalIntentSyncStatus::Pending,
+            None,
+            true,
+            "elsewhere",
+        ),
+    ];
+    let mut db = open_db();
+    for (subject, status, failure_code, expect_changed, expect_source) in cases {
+        let mut rec = new_container_move_intent(
+            format!("mv-{subject}"),
+            subject,
+            "dest",
+            "root".to_owned(),
+            false,
+            T0.to_owned(),
+            T0,
+        );
+        rec.sync_status = status;
+        rec.failure_code = failure_code.map(str::to_owned);
+        upsert_local_intent(&mut db, &rec).unwrap();
+
+        let changed =
+            update_unsynced_container_move_source(&mut db, subject, Some("elsewhere")).unwrap();
+        assert_eq!(changed, expect_changed, "{subject}");
+        let stored = get_local_intent(&mut db, LocalIntentLane::ContainerMove, subject)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.source_container_id.as_deref(),
+            Some(expect_source),
+            "{subject}"
+        );
+    }
 }

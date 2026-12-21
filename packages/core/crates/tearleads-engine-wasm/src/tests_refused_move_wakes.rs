@@ -210,9 +210,29 @@ fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_e
     assert_eq!(retry_world.queued_move(FOLDER), None);
     assert_eq!(retry_world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
 
-    // 3. Dishonest unsigned listing claiming `ELSEWHERE` while server keeps `ROOT_ID`
-    //    must neither drop the move, mutate its status, nor overwrite `source_container_id`.
+    // 3. Dishonest unsigned listings (both a root-lane `parentId: null` listing
+    //    while paused — which skips `wake_if_listed_elsewhere` and hits
+    //    `update_unsynced_container_move_source` directly — and a child listing
+    //    claiming `ELSEWHERE` while server keeps `ROOT_ID`) must neither drop
+    //    the move, mutate its status, nor overwrite `source_container_id`.
     let mut dishonest = world_with_missing_dest_waiting_move("deleted");
+    let _ = dishonest.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": crate::tests_live_sync::ORG_ID, "paused": true }),
+    );
+    let mut dishonest_root = listed(FOLDER, ROOT_ID, "admin");
+    dishonest_root["parentId"] = serde_json::Value::Null;
+    dishonest.server.listed = vec![dishonest_root];
+    let _ = dishonest.call("syncRequestCrawl", &json!({}));
+    assert_eq!(dishonest.run(), NOTHING);
+    assert!(
+        dishonest.server.listed.is_empty(),
+        "paused-org root listing must reach apply_container_parent_page"
+    );
+    let _ = dishonest.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": crate::tests_live_sync::ORG_ID, "paused": false }),
+    );
     dishonest.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
     let _ = dishonest.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
     assert_eq!(dishonest.run(), NOTHING);
