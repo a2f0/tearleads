@@ -7,7 +7,6 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_client::sync::lane::SyncLaneRun;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 
@@ -186,12 +185,9 @@ impl SyncEngine {
     }
 
     fn lane_failed_with_access_loss(&self, key: &str) -> bool {
-        self.lane_failures.get(key).is_some_and(|failure| {
-            matches!(
-                failure.refusal,
-                Some(SyncRefusalCode::WriteAccessDenied | SyncRefusalCode::RemoteNotFoundUncoded)
-            )
-        })
+        self.lane_failures
+            .get(key)
+            .is_some_and(|failure| failure.latest_is_http_access_loss)
     }
 
     pub(in crate::sync) fn execute_container_restorations<S, H, W, B, C, K, R, E>(

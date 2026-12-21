@@ -255,6 +255,25 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
     })
 }
 
+/// Returns `true` when `err` itself is an HTTP `403`/`404` access-loss
+/// response, excluding non-access refusals (2FA, ancestor-repair, suspended
+/// account, deleted container) and non-HTTP refusals (missing purge proof,
+/// refused-deletion keying failures, transient/network errors).
+pub(super) fn is_http_access_loss(err: &SyncError) -> bool {
+    match err {
+        SyncError::HttpStatus {
+            status: status @ (403 | 404),
+            code,
+            message,
+            ..
+        } if code.as_deref() != Some("account_suspended") => matches!(
+            classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
+            SyncRefusalCode::WriteAccessDenied | SyncRefusalCode::RemoteNotFoundUncoded
+        ),
+        _ => false,
+    }
+}
+
 /// Why a lane or realtime step is failing, kept until it next succeeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LaneFailure {
@@ -263,6 +282,10 @@ pub(super) struct LaneFailure {
     /// Latest refusal. A transport failure after it leaves it in place, since no
     /// newer answer arrived to replace it.
     pub(super) refusal: Option<SyncRefusalCode>,
+    /// Whether the most recent failure itself (never inherited from a prior
+    /// refusal across a later transient error) was an HTTP `403`/`404`
+    /// access-loss response.
+    pub(super) latest_is_http_access_loss: bool,
 }
 
 #[derive(Debug)]

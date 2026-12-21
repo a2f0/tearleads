@@ -4,16 +4,27 @@
 
 #![allow(clippy::unwrap_used)]
 
+use serde_json::json;
+use tearleads_client::ports::PortError;
+use tearleads_client::repos::containers::{
+    TombstoneReason, clear_container_tombstone_if_generation, record_container_tombstone,
+};
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
-use crate::sync::coordinator::{SyncEngine, SyncEngineConfig};
+use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use crate::sync::coordinator_lanes::SyncLaneKind;
-use crate::test_support::seed_document_stub;
+use crate::sync::http::{LoginWsTicket, SessionContext};
+use crate::sync_coordinator_tests::RecordingExecutor;
+use crate::sync_realtime_tests::MockWs;
+use crate::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::test_support::{FixedClock, TestRng, seed_container, seed_document_stub};
 
 const NOW: &str = "2026-06-01T00:00:00.000Z";
 const NOW_MS: u64 = 10_000;
@@ -34,9 +45,13 @@ fn engine() -> SyncEngine {
 }
 
 fn http_err(status: u16) -> SyncError {
+    http_err_with_code(status, None)
+}
+
+fn http_err_with_code(status: u16, code: Option<&str>) -> SyncError {
     SyncError::HttpStatus {
         status,
-        code: None,
+        code: code.map(str::to_owned),
         message: format!("HTTP {status}"),
         body: None,
         retry_after_ms: None,
@@ -44,12 +59,16 @@ fn http_err(status: u16) -> SyncError {
 }
 
 fn put_in_backoff(engine: &mut SyncEngine, kind: SyncLaneKind, err: &SyncError) {
+    put_in_backoff_at(engine, kind, NOW_MS, err);
+}
+
+fn put_in_backoff_at(engine: &mut SyncEngine, kind: SyncLaneKind, now_ms: u64, err: &SyncError) {
     let key = kind.key();
     engine.scheduler_mut().request_immediate(kind, None);
-    let admitted = engine.scheduler_mut().admit_next(NOW_MS).unwrap();
+    let admitted = engine.scheduler_mut().admit_next(now_ms).unwrap();
     assert_eq!(admitted.key, key);
-    engine.settle_failed_lane(&admitted.key, admitted.token, NOW_MS, err);
-    assert_eq!(engine.scheduler_mut().admit_next(NOW_MS + 500), None);
+    engine.settle_failed_lane(&admitted.key, admitted.token, now_ms, err);
+    assert_eq!(engine.scheduler_mut().admit_next(now_ms + 500), None);
 }
 
 fn doc_lane(local: &str, doc: &str) -> SyncLaneKind {
@@ -211,4 +230,178 @@ fn non_restored_discovery_clears_backoff_only_for_access_loss_not_transient_or_k
         vec!["doc:doc-403".to_owned(), "doc:doc-404".to_owned()]
     );
     assert_eq!(engine.scheduler_mut().admit_next(NOW_MS + 1_500), None);
+}
+
+#[test]
+fn non_restored_discovery_preserves_backoff_for_non_access_and_stale_refusals() {
+    let mut db = open_db();
+    let mut engine = engine();
+    let preserved = [
+        (
+            "l-del-ref",
+            "doc-del-ref",
+            SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Equivocation,
+                "refused the server's proof of a deletion: invalid signer",
+            )),
+        ),
+        ("l-no-proof", "doc-no-proof", SyncError::MissingPurgeProof),
+        (
+            "l-2fa",
+            "doc-2fa",
+            http_err_with_code(403, Some("organization_two_factor_required")),
+        ),
+        (
+            "l-anc",
+            "doc-anc",
+            http_err_with_code(403, Some("document_ancestor_repair_inaccessible")),
+        ),
+        (
+            "l-ctr-404",
+            "doc-ctr-404",
+            http_err_with_code(404, Some("container_not_found")),
+        ),
+    ];
+
+    let mut discovered = Vec::new();
+    // A prior 403 leaves a sticky user-facing refusal when followed by a transient
+    // 503 or transport drop, but the latest error is transient and must stay backed off.
+    for (local, doc, followup) in [
+        ("l-403-503", "doc-403-503", http_err(503)),
+        (
+            "l-403-net",
+            "doc-403-net",
+            SyncError::Port(PortError::Network("socket reset".to_owned())),
+        ),
+    ] {
+        seed_document_stub(&mut db, "documents", local, doc);
+        put_in_backoff(&mut engine, doc_lane(local, doc), &http_err(403));
+        let admitted = engine.scheduler_mut().admit_next(NOW_MS + 2_100).unwrap();
+        assert_eq!(admitted.key, format!("doc:{doc}"));
+        engine.settle_failed_lane(&admitted.key, admitted.token, NOW_MS + 2_100, &followup);
+        discovered.push(doc.to_owned());
+    }
+
+    for (local, doc, err) in preserved {
+        seed_document_stub(&mut db, "documents", local, doc);
+        put_in_backoff_at(&mut engine, doc_lane(local, doc), NOW_MS + 2_100, &err);
+        discovered.push(doc.to_owned());
+    }
+
+    engine.enqueue_document_lane_followups(&mut db, "documents", "ctr-ordinary", &discovered, true);
+    assert_eq!(
+        drain_admitted_keys(&mut engine, NOW_MS + 2_500),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn drop_container_lanes_prunes_restored_document_lane_marker() {
+    let mut db = open_db();
+    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
+    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+
+    let mut engine = engine();
+    put_in_backoff(
+        &mut engine,
+        doc_lane("local-note", "doc-note"),
+        &http_err(403),
+    );
+    engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
+    engine.drop_container_lanes(&StringSet::from_iter(["ctr-inside".to_owned()]));
+
+    engine.enqueue_document_lane_followups(&mut db, "documents", "ctr-inside", &[], true);
+    assert_eq!(engine.scheduler_mut().admit_next(NOW_MS + 100), None);
+}
+
+#[test]
+fn native_document_lane_keeps_restored_marker_until_a_page_is_applied() {
+    let mut db = open_db();
+    seed_container(&mut db, "ctr-inside", "org-1", None, true);
+    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
+    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    let tomb =
+        record_container_tombstone(&mut db, "ctr-inside", TombstoneReason::Deleted, NOW).unwrap();
+
+    let mut engine = engine();
+    engine
+        .set_session(SessionContext {
+            user_id: "carol".to_owned(),
+            token: "tok-carol".to_owned(),
+            issued_at_ms: NOW_MS,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "ws-tkt-carol".to_owned(),
+                issued_at_ms: NOW_MS,
+            }),
+        })
+        .unwrap();
+    engine.load_organization_pauses(StringSet::new(), StringMap::new());
+    put_in_backoff(
+        &mut engine,
+        doc_lane("local-note", "doc-note"),
+        &http_err(403),
+    );
+    engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
+    engine.request_document_lane_crawl("ctr-inside".to_owned());
+
+    let clock = FixedClock(NOW_MS + 100);
+    let mut http = ScriptedHttp::new(vec![json_resp(
+        200,
+        &json!({
+            "results": [{
+                "laneId": "docs:ctr-inside",
+                "page": {
+                    "items": [],
+                    "tombstones": [],
+                    "hasMore": false,
+                    "nextWatermark": null
+                }
+            }]
+        }),
+    )]);
+    let mut ws = MockWs::new();
+    let mut blobs = MemoryBlobStore::new();
+    let mut rng = TestRng(0x41);
+    let mut exec = RecordingExecutor {
+        synced_docs: Vec::new(),
+        synced_attachments: Vec::new(),
+        fail_doc_id: None,
+    };
+
+    // Tombstoned crawl skips HTTP (`pages_fetched == 0`, `applied_pages == 0`),
+    // so the restored wake marker must NOT be consumed and doc-note stays backed off.
+    let mut deps = SyncEngineDeps {
+        storage: &mut db,
+        http: &mut http,
+        ws: &mut ws,
+        blob_store: &mut blobs,
+        crypto: &PureRustBulkCrypto,
+        clock: &clock,
+        rng: &mut rng,
+    };
+    let report = engine.step(&mut deps, &mut exec, NOW).unwrap();
+    assert_eq!(
+        report.executed_lane_key.as_deref(),
+        Some("struct:docs:ctr-inside")
+    );
+    assert_eq!(report.lane_succeeded, Some(true));
+    assert_eq!(exec.synced_docs, Vec::<String>::new());
+    assert_eq!(engine.scheduler_mut().admit_next(NOW_MS + 100), None);
+
+    // Once the tombstone clears and a real page is applied, the preserved marker wakes doc-note.
+    assert!(
+        clear_container_tombstone_if_generation(deps.storage, "ctr-inside", tomb.generation)
+            .unwrap()
+    );
+    engine.request_document_lane_crawl("ctr-inside".to_owned());
+    let report = engine.step(&mut deps, &mut exec, NOW).unwrap();
+    assert_eq!(
+        report.executed_lane_key.as_deref(),
+        Some("struct:docs:ctr-inside")
+    );
+    assert_eq!(report.lane_succeeded, Some(true));
+    let report = engine.step(&mut deps, &mut exec, NOW).unwrap();
+    assert_eq!(report.executed_lane_key.as_deref(), Some("doc:doc-note"));
+    assert_eq!(report.lane_succeeded, Some(true));
+    assert_eq!(exec.synced_docs, vec!["doc-note".to_owned()]);
 }

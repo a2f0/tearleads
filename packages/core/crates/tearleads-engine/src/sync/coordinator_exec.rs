@@ -451,7 +451,9 @@ impl SyncEngine {
             &app_kind,
             container_id,
             &outcome.discovered_document_ids,
-            outcome.lane_failure.is_none(),
+            outcome.pages_fetched > 0
+                && outcome.applied_pages == outcome.pages_fetched
+                && outcome.lane_failure.is_none(),
         );
         if outcome.revalidation_settled && is_full_rescan_revalidation(rev.as_deref()) {
             self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);

@@ -100,7 +100,11 @@ impl SyncLaneKind {
             | Self::MetadataDocumentSync {
                 container_id: id, ..
             } => Some(id.as_str()),
-            _ => None,
+            Self::ContainerParent { parent_id: None }
+            | Self::ContainerRestorations
+            | Self::LocalIntents
+            | Self::DocumentSync { .. }
+            | Self::AttachmentSync { .. } => None,
         }
     }
 
