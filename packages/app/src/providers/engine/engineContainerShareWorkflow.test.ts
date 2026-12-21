@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type EngineClientCommand,
+  GroupShareNameMismatchError,
   UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
 import { runEngineShareContainerWithGroup } from "@tearleads/client-sdk/engine-workflows";
@@ -303,10 +304,20 @@ describe("engineContainerShareWorkflow", () => {
     let returnMalformedHead = false;
     let groupRole = "admins";
     const importedUserIds: string[] = [];
+    const recordedIncidents: Array<
+      Extract<
+        EngineClientCommand,
+        { readonly method: "recordSecurityIncident" }
+      >["input"]
+    > = [];
     const harness = createShareWorkflowHarness({
       containerId: "folder-2",
       enrollment: alice.enrollment,
       onExtraCommand(cmd) {
+        if (cmd.method === "recordSecurityIncident") {
+          recordedIncidents.push(cmd.input);
+          return { incident: null, kind: "securityIncidentRecorded" };
+        }
         if (cmd.method === "getOrgReadModel") {
           return makeOrgReadModelResult({
             appliedCursor: "cursor-42",
@@ -379,15 +390,38 @@ describe("engineContainerShareWorkflow", () => {
 
     // The server's list calls the group "Engineering". Only the role that the
     // organization signed counts, or else a name signed for the group.
-    expect(await invokeGroupShare("Engineering", "read")).toBe(false);
+    await expect(
+      invokeGroupShare("Engineering", "read"),
+    ).rejects.toBeInstanceOf(GroupShareNameMismatchError);
     groupRole = "members";
-    expect(await invokeGroupShare("Admins", "read")).toBe(false);
+    await expect(invokeGroupShare("Admins", "read")).rejects.toBeInstanceOf(
+      GroupShareNameMismatchError,
+    );
+    expect(recordedIncidents).toEqual([
+      {
+        code: "object_mismatch",
+        objectId: "folder-2",
+        objectKind: "container",
+        operation: "container.share.group",
+        organizationId: "org-1",
+        trustDomain: "https://api.tearleads.test",
+      },
+      {
+        code: "object_mismatch",
+        objectId: "folder-2",
+        objectKind: "container",
+        operation: "container.share.group",
+        organizationId: "org-1",
+        trustDomain: "https://api.tearleads.test",
+      },
+    ]);
     groupRole = "custom";
     expect(await invokeGroupShare("Admins", "read")).toBe(false);
     expect(await invokeGroupShare("Engineering", "read")).toBe(false);
     groupRole = "admins";
     returnMalformedHead = true;
     expect(await invokeGroupShare("Admins", "read")).toBe(false);
+    expect(recordedIncidents).toHaveLength(2);
     expect(
       harness.commands.some((c) => c.method === "remoteContainerMutation"),
     ).toBe(false);

@@ -206,7 +206,11 @@ export function buildCodebaseClientPayload(history: CodebaseLinesHistory): {
   };
 }
 
-export function renderCodebaseView(history: CodebaseLinesHistory): string {
+export function renderCodebaseView(
+  history: CodebaseLinesHistory,
+  options?: { readonly wrapSection?: boolean },
+): string {
+  const wrapSection = options?.wrapSection ?? true;
   const dates = history.days.map((day) => day.date);
   const sourceCode = history.days.map((day) => day.source.code);
   const testCode = history.days.map((day) => day.test.code);
@@ -251,8 +255,7 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     unit: "files",
   });
 
-  return [
-    `<div class="section-codebase">`,
+  const body = [
     renderCodebaseKpis(history),
     renderModuleFilters(modules),
     `<section class="panel"><div class="panel-head"><h3>Source vs. test code over time</h3>${renderCodebaseSeriesKey(locLabels)}</div>${locChart}</section>`,
@@ -265,6 +268,8 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     renderLargestDays(history, modules),
     renderLanguagesOverTime(history.days),
     renderLanguageBreakdown(history),
-    `</div>`,
-  ].join("\n");
+  ];
+  return (
+    wrapSection ? [`<div class="section-codebase">`, ...body, `</div>`] : body
+  ).join("\n");
 }

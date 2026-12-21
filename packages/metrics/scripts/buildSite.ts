@@ -15,6 +15,7 @@ import {
   loadOptionalDeliverySummary,
 } from "../src/ciDelivery";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
+import { loadCodeHealthHistory } from "../src/codeHealth";
 import { loadEngineWorkerLedger } from "../src/engineWorker";
 import { loadEpochLedger } from "../src/epochs";
 import { loadFormalVerificationHistory } from "../src/formalVerification";
@@ -37,6 +38,7 @@ const engineWorkerLedgerPath = join(
 );
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
+const codeHealthPath = join(packageDir, "data", "codeHealth.json");
 const formalPath = join(packageDir, "data", "formalVerification.json");
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -78,18 +80,22 @@ export async function buildSite(): Promise<{
   const [
     epochs,
     codebase,
+    codeHealth,
     apiSurface,
     formal,
     rustCore,
+    engineWorker,
     reviews,
     ciTimings,
     delivery,
   ] = await Promise.all([
     loadEpochLedger(resultsDir),
     loadCodebaseLinesHistory(codebaseLinesPath),
+    loadCodeHealthHistory(codeHealthPath),
     loadApiSurfaceHistory(apiSurfacePath),
     loadFormalVerificationHistory(formalPath),
     loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+    loadEngineWorkerLedger(engineWorkerLedgerPath),
     loadOptionalReviewsSummary(
       REVIEWS_SUMMARY_PATH,
       REVIEWS_SUMMARY_MAX_AGE_HOURS,
@@ -100,16 +106,14 @@ export async function buildSite(): Promise<{
       DELIVERY_SUMMARY_MAX_AGE_HOURS,
     ),
   ]);
-  const [nightlyProbes, engineWorker] = await Promise.all([
-    loadOptionalNightlyProbes(
-      NIGHTLY_PROBES_PATH,
-      NIGHTLY_PROBES_MAX_AGE_HOURS,
-    ),
-    loadEngineWorkerLedger(engineWorkerLedgerPath),
-  ]);
+  const nightlyProbes = await loadOptionalNightlyProbes(
+    NIGHTLY_PROBES_PATH,
+    NIGHTLY_PROBES_MAX_AGE_HOURS,
+  );
   const rendered = renderSite({
     epochs,
     codebase,
+    codeHealth,
     apiSurface,
     formal,
     rustCore,

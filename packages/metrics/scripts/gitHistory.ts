@@ -24,11 +24,14 @@ export function runCommand(
   });
 }
 
-/** The last first-parent commit of each day on HEAD, oldest first. */
-export function listDailyCommitTargets(root: string): DayCommitTarget[] {
+/** The last first-parent commit of each day on `revision`, oldest first. */
+export function listDailyCommitTargets(
+  root: string,
+  revision = "HEAD",
+): DayCommitTarget[] {
   const raw = runCommand(
     "git",
-    ["log", "--first-parent", "--format=%H %cs", "HEAD"],
+    ["log", "--first-parent", "--format=%H %cs", revision],
     root,
   );
   return selectLatestCommitsByDate(raw);

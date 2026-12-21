@@ -4,8 +4,11 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { ContainerContentsStoreRuntime } from "../../client";
+import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
+import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
+  readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
@@ -13,8 +16,8 @@ import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflo
 import {
   buildGroupShareSigners,
   buildUserShareTargetsAndSigners,
+  checkGroupShareName,
   hasMatchingDirectUserGrant,
-  isGroupNamed,
   listedGroupStateHash,
   loadContainerProjection,
   type ParsedGroupPolicyHead,
@@ -135,6 +138,7 @@ async function commitOrDispatchGroupShare(
 }
 
 function isStaleShareMutationError(error: unknown): boolean {
+  if (error instanceof GroupShareNameMismatchError) return false;
   const message =
     error instanceof Error
       ? error.message.toLowerCase()
@@ -317,6 +321,33 @@ async function loadGroupShareReadModelTarget(input: {
   return readOnce();
 }
 
+async function recordGroupShareNameMismatchIncident(input: {
+  readonly apiBaseUrl: string | undefined;
+  readonly client: EngineClient;
+  readonly containerId: string;
+  readonly organizationId: string;
+}): Promise<void> {
+  const trustDomain =
+    (input.apiBaseUrl ? resolveCanonicalApiOrigin(input.apiBaseUrl) : null) ??
+    readNonEmptyString(input.apiBaseUrl) ??
+    null;
+  try {
+    await input.client.dispatch({
+      input: {
+        code: "object_mismatch",
+        objectId: readNonEmptyString(input.containerId) ?? null,
+        objectKind: "container",
+        operation: "container.share.group",
+        organizationId: readNonEmptyString(input.organizationId) ?? null,
+        trustDomain,
+      },
+      method: "recordSecurityIncident",
+    });
+  } catch {
+    // Incident recording is best-effort and must never mask the refusal.
+  }
+}
+
 async function runGroupShareAttempt(
   input: ShareContainerWithGroupInput,
   ctx: NonNullable<Awaited<ReturnType<typeof resolveShareAuthorContext>>>,
@@ -345,7 +376,7 @@ async function runGroupShareAttempt(
     signers,
   });
   const parsedBundle = parsePolicyHistoryCurrentBundle(history);
-  const isChosenGroup = await isGroupNamed({
+  const nameCheck = await checkGroupShareName({
     callerKeys: ctx.credentials.callerKeys,
     client,
     expectedGroupName,
@@ -353,7 +384,20 @@ async function runGroupShareAttempt(
     parsedBundle,
     role: readEngineGroupRole(history),
   });
-  if (!isChosenGroup) return false;
+  if (nameCheck.status === "unverified") return false;
+  if (nameCheck.status === "mismatch") {
+    await recordGroupShareNameMismatchIncident({
+      apiBaseUrl: input.apiBaseUrl,
+      client,
+      containerId: input.containerId,
+      organizationId,
+    });
+    throw new GroupShareNameMismatchError(
+      nameCheck.reason === "forbidden_characters"
+        ? "Container share group name contains control or format characters"
+        : "Container share group name does not match the signed group policy",
+    );
+  }
   const parsedHead = parseGroupPolicyHead(history);
   if (!parsedHead) return false;
   return commitOrDispatchGroupShare(input, {
