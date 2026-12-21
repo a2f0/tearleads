@@ -15,7 +15,7 @@ jobs:
   core:
     name: Rust and WASM core
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -32,6 +32,13 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown wasm32-wasip1
           rustup component add clippy rustfmt
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: core-rust
+          cache-bin: false
 
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
@@ -73,6 +80,13 @@ jobs:
 
       - name: Ensure Rust WASM targets
         run: rustup target add wasm32-unknown-unknown wasm32-wasip1
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: core-oss-rust
+          cache-bin: false
 
       - name: Verify OSS build without billing feature
         run: bun run --cwd packages/core check:oss-billing

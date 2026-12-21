@@ -57,6 +57,11 @@ function renderEnvironmentSection(
     `| Platform | \`${report.environment.platform}/${report.environment.arch}\` |`,
     `| CPU | ${report.environment.cpu ?? "unknown"} |`,
     `| Bun | \`${report.environment.bunVersion}\` |`,
+    ...(report.environment.loadAverage1m === undefined
+      ? []
+      : [
+          `| Load average (1 min) | ${report.environment.loadAverage1m.toFixed(2)} |`,
+        ]),
     `| Cold-init runs / browser | ${report.config.coldRuns} fresh contexts |`,
     `| Warm queries / op kind | ${report.config.queryOps} ops in batches of 20 (${report.config.warmupOps} warmup, ${report.config.seedDocuments} seeded notes) |`,
     `| Warm write transactions | ${report.config.txOps} multi-statement document saves (${report.config.warmupOps} warmup) |`,

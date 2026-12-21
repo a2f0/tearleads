@@ -9,6 +9,7 @@ import {
 } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import { loadCodeHealthHistory } from "./codeHealth";
+import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { loadRustCoreBenchmarks } from "./rustCore";
@@ -214,5 +215,34 @@ describe("renderSite", () => {
     );
     expect(html).not.toContain("Solid green");
     expect(html).not.toContain("generated/data JSON");
+  });
+
+  test("renders the engine-worker panels inside the Rust / WASM Core tab", async () => {
+    const [{ epochs, codebase, apiSurface, rustCore }, engineWorker] =
+      await Promise.all([
+        loadSiteInputs(),
+        loadEngineWorkerLedger(
+          resolve(resultsDir, "engine-worker", "benchmarks.json"),
+        ),
+      ]);
+    const input = { epochs, codebase, apiSurface, rustCore };
+    const html =
+      renderSite({ ...input, engineWorker, environment: "production" }).get(
+        "index.html",
+      ) ?? "";
+    const coreStart = html.indexOf('class="section-core"');
+    const coreEnd = html.indexOf('id="core-history"');
+    expect(coreStart).toBeGreaterThan(-1);
+    expect(html.indexOf('id="core-engine-worker"')).toBeGreaterThan(coreEnd);
+    expect(html).toContain('id="core-engine-stack"');
+    expect(html).toContain('id="core-wasm-crates"');
+    expect(html.slice(coreStart, coreEnd)).toContain(
+      '<div class="kpi-label">tearleads_engine_wasm.wasm</div>',
+    );
+
+    const without =
+      renderSite({ ...input, environment: "production" }).get("index.html") ??
+      "";
+    expect(without).not.toContain('id="core-engine-worker"');
   });
 });

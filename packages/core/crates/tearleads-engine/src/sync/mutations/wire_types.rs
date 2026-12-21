@@ -289,10 +289,29 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
             LocalIntentSyncStatus::Unavailable,
             "remote_not_found_uncoded",
         )),
+        SyncError::ContainerPathTooDeep => Some((LocalIntentSyncStatus::Blocked, "path_too_deep")),
+        SyncError::ContainerCarriedRekeyLimit => Some((
+            LocalIntentSyncStatus::Blocked,
+            "carried_rekey_limit_reached",
+        )),
         SyncError::HttpStatus {
-            status: 400 | 409 | 422,
+            status: status @ (400 | 409 | 422),
+            code,
             ..
-        } => Some((LocalIntentSyncStatus::Blocked, "server_rejected")),
+        } => {
+            let refusal = if *status == 409 {
+                match code.as_deref() {
+                    Some(CODE_CONTAINER_PATH_TOO_DEEP) => "path_too_deep",
+                    Some(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED) => {
+                        "carried_rekey_limit_reached"
+                    }
+                    _ => "server_rejected",
+                }
+            } else {
+                "server_rejected"
+            };
+            Some((LocalIntentSyncStatus::Blocked, refusal))
+        }
         _ => None,
     }
 }

@@ -110,30 +110,50 @@ impl RefusedFolderMoves {
         Self::behind(storage, "failure_code = 'billing_paused'")
     }
 
+    /// The same for moves that wait until two-factor authentication is verified
+    /// for their organization. They go out once verified, so there is no reason
+    /// to cancel them.
+    ///
+    /// # Errors
+    /// Returns [`RepoError::Storage`].
+    pub fn load_waiting_for_two_factor<S: StoragePort + ?Sized>(
+        storage: &mut S,
+    ) -> Result<Self, RepoError> {
+        Self::behind(storage, "failure_code = 'two_factor_required'")
+    }
+
+    #[inline(never)]
     fn behind<S: StoragePort + ?Sized>(storage: &mut S, which: &str) -> Result<Self, RepoError> {
-        let moved = format!(
-            r#"SELECT subject_id AS id FROM "local_intents"
-               WHERE lane = 'container.move' AND sync_status <> 'synced' AND ({which})"#
-        );
+        let moved = [
+            "SELECT subject_id AS id FROM \"local_intents\" \
+             WHERE lane = 'container.move' AND sync_status <> 'synced' AND (",
+            which,
+            ")",
+        ]
+        .concat();
         let mut found = Self {
             moved: ids(storage, &moved)?,
             ..Self::default()
         };
         if !found.moved.is_empty() {
-            let below = format!(
-                r#"WITH RECURSIVE moved(id) AS ({moved}), below(id) AS (
-                     SELECT c.id FROM "containers" c JOIN moved m ON c.parent_id = m.id
-                     UNION
-                     SELECT c.id FROM "containers" c JOIN below b ON c.parent_id = b.id
-                   )"#
-            );
-            found.below = ids(storage, &format!("{below} SELECT id FROM below"))?;
+            let below = [
+                "WITH RECURSIVE moved(id) AS (",
+                &moved,
+                "), below(id) AS (\
+                 SELECT c.id FROM \"containers\" c JOIN moved m ON c.parent_id = m.id \
+                 UNION \
+                 SELECT c.id FROM \"containers\" c JOIN below b ON c.parent_id = b.id)",
+            ]
+            .concat();
+            found.below = ids(storage, &[&below, " SELECT id FROM below"].concat())?;
             found.documents = ids(
                 storage,
-                &format!(
-                    r#"{below} SELECT DISTINCT document_id AS id FROM "document_container_projection"
-                       WHERE container_id IN (SELECT id FROM moved UNION SELECT id FROM below)"#
-                ),
+                &[
+                    &below,
+                    " SELECT DISTINCT document_id AS id FROM \"document_container_projection\" \
+                     WHERE container_id IN (SELECT id FROM moved UNION SELECT id FROM below)",
+                ]
+                .concat(),
             )?;
         }
         Ok(found)
@@ -173,10 +193,11 @@ impl RefusedFolderMoves {
 }
 
 #[cfg(feature = "billing")]
-const REFUSED: &str =
-    "failure_code <> 'billing_paused' OR sync_status IN ('denied', 'unavailable')";
+const REFUSED: &str = "(failure_code IS NOT NULL OR sync_status IN ('denied', 'unavailable')) \
+    AND COALESCE(failure_code, '') NOT IN ('billing_paused', 'two_factor_required')";
 #[cfg(not(feature = "billing"))]
-const REFUSED: &str = "failure_code IS NOT NULL OR sync_status IN ('denied', 'unavailable')";
+const REFUSED: &str = "(failure_code IS NOT NULL OR sync_status IN ('denied', 'unavailable')) \
+    AND COALESCE(failure_code, '') <> 'two_factor_required'";
 
 fn ids<S: StoragePort + ?Sized>(storage: &mut S, sql: &str) -> Result<StringSet, RepoError> {
     let found = exec_sql(storage, sql, Vec::new())?;

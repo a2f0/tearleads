@@ -10,6 +10,7 @@ import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import type { CodeHealthHistory } from "./codeHealthTypes";
 import { codeHealthSummary, renderCodeHealthView } from "./codeHealthView";
+import type { EngineWorkerLedger } from "./engineWorker";
 import type { EpochLedger } from "./epochs";
 import { renderEpochsView } from "./epochsView";
 import type { ReviewsSummary } from "./reviewsTypes";
@@ -52,6 +53,7 @@ export interface RenderSiteInput {
   readonly codeHealth?: CodeHealthHistory | undefined;
   readonly apiSurface: ApiSurfaceHistory;
   readonly rustCore: RustCoreBenchmarkLedger;
+  readonly engineWorker?: EngineWorkerLedger | undefined;
   readonly reviews?: ReviewsSummary | undefined;
   readonly environment: DeployEnvironment;
 }
@@ -205,7 +207,7 @@ ${epochsRendered.radios}
 <label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${reviewsTab}
 </nav>
 ${epochsRendered.html}
-${renderRustCoreView(input.rustCore)}
+${renderRustCoreView(input.rustCore, input.engineWorker)}
 ${renderCodebaseViews(codebaseHtml, input.codeHealth)}
 ${renderApiSurfaceView(input.apiSurface)}${reviewsSection}
 </main>
@@ -254,6 +256,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     ...(input.codeHealth ? [input.codeHealth.generatedAt] : []),
     input.apiSurface.generatedAt,
     input.rustCore.updatedAt,
+    ...(input.engineWorker ? [input.engineWorker.updatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),
   ].reduce((latest, value) => (value > latest ? value : latest));
   const files = new Map<string, string>([

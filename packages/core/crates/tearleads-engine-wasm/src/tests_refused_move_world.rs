@@ -57,7 +57,10 @@ impl Server {
     fn answer(&mut self, url: &str, body: &Value) -> (u16, Value) {
         let path = url.strip_prefix("https://api.example").unwrap_or(url);
         self.requests.push(path.to_owned());
-        if path.ends_with("/move") {
+        if path.ends_with("/move")
+            || path.ends_with("/containers/with-metadata-document")
+            || path.ends_with("/documents")
+        {
             return (self.move_status, self.refusal.clone());
         }
         if path.ends_with("/containers/writer-projections/query") {
@@ -344,6 +347,10 @@ impl World {
             moves.extend(self.run());
         }
         moves
+    }
+
+    pub(crate) fn host(&self) -> &NativeCallbackHost {
+        &self.host
     }
 
     pub(crate) fn queued_move(&self, folder: &str) -> Option<LocalIntentRecord> {
