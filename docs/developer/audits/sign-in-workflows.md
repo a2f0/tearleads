@@ -190,9 +190,10 @@ holds that device goes on reading what is written to those groups.
 
 **Closed** (B7c). `enroll_user_device` and `recover_with_seed_phrase` now
 refuse an empty device chain with `SyncError::EmptyDeviceChain`, leaving local
-enrollment state untouched rather than authoring a second version 1. Registration
-commits version 1 in the same Postgres transaction as the user, so an honest
-server never returns an empty chain.
+enrollment and checkpoint rows untouched (enrollment only self-pins the caller's
+own root keys before reading the chain) rather than authoring a second genesis
+version 1. Registration commits version 1 in the same Postgres transaction as
+the user, so an honest server never returns an empty chain.
 
 ### 3. An older device chain on a fresh install
 

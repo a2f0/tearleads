@@ -277,10 +277,12 @@ impl std::fmt::Debug for AuthoredGenesisDevice {
 /// Generates a founding device keypair and epoch 1 user key secret and authors
 /// the genesis (v1) user device state bundle signed by `root_keys`.
 ///
-/// Used by `POST /auth/register` (and tests/simulators mirroring registration).
+/// Reserved exclusively for `POST /auth/register` (and registration fixtures):
+/// sign-in enrollment and seed-phrase recovery must never invoke this helper.
 ///
 /// # Errors
 /// Returns [`SyncError`] on RNG, key generation, or signing failure.
+#[doc(hidden)]
 pub fn author_genesis_device_state<C, R>(
     crypto: &C,
     rng: &mut R,
@@ -334,12 +336,14 @@ where
 /// Persists the founding device's root self-pin, genesis (v1) device-chain
 /// checkpoint, and `Enrolled` row into `storage`.
 ///
-/// Used inside `POST /auth/register`'s savepoint (and tests/simulators
-/// mirroring registration).
+/// Reserved exclusively for `POST /auth/register`'s savepoint (and registration
+/// fixtures): sign-in enrollment and seed-phrase recovery must never invoke this
+/// helper.
 ///
 /// # Errors
 /// Returns [`SyncError`] on conflicting pin, checkpoint rollback, or storage
 /// failure.
+#[doc(hidden)]
 pub fn persist_genesis_device_enrollment<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,

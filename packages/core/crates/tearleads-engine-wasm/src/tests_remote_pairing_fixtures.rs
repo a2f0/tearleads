@@ -116,6 +116,19 @@ pub(crate) fn enroll_root(
     (host, state)
 }
 
+/// Builds the `remoteAuthWorkflow` payload for enrolling a device with `keys`.
+pub(crate) fn enroll_device_payload(keys: &RootKeys, label: &str) -> Value {
+    json!({
+        "operation": "enrollDevice",
+        "userId": TEST_USER_ID,
+        "signingPublicKeyBase64": keys.verify,
+        "signingSecretKeyBase64": keys.sign,
+        "recoveryPublicKeyBase64": keys.encap,
+        "recoverySecretKeyBase64": keys.decap,
+        "label": label,
+    })
+}
+
 /// Enrolls the install with the root keys, as its first device or a new one.
 pub(crate) fn enroll_device(
     host: &NativeCallbackHost,
@@ -127,15 +140,7 @@ pub(crate) fn enroll_device(
         host,
         state,
         "remoteAuthWorkflow",
-        &json!({
-            "operation": "enrollDevice",
-            "userId": TEST_USER_ID,
-            "signingPublicKeyBase64": keys.verify,
-            "signingSecretKeyBase64": keys.sign,
-            "recoveryPublicKeyBase64": keys.encap,
-            "recoverySecretKeyBase64": keys.decap,
-            "label": "Founder Root",
-        }),
+        &enroll_device_payload(keys, "Founder Root"),
     );
     let enrolled = drive_workflow(host, state, server, started);
     assert_eq!(enrolled["lastWorkflowResult"]["ok"], true);
