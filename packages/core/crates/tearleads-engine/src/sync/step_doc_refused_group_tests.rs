@@ -14,22 +14,19 @@ use tearleads_core::canonical::StringMap;
 use super::SyncError;
 use super::document_link_set_authority::groups_without_author;
 use super::mutations::ContainerShareRecipient;
-use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_tests::{DOCUMENT, document_in};
-use super::step_attach::AttachmentSyncStepMachine;
-use super::step_doc::DocumentSyncStepMachine;
 use super::step_doc_refused_fixtures::{
     answer_sync, carries_an_edit, seed_refused_pending_attachment,
 };
-use super::step_http::run_step_machine_blocking;
 use super::step_machine_repair_tests::seed_queued_doc;
-use super::step_recipient_refresh_fixtures::{CLOCK, Folder, group_of, policy_answer};
+use super::step_recipient_refresh_fixtures::{Folder, group_of, policy_answer};
+use super::step_refused_group_removal_tests::run_doc_or_attach_step;
 use super::step_repair_stale_tests::lane_of;
 use crate::admin_group_commit_fixtures::{ADMINS, ORG, Organization, SIGNED_AT};
-use crate::blobs::PureRustBulkCrypto;
+use crate::blobs::MemoryBlobStore;
 use crate::sync_container_query_helpers::{encode_document_query_response, share_container_to};
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
+    DynamicMockHttp, SplitMixRng, signer_keys_for, status_resp,
 };
 
 pub(super) const LOCAL: &str = "local-doc";
@@ -126,35 +123,8 @@ fn run_doc_or_attach(
     http: &mut dyn tearleads_client::ports::HttpPort,
     via_attach: bool,
 ) -> Result<(), SyncError> {
-    let mut client = authed_mock_client(http, &CLOCK);
-    let mut rng = SplitMixRng(0xED17);
-    let mut held = HeldProjectionCitations::default();
-    if via_attach {
-        let mut attach = AttachmentSyncStepMachine::new(LOCAL, DOCUMENT);
-        run_step_machine_blocking(
-            lane,
-            db,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            SIGNED_AT,
-            |deps, incoming| attach.step(deps, incoming),
-        )
-    } else {
-        let mut doc = DocumentSyncStepMachine::new("documents", LOCAL, DOCUMENT);
-        run_step_machine_blocking(
-            lane,
-            db,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            SIGNED_AT,
-            |deps, incoming| doc.step(deps, incoming),
-        )
-        .map(drop)
-    }
+    let mut blobs = MemoryBlobStore::new();
+    run_doc_or_attach_step(lane, db, &mut blobs, http, LOCAL, DOCUMENT, via_attach)
 }
 
 /// Bob's device syncs the note. It reads the team without him first, and then

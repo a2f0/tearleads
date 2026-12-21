@@ -23,7 +23,8 @@ use super::step_attach::{AttachPhase, AttachmentSyncStepMachine, FolderKeys};
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_upload::UploadPendingAttachmentsStep;
 use super::step_doc_refused::{
-    WRITE_ACCESS_DENIED_MESSAGE, is_unread_group_error, may_write, write_groups_to_refresh,
+    WRITE_ACCESS_DENIED_MESSAGE, is_unread_group_error, may_write, may_write_with_complete_links,
+    write_groups_to_refresh,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
@@ -223,7 +224,7 @@ impl AttachmentSyncStepMachine {
             self.phase = self.hydrate_missing(doc_projection, None);
             return Ok(());
         }
-        if may_write(deps.exec, &doc_projection)? {
+        if may_write_with_complete_links(deps.exec, &doc_projection)? {
             return self.enter_writable_upload(deps, doc_projection, folders);
         }
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();

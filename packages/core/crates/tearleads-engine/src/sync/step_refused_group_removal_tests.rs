@@ -12,15 +12,19 @@ use tearleads_client::repos::documents::{
 use tearleads_core::canonical::StringMap;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ADMINS, Organization};
+use crate::admin_group_commit_fixtures::{ADMINS, ORG as GRP_ORG, Organization};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync_container_query_helpers::{encode_document_query_response, share_container_to};
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
+    DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, signer_keys_for, status_resp,
 };
+use crate::test_support::TestRng;
 
 use super::SyncError;
-use super::content_key_signer_fixture::{DOC, SIGNED_AT};
+use super::content_key_signer_fixture::{
+    BundleSpec, DOC, SIGNED_AT, content_key_bundle, document_projection, link_document,
+};
+use super::content_key_signer_folder::FIRST_KEY;
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::ContainerShareRecipient;
 use super::projections_wire::HeldProjectionCitations;
@@ -122,6 +126,46 @@ fn warmed_group_removal_world(via_attach: bool, removed: bool) -> GroupRemovalWo
     }
 }
 
+pub(super) fn run_doc_or_attach_step(
+    lane: &mut DefaultSyncLaneExecutor,
+    storage: &mut tearleads_sqlite::NativeSqliteConnection,
+    blobs: &mut MemoryBlobStore,
+    http: &mut dyn tearleads_client::ports::HttpPort,
+    local_id: &str,
+    doc_id: &str,
+    via_attach: bool,
+) -> Result<(), SyncError> {
+    let mut client = authed_mock_client(http, &CLOCK);
+    let mut rng = SplitMixRng(0x6900);
+    let mut held = HeldProjectionCitations::default();
+    if via_attach {
+        let mut m = AttachmentSyncStepMachine::new(local_id, doc_id);
+        run_step_machine_blocking_with_blobs(
+            lane,
+            storage,
+            blobs,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            SIGNED_AT,
+            |d, i| m.step(d, i),
+        )
+    } else {
+        let mut m = DocumentSyncStepMachine::new("documents", local_id, doc_id);
+        run_step_machine_blocking(
+            lane,
+            storage,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            SIGNED_AT,
+            |d, i| m.step(d, i),
+        )
+    }
+}
+
 fn run_refused_group_removal_pass(
     w: &mut GroupRemovalWorld,
     via_attach: bool,
@@ -157,35 +201,15 @@ fn run_refused_group_removal_pass(
         }
         status_resp(404, &json!({ "error": "not found" }))
     });
-    let mut client = authed_mock_client(&mut http, &CLOCK);
-    let mut rng = SplitMixRng(0x6900);
-    let mut held = HeldProjectionCitations::default();
-    let res = if via_attach {
-        let mut m = AttachmentSyncStepMachine::new(LOCAL, DOCUMENT);
-        run_step_machine_blocking_with_blobs(
-            &mut w.lane,
-            &mut w.org.storage,
-            &mut w.blobs,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            SIGNED_AT,
-            |d, i| m.step(d, i),
-        )
-    } else {
-        let mut m = DocumentSyncStepMachine::new("documents", LOCAL, DOCUMENT);
-        run_step_machine_blocking(
-            &mut w.lane,
-            &mut w.org.storage,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            SIGNED_AT,
-            |d, i| m.step(d, i),
-        )
-    };
+    let res = run_doc_or_attach_step(
+        &mut w.lane,
+        &mut w.org.storage,
+        &mut w.blobs,
+        &mut http,
+        LOCAL,
+        DOCUMENT,
+        via_attach,
+    );
     drop(http);
     (res, refusals, group_reads, reads)
 }
@@ -288,20 +312,14 @@ fn attachment_409_refresh_after_multi_linked_downgrade_records_refusal_and_hydra
             }
             status_resp(404, &json!({ "error": "not found" }))
         });
-        let mut client = authed_mock_client(&mut http, &CLOCK);
-        let mut rng = SplitMixRng(0x4090);
-        let mut held = HeldProjectionCitations::default();
-        let mut machine = AttachmentSyncStepMachine::new(local_id, DOC);
-        let res = run_step_machine_blocking_with_blobs(
+        let res = run_doc_or_attach_step(
             &mut note.device.exec,
             &mut note.device.storage,
             &mut blobs,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            SIGNED_AT,
-            |d, i| machine.step(d, i),
+            &mut http,
+            local_id,
+            DOC,
+            true,
         );
         drop(http);
         res.unwrap();
@@ -320,5 +338,111 @@ fn attachment_409_refresh_after_multi_linked_downgrade_records_refusal_and_hydra
             1,
             "{conflict_code}"
         );
+    }
+}
+
+fn build_incomplete_multi_linked_proj(w: &GroupRemovalWorld) -> Value {
+    let alice = w.org.alice.actor();
+    let shared = w.note["authorizingContainerPaths"][0].clone();
+    let mut rng = SplitMixRng(0x7777);
+    let private =
+        make_root_plan(&mut TestRng(77), GRP_ORG, "ctr-private", &alice).writer_projection;
+    let d1 = link_document(&mut rng, &shared, &alice, &FIRST_KEY, None);
+    let d2 = link_document(&mut rng, &private, &alice, &FIRST_KEY, Some(&d1));
+    let spec = BundleSpec {
+        signer: &alice,
+        epoch: 1,
+        key: &FIRST_KEY,
+        opening: &[&shared, &private],
+        targets: &[&shared, &private],
+    };
+    let bundle = content_key_bundle(&mut rng, &d2, &spec);
+    let mut proj = document_projection(&d2, &[&shared, &private], &[&shared, &private], &bundle);
+    proj["authorizingContainerPaths"] = json!([shared]);
+    proj["linkedContainerPublicPaths"] = json!([]);
+    proj
+}
+
+/// On a multi-linked document with an unshared private folder, removing Bob
+/// from a write-granting group before folder rekey causes the server to omit
+/// `linkedContainerPublicPaths` while Bob's cached group policy still grants
+/// write. Both `DocumentSync` and `AttachmentSync` must refresh write groups
+/// before building wrap targets: removal stores `write_access_denied` and
+/// pulls/hydrates, while a dishonest omission when Bob is still in the group
+/// still fails closed with `SyncError::Protocol`.
+#[test]
+fn multi_linked_group_removal_refreshes_groups_for_doc_and_attach() {
+    for (via_attach, removed) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut w = warmed_group_removal_world(via_attach, removed);
+        let read_proj = build_incomplete_multi_linked_proj(&w);
+        seed_queued_doc(
+            &mut w.org.storage,
+            LOCAL,
+            DOC,
+            "11111111-2222-4333-8444-5555555555e1",
+        );
+        if via_attach {
+            replace_loro_slots(
+                &mut w.org.storage,
+                LOCAL,
+                &[("slot-own", b"own"), ("slot-remote", b"remote")],
+            );
+            seed_unfailed_pending_attachment(
+                &mut w.org.storage,
+                &mut w.blobs,
+                LOCAL,
+                "slot-own",
+                b"own",
+            );
+        }
+        let (mut group_reads, mut reads) = (0usize, 0usize);
+        let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+            if req.url.ends_with("/documents/writer-projections/query") {
+                return encode_document_query_response(&read_proj);
+            }
+            if req.url.contains("/principals/") {
+                group_reads += usize::from(req.url.contains(ADMINS));
+                return policy_answer(&w.after, req).unwrap();
+            }
+            if req.url.ends_with("/sync") {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                reads += usize::from(!carries_an_edit(&body));
+                return answer_sync(DOC, &body, None, false);
+            }
+            if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+                reads += 1;
+                return status_resp(200, &json!([]));
+            }
+            status_resp(404, &json!({ "error": "not found" }))
+        });
+        let res = run_doc_or_attach_step(
+            &mut w.lane,
+            &mut w.org.storage,
+            &mut w.blobs,
+            &mut http,
+            LOCAL,
+            DOC,
+            via_attach,
+        );
+        drop(http);
+        assert!(
+            group_reads >= 1,
+            "via_attach={via_attach} removed={removed}"
+        );
+        let failure = get_document(&mut w.org.storage, "documents", LOCAL)
+            .unwrap()
+            .unwrap()
+            .sync_failure;
+        if removed {
+            res.unwrap();
+            assert!(reads >= 1, "via_attach={via_attach}");
+            assert!(failure.is_write_access_denied(), "via_attach={via_attach}");
+        } else {
+            assert!(
+                matches!(res, Err(SyncError::Protocol(_))),
+                "via_attach={via_attach}: {res:?}"
+            );
+            assert_eq!(failure, DocumentSyncFailure::None);
+        }
     }
 }

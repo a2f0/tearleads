@@ -71,6 +71,26 @@ pub(super) fn is_unread_group_error(err: &SyncError) -> bool {
     }
 }
 
+fn all_linked_folders_served(doc_proj: &Value) -> bool {
+    let Some(linked) = doc_proj
+        .pointer("/documentManifest/state/linkedContainerIds")
+        .and_then(Value::as_array)
+    else {
+        return true;
+    };
+    linked.iter().filter_map(Value::as_str).all(|cid| {
+        linked_folder_paths(doc_proj).any(|folder| {
+            folder
+                .get("path")
+                .and_then(Value::as_array)
+                .and_then(|p| p.last())
+                .and_then(|leaf| leaf.pointer("/state/containerId"))
+                .and_then(Value::as_str)
+                == Some(cid)
+        })
+    })
+}
+
 pub(super) fn may_write(
     exec: &DefaultSyncLaneExecutor,
     doc_proj: &Value,
@@ -79,10 +99,30 @@ pub(super) fn may_write(
     may_write_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)
 }
 
+/// Whether the author holds verified write access with all linked container
+/// heads served. Returns `false` when write access is only group-backed and at
+/// least one linked container head is omitted (the signature of a read-only
+/// multi-linked projection after a group-membership revocation before folder
+/// rekey), so callers refresh write groups instead of aborting on missing heads.
+pub(super) fn may_write_with_complete_links(
+    exec: &DefaultSyncLaneExecutor,
+    doc_proj: &Value,
+) -> Result<bool, SyncError> {
+    if !may_write(exec, doc_proj)? {
+        return Ok(false);
+    }
+    if all_linked_folders_served(doc_proj) {
+        return Ok(true);
+    }
+    let organization_id = extract_doc_org_id(doc_proj)?;
+    may_write_directly_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)
+}
+
 /// Returns write-granting groups that must be refreshed before settling write
-/// access on `doc_proj`. When verifying a server 403 (`verifying_refusal`) and
-/// no direct user/owner grant covers the author, refreshes all write-granting
-/// groups so a membership revocation before folder rekey is detected.
+/// access on `doc_proj`. When verifying a server 403 (`verifying_refusal`) or
+/// an incomplete multi-linked projection, and no direct user/owner grant covers
+/// the author, refreshes all write-granting groups so a membership revocation
+/// before folder rekey is detected.
 pub(super) fn write_groups_to_refresh(
     exec: &DefaultSyncLaneExecutor,
     doc_proj: &Value,
@@ -90,7 +130,8 @@ pub(super) fn write_groups_to_refresh(
 ) -> Result<OutdatedRecipients, SyncError> {
     let organization_id = extract_doc_org_id(doc_proj)?;
     if may_write(exec, doc_proj)? {
-        if !verifying_refusal
+        let suspect_group_revocation = verifying_refusal || !all_linked_folders_served(doc_proj);
+        if !suspect_group_revocation
             || may_write_directly_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)?
         {
             return Ok(OutdatedRecipients::default());
@@ -144,7 +185,8 @@ impl DocumentSyncStepMachine {
         exec: &DefaultSyncLaneExecutor,
         doc_proj: &Value,
     ) -> Result<bool, SyncError> {
-        let is_open = !self.budget.write_access_checked && !may_write(exec, doc_proj)?;
+        let is_open =
+            !self.budget.write_access_checked && !may_write_with_complete_links(exec, doc_proj)?;
         if is_open {
             self.check_write_access(None);
         }
@@ -255,13 +297,15 @@ impl DocumentSyncStepMachine {
                                 &doc_proj,
                                 check.refusal.is_some(),
                             )?;
-                            let is_allowed = may_write(deps.exec, &doc_proj)?;
-                            self.doc_projection = Some(doc_proj);
                             if !groups.is_empty() {
+                                self.doc_projection = Some(doc_proj);
                                 let read = RecipientRefreshStep::new(groups);
                                 check.evidence = EvidenceRead::Groups(Box::new(read));
                                 continue;
-                            } else if is_allowed {
+                            }
+                            let is_allowed = may_write(deps.exec, &doc_proj)?;
+                            self.doc_projection = Some(doc_proj);
+                            if is_allowed {
                                 WriteAccess::Held
                             } else {
                                 WriteAccess::Lost

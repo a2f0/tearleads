@@ -21,7 +21,7 @@ use super::attachments::{
 use super::document_write::random_uuid_v4;
 use super::executor_attach_detach::persist_detach_sighting_writes;
 use super::executor_keys::build_attachment_access_material;
-use super::step_doc_refused::may_write;
+use super::step_doc_refused::may_write_with_complete_links;
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -214,7 +214,7 @@ impl DetachRemovedSlotsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
-                if !may_write(deps.exec, &refreshed)? {
+                if !may_write_with_complete_links(deps.exec, &refreshed)? {
                     deps.exec
                         .restore_removed_slot_states(&self.document_id, state.slot_states);
                     self.doc_projection = refreshed;
