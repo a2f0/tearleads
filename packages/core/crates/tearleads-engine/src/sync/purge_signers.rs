@@ -13,12 +13,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
     upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -27,6 +28,7 @@ use super::device_chain::{SyncUserDeviceChainParams, verify_chain_links};
 use super::device_chain_step::DeviceChainPager;
 use super::executor_peer_warmup::decode_pin_public_keys;
 use super::executor_principal_signers::collect_projection_group_refs;
+use super::mutations::author::GroupPrincipalPolicyRef;
 use super::purge_path::path_of;
 use super::purge_standing::contradiction;
 use super::step_http::{
@@ -49,6 +51,7 @@ impl Commitments {
     /// it. An earlier state counts too: it tells who a person was who has left since.
     fn of<S: StoragePort + ?Sized>(
         storage: &mut S,
+        group_policies: &StringMap<GroupPrincipalPolicyRef>,
         verified: &Value,
         evidence: &Value,
         user_id: &str,
@@ -74,6 +77,16 @@ impl Commitments {
         groups.retain(|group| seen.insert(group.head.principal_id.clone()));
         for group in groups {
             let id = &group.head.principal_id;
+            if let Some(policy_ref) = group_policies.get(id) {
+                if let Some(fp) = policy_ref.member_identities.get(user_id) {
+                    let _ = found.identities.insert(fp.clone());
+                }
+                for hist in &policy_ref.historical_heads {
+                    if let Some(fp) = hist.member_identities.get(user_id) {
+                        let _ = found.identities.insert(fp.clone());
+                    }
+                }
+            }
             let Some(policy) = get_current_principal_policy_bundle(storage, "group", id)? else {
                 continue;
             };
@@ -156,8 +169,13 @@ impl VouchForSignersStep {
                     if get_trusted_user_identity_pin(deps.storage, origin, &user_id)?.is_some() {
                         continue;
                     }
-                    let committed =
-                        Commitments::of(deps.storage, &self.verified, &self.evidence, &user_id)?;
+                    let committed = Commitments::of(
+                        deps.storage,
+                        deps.exec.group_policies(),
+                        &self.verified,
+                        &self.evidence,
+                        &user_id,
+                    )?;
                     if committed.identities.is_empty() && committed.device_states.is_empty() {
                         return Err(SyncError::MissingPurgeProof);
                     }
@@ -187,9 +205,12 @@ impl VouchForSignersStep {
                         &signing_pk,
                         &recovery_pk,
                     );
-                    if committed.identities.contains(&identity) {
-                        let _ = upsert_trusted_user_identity_pin(deps.storage, &pin)?;
-                        continue;
+                    if !committed.identities.is_empty() {
+                        if committed.identities.contains(&identity) {
+                            let _ = upsert_trusted_user_identity_pin(deps.storage, &pin)?;
+                            continue;
+                        }
+                        return Err(made_up());
                     }
                     if committed.device_states.is_empty() {
                         return Err(made_up());
@@ -209,41 +230,57 @@ impl VouchForSignersStep {
                 Phase::AwaitDevices {
                     pin,
                     committed,
-                    mut pager,
+                    pager,
                 } => {
-                    let raw = require_incoming_response(incoming.take(), "purge_signer_devices")?;
-                    let page = decode_step_json_response(raw).map_err(unproven_if_missing)?;
-                    if !pager.add_page(&page)? {
-                        let path = pager.path();
-                        self.phase = Phase::AwaitDevices {
-                            pin,
-                            committed,
-                            pager,
-                        };
-                        return deps
-                            .env
-                            .build_json_request(HttpMethod::Get, &path, None, true)
-                            .map(SyncStepProgress::NeedHttp);
+                    if let Some(req) =
+                        self.step_await_devices(deps, pin, committed, pager, incoming.take())?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
                     }
-                    let (signing_pk, recovery_pk) = decode_pin_public_keys(&pin)?;
-                    let devices = verify_chain_links(
-                        &SyncUserDeviceChainParams {
-                            user_id: &pin.user_id,
-                            root_signing_public_key: &signing_pk,
-                            root_recovery_public_key: &recovery_pk,
-                            starting_chain: None,
-                            now_iso: deps.env.now_iso,
-                        },
-                        &pager.fetched.links,
-                    )?;
-                    let mut states = devices.state_hashes.iter().map(|hash| hex_lower(hash));
-                    if !states.any(|state| committed.device_states.contains(&state)) {
-                        return Err(made_up());
-                    }
-                    let _ = upsert_trusted_user_identity_pin(deps.storage, &pin)?;
                 }
             }
         }
+    }
+
+    fn step_await_devices<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        pin: Box<TrustedUserIdentityPin>,
+        committed: Commitments,
+        mut pager: DeviceChainPager,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let raw = require_incoming_response(incoming, "purge_signer_devices")?;
+        let page = decode_step_json_response(raw).map_err(unproven_if_missing)?;
+        if !pager.add_page(&page)? {
+            let path = pager.path();
+            self.phase = Phase::AwaitDevices {
+                pin,
+                committed,
+                pager,
+            };
+            return deps
+                .env
+                .build_json_request(HttpMethod::Get, &path, None, true)
+                .map(Some);
+        }
+        let (signing_pk, recovery_pk) = decode_pin_public_keys(&pin)?;
+        let devices = verify_chain_links(
+            &SyncUserDeviceChainParams {
+                user_id: &pin.user_id,
+                root_signing_public_key: &signing_pk,
+                root_recovery_public_key: &recovery_pk,
+                starting_chain: None,
+                now_iso: deps.env.now_iso,
+            },
+            &pager.fetched.links,
+        )?;
+        let mut states = devices.state_hashes.iter().map(|hash| hex_lower(hash));
+        if !states.any(|state| committed.device_states.contains(&state)) {
+            return Err(made_up());
+        }
+        let _ = upsert_trusted_user_identity_pin(deps.storage, &pin)?;
+        Ok(None)
     }
 }
 

@@ -18,7 +18,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin_roster_vouching_fixtures::{
-    DAVE, EVE, MEMBER_GRP as TEAM, MockRosterHttp, ORG_ID as ORG, ORIGIN,
+    DAVE, MEMBER_GRP as TEAM, MockRosterHttp, ORG_ID as ORG, ORIGIN, RosterUser,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
@@ -330,14 +330,10 @@ impl World {
         pin_head(&mut self.db, "document", &self.note.manifest);
     }
 
-    /// The server's directory names Eve's keys for `person`.
+    /// The server's directory names another valid identity and device chain for `person`.
     pub(super) fn replace_keys_with_those_of_eve(&mut self, person: &Person) {
-        let id = person.user.user_id;
-        let mut identity = EVE_.user.identity_response();
-        identity["userId"] = json!(id);
-        let _ = self.people.identities.insert(id.to_owned(), identity);
-        let devices = self.people.device_states[EVE].clone();
-        let _ = self.people.device_states.insert(id.to_owned(), devices);
+        let fake = RosterUser::create(&mut TestRng(99), person.user.user_id);
+        self.people.register_user(&fake);
     }
 
     /// This device knows the note from a listing only, in a folder that it has read.

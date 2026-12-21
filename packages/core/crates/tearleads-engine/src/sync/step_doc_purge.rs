@@ -165,58 +165,25 @@ impl RecoverDocumentPurgeStep {
                         .map_err(refused_as_contradiction)?;
                     self.phase = start_proving(deps, Box::new(claim))?;
                 }
-                PurgeRecoveryPhase::ReadFolder { mut claim, mut sub } => {
-                    match sub.step(deps, incoming.take(), warmed_users) {
-                        Ok(SyncStepProgress::NeedHttp(req)) => {
-                            self.phase = PurgeRecoveryPhase::ReadFolder { claim, sub };
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        Ok(SyncStepProgress::Done(folder)) => {
-                            if let Some(id) = claim.path.later_folder() {
-                                let id = id.to_owned();
-                                deps.exec
-                                    .prime_verified_container_projection(id, folder.clone());
-                            }
-                            claim.current_path = Some(json!({ "path": folder.get("path") }));
-                            self.phase = warm_policies(deps, claim)?;
-                        }
-                        // Nothing shows who may delete there now. A refused answer is
-                        // recorded by the read itself.
-                        Err(err) if is_out_of_reach(&err) => {
-                            return Err(SyncError::MissingPurgeProof);
-                        }
-                        Err(err) => return Err(err),
+                PurgeRecoveryPhase::ReadFolder { claim, sub } => {
+                    if let Some(req) =
+                        self.step_read_folder(deps, claim, sub, incoming.take(), warmed_users)?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
-                PurgeRecoveryPhase::WarmPolicies { claim, mut sub } => {
-                    match sub.step(deps, incoming.take(), warmed_users)? {
-                        SyncStepProgress::NeedHttp(req) => {
-                            self.phase = PurgeRecoveryPhase::WarmPolicies { claim, sub };
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        SyncStepProgress::Done(staged) => {
-                            commit_warmed_group_policies(
-                                deps.storage,
-                                staged,
-                                deps.exec,
-                                deps.env.now_iso,
-                            )?;
-                            deps.exec.note_trust_commit();
-                            let people = claim.missing_signers(deps.exec.signer_public_keys());
-                            let sub = VouchForSignersStep::new(
-                                people,
-                                claim.verified_path(),
-                                claim.evidence.clone(),
-                            );
-                            self.phase = PurgeRecoveryPhase::VouchForSigners {
-                                claim,
-                                sub: Box::new(sub),
-                            };
-                        }
+                PurgeRecoveryPhase::WarmPolicies { claim, sub } => {
+                    if let Some(req) =
+                        self.step_warm_policies(deps, claim, sub, incoming.take(), warmed_users)?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
                 PurgeRecoveryPhase::VouchForSigners { claim, mut sub } => {
-                    match sub.step(deps, incoming.take())? {
+                    match sub
+                        .step(deps, incoming.take())
+                        .map_err(refused_as_contradiction)?
+                    {
                         SyncStepProgress::NeedHttp(req) => {
                             self.phase = PurgeRecoveryPhase::VouchForSigners { claim, sub };
                             return Ok(SyncStepProgress::NeedHttp(req));
@@ -250,6 +217,64 @@ impl RecoverDocumentPurgeStep {
                         DocumentSyncPassOutcome::TerminallyPurged,
                     ));
                 }
+            }
+        }
+    }
+
+    fn step_read_folder<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut claim: Box<PurgeClaim>,
+        mut sub: Box<FetchVerifiedProjectionStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = PurgeRecoveryPhase::ReadFolder { claim, sub };
+                Ok(Some(req))
+            }
+            Ok(SyncStepProgress::Done(folder)) => {
+                if let Some(id) = claim.path.later_folder() {
+                    let id = id.to_owned();
+                    deps.exec
+                        .prime_verified_container_projection(id, folder.clone());
+                }
+                claim.current_path = Some(json!({ "path": folder.get("path") }));
+                self.phase = warm_policies(deps, claim)?;
+                Ok(None)
+            }
+            // Nothing shows who may delete there now. A refused answer is
+            // recorded by the read itself.
+            Err(err) if is_out_of_reach(&err) => Err(SyncError::MissingPurgeProof),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn step_warm_policies<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        claim: Box<PurgeClaim>,
+        mut sub: Box<GroupPolicyWarmupStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, warmed_users)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = PurgeRecoveryPhase::WarmPolicies { claim, sub };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(staged) => {
+                commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
+                deps.exec.note_trust_commit();
+                let people = claim.missing_signers(deps.exec.signer_public_keys());
+                let sub =
+                    VouchForSignersStep::new(people, claim.verified_path(), claim.evidence.clone());
+                self.phase = PurgeRecoveryPhase::VouchForSigners {
+                    claim,
+                    sub: Box::new(sub),
+                };
+                Ok(None)
             }
         }
     }

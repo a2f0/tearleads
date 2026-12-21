@@ -50,18 +50,15 @@ enum DocDeleteOutcome {
     },
 }
 
-#[allow(clippy::too_many_arguments)]
-fn delete_document_with_store<H: EngineHostCallbacks>(
+fn delete_document_records_in_savepoint<H: EngineHostCallbacks>(
     host: &H,
-    state: &mut WasmEngineState,
     local_id: &str,
     purge_blobs: bool,
     force: bool,
     only_if: LocalCopyCondition,
-    mut blob_store: Option<HostEncryptedBlobStore<'_, H>>,
-) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
+) -> Result<DocDeleteOutcome, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let outcome = run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
+    run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
         let server_id = get_document(tx, "documents", local_id)?.and_then(|doc| doc.document_id);
         let is_as_shown = match only_if {
             LocalCopyCondition::Unspecified => true,
@@ -111,7 +108,21 @@ fn delete_document_with_store<H: EngineHostCallbacks>(
             reclaimable,
         })
     })
-    .map_err(crate::cmd_errors::repo_err)?;
+    .map_err(crate::cmd_errors::repo_err)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn delete_document_with_store<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    purge_blobs: bool,
+    force: bool,
+    only_if: LocalCopyCondition,
+    mut blob_store: Option<HostEncryptedBlobStore<'_, H>>,
+) -> Result<DeleteDocumentCoreOutput, (&'static str, String)> {
+    let outcome =
+        delete_document_records_in_savepoint(host, local_id, purge_blobs, force, only_if)?;
 
     let (deleted, server_doc_id, unreferenced_keys) = match outcome {
         DocDeleteOutcome::Changed => {

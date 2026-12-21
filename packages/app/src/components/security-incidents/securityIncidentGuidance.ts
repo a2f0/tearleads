@@ -124,16 +124,22 @@ function acceptedFalseData(
   return { explanation, recovery: "disclosed", title };
 }
 
+/** What to say if this device refused data and kept its copy. */
+function refusedData(
+  title: string,
+  explanation: string,
+): SecurityIncidentGuidance {
+  return { explanation, recovery: "report", title };
+}
+
 /** The operations that the engine names when the code alone does not tell what to do. */
 const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
   new Map(
     Object.entries<SecurityIncidentGuidance>({
-      "document.deletion": {
-        explanation:
-          "The server says that this document was deleted, but its proof contradicts what this device has verified. This device keeps its copy. You can still read and edit it here, but it no longer syncs.",
-        recovery: "report",
-        title: "False deletion refused",
-      },
+      "document.deletion": refusedData(
+        "False deletion refused",
+        "The server says that this document was deleted, but its proof contradicts what this device has verified. This device keeps its copy. You can still read and edit it here, but it no longer syncs.",
+      ),
       "group.accepted": acceptedFalseData(
         "False group accepted",
         "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key. Do not restore a backup made on this device. It would bring the false version back.",
@@ -142,12 +148,10 @@ const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
         "False organization accepted",
         "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
       ),
-      "organization.founder": {
-        explanation:
-          "The server offered a folder as part of an organization, but the organization's founder did not make it. This device does not use or show the folder.",
-        recovery: "report",
-        title: "Folder not from this organization",
-      },
+      "organization.founder": refusedData(
+        "Folder not from this organization",
+        "The server offered a folder as part of an organization, but the organization's founder did not make it. This device does not use or show the folder.",
+      ),
       "organization.undecided": {
         ...acceptedFalseData(
           "Two organizations",

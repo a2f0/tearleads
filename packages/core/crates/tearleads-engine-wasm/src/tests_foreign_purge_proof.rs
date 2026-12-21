@@ -74,7 +74,7 @@ fn serve(
         "containerManifestHash": folder.manifest_hash, "documentManifestHash": head.manifest_hash,
         "authorizingContainerManifestHashes": path,
     });
-    let signed = sign_access_event(
+    let event = sign_access_event(
         &mut rng,
         &AccessEventSignInput {
             object_kind: "document",
@@ -92,7 +92,7 @@ fn serve(
     .unwrap();
     let proof = json!({
         "documentId": document_id, "purgedAt": "2026-04-07T00:05:00.000Z",
-        "purgeEvent": { "event": signed.event, "body": body },
+        "purgeEvent": { "event": event.event, "body": body },
         "authorizingContainerPath": [folder.bundle],
         "documentManifest": {
             "manifest": head.manifest, "manifestHash": head.manifest_hash, "state": head.state,
