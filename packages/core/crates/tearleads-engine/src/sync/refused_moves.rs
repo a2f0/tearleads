@@ -6,19 +6,28 @@
 //! woken moves from fresh moves, moves put aside with backoff, and cancelled
 //! moves.
 
-use tearleads_client::ports::StoragePort;
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::normalize_effective_access_level;
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
+use tearleads_client::repos::intent_ops::{
+    AbandonContainerMoveInput, RecordIntentErrorCas, abandon_container_move_intent_cas,
+    get_local_intent, record_local_intent_error_cas,
+};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    WOKEN_REFUSED_MOVE_HOLD_KIND, list_local_intents_by_lane_status_bounded,
+    LocalSyncNoticeRecord, WOKEN_REFUSED_MOVE_HOLD_KIND, list_local_intents_by_lane_status_bounded,
 };
 
 use super::SyncError;
 use super::containers_wire::ContainerSummaryWire;
+use super::document_write::random_uuid_v4;
+use super::executor_trust::fetch_and_verify_container_projection;
+use super::mutations::move_intent_replay::ContainerMoveReplayOutcome;
+use super::mutations::plan_helpers::read_projection_leaf;
 use super::mutations::{CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP};
+use super::step_recipient_refresh::MutationPorts;
 use crate::editing::cancelled_moves::is_cancelled;
 
 const MAX_LISTED_MOVES: usize = 4_096;
@@ -198,11 +207,15 @@ pub fn wake_refused_folder_moves<S: StoragePort + ?Sized>(
     only: Option<&str>,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
+    if let Some(id) = only {
+        let Some(intent) = get_local_intent(storage, LocalIntentLane::ContainerMove, id)? else {
+            return Ok(false);
+        };
+        return wake(storage, &intent, now_iso);
+    }
     let mut woken = false;
     for intent in list_moves(storage, LocalIntentSyncStatus::Denied)? {
-        if only.is_none_or(|id| id == intent.subject_id) {
-            woken |= wake(storage, &intent, now_iso)?;
-        }
+        woken |= wake(storage, &intent, now_iso)?;
     }
     Ok(woken)
 }
@@ -257,6 +270,118 @@ pub(super) fn list_parked_refused_folder_moves<S: StoragePort + ?Sized>(
 pub(super) fn is_moved_since(intent: &LocalIntentRecord, server_parent_id: Option<&str>) -> bool {
     intent.source_container_id.as_deref() != server_parent_id
         && server_parent_id != Some(intent.target_container_id.as_str())
+}
+
+/// Fetches and verifies `intent.subject_id` alone to detect whether a newer
+/// verified server move superseded `intent`, even when the old destination is
+/// missing locally or unreadable remotely.
+pub(super) fn fetch_superseded_source_projection<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<Option<Value>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    ports
+        .exec
+        .remove_verified_container_projection(&intent.subject_id);
+    let source_proj = fetch_and_verify_container_projection(
+        ports.exec,
+        ports.storage,
+        ports.client,
+        ports.held,
+        &intent.subject_id,
+        now_iso,
+    )?;
+    let parent_id = read_projection_leaf(&source_proj)?.parent_id;
+    Ok(is_moved_since(intent, parent_id).then_some(source_proj))
+}
+
+/// Parks or defers a woken move whose folder or destination is absent/unsynced
+/// locally after verifying the folder has not been moved elsewhere.
+pub(super) fn park_or_defer_missing_local<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    container: Option<&tearleads_client::repos::containers::ContainerRecord>,
+    target_parent: Option<&tearleads_client::repos::containers::ContainerRecord>,
+    now_iso: &str,
+) -> Result<ContainerMoveReplayOutcome, RepoError> {
+    let missing_reason = if container.is_none() {
+        Some("The folder is missing locally")
+    } else if container.is_some_and(|c| c.server_created_at.is_some()) && target_parent.is_none() {
+        Some("Destination folder is missing locally")
+    } else {
+        None
+    };
+    if let Some(reason) = missing_reason {
+        let _ = park_unsendable(storage, intent, "missing_local_container", reason, now_iso)?;
+        Ok(ContainerMoveReplayOutcome::Parked)
+    } else {
+        Ok(ContainerMoveReplayOutcome::Deferred)
+    }
+}
+
+/// Reverts a folder move refused on a structural bound when a fresh verified
+/// projection still places it under `source_container_id`; otherwise parks it
+/// as `Blocked` and clears any woken hold.
+pub(super) fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    organization_id: &str,
+    intent: &LocalIntentRecord,
+    code: &str,
+    verified_server_parent: Option<&str>,
+    now_iso: &str,
+) -> Result<ContainerMoveReplayOutcome, SyncError> {
+    let (refusal_code, reason) = structural_move_refusal_message(code);
+    let mut park_message = reason.to_owned();
+    if let Some(ref prev_parent) = intent.source_container_id
+        && *prev_parent != intent.target_container_id
+        && verified_server_parent == Some(prev_parent.as_str())
+    {
+        let notice = LocalSyncNoticeRecord {
+            id: random_uuid_v4(rng)?,
+            kind: "container_move_reverted".to_owned(),
+            organization_id: Some(organization_id.to_owned()),
+            object_id: intent.subject_id.clone(),
+            refusal_code: refusal_code.to_owned(),
+            message: format!("Folder move was reverted because {reason}."),
+            created_at: now_iso.to_owned(),
+        };
+        match abandon_container_move_intent_cas(
+            storage,
+            &AbandonContainerMoveInput {
+                container_id: &intent.subject_id,
+                expected_id: Some(&intent.id),
+                expected_updated_at: Some(&intent.updated_at),
+                previous_parent_id: prev_parent,
+                notice: Some(&notice),
+                now_iso,
+            },
+        ) {
+            Ok(_) => return Ok(ContainerMoveReplayOutcome::Reverted),
+            Err(RepoError::InvalidInput(why)) => {
+                park_message = format!("{reason}; cannot revert automatically: {why}");
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    let clear_woken = is_woken(intent).then_some(&LocalIntentHold::None);
+    let _ = set_status(
+        storage,
+        intent,
+        LocalIntentSyncStatus::Blocked,
+        refusal_code,
+        &park_message,
+        clear_woken,
+        now_iso,
+    )?;
+    Ok(ContainerMoveReplayOutcome::Parked)
 }
 
 /// Wakes a parked refused move when an unsigned parent-lane listing reports the

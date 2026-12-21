@@ -185,6 +185,7 @@ impl WasmSyncRuntime {
             self.executor = None;
         }
         if switched_authenticated_user {
+            self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
             self.unsettled_deletion_orgs.clear();

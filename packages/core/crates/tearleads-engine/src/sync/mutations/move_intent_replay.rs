@@ -4,21 +4,16 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::intent_ops::{
-    AbandonContainerMoveInput, abandon_container_move_intent_cas, delete_local_intent_cas,
-};
+use tearleads_client::repos::intent_ops::delete_local_intent_cas;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    LocalSyncNoticeRecord,
 };
 
 use super::super::SyncError;
 use super::super::cancelled_moves::{
     abandon_or_park_for_verified_parent, settle_cancelled_container_move,
 };
-use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
     cache_verified_container_projection, fetch_and_verify_container_projections_pair,
@@ -26,8 +21,8 @@ use super::super::executor_trust::{
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::refused_moves::{
-    is_moved_since, is_woken, park_unsendable, set_status, structural_move_refusal_code,
-    structural_move_refusal_message,
+    fetch_superseded_source_projection, is_moved_since, is_woken, park_or_defer_missing_local,
+    park_unsendable, revert_structural_move_refusal, set_status, structural_move_refusal_code,
 };
 use super::plan_helpers::read_projection_leaf;
 use super::wire_types::{CODE_CONTAINER_MUTATION_STATE_STALE, park_or_propagate_intent_http_error};
@@ -101,26 +96,21 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
             ContainerMoveReplayOutcome::Deferred,
         ));
     }
-    if is_cancelled(intent) {
+    if is_cancelled(intent) || is_woken(intent) {
         return Ok(MoveReplayPrep::Ready {
             organization_id: container.organization_id,
         });
     }
     let Some(target_parent) = get_container(storage, &intent.target_container_id)? else {
-        let reason = "Destination folder is missing locally";
-        if is_woken(intent) {
-            let _ = park_unsendable(storage, intent, "missing_local_container", reason, now_iso)?;
-        } else {
-            let _ = set_status(
-                storage,
-                intent,
-                LocalIntentSyncStatus::Unavailable,
-                "missing_local_container",
-                reason,
-                None,
-                now_iso,
-            )?;
-        }
+        let _ = set_status(
+            storage,
+            intent,
+            LocalIntentSyncStatus::Unavailable,
+            "missing_local_container",
+            "Destination folder is missing locally",
+            None,
+            now_iso,
+        )?;
         return Ok(MoveReplayPrep::Outcome(ContainerMoveReplayOutcome::Parked));
     };
     if target_parent.server_created_at.is_none() {
@@ -200,8 +190,18 @@ where
             forget_move_projections(ports.exec, intent);
         }
         let (source_proj, dest_proj, used_primed) =
-            load_move_projections(ports, intent, attempt == 0 && !woken, now_iso)
-                .map_err(|err| Box::new((err, None)))?;
+            match load_move_projections(ports, intent, attempt == 0 && !woken, now_iso) {
+                Ok(loaded) => loaded,
+                Err(err) => {
+                    if woken
+                        && let Ok(Some(proj)) =
+                            fetch_superseded_source_projection(ports, intent, now_iso)
+                    {
+                        return Ok(MoveAttempt::MovedSince(Box::new(proj)));
+                    }
+                    return Err(Box::new((err, None)));
+                }
+            };
         if woken {
             let parent_id = read_projection_leaf(&source_proj)
                 .map_err(|err| Box::new((err, None)))?
@@ -236,19 +236,14 @@ where
             Err(SyncError::HttpStatus { status: 409, code, .. })
                 if used_primed || code.as_deref() == Some(CODE_CONTAINER_MUTATION_STATE_STALE)
         );
-        let retry_primed_structural = used_primed
-            && res
-                .as_ref()
-                .err()
-                .and_then(structural_move_refusal_code)
-                .is_some();
-        let retry_primed_access =
-            used_primed && matches!(&res, Err(SyncError::ContainerAuthorAccess(_)));
+        let retry_primed = used_primed
+            && match &res {
+                Err(SyncError::ContainerAuthorAccess(_)) => true,
+                Err(err) => structural_move_refusal_code(err).is_some(),
+                Ok(_) => false,
+            };
         match res {
-            Err(_)
-                if attempt == 0
-                    && (retry_stale_409 || retry_primed_structural || retry_primed_access) =>
-            {
+            Err(_) if attempt == 0 && (retry_stale_409 || retry_primed) => {
                 forget_move_projections(ports.exec, intent);
                 attempt = 1;
             }
@@ -288,13 +283,12 @@ fn settle_move_outcome<S: StoragePort + ?Sized>(
                 intent.subject_id.clone(),
                 rotated.writer_projection,
             );
-            exec.clear_prefetched_doc_caches();
         }
         MovedContainerOutcome::AlreadyApplied(_) => {
             exec.remove_verified_container_projection(&intent.subject_id);
-            exec.clear_prefetched_doc_caches();
         }
     }
+    exec.clear_prefetched_doc_caches();
     let _ = delete_local_intent_cas(
         storage,
         LocalIntentLane::ContainerMove,
@@ -327,10 +321,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let organization_id = match prepare_move_replay(storage, intent, now_iso)? {
-        MoveReplayPrep::Outcome(outcome) => return Ok(outcome),
-        MoveReplayPrep::Ready { organization_id } => organization_id,
-    };
     let mut ports = MutationPorts {
         exec,
         storage,
@@ -338,6 +328,42 @@ where
         crypto,
         rng,
         held,
+    };
+    if is_woken(intent) {
+        let ctr = get_container(ports.storage, &intent.subject_id)?;
+        let dst = get_container(ports.storage, &intent.target_container_id)?;
+        let synced = |r: &Option<tearleads_client::repos::containers::ContainerRecord>| {
+            r.as_ref().is_some_and(|c| c.server_created_at.is_some())
+        };
+        if !synced(&ctr) || !synced(&dst) {
+            ports
+                .exec
+                .remove_verified_container_projection(&intent.target_container_id);
+            return match fetch_superseded_source_projection(&mut ports, intent, now_iso) {
+                Ok(Some(proj)) => {
+                    ports.exec.clear_prefetched_doc_caches();
+                    abandon_or_park_for_verified_parent(
+                        ports.storage,
+                        intent,
+                        &proj,
+                        ContainerMoveReplayOutcome::Superseded,
+                        now_iso,
+                    )
+                }
+                Ok(None) => Ok(park_or_defer_missing_local(
+                    ports.storage,
+                    intent,
+                    ctr.as_ref(),
+                    dst.as_ref(),
+                    now_iso,
+                )?),
+                Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+            };
+        }
+    }
+    let organization_id = match prepare_move_replay(ports.storage, intent, now_iso)? {
+        MoveReplayPrep::Outcome(outcome) => return Ok(outcome),
+        MoveReplayPrep::Ready { organization_id } => organization_id,
     };
     if is_cancelled(intent) {
         return match settle_cancelled_container_move(&mut ports, intent, now_iso) {
@@ -412,63 +438,6 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         }
         other => park_or_propagate_move_error(storage, intent, other, now_iso),
     }
-}
-
-fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
-    rng: &mut R,
-    organization_id: &str,
-    intent: &LocalIntentRecord,
-    code: &str,
-    verified_server_parent: Option<&str>,
-    now_iso: &str,
-) -> Result<ContainerMoveReplayOutcome, SyncError> {
-    let (refusal_code, reason) = structural_move_refusal_message(code);
-    let mut park_message = reason.to_owned();
-    // Only revert locally when a fresh server projection still puts the folder
-    // under `prev_parent`; otherwise an earlier move may have landed elsewhere.
-    if let Some(ref prev_parent) = intent.source_container_id
-        && *prev_parent != intent.target_container_id
-        && verified_server_parent == Some(prev_parent.as_str())
-    {
-        let notice = LocalSyncNoticeRecord {
-            id: random_uuid_v4(rng)?,
-            kind: "container_move_reverted".to_owned(),
-            organization_id: Some(organization_id.to_owned()),
-            object_id: intent.subject_id.clone(),
-            refusal_code: refusal_code.to_owned(),
-            message: format!("Folder move was reverted because {reason}."),
-            created_at: now_iso.to_owned(),
-        };
-        match abandon_container_move_intent_cas(
-            storage,
-            &AbandonContainerMoveInput {
-                container_id: &intent.subject_id,
-                expected_id: Some(&intent.id),
-                expected_updated_at: Some(&intent.updated_at),
-                previous_parent_id: prev_parent,
-                notice: Some(&notice),
-                now_iso,
-            },
-        ) {
-            Ok(_) => return Ok(ContainerMoveReplayOutcome::Reverted),
-            Err(RepoError::InvalidInput(why)) => {
-                park_message = format!("{reason}; cannot revert automatically: {why}");
-            }
-            Err(other) => return Err(other.into()),
-        }
-    }
-    let clear_woken = is_woken(intent).then_some(&LocalIntentHold::None);
-    let _ = set_status(
-        storage,
-        intent,
-        LocalIntentSyncStatus::Blocked,
-        refusal_code,
-        &park_message,
-        clear_woken,
-        now_iso,
-    )?;
-    Ok(ContainerMoveReplayOutcome::Parked)
 }
 
 fn park_or_propagate_move_error<S: StoragePort + ?Sized>(

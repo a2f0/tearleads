@@ -250,6 +250,69 @@ fn a_newer_move_seen_only_in_the_verified_folder_still_wins() {
 }
 
 #[test]
+fn a_newer_move_still_wins_when_the_old_destination_is_missing_locally() {
+    let mut world = World::new();
+    move_elsewhere_unseen(&mut world);
+    world.assert_parked(FOLDER);
+    // Removing `DEST` also quarantines `FOLDER` locally because `FOLDER` was
+    // optimistically placed inside `DEST`. Restoring `FOLDER` under its newer
+    // verified parent (`ELSEWHERE`) while `DEST` stays missing locally wakes
+    // the refused move, verifies `FOLDER`, and clears the superseded move.
+    world.remove(DEST, "access_revoked");
+    let mut back = restored(FOLDER);
+    back["parentId"] = json!(ELSEWHERE);
+    world.server.listed = vec![back];
+    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    assert_eq!(world.run(), NOTHING);
+    assert_eq!(world.parent_of(DEST), None, "old destination gone locally");
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+}
+
+#[test]
+fn a_newer_move_parks_for_ancestor_crawl_when_deleted_destination_quarantined_folder() {
+    let mut world = World::new();
+    move_elsewhere_unseen(&mut world);
+    world.assert_parked(FOLDER);
+    world.remove(DEST, "deleted");
+    assert_eq!(
+        (world.parent_of(DEST), world.parent_of(FOLDER)),
+        (None, None)
+    );
+    world.retry(FOLDER);
+    let before = world.server.requests.len();
+    assert_eq!(world.run(), NOTHING);
+    let parked = world
+        .queued_move(FOLDER)
+        .expect("superseded move stays parked as cancelled until folder hydrates");
+    assert_eq!(
+        (parked.sync_status, parked.target_container_id.as_str()),
+        (LocalIntentSyncStatus::Blocked, ELSEWHERE)
+    );
+    assert!(matches!(
+        parked.hold,
+        LocalIntentHold::Held { ref kind, .. } if kind == CANCELLED_HOLD_KIND
+    ));
+    assert!(
+        world.server.requests[before..]
+            .iter()
+            .any(|path| path.ends_with("/containers/parent-lanes/query")),
+        "missing local folder must trigger crawl of verified parent: {:?}",
+        &world.server.requests[before..]
+    );
+}
+
+#[test]
+fn a_newer_move_still_wins_when_the_old_destination_cannot_be_read() {
+    let mut world = World::new();
+    move_elsewhere_unseen(&mut world);
+    world.assert_parked(FOLDER);
+    let _ = world.server.folders.remove(DEST);
+    world.retry(FOLDER);
+    assert_newer_move_wins(&mut world);
+}
+
+#[test]
 fn a_newer_move_beats_one_that_waited_for_a_second_factor() {
     let mut world = World::new();
     world.server.refusal = json!({ "code": "organization_two_factor_required", "error": "2fa" });
