@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
+use tearleads_engine::projectors::StringMap;
 
 use tearleads_engine::backup::decoder::{decode_backup_archive, inspect_backup_manifest};
 use tearleads_engine::blobs::envelope::{decrypt_blob_range, read_encrypted_blob_envelope};
@@ -68,7 +68,7 @@ fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
                         "otp".to_owned(),
                         RawFieldValue::String(SECRET_OTP.to_owned()),
                     );
-                    let mut fields = BTreeMap::new();
+                    let mut fields = StringMap::new();
                     fields.insert("name".to_owned(), "Secret Attr".to_owned());
                     fields.insert("value".to_owned(), SECRET_PASS_PROTECTED_VAL.to_owned());
                     fields.insert("protected".to_owned(), "true".to_owned());
@@ -94,7 +94,7 @@ fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
                     );
                 }
                 "env_file" => {
-                    let mut fields = BTreeMap::new();
+                    let mut fields = StringMap::new();
                     fields.insert("key".to_owned(), "SECRET_KEY".to_owned());
                     fields.insert("value".to_owned(), SECRET_ENV_ROW_VAL.to_owned());
                     rows.push(ProjectorRow {

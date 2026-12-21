@@ -1,6 +1,6 @@
 //! Reads whoever signed the folders and documents that the server sent.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 
@@ -54,12 +54,12 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
     let mut merged_groups = deps.exec.group_policies().clone();
     merged_groups.extend(staged.policies.clone());
     let primary_founder_orgs = staged.founders.relied_on(deps.storage, projection)?;
-    let mut extra_founder_orgs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut extra_founder_orgs: tearleads_core::canonical::StringMap<Vec<String>> =
+        tearleads_core::canonical::StringMap::new();
     for (id, extra, _) in &verified.extras {
-        extra_founder_orgs
-            .entry(id.clone())
-            .or_default()
-            .extend(staged.founders.relied_on(deps.storage, extra)?);
+        if let Some(orgs) = extra_founder_orgs.get_or_insert_default(id) {
+            orgs.extend(staged.founders.relied_on(deps.storage, extra)?);
+        }
     }
     let env = &deps.env;
     let (accepted, stored_policy, stored) =
@@ -109,7 +109,7 @@ pub(super) fn apply_accepted_trust(
 /// Retains only staged policies and checkpoints actually referenced by accepted
 /// verified signatures (or needed for an accepted new root's founder proof).
 pub(super) fn retain_staged_for_group_refs(
-    group_refs: &BTreeSet<(String, String)>,
+    group_refs: &[(String, String)],
     founder_orgs: &[String],
     staged: &mut StagedGroupPolicyWarmup,
 ) {
@@ -156,18 +156,22 @@ pub(super) fn retain_staged_for_group_refs(
         }
     }
     staged.group_secret_keys_by_epoch_id = kept_keys;
-    staged.policy_signer_refs.retain(|(ptype, pid), _| {
-        let kept = if *ptype == "organization" {
+    staged.policy_signer_refs.retain(|key, _| {
+        let Some((ptype, pid)) = key.split_once(':') else {
+            return false;
+        };
+        let kept = if ptype == "organization" {
             &organizations
         } else {
             &allowed
         };
         kept.contains(pid)
     });
-    let kept_signers: BTreeSet<String> = staged
-        .policy_signer_refs
-        .values()
-        .flat_map(|ids| ids.iter().cloned())
-        .collect();
+    let kept_signers = tearleads_core::canonical::collect_btree_set(
+        staged
+            .policy_signer_refs
+            .values()
+            .flat_map(|ids| ids.iter().cloned()),
+    );
     staged.policy_signers.retain_users(&kept_signers);
 }

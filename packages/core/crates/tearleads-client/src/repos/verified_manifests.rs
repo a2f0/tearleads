@@ -1,8 +1,6 @@
 //! Repository for `verified_access_manifest_bundles` (LRU-bounded verified
 //! manifest & container KEK-level citation cache).
 
-use std::collections::BTreeMap;
-
 use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
@@ -79,8 +77,8 @@ pub fn write_verified_manifest_bundles<S: StoragePort + ?Sized>(
 fn load_existing_bundle_digests<S: StoragePort + ?Sized>(
     tx: &mut S,
     hashes: &[&str],
-) -> Result<BTreeMap<String, String>, RepoError> {
-    let mut existing_digests = BTreeMap::new();
+) -> Result<StringMap<String>, RepoError> {
+    let mut existing_digests = StringMap::new();
     for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
         let placeholders = in_placeholders(1, chunk.len());
         let existing_res = exec_sql(

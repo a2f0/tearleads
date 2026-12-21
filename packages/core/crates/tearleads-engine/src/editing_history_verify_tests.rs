@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use loro::ExportMode;
 
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
@@ -19,8 +17,10 @@ fn credit_history_updates_handles_overlaps_gaps_and_numeric_peer_ordering()
               start: &[(&str, i32)],
               end: &[(&str, i32)]|
      -> Result<CreditedHistoryUpdate, Box<dyn std::error::Error>> {
-        let s_map: BTreeMap<String, i32> = start.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
-        let e_map: BTreeMap<String, i32> = end.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
+        let s_map: tearleads_core::canonical::StringMap<i32> =
+            start.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
+        let e_map: tearleads_core::canonical::StringMap<i32> =
+            end.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
         Ok(CreditedHistoryUpdate {
             created_at: format!("2026-11-25T00:00:0{}.000Z", id.len()),
             partial_end_version_vector: encode_version_vector_counters(&e_map)?,

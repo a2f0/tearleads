@@ -9,7 +9,7 @@
 #[path = "document_restore_files.rs"]
 mod files;
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use loro::PeerID;
 use tearleads_client::ports::{RngPort, StoragePort};
@@ -50,7 +50,7 @@ pub struct RestoreDocumentRow {
     /// Original row identifier (matched against live rows; re-added rows receive a fresh UUID).
     pub id: String,
     /// User field map for the row.
-    pub fields: BTreeMap<String, String>,
+    pub fields: StringMap<String>,
 }
 
 /// Explicit content payload to restore into a document.
@@ -59,7 +59,7 @@ pub struct RestoreDocumentPayload {
     /// Target plain body text.
     pub text: String,
     /// Target structured fields (ignored for `note` documents).
-    pub structured_fields: BTreeMap<String, String>,
+    pub structured_fields: StringMap<String>,
     /// Target structured rows.
     pub rows: Vec<RestoreDocumentRow>,
     /// Optional icon update (`Some(None)` clears icon, `Some(Some(slug))` sets it, `None` leaves unchanged).

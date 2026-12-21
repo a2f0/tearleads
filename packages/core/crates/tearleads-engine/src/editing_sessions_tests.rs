@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use tearleads_client::ports::{PortError, RngPort};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::get_document_projection;
@@ -263,13 +261,13 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
         &DocumentSessionEdit::Batch(vec![
             DocumentSessionEdit::UpsertRow {
                 row_id: "r1".to_owned(),
-                fields: BTreeMap::from([("title".to_owned(), "First".to_owned())]),
+                fields: StringMap::from([("title".to_owned(), "First".to_owned())]),
                 replace_all_fields: false,
                 attribution: attr.clone(),
             },
             DocumentSessionEdit::UpsertRow {
                 row_id: "r2".to_owned(),
-                fields: BTreeMap::from([
+                fields: StringMap::from([
                     ("title".to_owned(), "Second".to_owned()),
                     ("notes".to_owned(), "keep".to_owned()),
                 ]),
@@ -278,7 +276,7 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
             },
             DocumentSessionEdit::UpsertRow {
                 row_id: "r3".to_owned(),
-                fields: BTreeMap::from([("title".to_owned(), "Third".to_owned())]),
+                fields: StringMap::from([("title".to_owned(), "Third".to_owned())]),
                 replace_all_fields: false,
                 attribution: attr.clone(),
             },
@@ -305,7 +303,7 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
         &DocumentSessionEdit::Batch(vec![
             DocumentSessionEdit::UpsertRow {
                 row_id: "r2".to_owned(),
-                fields: BTreeMap::from([("title".to_owned(), "Second v2".to_owned())]),
+                fields: StringMap::from([("title".to_owned(), "Second v2".to_owned())]),
                 replace_all_fields: true,
                 attribution: attr,
             },

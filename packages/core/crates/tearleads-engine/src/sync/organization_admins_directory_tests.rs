@@ -2,7 +2,6 @@
 //! picks or makes up the organization's policy as well.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use serde_json::json;
@@ -442,7 +441,7 @@ fn a_rejected_second_folder_does_not_undo_the_directory() {
         }
         let of = if needed { MEMBER_GRP } else { FOREIGN };
         let parent = (of.to_owned(), ADMIN_GRP.to_owned());
-        staged.authority_parents = BTreeMap::from([parent]);
+        staged.authority_parents = tearleads_core::canonical::StringMap::from([parent]);
         let unsigned = vec![(CHILD.to_owned(), json!({}))];
         let accepted = verify_and_filter_staged_batch(
             &mut install.db,

@@ -1,8 +1,6 @@
 //! Pure `SliceId::DocumentHistory` signed-upload verification state machine
 //! (`documentHistoryVerificationMachine.ts`).
 
-use std::collections::BTreeMap;
-
 use crate::runtime::same_js_number;
 
 /// Peer/counter version frontier entry (`DocumentHistoryVersion`).
@@ -23,14 +21,11 @@ pub fn is_same_history_version(
     if left.len() != right.len() {
         return false;
     }
-    let mut counters: BTreeMap<&str, f64> = BTreeMap::new();
-    for entry in left {
-        counters.insert(entry.peer_id.as_str(), entry.counter);
-    }
     right.iter().all(|entry| {
-        counters
-            .get(entry.peer_id.as_str())
-            .is_some_and(|counter| same_js_number(*counter, entry.counter))
+        left.iter()
+            .rev()
+            .find(|candidate| candidate.peer_id == entry.peer_id)
+            .is_some_and(|candidate| same_js_number(candidate.counter, entry.counter))
     })
 }
 

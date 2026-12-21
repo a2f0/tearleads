@@ -11,7 +11,7 @@
 //! the path is read for is a member of that principal, by the principal
 //! policies the caller holds; those are not in the core yet.
 
-use std::collections::BTreeSet;
+use crate::canonical::StringSet;
 
 use super::grant::container_access_level_rank;
 use super::js::{Operand, is_text, property};
@@ -106,7 +106,7 @@ fn missing<T>(message: String) -> KeyingResult<T> {
 /// The containers a path has passed, held as a `Set` holds them.
 #[derive(Default)]
 struct Seen<'t> {
-    ids: BTreeSet<SortKey>,
+    ids: StringSet,
     others: Vec<JsValue<'t>>,
 }
 
@@ -114,7 +114,7 @@ impl<'t> Seen<'t> {
     /// Adds `id`; false if the set held it.
     fn insert(&mut self, id: JsValue<'t>) -> bool {
         if let JsType::String(text) = id.classify() {
-            return self.ids.insert(SortKey::from(text));
+            return self.ids.insert(SortKey::from(text).to_set_key());
         }
         if self.others.iter().any(|seen| Operand::from(*seen).is(id)) {
             return false;

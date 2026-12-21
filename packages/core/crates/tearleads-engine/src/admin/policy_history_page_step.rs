@@ -395,8 +395,11 @@ const fn is_unanswered(err: &SyncError) -> bool {
 }
 
 /// Heads whose states the page compares, by group.
-fn needed_group_heads(directories: &PageDirectories) -> BTreeMap<String, Vec<PrincipalHeadRef>> {
-    let mut needed: BTreeMap<String, Vec<PrincipalHeadRef>> = BTreeMap::new();
+fn needed_group_heads(
+    directories: &PageDirectories,
+) -> tearleads_core::canonical::StringMap<Vec<PrincipalHeadRef>> {
+    let mut needed: tearleads_core::canonical::StringMap<Vec<PrincipalHeadRef>> =
+        tearleads_core::canonical::StringMap::new();
     let updated = |diff: &OrganizationGroupHeadDiff| {
         diff.updated
             .iter()
@@ -405,8 +408,9 @@ fn needed_group_heads(directories: &PageDirectories) -> BTreeMap<String, Vec<Pri
     };
     for diff in &directories.changes {
         for head in diff.added.iter().cloned().chain(updated(diff)) {
-            let heads = needed.entry(head.principal_id.clone()).or_default();
-            if !heads.contains(&head) {
+            if let Some(heads) = needed.get_or_insert_default(&head.principal_id)
+                && !heads.contains(&head)
+            {
                 heads.push(head);
             }
         }

@@ -5,7 +5,7 @@
 //! server could make it delete a document with a proof of its own making. The
 //! document is true where the user founded the organization: no server can sign that.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
@@ -440,7 +440,10 @@ impl CheckDeletionsStep {
         };
         run_in_savepoint(deps.storage, "settle_false_deletions", |tx| {
             for it in settle_contradicted_deletions(tx, organization_id, is_own, now_iso)? {
-                let evidence = BTreeMap::from([("eventHash".to_owned(), it.purge_event_hash)]);
+                let evidence = tearleads_core::canonical::StringMap::from([(
+                    "eventHash".to_owned(),
+                    it.purge_event_hash,
+                )]);
                 let _ = append_security_incident(
                     tx,
                     &SecurityIncidentWrite {

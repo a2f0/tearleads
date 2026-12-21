@@ -1,6 +1,5 @@
 //! Scoped ViewModel sessions and bounded session registry.
 
-use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 use crate::ViewModelError;
@@ -98,7 +97,7 @@ impl ViewModelSession {
 #[derive(Debug, Default)]
 pub struct SessionRegistry {
     next_id: u64,
-    sessions: BTreeMap<u64, ViewModelSession>,
+    sessions: Vec<(u64, ViewModelSession)>,
 }
 
 impl SessionRegistry {
@@ -107,7 +106,7 @@ impl SessionRegistry {
     pub const fn new() -> Self {
         Self {
             next_id: 0,
-            sessions: BTreeMap::new(),
+            sessions: Vec::new(),
         }
     }
 
@@ -123,19 +122,19 @@ impl SessionRegistry {
         self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
         let session = ViewModelSession::new(id, scope_key);
-        self.sessions.insert(id, session.clone());
+        self.sessions.push((id, session.clone()));
         Ok(session)
     }
 
     /// Disposes the session with `session_id` only if it belongs to `scope_key`,
     /// returning `true` if a matching session was removed.
     pub fn dispose(&mut self, session_id: u64, scope_key: &str) -> bool {
-        if self
+        if let Some(pos) = self
             .sessions
-            .get(&session_id)
-            .is_some_and(|session| session.scope_key == scope_key)
+            .iter()
+            .position(|(id, session)| *id == session_id && session.scope_key == scope_key)
         {
-            self.sessions.remove(&session_id);
+            self.sessions.remove(pos);
             return true;
         }
         false
@@ -146,7 +145,7 @@ impl SessionRegistry {
     pub fn dispose_scope(&mut self, scope_key: &str) -> usize {
         let before = self.sessions.len();
         self.sessions
-            .retain(|_, session| session.scope_key != scope_key);
+            .retain(|(_, session)| session.scope_key != scope_key);
         before.saturating_sub(self.sessions.len())
     }
 
@@ -154,16 +153,18 @@ impl SessionRegistry {
     #[must_use]
     pub fn get(&self, session_id: u64, scope_key: &str) -> Option<&ViewModelSession> {
         self.sessions
-            .get(&session_id)
-            .filter(|session| session.scope_key == scope_key)
+            .iter()
+            .find(|(id, session)| *id == session_id && session.scope_key == scope_key)
+            .map(|(_, session)| session)
     }
 
     /// Looks up a mutable session by id and owning `scope_key`.
     #[must_use]
     pub fn get_mut(&mut self, session_id: u64, scope_key: &str) -> Option<&mut ViewModelSession> {
         self.sessions
-            .get_mut(&session_id)
-            .filter(|session| session.scope_key == scope_key)
+            .iter_mut()
+            .find(|(id, session)| *id == session_id && session.scope_key == scope_key)
+            .map(|(_, session)| session)
     }
 
     /// Number of currently active sessions.

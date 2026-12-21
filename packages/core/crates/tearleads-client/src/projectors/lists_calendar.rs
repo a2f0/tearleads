@@ -1,7 +1,7 @@
 //! Projectors and custom search extractors for `todo_list`, `calendar`, and
 //! secret-filtering kinds (`env_file`, `passcode`).
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use crate::persistence::calendar::{is_valid_calendar_clock_time, is_valid_iso_calendar_date};
 use crate::persistence::projections::{
@@ -221,7 +221,7 @@ pub(super) fn extract_custom_tracker_search(
     title: &str,
     text: &str,
     attachments: &[String],
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     rows: &[ProjectorRow],
 ) -> Option<NormalizedDocumentSearchProjection> {
     let attachment_text = join_search_parts(attachments, DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS);

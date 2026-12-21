@@ -262,14 +262,12 @@ impl GroupPolicyWarmupStep {
         let empty_keys = super::WriterKeyMap::new();
         let empty_hist = StringMap::new();
         let signers = collect_missing_policy_bundle_signer_users(bundle, &empty_keys, &empty_hist);
-        let entry = self
-            .staged
-            .policy_signer_refs
-            .entry((principal_type, principal_id.to_owned()))
-            .or_default();
-        for uid in signers {
-            if self.staged.policy_signers.contains(&uid) || self.held.contains(&uid) {
-                let _ = entry.insert(uid);
+        let key = format!("{principal_type}:{principal_id}");
+        if let Some(entry) = self.staged.policy_signer_refs.get_or_insert_default(&key) {
+            for uid in signers {
+                if self.staged.policy_signers.contains(&uid) || self.held.contains(&uid) {
+                    let _ = entry.insert(uid);
+                }
             }
         }
     }

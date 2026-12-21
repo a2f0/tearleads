@@ -352,12 +352,11 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
 
 #[test]
 fn security_incident_occurrence_count_clamps_at_max_safe_integer() {
-    use std::collections::BTreeMap;
     use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 
     let dir = TempTestDir::new("incident-clamp");
     let mut conn = open_chacha_db(&dir, "db.db", 0x71);
-    let mut evidence = BTreeMap::new();
+    let mut evidence = tearleads_core::canonical::StringMap::new();
     evidence.insert("hash".to_owned(), "a".repeat(64));
     let near_max = 9_007_199_254_740_990_i64;
     let first = append_security_incident(

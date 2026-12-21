@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::{
@@ -133,7 +131,7 @@ fn implicit_note_kind_creates_no_ops_and_document_shape_mutators_work() {
     remove_document_attachments(&doc, &["slot-a"]).unwrap();
     assert_eq!(list_document_attachments(&doc).len(), 0);
 
-    let mut row_fields = BTreeMap::new();
+    let mut row_fields = tearleads_core::canonical::StringMap::new();
     row_fields.insert("key".to_owned(), "API_KEY".to_owned());
     row_fields.insert("value".to_owned(), "s3cr3t".to_owned());
     let attr = DocumentRowAttribution {
@@ -171,7 +169,7 @@ fn version_vector_ops_reused_op_id_and_unresolved_dependencies_are_typed() {
     assert_eq!(spans[0].peer_id, "42");
     assert!(spans[0].end_counter > spans[0].start_counter);
 
-    let mut counters = BTreeMap::new();
+    let mut counters = tearleads_core::canonical::StringMap::new();
     counters.insert("42".to_owned(), spans[0].end_counter);
     assert_eq!(encode_version_vector_counters(&counters).unwrap(), v2);
     assert_eq!(decode_base64(&encode_base64(b"hello")).unwrap(), b"hello");

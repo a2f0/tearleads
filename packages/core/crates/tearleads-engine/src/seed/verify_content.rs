@@ -2,7 +2,9 @@
 //! parity): root containers, `content` attachment metadata, unformatted text
 //! deltas, metadata map, structured fields, row attribution, and projector output.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use loro::{
     Container, ContainerID, ContainerType, LoroDoc, LoroValue, TextDelta, ValueOrContainer,
@@ -208,7 +210,7 @@ fn stored_seed_rows_match_with_relative_keys(
         let mut created_by: Option<String> = None;
         let mut updated_at: Option<String> = None;
         let mut updated_by: Option<String> = None;
-        let mut actual_fields = BTreeMap::new();
+        let mut actual_fields = StringMap::new();
         let mut raw_valid = true;
 
         row_map.for_each(|k, v| {
@@ -245,7 +247,7 @@ fn stored_seed_rows_match_with_relative_keys(
         {
             return false;
         }
-        let expected_map = exp_fields.to_btree_map();
+        let expected_map = exp_fields.to_string_map();
         if !row_fields_match(&actual_fields, &expected_map, relative_row_keys) {
             return false;
         }
@@ -459,8 +461,8 @@ fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
 }
 
 fn row_fields_match(
-    actual: &BTreeMap<String, String>,
-    expected: &BTreeMap<String, String>,
+    actual: &StringMap<String>,
+    expected: &StringMap<String>,
     relative_row_keys: &[String],
 ) -> bool {
     if relative_row_keys.is_empty() {

@@ -5,8 +5,6 @@
 //! signer in the same batch.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::checkpoints::{
@@ -125,7 +123,7 @@ fn v1_group_ref(
         member_identities: members
             .iter()
             .map(|a| (a.author.signer_user_id.clone(), actor_fp(a)))
-            .collect::<BTreeMap<_, _>>(),
+            .collect::<tearleads_core::canonical::StringMap<_>>(),
         historical_heads: vec![],
     }
 }

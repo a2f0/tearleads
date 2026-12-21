@@ -15,7 +15,7 @@ mod search_order;
 mod secrets_health;
 mod validators;
 
-use std::collections::BTreeMap;
+pub use tearleads_core::canonical::StringMap;
 
 pub use self::avatar::{AvatarAttachment, avatar_gallery_slot, resolve_avatar_slot_id};
 use crate::persistence::calendar::NormalizedCalendarProjection;
@@ -107,7 +107,7 @@ pub struct ProjectorRow {
     /// Stable row identifier (`@id`).
     pub id: String,
     /// User-defined string fields (keys not starting with `'@'`).
-    pub fields: BTreeMap<String, String>,
+    pub fields: StringMap<String>,
 }
 
 /// Projected state of a structured document matching `StoredDocumentState`.
@@ -120,7 +120,7 @@ pub struct ProjectedDocumentState {
     /// Plain body text from `LoroText("text")`.
     pub text: String,
     /// Projected stringified structured fields.
-    pub structured_fields: BTreeMap<String, String>,
+    pub structured_fields: StringMap<String>,
     /// Validation issues collected across structured fields and rows.
     pub field_validation_issues: Vec<DocumentFieldValidationIssue>,
 }
@@ -267,7 +267,7 @@ pub fn project_document_state_entries(
         ORGANIZATION_PROFILE_DOCUMENT_KIND => project_organization_profile(text, raw_fields),
         other => {
             let mut issues = Vec::new();
-            let mut fields = BTreeMap::new();
+            let mut fields = StringMap::new();
             for (key, _) in raw_fields {
                 if !fields.contains_key(key) {
                     fields.insert(key.clone(), read_string_field(raw_fields, key, &mut issues));
@@ -388,7 +388,7 @@ pub fn extract_contact_projection(
     document_id: Option<&str>,
     container_id: Option<&str>,
     updated_at: &str,
-    structured_fields: &BTreeMap<String, String>,
+    structured_fields: &StringMap<String>,
 ) -> ContactProjectionRecord {
     let get = |key: &str| structured_fields.get(key).map_or("", String::as_str);
     ContactProjectionRecord {

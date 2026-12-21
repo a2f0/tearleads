@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use zeroize::Zeroizing;
 
@@ -86,12 +86,12 @@ pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
     let target_hash =
         compute_document_content_key_target_hash(&Value::Array(vec![envelope.target_ref_json()]))?;
     let dep_hashes = unique_sorted_path_hashes(&[leaf.path])?;
-    let body = json!({
-        "blobRewraps": [],
+    let body = crate::json_obj! {
+        "blobRewraps": crate::json_arr![],
         "eventType": "document.link",
         "containerId": leaf.container_id,
         "containerManifestHash": leaf.manifest_hash,
-    });
+    };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -108,33 +108,33 @@ pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
         },
         author,
     )?;
-    let derived = derive_document_link_set_manifest_from_state(&json!({
+    let derived = derive_document_link_set_manifest_from_state(&crate::json_obj! {
         "version": 1,
-        "documentId": document_id,
+        "documentId": &document_id,
         "organizationId": leaf.organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
-        "eventHash": signed.event_hash,
-        "linkedContainerIds": [leaf.container_id],
-    }))?;
+        "eventHash": &signed.event_hash,
+        "linkedContainerIds": crate::json_arr![leaf.container_id],
+    })?;
     let signed_bundle = sign_document_content_key_bundle(
         rng,
-        &json!({
+        &crate::json_obj! {
             "version": 1,
-            "documentId": document_id,
+            "documentId": &document_id,
             "organizationId": leaf.organization_id,
-            "linkSetManifestHash": derived.manifest_hash,
-            "openingContainerManifestHashes": [leaf.manifest_hash],
+            "linkSetManifestHash": &derived.manifest_hash,
+            "openingContainerManifestHashes": crate::json_arr![leaf.manifest_hash],
             "authorizingManifestHashes": dep_hashes,
             "contentKeyEpoch": 1,
-            "contentKeyCommitment": commitment,
+            "contentKeyCommitment": &commitment,
             "predecessorBridgeHash": Value::Null,
             "sealedKeyringHash": Value::Null,
-            "signerUserId": author.signer_user_id,
-            "signerDeviceId": author.signer_device_id,
+            "signerUserId": &author.signer_user_id,
+            "signerDeviceId": &author.signer_device_id,
             "signerKeyFingerprint": author.signer_key_fingerprint(),
             "signedAt": signed_at,
-        }),
+        },
         &author.signer_secret_key,
     )?;
     assemble_metadata_plan(
@@ -170,31 +170,31 @@ fn assemble_metadata_plan(
     signed_bundle: &Value,
     target_path_refs: &[Value],
 ) -> Result<MetadataDocumentCreatePlan, SyncError> {
-    let manifest_bundle = json!({
-        "event": { "body": body, "event": event, "eventHash": event_hash },
+    let manifest_bundle = crate::json_obj! {
+        "event": crate::json_obj! { "body": body, "event": event, "eventHash": &event_hash },
         "manifest": manifest,
-        "manifestHash": manifest_hash,
+        "manifestHash": &manifest_hash,
         "state": state,
-    });
+    };
     let bundle_digest = compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(
         &manifest_bundle,
     )?)?;
-    let request = json!({
+    let request = crate::json_obj! {
         "body": body,
         "event": event,
-        "expectedManifestHash": manifest_hash,
+        "expectedManifestHash": &manifest_hash,
         "targetContainerPathRefs": target_path_refs,
-        "contentKeyBundle": {
+        "contentKeyBundle": crate::json_obj! {
             "contentKeyCommitment": commitment,
             "contentKeyEpoch": 1,
-            "linkSetManifestHash": manifest_hash,
+            "linkSetManifestHash": &manifest_hash,
             "predecessorBridge": Value::Null,
             "sealedKeyring": Value::Null,
             "signedBundle": signed_bundle,
-            "targetHash": target_hash,
-            "targets": [envelope_json],
+            "targetHash": &target_hash,
+            "targets": crate::json_arr![envelope_json],
         },
-    });
+    };
     Ok(MetadataDocumentCreatePlan {
         document_id,
         document_dek,

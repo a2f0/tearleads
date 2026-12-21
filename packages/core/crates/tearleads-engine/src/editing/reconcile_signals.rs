@@ -2,8 +2,6 @@
 //! container membership growth detection (`reconcileSignals.ts` &
 //! `remoteContainerGrowth.ts`).
 
-use std::collections::BTreeSet;
-
 use tearleads_client::subsystems::containers::{
     ConnectAttemptReleaseSource, ConnectAttemptWaitEvent, ConnectAttemptWaitState,
     transition_connect_attempt_wait,
@@ -97,8 +95,8 @@ pub struct ReconcileSignalState {
     /// Currently active container ID.
     pub active_container_id: Option<String>,
     /// Latched reconcile reasons awaiting flush (prerequisites, connection ack,
-    /// idle backfill, owed discovery).
-    pub pending_latches: BTreeSet<LocalProjectionReconcileReason>,
+    /// idle backfill, owed discovery), kept unique and sorted for deterministic equality.
+    pub pending_latches: Vec<LocalProjectionReconcileReason>,
     /// Idle backfill hold across an in-flight connect attempt.
     pub idle_backfill_wait: ConnectAttemptWaitState,
     /// Owed-discovery resume state machine.
@@ -113,7 +111,7 @@ impl Default for ReconcileSignalState {
     fn default() -> Self {
         Self {
             active_container_id: None,
-            pending_latches: BTreeSet::new(),
+            pending_latches: Vec::new(),
             idle_backfill_wait: ConnectAttemptWaitState::None,
             owed_discovery_resume: OwedDiscoveryResumeState::AwaitingHydration,
             foreground_busy_count: 0,
@@ -131,12 +129,23 @@ impl ReconcileSignalState {
 
     /// Latches `reason` for the next flush.
     pub fn latch(&mut self, reason: LocalProjectionReconcileReason) {
-        self.pending_latches.insert(reason);
+        if let Err(pos) = self.pending_latches.binary_search(&reason) {
+            self.pending_latches.insert(pos, reason);
+        }
     }
 
     /// Clears a latched `reason` without emitting it.
     pub fn clear_pending(&mut self, reason: LocalProjectionReconcileReason) {
-        self.pending_latches.remove(&reason);
+        let _ = self.take_pending(reason);
+    }
+
+    fn take_pending(&mut self, reason: LocalProjectionReconcileReason) -> bool {
+        if let Ok(pos) = self.pending_latches.binary_search(&reason) {
+            self.pending_latches.remove(pos);
+            true
+        } else {
+            false
+        }
     }
 
     /// Returns `true` when idle backfill is held behind an in-flight connect
@@ -186,10 +195,7 @@ impl ReconcileSignalState {
             active_container_id: active.clone(),
         };
 
-        if self
-            .pending_latches
-            .remove(&LocalProjectionReconcileReason::PrerequisitesRegained)
-        {
+        if self.take_pending(LocalProjectionReconcileReason::PrerequisitesRegained) {
             out.push(make(
                 LocalProjectionReconcileReason::PrerequisitesRegained,
                 &self.active_container_id,
@@ -198,29 +204,21 @@ impl ReconcileSignalState {
                 pending_connect_attempt: self.pending_connect_attempt.map(f64::from),
             });
         }
-        if self
-            .pending_latches
-            .remove(&LocalProjectionReconcileReason::ConnectionAcknowledged)
-        {
+        if self.take_pending(LocalProjectionReconcileReason::ConnectionAcknowledged) {
             out.push(make(
                 LocalProjectionReconcileReason::ConnectionAcknowledged,
                 &self.active_container_id,
             ));
         }
         if self.foreground_busy_count == 0
-            && self
-                .pending_latches
-                .remove(&LocalProjectionReconcileReason::IdleBackfill)
+            && self.take_pending(LocalProjectionReconcileReason::IdleBackfill)
         {
             out.push(make(
                 LocalProjectionReconcileReason::IdleBackfill,
                 &self.active_container_id,
             ));
         }
-        if self
-            .pending_latches
-            .remove(&LocalProjectionReconcileReason::OwedDiscovery)
-        {
+        if self.take_pending(LocalProjectionReconcileReason::OwedDiscovery) {
             out.push(make(
                 LocalProjectionReconcileReason::OwedDiscovery,
                 &self.active_container_id,
@@ -281,12 +279,11 @@ pub fn has_remote_backed_container_membership_growth(
     home_organization_id: Option<&str>,
     active_container_id: Option<&str>,
 ) -> bool {
-    let prev_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
-        previous
-            .iter()
-            .filter(|n| is_reconcilable_container_node(n, home_organization_id))
-            .map(|n| n.id.clone()),
-    );
+    let prev_ids: tearleads_core::canonical::StringSet = previous
+        .iter()
+        .filter(|n| is_reconcilable_container_node(n, home_organization_id))
+        .map(|n| n.id.as_str())
+        .collect();
     if next.iter().any(|n| {
         is_reconcilable_container_node(n, home_organization_id) && !prev_ids.contains(n.id.as_str())
     }) {

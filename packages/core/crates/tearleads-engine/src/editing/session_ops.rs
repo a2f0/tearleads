@@ -4,7 +4,7 @@
 //! updates). Every edit — including [`DocumentSessionEdit::Batch`] — validates
 //! upfront without forking the document and seals into a single CRDT commit.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ValueOrContainer};
 
@@ -89,7 +89,7 @@ pub(super) fn apply_field_patch_no_commit(
 pub(super) fn upsert_row_no_commit(
     doc: &LoroDoc,
     row_id: &str,
-    fields: &BTreeMap<String, String>,
+    fields: &StringMap<String>,
     replace_all_fields: bool,
     attribution: &DocumentRowAttribution,
 ) -> Result<bool, EditingError> {

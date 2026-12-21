@@ -197,10 +197,10 @@ fn match_stored_items(stored: &[SqlRow], wanted: &[Vec<SqlValue>]) -> (Vec<bool>
     // Rows come back in the order of their keys, not of `wanted`, so each is
     // looked up by its key. Of two items with one key only the first can
     // match: the other is left to be inserted, and refused.
-    let mut by_key = BTreeMap::new();
+    let mut by_key: BTreeMap<String, usize> = BTreeMap::new();
     for (at, bindings) in wanted.iter().enumerate() {
         if let Some(SqlValue::Text(key)) = bindings.get(ITEM_KEY) {
-            let _ = by_key.entry(key.as_str()).or_insert(at);
+            let _ = by_key.entry(key.clone()).or_insert(at);
         }
     }
     let mut taken = vec![false; wanted.len()];

@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use tearleads_proto::Message as _;
 use tearleads_proto::client::v1::{
     BackupCreateKind as ProtoCreateKind, BackupSqlFieldMessage, BackupSqlRowMessage,
@@ -265,8 +263,11 @@ fn security_incident_identity_and_retention_enforce_invariants() {
         ],
     };
     validate_security_incident_identity(&row).unwrap();
-    let retained =
-        retain_security_incident_rows(std::slice::from_ref(&row), &HashSet::from([id])).unwrap();
+    let retained = retain_security_incident_rows(
+        std::slice::from_ref(&row),
+        &tearleads_core::canonical::StringSet::from_iter([id]),
+    )
+    .unwrap();
     assert_eq!(retained.len(), 1);
 
     let table = BackupTable {

@@ -1,7 +1,7 @@
 //! Container `move` (with replay adoption) and `recite` plan builders
 //! (`moveArtifacts.ts` and `recitePlan.ts` parity).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -140,16 +140,16 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(prev_grants, principal_heads, user_heads);
 
-    let body = json!({
+    let body = crate::json_obj! {
         "eventType": "container.move",
         "parentContainerId": dest.container_id,
         "parentManifestHash": dest.manifest_hash,
-        "containerKeyEpochId": rotated.next_epoch_id,
-        "containerKeyPublicKey": rotated.next_public_key_b64,
-        "keyringHash": rotated.keyring_hash,
-        "predecessorBridgeHash": rotated.bridge_hash,
-        "referencedUserDeviceHeads": referenced_user_device_heads,
-    });
+        "containerKeyEpochId": &rotated.next_epoch_id,
+        "containerKeyPublicKey": &rotated.next_public_key_b64,
+        "keyringHash": &rotated.keyring_hash,
+        "predecessorBridgeHash": &rotated.bridge_hash,
+        "referencedUserDeviceHeads": &referenced_user_device_heads,
+    };
     let plan = finalize_rotation_plan(
         rng,
         &RotationFinalizeInput {
@@ -201,11 +201,11 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
-    let body = json!({
+    let body = crate::json_obj! {
         "eventType": "container.recite",
         "containerKeyEpochId": leaf.key_epoch_id,
         "containerKeyPublicKey": leaf.key_public_key,
-    });
+    };
     let dep_hashes = unique_sorted_path_hashes(&[leaf.path])?;
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
@@ -227,31 +227,31 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
         .epoch
         .checked_add(1)
         .ok_or_else(|| SyncError::protocol("manifest epoch overflow"))?;
-    let derived = derive_container_manifest_from_state(&json!({
+    let derived = derive_container_manifest_from_state(&crate::json_obj! {
         "version": 1,
         "containerId": leaf.container_id,
         "organizationId": leaf.organization_id,
         "epoch": next_epoch,
         "previousManifestHash": leaf.manifest_hash,
-        "eventHash": signed.event_hash,
+        "eventHash": &signed.event_hash,
         "parentContainerId": leaf.parent_id,
         "parentManifestHash": leaf.state.get("parentManifestHash").cloned().unwrap_or(Value::Null),
         "metadataDocumentId": leaf.metadata_document_id,
         "systemSlot": leaf.system_slot,
         "containerKeyEpochId": leaf.key_epoch_id,
         "containerKeyPublicKey": leaf.key_public_key,
-        "directGrants": leaf.state.get("directGrants").cloned().unwrap_or_else(|| json!([])),
-        "referencedPrincipalHeads": leaf.state.get("referencedPrincipalHeads").cloned().unwrap_or_else(|| json!([])),
-        "referencedUserDeviceHeads": leaf.state.get("referencedUserDeviceHeads").cloned().unwrap_or_else(|| json!([])),
-    }))?;
-    let request = json!({
-        "body": body,
-        "event": signed.event,
-        "expectedManifestHash": derived.manifest_hash,
+        "directGrants": leaf.state.get("directGrants").cloned().unwrap_or_else(|| crate::json_arr![]),
+        "referencedPrincipalHeads": leaf.state.get("referencedPrincipalHeads").cloned().unwrap_or_else(|| crate::json_arr![]),
+        "referencedUserDeviceHeads": leaf.state.get("referencedUserDeviceHeads").cloned().unwrap_or_else(|| crate::json_arr![]),
+    })?;
+    let request = crate::json_obj! {
+        "body": &body,
+        "event": &signed.event,
+        "expectedManifestHash": &derived.manifest_hash,
         "previousContainerPathRefs": path_refs_from_bundles(leaf.path)?,
         "previousManifestRef": manifest_ref_from_bundle(leaf.manifest_bundle)?,
         "principalPolicyRefs": collect_policy_refs_for_paths(&[leaf.path], group_policies, &[]),
-    });
+    };
     let expected_path_pins = collect_path_pins(leaf.path)?;
     let head = ContainerMutationPlanHead {
         container_id: leaf.container_id.to_owned(),

@@ -336,14 +336,14 @@ fn collect_folder_file_additions<S: StoragePort + ?Sized>(
         else {
             continue;
         };
-        let fields: BTreeMap<String, String> = read_raw_structured_fields(&doc)
+        let fields: tearleads_core::canonical::StringMap<String> = read_raw_structured_fields(&doc)
             .into_iter()
             .filter_map(|(k, v)| match v {
                 tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
                 _ => None,
             })
             .collect();
-        let rows: Vec<BTreeMap<String, String>> = list_document_rows(&doc)
+        let rows: Vec<tearleads_core::canonical::StringMap<String>> = list_document_rows(&doc)
             .into_iter()
             .map(|r| r.fields)
             .collect();

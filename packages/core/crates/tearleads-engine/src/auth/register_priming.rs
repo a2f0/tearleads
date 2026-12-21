@@ -5,10 +5,9 @@
 //! `POST /containers/writer-projections/query` or
 //! `POST /documents/writer-projections/query` round trips.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::register::FoundingOrgBundle;
@@ -27,6 +26,7 @@ use crate::sync::mutations::author::{
 };
 use crate::sync::mutations::plan_helpers::build_speculative_kek_level;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::{json_arr, json_obj};
 
 /// Primed container/document writer projections and KEKs authored locally during
 /// `POST /auth/register` or `POST /organizations`.
@@ -113,7 +113,7 @@ fn push_primed_group_policy(
         encapsulation_public_key_b64: policy.encapsulation_public_key_b64.clone(),
         member_user_ids: vec![user_id.to_owned()],
         // The only member is the own user, whom nobody has to name.
-        member_identities: BTreeMap::new(),
+        member_identities: tearleads_core::canonical::StringMap::new(),
         historical_heads: Vec::new(),
     });
     let epoch_id = derive_principal_recipient_key_epoch_id(
@@ -128,11 +128,11 @@ fn push_primed_group_policy(
 }
 
 fn empty_policy_evidence() -> Value {
-    json!({
+    json_obj! {
         "organization": Value::Null,
-        "organizationPayloads": [],
-        "groups": [],
-    })
+        "organizationPayloads": json_arr![],
+        "groups": json_arr![],
+    }
 }
 
 #[inline(never)]
@@ -164,34 +164,34 @@ fn build_container_bundle_and_kek(
         .ok_or_else(|| {
             SyncError::protocol("built container plan missing keyEpoch.createdByEventHash")
         })?;
-    let state_input = json!({
+    let state_input = json_obj! {
         "version": 1,
-        "containerId": plan.container_id,
+        "containerId": &plan.container_id,
         "organizationId": organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
         "eventHash": event_hash,
         "parentContainerId": body.get("parentContainerId").cloned().unwrap_or(Value::Null),
         "parentManifestHash": body.get("parentManifestHash").cloned().unwrap_or(Value::Null),
-        "containerKeyEpochId": plan.container_key_epoch_id,
+        "containerKeyEpochId": &plan.container_key_epoch_id,
         "containerKeyPublicKey": body.get("containerKeyPublicKey").cloned().unwrap_or(Value::Null),
-        "systemSlot": plan.system_slot,
+        "systemSlot": &plan.system_slot,
         "metadataDocumentId": body.get("metadataDocumentId").cloned().unwrap_or(Value::Null),
-        "directGrants": body.get("directGrants").cloned().unwrap_or_else(|| json!([])),
-        "referencedPrincipalHeads": body.get("referencedPrincipalHeads").cloned().unwrap_or_else(|| json!([])),
-        "referencedUserDeviceHeads": body.get("referencedUserDeviceHeads").cloned().unwrap_or_else(|| json!([])),
-    });
+        "directGrants": body.get("directGrants").cloned().unwrap_or_else(|| json_arr![]),
+        "referencedPrincipalHeads": body.get("referencedPrincipalHeads").cloned().unwrap_or_else(|| json_arr![]),
+        "referencedUserDeviceHeads": body.get("referencedUserDeviceHeads").cloned().unwrap_or_else(|| json_arr![]),
+    };
     let derived = derive_container_manifest_from_state(&state_input)?;
-    let manifest_bundle = json!({
-        "event": {
+    let manifest_bundle = json_obj! {
+        "event": json_obj! {
             "body": body,
             "event": event,
             "eventHash": event_hash,
         },
         "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
+        "manifestHash": &derived.manifest_hash,
         "state": derived.state,
-    });
+    };
     let kek_level = build_speculative_kek_level(
         &plan.container_id,
         &derived.manifest_hash,
@@ -219,15 +219,15 @@ fn build_container_projection(
         .and_then(|b| b.get("metadataDocumentId"))
         .and_then(Value::as_str)
         .unwrap_or(&plan.container_id);
-    json!({
-        "containerId": plan.container_id,
+    json_obj! {
+        "containerId": &plan.container_id,
         "organizationId": organization_id,
-        "parentContainerId": plan.parent_container_id,
+        "parentContainerId": &plan.parent_container_id,
         "metadataDocumentId": metadata_doc_id,
         "path": path,
         "containerKeks": keks,
         "policyEvidence": empty_policy_evidence(),
-    })
+    }
 }
 
 #[inline(never)]
@@ -262,55 +262,55 @@ fn build_document_projection(
             SyncError::protocol("built seeded document contentKeyBundle missing targetHash")
         })?
         .to_owned();
-    let link_state = json!({
+    let link_state = json_obj! {
         "version": 1,
-        "documentId": doc.document_id,
+        "documentId": &doc.document_id,
         "organizationId": organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
-        "eventHash": doc.event_hash,
-        "linkedContainerIds": [target_plan.container_id],
-    });
+        "eventHash": &doc.event_hash,
+        "linkedContainerIds": json_arr![&target_plan.container_id],
+    };
     let derived = derive_document_link_set_manifest_from_state(&link_state)?;
-    let doc_manifest = json!({
-        "event": {
+    let doc_manifest = json_obj! {
+        "event": json_obj! {
             "body": body,
             "event": event,
-            "eventHash": doc.event_hash,
+            "eventHash": &doc.event_hash,
         },
         "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
+        "manifestHash": &derived.manifest_hash,
         "state": derived.state,
-    });
+    };
     let target_path = target_container_projection
         .get("path")
         .cloned()
-        .unwrap_or_else(|| json!([]));
-    let document_kek_targets = json!({
-        "documentId": doc.document_id,
+        .unwrap_or_else(|| json_arr![]);
+    let document_kek_targets = json_obj! {
+        "documentId": &doc.document_id,
         "documentKeyTargetHash": target_hash,
         "linkSetManifestHash": derived.manifest_hash,
-        "linkedContainerKeyEpochIds": [target_plan.container_key_epoch_id],
-        "linkedContainerManifestHashes": [target_plan.manifest_hash],
-        "targets": [{
-            "containerId": target_plan.container_id,
-            "containerManifestHash": target_plan.manifest_hash,
-            "containerKeyEpochId": target_plan.container_key_epoch_id,
+        "linkedContainerKeyEpochIds": json_arr![&target_plan.container_key_epoch_id],
+        "linkedContainerManifestHashes": json_arr![&target_plan.manifest_hash],
+        "targets": json_arr![json_obj! {
+            "containerId": &target_plan.container_id,
+            "containerManifestHash": &target_plan.manifest_hash,
+            "containerKeyEpochId": &target_plan.container_key_epoch_id,
             "containerKeyEpoch": 1,
         }],
-    });
-    Ok(json!({
-        "documentId": doc.document_id,
+    };
+    Ok(json_obj! {
+        "documentId": &doc.document_id,
         "documentManifest": doc_manifest,
-        "documentManifestHistory": [],
-        "documentContainerManifestHistory": [],
-        "documentManifestContainerPaths": [target_path],
-        "authorizingContainerPaths": [target_container_projection],
-        "linkedContainerPublicPaths": [],
+        "documentManifestHistory": json_arr![],
+        "documentContainerManifestHistory": json_arr![],
+        "documentManifestContainerPaths": json_arr![target_path],
+        "authorizingContainerPaths": json_arr![target_container_projection],
+        "linkedContainerPublicPaths": json_arr![],
         "contentKeyBundle": Value::Object(bundle_obj),
         "documentKekTargets": document_kek_targets,
         "policyEvidence": empty_policy_evidence(),
-    }))
+    })
 }
 
 fn prime_container_with_docs(

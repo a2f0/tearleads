@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use tearleads_client::backup::anchors_terminal::validate_security_incident_identity;
 use tearleads_client::backup::table::{BackupRow, BackupSqlValue};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
@@ -336,7 +334,7 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
 #[test]
 fn security_incident_repository_aggregates_and_matches_backup_identity_validator() {
     let mut conn = open_migrated_db();
-    let mut ev = BTreeMap::new();
+    let mut ev = tearleads_client::ports::StringMap::new();
     ev.insert("b".to_owned(), "2".to_owned());
     ev.insert("a".to_owned(), "1".to_owned());
     let ev_json = serialize_canonical_evidence_hashes(&ev).unwrap();
@@ -464,7 +462,7 @@ fn security_incident_retention_cap_prunes_overflow_and_returns_none_when_new_row
         object_kind: "document".to_owned(),
         object_id: Some(object_id.to_owned()),
         organization_id: None,
-        evidence_hashes: BTreeMap::new(),
+        evidence_hashes: tearleads_client::ports::StringMap::new(),
         detected_at: ts.to_owned(),
         last_detected_at: ts.to_owned(),
         occurrence_count: 1,

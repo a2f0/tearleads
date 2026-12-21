@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use loro::{CommitOptions, LoroDoc};
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_core::canonical::StringMap;
@@ -100,7 +98,7 @@ fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::
     upsert_document_row(
         &doc1,
         "r1",
-        &BTreeMap::from([("value".to_owned(), "ada@example.com".to_owned())]),
+        &StringMap::from([("value".to_owned(), "ada@example.com".to_owned())]),
         &attr,
     )?;
     add_document_attachments(
@@ -125,13 +123,13 @@ fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::
     upsert_document_row(
         &doc2,
         "r1",
-        &BTreeMap::from([("value".to_owned(), "grace@example.com".to_owned())]),
+        &StringMap::from([("value".to_owned(), "grace@example.com".to_owned())]),
         &attr,
     )?;
     upsert_document_row(
         &doc2,
         "r2",
-        &BTreeMap::from([("value".to_owned(), "+1-555-0100".to_owned())]),
+        &StringMap::from([("value".to_owned(), "+1-555-0100".to_owned())]),
         &attr,
     )?;
     add_document_attachments(
@@ -273,7 +271,7 @@ fn build_multi_peer_blame_fixture()
     upsert_document_row(
         &doc_a,
         "row-1",
-        &BTreeMap::from([("title".to_owned(), "Buy milk".to_owned())]),
+        &StringMap::from([("title".to_owned(), "Buy milk".to_owned())]),
         &DocumentRowAttribution {
             user_id: "alice".to_owned(),
             at: "2026-04-01T00:00:00Z".to_owned(),
@@ -293,7 +291,7 @@ fn build_multi_peer_blame_fixture()
     upsert_document_row(
         &doc_b,
         "row-1",
-        &BTreeMap::from([("done".to_owned(), "true".to_owned())]),
+        &StringMap::from([("done".to_owned(), "true".to_owned())]),
         &DocumentRowAttribution {
             user_id: "bob".to_owned(),
             at: "2026-04-01T00:05:00Z".to_owned(),

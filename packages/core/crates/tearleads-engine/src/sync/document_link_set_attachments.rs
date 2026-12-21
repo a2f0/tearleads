@@ -14,7 +14,7 @@ use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use zeroize::Zeroizing;
@@ -104,7 +104,12 @@ fn is_known_to_have_none<S: StoragePort + ?Sized>(
     if row.snapshot_end_version.is_empty() {
         return Ok(false);
     }
-    for id in BTreeSet::from([row.local_id.as_str(), document_id]) {
+    let ids = if row.local_id == document_id {
+        &[row.local_id.as_str()][..]
+    } else {
+        &[row.local_id.as_str(), document_id][..]
+    };
+    for &id in ids {
         if !list_attachment_blob_projections(storage, id)?.is_empty()
             || !list_pending_attachments(storage, id)?.is_empty()
         {
@@ -204,7 +209,7 @@ where
                     let users = listed
                         .iter()
                         .flat_map(|it| collect_missing_attachment_signer_users(it, known));
-                    users.collect::<BTreeSet<_>>().into_iter().collect()
+                    users.collect::<StringSet>().into_vec()
                 };
                 let pinned = unknown(deps.exec.signer_public_keys());
                 warm_pinned_root_signers_from_storage(deps, &pinned)?;

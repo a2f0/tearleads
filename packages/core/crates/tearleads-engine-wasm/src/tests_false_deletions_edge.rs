@@ -237,7 +237,7 @@ fn a_metadata_document_sync_respects_paused_and_unsettled_orgs() {
             .as_mut()
             .unwrap()
             .engine
-            .load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+            .load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
         device.serve();
         assert_eq!(device.checks(), 1, "is_kept={is_kept} {:?}", device.paths());
         assert!(

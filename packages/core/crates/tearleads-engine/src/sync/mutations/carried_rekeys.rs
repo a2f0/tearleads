@@ -256,7 +256,8 @@ pub fn check_unread_people_of_folders<'a>(
     user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
     checkpoints: &RecipientCheckpoints,
 ) -> Result<(), SyncError> {
-    let mut unread = BTreeMap::new();
+    let mut unread: tearleads_core::canonical::StringMap<Vec<String>> =
+        tearleads_core::canonical::StringMap::new();
     for projection in projections {
         let state = read_projection_leaf(projection)?.state;
         let grants = state.get("directGrants").and_then(Value::as_array);
@@ -269,10 +270,11 @@ pub fn check_unread_people_of_folders<'a>(
         ) {
             Err(SyncError::PeopleUnread(people)) => {
                 for (id, states) in people {
-                    let entry = unread.entry(id).or_insert_with(Vec::new);
-                    for state in states {
-                        if !entry.contains(&state) {
-                            entry.push(state);
+                    if let Some(entry) = unread.get_or_insert_default(&id) {
+                        for state in states {
+                            if !entry.contains(&state) {
+                                entry.push(state);
+                            }
                         }
                     }
                 }

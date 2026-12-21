@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{
@@ -122,7 +122,7 @@ fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
 
     let mut engine = test_engine();
     sign_in(&mut engine, &clock);
-    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    engine.load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
     engine.request_metadata_document_sync("ctr".to_owned(), "meta-listed".to_owned());
 
     let mut exec = RecordingExecutor {
@@ -227,7 +227,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
 
     let mut paused = BTreeSet::new();
     paused.insert("org-paused".to_owned());
-    engine.load_organization_pauses(paused, BTreeMap::new());
+    engine.load_organization_pauses(paused, tearleads_core::canonical::StringMap::new());
     assert!(!engine.is_organization_sync_blocked("org-active"));
     assert!(engine.is_organization_sync_blocked("org-paused"));
 
@@ -376,7 +376,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     assert_eq!(exec.synced_attachments, vec!["doc-b"]);
 
     // Unpausing org-paused replays parked doc-p automatically!
-    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    engine.load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
     let r6 = engine
         .step(&mut deps, &mut exec, "2026-04-01T00:00:06Z")
         .unwrap();

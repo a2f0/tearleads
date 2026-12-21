@@ -1,8 +1,6 @@
 //! Unpinned-safe `Members` policy history loader and membership spell scan for
 //! [`super::roster_vouching`].
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
@@ -378,11 +376,10 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut existing: BTreeSet<(String, String)> = tearleads_core::canonical::collect_btree_set(
-        signers
-            .iter()
-            .map(|s| (s.user_id.clone(), s.signing_key_fingerprint.clone())),
-    );
+    let mut existing: tearleads_core::canonical::StringSet = signers
+        .iter()
+        .map(|s| format!("{}\0{}", s.user_id, s.signing_key_fingerprint))
+        .collect();
     for entry in entries {
         let Some(state) = entry.get("state") else {
             continue;
@@ -396,7 +393,8 @@ where
         ) else {
             continue;
         };
-        if existing.contains(&(uid.to_owned(), fp.to_owned())) {
+        let signer_key = format!("{uid}\0{fp}");
+        if existing.contains(&signer_key) {
             continue;
         }
         let Some(pin) = cache.load_pin(storage, client, uid)? else {
@@ -421,7 +419,7 @@ where
             ArtifactSigner::Root => None,
         };
         if let Some(pk) = maybe_pk {
-            let _ = existing.insert((uid.to_owned(), fp.to_owned()));
+            let _ = existing.insert(signer_key);
             signers.push(PrincipalPolicySignerKey {
                 user_id: uid.to_owned(),
                 signing_key_fingerprint: fp.to_owned(),

@@ -245,7 +245,7 @@ pub(in crate::sync) const fn is_local_database_error(err: &SyncError) -> bool {
 
 /// `answer` with `item` as its only result and only the bundles that it names.
 fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
-    let mut named = BTreeSet::new();
+    let mut named = tearleads_core::canonical::StringSet::new();
     collect_strings(item, &mut named);
     let mut part = Map::new();
     for (field, value) in answer.as_object().into_iter().flatten() {
@@ -270,10 +270,10 @@ fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
     part
 }
 
-fn collect_strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
+fn collect_strings(value: &Value, found: &mut tearleads_core::canonical::StringSet) {
     match value {
         Value::String(text) => {
-            let _ = found.insert(text);
+            let _ = found.insert_str(text);
         }
         Value::Array(items) => items.iter().for_each(|item| collect_strings(item, found)),
         Value::Object(fields) => fields

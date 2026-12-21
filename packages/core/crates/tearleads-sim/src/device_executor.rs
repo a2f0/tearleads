@@ -48,7 +48,8 @@ pub struct SimLaneExecutor {
     /// Desired attachment slot intents per document (`doc_id -> intents`).
     pub attachment_intents: BTreeMap<String, Vec<DocumentAttachmentSlotIntent>>,
     /// Removed slots tracked for detach reconciliation (`doc_id -> (slot_id -> state)`).
-    pub removed_slot_states: BTreeMap<String, BTreeMap<String, RemovedSlotDetachState>>,
+    pub removed_slot_states:
+        BTreeMap<String, tearleads_core::canonical::StringMap<RemovedSlotDetachState>>,
     /// Rejected served attachment bindings (`AttachmentContentIdentity.tla`).
     pub rejected_served_bindings: BTreeSet<String>,
     /// Counter of document sync passes completed.

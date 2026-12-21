@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
@@ -91,10 +91,10 @@ fn build_document_authorization<'a>(
     let principal_policies = build_optional_policies(group_policies);
     Ok((
         DocumentWriteAuthorizationEvidence {
-            document_manifest: json!({
+            document_manifest: crate::json_obj! {
                 "manifestHash": manifest_hash,
                 "state": state,
-            }),
+            },
             document_kek_targets: kek_targets.clone(),
             containers,
             chains,
@@ -141,10 +141,10 @@ pub(super) fn build_attachment_document_authorization(
     let state = doc_bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("historical document manifest missing state"))?;
-    base.document_manifest = json!({
+    base.document_manifest = crate::json_obj! {
         "manifestHash": document_manifest_hash,
         "state": state,
-    });
+    };
     base.floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_bundle, &doc_by_hash)?;
     Ok(base)
 }
@@ -284,18 +284,18 @@ fn build_historical_update_authorization(
         .filter_map(|t| t.get("containerKeyEpochId").cloned())
         .collect();
     Ok(DocumentWriteAuthorizationEvidence {
-        document_manifest: json!({
+        document_manifest: crate::json_obj! {
             "manifestHash": access_hash,
             "state": doc_state,
-        }),
-        document_kek_targets: json!({
+        },
+        document_kek_targets: crate::json_obj! {
             "documentId": document_id,
             "linkSetManifestHash": access_hash,
             "documentKeyTargetHash": target_hash,
             "linkedContainerManifestHashes": linked_mh,
             "linkedContainerKeyEpochIds": linked_ke,
             "targets": sorted_targets,
-        }),
+        },
         containers,
         chains,
         authorizing_container_paths: flat_paths,

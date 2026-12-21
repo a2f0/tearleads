@@ -1,7 +1,9 @@
 //! Verified policy snapshots: parsed from a verified history, or read back from
 //! the local cache to author the next policy on top of.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
@@ -96,7 +98,7 @@ pub(super) struct NextGroupPolicy<'a> {
     pub(super) head: &'a PrincipalHeadRef,
     pub(super) encapsulation_public_key: &'a str,
     pub(super) member_user_ids: &'a [String],
-    pub(super) member_identities: BTreeMap<String, String>,
+    pub(super) member_identities: StringMap<String>,
 }
 
 pub(super) fn parse_snapshot_from_summary(
