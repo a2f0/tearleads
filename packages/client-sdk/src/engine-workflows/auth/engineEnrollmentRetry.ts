@@ -179,23 +179,27 @@ function createEnrollmentRetryDriver(ctx: RetryDriverContext) {
     abortAttempt();
     const controller = new AbortController();
     attemptAbort = controller;
-    void runSerializedClientEnrollment(ctx.client, () =>
-      executeEnrollmentRetryAttempt({
-        ...ctx,
-        signal: controller.signal,
-        target,
-      }),
-    ).then((outcome) => {
+    const settle = (retryAgain: boolean) => {
       if (attemptAbort === controller) attemptAbort = null;
       apply({
         maxAttempts: ctx.delays.length,
         nextRequestId: nextRequestId++,
         online: ctx.tearleads.network.online,
         requestId,
-        retryAgain: outcome === "unavailable",
+        retryAgain,
         type: "retry_settled",
       });
-    });
+    };
+    void runSerializedClientEnrollment(ctx.client, () =>
+      executeEnrollmentRetryAttempt({
+        ...ctx,
+        signal: controller.signal,
+        target,
+      }),
+    ).then(
+      (outcome) => settle(outcome === "unavailable"),
+      () => settle(false),
+    );
   };
   const armTimer = (attempt: number, requestId: number) => {
     cancelTimer();

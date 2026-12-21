@@ -20,7 +20,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-async function createRootShell(online = true) {
+async function createRootShell(online = true, logger = quietLogger) {
   const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(7));
   const tearleads = createEngineRuntimeShell({
     apiBaseUrl: API_BASE_URL,
@@ -30,7 +30,7 @@ async function createRootShell(online = true) {
       signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
       signingKeyPair,
     },
-    logger: quietLogger,
+    logger,
     online,
   });
   cleanups.push(() => tearleads.dispose());
@@ -195,9 +195,10 @@ async function setupFailedLoginCase(params: {
   readonly answers: EnrollAnswer[];
   readonly delaysMs: readonly number[];
   readonly expectedError: string;
+  readonly logger?: typeof quietLogger | undefined;
   readonly onEnroll?: () => Promise<void>;
 }) {
-  const tearleads = await createRootShell();
+  const tearleads = await createRootShell(true, params.logger ?? quietLogger);
   const engine = createEnrollmentTestEngine(
     params.answers,
     params.onEnroll ? { onEnroll: params.onEnroll } : undefined,
@@ -323,11 +324,12 @@ describe("bindEngineDeferredEnrollmentRetry", () => {
     expect(engine.enrollCalls).toBe(1);
   });
 
-  test("never retries or enrolls a device that was removed", async () => {
+  test("stops deferred retries when a device is removed, while allowing explicit root-key re-enrollment", async () => {
     const { engine, tearleads } = await setupFailedLoginCase({
       answers: [
         { error: "503 initial", kind: "error", status: 503 },
         { kind: "removed" },
+        { kind: "enrolled" },
       ],
       delaysMs: [10, 10],
       expectedError: "503 initial",
@@ -341,9 +343,51 @@ describe("bindEngineDeferredEnrollmentRetry", () => {
     bounceOnline(tearleads);
     await pause(40);
     expect(engine.enrollCalls).toBe(2);
+    expect(engine.enrollmentStatus).toBe("removed");
 
+    // Explicit root-key sign-in on the removed install still enrolls fresh keys.
     await enrollRoot(engine.client, tearleads);
-    expect(engine.enrollCalls).toBe(2);
+    expect(engine.enrollCalls).toBe(3);
+    expect(engine.enrollmentStatus).toBe("enrolled");
+  });
+
+  test("settles cleanly if an unexpected error escapes a retry attempt", async () => {
+    let failLog = true;
+    const flakyLogger = {
+      ...quietLogger,
+      error: () => {
+        if (!failLog) return;
+        failLog = false;
+        throw new Error("logger exploded");
+      },
+    };
+    const { engine, tearleads } = await setupFailedLoginCase({
+      answers: [
+        { error: "503 #1", kind: "error", status: 503 },
+        { error: "503 #2", kind: "error", status: 503 },
+        { error: "503 #3", kind: "error", status: 503 },
+        { kind: "enrolled" },
+      ],
+      delaysMs: [15],
+      expectedError: "503 #1",
+      logger: flakyLogger,
+    });
+
+    await waitFor(
+      () => engine.enrollCalls === 2,
+      "flaky retry attempt to settle without wedging",
+    );
+    await pause(40);
+
+    // Driver returned to idle, so a subsequent transient failure still retries.
+    await expect(enrollRoot(engine.client, tearleads)).rejects.toThrow(
+      "503 #3",
+    );
+    await waitFor(
+      () => engine.enrollmentStatus === "enrolled",
+      "subsequent enrollment retry after unexpected failure",
+    );
+    expect(engine.enrollCalls).toBe(4);
   });
 
   test("cancels pending retries on logout", async () => {

@@ -27,15 +27,13 @@ import {
   clearDeferredEnrollmentNeeded,
   isEnrollmentCurrentForHead,
   reportDeferredEnrollmentNeeded,
-  runSerializedClientEnrollment,
+  runDeduplicatedRootLoginEnrollment,
 } from "./engineEnrollmentRetryBus";
 import { isRetryableEnrollmentError } from "./engineEnrollmentRetryMachine";
 import {
   buildRenewedSessionContext,
   settleEngineRenewal,
 } from "./engineSessionRenewal";
-
-const rootLoginEnrollmentInFlight = new WeakMap<EngineClient, Promise<void>>();
 
 export type EngineLoginKeyResolution =
   | { readonly mode: "enrolled"; readonly userId: string | null }
@@ -394,10 +392,8 @@ export async function ensureRootLoginDeviceEnrolled(input: {
   const token = readNonEmptyString(readRecordField(input.data, "token"));
   const rootKeys = buildRootKeysFromIdentity(input.tearleads.identity);
   if (!apiOrigin || !userId || !token || !rootKeys) return;
-  const inFlight = rootLoginEnrollmentInFlight.get(input.client);
-  if (inFlight) return inFlight;
 
-  const run = runSerializedClientEnrollment(input.client, async () => {
+  return runDeduplicatedRootLoginEnrollment(input.client, async () => {
     const existing = await input.client
       .dispatch({
         identityTrustDomain: apiOrigin,
@@ -407,10 +403,6 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       .catch(() => null);
     const enrollment =
       existing?.kind === "deviceEnrollment" ? existing.enrollment : null;
-    if (enrollment?.status === "removed") {
-      clearDeferredEnrollmentNeeded(input.client, userId);
-      return;
-    }
     const serverHeadHash = readNonEmptyString(
       readRecordField(input.data, "userDeviceHeadStateHash"),
     );
@@ -437,11 +429,5 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       token,
       userId,
     });
-  }).finally(() => {
-    if (rootLoginEnrollmentInFlight.get(input.client) === run) {
-      rootLoginEnrollmentInFlight.delete(input.client);
-    }
   });
-  rootLoginEnrollmentInFlight.set(input.client, run);
-  return run;
 }
