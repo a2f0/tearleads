@@ -17,7 +17,8 @@
 #
 # Pass --skip-terraform when a caller already prepared storage, the database,
 # the edge hostnames, and the website and metrics domains.
-# Pass --without-reviews to deploy metrics without the external reviews summary.
+# Pass --without-reviews, --without-ci, --without-delivery, or
+# --without-nightly-probes to deploy metrics without specific external feeds.
 set -euo pipefail
 
 TIER="${1:-}"
@@ -33,26 +34,31 @@ case "$TIER" in
     TIER_PASCAL="Production"
     ;;
   *)
-    echo "Usage: $0 <staging|prod> [--skip-terraform] [--without-reviews]" >&2
+    echo "Usage: $0 <staging|prod> [--skip-terraform] [--without-reviews] [--without-ci] [--without-delivery] [--without-nightly-probes]" >&2
     exit 1
     ;;
 esac
 
 for name in $(git rev-parse --local-env-vars); do unset "$name"; done
 REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+# shellcheck source=packages/metrics/scripts/externalFeeds.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/packages/metrics/scripts/externalFeeds.sh"
+metrics_feeds_init
 
 SKIP_TERRAFORM=false
-WITHOUT_REVIEWS=false
-VERIFIED_SUMMARY=""
 
 usage() {
   cat <<USAGE
-Usage: deploy${TIER_PASCAL}.sh [--skip-terraform] [--without-reviews]
+Usage: deploy${TIER_PASCAL}.sh [--skip-terraform] [--without-reviews] [--without-ci] [--without-delivery] [--without-nightly-probes]
 
 Options:
-  --skip-terraform   Skip every Terraform apply (storage, database, edge, and website domains); Workers and assets still deploy.
-  --without-reviews  Deploy metrics without the optional external agent-reviews summary.
-  -h, --help         Show this help and exit.
+  --skip-terraform          Skip every Terraform apply (storage, database, edge, and website domains); Workers and assets still deploy.
+  --without-reviews         Deploy metrics without the optional external agent-reviews summary.
+  --without-ci              Deploy metrics without the optional external CI timings summary.
+  --without-delivery        Deploy metrics without the optional external delivery summary.
+  --without-nightly-probes  Deploy metrics without the optional external nightly-probes summary.
+  -h, --help                Show this help and exit.
 
 Configured Sentry source maps are handled by the API and app-web deploy steps.
 Map upload failures stop publication for both the API and web app.
@@ -60,22 +66,13 @@ USAGE
 }
 
 while [[ $# -gt 0 ]]; do
+  if metrics_feeds_try_arg true "$@"; then
+    shift "$METRICS_FEED_SHIFT"
+    continue
+  fi
   case "$1" in
     --skip-terraform)
       SKIP_TERRAFORM=true
-      shift
-      ;;
-    --without-reviews)
-      WITHOUT_REVIEWS=true
-      shift
-      ;;
-    --verified-reviews-summary)
-      shift
-      if [[ $# -eq 0 || -z "$1" ]]; then
-        echo "ERROR: --verified-reviews-summary requires a path." >&2
-        exit 1
-      fi
-      VERIFIED_SUMMARY="$1"
       shift
       ;;
     -h | --help)
@@ -97,9 +94,7 @@ if ! git -c core.fsmonitor=false -C "$REPO_ROOT" --git-dir=.git rev-parse --veri
   exit 1
 fi
 
-if [[ "$WITHOUT_REVIEWS" == false && -z "$VERIFIED_SUMMARY" ]]; then
-  VERIFIED_SUMMARY="$("${REPO_ROOT}/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
-fi
+metrics_feeds_preflight "$REPO_ROOT"
 
 # shellcheck source=scripts/lib/stepTimings.sh
 # shellcheck disable=SC1091
@@ -133,11 +128,8 @@ step_timings_run "api-verify" "${REPO_ROOT}/packages/api/scripts/verifyApi.sh" "
 
 METRICS_ARGS=()
 if [[ "$SKIP_TERRAFORM" == true ]]; then METRICS_ARGS+=(--skip-terraform); fi
-if [[ "$WITHOUT_REVIEWS" == true ]]; then
-  METRICS_ARGS+=(--without-reviews)
-elif [[ -n "$VERIFIED_SUMMARY" ]]; then
-  METRICS_ARGS+=(--verified-reviews-summary "$VERIFIED_SUMMARY")
-fi
+metrics_feeds_build_args
+METRICS_ARGS+=("${METRICS_FEED_ARGS[@]+"${METRICS_FEED_ARGS[@]}"}")
 if [[ "$SKIP_TERRAFORM" == true ]]; then
   step_timings_run "website" "${REPO_ROOT}/scripts/deploy/deploy${TIER_PASCAL}Website.sh" --skip-terraform
 else

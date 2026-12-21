@@ -310,8 +310,10 @@ full deploy; production only checks that they are already provisioned.
 [`scripts/deploy/deployEverything.sh`](../../scripts/deploy/deployEverything.sh)
 and
 [`scripts/release/uploadAllReleases.sh`](../../scripts/release/uploadAllReleases.sh),
-preflight a fresh external agent-reviews summary before running any step; pass
-`--without-reviews` to deploy metrics without that tab.
+preflight fresh external metrics feeds (`reviews`, `ci`, and `delivery`, plus
+`nightly-probes` when present) before running any step; pass
+`--without-reviews`, `--without-ci`, `--without-delivery`, or
+`--without-nightly-probes` to deploy metrics without specific feeds.
 [`packages/api/scripts/deployApi.sh`](../../packages/api/scripts/deployApi.sh)
 migrates with the PlanetScale migration login, syncs the Worker secrets from the
 Terraform outputs and the `.secrets/<tier>/` env files, and publishes with the

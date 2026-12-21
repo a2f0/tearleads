@@ -10,27 +10,33 @@ set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+# shellcheck source=packages/metrics/scripts/externalFeeds.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/packages/metrics/scripts/externalFeeds.sh"
+metrics_feeds_init
 
 usage() {
   cat <<USAGE
-Usage: $(basename "$0") [--without-reviews]
+Usage: $(basename "$0") [--without-reviews] [--without-ci] [--without-delivery] [--without-nightly-probes]
 
 Deploys and publishes every staging target before promoting the same release
 to production. Terraform, Workers, and both native stores are included.
 
 Options:
-  --without-reviews  Deploy metrics without the optional external agent-reviews summary.
-  -h, --help         Show this help and exit.
+  --without-reviews         Deploy metrics without the optional external agent-reviews summary.
+  --without-ci              Deploy metrics without the optional external CI timings summary.
+  --without-delivery        Deploy metrics without the optional external delivery summary.
+  --without-nightly-probes  Deploy metrics without the optional external nightly-probes summary.
+  -h, --help                Show this help and exit.
 USAGE
 }
 
-WITHOUT_REVIEWS=false
 while [[ $# -gt 0 ]]; do
+  if metrics_feeds_try_arg false "$@"; then
+    shift "$METRICS_FEED_SHIFT"
+    continue
+  fi
   case "$1" in
-    --without-reviews)
-      WITHOUT_REVIEWS=true
-      shift
-      ;;
     -h | --help)
       usage
       exit 0
@@ -45,10 +51,7 @@ done
 
 cd "$REPO_ROOT"
 
-VERIFIED_SUMMARY=""
-if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  VERIFIED_SUMMARY="$("$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
-fi
+metrics_feeds_preflight "$REPO_ROOT"
 
 # shellcheck source=scripts/lib/stepTimings.sh
 # shellcheck disable=SC1091
@@ -58,12 +61,8 @@ step_timings_reset
 echo "=== Tearleads Everything Deployment ==="
 echo ""
 
-TIER_ARGS=()
-if [[ "$WITHOUT_REVIEWS" == true ]]; then
-  TIER_ARGS+=(--without-reviews)
-else
-  TIER_ARGS+=(--verified-reviews-summary "$VERIFIED_SUMMARY")
-fi
+metrics_feeds_build_args
+TIER_ARGS=("${METRICS_FEED_ARGS[@]+"${METRICS_FEED_ARGS[@]}"}")
 
 step_timings_run "deploy-staging" "$SCRIPT_DIR/deployStaging.sh" "${TIER_ARGS[@]+"${TIER_ARGS[@]}"}"
 step_timings_run "ios-staging" "$SCRIPT_DIR/../release/uploadIosStagingRelease.sh"

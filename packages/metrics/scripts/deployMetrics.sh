@@ -3,50 +3,36 @@
 set -euo pipefail
 
 TIER="${1:-}"
-case "$TIER" in staging | prod) shift ;; *) echo "Usage: $0 <staging|prod> [--skip-terraform] [--dry-run] [--without-reviews]" >&2; exit 1 ;; esac
+case "$TIER" in staging | prod) shift ;; *) echo "Usage: $0 <staging|prod> [--skip-terraform] [--dry-run] [--without-reviews] [--without-ci] [--without-delivery] [--without-nightly-probes]" >&2; exit 1 ;; esac
+
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
+# shellcheck source=packages/metrics/scripts/externalFeeds.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/packages/metrics/scripts/externalFeeds.sh"
+metrics_feeds_init
+
 SKIP_TERRAFORM=false
-WITHOUT_REVIEWS=false
-VERIFIED_SUMMARY=""
 WRANGLER_ARGS=()
 TERRAFORM_ARGS=(apply -auto-approve)
 while [[ $# -gt 0 ]]; do
+  if metrics_feeds_try_arg true "$@"; then
+    shift "$METRICS_FEED_SHIFT"
+    continue
+  fi
   case "$1" in
     --skip-terraform) SKIP_TERRAFORM=true ;;
     --dry-run) WRANGLER_ARGS=(--dry-run); TERRAFORM_ARGS=(plan) ;;
-    --without-reviews) WITHOUT_REVIEWS=true ;;
-    --verified-reviews-summary)
-      shift
-      [[ $# -gt 0 && -n "$1" ]] || { echo "ERROR: --verified-reviews-summary requires a path." >&2; exit 1; }
-      VERIFIED_SUMMARY="$1"
-      ;;
     *) echo "ERROR: Unsupported metrics deployment argument: $1" >&2; exit 1 ;;
   esac
   shift
 done
 
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
 # shellcheck source=../../../terraform/scripts/common.sh
 # shellcheck disable=SC1091
 source "$REPO_ROOT/terraform/scripts/common.sh"
 
-if [[ "$WITHOUT_REVIEWS" == true ]]; then
-  unset REVIEWS_SUMMARY_PATH REVIEWS_SUMMARY_MAX_AGE_HOURS
-elif [[ -n "$VERIFIED_SUMMARY" ]]; then
-  if [[ ! -s "$VERIFIED_SUMMARY" ]]; then
-    echo "ERROR: Preflighted reviews summary is missing or empty: $VERIFIED_SUMMARY" >&2
-    exit 1
-  fi
-  VERIFIED_SUMMARY="$(CDPATH='' cd -P -- "$(dirname -- "$VERIFIED_SUMMARY")" && pwd -P)/$(basename -- "$VERIFIED_SUMMARY")"
-  bun "$REPO_ROOT/packages/metrics/scripts/validateReviewsSummary.ts" "$VERIFIED_SUMMARY"
-  export REVIEWS_SUMMARY_PATH="$VERIFIED_SUMMARY"
-  unset REVIEWS_SUMMARY_MAX_AGE_HOURS
-else
-  MAX_AGE_HOURS="${REVIEWS_SUMMARY_MAX_AGE_HOURS:-36}"
-  SUMMARY_FILE="$("$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
-  export REVIEWS_SUMMARY_PATH="$SUMMARY_FILE"
-  export REVIEWS_SUMMARY_MAX_AGE_HOURS="$MAX_AGE_HOURS"
-fi
+metrics_feeds_prepare_env "$REPO_ROOT"
 
 load_secrets_env "$TIER"
 validate_cloudflare_env
