@@ -1,9 +1,10 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 
 export class PendingPrincipalMutationError extends Error {
-  constructor() {
+  constructor(options?: ErrorOptions) {
     super(
       "Resolve the pending principal mutation or explicitly abandon its retry before submitting another",
+      options,
     );
     this.name = "PendingPrincipalMutationError";
   }

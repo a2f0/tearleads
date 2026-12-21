@@ -91,9 +91,16 @@ test("submitEngineGroupCommit maps Rust pending-journal conflict errors to Pendi
     serverMayHaveCommitted: false,
   });
 
-  await expect(
-    submitEngineGroupCommit(client, dummyCommitInput, "fallback"),
-  ).rejects.toBeInstanceOf(PendingPrincipalMutationError);
+  const caught = await submitEngineGroupCommit(
+    client,
+    dummyCommitInput,
+    "fallback",
+  ).catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(PendingPrincipalMutationError);
+  expect((caught as PendingPrincipalMutationError).cause).toBeInstanceOf(Error);
+  expect(
+    ((caught as PendingPrincipalMutationError).cause as Error).message,
+  ).toContain("pending principal mutation journal already exists");
 });
 
 test("submitEngineGroupCommit maps Rust outcome_unknown payloads to PrincipalMutationOutcomeUnknownError", async () => {

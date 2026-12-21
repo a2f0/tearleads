@@ -6,7 +6,7 @@ import {
   PrincipalMutationOutcomeUnknownError,
   UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
-import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflows";
+import { isRemoteWorkflowOutcomeAmbiguous } from "@tearleads/client-sdk/engine-workflows";
 import { groupSignedName } from "../labels";
 
 interface RevokeGrantErrorContext {
@@ -37,12 +37,6 @@ function isPolicyJournalError(
     error instanceof PendingPrincipalMutationError ||
     error instanceof PrincipalMutationOutcomeUnknownError ||
     error instanceof UnreadablePrincipalMutationError
-  );
-}
-
-function serverMayHaveCommitted(error: unknown): boolean {
-  return (
-    error instanceof EngineRemoteWorkflowError && error.serverMayHaveCommitted
   );
 }
 
@@ -102,7 +96,7 @@ export function formatRevokeGrantError(
     return error.message;
   }
 
-  const uncertain = serverMayHaveCommitted(error);
+  const uncertain = isRemoteWorkflowOutcomeAmbiguous(error);
   const suffix = uncertain
     ? "may still have access to this folder. Refresh to check, or try again."
     : "still has access to this folder. Try again.";

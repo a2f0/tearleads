@@ -10,7 +10,11 @@ import {
   PrincipalMutationOutcomeUnknownError,
   UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
-import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflows";
+import {
+  EngineLostError,
+  EngineRemoteWorkflowError,
+  WorkflowTimeoutError,
+} from "@tearleads/client-sdk/engine-workflows";
 import {
   act,
   cleanup,
@@ -239,27 +243,32 @@ for (const journalError of [
   });
 }
 
-test("ambiguous remote workflow failures warn that the target may still have access", async () => {
-  const ambiguous = new EngineRemoteWorkflowError("HTTP 503", {
+for (const ambiguous of [
+  new EngineRemoteWorkflowError("HTTP 503", {
     operation: "revoke",
     serverMayHaveCommitted: true,
     status: 503,
-  });
-  const harness = createHarness({
-    revokeGrant: async () => {
-      throw ambiguous;
-    },
-  });
+  }),
+  new WorkflowTimeoutError("revoke", 30_000),
+  new EngineLostError("The engine was replaced."),
+]) {
+  test(`ambiguous ${ambiguous.name} warns that the target may still have access`, async () => {
+    const harness = createHarness({
+      revokeGrant: async () => {
+        throw ambiguous;
+      },
+    });
 
-  await act(async () => {
-    await harness.revokeGrant(bobGrant);
-  });
+    await act(async () => {
+      await harness.revokeGrant(bobGrant);
+    });
 
-  expect(harness.error).toBe(
-    "Bob may still have access to this folder. Refresh to check, or try again.",
-  );
-  expect(harness.capturedErrors).toEqual([ambiguous]);
-});
+    expect(harness.error).toBe(
+      "Bob may still have access to this folder. Refresh to check, or try again.",
+    );
+    expect(harness.capturedErrors).toEqual([ambiguous]);
+  });
+}
 
 test("failed grant revocation ignores stale scopes and clears after a successful retry", async () => {
   let active = true;

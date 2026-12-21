@@ -4,7 +4,11 @@ import {
   PrincipalMutationOutcomeUnknownError,
   UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
-import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflows";
+import {
+  EngineLostError,
+  EngineRemoteWorkflowError,
+  WorkflowTimeoutError,
+} from "@tearleads/client-sdk/engine-workflows";
 import {
   makeDirectoryUser,
   makeGrant,
@@ -194,4 +198,19 @@ test("uses uncertain copy when EngineRemoteWorkflowError indicates the server ma
   ).toBe(
     "This group may still have access to this folder. Refresh to check, or try again.",
   );
+
+  for (const droppedError of [
+    new WorkflowTimeoutError("revoke", 30_000),
+    new EngineLostError("The engine was replaced."),
+  ]) {
+    expect(
+      formatRevokeGrantError(
+        makeGrant(),
+        { profileDisplayNamesByUserId: new Map([["user-bob", "Bob"]]) },
+        droppedError,
+      ),
+    ).toBe(
+      "Bob may still have access to this folder. Refresh to check, or try again.",
+    );
+  }
 });

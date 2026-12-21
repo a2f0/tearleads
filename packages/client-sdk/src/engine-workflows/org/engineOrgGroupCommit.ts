@@ -50,7 +50,7 @@ export async function submitEngineGroupCommit(
       error instanceof Error &&
       error.message.toLowerCase().includes(PENDING_JOURNAL_CONFLICT_MARKER)
     ) {
-      throw new PendingPrincipalMutationError();
+      throw new PendingPrincipalMutationError({ cause: error });
     }
     throw error;
   }
