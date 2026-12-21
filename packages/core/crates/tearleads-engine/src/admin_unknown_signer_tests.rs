@@ -16,11 +16,10 @@ use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
 };
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
-use crate::admin::roster_vouching::RosterRecipientAdmission;
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, DAVE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
-    add_member, init_group, run_verify,
+    add_member, init_group,
 };
 use crate::admin_roster_vouching_tests::founded_by;
 use crate::sync::SyncError;
@@ -29,20 +28,20 @@ use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 /// Somebody whom the server made up altogether.
-const MALLORY: &str = "99999999-9999-4999-8999-999999999999";
+pub(crate) const MALLORY: &str = "99999999-9999-4999-8999-999999999999";
 
 /// Alice founded the organization, made Eve an admin, and added Dave.
-struct People {
-    alice: RosterUser,
-    eve: RosterUser,
+pub(crate) struct People {
+    pub(crate) alice: RosterUser,
+    pub(crate) eve: RosterUser,
     /// Eve's ID with keys of the server. What others have signed about Eve stays as it is.
-    invented_eve: RosterUser,
-    dave: RosterUser,
-    mallory: RosterUser,
+    pub(crate) invented_eve: RosterUser,
+    pub(crate) dave: RosterUser,
+    pub(crate) mallory: RosterUser,
 }
 
 impl People {
-    fn new(rng: &mut TestRng) -> Self {
+    pub(crate) fn new(rng: &mut TestRng) -> Self {
         let eve = RosterUser::create(rng, EVE);
         Self {
             alice: RosterUser::create(rng, ALICE),
@@ -58,11 +57,11 @@ impl People {
 
     /// A server that shows a group whose last change, the arrival of Mallory, is signed by
     /// `signer`, and the hash of the group's last state.
-    fn served(&self, group_id: &str, signer: &RosterUser) -> (MockRosterHttp, String) {
+    pub(crate) fn served(&self, group_id: &str, signer: &RosterUser) -> (MockRosterHttp, String) {
         self.served_with_signer(group_id, signer, false)
     }
 
-    fn served_with_signer(
+    pub(crate) fn served_with_signer(
         &self,
         group_id: &str,
         signer: &RosterUser,
@@ -136,7 +135,10 @@ impl People {
 
     /// Alice adds Eve to `Admins` (NOT `Members`) and adds Dave to `Members`.
     /// Then `signer` signs `Members` v3 adding Mallory via `externalAuthority = Admins v2`.
-    fn served_external_authority(&self, signer: &RosterUser) -> (MockRosterHttp, String) {
+    pub(crate) fn served_external_authority(
+        &self,
+        signer: &RosterUser,
+    ) -> (MockRosterHttp, String) {
         let Self {
             alice, eve, dave, ..
         } = self;
@@ -195,23 +197,29 @@ impl People {
     }
 }
 
-struct Device {
-    storage: NativeSqliteConnection,
+pub(crate) struct Device {
+    pub(crate) storage: NativeSqliteConnection,
     _dir: TempTestDir,
 }
 
 impl Device {
-    /// Alice's device, which knows nobody else.
-    fn of(alice: &RosterUser) -> Self {
-        let dir = TempTestDir::new("unknown-signer");
-        let mut storage = open_chacha_db(&dir, "engine.db", 0x11);
-        let pin = alice.pin(IdentityPinProvenance::Link);
-        let _ = upsert_trusted_user_identity_pin(&mut storage, &pin).unwrap();
+    /// Device with no pre-existing identity pins at all (caller key supplied only via `signers`).
+    pub(crate) fn unpinned() -> Self {
+        let dir = TempTestDir::new("unknown-signer-unpinned");
+        let storage = open_chacha_db(&dir, "engine.db", 0x11);
         Self { storage, _dir: dir }
     }
 
+    /// Alice's device, which knows nobody else.
+    pub(crate) fn of(alice: &RosterUser) -> Self {
+        let mut device = Self::unpinned();
+        let pin = alice.pin(IdentityPinProvenance::Link);
+        let _ = upsert_trusted_user_identity_pin(&mut device.storage, &pin).unwrap();
+        device
+    }
+
     /// The signing key that the device has stored for a user.
-    fn stored_key(&mut self, user_id: &str) -> Option<String> {
+    pub(crate) fn stored_key(&mut self, user_id: &str) -> Option<String> {
         get_trusted_user_identity_pin(&mut self.storage, ORIGIN, user_id)
             .unwrap()
             .map(|pin| pin.signing_key_fingerprint)
@@ -227,8 +235,6 @@ impl Device {
     }
 
     /// Reads Admins sending only the caller's own signer key (no directory users).
-    /// `PolicyHistoryReadStep` itself resolves unknown signers into memory, checks
-    /// them against authorizing projections, and commits them with the checkpoint.
     fn opens_admins(
         &mut self,
         (http, head): &mut (MockRosterHttp, String),
@@ -268,7 +274,7 @@ fn signer_key(user: &RosterUser) -> PrincipalPolicySignerKey {
     }
 }
 
-fn key_of(user: &RosterUser) -> String {
+pub(crate) fn key_of(user: &RosterUser) -> String {
     user.pin(IdentityPinProvenance::Observed)
         .signing_key_fingerprint
 }
@@ -332,167 +338,46 @@ fn device_signed_unpinned_admin_opens_and_rejects_invented_identity() {
     assert_eq!(device.stored_key(EVE), Some(key_of(eve)));
 }
 
-/// Alice vouches for Dave. Nothing in that says who Eve is, who signed the last change.
+/// A caller-supplied root signer (not yet pinned in SQLite) who signs genesis with
+/// their root key and a successor with an enrolled device key MUST succeed when the
+/// server serves their real identity and fail with `Keying` when it substitutes another.
 #[test]
-fn vouching_for_a_recipient_stores_no_admin_whom_others_name_differently() {
-    let people = People::new(&mut TestRng(70));
-    let mut device = Device::of(&people.alice);
-    let (mut http, head) = people.served(MEMBER_GRP, &people.invented_eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    );
-    assert!(matches!(checked, Err(SyncError::Keying(_))), "{checked:?}");
-    assert_eq!(
-        device.stored_key(EVE),
-        None,
-        "invented key {}, {checked:?}",
-        key_of(&people.invented_eve)
-    );
-}
-
-#[test]
-fn vouching_for_a_recipient_stores_the_admins_who_signed() {
-    let people = People::new(&mut TestRng(70));
-    let mut device = Device::of(&people.alice);
-    let (mut http, head) = people.served(MEMBER_GRP, &people.eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    )
-    .unwrap();
-    assert!(matches!(
-        checked,
-        RosterRecipientAdmission::RosterVouched { .. }
-    ));
-    assert_eq!(device.stored_key(EVE), Some(key_of(&people.eve)));
-}
-
-/// An external-authority admin (in `Admins`, not in `Members`) whose keys differ from
-/// what `Admins` commits MUST NOT be accepted or pinned when vouching for Dave!
-#[test]
-fn vouching_for_a_recipient_stores_no_external_authority_admin_whom_admins_names_differently() {
-    let people = People::new(&mut TestRng(75));
-    let mut device = Device::of(&people.alice);
-    let (mut http, head) = people.served_external_authority(&people.invented_eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    );
-    assert!(matches!(checked, Err(SyncError::Keying(_))), "{checked:?}");
-    assert_eq!(device.stored_key(EVE), None);
-    assert_eq!(device.stored_key(DAVE), None);
-}
-
-#[test]
-fn vouching_for_a_recipient_stores_real_external_authority_admin() {
-    let people = People::new(&mut TestRng(75));
-    let mut device = Device::of(&people.alice);
-    let (mut http, head) = people.served_external_authority(&people.eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    )
-    .unwrap();
-    assert!(matches!(
-        checked,
-        RosterRecipientAdmission::RosterVouched { .. }
-    ));
-    assert_eq!(device.stored_key(EVE), Some(key_of(&people.eve)));
-    assert_eq!(device.stored_key(DAVE), Some(key_of(&people.dave)));
-}
-
-/// If a failed initial `read_members` attempt stages an unpinned signer from a forged
-/// `explicit_members_state_hash`, retrying via `read_members_again` MUST forget that
-/// signer and NEVER commit their pin!
-#[test]
-fn vouching_for_a_recipient_forgets_signers_staged_during_failed_first_read() {
-    let people = People::new(&mut TestRng(76));
-    let People {
-        alice,
-        dave,
-        mallory,
-        ..
-    } = &people;
-    let rng = &mut TestRng(77);
-    let founder = alice.root_signer();
-    let a1 = init_group(rng, &founder, ADMIN_GRP, alice);
-    let m1 = init_group(rng, &founder, MEMBER_GRP, alice);
-    let m2 = add_member(
+fn caller_supplied_unpinned_root_signer_can_follow_own_device_signed_successor() {
+    let people = People::new(&mut TestRng(78));
+    let alice = &people.alice;
+    let dave = &people.dave;
+    let fake_alice = RosterUser::create(&mut TestRng(79), ALICE);
+    let rng = &mut TestRng(80);
+    let v1 = init_group(rng, &alice.root_signer(), ADMIN_GRP, alice);
+    let dev_id = alice.device_signer_id();
+    let dev_signer = PrincipalSigner {
+        device_id: &dev_id,
+        signing_public_key: &alice.device_sig_pk,
+        signing_secret_key: &alice.device_sig_sk,
+        ..alice.root_signer()
+    };
+    let v2 = add_member(
         rng,
-        &founder,
-        &m1,
+        &dev_signer,
+        &v1,
         &[(alice, "admin")],
         (dave, "member"),
         &alice.enc_sk,
     );
-    let org = founded_by(rng, alice, [&a1, &m2]);
-    // Forged Members history signed by Mallory (self-signed v1), NOT in org directory.
-    let forged = init_group(rng, &mallory.root_signer(), MEMBER_GRP, mallory);
+    let mut forged = MockRosterHttp::new();
+    forged.register_user(&fake_alice);
+    forged.register_policy("group", ADMIN_GRP, &[&v1, &v2]);
+    let mut device = Device::unpinned();
+    let err = device.opens_admins(&mut (forged, v2.head.state_hash.clone()), alice);
+    assert!(matches!(err, Err(SyncError::Keying(_))), "{err:?}");
+    assert_eq!(device.stored_key(ALICE), None);
 
-    let mut http = MockRosterHttp::new();
-    for user in [alice, dave, mallory] {
-        http.register_user(user);
-    }
-    http.register_policy("organization", ORG_ID, &[&org]);
-    http.register_policy("group", ADMIN_GRP, &[&a1]);
-    http.register_policy("group", MEMBER_GRP, &[&forged]);
-    http.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
-
-    let mut device = Device::of(alice);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&forged.head.state_hash),
-    )
-    .unwrap();
-    assert!(matches!(
-        checked,
-        RosterRecipientAdmission::RosterVouched { .. }
-    ));
-    assert_eq!(device.stored_key(DAVE), Some(key_of(dave)));
-    assert_eq!(
-        device.stored_key(MALLORY),
-        None,
-        "forged signer from failed first attempt must not be pinned"
-    );
-}
-
-/// A key is only sealed for a recipient whom the vouching has admitted.
-#[test]
-fn a_made_up_admin_vouches_for_nobody() {
-    let people = People::new(&mut TestRng(70));
-    let mut device = Device::of(&people.alice);
-    let (mut http, head) = people.served(MEMBER_GRP, &people.invented_eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        MALLORY,
-        Some(MEMBER_GRP),
-        Some(&head),
-    );
-    assert!(
-        !matches!(
-            checked,
-            Ok(RosterRecipientAdmission::Verified { .. }
-                | RosterRecipientAdmission::RosterVouched { .. })
-        ),
-        "{checked:?}"
-    );
-    assert_eq!(device.stored_key(MALLORY), None);
-    assert_eq!(device.stored_key(EVE), None);
+    let mut honest = MockRosterHttp::new();
+    honest.register_user(alice);
+    honest.register_policy("group", ADMIN_GRP, &[&v1, &v2]);
+    let members = device
+        .opens_admins(&mut (honest, v2.head.state_hash), alice)
+        .unwrap();
+    assert!(members.iter().any(|id| id == DAVE), "{members:?}");
+    assert_eq!(device.stored_key(ALICE), Some(key_of(alice)));
 }

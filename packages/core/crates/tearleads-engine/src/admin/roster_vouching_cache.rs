@@ -302,10 +302,13 @@ where
             continue;
         };
         let signer_key = dedup_key(uid, fp);
-        if existing.contains(&signer_key) {
-            continue;
-        }
-        let Some(pin) = cache.load_pin(storage, client, uid)? else {
+        let already_known = existing.contains(&signer_key);
+        let pin = if already_known {
+            cache.known_pin(storage, uid)?
+        } else {
+            cache.load_pin(storage, client, uid)?
+        };
+        let Some(pin) = pin else {
             continue;
         };
         if pin.provenance < IdentityPinProvenance::Link {
@@ -333,6 +336,9 @@ where
                     assert_identity_commitment(cache.api_origin(), member, &pin)?;
                 }
             }
+        }
+        if already_known {
+            continue;
         }
         let maybe_pk = match parse_artifact_signer(dev_id) {
             ArtifactSigner::Root if pin.signing_key_fingerprint == fp => {

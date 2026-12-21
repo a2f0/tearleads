@@ -340,28 +340,25 @@ impl PolicyHistoryReadStep {
         check_held_signer_identities(
             &walk.held,
             &walk.state.leaf_entries,
+            &self.read.signers,
             self.read.external_authority.as_ref(),
         )?;
         let Some(next) = page.next_after_version else {
             return self.finish(storage, now_iso, *walk, page);
         };
+        let kind = match self.read.source {
+            PolicyHistorySource::Principal { .. } => "principal",
+            PolicyHistorySource::Projection { .. } => "projection",
+        };
         if next <= walk.after_version {
-            return Err(SyncError::protocol(match self.read.source {
-                PolicyHistorySource::Principal { .. } => "principal history cursor did not advance",
-                PolicyHistorySource::Projection { .. } => {
-                    "projection history cursor did not advance"
-                }
-            }));
+            return Err(SyncError::Protocol(format!(
+                "{kind} history cursor did not advance"
+            )));
         }
         if walk.state.pages_fetched >= MAX_HISTORY_PAGES {
-            return Err(SyncError::protocol(match self.read.source {
-                PolicyHistorySource::Principal { .. } => {
-                    "principal policy history exceeded maximum page cap"
-                }
-                PolicyHistorySource::Projection { .. } => {
-                    "projection policy history exceeded maximum page cap"
-                }
-            }));
+            return Err(SyncError::Protocol(format!(
+                "{kind} policy history exceeded maximum page cap"
+            )));
         }
         walk.after_version = next;
         Ok(self.request_page(walk))
@@ -389,6 +386,7 @@ impl PolicyHistoryReadStep {
         check_held_signer_identities(
             &walk.held,
             &walk.state.leaf_entries,
+            &read.signers,
             read.external_authority.as_ref(),
         )?;
         let checkpoint = pin_principal_policy_owner(

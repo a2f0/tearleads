@@ -45,6 +45,7 @@ enum ActiveWarmup {
 pub(super) struct SignerWarmup {
     pub(super) page: VerifiedPageSlice,
     remaining: VecDeque<String>,
+    needs_devices: StringSet,
     active: Option<ActiveWarmup>,
 }
 
@@ -71,9 +72,11 @@ impl SignerWarmup {
             warmed_users,
             external_authority,
         );
+        let needs_devices = device_signed_users(prior_entries, &page.entries);
         Self {
             page,
             remaining,
+            needs_devices,
             active: None,
         }
     }
@@ -99,7 +102,7 @@ impl SignerWarmup {
             }
             if let Some(pos) = held.iter().position(|p| p.user_id() == user_id) {
                 if held.get(pos).is_some_and(UnstoredIdentity::has_devices)
-                    || !needs_device_chain(&self.page.entries, &user_id)
+                    || !self.needs_devices.contains(&user_id)
                 {
                     continue;
                 }
@@ -163,7 +166,7 @@ impl SignerWarmup {
                     };
                     let person = UnstoredIdentity::served(api_origin, &user_id, &body, now_iso)?;
                     push_signer(signers, person.root_signer_key());
-                    if needs_device_chain(&self.page.entries, &user_id) {
+                    if self.needs_devices.contains(&user_id) {
                         let _ = warmed_users.insert(user_id.clone());
                         let pager = DeviceChainPager::new(&user_id, 0);
                         let path = pager.path();
@@ -249,19 +252,19 @@ fn push_signer(signers: &mut Vec<PrincipalPolicySignerKey>, key: PrincipalPolicy
     }
 }
 
-fn needs_device_chain(entries: &[Value], user_id: &str) -> bool {
-    entries
+fn device_signed_users(prior_entries: &[(String, Value)], entries: &[Value]) -> StringSet {
+    prior_entries
         .iter()
+        .map(|(_, entry)| entry)
+        .chain(entries.iter())
         .filter_map(|entry| entry.get("state"))
-        .any(|state| {
-            state.get("signerUserId").and_then(Value::as_str) == Some(user_id)
-                && state
-                    .get("signerDeviceId")
-                    .and_then(Value::as_str)
-                    .is_some_and(|dev_id| {
-                        matches!(parse_artifact_signer(dev_id), ArtifactSigner::Device { .. })
-                    })
+        .filter_map(|state| {
+            let uid = state.get("signerUserId").and_then(Value::as_str)?;
+            let dev_id = state.get("signerDeviceId").and_then(Value::as_str)?;
+            matches!(parse_artifact_signer(dev_id), ArtifactSigner::Device { .. })
+                .then(|| uid.to_owned())
         })
+        .collect()
 }
 
 /// Collects pinned signers needing device chains plus unpinned signers that are

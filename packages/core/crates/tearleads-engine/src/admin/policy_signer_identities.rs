@@ -48,42 +48,59 @@ pub(super) fn external_authority_projections(
         .filter_map(|state| state.get("projection"))
 }
 
-/// Authorizing projection for `entries[idx]`: the cited `externalAuthority` state's
-/// projection when `externalAuthority` is set, otherwise the preceding entry's
-/// projection (`entries[idx - 1]` or `prior_entries.last()`). Never returns
-/// `entries[idx]` itself, so genesis states cannot self-vouch.
+/// Authorizing projection for `entry`: the cited `externalAuthority` state's
+/// projection when `externalAuthority` is set, otherwise `prev_entry`'s projection.
+/// Never returns `entry` itself, so genesis states cannot self-vouch.
+fn entry_authorizing_projection<'a>(
+    entry: &'a Value,
+    prev_entry: Option<&'a Value>,
+    external_authority: Option<&'a Value>,
+) -> Option<&'a Value> {
+    let state = entry.get("state")?;
+    if let Some(ea) = state.get("externalAuthority").filter(|v| v.is_object()) {
+        let ea_hash = ea.get("stateHash").and_then(Value::as_str)?;
+        let ea_ver = ea.get("version").and_then(Value::as_u64)?;
+        return external_authority?
+            .get("states")?
+            .as_array()?
+            .iter()
+            .find(|candidate| {
+                candidate.pointer("/head/stateHash").and_then(Value::as_str) == Some(ea_hash)
+                    && candidate.pointer("/head/version").and_then(Value::as_u64) == Some(ea_ver)
+            })
+            .and_then(|candidate| candidate.get("projection"));
+    }
+    prev_entry?.get("projection")
+}
+
+/// Authorizing projection for `entries[idx]` across `prior_entries` + `entries`.
 pub(super) fn authorizing_projection<'a>(
     prior_entries: &'a [(String, Value)],
     entries: &'a [Value],
     idx: usize,
     external_authority: Option<&'a Value>,
 ) -> Option<&'a Value> {
-    let state = entries.get(idx)?.get("state")?;
-    if let Some(ea) = state.get("externalAuthority").filter(|v| v.is_object()) {
-        let ea_hash = ea.get("stateHash").and_then(Value::as_str);
-        let ea_ver = ea.get("version").and_then(Value::as_u64);
-        return external_authority?
-            .get("states")?
-            .as_array()?
-            .iter()
-            .find(|entry| {
-                entry.pointer("/head/stateHash").and_then(Value::as_str) == ea_hash
-                    && entry.pointer("/head/version").and_then(Value::as_u64) == ea_ver
-            })
-            .and_then(|entry| entry.get("projection"));
-    }
-    if idx > 0 {
-        return entries.get(idx - 1)?.get("projection");
-    }
-    prior_entries.last()?.1.get("projection")
+    let entry = entries.get(idx)?;
+    let prev_entry = if idx > 0 {
+        entries.get(idx - 1)
+    } else {
+        prior_entries.last().map(|(_, prev)| prev)
+    };
+    entry_authorizing_projection(entry, prev_entry, external_authority)
 }
 
 /// Verifies every held (unpinned) signer against its authorizing projection, its
 /// root/device signing key citation, and every verified projection in `leaf_entries`
 /// or `external_authority` naming that signer.
+///
+/// Genesis entries (`idx == 0`, no `externalAuthority`) are exempt from requiring a
+/// prior projection ONLY when the exact key that signed them was already supplied by
+/// the caller in `seed_signers`; their root/device binding and projection commitment
+/// are still verified below.
 pub(super) fn check_held_signer_identities(
     held: &[UnstoredIdentity],
     leaf_entries: &[(String, Value)],
+    seed_signers: &[PrincipalPolicySignerKey],
     external_authority: Option<&Value>,
 ) -> Result<(), SyncError> {
     if held.is_empty() {
@@ -95,8 +112,7 @@ pub(super) fn check_held_signer_identities(
             format!("the identity served for policy signer {uid} {detail}"),
         ))
     };
-    let entries: Vec<Value> = leaf_entries.iter().map(|(_, e)| e.clone()).collect();
-    for (idx, entry) in entries.iter().enumerate() {
+    for (idx, (_, entry)) in leaf_entries.iter().enumerate() {
         let Some(state) = entry.get("state") else {
             continue;
         };
@@ -112,12 +128,20 @@ pub(super) fn check_held_signer_identities(
         let Some(person) = held.iter().find(|p| p.user_id() == uid) else {
             continue;
         };
-        let expected_fp = authorizing_projection(&[], &entries, idx, external_authority)
-            .and_then(|proj| projection_member(proj, uid))
-            .and_then(|m| m.get("identityBundleFingerprint"))
-            .and_then(Value::as_str);
-        if !expected_fp.is_some_and(|expected| person.matches_identity(expected)) {
-            return Err(mismatch(uid, "does not match the authorizing policy"));
+        let cites_ea = state.get("externalAuthority").is_some_and(Value::is_object);
+        let seeded_genesis = idx == 0 && !cites_ea && knows_signer(seed_signers, uid, fp);
+        if !seeded_genesis {
+            let prev_entry = idx
+                .checked_sub(1)
+                .and_then(|prev_idx| leaf_entries.get(prev_idx))
+                .map(|(_, prev)| prev);
+            let expected_fp = entry_authorizing_projection(entry, prev_entry, external_authority)
+                .and_then(|proj| projection_member(proj, uid))
+                .and_then(|m| m.get("identityBundleFingerprint"))
+                .and_then(Value::as_str);
+            if !expected_fp.is_some_and(|expected| person.matches_identity(expected)) {
+                return Err(mismatch(uid, "does not match the authorizing policy"));
+            }
         }
         let signer_valid = match parse_artifact_signer(dev_id) {
             ArtifactSigner::Root => person.root_signing_key_fingerprint() == fp,
@@ -135,9 +159,9 @@ pub(super) fn check_held_signer_identities(
     }
     for person in held {
         let uid = person.user_id();
-        for proj in entries
+        for proj in leaf_entries
             .iter()
-            .filter_map(|e| e.get("projection"))
+            .filter_map(|(_, e)| e.get("projection"))
             .chain(external_authority_projections(external_authority))
         {
             if let Some(member) = projection_member(proj, uid) {

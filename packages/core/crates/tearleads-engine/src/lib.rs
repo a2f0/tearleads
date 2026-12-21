@@ -101,6 +101,8 @@ mod admin_roster_vouching_fixtures;
 #[cfg(test)]
 mod admin_roster_vouching_tests;
 #[cfg(test)]
+mod admin_roster_vouching_unknown_signer_tests;
+#[cfg(test)]
 mod admin_shared_org_rotation_fixtures;
 #[cfg(test)]
 mod admin_shared_org_rotation_folder_fixtures;
