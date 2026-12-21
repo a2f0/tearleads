@@ -24,6 +24,7 @@ import {
   parseNightlyProbesHistory,
 } from "../src/nightlyProbes";
 import {
+  assertMatchingHardware,
   COLLECT_NIGHTLY_PROBES_USAGE,
   computeRunStatus,
   extractCanaryReportPath,
@@ -32,6 +33,7 @@ import {
   parseCollectNightlyProbesArgs,
   sanitizeCpuModel,
   shouldSkipUnchangedRevision,
+  touchNightlyProbesHistory,
 } from "../src/nightlyProbesCollectorLogic";
 import {
   emptyCanariesProbe,
@@ -40,12 +42,12 @@ import {
   extractEngineWorkerProbe,
   extractInventoryProbe,
   extractWasmArtifactSize,
+  mergeEngineWorkerBatches,
 } from "../src/nightlyProbesExtractors";
 import {
   NIGHTLY_BROWSERS,
   type NightlyBrowserName,
   type NightlyCanariesProbe,
-  type NightlyEngineWorkerBrowser,
   type NightlyEngineWorkerProbe,
   type NightlyHardwareInfo,
   type NightlyInventoryProbe,
@@ -193,30 +195,21 @@ async function collectEngineWorkerProbe(
     // Fall back to per-browser isolation so one missing browser does not discard the rest.
   }
 
-  let bundleGzipBytes: number | null = null;
-  const collected: NightlyEngineWorkerBrowser[] = [];
+  const batches: Array<NightlyEngineWorkerProbe | null> = [];
   for (const browser of NIGHTLY_BROWSERS) {
     try {
-      const single = await runSingleEngineWorkerBatch(
-        [browser],
-        join(scratchDir, `engine-worker-${browser}.json`),
-        timeoutMs,
+      batches.push(
+        await runSingleEngineWorkerBatch(
+          [browser],
+          join(scratchDir, `engine-worker-${browser}.json`),
+          timeoutMs,
+        ),
       );
-      if (single) {
-        if (bundleGzipBytes === null && single.bundleGzipBytes !== null) {
-          bundleGzipBytes = single.bundleGzipBytes;
-        }
-        collected.push(...single.browsers);
-      }
     } catch {
-      // Soft-fail individual browser.
+      batches.push(null);
     }
   }
-  return {
-    status: collected.length === NIGHTLY_BROWSERS.length ? "ok" : "failed",
-    bundleGzipBytes,
-    browsers: collected,
-  };
+  return mergeEngineWorkerBatches(batches, NIGHTLY_BROWSERS);
 }
 
 async function collectCanariesProbe(timeoutMs: number): Promise<{
@@ -391,13 +384,32 @@ async function main(): Promise<void> {
     resolveHeadRevision(),
     loadExistingHistory(options.outPath),
   ]);
+  const hardware: NightlyHardwareInfo = {
+    platform: process.platform,
+    arch: process.arch,
+    cpuModel: sanitizeCpuModel(cpus()[0]?.model),
+  };
+  assertMatchingHardware(existing, hardware);
 
-  if (shouldSkipUnchangedRevision(existing, revision, options.force)) {
-    const receipt = { skipped: true, reason: "revision-unchanged", revision };
+  if (
+    existing &&
+    shouldSkipUnchangedRevision(existing, revision, options.force)
+  ) {
+    const refreshedAt = new Date().toISOString();
+    await writeAtomicJson(
+      options.outPath,
+      touchNightlyProbesHistory(existing, refreshedAt),
+    );
+    const receipt = {
+      skipped: true,
+      reason: "revision-unchanged",
+      revision,
+      generatedAt: refreshedAt,
+    };
     console.log(
       options.json
         ? JSON.stringify(receipt)
-        : `Skipped nightly probes: HEAD ${revision.slice(0, 9)} already recorded.`,
+        : `Skipped nightly probes: HEAD ${revision.slice(0, 9)} already recorded (refreshed generatedAt).`,
     );
     return;
   }
@@ -427,11 +439,6 @@ async function main(): Promise<void> {
         probes.canaries.status,
       ]),
       ...probes,
-    };
-    const hardware: NightlyHardwareInfo = {
-      platform: process.platform,
-      arch: process.arch,
-      cpuModel: sanitizeCpuModel(cpus()[0]?.model),
     };
     const merged = mergeNightlyProbesHistory(
       existing,

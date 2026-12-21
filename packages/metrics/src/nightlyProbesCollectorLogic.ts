@@ -189,6 +189,7 @@ export function sanitizeCpuModel(
   if (typeof raw !== "string") return null;
   const cleaned = raw
     .replace(/\S+@\S+/gu, "")
+    .replace(/\S*[/\\]\S*/gu, "")
     .replace(/[0-9a-f]{12,}/giu, "")
     .replace(/[^A-Za-z0-9 _.,+()@-]/gu, " ")
     .replace(/\s+/gu, " ")
@@ -231,16 +232,72 @@ export function computeRunStatus(
       : "failed";
 }
 
-/** Extract the outermost JSON object from stdout (ignoring leading banner lines). */
+/** Detects strict-CSP eval failures from `agent-tool perf measure` output. */
+export function isCspEvalError(output: string): boolean {
+  return /Content Security Policy|EvalError/u.test(output);
+}
+
+function tryParseJsonObject(raw: string): unknown {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+      ? parsed
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function findLineJsonObject(trimmed: string): unknown {
+  const lines = trimmed.split(/\r?\n/u);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]?.trim() ?? "";
+    if (!line.startsWith("{") || !line.endsWith("}")) continue;
+    const parsed = tryParseJsonObject(line);
+    if (parsed !== undefined) return parsed;
+  }
+  return undefined;
+}
+
+function collectCharOffsets(
+  text: string,
+  match: (ch: string, index: number) => boolean,
+): number[] {
+  const indices: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch !== undefined && match(ch, i)) indices.push(i);
+  }
+  return indices;
+}
+
+function findSpanJsonObject(trimmed: string): unknown {
+  const starts = collectCharOffsets(
+    trimmed,
+    (ch, i) => ch === "{" && (i === 0 || trimmed[i - 1] === "\n"),
+  );
+  const ends = collectCharOffsets(trimmed, (ch) => ch === "}").reverse();
+  for (const start of starts) {
+    for (const end of ends) {
+      if (end <= start) break;
+      const parsed = tryParseJsonObject(trimmed.slice(start, end + 1));
+      if (parsed !== undefined) return parsed;
+    }
+  }
+  return undefined;
+}
+
+/** Extract a JSON object from stdout, tolerating leading banners or trailing log lines. */
 export function extractJsonFromOutput(stdout: string): unknown {
   const trimmed = stdout.trim();
-  if (trimmed.startsWith("{")) return JSON.parse(trimmed);
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start === -1 || end <= start) {
-    throw new Error("Command output did not contain a JSON object");
-  }
-  return JSON.parse(trimmed.slice(start, end + 1));
+  const parsed =
+    tryParseJsonObject(trimmed) ??
+    findLineJsonObject(trimmed) ??
+    findSpanJsonObject(trimmed);
+  if (parsed !== undefined) return parsed;
+  throw new Error("Command output did not contain a JSON object");
 }
 
 export function extractCanaryReportPath(stdout: string): string | null {
@@ -251,12 +308,54 @@ export function extractCanaryReportPath(stdout: string): string | null {
   return null;
 }
 
+function sameHardware(
+  left: NightlyHardwareInfo,
+  right: NightlyHardwareInfo,
+): boolean {
+  return (
+    left.platform === right.platform &&
+    left.arch === right.arch &&
+    left.cpuModel === right.cpuModel
+  );
+}
+
+/**
+ * Refreshes `generatedAt` without adding a run when `HEAD` has not advanced,
+ * so deploy freshness checks do not fail closed after quiet stretches.
+ */
+export function touchNightlyProbesHistory(
+  existing: NightlyProbesHistory,
+  generatedAt: string,
+): NightlyProbesHistory {
+  return parseNightlyProbesHistory({
+    ...existing,
+    generatedAt,
+  });
+}
+
+/** Fail-closed guard preventing cross-host runs from mixing into one hardware history. */
+export function assertMatchingHardware(
+  existing: NightlyProbesHistory | null,
+  hardware: NightlyHardwareInfo,
+): void {
+  if (
+    existing &&
+    existing.runs.length > 0 &&
+    !sameHardware(existing.hardware, hardware)
+  ) {
+    throw new Error(
+      `Hardware mismatch (${existing.hardware.platform}/${existing.hardware.arch}/${existing.hardware.cpuModel ?? "unknown"} vs ${hardware.platform}/${hardware.arch}/${hardware.cpuModel ?? "unknown"}); rotate or pass a new --out path before recording.`,
+    );
+  }
+}
+
 export function mergeNightlyProbesHistory(
   existing: NightlyProbesHistory | null,
   run: NightlyProbeRun,
   hardware: NightlyHardwareInfo,
   generatedAt: string,
 ): NightlyProbesHistory {
+  assertMatchingHardware(existing, hardware);
   return parseNightlyProbesHistory({
     schemaVersion: NIGHTLY_PROBES_SCHEMA_VERSION,
     generatedAt,

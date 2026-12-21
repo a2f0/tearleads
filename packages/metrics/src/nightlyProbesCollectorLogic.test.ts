@@ -1,16 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import {
+  assertMatchingHardware,
   computeRunStatus,
   DEFAULT_NIGHTLY_PROBE_TIMEOUT_MS,
   defaultNightlyProbesPath,
   extractCanaryReportPath,
   extractJsonFromOutput,
+  isCspEvalError,
   mergeNightlyProbesHistory,
   parseCollectNightlyProbesArgs,
   sanitizeCpuModel,
   sanitizeCrateName,
   shouldSkipUnchangedRevision,
+  touchNightlyProbesHistory,
 } from "./nightlyProbesCollectorLogic";
 import {
   emptyCanariesProbe,
@@ -20,6 +23,7 @@ import {
   extractInventoryProbe,
   extractLiveSiteResult,
   extractWasmArtifactSize,
+  mergeEngineWorkerBatches,
 } from "./nightlyProbesExtractors";
 import type { NightlyProbeRun } from "./nightlyProbesTypes";
 
@@ -99,10 +103,18 @@ describe("nightlyProbesCollectorLogic", () => {
     expect(sanitizeCpuModel("Intel(R) Core(TM) i9 @ 3.00GHz")).toBe(
       "Intel(R) Core(TM) i9 @ 3.00GHz",
     );
-    expect(sanitizeCpuModel("dev@host.local /Users/alice deadbeef123456")).toBe(
-      "Users alice",
+    expect(
+      sanitizeCpuModel("dev@host.local /Users/alice deadbeef123456"),
+    ).toBeNull();
+    expect(sanitizeCpuModel("Apple M2 Pro /Users/alice C:\\Users\\bob")).toBe(
+      "Apple M2 Pro",
     );
     expect(sanitizeCpuModel("   ")).toBeNull();
+    expect(isCspEvalError("EvalError: Refused to evaluate a string")).toBe(
+      true,
+    );
+    expect(isCspEvalError("Content Security Policy blocked script")).toBe(true);
+    expect(isCspEvalError("net::ERR_CONNECTION_TIMED_OUT")).toBe(false);
     expect(sanitizeCrateName("tearleads_proto::v1")).toBe(
       "tearleads_proto::v1",
     );
@@ -149,12 +161,36 @@ describe("nightlyProbesCollectorLogic", () => {
     );
     expect(merged.runs).toHaveLength(2);
     expect(merged.runs[1]?.revision).toBe(REV_B);
+
+    // Skip-refresh updates generatedAt without appending a duplicate run.
+    const touched = touchNightlyProbesHistory(
+      merged,
+      "2026-12-22T08:00:00.000Z",
+    );
+    expect(touched.generatedAt).toBe("2026-12-22T08:00:00.000Z");
+    expect(touched.runs).toHaveLength(2);
+
+    // Hardware mismatch is refused rather than silently overwriting the header.
+    const otherHost = {
+      platform: "linux",
+      arch: "x64",
+      cpuModel: "AMD EPYC",
+    };
+    expect(() => assertMatchingHardware(merged, otherHost)).toThrow(
+      /Hardware mismatch/,
+    );
+    expect(() =>
+      mergeNightlyProbesHistory(merged, nextRun, otherHost, nextRun.recordedAt),
+    ).toThrow(/Hardware mismatch/);
   });
 
   test("extracts JSON, canary report paths, and all 5 probe payloads accurately", () => {
     expect(extractJsonFromOutput('mise WARN something\n{"ok":true}\n')).toEqual(
       { ok: true },
     );
+    expect(
+      extractJsonFromOutput('banner\n{\n  "ok": 1\n}\nfinished {ms: 12}\n'),
+    ).toEqual({ ok: 1 });
     expect(() => extractJsonFromOutput("no json here")).toThrow();
     expect(
       extractCanaryReportPath(
@@ -292,5 +328,45 @@ describe("nightlyProbesCollectorLogic", () => {
       canaryBudgetsPassing: false,
       canaryBudgetViolations: 1,
     });
+
+    // Failed canary run counts failing tests (not every phase) and avoids bogus budget violations.
+    const failedCanaryReport = {
+      status: "failed",
+      runs: [
+        {
+          status: "failed",
+          wallMs: 4100,
+          tests: { fail: 1 },
+          phases: [{}, {}, {}],
+        },
+      ],
+      summary: [],
+    };
+    expect(extractCanariesProbe(failedCanaryReport)).toMatchObject({
+      status: "failed",
+      passedPhases: 0,
+      failedPhases: 1,
+      totalWallMs: 4100,
+    });
+    expect(
+      extractInventoryProbe(
+        {
+          postgres: { tableCount: 58, indexCount: 180 },
+          sqlite: { totalTableCount: 0 },
+          openapi: { operationCount: 104 },
+        },
+        failedCanaryReport,
+      ),
+    ).toMatchObject({
+      status: "ok",
+      canaryBudgetsPassing: null,
+      canaryBudgetViolations: null,
+    });
+
+    // Per-browser engine-worker batch merge preserves partial results and sets status accurately.
+    const mergedPartial = mergeEngineWorkerBatches([ew, null, null]);
+    expect(mergedPartial.status).toBe("failed");
+    expect(mergedPartial.bundleGzipBytes).toBe(3_050_000);
+    expect(mergedPartial.browsers.map((b) => b.browser)).toEqual(["chromium"]);
   });
 });

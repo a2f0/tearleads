@@ -7,7 +7,10 @@
 import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
-import { extractJsonFromOutput } from "../src/nightlyProbesCollectorLogic";
+import {
+  extractJsonFromOutput,
+  isCspEvalError,
+} from "../src/nightlyProbesCollectorLogic";
 import {
   emptyLiveSiteResult,
   extractLiveSiteResult,
@@ -46,12 +49,49 @@ export interface SubprocessResult {
   readonly timedOut: boolean;
 }
 
+const STREAM_ABORT = Symbol("stream-abort");
+
+async function readStreamWithAbort(
+  stream: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+): Promise<string> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let output = "";
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<typeof STREAM_ABORT>((resolve) => {
+    if (signal.aborted) {
+      resolve(STREAM_ABORT);
+      return;
+    }
+    onAbort = () => {
+      void reader.cancel().catch(() => undefined);
+      resolve(STREAM_ABORT);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    while (!signal.aborted) {
+      const next = await Promise.race([reader.read(), aborted]);
+      if (next === STREAM_ABORT || next.done) break;
+      output += decoder.decode(next.value, { stream: true });
+    }
+    return output + decoder.decode();
+  } catch {
+    return output;
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+}
+
 export async function runSubprocess(
   command: readonly string[],
   cwd: string,
   timeoutMs: number,
 ): Promise<SubprocessResult> {
   let timedOut = false;
+  const abort = new AbortController();
   const proc = Bun.spawn([...command], {
     cwd,
     env: process.env,
@@ -60,6 +100,10 @@ export async function runSubprocess(
     stderr: "pipe",
   });
   let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let resolveTimeout: ((code: number) => void) | undefined;
+  const timeoutExit = new Promise<number>((resolve) => {
+    resolveTimeout = resolve;
+  });
   const timer = setTimeout(() => {
     timedOut = true;
     try {
@@ -73,13 +117,18 @@ export async function runSubprocess(
       } catch {
         // Ignore already-exited child.
       }
-    }, 3_000);
+      abort.abort();
+      resolveTimeout?.(-1);
+    }, 1_000);
   }, timeoutMs);
+  void proc.exited.finally(() => {
+    if (timedOut) abort.abort();
+  });
   try {
     const [exitCode, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      Promise.race([proc.exited, timeoutExit]),
+      readStreamWithAbort(proc.stdout, abort.signal),
+      readStreamWithAbort(proc.stderr, abort.signal),
     ]);
     return { exitCode, stdout, stderr, timedOut };
   } finally {
@@ -333,9 +382,7 @@ export async function collectLiveSitesProbe(
         );
       } else if (
         !res.timedOut &&
-        /Content Security Policy|EvalError/u.test(
-          `${res.stderr}\n${res.stdout}`,
-        )
+        isCspEvalError(`${res.stderr}\n${res.stdout}`)
       ) {
         sites.push(
           await measureSiteWithLocatorFallback(

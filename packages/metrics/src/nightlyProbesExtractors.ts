@@ -144,6 +144,36 @@ export function extractEngineWorkerProbe(
   return { status, bundleGzipBytes, browsers };
 }
 
+export function mergeEngineWorkerBatches(
+  batches: readonly (NightlyEngineWorkerProbe | null)[],
+  expectedBrowsers: readonly NightlyBrowserName[] = NIGHTLY_BROWSERS,
+): NightlyEngineWorkerProbe {
+  let bundleGzipBytes: number | null = null;
+  const byBrowser = new Map<NightlyBrowserName, NightlyEngineWorkerBrowser>();
+  for (const batch of batches) {
+    if (!batch) continue;
+    if (bundleGzipBytes === null && batch.bundleGzipBytes !== null) {
+      bundleGzipBytes = batch.bundleGzipBytes;
+    }
+    for (const entry of batch.browsers) {
+      byBrowser.set(entry.browser, entry);
+    }
+  }
+  const browsers = expectedBrowsers
+    .map((name) => byBrowser.get(name))
+    .filter(
+      (entry): entry is NightlyEngineWorkerBrowser => entry !== undefined,
+    );
+  return {
+    status:
+      browsers.length === expectedBrowsers.length && browsers.length > 0
+        ? "ok"
+        : "failed",
+    bundleGzipBytes,
+    browsers,
+  };
+}
+
 export function extractLiveSiteResult(
   url: NightlyLiveSiteUrl,
   raw: unknown,
@@ -204,22 +234,30 @@ function isPhaseBudgetViolated(phase: unknown): boolean {
   );
 }
 
+function extractRunPhases(run: unknown): readonly unknown[] {
+  const rawPhases = isRecord(run) ? prop(run, "phases") : null;
+  return Array.isArray(rawPhases) ? rawPhases : [];
+}
+
 function countCanaryReportBudgetViolations(rawCanaryReport: unknown): {
+  readonly checked: number;
   readonly violations: number;
   readonly passing: boolean;
 } {
-  if (!isRecord(rawCanaryReport)) return { violations: 0, passing: false };
+  if (!isRecord(rawCanaryReport)) {
+    return { checked: 0, violations: 0, passing: false };
+  }
   const rawRuns = prop(rawCanaryReport, "runs");
   const runs = Array.isArray(rawRuns) ? rawRuns : [];
-  let violations = 0;
-  for (const run of runs) {
-    const rawPhases = isRecord(run) ? prop(run, "phases") : null;
-    const phases = Array.isArray(rawPhases) ? rawPhases : [];
-    violations += phases.filter(isPhaseBudgetViolated).length;
-  }
+  const phases = runs.flatMap(extractRunPhases);
+  const budgeted = phases.filter(
+    (phase) => isRecord(phase) && recordProp(phase, "budget") !== null,
+  );
+  const violations = budgeted.filter(isPhaseBudgetViolated).length;
   return {
+    checked: budgeted.length,
     violations,
-    passing: prop(rawCanaryReport, "status") === "complete" && violations === 0,
+    passing: violations === 0,
   };
 }
 
@@ -237,8 +275,14 @@ export function extractInventoryProbe(
   let canaryBudgetViolations: number | null = null;
   if (rawCanaryReport !== undefined) {
     const evaluated = countCanaryReportBudgetViolations(rawCanaryReport);
-    canaryBudgetViolations = evaluated.violations;
-    canaryBudgetsPassing = evaluated.passing;
+    if (
+      evaluated.checked > 0 ||
+      (isRecord(rawCanaryReport) &&
+        prop(rawCanaryReport, "status") === "complete")
+    ) {
+      canaryBudgetViolations = evaluated.violations;
+      canaryBudgetsPassing = evaluated.passing;
+    }
   } else if (typeof prop(canaries, "driftSource") === "string") {
     const rawDrifts = prop(canaries, "ceilingDrift");
     const drifts = Array.isArray(rawDrifts) ? rawDrifts : [];
@@ -279,7 +323,7 @@ function tallyCanaryRuns(runs: readonly unknown[]) {
       const testsObj = recordProp(run, "tests");
       const rawFail = prop(testsObj, "fail");
       const failTests = typeof rawFail === "number" ? rawFail : 0;
-      failedPhases += Math.max(1, failTests, phases.length);
+      failedPhases += failTests > 0 ? failTests : 1;
     }
   }
   return { passedPhases, failedPhases, totalWallMs };
