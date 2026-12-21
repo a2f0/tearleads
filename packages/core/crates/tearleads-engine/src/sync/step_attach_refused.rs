@@ -99,8 +99,10 @@ fn forget_lost_attach_access<S: StoragePort + ?Sized>(
 
 impl AttachmentSyncStepMachine {
     /// Starts one fresh verified projection + KEK + group check after a server 403 refusal.
+    ///
+    /// A refusal check (`refusal: Some(_)`) always settles into `prune_then_hydrate`
+    /// or `hydrate_missing`, so it can never re-enter an outgoing write phase.
     pub(super) fn begin_refusal_check(&mut self, err: SyncError) -> Option<SyncStepProgress<()>> {
-        self.checked_write_access = true;
         self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
             refusal: Some(Box::new(err)),
             folders: FolderKeys::AsServed,
@@ -126,33 +128,20 @@ impl AttachmentSyncStepMachine {
                 self.phase = AttachPhase::hydrate_keks(proj, FolderKeys::Repaired, false);
                 Ok(None)
             }
-            Err(RepairStepError::PossibleWriteRefusal(err)) if !self.checked_write_access => {
+            Err(RepairStepError::PossibleWriteRefusal(err)) => Ok(self.begin_refusal_check(err)),
+            Err(RepairStepError::Other(err)) if is_forbidden_error(&err) => {
                 Ok(self.begin_refusal_check(err))
             }
-            Err(RepairStepError::Other(err))
-                if is_forbidden_error(&err) && !self.checked_write_access =>
-            {
-                Ok(self.begin_refusal_check(err))
-            }
-            Err(RepairStepError::PossibleWriteRefusal(err) | RepairStepError::Other(err)) => {
-                Err(err)
-            }
+            Err(RepairStepError::Other(err)) => Err(err),
         }
     }
 
-    pub(super) fn prune_then_hydrate(
-        &self,
-        doc_projection: Value,
-        after_error: Option<Box<SyncError>>,
-    ) -> AttachPhase {
-        AttachPhase::DetachRemoved {
-            sub: Box::new(DetachRemovedSlotsStep::prune_only(
-                self.local_id.clone(),
-                self.document_id.clone(),
-                doc_projection,
-            )),
-            after_error,
-        }
+    pub(super) fn prune_then_hydrate(&self, doc_projection: Value) -> AttachPhase {
+        AttachPhase::DetachRemoved(Box::new(DetachRemovedSlotsStep::prune_only(
+            self.local_id.clone(),
+            self.document_id.clone(),
+            doc_projection,
+        )))
     }
 
     fn enter_writable_upload<P: StepPorts>(
@@ -207,7 +196,7 @@ impl AttachmentSyncStepMachine {
             // Pure reader with no pending uploads: reconcile already-detached
             // remote slots read-only and hydrate without touching refusals.
             self.outgoing = OutgoingWrites::ReadOnly;
-            self.phase = self.prune_then_hydrate(doc_projection, None);
+            self.phase = self.prune_then_hydrate(doc_projection);
             return Ok(());
         }
         if self
@@ -220,7 +209,6 @@ impl AttachmentSyncStepMachine {
             return Ok(());
         }
         if from_cache {
-            self.checked_write_access = true;
             self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
                 refusal: None,
                 folders,
@@ -232,7 +220,6 @@ impl AttachmentSyncStepMachine {
         }
         let groups = write_groups_to_refresh(deps.exec, &doc_projection, false)?;
         if !groups.is_empty() {
-            self.checked_write_access = true;
             self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
                 refusal: None,
                 folders,
@@ -371,7 +358,7 @@ impl AttachmentSyncStepMachine {
                     )?;
                 }
                 self.outgoing = OutgoingWrites::ReadOnly;
-                self.phase = self.prune_then_hydrate(doc_projection, None);
+                self.phase = self.prune_then_hydrate(doc_projection);
             }
             (AttachWriteAccess::Held, Some(refusal)) => {
                 forget_lost_attach_access(

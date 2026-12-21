@@ -366,4 +366,34 @@ impl DocumentSyncStepMachine {
             )),
         )
     }
+
+    pub(super) fn refresh_metadata_projection<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        doc_peer_id: u64,
+    ) -> Result<(), SyncError> {
+        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            let _ = crate::editing::refresh_container_projection_from_metadata(
+                deps.storage,
+                &self.local_id,
+                doc_peer_id,
+                deps.env.now_iso,
+            )
+            .map_err(|err| SyncError::Protocol(err.to_string()))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn refresh_metadata_projection_best_effort<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) {
+        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND
+            && let Ok(doc_peer_id) =
+                deps.exec
+                    .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)
+        {
+            let _ = self.refresh_metadata_projection(deps, doc_peer_id);
+        }
+    }
 }

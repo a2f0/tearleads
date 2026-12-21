@@ -130,6 +130,7 @@ pub struct DocumentSyncStepMachine {
     pub(super) doubtful_deletions: DoubtfulDeletionState,
     pub(super) pass_outcome: DocumentSyncPassOutcome,
     pub(super) pass_count: u32,
+    pub(super) pulled_updates: bool,
     pub(super) pulled_multiple_pages: bool,
     pub(super) budget: PushLoopBudget,
     pub(super) phase: DocSyncPhase,
@@ -167,10 +168,18 @@ impl DocumentSyncStepMachine {
             doubtful_deletions: DoubtfulDeletionState::default(),
             pass_outcome: DocumentSyncPassOutcome::Synced,
             pass_count: 0,
+            pulled_updates: false,
             pulled_multiple_pages: false,
             budget: PushLoopBudget::default(),
             phase: DocSyncPhase::Init,
         }
+    }
+
+    /// Returns `true` when this pass completed a pull drain (even if it ended
+    /// by returning a deferred refusal/error after pulling newer remote text).
+    #[must_use]
+    pub const fn pulled_updates(&self) -> bool {
+        self.pulled_updates
     }
 
     /// Returns `true` when any pull during this sync pass spanned multiple pages.

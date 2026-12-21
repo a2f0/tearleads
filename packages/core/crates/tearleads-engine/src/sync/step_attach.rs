@@ -43,10 +43,7 @@ pub(super) enum AttachPhase {
     CheckWriteAccess(Box<AttachWriteCheck>),
     RepairAncestors(Box<RepairDocumentAncestorsStep>),
     UploadPending(Box<UploadPendingAttachmentsStep>),
-    DetachRemoved {
-        sub: Box<DetachRemovedSlotsStep>,
-        after_error: Option<Box<SyncError>>,
-    },
+    DetachRemoved(Box<DetachRemovedSlotsStep>),
     HydrateMissing {
         sub: Box<HydrateAttachmentsStep>,
         after_error: Option<Box<SyncError>>,
@@ -87,7 +84,6 @@ pub struct AttachmentSyncStepMachine {
     pub(super) warmed_users: BTreeSet<String>,
     download_limits: HydrateDownloadLimits,
     pub(super) outgoing: OutgoingWrites,
-    pub(super) checked_write_access: bool,
     completed_downloads: Vec<HydratedAttachmentDownload>,
     pub(super) phase: AttachPhase,
 }
@@ -111,7 +107,6 @@ impl AttachmentSyncStepMachine {
             warmed_users: BTreeSet::new(),
             download_limits: HydrateDownloadLimits::default(),
             outgoing: OutgoingWrites::Send,
-            checked_write_access: false,
             completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
@@ -361,40 +356,32 @@ impl AttachmentSyncStepMachine {
                             out.doc_projection,
                             out.access,
                         );
-                        self.phase = AttachPhase::DetachRemoved {
-                            sub: Box::new(next),
-                            after_error: None,
-                        };
+                        self.phase = AttachPhase::DetachRemoved(Box::new(next));
                         Ok(None)
                     }
-                    Err(err) if is_forbidden_error(&err) && !self.checked_write_access => {
+                    Err(err) if is_forbidden_error(&err) => Ok(self.begin_refusal_check(err)),
+                    Err(err) => Err(err),
+                }
+            }
+            AttachPhase::DetachRemoved(mut sub) => {
+                match sub.step(deps, incoming, &mut self.warmed_users) {
+                    Ok(SyncStepProgress::NeedHttp(req)) => {
+                        self.phase = AttachPhase::DetachRemoved(sub);
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    Ok(SyncStepProgress::Done(proj)) => {
+                        self.outgoing = sub.outgoing;
+                        self.phase = self.hydrate_missing(proj, None);
+                        Ok(None)
+                    }
+                    Err(err)
+                        if sub.outgoing != OutgoingWrites::ReadOnly && is_forbidden_error(&err) =>
+                    {
                         Ok(self.begin_refusal_check(err))
                     }
                     Err(err) => Err(err),
                 }
             }
-            AttachPhase::DetachRemoved {
-                mut sub,
-                after_error,
-            } => match sub.step(deps, incoming, &mut self.warmed_users) {
-                Ok(SyncStepProgress::NeedHttp(req)) => {
-                    self.phase = AttachPhase::DetachRemoved { sub, after_error };
-                    Ok(Some(SyncStepProgress::NeedHttp(req)))
-                }
-                Ok(SyncStepProgress::Done(proj)) => {
-                    self.outgoing = sub.outgoing;
-                    self.phase = self.hydrate_missing(proj, after_error);
-                    Ok(None)
-                }
-                Err(err)
-                    if sub.outgoing != OutgoingWrites::ReadOnly
-                        && is_forbidden_error(&err)
-                        && !self.checked_write_access =>
-                {
-                    Ok(self.begin_refusal_check(err))
-                }
-                Err(err) => Err(err),
-            },
             AttachPhase::HydrateMissing { sub, after_error } => {
                 self.step_hydrate_missing(deps, sub, after_error, incoming)
             }

@@ -265,6 +265,27 @@ fn attachment_upload_403_verifies_fresh_projection_before_recording_refusal() {
     }
 }
 
+/// If a pre-upload write-access check from a cached read-only projection
+/// resolves to `Held` and enters upload, a subsequent 403 on upload must still
+/// run post-refusal verification, record `write_access_denied`, and hydrate.
+#[test]
+fn pre_upload_cached_check_held_still_verifies_upload_403() {
+    let (mut note, write_proj, read_proj, mut blobs) =
+        unfailed_attachment_note(b"own-bytes", b"remote-bytes");
+    note.device
+        .exec
+        .insert_verified_doc_projection(DOC.to_owned(), read_proj.clone());
+    let out = run_note_attach(&mut note, &mut blobs, &[&write_proj, &read_proj], true);
+    out.result.unwrap();
+    assert_eq!(out.init_posts, 1);
+    assert_eq!(out.proj_reads, 2);
+    assert!(out.attach_lists >= 1);
+    assert_eq!(
+        note.stored_reason().as_deref(),
+        Some(WRITE_ACCESS_DENIED_REFUSAL_CODE)
+    );
+}
+
 fn append_slot_removal(storage: &mut NativeSqliteConnection, local_id: &str, slot_id: &str) {
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, 82).unwrap();
     let before = encode_version_vector(&recon.doc);

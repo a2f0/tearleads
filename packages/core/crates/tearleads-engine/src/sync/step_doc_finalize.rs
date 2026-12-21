@@ -180,15 +180,7 @@ impl DocumentSyncStepMachine {
             &new_rev,
             deps.env.now_iso,
         )?;
-        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            let _ = crate::editing::refresh_container_projection_from_metadata(
-                deps.storage,
-                &self.local_id,
-                doc_peer_id,
-                deps.env.now_iso,
-            )
-            .map_err(|err| SyncError::Protocol(err.to_string()))?;
-        }
+        self.refresh_metadata_projection(deps, doc_peer_id)?;
         if let Some((code, message)) = recorded_failure {
             record_sync_failure(
                 deps.storage,
@@ -285,6 +277,7 @@ impl DocumentSyncStepMachine {
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
             Ok(SyncStepProgress::Done(updated_proj)) => {
+                self.pulled_updates = true;
                 if sub.pulled_multiple_pages {
                     self.pulled_multiple_pages = true;
                 }
@@ -329,7 +322,10 @@ impl DocumentSyncStepMachine {
                         self.keep_refused_edits(deps)?;
                         Ok(Some(SyncStepProgress::Done(())))
                     }
-                    PullFinishAction::Fail(reason) => Err(*reason),
+                    PullFinishAction::Fail(reason) => {
+                        self.refresh_metadata_projection_best_effort(deps);
+                        Err(*reason)
+                    }
                 }
             }
             Err(err) if is_authoritative_doc_not_found(&err) => {
