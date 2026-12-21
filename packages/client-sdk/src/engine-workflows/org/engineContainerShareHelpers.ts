@@ -8,6 +8,7 @@ import {
   type PrincipalPolicyBundleResponse,
   PrincipalPolicyBundleResponseSchema,
 } from "@tearleads/validators/response";
+import { hasForbiddenGroupNameCharacter } from "../../data/principals/principalPolicyRequest";
 import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
 import type { EngineClient } from "../../engine";
 import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
@@ -344,22 +345,46 @@ export function parsePolicyHistoryCurrentBundle(
     : null;
 }
 
+type GroupShareNameCheck =
+  | { readonly status: "matched" }
+  | { readonly status: "unverified" }
+  | {
+      readonly reason: "forbidden_characters" | "name_mismatch";
+      readonly status: "mismatch";
+    };
+
 /**
- * Whether the group is the one that the user chose by its name. The server lists
- * the groups, so only the organization's policy says which are Admins and
- * Members, and only the signed name counts for any other.
+ * Checks whether the group verified by `loadPolicyHistory` is the one that the
+ * user chose by its name. The server lists the groups, so only the
+ * organization's policy says which are Admins and Members, and only the signed
+ * name counts for any other.
  */
-export async function isGroupNamed(input: {
+export async function checkGroupShareName(input: {
   readonly callerKeys: ShareAuthorContext["credentials"]["callerKeys"];
   readonly client: EngineClient;
   readonly expectedGroupName: string;
   readonly organizationId: string;
   readonly role: EngineGroupRole | null;
   readonly parsedBundle: PrincipalPolicyBundleResponse | null;
-}): Promise<boolean> {
-  if (input.role === "admins") return input.expectedGroupName === "Admins";
-  if (input.role === "members") return input.expectedGroupName === "Members";
-  if (!input.role || !input.parsedBundle) return false;
+}): Promise<GroupShareNameCheck> {
+  if (input.role === "admins" || input.role === "members") {
+    const builtinName = input.role === "admins" ? "Admins" : "Members";
+    if (input.expectedGroupName === builtinName) return { status: "matched" };
+    return {
+      reason: hasForbiddenGroupNameCharacter(input.expectedGroupName)
+        ? "forbidden_characters"
+        : "name_mismatch",
+      status: "mismatch",
+    };
+  }
+  if (!input.role || !input.parsedBundle) return { status: "unverified" };
+  if (hasForbiddenGroupNameCharacter(input.expectedGroupName)) {
+    return { reason: "forbidden_characters", status: "mismatch" };
+  }
+  const expectedKey = canonicalGroupNameKey(input.expectedGroupName);
+  if (expectedKey === "admins" || expectedKey === "members") {
+    return { reason: "name_mismatch", status: "mismatch" };
+  }
   const signedName = await openEngineGroupName({
     bundle: input.parsedBundle,
     callerKeys: input.callerKeys,
@@ -370,10 +395,12 @@ export async function isGroupNamed(input: {
     ),
     organizationId: input.organizationId,
   });
-  return (
-    canonicalGroupNameKey(signedName) ===
-    canonicalGroupNameKey(input.expectedGroupName)
-  );
+  if (hasForbiddenGroupNameCharacter(signedName)) {
+    return { reason: "forbidden_characters", status: "mismatch" };
+  }
+  return canonicalGroupNameKey(signedName) === expectedKey
+    ? { status: "matched" }
+    : { reason: "name_mismatch", status: "mismatch" };
 }
 
 export function buildGroupShareSigners(

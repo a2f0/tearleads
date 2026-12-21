@@ -1,4 +1,5 @@
 import type { ContainerContentsStore, ContainerNode } from "../../client";
+import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
 import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
 import { waitForHttpSlotFree } from "../engineRemoteWorkflowMatch";
 import {
@@ -346,6 +347,7 @@ function createEngineContainerDeleteAndShareOps(
           runtime: ctx.getRuntime(),
         });
       } catch (error) {
+        if (error instanceof GroupShareNameMismatchError) throw error;
         ctx.logError("Failed to share container with group in engine", error);
         return false;
       }
