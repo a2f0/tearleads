@@ -482,15 +482,15 @@ function addHeldPlaceToPendingWrites(
 export function mapEnginePendingWrites(
   result: EnginePendingWritesResult,
 ): PendingWriteQueueItem[] {
-  const itemsByKey = new Map<string, MutablePendingWriteEntry>();
+  const items = new Map<string, MutablePendingWriteEntry>();
   for (const u of result.queuedUpdates)
-    addQueuedUpdateToPendingWrites(itemsByKey, u);
+    addQueuedUpdateToPendingWrites(items, u);
   for (const a of result.pendingAttachments)
-    addAttachmentToPendingWrites(itemsByKey, a);
-  for (const i of result.localIntents)
-    addLocalIntentToPendingWrites(itemsByKey, i);
-  for (const h of result.heldPlaces) addHeldPlaceToPendingWrites(itemsByKey, h);
-  return Array.from(itemsByKey.values()).map((entry) => ({
+    addAttachmentToPendingWrites(items, a);
+  for (const i of result.localIntents) addLocalIntentToPendingWrites(items, i);
+  for (const h of result.heldPlaces ?? [])
+    addHeldPlaceToPendingWrites(items, h);
+  return Array.from(items.values()).map((entry) => ({
     ...entry,
     category: entry.primaryRefusalCode
       ? classifySyncRefusalCode(entry.primaryRefusalCode)

@@ -87,7 +87,7 @@ export async function loadEngineDocumentSyncState(
     (entry) => entry.localId === localId,
   );
   const refused = findRefusedDocumentMove(pending.result.localIntents, localId);
-  const rawHeldPlace = pending.result.heldPlaces.find(
+  const rawHeldPlace = (pending.result.heldPlaces ?? []).find(
     (entry) => entry.appKind === "documents" && entry.localId === localId,
   );
   const heldPlace = rawHeldPlace ? mapEngineHeldPlace(rawHeldPlace) : undefined;

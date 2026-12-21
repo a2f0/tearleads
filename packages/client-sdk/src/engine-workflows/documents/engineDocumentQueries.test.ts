@@ -43,6 +43,7 @@ function queriesOver(document: { readonly documentId: string | null } | null) {
         ? {
             kind: "pendingWrites",
             result: {
+              heldPlaces: [],
               localIntents: [],
               orphanedDocumentIds: [],
               pendingAttachments: [],
