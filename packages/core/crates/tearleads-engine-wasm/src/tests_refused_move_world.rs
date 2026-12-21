@@ -183,6 +183,32 @@ impl World {
         let _ = self.server.folders.insert(folder.to_owned(), batch);
     }
 
+    /// Serves `folder` under `parent`, which itself lives under `grandparent`.
+    pub(crate) fn serve_nested_under(&mut self, folder: &str, parent: &str, grandparent: &str) {
+        let rng = &mut HostRng::new(&self.host);
+        let grand = build_container_fixture(rng, ORG_ID, grandparent, &self.actor);
+        let mid = build_container_fixture_impl(
+            rng,
+            ORG_ID,
+            parent,
+            Some((grandparent, &grand)),
+            None,
+            &self.actor,
+            None,
+        );
+        let leaf = build_container_fixture_impl(
+            rng,
+            ORG_ID,
+            folder,
+            Some((parent, &mid)),
+            None,
+            &self.actor,
+            None,
+        );
+        let batch = projection_batch(ORG_ID, &[&grand, &mid, &leaf]);
+        let _ = self.server.folders.insert(folder.to_owned(), batch);
+    }
+
     /// Persists a root watermark so the next root crawl pairs an `idsOnly` sweep.
     pub(crate) fn save_root_watermark(&mut self) {
         let mut storage = HostStoragePort::new(&self.host);

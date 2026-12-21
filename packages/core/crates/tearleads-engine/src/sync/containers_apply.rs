@@ -195,8 +195,6 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         if is_root_lane {
             buf.observe_root(listed);
         }
-        buf.woken_creates |=
-            refused_moves::wake_if_listed_elsewhere(tx, &refused, listed, opts.now_iso)?;
         let existing = get_container(tx, &listed.id)?;
         let has_unsynced_create = existing.is_some()
             && get_local_intent(tx, LocalIntentLane::ContainerCreate, &listed.id)?
@@ -204,6 +202,10 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         let accepted = accept_listed_container(tx, listed, existing.as_ref(), has_unsynced_create)?;
         let (item, is_role_unproven) = (&accepted.item, accepted.is_role_unproven);
         let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
+        if !is_paused_org {
+            buf.woken_creates |=
+                refused_moves::wake_if_listed_elsewhere(tx, &refused, item, opts.now_iso)?;
+        }
         let has_pending_structural = has_unsynced_create
             || (existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?);
         let move_source_changed = has_pending_structural

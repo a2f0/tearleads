@@ -6,7 +6,6 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::http::SessionContext;
-use tearleads_engine::sync::refused_moves::wake_refused_folder_moves;
 use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, SyncDeliverHttpResponseRequest,
     SyncStatus,
@@ -102,24 +101,7 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     }
     let runtime = state.require_sync_mut()?;
     if let Some(id) = retry_item_id {
-        let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
-        let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        let _ = wake_refused_folder_moves(&mut storage, Some(id), &now_iso)
-            .map_err(crate::cmd_errors::repo_err)?;
-        runtime.clear_adoption_retry_for(id);
-        runtime.clear_refused_move_retry(
-            tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
-            id,
-        );
-        runtime.clear_refused_move_retry(
-            tearleads_client::repos::intents::LocalIntentLane::DocumentPlacement,
-            id,
-        );
-        runtime
-            .engine
-            .scheduler_mut()
-            .clear_backoff("struct:intents");
-        runtime.engine.request_local_intents_replay();
+        runtime.wake_item_for_manual_retry(host, id)?;
     }
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);

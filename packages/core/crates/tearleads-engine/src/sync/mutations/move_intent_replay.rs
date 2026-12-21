@@ -15,7 +15,9 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
-use super::super::cancelled_moves::settle_cancelled_container_move;
+use super::super::cancelled_moves::{
+    abandon_or_park_for_verified_parent, settle_cancelled_container_move,
+};
 use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
@@ -24,8 +26,8 @@ use super::super::executor_trust::{
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::refused_moves::{
-    MovedSinceSettlement, cancel_as_moved_since, is_moved_since, is_woken, park_unsendable,
-    set_status, structural_move_refusal_code, structural_move_refusal_message,
+    is_moved_since, is_woken, park_unsendable, set_status, structural_move_refusal_code,
+    structural_move_refusal_message,
 };
 use super::plan_helpers::read_projection_leaf;
 use super::wire_types::{CODE_CONTAINER_MUTATION_STATE_STALE, park_or_propagate_intent_http_error};
@@ -40,8 +42,6 @@ pub enum ContainerMoveReplayOutcome {
     Settled,
     /// The folder has been moved since the refusal; the older move was dropped unsent.
     Superseded,
-    /// Same as `Superseded`, but the verified server parent is not held locally yet.
-    SupersededCrawlNeeded,
     /// Target parent is still local-only; wait for its create to settle.
     Deferred,
     /// Server refused move on a structural bound; local parent reverted with notice.
@@ -60,8 +60,8 @@ pub enum ContainerMoveReplayOutcome {
 /// What came of trying one move against the verified folders.
 enum MoveAttempt {
     Done(MovedContainerOutcome),
-    /// The folder is now under this parent, where somebody has moved it since.
-    MovedSince(Option<String>),
+    /// The folder's verified projection shows somebody has moved it since.
+    MovedSince(Box<Value>),
 }
 
 enum MoveReplayPrep {
@@ -207,7 +207,7 @@ where
                 .map_err(|err| Box::new((err, None)))?
                 .parent_id;
             if is_moved_since(intent, parent_id) {
-                return Ok(MoveAttempt::MovedSince(parent_id.map(str::to_owned)));
+                return Ok(MoveAttempt::MovedSince(Box::new(source_proj)));
             }
         }
         let author = ports.exec.author_for_organization(organization_id);
@@ -349,13 +349,15 @@ where
         Ok(MoveAttempt::Done(outcome)) => {
             settle_move_outcome(ports.exec, ports.storage, ports.held, intent, outcome)
         }
-        Ok(MoveAttempt::MovedSince(parent_id)) => {
-            match cancel_as_moved_since(ports.storage, intent, parent_id.as_deref(), now_iso)? {
-                MovedSinceSettlement::Reparented => Ok(ContainerMoveReplayOutcome::Superseded),
-                MovedSinceSettlement::CrawlNeeded => {
-                    Ok(ContainerMoveReplayOutcome::SupersededCrawlNeeded)
-                }
-            }
+        Ok(MoveAttempt::MovedSince(source_proj)) => {
+            ports.exec.clear_prefetched_doc_caches();
+            abandon_or_park_for_verified_parent(
+                ports.storage,
+                intent,
+                &source_proj,
+                ContainerMoveReplayOutcome::Superseded,
+                now_iso,
+            )
         }
         Err(failed) => {
             let (err, verified_server_parent) = *failed;

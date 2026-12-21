@@ -10,10 +10,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::normalize_effective_access_level;
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::intent_ops::{
-    AbandonContainerMoveInput, RecordIntentErrorCas, abandon_container_move_intent_cas,
-    delete_local_intent_cas, record_local_intent_error_cas,
-};
+use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     WOKEN_REFUSED_MOVE_HOLD_KIND, list_local_intents_by_lane_status_bounded,
@@ -77,15 +74,6 @@ pub(super) const fn transition_refused_move(
         ) => Some(RefusedMoveState::ParkedDenied),
         _ => None,
     }
-}
-
-/// Outcome of abandoning a woken move proven superseded by a verified parent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MovedSinceSettlement {
-    /// Local tree reparented under the verified server parent.
-    Reparented,
-    /// Superseded intent dropped, but the verified parent is not held locally yet.
-    CrawlNeeded,
 }
 
 /// Returns the refusal code when `err` is a structural bound refusal for a
@@ -264,20 +252,6 @@ pub(super) fn list_parked_refused_folder_moves<S: StoragePort + ?Sized>(
         .collect())
 }
 
-fn cancel<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    intent: &LocalIntentRecord,
-) -> Result<(), RepoError> {
-    let _ = delete_local_intent_cas(
-        tx,
-        intent.lane,
-        &intent.subject_id,
-        &intent.id,
-        &intent.updated_at,
-    )?;
-    Ok(())
-}
-
 /// Whether the folder has left the parent it was moved from, other than for the
 /// destination itself: somebody has moved it since.
 pub(super) fn is_moved_since(intent: &LocalIntentRecord, server_parent_id: Option<&str>) -> bool {
@@ -298,41 +272,6 @@ pub(super) fn wake_if_listed_elsewhere<S: StoragePort + ?Sized>(
     match parked.iter().find(|i| i.subject_id == listed.id) {
         Some(intent) if intent.source_container_id != listed.parent_id => wake(tx, intent, now_iso),
         _ => Ok(false),
-    }
-}
-
-/// Drops a woken move that the folder's verified state shows to be out of date,
-/// and puts the folder back under the parent it has there (or requests a crawl
-/// if that verified parent is not held locally yet).
-pub(super) fn cancel_as_moved_since<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    intent: &LocalIntentRecord,
-    server_parent_id: Option<&str>,
-    now_iso: &str,
-) -> Result<MovedSinceSettlement, RepoError> {
-    let Some(previous_parent_id) = server_parent_id else {
-        cancel(storage, intent)?;
-        return Ok(MovedSinceSettlement::CrawlNeeded);
-    };
-    match abandon_container_move_intent_cas(
-        storage,
-        &AbandonContainerMoveInput {
-            container_id: &intent.subject_id,
-            expected_id: Some(&intent.id),
-            expected_updated_at: Some(&intent.updated_at),
-            previous_parent_id,
-            notice: None,
-            now_iso,
-        },
-    ) {
-        // That verified parent is not held here yet, so drop the older move
-        // and let a fresh crawl place the folder.
-        Err(RepoError::InvalidInput(_)) => {
-            cancel(storage, intent)?;
-            Ok(MovedSinceSettlement::CrawlNeeded)
-        }
-        Ok(_) => Ok(MovedSinceSettlement::Reparented),
-        Err(other) => Err(other),
     }
 }
 

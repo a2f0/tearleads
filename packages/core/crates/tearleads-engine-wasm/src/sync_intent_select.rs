@@ -45,15 +45,10 @@ fn encode_move_replay_outcome(out: ContainerMoveReplayOutcome) -> Value {
             "crawlParentContainerIds": parent_container_ids,
             "crawlRoot": parent_container_ids.is_empty(),
         }),
-        ContainerMoveReplayOutcome::SupersededCrawlNeeded => json!({
-            "outcome": "superseded",
-            "crawlRoot": true,
-        }),
         other => {
             let tag = match other {
                 ContainerMoveReplayOutcome::Settled => "settled",
-                ContainerMoveReplayOutcome::Superseded
-                | ContainerMoveReplayOutcome::SupersededCrawlNeeded => "superseded",
+                ContainerMoveReplayOutcome::Superseded => "superseded",
                 ContainerMoveReplayOutcome::Deferred => "deferred",
                 ContainerMoveReplayOutcome::Reverted => "reverted",
                 ContainerMoveReplayOutcome::Parked
@@ -370,9 +365,10 @@ impl WasmSyncRuntime {
         let woken_moves = if !manual_retry
             && self.launch_move_wake == crate::sync_runtime::LaunchMoveWakeState::Pending
         {
+            let woken = wake_refused_folder_moves(&mut storage, None, &now_iso)
+                .map_err(crate::cmd_errors::repo_err)?;
             self.launch_move_wake = crate::sync_runtime::LaunchMoveWakeState::Done;
-            wake_refused_folder_moves(&mut storage, None, &now_iso)
-                .map_err(crate::cmd_errors::repo_err)?
+            woken
         } else {
             false
         };
@@ -386,6 +382,31 @@ impl WasmSyncRuntime {
         if manual_retry || woken > 0 || woken_moves {
             self.engine.request_local_intents_replay();
         }
+        Ok(())
+    }
+
+    pub(crate) fn wake_item_for_manual_retry<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        id: &str,
+    ) -> Result<(), (&'static str, String)> {
+        let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let _ = wake_refused_folder_moves(&mut storage, Some(id), &now_iso)
+            .map_err(crate::cmd_errors::repo_err)?;
+        self.clear_adoption_retry_for(id);
+        self.clear_refused_move_retry(LocalIntentLane::ContainerMove, id);
+        self.clear_refused_move_retry(LocalIntentLane::DocumentPlacement, id);
+        let app_kind = self.engine.config().app_kind.as_str();
+        if let Some(doc) =
+            tearleads_client::repos::documents::get_document(&mut storage, app_kind, id)
+                .map_err(crate::cmd_errors::repo_err)?
+            && let Some(server_id) = doc.document_id.as_deref()
+        {
+            self.clear_refused_move_retry(LocalIntentLane::DocumentPlacement, server_id);
+        }
+        self.engine.scheduler_mut().clear_backoff("struct:intents");
+        self.engine.request_local_intents_replay();
         Ok(())
     }
 

@@ -4,7 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::repos::intents::LocalIntentSyncStatus;
+use tearleads_client::repos::intents::{
+    CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentSyncStatus,
+};
 
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_refused_move_world::{
@@ -174,24 +176,53 @@ fn an_unsigned_deletion_tombstone_keeps_a_new_move_intact() {
 }
 
 #[test]
-fn a_superseded_move_under_an_unheld_parent_triggers_a_root_crawl() {
+fn a_superseded_move_under_an_unheld_parent_stays_parked_and_crawls_ancestors() {
     let mut world = World::new();
     let _ = world.server.folders.remove(FOLDER);
     world.move_folder(FOLDER, DEST);
     assert_eq!(world.run(), NOTHING, "refused before it could be sent");
     world.assert_parked(FOLDER);
-    world.serve_under(FOLDER, UNHELD_PARENT);
+
+    // Verified path places `FOLDER` under `UNHELD_PARENT` inside locally held `ELSEWHERE`.
+    world.serve_nested_under(FOLDER, UNHELD_PARENT, ELSEWHERE);
     world.retry(FOLDER);
     let before = world.server.requests.len();
     assert_eq!(world.run(), NOTHING);
-    assert_eq!(world.queued_move(FOLDER), None);
+    let parked = world
+        .queued_move(FOLDER)
+        .expect("superseded move must stay parked until unheld parent hydrates");
+    assert_eq!(
+        (
+            parked.sync_status,
+            parked.target_container_id.as_str(),
+            parked.failure_code.as_deref(),
+        ),
+        (
+            LocalIntentSyncStatus::Blocked,
+            UNHELD_PARENT,
+            Some("missing_local_container"),
+        )
+    );
+    assert!(matches!(
+        parked.hold,
+        LocalIntentHold::Held { ref kind, .. } if kind == CANCELLED_HOLD_KIND
+    ));
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
     assert!(
         world.server.requests[before..]
             .iter()
             .any(|path| path.ends_with("/containers/parent-lanes/query")),
-        "unheld verified parent must trigger a root crawl: {:?}",
+        "unheld verified parent must trigger an ancestor crawl: {:?}",
         &world.server.requests[before..]
     );
+
+    // Once `ELSEWHERE`'s listing hydrates `UNHELD_PARENT`, the parked cancelled
+    // move wakes, reparents `FOLDER` under `UNHELD_PARENT`, and settles cleanly.
+    world.server.listed = vec![listed(UNHELD_PARENT, ELSEWHERE, "admin")];
+    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    assert_eq!(world.run(), NOTHING);
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(UNHELD_PARENT));
 }
 
 /// `FOLDER` is moved elsewhere after its own move was refused, and no listing has
