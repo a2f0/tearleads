@@ -1,17 +1,16 @@
 //! When the roles of listed folders let a refresh of the roots end.
 
-use std::collections::BTreeSet;
-
 use crate::sync_root_refresh::{
     RootListingRefreshEvent, RootListingRefreshState, transition_root_listing_refresh,
 };
+use tearleads_core::canonical::StringSet;
 
 const NOW: &str = "2026-12-19T00:00:00.000Z";
 
 /// A refresh that listed the root and now lists its children, of which the
 /// listing calls `claimed` system folders.
 fn listed_children(confirm: bool, claimed: &[&str]) -> RootListingRefreshState {
-    let root = || BTreeSet::from(["root".to_owned()]);
+    let root = || StringSet::from(["root".to_owned()]);
     let events = [
         RootListingRefreshEvent::BeginRefresh {
             refresh_epoch: 1,
@@ -24,13 +23,13 @@ fn listed_children(confirm: bool, claimed: &[&str]) -> RootListingRefreshState {
             parent_id: None,
             lane_refresh_epoch: 1,
             root_ids: root(),
-            unproven_role_ids: BTreeSet::new(),
+            unproven_role_ids: StringSet::new(),
             confirmed_at: NOW.to_owned(),
         },
         RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id: Some("root".to_owned()),
             lane_refresh_epoch: 1,
-            root_ids: BTreeSet::new(),
+            root_ids: StringSet::new(),
             unproven_role_ids: claimed.iter().map(|id| (*id).to_owned()).collect(),
             confirmed_at: NOW.to_owned(),
         },
@@ -76,7 +75,7 @@ fn a_role_that_cannot_be_checked_leaves_the_listing_unconfirmed() {
 /// The answers for the root and its children arrive in any order.
 #[test]
 fn a_child_listing_that_fails_first_leaves_the_refresh_unconfirmed() {
-    let root = || BTreeSet::from(["root".to_owned()]);
+    let root = || StringSet::from(["root".to_owned()]);
     let events = [
         RootListingRefreshEvent::BeginRefresh {
             refresh_epoch: 1,
@@ -93,7 +92,7 @@ fn a_child_listing_that_fails_first_leaves_the_refresh_unconfirmed() {
             parent_id: None,
             lane_refresh_epoch: 1,
             root_ids: root(),
-            unproven_role_ids: BTreeSet::new(),
+            unproven_role_ids: StringSet::new(),
             confirmed_at: NOW.to_owned(),
         },
     ];
@@ -108,7 +107,7 @@ fn a_child_listing_that_fails_first_leaves_the_refresh_unconfirmed() {
 /// A role can also be found unreadable before the root answers.
 #[test]
 fn a_role_that_fails_before_the_root_answers_leaves_the_refresh_unconfirmed() {
-    let root = || BTreeSet::from(["root".to_owned()]);
+    let root = || StringSet::from(["root".to_owned()]);
     let listed = |parent_id: Option<String>, unproven_role_ids| {
         RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id,
@@ -125,7 +124,7 @@ fn a_role_that_fails_before_the_root_answers_leaves_the_refresh_unconfirmed() {
         include_child_listing: true,
         organization_id: None,
     };
-    let trash = BTreeSet::from(["trash".to_owned()]);
+    let trash = StringSet::from(["trash".to_owned()]);
     let state = [begin, listed(Some("root".to_owned()), trash)]
         .into_iter()
         .fold(
@@ -134,7 +133,7 @@ fn a_role_that_fails_before_the_root_answers_leaves_the_refresh_unconfirmed() {
         );
     let state = check_role(state, "trash", false);
     assert!(state.is_refresh_in_progress(), "the root is still awaited");
-    let state = transition_root_listing_refresh(state, listed(None, BTreeSet::new()));
+    let state = transition_root_listing_refresh(state, listed(None, StringSet::new()));
     assert!(!state.is_confirmed());
     assert!(!state.is_refresh_in_progress());
 }
@@ -144,7 +143,7 @@ fn a_role_that_fails_before_the_root_answers_leaves_the_refresh_unconfirmed() {
 #[test]
 fn a_role_under_another_root_counts_for_nothing() {
     for is_found_unreadable in [false, true] {
-        let set = |id: &str| BTreeSet::from([id.to_owned()]);
+        let set = |id: &str| StringSet::from([id.to_owned()]);
         let listed = |parent_id: Option<&str>, root_ids, unproven_role_ids| {
             RootListingRefreshEvent::ParentLaneSucceeded {
                 parent_id: parent_id.map(str::to_owned),
@@ -161,7 +160,7 @@ fn a_role_under_another_root_counts_for_nothing() {
             include_child_listing: true,
             organization_id: None,
         };
-        let others = listed(Some("other-root"), BTreeSet::new(), set("other-trash"));
+        let others = listed(Some("other-root"), StringSet::new(), set("other-trash"));
         let mut state = [begin, others].into_iter().fold(
             RootListingRefreshState::Idle,
             transition_root_listing_refresh,
@@ -169,8 +168,8 @@ fn a_role_under_another_root_counts_for_nothing() {
         if is_found_unreadable {
             state = check_role(state, "other-trash", false);
         }
-        let own = listed(Some("root"), BTreeSet::new(), set("trash"));
-        let state = [own, listed(None, set("root"), BTreeSet::new())]
+        let own = listed(Some("root"), StringSet::new(), set("trash"));
+        let state = [own, listed(None, set("root"), StringSet::new())]
             .into_iter()
             .fold(state, transition_root_listing_refresh);
         assert!(state.is_refresh_in_progress(), "its own role is still open");
@@ -184,8 +183,8 @@ fn a_role_in_another_folder_does_not_hold_the_listing_open() {
     let nested = RootListingRefreshEvent::ParentLaneSucceeded {
         parent_id: Some("projects".to_owned()),
         lane_refresh_epoch: 1,
-        root_ids: BTreeSet::new(),
-        unproven_role_ids: BTreeSet::from(["pretender".to_owned()]),
+        root_ids: StringSet::new(),
+        unproven_role_ids: StringSet::from(["pretender".to_owned()]),
         confirmed_at: NOW.to_owned(),
     };
     let state = transition_root_listing_refresh(root_listed, nested);

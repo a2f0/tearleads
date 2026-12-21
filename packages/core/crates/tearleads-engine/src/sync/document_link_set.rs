@@ -1,7 +1,7 @@
 //! Document link-set mutations (`POST /documents/{id}/link` and
 //! `POST /documents/{id}/unlink`) over verified container/document projections.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 #[path = "document_link_set_attachments.rs"]
@@ -91,19 +91,20 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
         DocumentLinkSetOp::Link => "document.link",
         DocumentLinkSetOp::Unlink => "document.unlink",
     };
-    let mut dep_hashes = tearleads_core::canonical::collect_btree_set(auth_hashes.iter().cloned());
+    let mut dep_hashes =
+        tearleads_core::canonical::StringSet::from_iter(auth_hashes.iter().cloned());
     for r in target_path_refs {
         if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
             dep_hashes.insert(mh.to_owned());
         }
     }
     let dep_hash_vec: Vec<String> = dep_hashes.into_iter().collect();
-    let body = json!({
+    let body = crate::json_obj! {
         "blobRewraps": blob_rewraps,
         "eventType": event_type,
-        "containerId": target_wrap.id,
-        "containerManifestHash": target_wrap.manifest_hash,
-    });
+        "containerId": &target_wrap.id,
+        "containerManifestHash": &target_wrap.manifest_hash,
+    };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -120,26 +121,26 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
         },
         exec.author(),
     )?;
-    let next_manifest_state = json!({
+    let next_manifest_state = crate::json_obj! {
         "version": 1,
         "documentId": document_id,
-        "organizationId": parsed.org_id,
+        "organizationId": &parsed.org_id,
         "epoch": parsed.prev_epoch_u64.saturating_add(1),
         "previousManifestHash": parsed.prev_manifest_hash,
-        "eventHash": signed.event_hash,
+        "eventHash": &signed.event_hash,
         "linkedContainerIds": next_linked_ids,
-    });
+    };
     let derived = derive_document_link_set_manifest_from_state(&next_manifest_state)?;
-    let next_manifest_bundle = json!({
-        "event": {
-            "body": body,
-            "event": signed.event,
-            "eventHash": signed.event_hash,
+    let next_manifest_bundle = crate::json_obj! {
+        "event": crate::json_obj! {
+            "body": &body,
+            "event": &signed.event,
+            "eventHash": &signed.event_hash,
         },
         "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
+        "manifestHash": &derived.manifest_hash,
         "state": derived.state,
-    });
+    };
     Ok((
         body,
         signed.event,
@@ -256,14 +257,14 @@ where
         &next_targets,
         &request_bundle,
     );
-    let req_body = json!({
+    let req_body = crate::json_obj! {
         "authorizingContainerPathRefs": auth_path_refs,
         "body": body,
         "contentKeyBundle": request_bundle,
         "event": signed_event,
-        "expectedManifestHash": next_manifest_hash,
+        "expectedManifestHash": &next_manifest_hash,
         "targetContainerPathRefs": target_path_refs,
-    });
+    };
     Ok(PreparedLinkSetSubmission {
         req_body,
         next_linked_ids,

@@ -12,7 +12,7 @@ use tearleads_client::repos::org_ops::get_org_provisioning_attempt;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_create::remove_native_restore_provisioning_attempt;
-use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
+use crate::auth::device_enrollment::DeviceEnrollmentOutcome;
 use crate::auth::register::{ProvisionOrganizationInput, provision_organization};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
@@ -80,18 +80,16 @@ fn setup(
     let mut server = RestoreOrgServer::new();
     let mut rng = TestRng(73);
     let root = gen_root_keys(&mut rng);
-    let enrolled = enroll_user_device(
+    let enrolled = server.chain.seed_genesis_for_db(
         &mut db,
-        &mut authed_mock_client(&mut server, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut rng,
+        "https://api.tearleads.test",
         USER,
         &root,
+        &mut rng,
         None,
         None,
         NOW,
-    )
-    .unwrap();
+    );
     assert!(matches!(enrolled, DeviceEnrollmentOutcome::Enrolled { .. }));
     (dir, db, server)
 }

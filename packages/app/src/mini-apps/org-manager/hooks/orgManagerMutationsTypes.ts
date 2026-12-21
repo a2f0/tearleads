@@ -33,6 +33,7 @@ export interface OrgManagerMutationsParams {
   members: OrganizationGroupMembers | null;
   openGroupRoute: (groupId: string) => void;
   orgManagerActions: ReturnType<typeof useOrgManagerActions>;
+  profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   refreshDirectoryAndGroups: Refreshers["refreshDirectoryAndGroups"];
   refreshSelectedGroupDetails: Refreshers["refreshSelectedGroupDetails"];
   refreshSelectedUserDetail: Refreshers["refreshSelectedUserDetail"];

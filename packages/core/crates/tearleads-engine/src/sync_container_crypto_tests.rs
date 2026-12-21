@@ -1,10 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
@@ -167,7 +166,7 @@ fn container_kek_seal_and_override_lineage_refusals() {
     ));
 
     // Override omitting a signed-lineage epoch -> ContainerKeyringOverrideStale (retryable, NOT Keying).
-    let signed_lineage: BTreeSet<String> = [ep1.clone(), ep2.clone()].into_iter().collect();
+    let signed_lineage: StringSet = [ep1.clone(), ep2.clone()].into_iter().collect();
     let stale_entries = vec![ContainerKekKeyringEntryInput {
         container_key_epoch_id: ep1.clone(),
         key_material: kek1.clone(),
@@ -203,7 +202,7 @@ fn container_kek_seal_and_override_lineage_refusals() {
         key_material: kek2,
     }];
     let hash_err =
-        verify_container_kek_keyring_entries_for_seal(cid, &bad_material, &BTreeSet::new())
+        verify_container_kek_keyring_entries_for_seal(cid, &bad_material, &StringSet::new())
             .unwrap_err();
     assert!(matches!(
         hash_err,

@@ -21,9 +21,7 @@ pub use super::org_read_model_types::{
     OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgPresentationProjection,
     OrgReadModelMode, OrgReadModelRequesterRow, OrgReadModelStateRow, ReplacedGroupMembership,
 };
-use super::{
-    RepoError, exec_sql, opt_i64, opt_text, req_bool, req_i64, req_text, run_in_savepoint,
-};
+use super::{RepoError, exec_sql, opt_i64, opt_text, req_text, run_in_savepoint};
 
 /// Loads the shared `organization_read_model_state` row for `organization_id`.
 ///
@@ -46,20 +44,21 @@ pub fn load_org_read_model_state<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    let table = "organization_read_model_state";
-    Ok(Some(OrgReadModelStateRow {
-        organization_id: req_text(row, table, "organization_id")?,
-        cursor: req_text(row, table, "cursor")?,
-        profile_document_id: opt_text(row, table, "profile_document_id")?,
-        member_group_id: req_text(row, table, "member_group_id")?,
-        member_group_state_hash: req_text(row, table, "member_group_state_hash")?,
-        organization_state_hash: req_text(row, table, "organization_state_hash")?,
-        organization_state_version: req_i64(row, table, "organization_state_version")?,
-        organization_key_epoch: req_i64(row, table, "organization_key_epoch")?,
-        organization_key_fingerprint: req_text(row, table, "organization_key_fingerprint")?,
-        organization_member_count: req_i64(row, table, "organization_member_count")?,
-        updated_at: req_text(row, table, "updated_at")?,
-    }))
+    let mut r = super::RowReader::new(row, "organization_read_model_state");
+    let rec = OrgReadModelStateRow {
+        organization_id: r.req_text("organization_id"),
+        cursor: r.req_text("cursor"),
+        profile_document_id: r.opt_text("profile_document_id"),
+        member_group_id: r.req_text("member_group_id"),
+        member_group_state_hash: r.req_text("member_group_state_hash"),
+        organization_state_hash: r.req_text("organization_state_hash"),
+        organization_state_version: r.req_i64("organization_state_version"),
+        organization_key_epoch: r.req_i64("organization_key_epoch"),
+        organization_key_fingerprint: r.req_text("organization_key_fingerprint"),
+        organization_member_count: r.req_i64("organization_member_count"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec).map(Some)
 }
 
 /// Returns the applied shared cursor ONLY when `organization_read_model_requesters`
@@ -156,23 +155,25 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
                 detail: format!("invalid directory user status {raw_status}"),
             });
         };
-        out.push(OrgDirectoryUserRow {
-            organization_id: req_text(row, table, "organization_id")?,
-            user_id: req_text(row, table, "user_id")?,
-            sort_order: req_i64(row, table, "sort_order")?,
-            signing_key_fingerprint: req_text(row, table, "signing_key_fingerprint")?,
-            encapsulation_key_fingerprint: req_text(row, table, "encapsulation_key_fingerprint")?,
-            is_personal_organization_owner: req_bool(row, table, "is_personal_organization_owner")?,
-            created_at: req_text(row, table, "created_at")?,
+        let mut r = super::RowReader::new(row, table);
+        let rec = OrgDirectoryUserRow {
+            organization_id: r.req_text("organization_id"),
+            user_id: r.req_text("user_id"),
+            sort_order: r.req_i64("sort_order"),
+            signing_key_fingerprint: r.req_text("signing_key_fingerprint"),
+            encapsulation_key_fingerprint: r.req_text("encapsulation_key_fingerprint"),
+            is_personal_organization_owner: r.req_bool("is_personal_organization_owner"),
+            created_at: r.req_text("created_at"),
             status,
-            profile_document_id: opt_text(row, table, "profile_document_id")?,
-            joined_at: req_text(row, table, "joined_at")?,
-            updated_at: req_text(row, table, "updated_at")?,
-            disabled_at: opt_text(row, table, "disabled_at")?,
-            disabled_by_user_id: opt_text(row, table, "disabled_by_user_id")?,
-            leave_request: opt_text(row, table, "leave_request")?,
-            two_factor_required: req_bool(row, table, "two_factor_required")?,
-        });
+            profile_document_id: r.opt_text("profile_document_id"),
+            joined_at: r.req_text("joined_at"),
+            updated_at: r.req_text("updated_at"),
+            disabled_at: r.opt_text("disabled_at"),
+            disabled_by_user_id: r.opt_text("disabled_by_user_id"),
+            leave_request: r.opt_text("leave_request"),
+            two_factor_required: r.req_bool("two_factor_required"),
+        };
+        out.push(r.finish(rec)?);
     }
     Ok(out)
 }
@@ -228,16 +229,18 @@ pub fn load_org_groups<S: StoragePort + ?Sized>(
                 });
             }
         };
-        out.push(OrgGroupRow {
-            organization_id: req_text(row, table, "organization_id")?,
-            group_id: req_text(row, table, "group_id")?,
-            sort_order: req_i64(row, table, "sort_order")?,
-            name: req_text(row, table, "name")?,
-            created_at: req_text(row, table, "created_at")?,
-            is_builtin: req_bool(row, table, "is_builtin")?,
+        let mut r = super::RowReader::new(row, table);
+        let rec = OrgGroupRow {
+            organization_id: r.req_text("organization_id"),
+            group_id: r.req_text("group_id"),
+            sort_order: r.req_i64("sort_order"),
+            name: r.req_text("name"),
+            created_at: r.req_text("created_at"),
+            is_builtin: r.req_bool("is_builtin"),
             verified_state,
-            members_state_hash: opt_text(row, table, "members_state_hash")?,
-        });
+            members_state_hash: r.opt_text("members_state_hash"),
+        };
+        out.push(r.finish(rec)?);
     }
     Ok(out)
 }
@@ -285,14 +288,16 @@ fn parse_group_member_row(row: &SqlRow) -> Result<OrgGroupMemberRow, RepoError> 
             detail: format!("invalid group member role {raw_role}"),
         });
     };
-    Ok(OrgGroupMemberRow {
-        organization_id: req_text(row, table, "organization_id")?,
-        group_id: req_text(row, table, "group_id")?,
-        user_id: req_text(row, table, "user_id")?,
-        sort_order: req_i64(row, table, "sort_order")?,
-        state_hash: req_text(row, table, "state_hash")?,
+    let mut r = super::RowReader::new(row, table);
+    let rec = OrgGroupMemberRow {
+        organization_id: r.req_text("organization_id"),
+        group_id: r.req_text("group_id"),
+        user_id: r.req_text("user_id"),
+        sort_order: r.req_i64("sort_order"),
+        state_hash: r.req_text("state_hash"),
         role,
-    })
+    };
+    r.finish(rec)
 }
 
 /// Loads `organization_read_model_group_members` for one group (`sort_order ASC, user_id ASC`)
@@ -380,21 +385,23 @@ pub fn load_org_container_grants<S: StoragePort + ?Sized>(
                 });
             }
         };
-        out.push(OrgContainerGrantRow {
-            organization_id: req_text(row, table, "organization_id")?,
-            container_id: req_text(row, table, "container_id")?,
+        let mut r = super::RowReader::new(row, table);
+        let rec = OrgContainerGrantRow {
+            organization_id: r.req_text("organization_id"),
+            container_id: r.req_text("container_id"),
             subject,
-            sort_order: req_i64(row, table, "sort_order")?,
-            access_level: req_text(row, table, "access_level")?,
-            created_at: req_text(row, table, "created_at")?,
-            depth: req_i64(row, table, "depth")?,
-            is_builtin: req_bool(row, table, "is_builtin")?,
-            metadata_access_epoch: req_i64(row, table, "metadata_access_epoch")?,
-            metadata_access_state_hash: req_text(row, table, "metadata_access_state_hash")?,
-            metadata_document_id: opt_text(row, table, "metadata_document_id")?,
-            parent_id: opt_text(row, table, "parent_id")?,
-            updated_at: req_text(row, table, "updated_at")?,
-        });
+            sort_order: r.req_i64("sort_order"),
+            access_level: r.req_text("access_level"),
+            created_at: r.req_text("created_at"),
+            depth: r.req_i64("depth"),
+            is_builtin: r.req_bool("is_builtin"),
+            metadata_access_epoch: r.req_i64("metadata_access_epoch"),
+            metadata_access_state_hash: r.req_text("metadata_access_state_hash"),
+            metadata_document_id: r.opt_text("metadata_document_id"),
+            parent_id: r.opt_text("parent_id"),
+            updated_at: r.req_text("updated_at"),
+        };
+        out.push(r.finish(rec)?);
     }
     Ok(out)
 }

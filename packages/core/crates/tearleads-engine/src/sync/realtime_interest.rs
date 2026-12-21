@@ -3,9 +3,7 @@
 //! and realtime frame routing effects (`ContainerInterest.tla`,
 //! `RestartProbeConvergence.tla`).
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use tearleads_client::ports::WebSocketFrame;
 use tearleads_client::subsystems::containers::{
@@ -111,25 +109,25 @@ pub struct RealtimeEffects {
     /// Whether a root-lane container crawl is owed (`SharedWithYou` or initial ack).
     pub crawl_root_lane: bool,
     /// Container parent/document lanes needing HTTP reconciliation.
-    pub reconcile_container_ids: BTreeSet<String>,
+    pub reconcile_container_ids: StringSet,
     /// Container IDs whose cached writer projections must be evicted (`container_path_changed`).
-    pub evict_writer_projection_container_ids: BTreeSet<String>,
+    pub evict_writer_projection_container_ids: StringSet,
     /// Server document IDs needing pull/reconciliation.
-    pub sync_document_ids: BTreeSet<String>,
+    pub sync_document_ids: StringSet,
     /// Container IDs hinted on `document_update_created` per server document ID
     /// (so an unknown peer-created document triggers document-lane discovery).
-    pub sync_document_containers: StringMap<BTreeSet<String>>,
+    pub sync_document_containers: StringMap<StringSet>,
     /// Server document IDs hinted as purged (`document.purge`).
-    pub purge_hint_document_ids: BTreeSet<String>,
+    pub purge_hint_document_ids: StringSet,
     /// Server document IDs whose cached writer projections must be evicted
     /// without forcing a content sync (`document.unlink`).
-    pub evict_doc_projection_ids: BTreeSet<String>,
+    pub evict_doc_projection_ids: StringSet,
     /// `true` when `organization_memberships_changed` arrived.
     pub refresh_organization_memberships: bool,
     /// Organization read-model cursors advanced (`org_id -> cursor`).
     pub organization_read_model_cursors: StringMap<String>,
     /// Organizations whose read-model access was revoked.
-    pub organization_read_model_revoked: BTreeSet<String>,
+    pub organization_read_model_revoked: StringSet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,14 +209,14 @@ impl PendingDeclarations {
         &mut self,
         declaration_id: &str,
         accepted_ids: &[String],
-        declared: &mut BTreeSet<String>,
+        declared: &mut StringSet,
         current_generation: u64,
     ) -> (bool, bool) {
         let Some((sent_ids, req_gen)) = self.pending.remove(declaration_id) else {
             return (false, false);
         };
-        let accepted: BTreeSet<String> =
-            tearleads_core::canonical::collect_btree_set(accepted_ids.iter().cloned());
+        let accepted: StringSet =
+            tearleads_core::canonical::StringSet::from_iter(accepted_ids.iter().cloned());
         let mut refused = false;
         for id in &sent_ids {
             if self.latest_by_container.get(id).map(String::as_str) != Some(declaration_id) {
@@ -249,9 +247,9 @@ impl PendingDeclarations {
 /// 2. Directly granted nested roots (`root_lane_member == true`)
 /// 3. Orphaned nodes whose `parent_id` is absent from `nodes`
 #[must_use]
-pub fn select_declared_root_ids(nodes: &[InterestContainerNode]) -> BTreeSet<String> {
-    let node_ids: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(nodes.iter().map(|n| n.id.clone()));
+pub fn select_declared_root_ids(nodes: &[InterestContainerNode]) -> StringSet {
+    let node_ids: StringSet =
+        tearleads_core::canonical::StringSet::from_iter(nodes.iter().map(|n| n.id.clone()));
     let mut top_level = Vec::new();
     let mut direct_nested = Vec::new();
     let mut orphaned = Vec::new();
@@ -266,7 +264,7 @@ pub fn select_declared_root_ids(nodes: &[InterestContainerNode]) -> BTreeSet<Str
             orphaned.push(node.id.as_str());
         }
     }
-    let mut selected = BTreeSet::new();
+    let mut selected = StringSet::new();
     for id in top_level.into_iter().chain(direct_nested).chain(orphaned) {
         selected.insert(id.to_owned());
         if selected.len() >= MAX_WS_KNOWN_CONTAINERS {
@@ -298,8 +296,8 @@ pub(super) const fn state_pending_attempts(state: &RealtimeConnectionState) -> u
 }
 
 pub(super) fn compute_interest_diff(
-    declared: &BTreeSet<String>,
-    current: &BTreeSet<String>,
+    declared: &StringSet,
+    current: &StringSet,
 ) -> (Vec<String>, Vec<String>) {
     let removed = declared.difference(current).cloned().collect();
     let added = current.difference(declared).cloned().collect();

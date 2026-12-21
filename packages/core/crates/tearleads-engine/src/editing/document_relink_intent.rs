@@ -1,8 +1,6 @@
 //! Shared durable `document.placement` local-intent writer reused by
 //! [`super::document_relink`] and post-adoption create-retry move queueing.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::document_runtime::{
@@ -23,6 +21,7 @@ use tearleads_client::repos::watermarks::{
     ContainerSyncLane, DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX,
     delete_container_sync_watermark, request_document_lane_revalidations,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::{DOCUMENTS_APP_KIND, EditingError};
 
@@ -76,7 +75,7 @@ pub(crate) fn classify_parked_placement_state(intent: &LocalIntentRecord) -> Par
 pub(crate) fn resolve_relink_primary(
     target: Option<&str>,
     existing_primary: Option<&str>,
-    next_links: &BTreeSet<String>,
+    next_links: &StringSet,
 ) -> Result<String, EditingError> {
     let primary = fallback_primary_container(target, existing_primary, next_links);
     if primary.is_empty() {
@@ -152,14 +151,7 @@ pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: Option<&str>,
     document_id: Option<&str>,
-) -> Result<
-    (
-        DocumentRecord,
-        Option<DocumentProjectionRecord>,
-        BTreeSet<String>,
-    ),
-    EditingError,
-> {
+) -> Result<(DocumentRecord, Option<DocumentProjectionRecord>, StringSet), EditingError> {
     let doc_row = match (local_id, document_id) {
         (Some(lid), _) if !lid.is_empty() => get_document(storage, DOCUMENTS_APP_KIND, lid)?,
         (_, Some(did)) if !did.is_empty() => {
@@ -176,11 +168,11 @@ pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
     })?;
     let proj = get_document_projection(storage, &doc_row.local_id)?;
     let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
-    let mut current_links: BTreeSet<String> = match doc_row.document_id.as_deref() {
-        Some(doc_id) => tearleads_core::canonical::collect_btree_set(
+    let mut current_links: StringSet = match doc_row.document_id.as_deref() {
+        Some(doc_id) => tearleads_core::canonical::StringSet::from_iter(
             list_document_container_links(storage, doc_id)?,
         ),
-        None => BTreeSet::new(),
+        None => StringSet::new(),
     };
     if let Some(primary) = existing_primary.filter(|s| !s.is_empty()) {
         current_links.insert(primary.to_owned());
@@ -234,11 +226,11 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
 pub(crate) fn fallback_primary_container(
     preferred: Option<&str>,
     existing_primary: Option<&str>,
-    links: &BTreeSet<String>,
+    links: &StringSet,
 ) -> String {
     preferred
-        .filter(|cid| links.contains(*cid))
-        .or_else(|| existing_primary.filter(|cid| links.contains(*cid)))
+        .filter(|cid| links.contains(cid))
+        .or_else(|| existing_primary.filter(|cid| links.contains(cid)))
         .or_else(|| links.iter().next().map(String::as_str))
         .unwrap_or_default()
         .to_owned()
@@ -247,8 +239,8 @@ pub(crate) fn fallback_primary_container(
 pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(
     tx: &mut S,
     prev: &LocalIntentRecord,
-    current_links: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, RepoError> {
+    current_links: &StringSet,
+) -> Result<StringSet, RepoError> {
     let targets = list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
         .remove(&prev.id)
         .unwrap_or_default();
@@ -281,7 +273,7 @@ pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(
 }
 fn reset_lanes_for_full_rescan<S: StoragePort + ?Sized>(
     tx: &mut S,
-    lanes: &BTreeSet<String>,
+    lanes: &StringSet,
     revision: &str,
     now_iso: &str,
 ) -> Result<(), RepoError> {
@@ -310,8 +302,8 @@ pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort +
     let targets = list_intent_link_targets(tx, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
-    let mut optimistic_links = BTreeSet::new();
-    let mut lanes = BTreeSet::new();
+    let mut optimistic_links = StringSet::new();
+    let mut lanes = StringSet::new();
     if let Some(src) = intent
         .source_container_id
         .as_deref()

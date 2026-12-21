@@ -5,11 +5,9 @@
 //! for it. [`VouchedUsers`] stands for that. Only this module can make one, so code that
 //! stores somebody before the check does not compile.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::executor_chains::TrustedUserChainHistory;
@@ -36,9 +34,9 @@ use super::{SyncError, WriterKeyMap};
 /// The IDs of users whom something that this device has accepted vouches for.
 #[must_use]
 pub(super) struct VouchedUsers {
-    users: BTreeSet<String>,
+    users: StringSet,
     /// Subset vouched by a third-party `named_by_others` entry (not solely `made_a_root`).
-    corroborated: BTreeSet<String>,
+    corroborated: StringSet,
 }
 
 impl VouchedUsers {
@@ -67,8 +65,8 @@ impl VouchedUsers {
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
         let mut out = Self {
-            users: BTreeSet::new(),
-            corroborated: BTreeSet::new(),
+            users: StringSet::new(),
+            corroborated: StringSet::new(),
         };
         for signed in signatures {
             let one = Self::compared_one(signed, held, groups)?;
@@ -82,8 +80,8 @@ impl VouchedUsers {
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut users = BTreeSet::new();
-        let mut corroborated = BTreeSet::new();
+        let mut users = StringSet::new();
+        let mut corroborated = StringSet::new();
         if held.is_empty() {
             return Ok(Self {
                 users,
@@ -128,8 +126,8 @@ impl VouchedUsers {
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut users = BTreeSet::new();
-        let mut corroborated = BTreeSet::new();
+        let mut users = StringSet::new();
+        let mut corroborated = StringSet::new();
         for person in held.iter() {
             let user_id = person.user_id();
             let named = named_in_verified_document(document, organization_id, user_id, groups);
@@ -160,9 +158,9 @@ impl VouchedUsers {
     /// retained policy relied on a newcomer disproved by a trusted signer.
     pub(super) fn signers_of_retained_policies(
         staged: &StagedGroupPolicyWarmup,
-        disproved: &BTreeSet<String>,
+        disproved: &StringSet,
     ) -> Result<Self, SyncError> {
-        let mut users = BTreeSet::new();
+        let mut users = StringSet::new();
         for ids in staged.policy_signer_refs.values() {
             for uid in ids {
                 if disproved.contains(uid) {
@@ -178,13 +176,13 @@ impl VouchedUsers {
         }
         Ok(Self {
             users,
-            corroborated: BTreeSet::new(),
+            corroborated: StringSet::new(),
         })
     }
 
     /// Refuses any uncorroborated (first-sight root) vouch that was disproved by
     /// a trusted signer on a contradicting folder in the same batch.
-    pub(super) fn reject_disproved(&self, disproved: &BTreeSet<String>) -> Result<(), SyncError> {
+    pub(super) fn reject_disproved(&self, disproved: &StringSet) -> Result<(), SyncError> {
         for uid in disproved {
             if self.users.contains(uid) && !self.corroborated.contains(uid) {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
@@ -243,7 +241,7 @@ pub(super) struct AcceptedServed {
     pub(super) extras: Vec<(String, Value)>,
     pub(super) group_refs: Vec<(String, String)>,
     pub(super) vouched: VouchedUsers,
-    pub(super) disproved: BTreeSet<String>,
+    pub(super) disproved: StringSet,
 }
 
 /// Accepts the verified `projection` and those of `verified.extras` that hold up.
@@ -282,7 +280,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
         .collect();
     let mut accepted = Vec::new();
-    let mut disproved = BTreeSet::new();
+    let mut disproved = StringSet::new();
     for (id, extra, signatures) in extras {
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
@@ -348,7 +346,7 @@ pub(super) fn check_named_devices(
     named_states: &[String],
 ) -> Result<VouchedUsers, SyncError> {
     if have_had(histories, user_id, named_states) {
-        let users = BTreeSet::from([user_id.to_owned()]);
+        let users = StringSet::from([user_id.to_owned()]);
         return Ok(VouchedUsers {
             corroborated: users.clone(),
             users,

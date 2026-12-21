@@ -1,10 +1,8 @@
 //! Shared principal policy types, identity-link projection builder, and v2
 //! organization authority descriptor codec.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
-use tearleads_core::canonical::compare_canonical_strings;
+use serde_json::Value;
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -71,11 +69,11 @@ impl PrincipalProjectionEntry {
     /// Encodes as wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "userId": self.user_id,
-            "role": self.role,
-            "identityBundleFingerprint": self.identity_bundle_fingerprint,
-        })
+        crate::json_obj! {
+            "userId": &self.user_id,
+            "role": &self.role,
+            "identityBundleFingerprint": &self.identity_bundle_fingerprint,
+        }
     }
 }
 
@@ -92,10 +90,10 @@ impl PrincipalGrantEntry {
     /// Encodes as wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "containerId": self.container_id,
-            "accessLevel": self.access_level,
-        })
+        crate::json_obj! {
+            "containerId": &self.container_id,
+            "accessLevel": &self.access_level,
+        }
     }
 }
 
@@ -120,14 +118,14 @@ impl PrincipalMemberEnvelope {
     /// Encodes as wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "userId": self.user_id,
-            "userDeviceStateHash": self.user_device_state_hash,
+        crate::json_obj! {
+            "userId": &self.user_id,
+            "userDeviceStateHash": &self.user_device_state_hash,
             "userKeyEpoch": self.user_key_epoch,
-            "memberKeyFingerprint": self.member_key_fingerprint,
-            "kemCipherText": self.kem_cipher_text,
-            "wrappedKey": self.wrapped_key,
-        })
+            "memberKeyFingerprint": &self.member_key_fingerprint,
+            "kemCipherText": &self.kem_cipher_text,
+            "wrappedKey": &self.wrapped_key,
+        }
     }
 }
 
@@ -152,14 +150,14 @@ impl PrincipalHeadRef {
     /// Encodes as wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "principalType": self.principal_type,
-            "principalId": self.principal_id,
+        crate::json_obj! {
+            "principalType": &self.principal_type,
+            "principalId": &self.principal_id,
             "version": self.version,
             "keyEpoch": self.key_epoch,
-            "stateHash": self.state_hash,
-            "keyFingerprint": self.key_fingerprint,
-        })
+            "stateHash": &self.state_hash,
+            "keyFingerprint": &self.key_fingerprint,
+        }
     }
 
     /// Constructs a [`PrincipalHeadRef`] after validating principal type,
@@ -350,13 +348,13 @@ pub fn encode_organization_authority_descriptor(
             "organization authority descriptor must include Admins and Members heads",
         ));
     }
-    let encoded = serde_json::to_string(&json!({
+    let encoded = serde_json::to_string(&crate::json_obj! {
         "version": 2,
-        "organizationId": descriptor.organization_id,
-        "adminGroupId": descriptor.admin_group_id,
-        "memberGroupId": descriptor.member_group_id,
+        "organizationId": &descriptor.organization_id,
+        "adminGroupId": &descriptor.admin_group_id,
+        "memberGroupId": &descriptor.member_group_id,
         "groupHeads": sorted.iter().map(PrincipalHeadRef::to_json).collect::<Vec<_>>(),
-    }))
+    })
     .map_err(|e| SyncError::Protocol(format!("failed to encode org descriptor: {e}")))?;
     Ok(encode_canonical_base64(encoded.as_bytes()))
 }
@@ -371,7 +369,7 @@ pub fn parse_organization_authority_descriptor(
     let raw = decode_canonical_base64(ciphertext).ok_or_else(|| {
         SyncError::protocol("organization authority descriptor is not valid base64")
     })?;
-    let val: Value = serde_json::from_slice(&raw)
+    let val: Value = crate::json_build::parse_json_slice(&raw)
         .map_err(|_| SyncError::protocol("organization authority descriptor is invalid JSON"))?;
     let ctx = "org_authority_descriptor";
     let obj = req_obj(&val, ctx)?;
@@ -390,7 +388,7 @@ pub fn parse_organization_authority_descriptor(
     }
     let arr = req_array(obj, "groupHeads", ctx)?;
     let mut heads = Vec::with_capacity(arr.len());
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     for item in arr {
         let head_obj = req_obj(item, "org_authority_descriptor.head")?;
         if head_obj.len() != 6 {

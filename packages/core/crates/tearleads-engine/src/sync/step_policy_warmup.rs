@@ -2,7 +2,7 @@
 //! (`GroupPolicyWarmupStep`) with on-demand peer chain warming for policy signers
 //! and historical member-envelope ML-KEM unwrapping.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 use serde_json::Value;
@@ -12,7 +12,7 @@ use tearleads_client::repos::checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
@@ -95,7 +95,7 @@ pub(super) enum PolicyWarmupSubPhase {
 pub(super) struct GroupPolicyWarmupStep {
     pub(super) targets: VecDeque<ReferencedGroupTarget>,
     claims: GroupClaims,
-    seen: BTreeSet<String>,
+    seen: StringSet,
     pub(super) working_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     pub(super) working_caller: CallerUnwrapKeys,
     /// By organization.
@@ -108,12 +108,12 @@ pub(super) struct GroupPolicyWarmupStep {
     /// People who were read for the folder that cites the policies, and are not stored.
     pub(super) held: HeldPeople,
     /// The policies that took many answers to read and are not verified yet.
-    pub(super) long_reads: BTreeSet<String>,
+    pub(super) long_reads: StringSet,
     pub(super) stores_all: bool,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
     /// Group IDs whose policies must be fetched from the server even if a stored bundle exists.
-    pub(super) force_refresh_ids: BTreeSet<String>,
+    pub(super) force_refresh_ids: StringSet,
     pub(super) sub: PolicyWarmupSubPhase,
 }
 
@@ -172,7 +172,7 @@ impl GroupPolicyWarmupStep {
         Self {
             claims: GroupClaims::of(&targets),
             targets: targets.into_iter().collect(),
-            seen: BTreeSet::new(),
+            seen: StringSet::new(),
             working_policies: deps.exec.group_policies().clone(),
             working_caller: deps.exec.caller_keys().clone(),
             authorities: StringMap::new(),
@@ -181,11 +181,11 @@ impl GroupPolicyWarmupStep {
             checking: None,
             pending_child: None,
             held: HeldPeople::default(),
-            long_reads: BTreeSet::new(),
+            long_reads: StringSet::new(),
             stores_all: false,
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
-            force_refresh_ids: BTreeSet::new(),
+            force_refresh_ids: StringSet::new(),
             sub: PolicyWarmupSubPhase::NextTarget,
         }
     }
@@ -195,7 +195,7 @@ impl GroupPolicyWarmupStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<StagedGroupPolicyWarmup>, SyncError> {
         let author_uid = deps.exec.author().signer_user_id.clone();
         loop {
@@ -483,7 +483,7 @@ impl GroupPolicyWarmupStep {
         ) else {
             return Ok(None);
         };
-        Ok(Some(serde_json::json!({
+        Ok(Some(crate::json_obj! {
             "principalType": "group",
             "principalId": pid,
             "currentState": cur_st,
@@ -492,6 +492,6 @@ impl GroupPolicyWarmupStep {
             "currentGrants": cur_gr,
             "currentMemberEnvelopes": cur_env,
             "previousStates": prev,
-        })))
+        }))
     }
 }

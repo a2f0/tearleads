@@ -1,6 +1,6 @@
 //! The folder that a new document is encrypted for.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 
 use crate::blobs::PureRustBulkCrypto;
@@ -126,7 +126,7 @@ pub(in crate::sync) fn extract_target_container(
             "container path state",
         )?;
         dep_hashes.push(mh.to_owned());
-        target_path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));
+        target_path_refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
     }
     Ok(VerifiedTargetContainer {
         org_id: req_field(leaf_state, "organizationId", "container leaf state")?.to_owned(),

@@ -1,7 +1,7 @@
 //! ML-DSA-87 sealing, opening, scope/record IDs, shape validation, and commit
 //! receipt verification for `principal_mutation_journal` entries.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_client::repos::principal_policy::PrincipalMutationJournalRow;
 use tearleads_core::canonical::{ArtifactSigner, canonicalize_json, parse_artifact_signer};
@@ -40,13 +40,13 @@ pub fn principal_mutation_journal_scope_id(
 pub fn principal_mutation_journal_record_id(
     row: &PrincipalMutationJournalRow,
 ) -> Result<String, SyncError> {
-    let tuple = serde_json::to_string(&json!([
+    let tuple = serde_json::to_string(&crate::json_arr![
         UNREADABLE_RECORD_DOMAIN,
-        row.scope_id,
-        row.organization_id,
-        row.serialized_request,
-        row.signature,
-    ]))
+        &row.scope_id,
+        &row.organization_id,
+        &row.serialized_request,
+        &row.signature
+    ])
     .map_err(|e| SyncError::Protocol(format!("failed to encode journal record id tuple: {e}")))?;
     Ok(encode_canonical_base64(&sha256_bytes(tuple.as_bytes())))
 }
@@ -253,7 +253,7 @@ fn signed_journal_bytes(
     serialized_request: &str,
 ) -> Result<Vec<u8>, SyncError> {
     let sj = scope_json(scope)?;
-    serde_json::to_string(&json!([sj, serialized_request]))
+    serde_json::to_string(&crate::json_arr![sj, serialized_request])
         .map(String::into_bytes)
         .map_err(|e| SyncError::Protocol(format!("failed to encode journal signing tuple: {e}")))
 }

@@ -10,15 +10,15 @@
 //! - [`delete_containers_cascade`] handles explicit user-authorized container
 //!   deletions, removing `container.create` / `container.move` intents too.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::container_access::{
     list_document_ids_linked_to_containers, recompute_documents_effective_access_for_server_ids,
 };
 use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
+use super::intents::CANCELLED_HOLD_KIND;
 use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
@@ -31,74 +31,107 @@ pub struct DiscoveryQuarantineOutcome {
     pub updated_document_count: usize,
 }
 
-fn collect_quarantine_subtree<S: StoragePort + ?Sized>(
+/// Maps each container with an unsynced `container.move` intent to its
+/// server-known origin parent so quarantining an optimistic move destination
+/// never cascades into a folder the server still keeps outside that subtree.
+/// Local-only `container.create` intents are excluded so quarantined creates
+/// still flow through `reconcile_quarantined_creates_in_tx` into Recovery Folders.
+fn load_unsynced_move_origin_parents<S: StoragePort + ?Sized>(
     tx: &mut S,
-    root_id: &str,
-    effective_preserved: &[&str],
-) -> Result<Vec<String>, RepoError> {
+) -> Result<StringMap<String>, RepoError> {
     let res = exec_sql(
         tx,
-        r#"WITH RECURSIVE subtree(id, fenced_by) AS (
-             SELECT ?1, NULL
-             UNION
-             SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
-           )
-           SELECT id, fenced_by FROM subtree"#,
-        vec![SqlValue::Text(root_id.to_owned())],
+        r#"SELECT subject_id,
+                  CASE
+                    WHEN hold_kind = ?1 AND target_container_id <> ''
+                      THEN target_container_id
+                    ELSE source_container_id
+                  END AS origin_parent_id
+           FROM "local_intents"
+           WHERE lane = 'container.move'
+             AND sync_status <> 'synced'
+             AND (
+               (source_container_id IS NOT NULL AND source_container_id <> '')
+               OR (hold_kind = ?1 AND target_container_id <> '')
+             )
+           ORDER BY created_at ASC, id ASC"#,
+        vec![SqlValue::Text(CANCELLED_HOLD_KIND.to_owned())],
     )?;
-    let mut rows = Vec::with_capacity(res.rows.len());
+    let mut origins = StringMap::new();
     for row in &res.rows {
-        rows.push((
-            req_text(row, "containers", "id")?,
-            opt_text(row, "containers", "fenced_by")?,
-        ));
-    }
-    if effective_preserved.is_empty() {
-        return Ok(rows.into_iter().map(|(id, _)| id).collect());
-    }
-    // Prune preserved containers and their subtrees in Rust so large root sets
-    // never exceed SQLite's bind-variable limit (`SQLITE_MAX_VARIABLE_NUMBER`).
-    let mut children_edges: Vec<(&str, usize)> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (_, fenced_by))| fenced_by.as_deref().map(|p| (p, i)))
-        .collect();
-    tearleads_core::canonical::sort_stable_by(&mut children_edges, |a, b| a.0.cmp(b.0));
-
-    let mut visited = vec![false; rows.len()];
-    let mut kept: Vec<String> = Vec::with_capacity(rows.len());
-    let mut frontier: Vec<String> = vec![root_id.to_owned()];
-    kept.push(root_id.to_owned());
-    if let Some((root_idx, _)) = rows.iter().enumerate().find(|(_, (id, _))| id == root_id)
-        && let Some(slot) = visited.get_mut(root_idx)
-    {
-        *slot = true;
-    }
-    let mut cursor = 0;
-    while let Some(parent_id) = frontier.get(cursor).cloned() {
-        cursor += 1;
-        let start = children_edges.partition_point(|&(p, _)| p < parent_id.as_str());
-        for &(p, child_idx) in children_edges.get(start..).unwrap_or_default() {
-            if p != parent_id.as_str() {
-                break;
-            }
-            if visited.get(child_idx).copied().unwrap_or(true) {
-                continue;
-            }
-            let Some((cid, _)) = rows.get(child_idx) else {
-                continue;
-            };
-            if effective_preserved.binary_search(&cid.as_str()).is_ok() {
-                continue;
-            }
-            if let Some(slot) = visited.get_mut(child_idx) {
-                *slot = true;
-            }
-            kept.push(cid.clone());
-            frontier.push(cid.clone());
+        let subject_id = req_text(row, "local_intents", "subject_id")?;
+        if origins.contains_key(&subject_id) {
+            continue;
+        }
+        if let Some(origin) =
+            opt_text(row, "local_intents", "origin_parent_id")?.filter(|s| !s.is_empty())
+        {
+            let _ = origins.insert(subject_id, origin);
         }
     }
-    Ok(kept)
+    Ok(origins)
+}
+
+fn collect_quarantine_entries<'a, S: StoragePort + ?Sized>(
+    tx: &mut S,
+    removals: &[(&'a str, &'a str)],
+    preserved_ids: &StringSet,
+) -> Result<Vec<(String, &'a str)>, RepoError> {
+    let move_origins = load_unsynced_move_origin_parents(tx)?;
+    let mut edges: Vec<(String, String, &'a str)> = Vec::new();
+    let mut quarantined = StringSet::new();
+    let mut entries: Vec<(String, &'a str)> = Vec::new();
+
+    for &(root_id, updated_at) in removals {
+        if !quarantined.insert(root_id.to_owned()) {
+            continue;
+        }
+        entries.push((root_id.to_owned(), updated_at));
+        let res = exec_sql(
+            tx,
+            r#"WITH RECURSIVE subtree(id, fenced_by) AS (
+                 SELECT ?1, NULL
+                 UNION
+                 SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
+               )
+               SELECT id, fenced_by FROM subtree"#,
+            vec![SqlValue::Text(root_id.to_owned())],
+        )?;
+        for row in &res.rows {
+            if let Some(parent) = opt_text(row, "containers", "fenced_by")? {
+                edges.push((parent, req_text(row, "containers", "id")?, updated_at));
+            }
+        }
+    }
+
+    // Prune preserved containers and folders only placed under a removed
+    // destination by an unsynced move whose origin parent survives outside the
+    // quarantined set. Iterates to a fixpoint so moves entirely inside the
+    // quarantined subtree (origin also quarantined) still cascade cleanly.
+    loop {
+        let mut changed = false;
+        for (parent, child, updated_at) in &edges {
+            if !quarantined.contains(parent)
+                || quarantined.contains(child)
+                || preserved_ids.contains(child)
+            {
+                continue;
+            }
+            if move_origins
+                .get(child)
+                .is_some_and(|origin| !quarantined.contains(origin))
+            {
+                continue;
+            }
+            let _ = quarantined.insert(child.clone());
+            entries.push((child.clone(), *updated_at));
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(entries)
 }
 
 /// Quarantines containers named by an unsigned discovery hint (parent-lane
@@ -120,7 +153,7 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
     storage: &mut S,
     removals: &[(&str, &str)],
 ) -> Result<Vec<String>, RepoError> {
-    quarantine_containers_discovery_preserving(storage, removals, &BTreeSet::new())
+    quarantine_containers_discovery_preserving(storage, removals, &StringSet::new())
         .map(|out| out.quarantined_ids)
 }
 
@@ -128,41 +161,25 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
 /// cascades at any container ID present in `preserved_ids` (such as live
 /// containers returned alongside an ancestor's tombstone on the same discovery
 /// page or paired sweep) unless that container is also explicitly named in
-/// `removals`.
+/// `removals`. Also stops cascading across optimistic local move edges whose
+/// origin parent is not quarantined.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
 pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
     storage: &mut S,
     removals: &[(&str, &str)],
-    preserved_ids: &BTreeSet<String>,
+    preserved_ids: &StringSet,
 ) -> Result<DiscoveryQuarantineOutcome, RepoError> {
     if removals.is_empty() {
         return Ok(DiscoveryQuarantineOutcome::default());
     }
-    let explicit_roots: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(removals.iter().map(|&(id, _)| id.to_owned()));
-    // `preserved_ids` is a `BTreeSet<String>`, so iterating produces sorted `&str` slices.
-    let effective_preserved: Vec<&str> = preserved_ids
-        .iter()
-        .map(String::as_str)
-        .filter(|id| !explicit_roots.contains(*id))
-        .collect();
     run_in_savepoint(storage, "quarantine_containers_discovery", |tx| {
-        let mut seen = BTreeSet::new();
         let mut quarantined: Vec<String> = Vec::new();
-        for &(root_id, updated_at) in removals {
-            for cid in collect_quarantine_subtree(tx, root_id, &effective_preserved)? {
-                if seen.insert(cid.clone()) {
-                    let _ = record_container_tombstone(
-                        tx,
-                        &cid,
-                        TombstoneReason::AccessRevoked,
-                        updated_at,
-                    )?;
-                    quarantined.push(cid);
-                }
-            }
+        for (cid, updated_at) in collect_quarantine_entries(tx, removals, preserved_ids)? {
+            let _ =
+                record_container_tombstone(tx, &cid, TombstoneReason::AccessRevoked, updated_at)?;
+            quarantined.push(cid);
         }
         let quarantined_refs: Vec<&str> = quarantined.iter().map(String::as_str).collect();
         let affected_doc_ids = list_document_ids_linked_to_containers(tx, &quarantined_refs)?;
@@ -401,6 +418,7 @@ pub fn update_unsynced_container_move_source<S: StoragePort + ?Sized>(
            WHERE lane = 'container.move'
              AND subject_id = ?1
              AND sync_status NOT IN ('synced', 'denied')
+             AND NOT (sync_status = 'unavailable' AND COALESCE(failure_code, '') = 'missing_local_container')
              AND COALESCE(hold_kind, '') <> ?3
              AND source_container_id IS NOT ?2"#,
         vec![

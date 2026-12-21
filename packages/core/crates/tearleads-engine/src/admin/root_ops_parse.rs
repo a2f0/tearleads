@@ -11,7 +11,7 @@ use super::root_ops_types::{
 #[cfg(feature = "billing")]
 use super::root_ops_types::{RootSeatSyncIssue, RootTrialEnding, RootTrialExpiryIssue};
 use super::wire::{
-    opt_str, opt_u64, req_array, req_bool, req_i64, req_non_empty_str, req_obj, req_str, req_u64,
+    JsonObjReader, map_json_array, opt_str, req_array, req_bool, req_obj, req_str, req_u64,
 };
 use crate::sync::SyncError;
 
@@ -30,10 +30,10 @@ pub(super) fn parse_root_ops_health(value: &Value) -> Result<RootOpsHealthReport
         .get("documentUpdateCounts")
         .ok_or_else(|| SyncError::protocol("root_ops_health missing documentUpdateCounts"))?;
     let duc_obj = req_obj(duc_val, "root_ops_health.documentUpdateCounts")?;
-    let duc_rows = req_array(duc_obj, "rows", "documentUpdateCounts")?
-        .iter()
-        .map(parse_doc_update_drift)
-        .collect::<Result<_, _>>()?;
+    let duc_rows = map_json_array(
+        req_array(duc_obj, "rows", "documentUpdateCounts")?,
+        parse_doc_update_drift,
+    )?;
     Ok(RootOpsHealthReport {
         generated_at: req_str(root, "generatedAt", ctx)?,
         #[cfg(feature = "billing")]
@@ -56,7 +56,7 @@ pub(super) fn parse_root_jobs_list(value: &Value) -> Result<RootJobsList, SyncEr
     let ctx = "root_jobs";
     let root = req_obj(value, ctx)?;
     let arr = req_array(root, "jobs", ctx)?;
-    let jobs = arr.iter().map(parse_root_job).collect::<Result<_, _>>()?;
+    let jobs = map_json_array(arr, parse_root_job)?;
     Ok(RootJobsList {
         generated_at: req_str(root, "generatedAt", ctx)?,
         jobs,
@@ -67,10 +67,7 @@ pub(super) fn parse_root_job_runs_page(value: &Value) -> Result<RootJobRunsPage,
     let ctx = "root_job_runs";
     let root = req_obj(value, ctx)?;
     let arr = req_array(root, "runs", ctx)?;
-    let runs = arr
-        .iter()
-        .map(parse_job_run_summary)
-        .collect::<Result<_, _>>()?;
+    let runs = map_json_array(arr, parse_job_run_summary)?;
     Ok(RootJobRunsPage {
         runs,
         next_cursor: opt_str(root, "nextCursor", ctx)?,
@@ -81,18 +78,12 @@ pub(super) fn parse_root_job_run_detail(value: &Value) -> Result<RootJobRunDetai
     let ctx = "root_job_run_detail";
     let root = req_obj(value, ctx)?;
     let summary = parse_job_run_summary(value)?;
-    let steps = req_array(root, "steps", ctx)?
-        .iter()
-        .map(parse_job_run_step_result)
-        .collect::<Result<_, _>>()?;
+    let steps = map_json_array(req_array(root, "steps", ctx)?, parse_job_run_step_result)?;
     let out_val = root
         .get("output")
         .ok_or_else(|| SyncError::protocol("root_job_run_detail missing output"))?;
     let out_obj = req_obj(out_val, "root_job_run_detail.output")?;
-    let lines = req_array(out_obj, "lines", "output")?
-        .iter()
-        .map(parse_output_line)
-        .collect::<Result<_, _>>()?;
+    let lines = map_json_array(req_array(out_obj, "lines", "output")?, parse_output_line)?;
     Ok(RootJobRunDetail {
         summary,
         steps,
@@ -101,22 +92,17 @@ pub(super) fn parse_root_job_run_detail(value: &Value) -> Result<RootJobRunDetai
     })
 }
 
-fn parse_section<T, F>(
+#[inline(never)]
+fn parse_section<T>(
     root: &serde_json::Map<String, Value>,
     key: &str,
-    parse_row: F,
-) -> Result<RootOpsHealthSection<T>, SyncError>
-where
-    F: Fn(&Value) -> Result<T, SyncError>,
-{
+    parse_row: fn(&Value) -> Result<T, SyncError>,
+) -> Result<RootOpsHealthSection<T>, SyncError> {
     let val = root
         .get(key)
         .ok_or_else(|| SyncError::Protocol(format!("root_ops_health missing {key}")))?;
     let obj = req_obj(val, key)?;
-    let rows = req_array(obj, "rows", key)?
-        .iter()
-        .map(parse_row)
-        .collect::<Result<_, _>>()?;
+    let rows = map_json_array(req_array(obj, "rows", key)?, parse_row)?;
     Ok(RootOpsHealthSection {
         rows,
         truncated: req_bool(obj, "truncated", key)?,
@@ -136,31 +122,35 @@ fn parse_seat_sync_issue(value: &Value) -> Result<RootSeatSyncIssue, SyncError> 
             .ok_or_else(|| SyncError::protocol("invalid seatSync condition"))?;
         conditions.push(c.to_owned());
     }
-    Ok(RootSeatSyncIssue {
-        organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootSeatSyncIssue {
+        organization_id: r.req_non_empty_str("organizationId"),
         conditions,
-        attempt_count: req_u64(obj, "attemptCount", ctx)?,
-        applied_revision: req_u64(obj, "appliedRevision", ctx)?,
-        desired_revision: req_u64(obj, "desiredRevision", ctx)?,
-        last_error: opt_str(obj, "lastError", ctx)?,
-        last_synced_at: opt_str(obj, "lastSyncedAt", ctx)?,
-        lease_expires_at: opt_str(obj, "leaseExpiresAt", ctx)?,
-        next_attempt_at: opt_str(obj, "nextAttemptAt", ctx)?,
-    })
+        attempt_count: r.req_u64("attemptCount"),
+        applied_revision: r.req_u64("appliedRevision"),
+        desired_revision: r.req_u64("desiredRevision"),
+        last_error: r.opt_str("lastError"),
+        last_synced_at: r.opt_str("lastSyncedAt"),
+        lease_expires_at: r.opt_str("leaseExpiresAt"),
+        next_attempt_at: r.opt_str("nextAttemptAt"),
+    };
+    r.finish(rec)
 }
 
 #[cfg(feature = "billing")]
 fn parse_trial_expiry_issue(value: &Value) -> Result<RootTrialExpiryIssue, SyncError> {
     let ctx = "trialExpiry.row";
     let obj = req_obj(value, ctx)?;
-    Ok(RootTrialExpiryIssue {
-        organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
-        trial_ends_at: req_str(obj, "trialEndsAt", ctx)?,
-        attempt_count: req_u64(obj, "attemptCount", ctx)?,
-        last_error: opt_str(obj, "lastError", ctx)?,
-        next_attempt_at: opt_str(obj, "nextAttemptAt", ctx)?,
-        requires_attention: req_bool(obj, "requiresAttention", ctx)?,
-    })
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootTrialExpiryIssue {
+        organization_id: r.req_non_empty_str("organizationId"),
+        trial_ends_at: r.req_str("trialEndsAt"),
+        attempt_count: r.req_u64("attemptCount"),
+        last_error: r.opt_str("lastError"),
+        next_attempt_at: r.opt_str("nextAttemptAt"),
+        requires_attention: r.req_bool("requiresAttention"),
+    };
+    r.finish(rec)
 }
 
 fn parse_purge_issue(value: &Value) -> Result<RootPurgeIssue, SyncError> {
@@ -172,42 +162,50 @@ fn parse_purge_issue(value: &Value) -> Result<RootPurgeIssue, SyncError> {
             "invalid purge issue status '{status}'"
         )));
     }
-    Ok(RootPurgeIssue {
-        organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootPurgeIssue {
+        organization_id: r.req_non_empty_str("organizationId"),
         status,
-        purge_after: opt_str(obj, "purgeAfter", ctx)?,
-        purge_started_at: opt_str(obj, "purgeStartedAt", ctx)?,
-    })
+        purge_after: r.opt_str("purgeAfter"),
+        purge_started_at: r.opt_str("purgeStartedAt"),
+    };
+    r.finish(rec)
 }
 
 #[cfg(feature = "billing")]
 fn parse_trial_ending(value: &Value) -> Result<RootTrialEnding, SyncError> {
     let ctx = "trialsEnding.row";
     let obj = req_obj(value, ctx)?;
-    Ok(RootTrialEnding {
-        organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
-        trial_ends_at: req_str(obj, "trialEndsAt", ctx)?,
-    })
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootTrialEnding {
+        organization_id: r.req_non_empty_str("organizationId"),
+        trial_ends_at: r.req_str("trialEndsAt"),
+    };
+    r.finish(rec)
 }
 
 fn parse_purge_due(value: &Value) -> Result<RootPurgeDue, SyncError> {
     let ctx = "purgesDue.row";
     let obj = req_obj(value, ctx)?;
-    Ok(RootPurgeDue {
-        organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
-        disabled_at: opt_str(obj, "disabledAt", ctx)?,
-        purge_after: req_str(obj, "purgeAfter", ctx)?,
-    })
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootPurgeDue {
+        organization_id: r.req_non_empty_str("organizationId"),
+        disabled_at: r.opt_str("disabledAt"),
+        purge_after: r.req_str("purgeAfter"),
+    };
+    r.finish(rec)
 }
 
 fn parse_doc_update_drift(value: &Value) -> Result<RootDocumentUpdateCountDrift, SyncError> {
     let ctx = "documentUpdateCounts.row";
     let obj = req_obj(value, ctx)?;
-    Ok(RootDocumentUpdateCountDrift {
-        document_id: req_non_empty_str(obj, "documentId", ctx)?,
-        stored_count: req_i64(obj, "storedCount", ctx)?,
-        actual_count: req_u64(obj, "actualCount", ctx)?,
-    })
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootDocumentUpdateCountDrift {
+        document_id: r.req_non_empty_str("documentId"),
+        stored_count: r.req_i64("storedCount"),
+        actual_count: r.req_u64("actualCount"),
+    };
+    r.finish(rec)
 }
 
 fn parse_root_job(value: &Value) -> Result<RootJob, SyncError> {
@@ -235,33 +233,44 @@ fn parse_root_job(value: &Value) -> Result<RootJob, SyncError> {
     let mut steps = Vec::new();
     for s in req_array(obj, "steps", ctx)? {
         let so = req_obj(s, "root_job.step")?;
-        steps.push(RootJobStep {
-            name: req_non_empty_str(so, "name", "root_job.step")?,
-            label: req_non_empty_str(so, "label", "root_job.step")?,
-            description: req_str(so, "description", "root_job.step")?,
-        });
+        let mut sr = JsonObjReader::new(so, "root_job.step");
+        let step = RootJobStep {
+            name: sr.req_non_empty_str("name"),
+            label: sr.req_non_empty_str("label"),
+            description: sr.req_str("description"),
+        };
+        steps.push(sr.finish(step)?);
     }
     let last_run = match obj.get("lastRun") {
         None | Some(Value::Null) => None,
         Some(v) => Some(parse_job_run_summary(v)?),
     };
-    Ok(RootJob {
-        id: req_non_empty_str(obj, "id", ctx)?,
-        name: req_non_empty_str(obj, "name", ctx)?,
-        description: req_str(obj, "description", ctx)?,
-        schedule: RootJobSchedule {
-            cron: req_non_empty_str(sched, "cron", "root_job.schedule")?,
-            description: req_str(sched, "description", "root_job.schedule")?,
-            timezone,
-            next_run_at: opt_str(sched, "nextRunAt", "root_job.schedule")?,
-            previous_run_at: opt_str(sched, "previousRunAt", "root_job.schedule")?,
-        },
+    let mut r = JsonObjReader::new(obj, ctx);
+    let id = r.req_non_empty_str("id");
+    let name = r.req_non_empty_str("name");
+    let description = r.req_str("description");
+    r.check()?;
+    let mut sr = JsonObjReader::new(sched, "root_job.schedule");
+    let schedule = RootJobSchedule {
+        cron: sr.req_non_empty_str("cron"),
+        description: sr.req_str("description"),
+        timezone,
+        next_run_at: sr.opt_str("nextRunAt"),
+        previous_run_at: sr.opt_str("previousRunAt"),
+    };
+    let schedule = sr.finish(schedule)?;
+    let rec = RootJob {
+        id,
+        name,
+        description,
+        schedule,
         steps,
         health,
         last_run,
-        last_succeeded_at: opt_str(obj, "lastSucceededAt", ctx)?,
-        last_failed_at: opt_str(obj, "lastFailedAt", ctx)?,
-    })
+        last_succeeded_at: r.opt_str("lastSucceededAt"),
+        last_failed_at: r.opt_str("lastFailedAt"),
+    };
+    r.finish(rec)
 }
 
 fn parse_job_run_summary(value: &Value) -> Result<RootJobRunSummary, SyncError> {
@@ -285,17 +294,19 @@ fn parse_job_run_summary(value: &Value) -> Result<RootJobRunSummary, SyncError> 
             .ok_or_else(|| SyncError::protocol("failedSteps entries must be non-empty"))?;
         failed_steps.push(s.to_owned());
     }
-    Ok(RootJobRunSummary {
-        id: req_non_empty_str(obj, "id", ctx)?,
-        job_id: req_non_empty_str(obj, "jobId", ctx)?,
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootJobRunSummary {
+        id: r.req_non_empty_str("id"),
+        job_id: r.req_non_empty_str("jobId"),
         status,
-        scheduled_at: req_str(obj, "scheduledAt", ctx)?,
-        started_at: req_str(obj, "startedAt", ctx)?,
-        finished_at: opt_str(obj, "finishedAt", ctx)?,
-        duration_ms: opt_u64(obj, "durationMs", ctx)?,
+        scheduled_at: r.req_str("scheduledAt"),
+        started_at: r.req_str("startedAt"),
+        finished_at: r.opt_str("finishedAt"),
+        duration_ms: r.opt_u64("durationMs"),
         failed_steps,
-        error: opt_str(obj, "error", ctx)?,
-    })
+        error: r.opt_str("error"),
+    };
+    r.finish(rec)
 }
 
 fn parse_job_run_step_result(value: &Value) -> Result<RootJobRunStepResult, SyncError> {
@@ -323,22 +334,26 @@ fn parse_job_run_step_result(value: &Value) -> Result<RootJobRunStepResult, Sync
         None | Some(Value::Null) => None,
         Some(v) => {
             let eo = req_obj(v, "root_job_run_step.error")?;
-            Some(RootJobRunStepError {
-                name: req_str(eo, "name", "root_job_run_step.error")?,
-                message: req_str(eo, "message", "root_job_run_step.error")?,
-            })
+            let mut er = JsonObjReader::new(eo, "root_job_run_step.error");
+            let err_rec = RootJobRunStepError {
+                name: er.req_str("name"),
+                message: er.req_str("message"),
+            };
+            Some(er.finish(err_rec)?)
         }
     };
-    Ok(RootJobRunStepResult {
-        name: req_non_empty_str(obj, "name", ctx)?,
-        label: req_non_empty_str(obj, "label", ctx)?,
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootJobRunStepResult {
+        name: r.req_non_empty_str("name"),
+        label: r.req_non_empty_str("label"),
         status,
-        started_at: req_str(obj, "startedAt", ctx)?,
-        duration_ms: req_u64(obj, "durationMs", ctx)?,
+        started_at: r.req_str("startedAt"),
+        duration_ms: r.req_u64("durationMs"),
         counts,
-        failed_items: req_u64(obj, "failedItems", ctx)?,
+        failed_items: r.req_u64("failedItems"),
         error,
-    })
+    };
+    r.finish(rec)
 }
 
 fn parse_output_line(value: &Value) -> Result<RootJobRunOutputLine, SyncError> {
@@ -350,10 +365,12 @@ fn parse_output_line(value: &Value) -> Result<RootJobRunOutputLine, SyncError> {
             "invalid job output level '{level}'"
         )));
     }
-    Ok(RootJobRunOutputLine {
-        at: req_str(obj, "at", ctx)?,
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = RootJobRunOutputLine {
+        at: r.req_str("at"),
         level,
-        step: opt_str(obj, "step", ctx)?,
-        text: req_str(obj, "text", ctx)?,
-    })
+        step: r.opt_str("step"),
+        text: r.req_str("text"),
+    };
+    r.finish(rec)
 }

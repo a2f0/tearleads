@@ -2,7 +2,7 @@
 //! `listPendingBlobDeletions`, `policyJournalRecover`) and compact
 //! response encoders.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
@@ -302,11 +302,13 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                 now_iso,
             )?;
             let data = match outcome {
-                OrgDataUsageSyncOutcome::Synced(usage) => json!({
+                OrgDataUsageSyncOutcome::Synced(usage) => tearleads_engine::json_obj! {
                     "outcome": "synced",
                     "usage": encode_org_data_usage(&usage),
-                }),
-                OrgDataUsageSyncOutcome::AccessDenied => json!({ "outcome": "access_denied" }),
+                },
+                OrgDataUsageSyncOutcome::AccessDenied => {
+                    tearleads_engine::json_obj! { "outcome": "access_denied" }
+                }
             };
             Ok((data, vec!["org-manager", "system-monitor"]))
         }
@@ -330,9 +332,10 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                 read_model_cursor.as_deref(),
             )?;
             let (data, slices) = match outcome {
-                JournalRecoveryOutcome::NothingPending => {
-                    (json!({ "outcome": "nothing_pending" }), Vec::new())
-                }
+                JournalRecoveryOutcome::NothingPending => (
+                    tearleads_engine::json_obj! { "outcome": "nothing_pending" },
+                    Vec::new(),
+                ),
                 JournalRecoveryOutcome::Recovered { mutation, response } => {
                     if let AuthoredPrincipalMutation::Compound { request, .. } = &mutation {
                         // The commit stands, with or without the notice.
@@ -357,15 +360,15 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                         )?;
                     }
                     (
-                        json!({ "outcome": "recovered", "mutation": mutation.to_json(), "response": response }),
+                        tearleads_engine::json_obj! { "outcome": "recovered", "mutation": mutation.to_json(), "response": response },
                         vec!["org-manager", "explorer", "system-monitor"],
                     )
                 }
                 JournalRecoveryOutcome::OutcomeUnknown { error } => (
-                    json!({
+                    tearleads_engine::json_obj! {
                         "outcome": "outcome_unknown",
                         "error": error.to_string(),
-                    }),
+                    },
                     Vec::new(),
                 ),
             };
@@ -383,33 +386,35 @@ pub(crate) fn encode_org_read_model_outcome(outcome: &OrgReadModelReconcileOutco
         OrgReadModelReconcileOutcome::Reconciled {
             pages_applied,
             snapshot,
-        } => json!({
-            "outcome": "reconciled",
-            "pagesApplied": pages_applied,
-            "snapshot": encode_org_read_model_snapshot(snapshot),
-        }),
-        OrgReadModelReconcileOutcome::AccessDenied => json!({ "outcome": "access_denied" }),
+        } => tearleads_engine::json_obj! {
+                    "outcome": "reconciled",
+                    "pagesApplied": pages_applied,
+                    "snapshot": encode_org_read_model_snapshot(snapshot),
+        },
+        OrgReadModelReconcileOutcome::AccessDenied => {
+            tearleads_engine::json_obj! { "outcome": "access_denied" }
+        }
     }
 }
 
 fn encode_org_read_model_snapshot(snap: &OrgReadModelSnapshot) -> Value {
-    json!({
-        "organizationId": snap.state.organization_id,
-        "cursor": snap.state.cursor,
-        "profileDocumentId": snap.state.profile_document_id,
-        "memberGroupId": snap.state.member_group_id,
-        "memberGroupStateHash": snap.state.member_group_state_hash,
-        "organizationStateHash": snap.state.organization_state_hash,
+    tearleads_engine::json_obj! {
+        "organizationId": &snap.state.organization_id,
+        "cursor": &snap.state.cursor,
+        "profileDocumentId": &snap.state.profile_document_id,
+        "memberGroupId": &snap.state.member_group_id,
+        "memberGroupStateHash": &snap.state.member_group_state_hash,
+        "organizationStateHash": &snap.state.organization_state_hash,
         "organizationStateVersion": snap.state.organization_state_version,
         "organizationKeyEpoch": snap.state.organization_key_epoch,
-        "organizationKeyFingerprint": snap.state.organization_key_fingerprint,
+        "organizationKeyFingerprint": &snap.state.organization_key_fingerprint,
         "organizationMemberCount": snap.state.organization_member_count,
         "directoryUserCount": snap.directory_users.len(),
         "groupCount": snap.groups.len(),
         "groupMemberCount": snap.group_members.len(),
         "grantCount": snap.grants.len(),
-        "updatedAt": snap.state.updated_at,
-    })
+        "updatedAt": &snap.state.updated_at,
+    }
 }
 
 fn encode_org_data_usage(usage: &OrganizationDataUsage) -> Value {
@@ -418,28 +423,28 @@ fn encode_org_data_usage(usage: &OrganizationDataUsage) -> Value {
         .breakdown
         .iter()
         .map(|b| {
-            json!({
+            tearleads_engine::json_obj! {
                 "category": b.category.as_str(),
                 "byteLength": b.byte_length,
                 "documentCount": b.document_count,
                 "updateCount": b.update_count,
-            })
+            }
         })
         .collect();
-    json!({
-        "organizationId": usage.organization_id,
-        "blobs": {
+    tearleads_engine::json_obj! {
+        "organizationId": &usage.organization_id,
+        "blobs": tearleads_engine::json_obj! {
             "blobCount": usage.blobs.blob_count,
             "byteLength": usage.blobs.byte_length,
         },
-        "documents": {
+        "documents": tearleads_engine::json_obj! {
             "breakdown": breakdown,
             "byteLength": usage.documents.byte_length,
             "documentCount": usage.documents.document_count,
             "updateCount": usage.documents.update_count,
         },
         "totalByteLength": usage.total_byte_length,
-    })
+    }
 }
 
 /// Parses the validated raw HTTP response JSON body recorded by `TapeHttpPort`.
@@ -447,6 +452,6 @@ fn encode_org_data_usage(usage: &OrganizationDataUsage) -> Value {
 pub(crate) fn parse_validated_json_body(last_ok_body: Option<&[u8]>) -> Result<Value, SyncError> {
     let bytes = last_ok_body
         .ok_or_else(|| SyncError::Protocol("missing validated HTTP response body".to_owned()))?;
-    serde_json::from_slice(bytes)
+    tearleads_engine::json_build::parse_json_slice(bytes)
         .map_err(|e| SyncError::Protocol(format!("failed to parse validated JSON body: {e}")))
 }

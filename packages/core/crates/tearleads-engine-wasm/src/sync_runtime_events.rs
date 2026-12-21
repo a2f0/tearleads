@@ -16,7 +16,7 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
 use crate::session_renewal::SessionRenewal;
-use crate::session_state::InstalledBlobEncryption;
+use crate::session_state::SyncHostDeps;
 use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -31,7 +31,7 @@ impl WasmSyncRuntime {
     pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.engine
             .ensure_active()
@@ -65,7 +65,7 @@ impl WasmSyncRuntime {
         match open_res {
             Ok(()) => {
                 self.engine.clear_lane_failure("realtime:open");
-                self.pump_effects(host, blob_encryption, &mut effects);
+                self.pump_effects(host, sync_deps, &mut effects);
             }
             Err(err) => {
                 self.engine.record_lane_failure("realtime:open", &err);
@@ -78,7 +78,7 @@ impl WasmSyncRuntime {
     pub(crate) fn on_ws_frame<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         text: &str,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.engine
@@ -110,7 +110,7 @@ impl WasmSyncRuntime {
             Ok(rt_effects) => {
                 self.engine.clear_lane_failure("realtime:frame");
                 self.apply_ws_frame_effects(host, &rt_effects, &mut effects);
-                self.pump_effects(host, blob_encryption, &mut effects);
+                self.pump_effects(host, sync_deps, &mut effects);
             }
             Err(err) => {
                 self.engine.record_lane_failure("realtime:frame", &err);
@@ -256,7 +256,7 @@ impl WasmSyncRuntime {
     pub(crate) fn set_online<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         online: bool,
     ) -> (Vec<HostEffect>, Option<Value>) {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
@@ -288,7 +288,7 @@ impl WasmSyncRuntime {
             let mut rng = HostRng::new(host);
             self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
         }
-        self.pump_effects(host, blob_encryption, &mut effects);
+        self.pump_effects(host, sync_deps, &mut effects);
         (effects, None)
     }
 

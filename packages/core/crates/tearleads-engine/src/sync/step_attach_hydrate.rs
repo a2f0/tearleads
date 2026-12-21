@@ -1,11 +1,11 @@
 //! Resumable Loro-driven attachment hydration sub-machine (`HydrateAttachmentsStep`).
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::crdt::document_shape::list_document_attachments;
 
@@ -120,7 +120,7 @@ impl HydrateAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<()>, SyncError> {
         let result = self.advance(deps, incoming, warmed_users);
         if result.as_ref().is_err_and(|e| !e.is_transient_failure()) {
@@ -140,7 +140,7 @@ impl HydrateAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<()>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, HydratePhase::Done) {
@@ -329,7 +329,7 @@ impl HydrateAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut state: Box<HydrateWorkState>,
-        warmed_users: &BTreeSet<String>,
+        warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let Some((slot, binding)) = state.pending_slots.pop_front() else {
             return Ok(Some(SyncStepProgress::Done(())));

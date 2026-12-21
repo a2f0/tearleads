@@ -3,12 +3,11 @@
 //! `/kek-log` + `/dek-log` historical key recovery, and transactional
 //! `judge_and_apply_pulled_document_page` materialization.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
@@ -221,7 +220,7 @@ impl DrainPullPagesStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         loop {
             match std::mem::replace(
@@ -291,7 +290,7 @@ impl DrainPullPagesStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         phase: PullPhase,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match phase {
             PullPhase::PreparePage(page) => self.prepare_page(deps, page, warmed_users),

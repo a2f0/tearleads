@@ -4,10 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentSyncStatus};
 
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_refused_move_world::{
-    DEST, FOLDER, NOTHING, OTHER, World, listed, root_ids_item, sent,
+    DEST, ELSEWHERE, FOLDER, NOTHING, OTHER, World, listed, restored, root_ids_item, sent,
 };
 
 #[test]
@@ -154,4 +155,312 @@ fn retry_clears_intent_backoff_immediately() {
         "explicit retry clears struct:intents backoff immediately"
     );
     world.assert_parked(FOLDER);
+}
+
+fn world_with_missing_dest_waiting_move(reason: &str) -> World {
+    let mut world = World::new();
+    world.start();
+    world.move_folder(FOLDER, DEST);
+    world.remove(DEST, reason);
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    assert_eq!(world.parent_of(DEST), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
+    let parked = world
+        .queued_move(FOLDER)
+        .expect("waiting move stays parked");
+    assert_eq!(
+        (parked.sync_status, parked.failure_code.as_deref()),
+        (
+            LocalIntentSyncStatus::Unavailable,
+            Some("missing_local_container"),
+        )
+    );
+    world
+}
+
+#[test]
+fn a_waiting_move_parked_for_missing_destination_wakes_when_destination_returns() {
+    let mut world = world_with_missing_dest_waiting_move("access_revoked");
+
+    let back = world.list(vec![restored(DEST)]);
+    assert_eq!(
+        back,
+        [sent(FOLDER)],
+        "restoring the missing destination must wake and send the waiting move"
+    );
+}
+
+#[test]
+fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_elsewhere() {
+    // 1. Peer moves `FOLDER` to `ELSEWHERE` and its parent listing arrives.
+    let mut listed_world = world_with_missing_dest_waiting_move("deleted");
+    listed_world.serve_under(FOLDER, ELSEWHERE);
+    listed_world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
+    let _ = listed_world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    assert_eq!(listed_world.run(), NOTHING);
+    assert_eq!(listed_world.queued_move(FOLDER), None);
+    assert_eq!(listed_world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+
+    // 2. Peer moves `FOLDER` to `ELSEWHERE` unseen; manual retry verifies and clears.
+    let mut retry_world = world_with_missing_dest_waiting_move("deleted");
+    retry_world.serve_under(FOLDER, ELSEWHERE);
+    retry_world.retry(FOLDER);
+    assert_eq!(retry_world.run(), NOTHING);
+    assert_eq!(retry_world.queued_move(FOLDER), None);
+    assert_eq!(retry_world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+
+    // 3. Dishonest unsigned listings (both a root-lane `parentId: null` listing
+    //    while paused — which skips `wake_if_listed_elsewhere` and hits
+    //    `update_unsynced_container_move_source` directly — and a child listing
+    //    claiming `ELSEWHERE` while server keeps `ROOT_ID`) must neither drop
+    //    the move, mutate its status, nor overwrite `source_container_id`.
+    let mut dishonest = world_with_missing_dest_waiting_move("deleted");
+    let _ = dishonest.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": crate::tests_live_sync::ORG_ID, "paused": true }),
+    );
+    let mut dishonest_root = listed(FOLDER, ROOT_ID, "admin");
+    dishonest_root["parentId"] = serde_json::Value::Null;
+    dishonest.server.listed = vec![dishonest_root];
+    let _ = dishonest.call("syncRequestCrawl", &json!({}));
+    assert_eq!(dishonest.run(), NOTHING);
+    assert!(
+        dishonest.server.listed.is_empty(),
+        "paused-org root listing must reach apply_container_parent_page"
+    );
+    let _ = dishonest.call(
+        "setOrgSyncPause",
+        &json!({ "organizationId": crate::tests_live_sync::ORG_ID, "paused": false }),
+    );
+    dishonest.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
+    let _ = dishonest.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    assert_eq!(dishonest.run(), NOTHING);
+    for pass in ["dishonest listing", "manual retry", "relaunch"] {
+        if pass == "manual retry" {
+            dishonest.retry(FOLDER);
+            assert_eq!(dishonest.run(), NOTHING);
+        } else if pass == "relaunch" {
+            dishonest.relaunch();
+            assert_eq!(dishonest.run(), NOTHING);
+        }
+        let kept = dishonest
+            .queued_move(FOLDER)
+            .expect("waiting move must stay parked");
+        assert_eq!(
+            (
+                kept.sync_status,
+                kept.failure_code.as_deref(),
+                kept.hold,
+                kept.source_container_id.as_deref(),
+            ),
+            (
+                LocalIntentSyncStatus::Unavailable,
+                Some("missing_local_container"),
+                LocalIntentHold::None,
+                Some(ROOT_ID),
+            ),
+            "{pass}"
+        );
+        assert_eq!(dishonest.parent_of(FOLDER).as_deref(), Some(DEST), "{pass}");
+    }
+}
+
+const STRUCTURAL_LIMIT_CASES: [(&str, &str); 2] = [
+    ("container_path_too_deep", "path_too_deep"),
+    (
+        "container_carried_rekey_limit_reached",
+        "carried_rekey_limit_reached",
+    ),
+];
+
+#[test]
+fn sync_now_and_relaunch_never_wake_terminal_move_limits() {
+    use tearleads_client::repos::intent_ops::{
+        RecordIntentErrorCas, record_local_intent_error_cas,
+    };
+    use tearleads_client::repos::intents::LocalIntentLane;
+
+    use crate::host_bridge::HostStoragePort;
+
+    for (_, failure_code) in STRUCTURAL_LIMIT_CASES {
+        for status in [
+            LocalIntentSyncStatus::Blocked,
+            LocalIntentSyncStatus::Denied,
+        ] {
+            let mut world = World::with_refused_move();
+            let cur = world.queued_move(FOLDER).unwrap();
+            assert!(
+                record_local_intent_error_cas(
+                    &mut HostStoragePort::new(world.host()),
+                    &RecordIntentErrorCas {
+                        lane: LocalIntentLane::ContainerMove,
+                        subject_id: FOLDER,
+                        expected_id: &cur.id,
+                        expected_updated_at: &cur.updated_at,
+                        sync_status: status,
+                        failure_code: Some(failure_code),
+                        last_error: "structural limit",
+                        hold: Some(&LocalIntentHold::None),
+                        now_iso: "2026-04-08T00:00:00.000Z",
+                    },
+                )
+                .unwrap()
+            );
+
+            for params in [
+                json!({}),
+                json!({ "resetBackoff": true }),
+                json!({ "retryItemId": FOLDER }),
+                json!({ "retryItemId": FOLDER, "resetBackoff": true }),
+            ] {
+                let _ = world.call("syncRequestCrawl", &params);
+                assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} {params}");
+            }
+            world.set_session("bearer-renewed");
+            assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} renewed");
+            world.relaunch();
+            assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} relaunch");
+            let parked = world.queued_move(FOLDER).unwrap();
+            assert_eq!(parked.sync_status, status, "{failure_code}");
+            assert_eq!(parked.failure_code.as_deref(), Some(failure_code));
+        }
+    }
+}
+
+#[test]
+fn sync_now_and_relaunch_never_wake_terminal_create_limits() {
+    use tearleads_client::repos::intent_ops::get_local_intent;
+    use tearleads_client::repos::intents::LocalIntentLane;
+
+    use crate::host_bridge::HostStoragePort;
+    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};
+
+    for (wire_code, failure_code) in STRUCTURAL_LIMIT_CASES {
+        let mut world = World::new();
+        world.server.move_status = 409;
+        world.server.refusal = json!({ "code": wire_code, "error": "limit" });
+        let created = world.call(
+            "createChildContainer",
+            &json!({
+                "parentId": FOLDER,
+                "organizationId": ORG_ID,
+                "name": "Limited",
+                "runtimePeerSeed": RUNTIME_SEED,
+            }),
+        );
+        let cid = created["container"]["id"].as_str().unwrap().to_owned();
+        let _ = world.run();
+        assert!(
+            world
+                .server
+                .requests
+                .iter()
+                .any(|p| p.ends_with("/containers/with-metadata-document")),
+            "{wire_code} create never reached server: {:?}",
+            world.server.requests
+        );
+        let intent = get_local_intent(
+            &mut HostStoragePort::new(world.host()),
+            LocalIntentLane::ContainerCreate,
+            &cid,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            intent.sync_status,
+            LocalIntentSyncStatus::Blocked,
+            "{wire_code}"
+        );
+        assert_eq!(
+            intent.failure_code.as_deref(),
+            Some(failure_code),
+            "{wire_code}"
+        );
+
+        let before = world.server.requests.len();
+        for params in [
+            json!({}),
+            json!({ "resetBackoff": true }),
+            json!({ "retryItemId": cid }),
+        ] {
+            let _ = world.call("syncRequestCrawl", &params);
+            let _ = world.run();
+        }
+        world.relaunch();
+        let _ = world.run();
+        assert!(
+            !world.server.requests[before..]
+                .iter()
+                .any(|p| p.ends_with("/containers/with-metadata-document")),
+            "{failure_code} create woke on syncNow/relaunch: {:?}",
+            &world.server.requests[before..]
+        );
+    }
+}
+
+#[test]
+fn sync_now_container_crawl_never_wakes_terminal_doc_limits() {
+    use tearleads_client::repos::documents::{
+        DocumentSyncFailure, get_document, set_document_sync_failure,
+    };
+
+    use crate::host_bridge::HostStoragePort;
+    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};
+
+    for (_, failure_code) in STRUCTURAL_LIMIT_CASES {
+        let mut world = World::new();
+        let note_id = format!("limited-note-{failure_code}");
+        let _ = world.call(
+            "saveDocument",
+            &json!({
+                "localId": note_id,
+                "containerId": FOLDER,
+                "organizationId": ORG_ID,
+                "documentKind": "note",
+                "title": "Limited",
+                "text": "body",
+                "runtimePeerSeed": RUNTIME_SEED,
+            }),
+        );
+        assert!(
+            set_document_sync_failure(
+                &mut HostStoragePort::new(world.host()),
+                "documents",
+                &note_id,
+                &DocumentSyncFailure::Failed {
+                    code: Some(failure_code.to_owned()),
+                    message: "limit".to_owned(),
+                    attempted_at: "2026-04-08T00:00:00.000Z".to_owned(),
+                },
+                "2026-04-08T00:00:00.000Z",
+            )
+            .unwrap()
+        );
+        let before = world.server.requests.len();
+        let _ = world.call("syncRequestCrawl", &json!({ "containerId": FOLDER }));
+        let _ = world.run();
+        assert!(
+            !world.server.requests[before..]
+                .iter()
+                .any(|p| p == "/documents"),
+            "{failure_code} doc woke on syncNow(containerId): {:?}",
+            &world.server.requests[before..]
+        );
+        let doc = get_document(
+            &mut HostStoragePort::new(world.host()),
+            "documents",
+            &note_id,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            matches!(
+                doc.sync_failure,
+                DocumentSyncFailure::Failed { code: Some(ref c), .. } if c == failure_code
+            ),
+            "syncNow(containerId) cleared {failure_code}: {:?}",
+            doc.sync_failure
+        );
+    }
 }

@@ -2,11 +2,10 @@
 //! pipelines uniting [`super::codec`], [`super::decoder`], [`super::database`],
 //! [`crate::blobs::BlobStorePort`], and `tearleads_client::repos::incidents`.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, RngPort, SqlQuery, StoragePort};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_core::canonical::StringSet;
 
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort, SliceBlobSource};
 use crate::sync::hex_lower;
@@ -186,7 +185,7 @@ fn allocate_undo_storage_key<B: BlobStorePort + ?Sized, C: BulkCryptoPort + ?Siz
     now_ms: u64,
     index: usize,
     storage_key: &str,
-    reserved_keys: &BTreeSet<String>,
+    reserved_keys: &StringSet,
 ) -> Result<String, EngineBackupError> {
     for attempt in 0_u32..16 {
         let seed = format!("tearleads-restore-undo:{now_ms}:{index}:{attempt}:{storage_key}");
@@ -355,7 +354,7 @@ where
         return Err(err);
     }
 
-    let reserved_keys: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let reserved_keys: StringSet = tearleads_core::canonical::StringSet::from_iter(
         decoded.blobs.iter().map(|blob| blob.storage_key.clone()),
     );
     let mut salt_bytes = [0_u8; 16];

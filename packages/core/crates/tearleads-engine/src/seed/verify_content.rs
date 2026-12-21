@@ -2,9 +2,7 @@
 //! parity): root containers, `content` attachment metadata, unformatted text
 //! deltas, metadata map, structured fields, row attribution, and projector output.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::{
     Container, ContainerID, ContainerType, LoroDoc, LoroValue, TextDelta, ValueOrContainer,
@@ -77,7 +75,7 @@ pub fn check_stored_attachments(
     doc: &LoroDoc,
 ) -> Result<(), SeedError> {
     let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
-    let mut actual_keys = BTreeSet::new();
+    let mut actual_keys = StringSet::new();
     let mut valid = true;
     let mut expected_by_key: tearleads_core::canonical::StringMap<(usize, &PreparedAttachment)> =
         tearleads_core::canonical::StringMap::new();
@@ -200,7 +198,7 @@ fn stored_seed_rows_match_with_relative_keys(
     if projected_rows.len() != expected.len() {
         return false;
     }
-    let mut seen_ids = BTreeSet::new();
+    let mut seen_ids = StringSet::new();
     for (index, exp_fields) in expected.iter().enumerate() {
         let Some(ValueOrContainer::Container(Container::Map(row_map))) = list.get(index) else {
             return false;

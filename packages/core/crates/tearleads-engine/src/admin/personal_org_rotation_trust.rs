@@ -1,11 +1,9 @@
 //! Verified device-chain trust resolution and history loading helpers for [`super::personal_org_rotation`].
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
@@ -39,7 +37,7 @@ pub(super) struct ResolvedRotationTrust {
     pub(super) user_targets: StringMap<UserEncryptionTarget>,
     /// Groups whose policy was refused. A folder that is shared with one of them
     /// cannot get a new key, and neither can the groups it is shared with too.
-    pub(super) unreadable_groups: BTreeSet<String>,
+    pub(super) unreadable_groups: StringSet,
     /// Whether the organization is shared, so that administrators whom this
     /// install does not know may have signed its policies.
     pub(super) is_shared: bool,
@@ -53,7 +51,7 @@ impl ResolvedRotationTrust {
             writer_signers: WriterKeyMap::new(),
             member_targets: StringMap::new(),
             user_targets: StringMap::new(),
-            unreadable_groups: BTreeSet::new(),
+            unreadable_groups: StringSet::new(),
             is_shared: false,
             user_chain_histories: StringMap::new(),
         }

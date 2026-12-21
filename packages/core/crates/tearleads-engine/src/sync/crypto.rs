@@ -2,10 +2,9 @@
 //! user keyring codecs matching `@tearleads/crypto`.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::{CanonicalJson, CanonicalNumber, CanonicalObject};
+use tearleads_core::canonical::{CanonicalJson, CanonicalNumber, CanonicalObject, StringSet};
 use tearleads_core::hash::{hkdf_sha256, sha256_bytes};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
@@ -398,7 +397,7 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     plaintext.extend_from_slice(&pred_count.to_be_bytes());
     let mut seen_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + predecessor_secrets.len());
     seen_hashes.push(sha256_bytes(current_secret));
-    let mut seen_fps: BTreeSet<String> = BTreeSet::new();
+    let mut seen_fps: StringSet = StringSet::new();
     seen_fps.insert(current_fp.clone());
     for secret in predecessor_secrets {
         let hash = sha256_bytes(secret);
@@ -473,7 +472,7 @@ pub fn open_user_keyring<C: BulkCryptoPort + ?Sized>(
     let plaintext = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &ciphertext)?);
     let raw_entries = parse_keyring_entries(&plaintext, keyring.key_epoch - 1, "user keyring")?;
     let mut entries = Vec::with_capacity(raw_entries.len());
-    let mut seen_fps = BTreeSet::new();
+    let mut seen_fps = StringSet::new();
     seen_fps.insert(current_fp);
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let secret = Zeroizing::new(*raw.secret);

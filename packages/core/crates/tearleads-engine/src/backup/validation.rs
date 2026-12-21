@@ -2,8 +2,6 @@
 //! and principal-identity backup table validation matching
 //! `backupSchemaValidation.ts` and `principalBackupValidation.ts`.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value as JsonValue;
 use tearleads_client::backup::BackupError;
 use tearleads_client::backup::schema::{BackupCreateKind, validate_create_statement};
@@ -12,6 +10,7 @@ use tearleads_client::persistence::migrations::{
     LocalSchemaStep, classify_local_schema, local_schema_state_error,
 };
 use tearleads_client::schema::{LOCAL_SCHEMA_MIGRATIONS_TABLE, canonical_local_schema_steps};
+use tearleads_core::canonical::StringSet;
 
 const PRINCIPAL_IDENTITY_TABLES: &[&str] = &[
     "principal_policy_bundles",
@@ -254,13 +253,13 @@ fn validate_principal_identity_backup_table(
     if !PRINCIPAL_IDENTITY_TABLES.contains(&table_lower.as_str()) {
         return Ok(());
     }
-    let mut declared_set = BTreeSet::new();
+    let mut declared_set = StringSet::new();
     for col in declared_columns {
         if !declared_set.insert(col.to_ascii_lowercase()) {
             return Err(invalid_principal(&table.name));
         }
     }
-    let mut meta_set = BTreeSet::new();
+    let mut meta_set = StringSet::new();
     for col in &table.columns {
         if !meta_set.insert(col.to_ascii_lowercase()) {
             return Err(invalid_principal(&table.name));
@@ -302,7 +301,7 @@ pub fn validate_backup_schema(
     tables: &[BackupTable],
     indexes: &[BackupIndex],
 ) -> Result<(), BackupError> {
-    let mut seen_tables = BTreeSet::new();
+    let mut seen_tables = StringSet::new();
     for table in tables {
         if !seen_tables.insert(table.name.to_ascii_lowercase()) {
             return Err(BackupError::Invalid(format!(
@@ -314,7 +313,7 @@ pub fn validate_backup_schema(
             validate_create_statement(BackupCreateKind::Table, &table.name, &table.sql, None)?;
         validate_principal_identity_backup_table(table, &declared_columns)?;
     }
-    let mut seen_indexes = BTreeSet::new();
+    let mut seen_indexes = StringSet::new();
     for index in indexes {
         if !seen_indexes.insert(index.name.to_ascii_lowercase()) {
             return Err(BackupError::Invalid(format!(

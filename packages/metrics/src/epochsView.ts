@@ -4,6 +4,7 @@
  * - Headline KPI cards with sparklines
  * - GitHub-grid-inspired Step-Delta Heatmap Matrix
  * - Dimension filter pills + interactive SVG small-multiple trend grid
+ * - Wire-waste breakdown and top API DB hotspots across checkpoints
  * - Checkpoint Inspector (see `checkpointInspector.ts`)
  */
 
@@ -13,6 +14,7 @@ import {
   METRIC_SPECS,
   type MetricSpec,
 } from "./epochDescriptors";
+import { renderApiHotspotTrends, renderWireWastePanel } from "./epochHotspots";
 import {
   computeCheckpointDelta,
   type EpochCheckpoint,
@@ -215,6 +217,8 @@ export function renderEpochsView(ledger: EpochLedger): {
         renderHeadlineCards(scope),
         renderStepHeatmap(scope),
         renderTrendGrid(scope),
+        renderWireWastePanel(scope.checkpoints),
+        renderApiHotspotTrends(scope.checkpoints),
         `</div>`,
       ].join("\n"),
     )

@@ -1,9 +1,8 @@
 //! Reads whoever signed the folders and documents that the server sent.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringSet;
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
@@ -26,7 +25,7 @@ pub(super) fn read_missing_signers<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     projection: &Value,
     extras: &[(String, Value)],
-    warmed_users: &BTreeSet<String>,
+    warmed_users: &StringSet,
 ) -> Result<PeerChainWarmupStep, SyncError> {
     let served = || std::iter::once(projection).chain(extras.iter().map(|(_, extra)| extra));
     let missing_among = |signers: &WriterKeyMap| {
@@ -118,8 +117,8 @@ pub(super) fn retain_staged_for_group_refs(
     // An organization's policy counts only if a group or the root of an accepted
     // projection needed it. Otherwise the server could serve a made-up one for the rest.
     let mut organizations =
-        tearleads_core::canonical::collect_btree_set(founder_orgs.iter().cloned());
-    let mut allowed = BTreeSet::new();
+        tearleads_core::canonical::StringSet::from_iter(founder_orgs.iter().cloned());
+    let mut allowed = StringSet::new();
     for (org_id, pid) in group_refs {
         if staged.authority_parents.contains_key(pid) {
             let _ = organizations.insert(org_id.clone());
@@ -169,7 +168,7 @@ pub(super) fn retain_staged_for_group_refs(
         };
         kept.contains(pid)
     });
-    let kept_signers = tearleads_core::canonical::collect_btree_set(
+    let kept_signers = tearleads_core::canonical::StringSet::from_iter(
         staged
             .policy_signer_refs
             .values()

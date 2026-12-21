@@ -1,14 +1,13 @@
 //! The groups that [`super::shared_org_rotation`] gives no new key, and why.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::repos::org_read_model::load_org_groups;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
 use super::personal_org_rotation::PersonalOrgRotationEffects;
@@ -43,11 +42,11 @@ pub fn encode_key_refusals(refusals: &[KeyRefusal]) -> Vec<Value> {
     refusals
         .iter()
         .map(|refusal| {
-            json!({
-                "groupId": refusal.group_id,
-                "userId": refusal.user_id,
+            crate::json_obj! {
+                "groupId": &refusal.group_id,
+                "userId": &refusal.user_id,
                 "reason": refusal.error.to_string(),
-            })
+            }
         })
         .collect()
 }
@@ -195,7 +194,7 @@ pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
     folder: &Value,
     organization_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    unread_groups: &BTreeSet<String>,
+    unread_groups: &StringSet,
 ) -> SyncError {
     if keying_incident_code(&err) != Some("unauthorized") {
         return err;
@@ -220,7 +219,7 @@ pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
             return err;
         }
     }
-    let unread = named_groups(folder).find(|group_id| unread_groups.contains(*group_id));
+    let unread = named_groups(folder).find(|group_id| unread_groups.contains(group_id));
     match unread {
         Some(group_id) => SyncError::Protocol(format!(
             "a folder cannot be checked without the group {group_id}, which could not be read: {err}"
@@ -326,7 +325,7 @@ pub(super) fn list_refusals(
         if !may_be_outdated(look, trust, wraps) {
             continue;
         }
-        let mut named = BTreeSet::new();
+        let mut named = StringSet::new();
         for wrap in wraps.iter().chain(admins) {
             if let Some(error) = look.refused.get(&wrap.user_id)
                 && named.insert(wrap.user_id.clone())

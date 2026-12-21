@@ -2,13 +2,12 @@
 //! for `searchDocuments`, `queryCalendar`, `listCalendarSources`, and document
 //! summary queries in `tearleads-engine-wasm`.
 
-use std::collections::BTreeSet;
-
 #[cfg(test)]
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::refused_roots::without_refused_roots;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 #[cfg(test)]
@@ -55,10 +54,10 @@ pub(crate) fn sql_placeholders(len: usize) -> String {
 #[inline(never)]
 pub(crate) fn count_unhydrated_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
-    allowed_containers: Option<&BTreeSet<String>>,
+    allowed_containers: Option<&StringSet>,
     document_kinds: Option<&[String]>,
 ) -> Result<u64, (&'static str, String)> {
-    if allowed_containers.is_some_and(BTreeSet::is_empty)
+    if allowed_containers.is_some_and(StringSet::is_empty)
         || document_kinds.is_some_and(<[String]>::is_empty)
     {
         return Ok(0);
@@ -158,13 +157,13 @@ pub(crate) fn opt_offset(params: &Value) -> Result<usize, (&'static str, String)
 /// Shared visibility scope filter for `searchDocuments`, `queryCalendar`, and
 /// `listCalendarSources`.
 pub(crate) struct ScopeFilter {
-    pub(crate) allowed_container_ids: Option<BTreeSet<String>>,
+    pub(crate) allowed_container_ids: Option<StringSet>,
     /// Containers eligible to appear as folder-search results themselves.
     /// Differs from `allowed_container_ids` in folder scope: a folder-scoped
     /// search excludes the scoped folder itself and includes either its direct
     /// visible children (`!include_subfolders`) or its visible descendants
     /// (`include_subfolders`).
-    pub(crate) allowed_search_container_ids: Option<BTreeSet<String>>,
+    pub(crate) allowed_search_container_ids: Option<StringSet>,
     pub(crate) all_containers: tearleads_core::canonical::StringMap<ContainerRecord>,
 }
 
@@ -251,7 +250,7 @@ pub(crate) fn parse_scope_params(
 
 impl ScopeFilter {
     fn of_ids(
-        ids: Option<BTreeSet<String>>,
+        ids: Option<StringSet>,
         all_containers: tearleads_core::canonical::StringMap<ContainerRecord>,
     ) -> Self {
         Self {
@@ -305,21 +304,21 @@ pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
     if !has_any_scope {
         let shown = (all_vec.len() < listed).then(|| {
             let ids = all_vec.iter().map(|it| it.id.clone());
-            tearleads_core::canonical::collect_btree_set(ids)
+            tearleads_core::canonical::StringSet::from_iter(ids)
         });
         return Ok(ScopeFilter::of_ids(shown, all_containers));
     }
     if open_folder_is_hidden(storage, parsed, &all_containers)? {
-        return Ok(ScopeFilter::of_ids(Some(BTreeSet::new()), all_containers));
+        return Ok(ScopeFilter::of_ids(Some(StringSet::new()), all_containers));
     }
 
-    let trash_roots: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let trash_roots: StringSet = tearleads_core::canonical::StringSet::from_iter(
         parsed.trash_ids_list.iter().flatten().cloned(),
     );
-    let visible_slot_set: Option<BTreeSet<String>> = parsed
+    let visible_slot_set: Option<StringSet> = parsed
         .visible_slots
         .as_ref()
-        .map(|slots| tearleads_core::canonical::collect_btree_set(slots.iter().cloned()));
+        .map(|slots| tearleads_core::canonical::StringSet::from_iter(slots.iter().cloned()));
 
     let children_by_parent = build_children_by_parent(&all_vec);
 
@@ -331,8 +330,8 @@ pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
         visible_slot_set.as_ref(),
     );
 
-    let mut allowed = BTreeSet::new();
-    let mut allowed_search_containers = BTreeSet::new();
+    let mut allowed = StringSet::new();
+    let mut allowed_search_containers = StringSet::new();
     if let Some(root_cid) = parsed.folder_cid {
         let skip = (!trash_roots.contains(root_cid)).then_some(&excluded_containers);
         if parsed.include_subfolders {
@@ -359,7 +358,7 @@ pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
             }
         }
         if let Some(org) = parsed.org_id {
-            let matches_org = |cid: &String| {
+            let matches_org = |cid: &str| {
                 all_containers
                     .get(cid)
                     .is_some_and(|c| c.organization_id.is_empty() || c.organization_id == org)
@@ -409,10 +408,10 @@ fn build_excluded_containers(
     all_vec: &[ContainerRecord],
     children_by_parent: &tearleads_core::canonical::StringMap<Vec<String>>,
     include_trash: bool,
-    trash_roots: &BTreeSet<String>,
-    visible_slot_set: Option<&BTreeSet<String>>,
-) -> BTreeSet<String> {
-    let mut excluded = BTreeSet::new();
+    trash_roots: &StringSet,
+    visible_slot_set: Option<&StringSet>,
+) -> StringSet {
+    let mut excluded = StringSet::new();
     if !include_trash && !trash_roots.is_empty() {
         collect_descendants(
             children_by_parent,
@@ -441,8 +440,8 @@ fn build_excluded_containers(
 fn collect_descendants(
     children_by_parent: &tearleads_core::canonical::StringMap<Vec<String>>,
     mut stack: Vec<String>,
-    excluded: Option<&BTreeSet<String>>,
-    out: &mut BTreeSet<String>,
+    excluded: Option<&StringSet>,
+    out: &mut StringSet,
 ) {
     while let Some(cid) = stack.pop() {
         if excluded.is_some_and(|ex| ex.contains(&cid)) {

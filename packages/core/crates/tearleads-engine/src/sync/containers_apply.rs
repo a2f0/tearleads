@@ -1,8 +1,6 @@
 //! Savepoint-atomic page application helpers for container parent-lane and
 //! document-lane discovery crawlers.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
@@ -29,6 +27,7 @@ use tearleads_client::repos::watermarks::{
     touch_container_sync_watermark_checked_at,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::container_restorations::containers_batch_entry::LatePages;
@@ -66,8 +65,8 @@ pub(super) struct ParentLanePageApplyOptions<'a> {
     pub(super) revalidation_revision: &'a str,
     pub(super) now_iso: &'a str,
     pub(super) skip_watermark_write: bool,
-    pub(super) paused_org_ids: &'a BTreeSet<String>,
-    pub(super) extra_preserved_root_ids: &'a BTreeSet<String>,
+    pub(super) paused_org_ids: &'a StringSet,
+    pub(super) extra_preserved_root_ids: &'a StringSet,
     /// How many removals were recorded when the page was asked for, or `None` if
     /// none can have come since.
     pub(super) removals_at_request: Option<i64>,
@@ -411,7 +410,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                 .iter()
                 .map(|t| (t.container_id.as_str(), t.updated_at.as_str()))
                 .collect();
-            let preserved_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+            let preserved_ids: StringSet = tearleads_core::canonical::StringSet::from_iter(
                 items
                     .iter()
                     .map(|item| item.id.clone())

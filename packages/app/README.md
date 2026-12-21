@@ -109,9 +109,10 @@ The web app's offline asset cache is kept; it holds no user data.
 bun run check:package app
 ```
 
-The test preload refuses to start when `packages/client-sdk/dist` is older
-than the SDK source; `check:package` rebuilds it first. The suite also boots
-the API in-process for its request mocks.
+The test preload refuses to start when `packages/client-sdk/dist` or the native
+`@tearleads/core` library (`packages/core/pkg/native`) is missing or older than
+its source; `check:package` rebuilds both first. The suite also boots the API
+in-process for its request mocks.
 
 ## Headless Continuity and seed orchestration
 

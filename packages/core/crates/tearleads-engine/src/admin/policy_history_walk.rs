@@ -1,6 +1,6 @@
 //! Internal page-verification walk and wire parsing for principal policy history.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::checkpoints::PrincipalPolicyPin;
 use tearleads_core::keying::principal::history::{
     HistoryIndex, HistoryPageFailure, HistoryPageInput, verify_history_page,
@@ -90,7 +90,7 @@ pub(super) fn walk_and_verify_page(
     let signers_art = artifact_from_json(&Value::Array(
         ctx.signers
             .iter()
-            .map(|s| json!({ "userId": s.user_id, "signingKeyFingerprint": s.signing_key_fingerprint }))
+            .map(|s| crate::json_obj! { "userId": &s.user_id, "signingKeyFingerprint": &s.signing_key_fingerprint })
             .collect(),
     ))?;
     let ext_art = opt_artifact(ctx.external_authority)?;
@@ -252,11 +252,11 @@ pub(super) fn parse_policy_page(
         .cloned();
     let mut entries: Vec<Value> = prev_arr.to_vec();
     if next_after_version.is_none() {
-        entries.push(json!({
-            "state": current_state,
-            "projection": current_projection,
-            "grants": current_grants,
-        }));
+        entries.push(crate::json_obj! {
+            "state": &current_state,
+            "projection": &current_projection,
+            "grants": &current_grants,
+        });
     }
     Ok(VerifiedPageSlice {
         entries,
@@ -285,7 +285,7 @@ pub(super) fn checkpoint_to_json(pin: &PrincipalPolicyPin) -> Option<Value> {
             version,
             state_hash,
             ..
-        } => Some(json!({ "version": version, "stateHash": state_hash })),
+        } => Some(crate::json_obj! { "version": version, "stateHash": state_hash }),
         PrincipalPolicyPin::OwnerOnly => None,
     }
 }

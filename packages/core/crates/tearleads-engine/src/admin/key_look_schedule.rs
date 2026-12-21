@@ -4,8 +4,6 @@
 //! request per member. So an administrator's install asks once a day, when the
 //! organization changed, or when it happens to know of a newer key already.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::device_enrollments::{
@@ -20,6 +18,7 @@ use tearleads_client::repos::org_read_model::{
     load_org_groups, load_org_read_model_requester,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+use tearleads_core::canonical::StringSet;
 
 use super::shared_org_rotation::KeyLookState;
 use super::shared_org_rotation_refusals::encode_key_refusals;
@@ -42,7 +41,7 @@ pub struct FinishedKeyLook {
     /// The cursor of the organization's read model at that time.
     pub feed_cursor: String,
     /// See [`KeyLookFacts::reasons`].
-    pub reasons: BTreeSet<String>,
+    pub reasons: StringSet,
     /// The groups that kept their keys, see
     /// [`encode_key_refusals`](super::shared_org_rotation_refusals::encode_key_refusals).
     pub refusals: Vec<Value>,
@@ -71,7 +70,7 @@ pub struct KeyLookFacts {
     /// keys that are newer than the ones a group is wrapped for, as
     /// `{userId}:{keyEpoch}`, and after a refusal the members whom it has verified
     /// itself, as `{userId}:verified`.
-    pub reasons: BTreeSet<String>,
+    pub reasons: StringSet,
     /// Whether the organization has somebody besides the user.
     pub has_other_members: bool,
     /// The last look that finished.
@@ -248,8 +247,8 @@ fn read_array(text: &str) -> Vec<Value> {
     }
 }
 
-fn read_reasons(text: &str) -> BTreeSet<String> {
-    let mut reasons = BTreeSet::new();
+fn read_reasons(text: &str) -> StringSet {
+    let mut reasons = StringSet::new();
     for reason in read_array(text) {
         if let Value::String(reason) = reason {
             let _ = reasons.insert(reason);
@@ -265,7 +264,7 @@ fn add_verified_members<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     members: &[OrgDirectoryUserRow],
-    reasons: &mut BTreeSet<String>,
+    reasons: &mut StringSet,
 ) -> Result<(), SyncError> {
     let verified = list_verified_user_ids(storage, api_origin)?;
     for member in members {
@@ -284,13 +283,13 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
     api_origin: &str,
     own_user_id: &str,
     groups: &[OrgGroupRow],
-) -> Result<BTreeSet<String>, SyncError> {
+) -> Result<StringSet, SyncError> {
     let own_epoch = get_user_device_enrollment(storage, api_origin, own_user_id)?
         .filter(|row| row.status == DeviceEnrollmentStatus::Enrolled)
         .map(|row| decode_key_epoch_secrets(&row.key_epoch_secrets))
         .transpose()?
         .map_or(0, |secrets| secrets.len() as u64);
-    let mut reasons = BTreeSet::new();
+    let mut reasons = StringSet::new();
     for group in groups {
         let Some(bundle) = get_current_principal_policy_bundle(storage, "group", &group.group_id)?
         else {

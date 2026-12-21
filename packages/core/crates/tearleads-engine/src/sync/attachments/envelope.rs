@@ -303,7 +303,7 @@ pub fn parse_blob_v2_envelope(bytes: &[u8]) -> Result<ParsedBlobV2Envelope, Sync
 }
 
 fn parse_header_fields(hdr_bytes: &[u8]) -> Result<(BlobEnvelopeV2Header, [u8; 12]), SyncError> {
-    let val: Value = serde_json::from_slice(hdr_bytes)
+    let val: Value = crate::json_build::parse_json_slice(hdr_bytes)
         .map_err(|_| SyncError::crypto("invalid blob v2 header JSON"))?;
     let obj = val
         .as_object()

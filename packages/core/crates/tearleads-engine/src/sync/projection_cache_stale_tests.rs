@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
@@ -83,7 +83,7 @@ fn fetch(
 ) -> Result<Value, SyncError> {
     let mut http = DynamicMockHttp::new(|_: &HttpRequest| answer());
     let clock = FixedClock(2_000);
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     run_step_machine_blocking(
         exec,
         &mut world.db,

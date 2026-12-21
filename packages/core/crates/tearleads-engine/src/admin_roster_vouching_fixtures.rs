@@ -28,7 +28,7 @@ use crate::admin::roster_vouching::{
 use crate::admin_policy_history_tests::{chain_entry, wire_state};
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
+    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys,
 };
 use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
@@ -131,27 +131,25 @@ impl RosterUser {
         let mut db = open_chacha_db(&dir, "roster.db", 0x11);
         let mut chain_http = StatefulDeviceChainHttp::new();
         let clock = FixedClock(1_775_000_000_000);
-        let mut client = authed_chain_client(&mut chain_http, &clock, user_id);
         let DeviceEnrollmentOutcome::Enrolled {
             enrollment,
             mut chain_state_hash,
             mut key_epoch_secrets,
             ..
-        } = enroll_user_device(
+        } = chain_http.seed_genesis_for_db(
             &mut db,
-            &mut client,
-            &PureRustBulkCrypto,
-            rng,
+            ORIGIN,
             user_id,
             &root,
+            rng,
             Some("dev"),
             None,
             NOW_ISO,
         )
-        .unwrap()
         else {
             panic!("expected enrolled outcome");
         };
+        let mut client = authed_chain_client(&mut chain_http, &clock, user_id);
         let keys = decode_enrollment_keys(&enrollment).unwrap();
         for _ in 1..key_epoch {
             let rotated = rotate_user_device_key_epoch(

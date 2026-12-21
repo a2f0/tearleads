@@ -1,7 +1,7 @@
 //! What must not be taken back, what must not be lost, and answers that do not come.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
@@ -306,7 +306,7 @@ fn a_false_deletion_recovers_while_another_organization_is_paused() {
     let mut device = Device::with_synced_note();
     device.record_deletion(FOREIGN_ORG, false);
 
-    let paused = BTreeSet::from([ORG_ID.to_owned()]);
+    let paused = StringSet::from([ORG_ID.to_owned()]);
     write_org_sync_pause_change(&mut device.storage(), &paused, &[ORG_ID.to_owned()], &[]).unwrap();
     device.start_and_serve();
     assert_eq!(
@@ -316,7 +316,7 @@ fn a_false_deletion_recovers_while_another_organization_is_paused() {
         device.paths()
     );
 
-    let paused = BTreeSet::from([paused_other.to_owned()]);
+    let paused = StringSet::from([paused_other.to_owned()]);
     write_org_sync_pause_change(
         &mut device.storage(),
         &paused,

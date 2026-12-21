@@ -4,10 +4,8 @@
 //! itself. So only what the folder or document refers to is verified here, and what came
 //! after that up to the present states. Nothing else is in [`Signatures`].
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::{SyncError, WriterKeyMap};
 use super::ack_verify::req_str;
@@ -22,7 +20,7 @@ pub(in crate::sync) struct Signatures {
     /// The verified folder states by hash.
     folders: VerificationMemo,
     /// Who signed the states of the document and its key bundle.
-    writers: BTreeSet<String>,
+    writers: StringSet,
 }
 
 /// What a signed folder state says of somebody.
@@ -54,7 +52,7 @@ impl Signatures {
         )?;
         Ok(Self {
             folders,
-            writers: BTreeSet::new(),
+            writers: StringSet::new(),
         })
     }
 
@@ -81,12 +79,13 @@ impl Signatures {
         };
         let (manifest, bundle) = (field("documentManifest")?, field("contentKeyBundle")?);
         let history = list_in(projection, "documentManifestHistory");
-        let mut used = BTreeSet::new();
+        let mut used = StringSet::new();
         for hash in cited_folder_hashes(bundle)? {
             mark_reachable(hash, &memo, &mut used);
         }
         let signed = bundle.get("signedBundle").unwrap_or(&Value::Null);
-        let mut writers = BTreeSet::from([req_str(signed, "signerUserId", "signedBundle")?.into()]);
+        let mut writers =
+            StringSet::from([req_str(signed, "signerUserId", "signedBundle")?.into()]);
         for state in std::iter::once(manifest).chain(history) {
             if verified.contains(req_str(state, "manifestHash", "document state")?) {
                 let event = state.pointer("/event/event").unwrap_or(&Value::Null);
@@ -324,7 +323,7 @@ fn hash_of(state: &Value) -> Option<&str> {
     state.get("manifestHash")?.as_str()
 }
 
-fn mark_reachable(start: &str, memo: &VerificationMemo, used: &mut BTreeSet<String>) {
+fn mark_reachable(start: &str, memo: &VerificationMemo, used: &mut StringSet) {
     let mut stack = vec![start];
     while let Some(hash) = stack.pop() {
         if !used.insert(hash.to_owned()) {
@@ -345,7 +344,7 @@ fn mark_reachable(start: &str, memo: &VerificationMemo, used: &mut BTreeSet<Stri
     }
 }
 
-fn mark_later_folders(projection: &Value, memo: &VerificationMemo, used: &mut BTreeSet<String>) {
+fn mark_later_folders(projection: &Value, memo: &VerificationMemo, used: &mut StringSet) {
     let mut has_added = true;
     while std::mem::take(&mut has_added) {
         let present = PRESENT_FOLDERS
@@ -361,7 +360,7 @@ fn mark_later_folders(projection: &Value, memo: &VerificationMemo, used: &mut BT
 }
 
 /// Whether `hash` is in `used`, or came after a state in `used`.
-fn came_after(hash: &str, memo: &VerificationMemo, used: &BTreeSet<String>) -> bool {
+fn came_after(hash: &str, memo: &VerificationMemo, used: &StringSet) -> bool {
     let (mut at, mut seen) = (Some(hash), tearleads_core::canonical::StringSet::new());
     while let Some(hash) = at.filter(|hash| seen.insert_str(hash)) {
         if used.contains(hash) {

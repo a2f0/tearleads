@@ -170,17 +170,20 @@ fn all_behind_a_refused_folder_move_waits_until_it_is_cancelled() {
     assert_eq!(device.changes_in_order(), pairs(&expected));
 }
 
-/// Cancelling the move would not help. It goes out by itself once the bill is paid.
-#[cfg(feature = "billing")]
-#[test]
-fn all_behind_a_move_that_waits_for_a_payment_says_so() {
+fn assert_writes_behind_org_wait(
+    refusal: u16,
+    refusal_code: Option<&'static str>,
+    expected: &str,
+    pauses_ms: &[u64],
+) {
     let mut device = Device::with_outer_and_inner();
-    device.refusal = 402;
+    device.refusal = refusal;
+    device.refusal_code = refusal_code;
     device.move_folder();
     let new = device.create_folder_in(CTR_ID);
     device.save_new_note(&json!(CTR_ID));
     let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");
-    for pause_ms in [0, 2_000, 4_000] {
+    for &pause_ms in pauses_ms {
         device.host.advance_ms(pause_ms);
         let asked = device.sync();
         assert!(asked.contains(&"move"), "{asked:?}");
@@ -192,18 +195,51 @@ fn all_behind_a_move_that_waits_for_a_payment_says_so() {
         ("queuedUpdates", NEW_NOTE),
         ("pendingAttachments", NOTE),
     ] {
-        assert_eq!(
-            device.reason(list, note),
-            "billing_paused",
-            "{list}: {note}"
-        );
+        assert_eq!(device.reason(list, note), expected, "{list}: {note}");
     }
     let reasons = device.reasons_of_changes();
     assert_eq!(reasons.len(), 2, "{reasons:?}");
     for subject in [CTR_ID, new.as_str()] {
-        let paused = (subject.to_owned(), json!("billing_paused"));
-        assert!(reasons.contains(&paused), "{reasons:?}");
+        let waiting = (subject.to_owned(), json!(expected));
+        assert!(reasons.contains(&waiting), "{reasons:?}");
     }
+}
+
+/// Cancelling the move would not help. It goes out by itself once the bill is paid.
+#[cfg(feature = "billing")]
+#[test]
+fn all_behind_a_move_that_waits_for_a_payment_says_so() {
+    assert_writes_behind_org_wait(402, None, "billing_paused", &[0, 2_000, 4_000]);
+}
+
+/// Cancelling the move would not help. It goes out once two-factor authentication
+/// is verified for the organization.
+#[test]
+fn all_behind_a_move_that_waits_for_two_factor_says_so() {
+    assert_writes_behind_org_wait(
+        403,
+        Some("organization_two_factor_required"),
+        "two_factor_required",
+        &[0],
+    );
+}
+
+#[test]
+fn a_refused_ancestor_move_outranks_a_lower_two_factor_move_until_cancelled() {
+    let mut device = Device::with_outer_and_inner();
+    device.refusal = 403;
+    device.refusal_code = Some("organization_two_factor_required");
+    device.move_folder_to(CTR_ID, OUTER);
+    assert_eq!(device.sync(), ["move"]);
+
+    device.refusal_code = None;
+    device.move_folder_to(OUTER, ARCHIVE);
+    device.edit("private");
+    assert_eq!(device.sync(), ["move", "read"]);
+    assert_eq!(device.reason("queuedUpdates", NOTE), "folder_move_refused");
+
+    device.cancel_move_of(OUTER);
+    assert_eq!(device.reason("queuedUpdates", NOTE), "two_factor_required");
 }
 
 #[test]

@@ -5,8 +5,6 @@
 //! membership. A request that cannot be checked yet keeps no result and is
 //! checked again at the next refresh.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserIdentityPin};
@@ -16,7 +14,7 @@ use tearleads_client::repos::leave_request_checks::{
 };
 use tearleads_client::repos::org_anchors::get_organization_founder;
 use tearleads_client::repos::org_read_model::load_org_read_model_state;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::keying::device::progress::HeldSigningKey;
 
 use super::http::AdminHttpClient;
@@ -271,7 +269,7 @@ fn signer_is_anchored<S, H, K>(
     user_id: &str,
     pin: &TrustedUserIdentityPin,
     at_version: u64,
-    visited: &mut BTreeSet<String>,
+    visited: &mut StringSet,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -353,7 +351,7 @@ where
     if let Some(member) = find_projection_member(&members.current_projection, signer_user_id) {
         assert_identity_commitment(cache.api_origin(), member, &signer_pin)?;
     }
-    let mut visited = BTreeSet::new();
+    let mut visited = StringSet::new();
     signer_is_anchored(
         storage,
         client,

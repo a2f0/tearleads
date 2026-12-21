@@ -3,13 +3,12 @@
 //! from local SQLite, reusing the founding organization bundle builders and
 //! atomic SQLite bootstrap persistence shared with `POST /auth/register`.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::UserDeviceEnrollment;
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::subsystems::identity::USER_KEY_EPOCH_STALE_ERROR_CODE;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 
@@ -275,21 +274,21 @@ where
                 .system_containers
                 .iter()
                 .map(|c| {
-                    serde_json::json!({
-                        "icon": c.icon,
-                        "name": c.name,
-                        "slotNamespace": c.slot_namespace,
-                    })
+                    crate::json_obj! {
+                        "icon": &c.icon,
+                        "name": &c.name,
+                        "slotNamespace": &c.slot_namespace,
+                    }
                 })
                 .collect();
-            serde_json::json!({
+            crate::json_obj! {
                 "encapsulationPublicKey": root_pin.encapsulation_public_key,
                 "organizationProfileName": input.organization_profile_name,
                 "provisionedSystemContainers": sys_json,
                 "rosterProfileNickname": input.roster_profile_nickname,
                 "signingPublicKey": root_pin.signing_public_key,
                 "userId": input.user_id,
-            })
+            }
             .to_string()
         });
 
@@ -357,7 +356,7 @@ where
         });
     }
 
-    let mut committed_set = BTreeSet::new();
+    let mut committed_set = StringSet::new();
     for field in [
         "committedCoreMetadataUpdateIds",
         "committedProfileUpdateIds",

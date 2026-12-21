@@ -1,6 +1,6 @@
 //! Paged principal & projection policy history fetching and orchestration.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
@@ -105,10 +105,10 @@ impl VerifiedPrincipalHistorySummary {
     /// This history as the authority that another principal's states cite.
     #[must_use]
     pub fn external_authority(&self) -> Value {
-        json!({
+        crate::json_obj! {
             "currentHead": self.head.to_json(),
-            "states": self.authority_states,
-        })
+            "states": &self.authority_states,
+        }
     }
 }
 
@@ -119,7 +119,7 @@ pub(super) fn authority_states_of(entries: &[Value]) -> Option<Vec<Value>> {
         .map(|entry| {
             let head = parse_head_from_state(entry.get("state")?).ok()?;
             let projection = entry.get("projection")?;
-            Some(json!({ "head": head.to_json(), "projection": projection }))
+            Some(crate::json_obj! { "head": head.to_json(), "projection": projection })
         })
         .collect()
 }

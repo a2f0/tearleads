@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::VecDeque;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
@@ -247,7 +248,7 @@ fn apply_lane_res(
     ts: &str,
 ) -> Result<PageApplication, crate::sync::SyncError> {
     let lane = ContainerSyncLane::Parent(parent.map(str::to_owned));
-    let paused = std::collections::BTreeSet::new();
+    let paused = StringSet::new();
     let opts = ParentLanePageApplyOptions {
         lane_key: &lane,
         expected_parent_id: parent,

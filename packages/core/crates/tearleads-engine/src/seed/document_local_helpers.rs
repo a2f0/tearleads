@@ -85,7 +85,7 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
             report.existing += 1;
         } else {
             let siblings = list_child_containers(storage, parent_id)?;
-            let sibling_names = tearleads_core::canonical::collect_btree_set(
+            let sibling_names = tearleads_core::canonical::StringSet::from_iter(
                 siblings.iter().filter_map(|c| c.display_name.clone()),
             );
             let display_name = unique_folder_name(&folder.name, &sibling_names);

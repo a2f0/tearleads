@@ -128,10 +128,13 @@ edits, restarts, and recoverable faults against `AccessModel`.
 bun run check:package @tearleads/chaos-monkey
 ```
 
-The SDK resolves from `packages/client-sdk/dist`; `check:package` builds it
-first. After a build, `bun run --cwd packages/chaos-monkey test` runs the
-scenarios alone. Set `HARNESS_TRACE=1` to print each operation and every
-request the API refuses, as in bob-and-alice.
+The SDK resolves from `packages/client-sdk/dist` and devices run on the native
+`@tearleads/core` library (`packages/core/pkg/native`); `check:package` builds
+both first, and the test preload ([`test/preload.ts`](test/preload.ts)) refuses
+to start when either artifact is missing or older than its source. After a
+build, `bun run --cwd packages/chaos-monkey test` runs the scenarios alone. Set
+`HARNESS_TRACE=1` to print each operation and every request the API refuses, as
+in bob-and-alice.
 
 To replay or widen a specific seeded chaos run:
 

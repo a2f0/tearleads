@@ -4,10 +4,10 @@
 //! binding, lineage-floor monotonicity, and signer write authorization on every
 //! cited container path.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-use tearleads_core::canonical::StringMap;
+use serde_json::Value;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::container::access::Cited;
 use tearleads_core::keying::document::access::{
     DocumentLinkSetManifestInput, ReceivedManifest, verify_document_link_set_manifest,
@@ -54,12 +54,12 @@ pub(super) fn verify_document_manifest_chain_with_core(
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
     since: Option<&str>,
-) -> Result<(BTreeSet<String>, BTreeMap<String, Value>), SyncError> {
+) -> Result<(StringSet, BTreeMap<String, Value>), SyncError> {
     let chain = collect_document_chain_since(head_bundle, doc_history, since)?;
     let policies_json = build_referenced_principal_policies_json(group_policies);
     let container_event_deps = collect_container_event_dependencies(ctr_bundles_by_hash);
     let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
-    let mut verified_hashes = BTreeSet::new();
+    let mut verified_hashes = StringSet::new();
     let mut prev_manifest: Option<Value> = None;
 
     for bundle in chain {
@@ -89,13 +89,13 @@ pub(super) fn verify_document_manifest_chain_with_core(
         } else {
             invoke_core_document_verifier(
                 raw_body,
-                &json!({
-                    "event": { "eventHash": event_hash, "event": raw_event },
+                &crate::json_obj! {
+                    "event": crate::json_obj! { "eventHash": event_hash, "event": raw_event },
                     "previousManifest": prev_manifest.clone().unwrap_or(Value::Null),
                     "targetContainerPath": target_path,
                     "historical": true,
-                    "principalPolicies": policies_json,
-                }),
+                    "principalPolicies": &policies_json,
+                },
                 prev_manifest
                     .as_ref()
                     .map(|_| build_authorizing_paths_evidence(&dep_paths, Some(&policies_json))),
@@ -113,10 +113,10 @@ pub(super) fn verify_document_manifest_chain_with_core(
         }
         record_document_chain_floors(&dep_paths, &mut floor_by_container_id);
         let _ = verified_hashes.insert(claimed_hash.to_owned());
-        prev_manifest = Some(json!({
+        prev_manifest = Some(crate::json_obj! {
             "manifestHash": claimed_hash,
             "state": derived_state,
-        }));
+        });
     }
     Ok((verified_hashes, floor_by_container_id))
 }

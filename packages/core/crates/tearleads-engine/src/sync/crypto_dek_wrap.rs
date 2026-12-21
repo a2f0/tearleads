@@ -1,7 +1,7 @@
 //! Document DEK ML-KEM wrapping, writer-signed `DocumentContentKeyBundle`
 //! authoring, and canonical DEK part hashing via `tearleads-core`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::envelope::content_key::wrap_content_key;
@@ -41,25 +41,25 @@ impl DocumentContentKeyTargetEnvelopeWire {
     /// Serializes this target envelope into wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "containerId": self.container_id,
-            "containerManifestHash": self.container_manifest_hash,
-            "containerKeyEpochId": self.container_key_epoch_id,
+        crate::json_obj! {
+            "containerId": &self.container_id,
+            "containerManifestHash": &self.container_manifest_hash,
+            "containerKeyEpochId": &self.container_key_epoch_id,
             "containerKeyEpoch": self.container_key_epoch,
-            "wrappedKey": self.wrapped_key,
-            "wrappingMetadata": self.wrapping_metadata,
-        })
+            "wrappedKey": &self.wrapped_key,
+            "wrappingMetadata": &self.wrapping_metadata,
+        }
     }
 
     /// Serializes the 4-field target reference used for `computeDocumentContentKeyTargetHash`.
     #[must_use]
     pub fn target_ref_json(&self) -> Value {
-        json!({
-            "containerId": self.container_id,
-            "containerManifestHash": self.container_manifest_hash,
-            "containerKeyEpochId": self.container_key_epoch_id,
+        crate::json_obj! {
+            "containerId": &self.container_id,
+            "containerManifestHash": &self.container_manifest_hash,
+            "containerKeyEpochId": &self.container_key_epoch_id,
             "containerKeyEpoch": self.container_key_epoch,
-        })
+        }
     }
 }
 
@@ -138,10 +138,10 @@ pub fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
         container_key_epoch_id: target.container_key_epoch_id.to_owned(),
         container_key_epoch: target.container_key_epoch,
         wrapped_key: encode_canonical_base64(&wrapped.wrapped_key),
-        wrapping_metadata: json!({
+        wrapping_metadata: crate::json_obj! {
             "suite": DOCUMENT_CONTENT_KEY_WRAP_SUITE,
             "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
-        }),
+        },
     })
 }
 

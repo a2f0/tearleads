@@ -1,9 +1,8 @@
 //! Container author access verification (`assertContainerAuthorAccess` parity)
 //! and signed-lineage historical epoch collection.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::{
@@ -56,16 +55,16 @@ fn build_author_path_evidence(
                         let ptype = h.get("principalType")?.as_str()?;
                         let pid = h.get("principalId")?.as_str()?;
                         let is_mem = member_by_group.get(pid).copied().unwrap_or(false);
-                        Some(json!([ptype, pid, is_mem]))
+                        Some(crate::json_arr![ptype, pid, is_mem])
                     })
                     .collect()
             })
             .unwrap_or_default();
-        path_evidence.push(json!({
+        path_evidence.push(crate::json_obj! {
             "manifestHash": mh,
             "state": state,
             "principals": principals,
-        }));
+        });
     }
     Ok(path_evidence)
 }
@@ -164,8 +163,8 @@ pub fn collect_signed_history_epoch_ids(
     projection: &Value,
     target_container_id: &str,
     current_epoch_id: &str,
-) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
+) -> StringSet {
+    let mut ids = StringSet::new();
     if let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) {
         for kek in keks {
             if let Some(hist) = kek

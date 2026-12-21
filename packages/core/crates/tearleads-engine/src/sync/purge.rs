@@ -5,7 +5,7 @@
 //! Aligned with `formal/tla/backup-restore/TerminalAnchors.tla`
 //! (`PurgePinsNeverChange`, `CheckpointsNeverRegress`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::calendar::delete_document_calendar;
@@ -161,6 +161,11 @@ fn extract_purge_proof<'a>(
     })
 }
 
+/// Callback invoked inside `"commit_doc_purge"` right before local purge
+/// settlement so an open dirty editing session can flush its unsaved edits
+/// into Recovery atomically. Returns `true` when unsaved edits were flushed.
+pub(super) type DirtyPurgeFlush<'a, S> = dyn FnMut(&mut S, &str) -> Result<bool, SyncError> + 'a;
+
 /// Local settlement policy when committing a verified document purge proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentPurgeLocalMode {
@@ -211,6 +216,7 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
         now_iso,
         DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections,
         &PurgeGrounds::default(),
+        None,
     )
 }
 
@@ -224,6 +230,7 @@ fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
     doc_row: &tearleads_client::repos::documents::DocumentRecord,
     local_mode: DocumentPurgeLocalMode,
     now_iso: &str,
+    flushed_dirty_session: bool,
 ) -> Result<(), tearleads_client::repos::RepoError> {
     match local_mode {
         DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections => {
@@ -240,7 +247,8 @@ fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
             delete_document_projections(tx, &doc_row.local_id)?;
         }
         DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty => {
-            let has_unsynced = doc_row.restored_from_backup
+            let has_unsynced = flushed_dirty_session
+                || doc_row.restored_from_backup
                 || has_queued_history_updates(tx, app_kind, &doc_row.local_id)?
                 || !list_pending_attachments(tx, &doc_row.local_id)?.is_empty();
             if has_unsynced {
@@ -302,6 +310,7 @@ pub(super) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + 
     now_iso: &str,
     local_mode: DocumentPurgeLocalMode,
     grounds: &PurgeGrounds,
+    mut flush_dirty_session: Option<&mut DirtyPurgeFlush<'_, S>>,
 ) -> Result<CommittedDocumentPurge, SyncError> {
     let extracted = extract_purge_proof(proof, expected_document_id, expected_organization_id)?;
 
@@ -345,7 +354,26 @@ pub(super) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + 
         let recorded = record_document_purge_checkpoint(tx, &pin)?;
         replace_document_container_links(tx, expected_document_id, &[], now_iso)?;
         if let Some(doc_row) = find_document_by_server_id(tx, app_kind, expected_document_id)? {
-            apply_local_document_purge_mode(tx, app_kind, &doc_row, local_mode, now_iso)?;
+            if doc_row.local_id != expected_document_id {
+                replace_document_container_links(tx, &doc_row.local_id, &[], now_iso)?;
+            }
+            let flushed_dirty = if matches!(
+                local_mode,
+                DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty
+            ) && let Some(flush) = flush_dirty_session.as_mut()
+            {
+                flush(tx, &doc_row.local_id)?
+            } else {
+                false
+            };
+            apply_local_document_purge_mode(
+                tx,
+                app_kind,
+                &doc_row,
+                local_mode,
+                now_iso,
+                flushed_dirty,
+            )?;
         }
         Ok(recorded)
     })?;
@@ -414,16 +442,16 @@ fn verify_purge_proof_cryptography(
     })??;
 
     // 2. Verify purge body, single-container link set, path contiguity, and admin authority.
-    let evidence = json!({
-        "event": { "eventHash": purge_event_hash, "event": extracted.raw_event },
-        "documentManifest": {
+    let evidence = crate::json_obj! {
+        "event": crate::json_obj! { "eventHash": &purge_event_hash, "event": extracted.raw_event },
+        "documentManifest": crate::json_obj! {
             "manifestHash": extracted.doc_manifest_hash,
             "state": extracted.doc_state,
         },
         "authorizingContainerPath": verified_authorizing_container_path,
         "expectedDocumentId": expected_document_id,
         "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
-    });
+    };
     let purge_evidence_art = artifact_from_json(&evidence)?;
     read_artifacts(
         [

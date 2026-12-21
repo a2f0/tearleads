@@ -1,16 +1,12 @@
 import { expect, test } from "bun:test";
-import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-} from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { commitDeploymentFixture } from "./deploymentGit.testUtils";
+import {
+  reviewsFixtureSummary,
+  seedMetricsFeedsPreflight,
+} from "./metricsFeeds.testUtils";
 
 interface TierFixture {
   readonly name: "staging" | "production";
@@ -65,13 +61,6 @@ function environmentValue(name: string): string | undefined {
   return process.env[name];
 }
 
-const repoRoot = resolve(import.meta.dir, "../../..");
-const fixtureSummary = JSON.parse(
-  await Bun.file(
-    resolve(repoRoot, "packages/metrics/src/fixtures/reviewsSummary.json"),
-  ).text(),
-) as Record<string, unknown>;
-
 async function writeExecutable(path: string, source: string) {
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, source);
@@ -99,31 +88,12 @@ for (const fixture of fixtures) {
           resolve(root, "scripts/deploy/deployTier.sh"),
         );
         await chmod(resolve(root, "scripts/deploy/deployTier.sh"), 0o755);
-        for (const rel of [
-          "packages/metrics/scripts/checkReviewsSummary.sh",
-          "packages/metrics/scripts/validateReviewsSummary.ts",
-          "packages/metrics/src/reviews.ts",
-          "packages/metrics/src/reviewsTypes.ts",
-        ]) {
-          await mkdir(dirname(resolve(root, rel)), { recursive: true });
-          await cp(resolve(repoRoot, rel), resolve(root, rel));
-        }
-        await chmod(
-          resolve(root, "packages/metrics/scripts/checkReviewsSummary.sh"),
-          0o755,
-        );
-        const summaryPath = resolve(
-          matrix,
-          "matrix-artifacts/reviews/summary.json",
-        );
-        await mkdir(dirname(summaryPath), { recursive: true });
-        await Bun.write(
-          summaryPath,
-          JSON.stringify({
-            ...fixtureSummary,
-            generatedAt: new Date().toISOString(),
-          }),
-        );
+        const {
+          summaryPath: realSummaryPath,
+          ciPath: realCiPath,
+          deliveryPath: realDeliveryPath,
+        } = await seedMetricsFeedsPreflight(matrix, root);
+        const summaryPath = realSummaryPath;
         await chmod(script, 0o755);
         commitDeploymentFixture(matrix, "matrix");
         commitDeploymentFixture(root, fixture.name);
@@ -139,6 +109,9 @@ for (const fixture of fixtures) {
           PATH: environmentValue("PATH") ?? "",
           MATRIX_ARTIFACTS_DIR: "",
           REVIEWS_SUMMARY_PATH: "",
+          CI_TIMINGS_PATH: "",
+          DELIVERY_SUMMARY_PATH: "",
+          NIGHTLY_PROBES_PATH: "",
           DEPLOY_TIER_TEST_LOG: logPath,
         };
         const runSync = (extraArgs: string[]) =>
@@ -148,12 +121,7 @@ for (const fixture of fixtures) {
         const stderr = initial.stderr.toString();
         expect(initial.exitCode, stderr).toBe(0);
         if (flag) expect(stdout).toContain("skipped (--skip-terraform)");
-        const realSummaryPath = (await Bun.file(summaryPath).exists())
-          ? resolve(
-              await realpath(matrix),
-              "matrix-artifacts/reviews/summary.json",
-            )
-          : "";
+        const verifiedFlags = `--verified-reviews-summary ${realSummaryPath} --verified-ci-summary ${realCiPath} --verified-delivery-summary ${realDeliveryPath}`;
         expect((await readFile(logPath, "utf8")).trim().split("\n")).toEqual([
           "workspace|",
           ...(flag
@@ -164,7 +132,7 @@ for (const fixture of fixtures) {
           ...(flag ? [] : [`edge|${fixture.tier} apply -auto-approve`]),
           `api-verify|${fixture.tier}`,
           `website|${flag ? "--skip-terraform" : ""}`,
-          `metrics|${flag ? "--skip-terraform " : ""}--verified-reviews-summary ${realSummaryPath}`,
+          `metrics|${flag ? "--skip-terraform " : ""}${verifiedFlags}`,
         ]);
         if (!flag) {
           // Missing reviews summary stops before workspace or any Terraform step.
@@ -188,14 +156,16 @@ for (const fixture of fixtures) {
           ).toBe(0);
           expect(
             (await readFile(logPath, "utf8")).trim().split("\n"),
-          ).toContain("metrics|--skip-terraform --without-reviews");
+          ).toContain(
+            `metrics|--skip-terraform --without-reviews --verified-ci-summary ${realCiPath} --verified-delivery-summary ${realDeliveryPath}`,
+          );
 
           // Passing --verified-reviews-summary from an outer orchestrator skips re-checking
           // freshness even if the summary crossed the 36h wall after preflight.
           await Bun.write(
             summaryPath,
             JSON.stringify({
-              ...fixtureSummary,
+              ...reviewsFixtureSummary,
               generatedAt: new Date(Date.now() - 48 * 3_600_000).toISOString(),
             }),
           );
@@ -211,9 +181,7 @@ for (const fixture of fixtures) {
           ).toBe(0);
           expect(
             (await readFile(logPath, "utf8")).trim().split("\n"),
-          ).toContain(
-            `metrics|--skip-terraform --verified-reviews-summary ${realSummaryPath}`,
-          );
+          ).toContain(`metrics|--skip-terraform ${verifiedFlags}`);
 
           await rm(resolve(root, ".git"), { recursive: true });
           await rm(logPath);

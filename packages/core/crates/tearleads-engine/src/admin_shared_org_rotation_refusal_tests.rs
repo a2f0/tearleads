@@ -1,8 +1,6 @@
 //! A group that keeps its key must not keep the others from getting a new one.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::identity_pins::{
@@ -13,6 +11,7 @@ use tearleads_client::repos::principal_policy::{
     get_current_principal_policy_bundle, save_current_principal_policy_bundle,
 };
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 
 use crate::admin::shared_org_rotation::{KeyLookState, ROTATION_OPERATION};
 use crate::admin::shared_org_rotation_refusals::encode_key_refusals;
@@ -238,7 +237,7 @@ fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
 
     carol.renew_key(&mut rng, &mut carol_phone);
     org.http.show_user(&carol);
-    let reasons = BTreeSet::from([format!("{CAROL}:2")]);
+    let reasons = StringSet::from([format!("{CAROL}:2")]);
     org.look.drop_older_chains(&reasons, &StringMap::new());
     let (_rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(refusals.len(), 1);

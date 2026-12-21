@@ -1,7 +1,7 @@
 //! Unpinned-safe `Members` policy history loader and membership spell scan for
 //! [`super::roster_vouching`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::repos::org_anchors::{OrganizationFounderPin, get_organization_founder};
@@ -428,15 +428,15 @@ fn build_external_authority_from_entries(
             .get("projection")
             .ok_or_else(|| SyncError::protocol("authority entry missing projection"))?;
         let entry_head = parse_head_from_state(st)?;
-        states.push(json!({
+        states.push(crate::json_obj! {
             "head": entry_head.to_json(),
             "projection": proj,
-        }));
+        });
     }
-    Ok(json!({
+    Ok(crate::json_obj! {
         "currentHead": head.to_json(),
         "states": states,
-    }))
+    })
 }
 
 /// Scans ascending `entries` backwards from `at_version` for the earliest state

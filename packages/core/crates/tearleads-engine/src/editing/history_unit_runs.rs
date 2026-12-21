@@ -1,7 +1,7 @@
 //! Sequence operation run coalescing for canonical history identity
 //! (`packages/loro/src/historyUnitRuns.ts`).
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SequenceKind {
@@ -19,7 +19,7 @@ fn sequence_kind(container: &str) -> Option<SequenceKind> {
     }
 }
 
-pub(super) fn parse_id_str(id: &str) -> Option<(i32, String)> {
+fn parse_id_str(id: &str) -> Option<(i32, String)> {
     let (counter_str, peer) = id.split_once('@')?;
     let counter = counter_str.parse::<i32>().ok()?;
     Some((counter, peer.to_owned()))
@@ -88,21 +88,29 @@ impl Run {
                 pos,
                 parts,
                 ..
-            } => json!({
+            } => crate::json_obj! {
                 "container": container,
-                "content": { "pos": pos, "text": parts.concat(), "type": "insert" },
+                "content": crate::json_obj! {
+                    "pos": pos,
+                    "text": parts.concat(),
+                    "type": "insert",
+                },
                 "counter": counter,
-            }),
+            },
             Self::List {
                 container,
                 counter,
                 pos,
                 values,
-            } => json!({
+            } => crate::json_obj! {
                 "container": container,
-                "content": { "pos": pos, "type": "insert", "value": values },
+                "content": crate::json_obj! {
+                    "pos": pos,
+                    "type": "insert",
+                    "value": values,
+                },
                 "counter": counter,
-            }),
+            },
             Self::Delete {
                 container,
                 counter,
@@ -119,16 +127,16 @@ impl Run {
                     target
                 };
                 let signed_len = if backward { -length } else { length };
-                json!({
+                crate::json_obj! {
                     "container": container,
-                    "content": {
+                    "content": crate::json_obj! {
                         "len": signed_len,
                         "pos": pos,
                         "start_id": format!("{lowest}@{peer}"),
                         "type": "delete",
                     },
                     "counter": counter,
-                })
+                }
             }
         }
     }

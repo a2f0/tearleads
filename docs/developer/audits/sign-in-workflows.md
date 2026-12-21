@@ -107,7 +107,7 @@ wrote itself.
 
 | Operation | Older answer | Made-up answer |
 | --- | --- | --- |
-| Any read of the user's own device chain | Refused once the install has a checkpoint: `verify_against_stored_checkpoint` ([`device_chain_pins.rs:132`](../../../packages/core/crates/tearleads-engine/src/auth/device_chain_pins.rs)). Without one, see [gap 3](#3-an-older-device-chain-on-a-fresh-install) | Refused: every link is verified from the pinned root key. An empty chain is the exception, see [gap 2](#2-a-second-first-state) |
+| Any read of the user's own device chain | Refused once the install has a checkpoint: `verify_against_stored_checkpoint` ([`device_chain_pins.rs:132`](../../../packages/core/crates/tearleads-engine/src/auth/device_chain_pins.rs)). Without one, see [gap 3](#3-an-older-device-chain-on-a-fresh-install) | Refused: every link is verified from the pinned root key, and an empty chain is refused too (see [gap 2](#2-a-second-first-state)) |
 | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` | Refused. They start from `require_chain` ([`device_management.rs:231`](../../../packages/core/crates/tearleads-engine/src/auth/device_management.rs)), and these installs have a checkpoint | Refused |
 | `finishDevicePairing` | Refused, even on a new install: the chain must contain the state the approving device named, under a tag keyed by the nonce in the pairing code ([`device_pairing.rs:389`](../../../packages/core/crates/tearleads-engine/src/auth/device_pairing.rs)) | Refused |
 | `inspectDevicePairing` | Nothing to replay | Refused: the keys must match the commitment in the code |
@@ -188,31 +188,23 @@ holds that device goes on reading what is written to those groups.
 
 ### 2. A second first state
 
-`enroll_user_device` and `recover_with_seed_phrase` sign a new version 1 with the
-root key when the server says the user has no device chain
-([`device_enrollment_helpers.rs:262`](../../../packages/core/crates/tearleads-engine/src/auth/device_enrollment_helpers.rs),
-[`device_recovery_enroll.rs:87`](../../../packages/core/crates/tearleads-engine/src/auth/device_recovery_enroll.rs)).
-Registration stores version 1 in the same transaction as the user, so an honest
-server never says that. An install with a checkpoint refuses. One without signs,
-and the user then has two histories, both signed by the root key. The new one
-holds a fresh secret that only this install knows, so nothing leaks, but the user
-is split from their other devices and the app reports success. The guide calls
-this a fallback for accounts from before device chains, and there are none.
+**Closed** (B7c). `enroll_user_device` and `recover_with_seed_phrase` now
+refuse an empty device chain with `SyncError::EmptyDeviceChain`, leaving local
+enrollment and checkpoint rows untouched (enrollment only self-pins the caller's
+own root keys before reading the chain) rather than authoring a second genesis
+version 1. Registration commits version 1 in the same Postgres transaction as
+the user, so an honest server never returns an empty chain.
 
 ### 3. An older device chain on a fresh install
 
-A root-key sign-in or a recovery on an install without a checkpoint accepts an
-older chain. The new state then extends a head that still lists a device removed
-later, under a key that device holds. A server that cooperates with that device
-can read what is wrapped to the user from this install. Recovery with
-`removeOtherDevices` avoids this for the user's own key, because it opens a new
-one and wraps it only to this install. The groups still have to rotate, see
-[gap 1](#1-removed-devices-keep-their-access). The same limit is documented for
-[organizations and containers](../../security-guarantees/boundaries.md#rollback-and-split-view),
-but not for the user's own devices. Pairing does not have it.
-
-Nothing on the install can close this, so the fix is to document it. Once gap 1
-is closed, recovery could also offer to remove the other devices.
+**Documented** (B7c) in
+[Security boundaries](../../security-guarantees/boundaries.md#rollback-and-split-view).
+A root-key sign-in or recovery on an install without a checkpoint accepts an
+older chain, extending a head that still lists a device removed later under a
+key that device holds. Pairing avoids this via the nonce-authenticated head
+commitment, and recovery with `removeOtherDevices` opens a fresh user key epoch
+wrapped only to the new install (groups still rotate separately, see
+[gap 1](#1-removed-devices-keep-their-access)).
 
 ### 4. Paired installs cannot change an organization
 
@@ -269,9 +261,8 @@ changing too.
    Step 8 moves the trigger into the engine.
 2. **Sign organization changes with the device key.** Done, see
    [gap 4](#4-paired-installs-cannot-change-an-organization).
-3. **Refuse an empty chain** in enrollment and recovery. Engine only. Several
-   tests start from an empty chain and need a registered user instead.
-4. **Document the fresh-install limit** for a user's own devices.
+3. **Refuse an empty chain** in enrollment and recovery. Done (B7c).
+4. **Document the fresh-install limit** for a user's own devices. Done (B7c).
 5. **Drop the second derivation in recovery.** Pass `rootIdentity` through. SDK
    only. In a second PR, make every device change use the enrolled device when
    there is one: pass `apiBaseUrl` from the three callers in the app, do the same

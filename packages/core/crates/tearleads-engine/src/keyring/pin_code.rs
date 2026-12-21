@@ -91,7 +91,7 @@ fn parse_metadata_key_id(key_id: &str) -> Result<PinCodeWrappingKeyMetadata, Por
     let raw = decode_canonical_base64(encoded).ok_or_else(|| {
         PortError::InvalidInput("PIN code wrapping key id is invalid.".to_owned())
     })?;
-    let value: Value = serde_json::from_slice(&raw)
+    let value: Value = crate::json_build::parse_json_slice(&raw)
         .map_err(|_| PortError::InvalidInput("PIN code wrapping key id is invalid.".to_owned()))?;
     let map = value.as_object().ok_or_else(|| {
         PortError::InvalidInput("PIN code wrapping key id is invalid.".to_owned())

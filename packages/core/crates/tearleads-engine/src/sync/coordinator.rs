@@ -2,9 +2,7 @@
 //! policy sync, container discovery, document/attachment lanes, held projection
 //! citations, fail-closed organization sync pauses, and realtime WebSocket hints.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
@@ -50,7 +48,7 @@ pub struct SyncEngine {
     pub(super) pause_gate: OrganizationPauseGate,
     pub(super) owed_resume: OwedDiscoveryResumeState,
     pub(super) lane_failures: StringMap<LaneFailure>,
-    pub(super) purge_hint_document_ids: BTreeSet<String>,
+    pub(super) purge_hint_document_ids: StringSet,
     pub(super) attempted_fenced_root_fallbacks: StringMap<i64>,
     pub(super) restoration_pace: RestorationPace,
     pub(super) tree_ready: bool,
@@ -83,7 +81,7 @@ impl SyncEngine {
             pause_gate: OrganizationPauseGate::new(),
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
             lane_failures: StringMap::new(),
-            purge_hint_document_ids: BTreeSet::new(),
+            purge_hint_document_ids: StringSet::new(),
             attempted_fenced_root_fallbacks: StringMap::new(),
             restoration_pace: RestorationPace::default(),
             tree_ready: false,
@@ -165,16 +163,16 @@ impl SyncEngine {
 
     /// Document IDs hinted as purged via realtime `document.purge` frames.
     #[must_use]
-    pub const fn purge_hint_document_ids(&self) -> &BTreeSet<String> {
+    pub const fn purge_hint_document_ids(&self) -> &StringSet {
         &self.purge_hint_document_ids
     }
 
     /// Drains and returns queued realtime `document.purge` document IDs.
-    pub fn take_purge_hint_document_ids(&mut self) -> BTreeSet<String> {
+    pub fn take_purge_hint_document_ids(&mut self) -> StringSet {
         std::mem::take(&mut self.purge_hint_document_ids)
     }
 
-    pub(super) fn record_purge_hints(&mut self, ids: &BTreeSet<String>) {
+    pub(super) fn record_purge_hints(&mut self, ids: &StringSet) {
         self.purge_hint_document_ids.extend(ids.iter().cloned());
     }
 
@@ -208,7 +206,7 @@ impl SyncEngine {
 
     /// Returns the set of currently paused organization IDs.
     #[must_use]
-    pub fn paused_organization_ids(&self) -> BTreeSet<String> {
+    pub fn paused_organization_ids(&self) -> StringSet {
         self.pause_gate.paused_organization_ids()
     }
 
@@ -223,7 +221,7 @@ impl SyncEngine {
     /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(
         &mut self,
-        paused: BTreeSet<String>,
+        paused: StringSet,
         resume_resets: StringMap<String>,
     ) {
         if self.lifecycle == SyncEngineLifecycle::LoggedOut {

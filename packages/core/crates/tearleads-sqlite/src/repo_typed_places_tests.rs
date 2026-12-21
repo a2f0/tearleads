@@ -395,7 +395,7 @@ fn unsigned_discovery_quarantine_preserves_signed_places_for_remaining_children(
     // Unsigned tombstone quarantines `mid` while preserving `child`. `mid` must stay in
     // `container_signed_places` so `child` records `child/mid/priv//` rather than an open
     // `child/mid/` prefix that would match `child/mid/shared//`.
-    let preserved = std::collections::BTreeSet::from(["child".to_owned()]);
+    let preserved = tearleads_client::ports::StringSet::from(["child".to_owned()]);
     let _ =
         quarantine_containers_discovery_preserving(&mut conn, &[("mid", NOW)], &preserved).unwrap();
     keep_typed_places(&mut conn, DOCS, "note-q").unwrap();

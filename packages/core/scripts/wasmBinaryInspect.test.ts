@@ -185,6 +185,26 @@ describe("wasmBinaryInspect", () => {
       "fips204",
       "tearleads_core::keying",
     ]);
+    const fips = report.crateGroups[0];
+    expect(fips?.bytes).toBe(report.topFunctions[0]?.bytes);
+    expect(fips?.gzipBytes).toBeGreaterThan(0);
+    expect(fips?.gzipBytes).toBeLessThan(report.gzipBytes);
+  });
+
+  it("gzips each crate group's bodies on their own", () => {
+    const small = inspectWasmBinary(
+      buildSyntheticWasm({ includeNames: true, extraBodyBytes: 0 }),
+    );
+    const padded = inspectWasmBinary(
+      buildSyntheticWasm({ includeNames: true, extraBodyBytes: 400 }),
+    );
+    const gzipOf = (report: typeof small, crate: string) =>
+      report.crateGroups.find((group) => group.crateGroup === crate)
+        ?.gzipBytes ?? 0;
+    expect(gzipOf(padded, "fips204")).toBeGreaterThan(gzipOf(small, "fips204"));
+    expect(gzipOf(padded, "tearleads_core::keying")).toBe(
+      gzipOf(small, "tearleads_core::keying"),
+    );
   });
 
   it("falls back to export names when the custom name section is stripped", () => {

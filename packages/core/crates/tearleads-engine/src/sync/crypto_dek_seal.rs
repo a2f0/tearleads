@@ -1,12 +1,11 @@
 //! Document DEK keyring and predecessor bridge sealing matching
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::CanonicalJson;
+use tearleads_core::canonical::{CanonicalJson, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::document::{SealedText, assert_sealed_keyring_length};
@@ -76,17 +75,17 @@ impl DocumentDekPredecessorBridgeWire {
     /// Serializes this predecessor bridge into canonical wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
+        crate::json_obj! {
             "version": self.version,
-            "wrappingSuite": self.wrapping_suite,
-            "documentId": self.document_id,
+            "wrappingSuite": &self.wrapping_suite,
+            "documentId": &self.document_id,
             "predecessorEpoch": self.predecessor_epoch,
-            "predecessorCommitment": self.predecessor_commitment,
+            "predecessorCommitment": &self.predecessor_commitment,
             "successorEpoch": self.successor_epoch,
-            "successorCommitment": self.successor_commitment,
-            "iv": self.iv,
-            "wrappedKey": self.wrapped_key,
-        })
+            "successorCommitment": &self.successor_commitment,
+            "iv": &self.iv,
+            "wrappedKey": &self.wrapped_key,
+        }
     }
 }
 
@@ -113,15 +112,15 @@ impl DocumentDekKeyringWire {
     /// Serializes this DEK keyring into canonical wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
+        crate::json_obj! {
             "version": self.version,
-            "sealingSuite": self.sealing_suite,
-            "documentId": self.document_id,
+            "sealingSuite": &self.sealing_suite,
+            "documentId": &self.document_id,
             "contentKeyEpoch": self.content_key_epoch,
-            "contentKeyCommitment": self.content_key_commitment,
-            "iv": self.iv,
-            "sealed": self.sealed,
-        })
+            "contentKeyCommitment": &self.content_key_commitment,
+            "iv": &self.iv,
+            "sealed": &self.sealed,
+        }
     }
 }
 
@@ -382,7 +381,7 @@ fn encode_validated_dek_entries(
 
     let mut seen_material: Vec<[u8; 32]> = Vec::with_capacity(1 + entries.len());
     seen_material.push(sha256_bytes(successor_dek));
-    let mut seen_commitments: BTreeSet<String> = BTreeSet::new();
+    let mut seen_commitments: StringSet = StringSet::new();
     let _ = seen_commitments.insert(successor_commitment.to_owned());
 
     for (idx, entry) in entries.iter().enumerate() {
@@ -431,10 +430,10 @@ fn verify_sealed_dek_keyring_roundtrip<C: BulkCryptoPort + ?Sized>(
     successor_dek: &[u8; 32],
     entries: &[DocumentDekKeyringEntryInput],
 ) -> Result<(), SyncError> {
-    let check_art = artifact_from_json(&json!({
-        "sealed": wire.sealed,
+    let check_art = artifact_from_json(&crate::json_obj! {
+        "sealed": &wire.sealed,
         "contentKeyEpoch": wire.content_key_epoch,
-    }))?;
+    })?;
     read_artifact(Some(&check_art), "documentDekKeyring", |v| {
         assert_sealed_keyring_length(v, f64::from(content_key_epoch), SealedText::Whole)
     })??;

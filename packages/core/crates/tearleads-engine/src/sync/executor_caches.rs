@@ -1,9 +1,8 @@
 //! Verified projection/pull cache management and credential carry-over for
 //! [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
+use tearleads_core::canonical::StringSet;
 
 use super::attachments::forget_fetched_again;
 use super::document_sync_types::DocumentSyncResponseWire;
@@ -221,7 +220,7 @@ impl DefaultSyncLaneExecutor {
         self.prefetched_doc_pulls.clear();
     }
 
-    fn evict_containers_without_recording(&mut self, container_ids: &BTreeSet<String>) {
+    fn evict_containers_without_recording(&mut self, container_ids: &StringSet) {
         self.verified_container_projections.retain(|cid, proj| {
             if container_ids.contains(cid) {
                 return false;
@@ -245,7 +244,7 @@ impl DefaultSyncLaneExecutor {
         self.prefetched_doc_pulls.clear();
     }
 
-    fn evict_documents_without_recording(&mut self, document_ids: &BTreeSet<String>) {
+    fn evict_documents_without_recording(&mut self, document_ids: &StringSet) {
         for did in document_ids {
             let _ = self.prefetched_doc_projections.remove(did);
             let _ = self.verified_doc_projections.remove(did);
@@ -263,7 +262,7 @@ impl DefaultSyncLaneExecutor {
     /// Surgically evicts cached container writer projections for `container_ids`
     /// (and any cached descendant whose `path` traverses an evicted container)
     /// along with document projection caches that may depend on those paths.
-    pub fn evict_container_projections(&mut self, container_ids: &BTreeSet<String>) {
+    pub fn evict_container_projections(&mut self, container_ids: &StringSet) {
         if container_ids.is_empty() {
             return;
         }
@@ -272,7 +271,7 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// Evicts cached document projections and pulls for `document_ids`.
-    pub fn evict_document_projections(&mut self, document_ids: &BTreeSet<String>) {
+    pub fn evict_document_projections(&mut self, document_ids: &StringSet) {
         if document_ids.is_empty() {
             return;
         }

@@ -5,13 +5,12 @@
 //! the signed head and the signed folder path decide whether it still holds,
 //! and whether the folder shown as the Trash is one.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::document_link_set_bundle::parse_doc_link_state;
@@ -38,7 +37,7 @@ pub enum DocumentPurgeOutcome {
 /// The place that the user selected for permanent deletion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpectedPurgePlacement {
-    folders: BTreeSet<String>,
+    folders: StringSet,
     /// The selected folder and the parent it was selected under.
     root: Option<(String, Option<String>)>,
     /// The Trash that the selection is in.
@@ -80,7 +79,7 @@ impl ExpectedPurgePlacement {
     pub(super) fn subtree<S: StoragePort + ?Sized>(
         storage: &mut S,
         root: &ContainerRecord,
-        folders: BTreeSet<String>,
+        folders: StringSet,
     ) -> Result<Self, RepoError> {
         Ok(Self {
             folders,
@@ -94,7 +93,7 @@ impl ExpectedPurgePlacement {
         root_id: String,
         parent_id: Option<String>,
         trash_id: Option<String>,
-        folders: BTreeSet<String>,
+        folders: StringSet,
     ) -> Self {
         Self {
             folders,
@@ -112,7 +111,7 @@ impl ExpectedPurgePlacement {
         local_id: &str,
         document_id: &str,
     ) -> Result<Self, RepoError> {
-        let mut folders = tearleads_core::canonical::collect_btree_set(
+        let mut folders = tearleads_core::canonical::StringSet::from_iter(
             list_document_container_links(storage, document_id)?,
         );
         if folders.is_empty()
@@ -135,7 +134,7 @@ impl ExpectedPurgePlacement {
         })
     }
 
-    pub(super) const fn folders(&self) -> &BTreeSet<String> {
+    pub(super) const fn folders(&self) -> &StringSet {
         &self.folders
     }
 
@@ -146,7 +145,7 @@ impl ExpectedPurgePlacement {
 
     /// The same place with only these of its folders left to delete from. The
     /// others keep their documents, as if they were never selected.
-    pub(super) fn narrowed_to(&self, folders: BTreeSet<String>) -> Self {
+    pub(super) fn narrowed_to(&self, folders: StringSet) -> Self {
         Self {
             folders,
             ..self.clone()
@@ -195,7 +194,7 @@ impl ExpectedPurgePlacement {
         storage: &mut S,
         folder: String,
     ) -> Result<String, RepoError> {
-        let mut seen = BTreeSet::new();
+        let mut seen = StringSet::new();
         let mut id = folder;
         while let Some(container) = get_container(storage, &id)? {
             let is_root = self.root.as_ref().is_some_and(|(root, _)| *root == id);
@@ -307,7 +306,7 @@ pub(super) fn enclosing_trash<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder: &str,
 ) -> Result<Option<String>, RepoError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut next = Some(folder.to_owned());
     while let Some(id) = next {
         let Some(container) = get_container(storage, &id)? else {
@@ -345,7 +344,7 @@ where
         local_id.to_owned(),
         document_id.to_owned(),
     );
-    let mut warmed_users = BTreeSet::new();
+    let mut warmed_users = StringSet::new();
     match run_step_machine_blocking(
         exec,
         storage,

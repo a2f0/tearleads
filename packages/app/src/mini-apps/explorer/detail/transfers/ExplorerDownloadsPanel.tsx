@@ -25,7 +25,6 @@ import {
   MiniAppTableRow,
 } from "../../../../components/mini-app/MiniAppTable";
 import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
-import { clearAppDomainDownloadHistory } from "../../../../providers/sdk/domainDownloadHistory";
 import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
 import { EXPLORER_LABELS, getExplorerDownloadsCountLabel } from "../../labels";
@@ -300,9 +299,9 @@ function ExplorerDownloadsTable(params: {
 
 /**
  * The diagnostics hub's Incoming tab: the scope's download queue plus the
- * downloads the SDK recorded finishing, which stay listed as Complete until
- * the domain scope rotates, as Sync Lanes does, whether or not this view was
- * open when they finished.
+ * downloads the engine recorded finishing, which stay listed as Complete until
+ * cleared or the session resets, whether or not this view was open when they
+ * finished.
  */
 export function ExplorerDownloadsPanel(params: {
   /** The queue is read only while the database is open. */
@@ -317,7 +316,7 @@ export function ExplorerDownloadsPanel(params: {
   const { documents } = useTearleads();
   const engineClient = useIdentityEngineClient();
   const snapshot = useDomainSyncSnapshot(domainScope);
-  const { entries, readNow, state } = useDownloadHistory({
+  const { clearCompleted, entries, readNow, state } = useDownloadHistory({
     dbReady: params.dbReady,
     documentQueries: params.documentQueries,
     domainScope,
@@ -342,9 +341,6 @@ export function ExplorerDownloadsPanel(params: {
     );
     readNow();
   }, [documents, engineClient, entries, limit, readNow]);
-  const handleClearCompleted = useCallback(() => {
-    clearAppDomainDownloadHistory(domainScope);
-  }, [domainScope]);
   useWindowRefreshMenuItem({
     disabled: !online || !isAuthenticated,
     onRefresh: handleRefresh,
@@ -354,7 +350,7 @@ export function ExplorerDownloadsPanel(params: {
     disabled: !hasCompletedDownloads,
     id: "explorer-downloads-clear-completed",
     label: EXPLORER_LABELS.downloadsClearCompletedAction,
-    onClear: handleClearCompleted,
+    onClear: clearCompleted,
   });
 
   return (

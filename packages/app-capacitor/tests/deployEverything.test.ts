@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { seedMetricsFeedsPreflight } from "./metricsFeeds.testUtils";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const sourceScript = resolve(repoRoot, "scripts/deploy/deployEverything.sh");
@@ -18,11 +19,6 @@ const uploadAllScript = resolve(
   "scripts/release/uploadAllReleases.sh",
 );
 const commonScript = resolve(repoRoot, "terraform/scripts/common.sh");
-const fixtureSummary = JSON.parse(
-  await Bun.file(
-    resolve(repoRoot, "packages/metrics/src/fixtures/reviewsSummary.json"),
-  ).text(),
-) as Record<string, unknown>;
 
 const commandPaths = [
   "scripts/deploy/deployStaging.sh",
@@ -50,40 +46,6 @@ async function writeExecutable(path: string, source: string) {
   await chmod(path, 0o755);
 }
 
-async function seedReviewsPreflight(
-  matrix: string,
-  root: string,
-  withSummary: boolean,
-): Promise<void> {
-  for (const rel of [
-    "packages/metrics/scripts/checkReviewsSummary.sh",
-    "packages/metrics/scripts/validateReviewsSummary.ts",
-    "packages/metrics/src/reviews.ts",
-    "packages/metrics/src/reviewsTypes.ts",
-  ]) {
-    await mkdir(dirname(resolve(root, rel)), { recursive: true });
-    await cp(resolve(repoRoot, rel), resolve(root, rel));
-  }
-  await chmod(
-    resolve(root, "packages/metrics/scripts/checkReviewsSummary.sh"),
-    0o755,
-  );
-  if (withSummary) {
-    const summaryPath = resolve(
-      matrix,
-      "matrix-artifacts/reviews/summary.json",
-    );
-    await mkdir(dirname(summaryPath), { recursive: true });
-    await Bun.write(
-      summaryPath,
-      JSON.stringify({
-        ...fixtureSummary,
-        generatedAt: new Date().toISOString(),
-      }),
-    );
-  }
-}
-
 async function runOrchestratorHarness(options: {
   readonly source: string;
   readonly destRel: string;
@@ -106,7 +68,9 @@ async function runOrchestratorHarness(options: {
     resolve(root, "scripts/lib/stepTimings.sh"),
   );
   await chmod(script, 0o755);
-  await seedReviewsPreflight(matrix, root, options.withSummary ?? true);
+  await seedMetricsFeedsPreflight(matrix, root, {
+    withReviews: options.withSummary ?? true,
+  });
   for (const path of commandPaths) {
     await writeExecutable(
       resolve(root, path),
@@ -126,6 +90,9 @@ async function runOrchestratorHarness(options: {
         PATH: environmentValue("PATH") ?? "",
         MATRIX_ARTIFACTS_DIR: "",
         REVIEWS_SUMMARY_PATH: "",
+        CI_TIMINGS_PATH: "",
+        DELIVERY_SUMMARY_PATH: "",
+        NIGHTLY_PROBES_PATH: "",
         DEPLOY_EVERYTHING_LOG: logPath,
         DEPLOY_EVERYTHING_FAIL_AT: options.failAt ?? "",
       },
@@ -200,7 +167,7 @@ test("deployEverything and uploadAllReleases preflight reviews summary and forwa
     const optOut = await runOrchestratorHarness({
       source,
       destRel,
-      args: ["--without-reviews"],
+      args: ["--without-reviews", "--without-ci", "--without-delivery"],
       withSummary: false,
     });
     expect(optOut.exitCode, optOut.stderr).toBe(0);
@@ -210,13 +177,13 @@ test("deployEverything and uploadAllReleases preflight reviews summary and forwa
         call.startsWith("deployProduction.sh|"),
     );
     expect(tierCalls.map((call) => call.split("|")[2])).toEqual([
-      expectedArgs,
-      expectedArgs,
+      `${expectedArgs} --without-ci --without-delivery`,
+      `${expectedArgs} --without-ci --without-delivery`,
     ]);
 
-    // When a fresh summary exists, both staging and production receive the
-    // single preflighted --verified-reviews-summary path so aging past 36h
-    // between steps never aborts production after staging or store uploads.
+    // When fresh summaries exist, both staging and production receive
+    // preflighted --verified-*-summary paths so aging past 36h between steps
+    // never aborts production after staging or store uploads.
     const verifiedRun = await runOrchestratorHarness({
       source,
       destRel,
@@ -229,10 +196,15 @@ test("deployEverything and uploadAllReleases preflight reviews summary and forwa
         call.startsWith("deployProduction.sh|"),
     );
     for (const call of verifiedTierCalls) {
-      expect(call.split("|")[2]).toContain("--verified-reviews-summary ");
-      expect(call.split("|")[2]).toContain(
-        "/matrix-artifacts/reviews/summary.json",
+      const forwarded = call.split("|")[2] ?? "";
+      expect(forwarded).toContain("--verified-reviews-summary ");
+      expect(forwarded).toContain("/matrix-artifacts/reviews/summary.json");
+      expect(forwarded).toContain("--verified-ci-summary ");
+      expect(forwarded).toContain(
+        "/matrix-artifacts/tearleads/ci-timings.json",
       );
+      expect(forwarded).toContain("--verified-delivery-summary ");
+      expect(forwarded).toContain("/matrix-artifacts/tearleads/delivery.json");
     }
   }
 });

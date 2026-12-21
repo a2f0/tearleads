@@ -1,8 +1,6 @@
 //! Pending local writes inspection (`listPendingWrites`), orphaned document
 //! counting, and sync notice dismissal (`dismissLocalSyncNotice`).
 
-use std::collections::BTreeSet;
-
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
@@ -13,6 +11,7 @@ use tearleads_client::repos::intents::delete_local_sync_notice;
 use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_proto::engine::v1::PendingHeldPlace;
@@ -368,29 +367,29 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
     if intents.is_empty() {
         return Ok(());
     }
-    let refused = RefusedFolderMoves::load(storage).map_err(crate::cmd_errors::repo_err)?;
-    let code = SyncRefusalCode::FolderMoveRefused;
-    name_writes_behind(storage, &refused, code, updates, attachments, intents)?;
-    #[cfg(feature = "billing")]
-    {
-        let paused = RefusedFolderMoves::load_paused_for_billing(storage)
-            .map_err(crate::cmd_errors::repo_err)?;
-        name_writes_behind(
-            storage,
-            &paused,
-            SyncRefusalCode::BillingPaused,
-            updates,
-            attachments,
-            intents,
-        )?;
+    for (kind, code) in [
+        (0u8, SyncRefusalCode::FolderMoveRefused.as_str()),
+        (1, SyncRefusalCode::TwoFactorRequired.as_str()),
+        #[cfg(feature = "billing")]
+        (2, SyncRefusalCode::BillingPaused.as_str()),
+    ] {
+        let moves = match kind {
+            1 => RefusedFolderMoves::load_waiting_for_two_factor(storage),
+            #[cfg(feature = "billing")]
+            2 => RefusedFolderMoves::load_paused_for_billing(storage),
+            _ => RefusedFolderMoves::load(storage),
+        }
+        .map_err(crate::cmd_errors::repo_err)?;
+        name_writes_behind(storage, &moves, code, updates, attachments, intents)?;
     }
     Ok(())
 }
 
+#[inline(never)]
 fn name_writes_behind<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     refused: &RefusedFolderMoves,
-    code: SyncRefusalCode,
+    code: &str,
     updates: &mut [QueuedUpdateRow],
     attachments: &mut [PendingAttachmentRow],
     intents: &mut [LocalIntentRecord],
@@ -398,8 +397,8 @@ fn name_writes_behind<H: EngineHostCallbacks>(
     if refused.is_empty() {
         return Ok(());
     }
-    let reason = || Some(code.as_str().to_owned());
-    let mut failed = BTreeSet::new();
+    let reason = || Some(code.to_owned());
+    let mut failed = StringSet::new();
     for row in updates {
         let holds = if row.app_kind == CONTAINER_METADATA_APP_KIND {
             refused.hold_folder_name(&row.local_id)

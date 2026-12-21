@@ -1,8 +1,6 @@
 //! Widening, backoff fairness, protocol-retry, keying-park, and unbreakable
 //! cycle tests for hydrated `container.create` adoption.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::incidents::list_security_incidents;
@@ -10,6 +8,7 @@ use tearleads_client::repos::intent_ops::{get_local_intent, new_container_move_i
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::collect_widened_org_parents_for_deleted_creates;
@@ -162,10 +161,10 @@ fn deleted_create_widens_only_for_queued_409_404_subjects_once() {
     );
     upsert_local_intent(&mut storage, &non_adopted).unwrap();
 
-    let mut pending = BTreeSet::new();
+    let mut pending = StringSet::new();
     let collect = |st: &mut HostStoragePort<'_, NativeCallbackHost>,
                    pid: &str,
-                   p: &mut BTreeSet<String>|
+                   p: &mut StringSet|
      -> Vec<String> {
         collect_widened_org_parents_for_deleted_creates(st, pid, p)
             .into_iter()

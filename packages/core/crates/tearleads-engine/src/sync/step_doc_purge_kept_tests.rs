@@ -394,6 +394,7 @@ fn a_missing_purge_signer_key_defers_as_remote_not_found_uncoded() {
             "notes",
             "2026-04-03T00:00:00.000Z",
             DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
+            None,
         )
         .unwrap_err();
     assert!(matches!(err, SyncError::MissingPurgeProof), "{err:?}");

@@ -1,6 +1,6 @@
 //! The revoke handler and the ack and rotation JSON encoders.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -42,7 +42,7 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
         env.known_keks,
     )?;
     let mut evict_container_ids =
-        tearleads_core::canonical::collect_btree_set([rot.ack.primary.container_id.clone()]);
+        tearleads_core::canonical::StringSet::from_iter([rot.ack.primary.container_id.clone()]);
     for carried in &rot.ack.carried_rekeys {
         let _ = evict_container_ids.insert(carried.container_id.clone());
     }
@@ -77,34 +77,34 @@ pub(crate) fn encode_rotation_result(
     writer_projection: &Value,
 ) -> Value {
     let carried: Vec<Value> = ack.carried_rekeys.iter().map(encode_mutation_ack).collect();
-    json!({
+    tearleads_engine::json_obj! {
         "primaryAck": encode_mutation_ack(&ack.primary),
         "carriedRekeyAcks": carried,
         "containerKeyEpochId": container_key_epoch_id,
         "containerKekBase64": encode_canonical_base64(container_kek),
         "writerProjection": writer_projection,
-    })
+    }
 }
 
 pub(crate) fn encode_mutation_ack(ack: &ContainerMutationAck) -> Value {
-    json!({
-        "bundleDigest": ack.bundle_digest,
-        "containerId": ack.container_id,
-        "organizationId": ack.organization_id,
-        "parentId": ack.parent_id,
-        "systemSlot": ack.system_slot,
+    tearleads_engine::json_obj! {
+        "bundleDigest": &ack.bundle_digest,
+        "containerId": &ack.container_id,
+        "organizationId": &ack.organization_id,
+        "parentId": &ack.parent_id,
+        "systemSlot": &ack.system_slot,
         "manifestEpoch": ack.manifest_epoch,
-        "manifestHash": ack.manifest_hash,
-        "eventHash": ack.event_hash,
-        "createdAt": ack.created_at,
-        "updatedAt": ack.updated_at,
-        "containerKek": {
+        "manifestHash": &ack.manifest_hash,
+        "eventHash": &ack.event_hash,
+        "createdAt": &ack.created_at,
+        "updatedAt": &ack.updated_at,
+        "containerKek": tearleads_engine::json_obj! {
             "containerKeyEpoch": ack.container_kek.container_key_epoch,
-            "containerKeyEpochId": ack.container_kek.container_key_epoch_id,
-            "keyEpochHash": ack.container_kek.key_epoch_hash,
-            "keyringHash": ack.container_kek.keyring_hash,
-            "keyTargetHash": ack.container_kek.key_target_hash,
-            "parentContainerKeyEpochId": ack.container_kek.parent_container_key_epoch_id,
+            "containerKeyEpochId": &ack.container_kek.container_key_epoch_id,
+            "keyEpochHash": &ack.container_kek.key_epoch_hash,
+            "keyringHash": &ack.container_kek.keyring_hash,
+            "keyTargetHash": &ack.container_kek.key_target_hash,
+            "parentContainerKeyEpochId": &ack.container_kek.parent_container_key_epoch_id,
         },
-    })
+    }
 }

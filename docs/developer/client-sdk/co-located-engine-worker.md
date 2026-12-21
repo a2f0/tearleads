@@ -473,6 +473,9 @@ lives in
 [`cross-browser-baseline.md`](../../../packages/performance/results/engine-worker/cross-browser-baseline.md)
 and
 [`cross-browser-baseline.json`](../../../packages/performance/results/engine-worker/cross-browser-baseline.json).
+Later runs append checkpoints, with per-crate WASM size attribution, to the
+[engine-worker ledger](../../../packages/performance/results/engine-worker/README.md)
+(`bun run perf:engine-worker:record`) that the metrics site charts.
 To inspect `tearleads_engine_wasm.wasm` section and symbol attribution (built
 under the 2,408,000 B gzip ceiling in
 [`buildEngineWasm.sh`](../../../packages/core/scripts/buildEngineWasm.sh), which

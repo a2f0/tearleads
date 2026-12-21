@@ -3,7 +3,7 @@
 //! `DELETE /auth/device-pairing/{pairingId}`) driven by
 //! [`InitiatorPairingState`], plus re-exports of the approver/responder workflow.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpHeader, HttpMethod, HttpPort, RngPort, StoragePort,
 };
@@ -107,13 +107,13 @@ where
         false,
     )?);
 
-    let body = json!({
-        "deviceId": device_keys.device_id,
-        "signingPublicKey": signing_pk_b64,
-        "encapsulationPublicKey": enc_pk_b64,
+    let body = crate::json_obj! {
+        "deviceId": &device_keys.device_id,
+        "signingPublicKey": &signing_pk_b64,
+        "encapsulationPublicKey": &enc_pk_b64,
         "sealedDescriptor": sealed_descriptor,
         "selfSignature": self_sig,
-    });
+    };
     let resp = send_unauthenticated_json(
         api_origin,
         http,
@@ -131,12 +131,12 @@ where
         ));
     }
 
-    let comm_art = artifact_from_json(&json!({
-        "pairingId": pairing_id,
-        "deviceId": device_keys.device_id,
-        "signingPublicKey": signing_pk_b64,
-        "encapsulationPublicKey": enc_pk_b64,
-    }))?;
+    let comm_art = artifact_from_json(&crate::json_obj! {
+        "pairingId": &pairing_id,
+        "deviceId": &device_keys.device_id,
+        "signingPublicKey": &signing_pk_b64,
+        "encapsulationPublicKey": &enc_pk_b64,
+    })?;
     let commitment_hex = hex_lower(&read_artifact(
         Some(&comm_art),
         "pairingCommitment",
@@ -236,13 +236,13 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
         .filter(|b| b.len() == ML_KEM1024_PUBLIC_KEY_BYTES && ml_kem1024_is_valid_public_key(b))
         .ok_or_else(|| SyncError::crypto("invalid rootRecoveryPublicKey in pairing status"))?;
 
-    let approval_art = artifact_from_json(&json!({
-        "pairingId": session.pairing_id,
-        "userId": user_id,
+    let approval_art = artifact_from_json(&crate::json_obj! {
+        "pairingId": &session.pairing_id,
+        "userId": &user_id,
         "rootSigningPublicKey": root_sign_b64,
         "rootRecoveryPublicKey": root_rec_b64,
-        "headStateHash": head_state_hash,
-    }))?;
+        "headStateHash": &head_state_hash,
+    })?;
     let valid_tag = read_artifact(Some(&approval_art), "pairingApproval", |val| {
         verify_device_pairing_approval_tag(val, &session.pairing_nonce_hex, &approval_tag)
     })??;

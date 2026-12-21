@@ -1,9 +1,8 @@
 //! Continuity calendar schema validator matching `validateSeedCalendars.ts`.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::persistence::calendar::is_valid_calendar_clock_time;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
+use tearleads_core::canonical::StringSet;
 
 use super::ordered_json::OrderedJson;
 use super::validate::is_non_empty_string;
@@ -128,7 +127,7 @@ pub(super) fn valid_seed_calendars(calendars: Option<&OrderedJson>) -> bool {
     let Some(arr) = val.as_array() else {
         return false;
     };
-    let mut seen_names = BTreeSet::new();
+    let mut seen_names = StringSet::new();
     for calendar in arr {
         if calendar.as_object().is_none() {
             return false;
@@ -136,7 +135,7 @@ pub(super) fn valid_seed_calendars(calendars: Option<&OrderedJson>) -> bool {
         let Some(name) = calendar.get("name").and_then(OrderedJson::as_str) else {
             return false;
         };
-        if name.is_empty() || !seen_names.insert(name) {
+        if name.is_empty() || !seen_names.insert_str(name) {
             return false;
         }
         if calendar

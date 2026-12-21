@@ -2,8 +2,9 @@
 //! recovery (`recoverDetachedAttachments`), matching `recoverDetached.ts` and
 //! `restoreAttachments.ts`.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
@@ -81,7 +82,7 @@ pub(super) struct ActiveSlotScan {
     pub(super) page_index: usize,
     pub(super) cursor: Option<RecoverablePageCursor>,
     pub(super) next_cursor: Option<RecoverablePageCursor>,
-    pub(super) tried_blob_ids: BTreeSet<String>,
+    pub(super) tried_blob_ids: StringSet,
     pub(super) candidates: VecDeque<RecoverableBlobAttachmentSummaryWire>,
 }
 
@@ -134,7 +135,7 @@ pub struct RecoverDetachedAttachmentsStepMachine {
     pub(super) local_id: String,
     pub(super) document_id: String,
     targets: Vec<RecoverDetachedTargetSlot>,
-    pub(super) warmed_users: BTreeSet<String>,
+    pub(super) warmed_users: StringSet,
     pub(super) limits: HydrateDownloadLimits,
     pub(super) recovered: Vec<RecoveredDetachedAttachment>,
     pub(super) unrecovered_slot_ids: Vec<String>,
@@ -163,7 +164,7 @@ impl RecoverDetachedAttachmentsStepMachine {
             local_id: local_id.into(),
             document_id: document_id.into(),
             targets,
-            warmed_users: BTreeSet::new(),
+            warmed_users: StringSet::new(),
             limits: HydrateDownloadLimits::default(),
             recovered: Vec::new(),
             unrecovered_slot_ids: Vec::new(),
@@ -441,7 +442,7 @@ impl RecoverDetachedAttachmentsStepMachine {
             page_index: 0,
             cursor: None,
             next_cursor: None,
-            tried_blob_ids: BTreeSet::new(),
+            tried_blob_ids: StringSet::new(),
             candidates: VecDeque::new(),
         });
         self.phase = RecoverPhase::AwaitRecoverablePage(state);

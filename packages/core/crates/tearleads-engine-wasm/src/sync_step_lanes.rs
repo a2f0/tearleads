@@ -20,7 +20,7 @@ use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::session_state::InstalledBlobEncryption;
+use crate::session_state::SyncHostDeps;
 use crate::sync_download_history::{
     is_content_queued_for_download, record_completed_attachment_downloads,
     record_completed_content_download,
@@ -98,6 +98,7 @@ impl WasmSyncRuntime {
     pub(crate) fn start_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        sync_deps: &mut SyncHostDeps<'_>,
         now_ms: u64,
         admitted: &AdmittedLane,
         app_kind: String,
@@ -147,21 +148,21 @@ impl WasmSyncRuntime {
             machine,
             cancelled: false,
         });
-        self.advance_live_sync(host, None, now_ms, op, None, effects)
+        self.advance_live_sync(host, sync_deps, now_ms, op, None, effects)
     }
 
     pub(crate) fn finish_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        sync_deps: &mut SyncHostDeps<'_>,
         op: DocumentSyncOpState,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) {
-        let now_ms = host.now_ms();
         let _ = self.advance_live_sync(
             host,
-            None,
-            now_ms,
+            sync_deps,
+            host.now_ms(),
             LiveSyncOp::Document(op),
             Some(response),
             effects,
@@ -171,7 +172,7 @@ impl WasmSyncRuntime {
     pub(crate) fn start_live_attachment_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         admitted: &AdmittedLane,
         local_id: &str,
         document_id: &str,
@@ -190,22 +191,21 @@ impl WasmSyncRuntime {
                 .with_max_unranged_download_bytes(max_unranged),
             cancelled: false,
         });
-        self.advance_live_sync(host, blob_encryption, now_ms, op, None, effects)
+        self.advance_live_sync(host, sync_deps, now_ms, op, None, effects)
     }
 
     pub(crate) fn finish_live_attachment_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         op: AttachmentSyncOpState,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) {
-        let now_ms = host.now_ms();
         let _ = self.advance_live_sync(
             host,
-            blob_encryption,
-            now_ms,
+            sync_deps,
+            host.now_ms(),
             LiveSyncOp::Attachment(op),
             Some(response),
             effects,
@@ -219,15 +219,16 @@ impl WasmSyncRuntime {
         let clock = FixedClock(now_ms);
         let mut http = StepHttpPort::capture();
         let client = self.engine.http_client(&mut http, &clock)?;
-        let api_origin = client.api_origin().to_owned();
-        let bearer_token = client.session().map(|s| s.token.clone());
-        Ok((api_origin, bearer_token))
+        Ok((
+            client.api_origin().to_owned(),
+            client.session().map(|s| s.token.clone()),
+        ))
     }
 
     fn advance_live_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         now_ms: u64,
         mut op: LiveSyncOp,
         incoming: Option<Result<HttpResponse, PortError>>,
@@ -238,7 +239,7 @@ impl WasmSyncRuntime {
             self.engine.settle_lane(key, token);
             return LaneStartOutcome::Settled;
         }
-        let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
+        let step_res = self.step_live_machine(host, sync_deps, now_ms, &mut op, incoming);
         let read_name = match op {
             LiveSyncOp::Document(ref doc_op)
                 if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND
@@ -400,7 +401,7 @@ impl WasmSyncRuntime {
     fn step_live_machine<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         now_ms: u64,
         op: &mut LiveSyncOp,
         incoming: Option<Result<HttpResponse, PortError>>,
@@ -416,7 +417,7 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let mut rng = HostRng::new(host);
         let mut enc_store = if matches!(op, LiveSyncOp::Attachment(_)) {
-            let Some(enc) = blob_encryption else {
+            let Some(enc) = sync_deps.blob_encryption else {
                 return Err(SyncError::Crypto(
                     "attachment sync requires an installed blob encryption key; call installBlobKey first"
                         .to_owned(),
@@ -441,6 +442,7 @@ impl WasmSyncRuntime {
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations,
+            editing_sessions: Some(sync_deps.editing_sessions),
             env: StepHttpEnv {
                 api_origin: &api_origin,
                 bearer_token: bearer_token.as_deref(),
@@ -461,36 +463,23 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &SyncError,
     ) {
-        let mut storage = HostStoragePort::new(host);
-        let api_origin = self.engine.config().api_origin.clone();
-        let now_iso = format_epoch_ms_iso(now_ms);
-        let (operation, obj_kind, obj_id) = match op {
-            LiveSyncOp::Document(doc_op)
-                if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND =>
-            {
-                (
-                    "container.destination.verify",
-                    "container",
-                    Some(doc_op.local_id.as_str()),
-                )
-            }
-            LiveSyncOp::Document(doc_op) => (
-                "document.sync",
-                "document",
-                Some(doc_op.document_id.as_str()),
+        let (mut storage, now_iso) = (HostStoragePort::new(host), format_epoch_ms_iso(now_ms));
+        let (op_name, kind, id) = match op {
+            LiveSyncOp::Document(d) if d.machine.app_kind() == CONTAINER_METADATA_APP_KIND => (
+                "container.destination.verify",
+                "container",
+                d.local_id.as_str(),
             ),
-            LiveSyncOp::Attachment(att_op) => (
-                "hydrate_attachment",
-                "blob",
-                Some(att_op.document_id.as_str()),
-            ),
+            LiveSyncOp::Document(d) => ("document.sync", "document", d.document_id.as_str()),
+            LiveSyncOp::Attachment(a) => ("hydrate_attachment", "blob", a.document_id.as_str()),
         };
+        let origin = self.engine.config().api_origin.clone();
         tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
             &mut storage,
-            Some(&api_origin),
-            operation,
-            obj_kind,
-            obj_id,
+            Some(&origin),
+            op_name,
+            kind,
+            Some(id),
             None,
             err,
             &now_iso,

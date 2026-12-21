@@ -10,8 +10,15 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
+import {
+  loadOptionalCiTimingsSummary,
+  loadOptionalDeliverySummary,
+  loadOptionalNightlyProbesPlaceholder,
+} from "../src/ciDelivery";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
+import { loadEngineWorkerLedger } from "../src/engineWorker";
 import { loadEpochLedger } from "../src/epochs";
+import { loadFormalVerificationHistory } from "../src/formalVerification";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
@@ -23,8 +30,14 @@ const repoRoot = resolve(packageDir, "..", "..");
 const outDir = join(packageDir, "dist");
 const resultsDir = join(repoRoot, "packages", "performance", "results");
 const rustCoreBenchmarksPath = join(resultsDir, "rust-core", "benchmarks.json");
+const engineWorkerLedgerPath = join(
+  resultsDir,
+  "engine-worker",
+  "benchmarks.json",
+);
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
 const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
+const formalPath = join(packageDir, "data", "formalVerification.json");
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -54,23 +67,53 @@ export async function buildSite(): Promise<{
     PUBLIC_ENVIRONMENT,
     REVIEWS_SUMMARY_PATH,
     REVIEWS_SUMMARY_MAX_AGE_HOURS,
+    CI_TIMINGS_PATH,
+    CI_TIMINGS_MAX_AGE_HOURS,
+    DELIVERY_SUMMARY_PATH,
+    DELIVERY_SUMMARY_MAX_AGE_HOURS,
+    NIGHTLY_PROBES_PATH,
+    NIGHTLY_PROBES_MAX_AGE_HOURS,
   } = process.env;
   const environment = parseDeployEnvironment(PUBLIC_ENVIRONMENT);
-  const [epochs, codebase, apiSurface, rustCore, reviews] = await Promise.all([
+  const [
+    epochs,
+    codebase,
+    apiSurface,
+    formal,
+    rustCore,
+    reviews,
+    ciTimings,
+    delivery,
+  ] = await Promise.all([
     loadEpochLedger(resultsDir),
     loadCodebaseLinesHistory(codebaseLinesPath),
     loadApiSurfaceHistory(apiSurfacePath),
+    loadFormalVerificationHistory(formalPath),
     loadRustCoreBenchmarks(rustCoreBenchmarksPath),
     loadOptionalReviewsSummary(
       REVIEWS_SUMMARY_PATH,
       REVIEWS_SUMMARY_MAX_AGE_HOURS,
     ),
+    loadOptionalCiTimingsSummary(CI_TIMINGS_PATH, CI_TIMINGS_MAX_AGE_HOURS),
+    loadOptionalDeliverySummary(
+      DELIVERY_SUMMARY_PATH,
+      DELIVERY_SUMMARY_MAX_AGE_HOURS,
+    ),
   ]);
+  await loadOptionalNightlyProbesPlaceholder(
+    NIGHTLY_PROBES_PATH,
+    NIGHTLY_PROBES_MAX_AGE_HOURS,
+  );
+  const engineWorker = await loadEngineWorkerLedger(engineWorkerLedgerPath);
   const rendered = renderSite({
     epochs,
     codebase,
     apiSurface,
+    formal,
     rustCore,
+    engineWorker,
+    ciTimings,
+    delivery,
     reviews,
     environment,
   });

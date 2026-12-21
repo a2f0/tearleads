@@ -1,14 +1,13 @@
 //! SQLite queries and mutations for container projection nodes (`metadata_ready`),
 //! `require_hydrated` Explorer document summaries, and `set_container_primary_document`.
 
-use std::collections::BTreeSet;
-
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::documents::{get_document, list_document_container_links};
 use tearleads_client::repos::refused_roots::without_refused_roots;
+use tearleads_core::canonical::StringSet;
 
 use crate::crdt::empty_version_vector;
 use crate::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
@@ -353,7 +352,7 @@ pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
 
     let mut document_summaries = Vec::with_capacity(rows.len());
     let mut linked_container_ids_by_document_id = tearleads_core::canonical::StringMap::new();
-    let mut server_doc_ids = BTreeSet::new();
+    let mut server_doc_ids = StringSet::new();
     for row in &rows {
         if let Some(summary) = decode_summary_row(row) {
             if let Some(ref doc_id) = summary.document_id {

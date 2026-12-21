@@ -138,11 +138,11 @@ const baseConfig = {
     },
     "packages/bob-and-alice": {
       entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
+      project: ["src/**/*.ts", "test/**/*.ts"],
     },
     "packages/chaos-monkey": {
       entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
+      project: ["src/**/*.ts", "test/**/*.ts"],
     },
     "packages/client-sdk": {
       // Package exports point at dist, so list the source facades that feed the
@@ -174,7 +174,8 @@ const baseConfig = {
         "scripts/**/*.test.ts",
         // collectApiSurface.ts runs it by path inside historic checkouts.
         "scripts/probeApiRoutes.ts",
-        // checkReviewsSummary.sh runs it by path before builds and deploys.
+        // checkExternalFeed.sh / checkReviewsSummary.sh run these by path before builds and deploys.
+        "scripts/validateExternalFeed.ts",
         "scripts/validateReviewsSummary.ts",
       ],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
@@ -344,8 +345,10 @@ const productionConfig = {
       entry: [
         "scripts/buildSite.ts!",
         "scripts/collectApiSurface.ts!",
+        "scripts/collectFormalMetrics.ts!",
         "scripts/collectLines.ts!",
         "scripts/probeApiRoutes.ts!",
+        "scripts/validateExternalFeed.ts!",
         "scripts/validateReviewsSummary.ts!",
       ],
       project: [
@@ -375,6 +378,7 @@ const productionConfig = {
         "src/inventory/index.ts!",
         "src/epoch/index.ts!",
         "src/rustCore/index.ts!",
+        "src/engineWorker/index.ts!",
         "src/sweep/index.ts!",
         "src/statements/capturePreload.ts!",
         "src/statements/clientSqlPreload.ts!",

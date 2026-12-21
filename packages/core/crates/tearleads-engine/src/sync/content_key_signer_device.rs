@@ -306,6 +306,7 @@ impl Device {
                 crypto: &PureRustBulkCrypto,
                 rng: &mut rng,
                 held_citations: &mut self.held,
+                editing_sessions: None,
                 env: StepHttpEnv {
                     api_origin: "https://api.example",
                     bearer_token: Some("tok-1"),

@@ -8,7 +8,9 @@ import {
   loadCodebaseLinesHistory,
 } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
+import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
+import { loadFormalVerificationHistory } from "./formalVerification";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { loadRustCoreBenchmarks } from "./rustCore";
 import { renderSite } from "./site";
@@ -28,6 +30,7 @@ const rustCoreBenchmarksPath = resolve(
 );
 const codebaseLinesPath = resolve(srcDir, "..", "data", "codebaseLines.json");
 const apiSurfacePath = resolve(srcDir, "..", "data", "apiSurface.json");
+const formalPath = resolve(srcDir, "..", "data", "formalVerification.json");
 
 describe("renderSite", () => {
   test("renders production metadata, sitemap, and cache headers without noindex", async () => {
@@ -61,6 +64,14 @@ describe("renderSite", () => {
       epochs.checkpoints.length,
     );
     expect(html).toContain('id="codebase-data"');
+    expect(html).toContain('id="cb-languages-over-time"');
+    expect(html).toContain('id="cb-chart-languages"');
+    expect(html.match(/<h3>Wire waste breakdown<\/h3>/g)).toHaveLength(
+      epochs.epochs.length + 1,
+    );
+    expect(html.match(/<h3>Top API DB hotspots over time<\/h3>/g)).toHaveLength(
+      epochs.epochs.length + 1,
+    );
     expect(html).toContain('id="cb-cleanup-passes"');
     expect(html).toContain("https://github.com/a2f0/tearleads/pull/2080");
     const latestApiDay = apiSurface.days.at(-1);
@@ -70,6 +81,8 @@ describe("renderSite", () => {
     );
     expect(html).toContain('id="api-chart-endpoints"');
     expect(html).toContain('id="api-changes"');
+    expect(html).not.toContain('id="tab-ci"');
+    expect(html).not.toContain('id="section-ci"');
     expect(html).toContain(
       `${formatNumber(latestApiDay?.endpoints ?? 0)} API endpoints as of`,
     );
@@ -113,6 +126,34 @@ describe("renderSite", () => {
     expect(files.get("404.html")).toContain(
       'name="robots" content="noindex, nofollow"',
     );
+  });
+
+  test("renders the Formal Verification tab from the committed history", async () => {
+    const [epochs, codebase, apiSurface, rustCore, formal] = await Promise.all([
+      loadEpochLedger(resultsDir),
+      loadCodebaseLinesHistory(codebaseLinesPath),
+      loadApiSurfaceHistory(apiSurfacePath),
+      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+      loadFormalVerificationHistory(formalPath),
+    ]);
+    const input = { epochs, codebase, apiSurface, rustCore };
+    const html =
+      renderSite({ ...input, formal, environment: "production" }).get(
+        "index.html",
+      ) ?? "";
+    const latest = formal.days.at(-1);
+    expect(html).toContain('id="tab-formal"');
+    expect(html).toContain(
+      `<label for="tab-formal" class="primary-tab">Formal Verification (${latest?.tla.registeredModels} models)</label>`,
+    );
+    expect(html).toContain('<div class="section-formal">');
+    expect(html).toContain('id="formal-inventory"');
+    expect(html).toContain("TLA+ models ·");
+    expect(html).toContain("packages/metrics/data/formalVerification.json");
+    const without =
+      renderSite({ ...input, environment: "production" }).get("index.html") ??
+      "";
+    expect(without).not.toContain('id="tab-formal"');
   });
 
   test("validates PUBLIC_ENVIRONMENT values and client script syntax", () => {
@@ -183,8 +224,10 @@ describe("renderSite", () => {
       cleanupPasses: [],
     });
     const keys = html.match(/<ul class="cb-key">.*?<\/ul>/g) ?? [];
-    expect(keys).toHaveLength(2);
-    const [linesKey, filesKey] = keys;
+    expect(keys).toHaveLength(3);
+    const [linesKey, filesKey, languagesKey] = keys;
+    expect(languagesKey).toContain('fill="#3178c6"');
+    expect(languagesKey).toContain("TypeScript 100.0%");
     expect(linesKey).toMatch(
       /stroke="var\(--accent\)"[^>]*\/><\/svg>Source code</,
     );
@@ -198,5 +241,37 @@ describe("renderSite", () => {
     );
     expect(html).not.toContain("Solid green");
     expect(html).not.toContain("generated/data JSON");
+  });
+
+  test("renders the engine-worker panels inside the Rust / WASM Core tab", async () => {
+    const [epochs, codebase, apiSurface, rustCore, engineWorker] =
+      await Promise.all([
+        loadEpochLedger(resultsDir),
+        loadCodebaseLinesHistory(codebaseLinesPath),
+        loadApiSurfaceHistory(apiSurfacePath),
+        loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+        loadEngineWorkerLedger(
+          resolve(resultsDir, "engine-worker", "benchmarks.json"),
+        ),
+      ]);
+    const input = { epochs, codebase, apiSurface, rustCore };
+    const html =
+      renderSite({ ...input, engineWorker, environment: "production" }).get(
+        "index.html",
+      ) ?? "";
+    const coreStart = html.indexOf('class="section-core"');
+    const coreEnd = html.indexOf('id="core-history"');
+    expect(coreStart).toBeGreaterThan(-1);
+    expect(html.indexOf('id="core-engine-worker"')).toBeGreaterThan(coreEnd);
+    expect(html).toContain('id="core-engine-stack"');
+    expect(html).toContain('id="core-wasm-crates"');
+    expect(html.slice(coreStart, coreEnd)).toContain(
+      '<div class="kpi-label">tearleads_engine_wasm.wasm</div>',
+    );
+
+    const without =
+      renderSite({ ...input, environment: "production" }).get("index.html") ??
+      "";
+    expect(without).not.toContain('id="core-engine-worker"');
   });
 });

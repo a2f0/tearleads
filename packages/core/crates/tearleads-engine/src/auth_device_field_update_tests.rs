@@ -59,23 +59,37 @@ fn enroll(
     rng: &mut TestRng,
     root: &RootKeyMaterial,
 ) -> Install {
-    let clock = FixedClock(1_765_000_000_000);
     let descriptor = UserDeviceDescriptor {
         platform: UserDevicePlatform::Web,
         os: Some("macOS".to_owned()),
     };
-    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = enroll_user_device(
-        db,
-        &mut client(http, &clock),
-        &PureRustBulkCrypto,
-        rng,
-        USER_ID,
-        root,
-        Some("Tablet"),
-        Some(&descriptor),
-        "2026-06-01T00:00:00.000Z",
-    )
-    .unwrap() else {
+    let outcome = if http.links.is_empty() {
+        http.seed_genesis_for_db(
+            db,
+            ORIGIN,
+            USER_ID,
+            root,
+            rng,
+            Some("Tablet"),
+            Some(&descriptor),
+            "2026-06-01T00:00:00.000Z",
+        )
+    } else {
+        let clock = FixedClock(1_765_000_000_000);
+        enroll_user_device(
+            db,
+            &mut client(http, &clock),
+            &PureRustBulkCrypto,
+            rng,
+            USER_ID,
+            root,
+            Some("Tablet"),
+            Some(&descriptor),
+            "2026-06-01T00:00:00.000Z",
+        )
+        .unwrap()
+    };
+    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = outcome else {
         panic!("expected Enrolled");
     };
     Install {

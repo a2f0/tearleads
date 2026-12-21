@@ -1,11 +1,9 @@
 //! Core principal policy signing, ML-KEM-1024 member key wrapping/unwrapping,
 //! and server commit receipt verification.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -231,7 +229,7 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
         input.payload_ciphertext,
     )?;
     let signer_fp = hex_lower(&sha256_bytes(signer.signing_public_key));
-    let mut state_val = json!({
+    let mut state_val = crate::json_obj! {
         "principalType": input.principal_type,
         "principalId": input.principal_id,
         "version": input.version,
@@ -252,7 +250,7 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
         "signerDeviceId": signer.device_id,
         "signerUserId": signer.user_id,
         "signerUserKeyFingerprint": signer_fp,
-    });
+    };
     let st_art = artifact_from_json(&state_val)?;
     let (frame, state_hash) = read_artifact(Some(&st_art), "state", |val| {
         let st = PrincipalState::normalize(val)?;
@@ -272,13 +270,13 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
             Value::String(encode_canonical_base64(&sig)),
         );
     }
-    let mut request_json = json!({
+    let mut request_json = crate::json_obj! {
         "state": state_val,
-        "encryptedPayload": { "ciphertext": input.payload_ciphertext },
+        "encryptedPayload": crate::json_obj! { "ciphertext": input.payload_ciphertext },
         "projection": proj_json,
         "grants": grants_json,
         "memberEnvelopes": envs_json,
-    });
+    };
     if let Some(mutations) = input.container_mutations
         && let Some(obj) = request_json.as_object_mut()
     {
@@ -331,7 +329,7 @@ pub(super) fn compute_policy_collection_roots(
     let members_json = Value::Array(
         projection
             .iter()
-            .map(|m| json!({ "userId": m.user_id }))
+            .map(|m| crate::json_obj! { "userId": &m.user_id })
             .collect(),
     );
     let proj_json = Value::Array(
@@ -438,8 +436,8 @@ pub fn assert_principal_policy_mutation_receipt(
 fn collect_unique_user_ids<'a>(
     ids: impl IntoIterator<Item = &'a str>,
     label: &str,
-) -> Result<BTreeSet<String>, SyncError> {
-    let mut set = BTreeSet::new();
+) -> Result<StringSet, SyncError> {
+    let mut set = StringSet::new();
     for id in ids {
         if !set.insert(id.to_owned()) {
             return Err(SyncError::Protocol(format!(

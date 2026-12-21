@@ -1,7 +1,7 @@
 //! Savepoint-atomic persistence and checkpoint advancement for verified
 //! principal policy history.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyPin, advance_principal_policy_checkpoint,
@@ -111,11 +111,11 @@ fn build_stored_policy_bundle(
                 .get("grants")
                 .cloned()
                 .unwrap_or_else(|| Value::Array(Vec::new()));
-            Some(json!({
+            Some(crate::json_obj! {
                 "state": entry_state,
                 "projection": projection,
                 "grants": grants,
-            }))
+            })
         })
         .collect();
     Ok(Some(PrincipalPolicyBundle {

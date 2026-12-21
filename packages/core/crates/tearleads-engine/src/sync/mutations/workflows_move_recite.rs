@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::list_all_containers;
@@ -462,21 +462,21 @@ where
                     .and_then(|s| s.get("containerKeyEpochId"))
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())?;
-                Some(json!({
+                Some(crate::json_obj! {
                     "containerKeyEpoch": 1,
                     "containerKeyEpochId": key_epoch_id,
-                }))
+                })
             })
             .collect();
         if container_keks.len() != path_bundles.len() {
             continue;
         }
-        let synth = json!({
-            "containerId": cid,
+        let synth = crate::json_obj! {
+            "containerId": &cid,
             "organizationId": organization_id,
             "path": path_bundles,
             "containerKeks": container_keks,
-        });
+        };
         if submit_best_effort_recite(storage, client, rng, &synth, ctx)? {
             recited.push(cid);
         }

@@ -1,9 +1,9 @@
 //! Typed SQLite backup table/row model, field validators, ISO-8601 timestamp
 //! checks, row projection, and security-anchor index merge logic.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use tearleads_core::canonical::CanonicalJson;
+use tearleads_core::canonical::{CanonicalJson, StringSet};
 
 use super::BackupError;
 
@@ -138,7 +138,7 @@ pub fn merge_security_anchor_indexes(
     current_table_names: &[String],
     restored: &[BackupIndex],
 ) -> Vec<BackupIndex> {
-    let current_lower: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let current_lower: StringSet = tearleads_core::canonical::StringSet::from_iter(
         current_table_names
             .iter()
             .map(|name| name.to_ascii_lowercase()),
@@ -386,7 +386,7 @@ pub(crate) fn validate_backup_table_columns(
     }
     let exact: tearleads_core::canonical::StringSet =
         table.columns.iter().map(String::as_str).collect();
-    let folded: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let folded: StringSet = tearleads_core::canonical::StringSet::from_iter(
         table
             .columns
             .iter()

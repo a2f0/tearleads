@@ -3,8 +3,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::{
@@ -12,7 +10,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -51,7 +49,7 @@ struct Fetch {
     held: HeldProjectionCitations,
     rng: TestRng,
     step: FetchVerifiedProjectionStep,
-    warmed_users: BTreeSet<String>,
+    warmed_users: StringSet,
     answer: serde_json::Value,
 }
 
@@ -76,7 +74,7 @@ impl Fetch {
             held: HeldProjectionCitations::default(),
             rng,
             step: FetchVerifiedProjectionStep::document(DOCUMENT_ID),
-            warmed_users: BTreeSet::new(),
+            warmed_users: StringSet::new(),
             answer: seq.doc_batches[0].clone(),
         }
     }
@@ -93,7 +91,7 @@ impl Fetch {
 
     fn run<T>(
         &mut self,
-        body: impl FnOnce(&mut Deps<'_>, &mut FetchVerifiedProjectionStep, &mut BTreeSet<String>) -> T,
+        body: impl FnOnce(&mut Deps<'_>, &mut FetchVerifiedProjectionStep, &mut StringSet) -> T,
     ) -> T {
         let mut deps = Deps {
             exec: &mut self.exec,
@@ -102,6 +100,7 @@ impl Fetch {
             crypto: &PureRustBulkCrypto,
             rng: &mut self.rng,
             held_citations: &mut self.held,
+            editing_sessions: None,
             env: StepHttpEnv {
                 api_origin: ORIGIN,
                 bearer_token: Some("tok-1"),
@@ -245,10 +244,10 @@ fn a_peer_chain_that_moved_meanwhile_is_read_again() {
         "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
         "links": [fx.link1, fx.link2],
     });
-    let warmup = || PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &BTreeSet::new());
+    let warmup = || PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &StringSet::new());
     let mut step = |warmup: &mut PeerChainWarmupStep, answer: Option<&serde_json::Value>| {
         let incoming = answer.map(|body| Ok(json_resp(200, body)));
-        let progress = fetch.run(|deps, _, _| warmup.step(deps, incoming, &mut BTreeSet::new()));
+        let progress = fetch.run(|deps, _, _| warmup.step(deps, incoming, &mut StringSet::new()));
         matches!(progress.unwrap(), SyncStepProgress::Done(()))
     };
 
@@ -270,11 +269,11 @@ fn a_peer_without_a_chain_still_signs_with_the_root_key() {
     for (status, body) in [(404, json!({ "error": "none" })), (200, no_links)] {
         let mut fetch = Fetch::new();
         pin_fixture_root_identity(&mut fetch.storage, &fx);
-        let mut warmup = PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &BTreeSet::new());
+        let mut warmup = PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &StringSet::new());
         for incoming in [None, Some(Ok(json_resp(status, &body)))] {
             let done = incoming.is_some();
             let progress = fetch
-                .run(|deps, _, _| warmup.step(deps, incoming, &mut BTreeSet::new()))
+                .run(|deps, _, _| warmup.step(deps, incoming, &mut StringSet::new()))
                 .unwrap();
             assert_eq!(matches!(progress, SyncStepProgress::Done(())), done);
         }
@@ -287,7 +286,7 @@ fn a_peer_without_a_chain_still_signs_with_the_root_key() {
 #[test]
 fn a_folder_with_many_signers_reads_all_of_them() {
     let people = Vec::from_iter((0..100).map(|number| format!("user-{number}")));
-    let nobody = BTreeSet::new();
+    let nobody = StringSet::new();
     let warmups = [
         (PeerChainWarmupStep::new(people.clone(), &nobody), 64),
         (PeerChainWarmupStep::of_all(people, &nobody).holding(), 100),
@@ -295,7 +294,7 @@ fn a_folder_with_many_signers_reads_all_of_them() {
     for (mut warmup, expected) in warmups {
         let mut fetch = Fetch::new();
         let mut asked = 0;
-        let mut attempted = BTreeSet::new();
+        let mut attempted = StringSet::new();
         loop {
             let answer = json_resp(404, &json!({ "error": "User not found" }));
             let incoming = (asked > 0).then_some(Ok(answer));

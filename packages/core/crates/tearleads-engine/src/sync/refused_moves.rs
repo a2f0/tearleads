@@ -6,8 +6,6 @@
 //! woken moves from fresh moves, moves put aside with backoff, and cancelled
 //! moves.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -21,6 +19,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     LocalSyncNoticeRecord, WOKEN_REFUSED_MOVE_HOLD_KIND, list_local_intents_by_lane_status_bounded,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::containers_wire::ContainerSummaryWire;
@@ -39,6 +38,8 @@ const MAX_LISTED_MOVES: usize = 4_096;
 pub(super) enum RefusedMoveState {
     Fresh,
     ParkedDenied,
+    ParkedMissingLocal,
+    TerminalStructuralLimit,
     WokenForRetry,
     Cancelled,
 }
@@ -48,12 +49,19 @@ pub(super) enum RefusedMoveState {
 pub(super) enum RefusedMoveEvent {
     Wake,
     ParkDenied,
+    ParkMissingLocal,
+}
+
+fn is_terminal_structural_limit(code: Option<&str>) -> bool {
+    matches!(code, Some("path_too_deep" | "carried_rekey_limit_reached"))
 }
 
 /// Classifies a `container.move` intent into its closed [`RefusedMoveState`].
 pub(super) fn classify_refused_move(intent: &LocalIntentRecord) -> RefusedMoveState {
     if is_cancelled(intent) {
         RefusedMoveState::Cancelled
+    } else if is_terminal_structural_limit(intent.failure_code.as_deref()) {
+        RefusedMoveState::TerminalStructuralLimit
     } else if intent.sync_status == LocalIntentSyncStatus::Pending
         && matches!(
             &intent.hold,
@@ -63,6 +71,10 @@ pub(super) fn classify_refused_move(intent: &LocalIntentRecord) -> RefusedMoveSt
         RefusedMoveState::WokenForRetry
     } else if intent.sync_status == LocalIntentSyncStatus::Denied {
         RefusedMoveState::ParkedDenied
+    } else if intent.sync_status == LocalIntentSyncStatus::Unavailable
+        && intent.failure_code.as_deref() == Some("missing_local_container")
+    {
+        RefusedMoveState::ParkedMissingLocal
     } else {
         RefusedMoveState::Fresh
     }
@@ -73,16 +85,16 @@ pub(super) const fn transition_refused_move(
     state: RefusedMoveState,
     event: RefusedMoveEvent,
 ) -> Option<RefusedMoveState> {
+    use RefusedMoveEvent as E;
+    use RefusedMoveState as S;
     match (state, event) {
-        (RefusedMoveState::ParkedDenied, RefusedMoveEvent::Wake) => {
-            Some(RefusedMoveState::WokenForRetry)
+        (S::ParkedDenied | S::ParkedMissingLocal, E::Wake) => Some(S::WokenForRetry),
+        (S::Fresh | S::ParkedDenied | S::ParkedMissingLocal | S::WokenForRetry, E::ParkDenied) => {
+            Some(S::ParkedDenied)
         }
-        (
-            RefusedMoveState::Fresh
-            | RefusedMoveState::ParkedDenied
-            | RefusedMoveState::WokenForRetry,
-            RefusedMoveEvent::ParkDenied,
-        ) => Some(RefusedMoveState::ParkedDenied),
+        (S::Fresh | S::ParkedMissingLocal | S::WokenForRetry, E::ParkMissingLocal) => {
+            Some(S::ParkedMissingLocal)
+        }
         _ => None,
     }
 }
@@ -216,7 +228,7 @@ pub fn wake_refused_folder_moves<S: StoragePort + ?Sized>(
         return wake(storage, &intent, now_iso);
     }
     let mut woken = false;
-    for intent in list_moves(storage, LocalIntentSyncStatus::Denied)? {
+    for intent in list_parked_refused_folder_moves(storage)? {
         woken |= wake(storage, &intent, now_iso)?;
     }
     Ok(woken)
@@ -257,14 +269,20 @@ pub(super) fn park_unsendable<S: StoragePort + ?Sized>(
     )
 }
 
-/// Parked refused moves that a listing may wake for a verified server check.
+/// Parked refused moves (and moves parked for a missing local destination)
+/// that a listing, restoration, retry, or launch may wake for a verified check.
 pub(super) fn list_parked_refused_folder_moves<S: StoragePort + ?Sized>(
     tx: &mut S,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
-    Ok(list_moves(tx, LocalIntentSyncStatus::Denied)?
-        .into_iter()
-        .filter(|intent| classify_refused_move(intent) == RefusedMoveState::ParkedDenied)
-        .collect())
+    let mut parked = list_moves(tx, LocalIntentSyncStatus::Denied)?;
+    parked.extend(list_moves(tx, LocalIntentSyncStatus::Unavailable)?);
+    parked.retain(|intent| {
+        matches!(
+            classify_refused_move(intent),
+            RefusedMoveState::ParkedDenied | RefusedMoveState::ParkedMissingLocal
+        )
+    });
+    Ok(parked)
 }
 
 /// Whether the folder has left the parent it was moved from, other than for the
@@ -325,7 +343,26 @@ pub(super) fn park_or_defer_missing_local<S: StoragePort + ?Sized>(
         None
     };
     if let Some(reason) = missing_reason {
-        let _ = park_unsendable(storage, intent, "missing_local_container", reason, now_iso)?;
+        if container.is_some()
+            && intent.failure_code.as_deref() == Some("missing_local_container")
+            && transition_refused_move(
+                classify_refused_move(intent),
+                RefusedMoveEvent::ParkMissingLocal,
+            )
+            .is_some()
+        {
+            let _ = set_status(
+                storage,
+                intent,
+                LocalIntentSyncStatus::Unavailable,
+                "missing_local_container",
+                reason,
+                Some(&LocalIntentHold::None),
+                now_iso,
+            )?;
+        } else {
+            let _ = park_unsendable(storage, intent, "missing_local_container", reason, now_iso)?;
+        }
         Ok(ContainerMoveReplayOutcome::Parked)
     } else {
         Ok(ContainerMoveReplayOutcome::Deferred)
@@ -417,7 +454,7 @@ pub(super) fn wake_if_listed_elsewhere<S: StoragePort + ?Sized>(
 fn may_move_folder<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent: &LocalIntentRecord,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
 ) -> Result<bool, RepoError> {
     let mut level = |id: &str| -> Result<Option<&'static str>, RepoError> {
         Ok(get_container(tx, id)?
@@ -431,7 +468,7 @@ fn may_move_folder<S: StoragePort + ?Sized>(
 /// The parked moves that this device's levels do not allow at present.
 pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
     tx: &mut S,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
     let mut waiting = Vec::new();
     for intent in list_parked_refused_folder_moves(tx)? {
@@ -448,7 +485,7 @@ pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
 pub(super) fn wake_for_restored_access<S: StoragePort + ?Sized>(
     tx: &mut S,
     waiting: &[LocalIntentRecord],
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     let mut woken = false;

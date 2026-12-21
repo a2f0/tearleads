@@ -90,6 +90,11 @@ fn a_refused_move_stays_visible_when_its_destination_is_gone() {
     world.server.removed = vec![removed(DEST, "deleted")];
     assert_eq!(world.list(Vec::new()), NOTHING);
     assert_eq!(world.parent_of(DEST), None, "the destination is gone here");
+    assert_eq!(
+        world.parent_of(FOLDER).as_deref(),
+        Some(DEST),
+        "the moved folder stays on this device"
+    );
     world.assert_parked(FOLDER);
 
     world.retry(FOLDER);
@@ -255,11 +260,11 @@ fn a_newer_move_still_wins_when_the_old_destination_is_missing_locally() {
     let mut world = World::new();
     move_elsewhere_unseen(&mut world);
     world.assert_parked(FOLDER);
-    // Removing `DEST` also quarantines `FOLDER` locally because `FOLDER` was
-    // optimistically placed inside `DEST`. Restoring `FOLDER` under its newer
-    // verified parent (`ELSEWHERE`) while `DEST` stays missing locally wakes
-    // the refused move, verifies `FOLDER`, and clears the superseded move.
+    // Removing `DEST` leaves `FOLDER` on this device (its origin parent is
+    // `ROOT_ID`). Listing `FOLDER` under `ELSEWHERE` wakes the refused move,
+    // verifies `FOLDER`, and clears the superseded move while `DEST` stays gone.
     world.remove(DEST, "access_revoked");
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
     let mut back = restored(FOLDER);
     back["parentId"] = json!(ELSEWHERE);
     world.server.listed = vec![back];
@@ -271,15 +276,53 @@ fn a_newer_move_still_wins_when_the_old_destination_is_missing_locally() {
 }
 
 #[test]
-fn a_newer_move_parks_for_ancestor_crawl_when_deleted_destination_quarantined_folder() {
+fn a_waiting_move_survives_deleted_destination_and_cancels_or_retargets_cleanly() {
+    // 1. Fresh waiting move (`Pending`): removing `DEST` keeps `FOLDER` on the
+    // device, parks the move as `Unavailable`, and cancelling returns it to `ROOT_ID`.
+    let mut world = World::new();
+    world.start();
+    world.move_folder(FOLDER, DEST);
+    world.remove(DEST, "deleted");
+    assert_eq!(world.parent_of(DEST), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
+    world.install_credentials();
+    assert_eq!(world.run(), NOTHING);
+    let parked = world
+        .queued_move(FOLDER)
+        .expect("waiting move stays visible");
+    assert_eq!(
+        (parked.sync_status, parked.failure_code.as_deref()),
+        (
+            LocalIntentSyncStatus::Unavailable,
+            Some("missing_local_container"),
+        )
+    );
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
+
+    let _ = world.call("cancelContainerMove", &json!({ "containerId": FOLDER }));
+    assert_eq!(world.run(), NOTHING);
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ROOT_ID));
+
+    // 2. Retargeting to another live folder after `DEST` is deleted sends the new move.
+    let mut world2 = World::new();
+    world2.start();
+    world2.move_folder(FOLDER, DEST);
+    world2.remove(DEST, "deleted");
+    world2.install_credentials();
+    assert_eq!(world2.run(), NOTHING);
+    world2.move_folder(FOLDER, ELSEWHERE);
+    assert_eq!(world2.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+    assert_eq!(world2.run(), [sent(FOLDER)]);
+}
+
+#[test]
+fn a_newer_move_parks_for_ancestor_crawl_when_quarantined_folder_is_missing() {
     let mut world = World::new();
     move_elsewhere_unseen(&mut world);
     world.assert_parked(FOLDER);
-    world.remove(DEST, "deleted");
-    assert_eq!(
-        (world.parent_of(DEST), world.parent_of(FOLDER)),
-        (None, None)
-    );
+    world.remove(FOLDER, "deleted");
+    assert_eq!(world.parent_of(FOLDER), None);
     world.retry(FOLDER);
     let before = world.server.requests.len();
     assert_eq!(world.run(), NOTHING);
@@ -349,14 +392,12 @@ fn a_woken_move_waits_in_sight_for_a_folder_out_of_reach() {
 fn a_woken_move_waits_in_sight_for_a_destination_out_of_reach() {
     let mut world = World::with_refused_move();
     world.start();
-    // The folder is shown in its destination, so it goes along with it.
+    // Only the destination is removed; the folder with the waiting move stays locally.
     world.remove(DEST, "access_revoked");
-    assert_eq!(world.list(vec![restored(FOLDER)]), NOTHING);
-    // Restoring a fenced folder waits for credentials to verify its signed state.
     world.install_credentials();
     assert_eq!(world.run(), NOTHING);
     let parents = (world.parent_of(FOLDER), world.parent_of(DEST));
-    assert_eq!(parents, (Some(ROOT_ID.to_owned()), None));
+    assert_eq!(parents, (Some(DEST.to_owned()), None));
     world.assert_parked(FOLDER);
 
     let back = world.list(vec![restored(DEST)]);
@@ -387,8 +428,8 @@ fn a_new_move_is_not_dropped_for_a_folder_out_of_reach() {
 #[test]
 fn a_paused_org_quarantined_woken_move_sends_no_http_requests() {
     let mut world = World::with_refused_move();
-    // Quarantine FOLDER by removing its optimistic parent DEST while parked.
-    world.remove(DEST, "deleted");
+    // Quarantine FOLDER directly while its move is parked.
+    world.remove(FOLDER, "deleted");
     assert_eq!(world.parent_of(FOLDER), None);
     let _ = world.call(
         "setOrgSyncPause",

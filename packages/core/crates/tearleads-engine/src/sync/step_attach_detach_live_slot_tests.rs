@@ -4,13 +4,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::document_shape::DocumentAttachment;
@@ -88,7 +87,7 @@ fn detach_pass(live: bool, seen: bool, memory: Option<RemovedSlotDetachState>) -
         Value::Null,
         access,
     );
-    let (mut warmed, mut incoming, mut requests) = (BTreeSet::new(), None, Vec::new());
+    let (mut warmed, mut incoming, mut requests) = (StringSet::new(), None, Vec::new());
     loop {
         match step.step(&mut deps, incoming.take(), &mut warmed).unwrap() {
             SyncStepProgress::Done(_) => return requests,

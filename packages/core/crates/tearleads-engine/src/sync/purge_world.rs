@@ -2,7 +2,8 @@
 //! some of their states before it hears that the note is gone.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
@@ -49,6 +50,9 @@ use super::step_http::{
 };
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair_stale_tests::lane_of;
+
+pub(super) type WorldPorts =
+    ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>;
 
 /// Everything is in here. Alice made it and shared it with [`TEAM`].
 pub(super) const ROOT: &str = "ctr-root";
@@ -307,7 +311,7 @@ impl World {
             .collect();
         let cited = cited.iter().flat_map(|path| path.as_array().unwrap());
         let mut open: Vec<String> = path.iter().chain(cited).map(hash_of).collect();
-        let mut seen = BTreeSet::new();
+        let mut seen = StringSet::new();
         while let Some(hash) = open.pop() {
             if !seen.insert(hash.clone()) {
                 continue;
@@ -319,14 +323,14 @@ impl World {
             open.extend(named.filter_map(Value::as_str).map(str::to_owned));
         }
         let heads: Vec<String> = path.iter().map(hash_of).collect();
-        seen.retain(|hash| !heads.contains(hash));
+        seen.retain(|hash| !heads.iter().any(|h| h == hash));
         seen.iter().map(|hash| known[hash].clone()).collect()
     }
 
     /// This device reads a folder as it is now, and so verifies its whole path.
     pub(super) fn read_folder(&mut self, id: &str) -> Result<(), SyncError> {
         let mut step = FetchVerifiedProjectionStep::container(id);
-        let mut warmed = BTreeSet::new();
+        let mut warmed = StringSet::new();
         self.run(|deps, incoming| step.step(deps, incoming, &mut warmed))
             .map(drop)
     }
@@ -367,7 +371,7 @@ impl World {
     pub(super) fn ask_for_proof(&mut self) -> Result<(), SyncError> {
         let mut step =
             RecoverDocumentPurgeStep::new("notes".to_owned(), NOTE.to_owned(), DOC.to_owned());
-        let mut warmed = BTreeSet::new();
+        let mut warmed = StringSet::new();
         self.run(|deps, incoming| step.step(deps, incoming, &mut warmed))
             .map(drop)
     }
@@ -397,13 +401,10 @@ impl World {
         self.asked.iter().filter(|path| path.contains(part)).count()
     }
 
-    fn run<T>(
+    pub(super) fn run<T>(
         &mut self,
         advance: impl FnMut(
-            &mut StepRuntimeDeps<
-                '_,
-                ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>,
-            >,
+            &mut StepRuntimeDeps<'_, WorldPorts>,
             Option<Result<HttpResponse, PortError>>,
         ) -> Result<SyncStepProgress<T>, SyncError>,
     ) -> Result<T, SyncError> {

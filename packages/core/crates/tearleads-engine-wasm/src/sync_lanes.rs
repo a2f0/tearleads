@@ -17,7 +17,7 @@ use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::session_state::InstalledBlobEncryption;
+use crate::session_state::SyncHostDeps;
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_false_deletions::DoubtfulAdmission;
 use crate::sync_root_membership::{
@@ -43,7 +43,7 @@ impl WasmSyncRuntime {
     pub(crate) fn try_admit_next_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -54,7 +54,7 @@ impl WasmSyncRuntime {
                 return;
             };
             let outcome =
-                match self.start_admitted_lane(host, blob_encryption, now_ms, &admitted, effects) {
+                match self.start_admitted_lane(host, sync_deps, now_ms, &admitted, effects) {
                     Ok(outcome) => outcome,
                     Err((code, msg)) => {
                         let err = SyncError::Protocol(format!("{code}: {msg}"));
@@ -124,7 +124,7 @@ impl WasmSyncRuntime {
     fn start_admitted_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         now_ms: u64,
         admitted: &AdmittedLane,
         effects: &mut Vec<HostEffect>,
@@ -147,6 +147,7 @@ impl WasmSyncRuntime {
                 document_id,
             } => self.admit_metadata_document_sync(
                 host,
+                sync_deps,
                 now_ms,
                 admitted,
                 container_id,
@@ -158,7 +159,7 @@ impl WasmSyncRuntime {
                 document_id,
             } => self.admit_document_or_attachment_lane(
                 host,
-                blob_encryption,
+                sync_deps,
                 now_ms,
                 admitted,
                 local_id,
@@ -171,7 +172,7 @@ impl WasmSyncRuntime {
                 document_id,
             } => self.admit_document_or_attachment_lane(
                 host,
-                blob_encryption,
+                sync_deps,
                 now_ms,
                 admitted,
                 local_id,
@@ -186,7 +187,7 @@ impl WasmSyncRuntime {
     fn admit_document_or_attachment_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
+        sync_deps: &mut SyncHostDeps<'_>,
         now_ms: u64,
         admitted: &AdmittedLane,
         local_id: &str,
@@ -230,7 +231,7 @@ impl WasmSyncRuntime {
             return Ok(if is_attachment {
                 self.start_live_attachment_sync(
                     host,
-                    blob_encryption,
+                    sync_deps,
                     admitted,
                     local_id,
                     document_id,
@@ -240,6 +241,7 @@ impl WasmSyncRuntime {
                 let app_kind = self.engine.config().app_kind.clone();
                 self.start_live_document_sync(
                     host,
+                    sync_deps,
                     now_ms,
                     admitted,
                     app_kind,

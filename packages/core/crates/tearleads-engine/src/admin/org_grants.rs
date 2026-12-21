@@ -1,7 +1,7 @@
 //! Container sharing, organization profile & roster management, roster 2FA
 //! requirement toggle, and user memberships.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
 use super::http::AdminHttpClient;
@@ -146,7 +146,7 @@ pub fn update_organization_profile<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<OrganizationProfileBinding, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     let path = format!("/organizations/{organization_id}/profile");
-    let body = json!({ "profileDocumentId": profile_document_id });
+    let body = crate::json_obj! { "profileDocumentId": profile_document_id };
     let resp = client.put_json(&path, Some(&body), true)?;
     let root = req_obj(&resp, "org_profile")?;
     Ok(OrganizationProfileBinding {
@@ -169,7 +169,7 @@ pub fn update_organization_roster_profile<H: HttpPort + ?Sized, K: ClockPort + ?
     validate_path_segment(organization_id, "organizationId")?;
     validate_path_segment(user_id, "userId")?;
     let path = format!("/organizations/{organization_id}/roster/{user_id}");
-    let body = json!({ "profileDocumentId": profile_document_id });
+    let body = crate::json_obj! { "profileDocumentId": profile_document_id };
     let resp = client.put_json(&path, Some(&body), true)?;
     parse_roster_user(&resp)
 }
@@ -188,7 +188,7 @@ pub fn set_organization_roster_two_factor<H: HttpPort + ?Sized, K: ClockPort + ?
     validate_path_segment(organization_id, "organizationId")?;
     validate_path_segment(user_id, "userId")?;
     let path = format!("/organizations/{organization_id}/roster/{user_id}/two-factor");
-    let body = json!({ "required": required });
+    let body = crate::json_obj! { "required": required };
     let resp = client.put_json(&path, Some(&body), true)?;
     parse_roster_user(&resp)
 }
@@ -226,7 +226,7 @@ pub fn update_organization_membership<H: HttpPort + ?Sized, K: ClockPort + ?Size
 ) -> Result<OrganizationMembership, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     let path = format!("/organization-memberships/{organization_id}");
-    let body = json!({ "syncPaused": sync_paused });
+    let body = crate::json_obj! { "syncPaused": sync_paused };
     let resp = client.put_json(&path, Some(&body), true)?;
     parse_membership(&resp)
 }

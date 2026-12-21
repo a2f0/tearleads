@@ -1,10 +1,8 @@
 //! Session-scoped orchestration for checking contradicted deletion records.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::false_deletions::list_contradicted_deletions;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_engine::sync::false_deletions::{
@@ -24,13 +22,13 @@ impl WasmSyncRuntime {
     /// Asks for one document per organization that has not already ended unsettled
     /// in this session: its check settles all the other documents of that organization.
     pub(crate) fn enqueue_doubtful_deletions<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
-        self.enqueue_doubtful_deletions_except(storage, &BTreeSet::new());
+        self.enqueue_doubtful_deletions_except(storage, &StringSet::new());
     }
 
     fn enqueue_doubtful_deletions_except<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-        skip_orgs: &BTreeSet<String>,
+        skip_orgs: &StringSet,
     ) {
         let mut by_org: StringMap<Vec<String>> = StringMap::new();
         for it in list_contradicted_deletions(storage).unwrap_or_default() {
@@ -43,11 +41,11 @@ impl WasmSyncRuntime {
                 docs.push(it.document_id);
             }
         }
-        let mut used_docs = BTreeSet::new();
+        let mut used_docs = StringSet::new();
         for docs in by_org.values() {
             let chosen = docs
                 .iter()
-                .find(|id| !used_docs.contains(*id))
+                .find(|id| !used_docs.contains(id))
                 .or_else(|| docs.first());
             if let Some(doc_id) = chosen {
                 let _ = used_docs.insert(doc_id.clone());
@@ -106,7 +104,7 @@ impl WasmSyncRuntime {
                 }
             }
             DeletionCheckOutcome::Kept | DeletionCheckOutcome::Unsettled => {
-                let paused_orgs: BTreeSet<String> =
+                let paused_orgs: StringSet =
                     doubtful_deletion_organizations(storage, &doc_op.document_id)
                         .unwrap_or_default()
                         .into_iter()

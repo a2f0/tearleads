@@ -6,7 +6,7 @@ import type {
 } from "@tearleads/client-sdk";
 import type { MiniAppNoticeBannerTone } from "../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../labels";
-import { NON_RETRYABLE_REFUSALS } from "./writeQueueCapabilities";
+import { isNonRetryableRefusal } from "./writeQueueCapabilities";
 
 export {
   resolveWriteQueueEntryCapabilities,
@@ -101,33 +101,25 @@ export function getDocumentSyncStatusLabel(
   }
 }
 
+const DOCUMENT_ATTENTION_ACTION_LABELS: Record<DocumentBannerActionId, string> =
+  {
+    "cancel-move": EXPLORER_LABELS.writeQueueCancelMoveAction,
+    "confirm-held-place": EXPLORER_LABELS.writeQueueConfirmPlaceAction,
+    "discard-local-copy": EXPLORER_LABELS.documentDiscardLocalCopyAction,
+    "discard-local-edits": EXPLORER_LABELS.writeQueueDiscardAction,
+    "enable-2fa": EXPLORER_LABELS.writeQueueEnableTwoFactorAction,
+    "inspect-outgoing": EXPLORER_LABELS.writeQueueInspectOutgoingAction,
+    "move-to-folder": EXPLORER_LABELS.documentMoveToFolderAction,
+    "open-billing": EXPLORER_LABELS.writeQueueOpenBillingAction,
+    restore: EXPLORER_LABELS.documentRestoreAction,
+    "retry-sync": EXPLORER_LABELS.writeQueueRetryAction,
+    "save-copy": EXPLORER_LABELS.documentSaveCopyAction,
+  };
+
 export function getDocumentAttentionActionLabel(
   actionId: DocumentBannerActionId,
 ): string {
-  switch (actionId) {
-    case "restore":
-      return EXPLORER_LABELS.documentRestoreAction;
-    case "move-to-folder":
-      return EXPLORER_LABELS.documentMoveToFolderAction;
-    case "save-copy":
-      return EXPLORER_LABELS.documentSaveCopyAction;
-    case "retry-sync":
-      return EXPLORER_LABELS.writeQueueRetryAction;
-    case "confirm-held-place":
-      return EXPLORER_LABELS.writeQueueConfirmPlaceAction;
-    case "cancel-move":
-      return EXPLORER_LABELS.writeQueueCancelMoveAction;
-    case "enable-2fa":
-      return EXPLORER_LABELS.writeQueueEnableTwoFactorAction;
-    case "open-billing":
-      return EXPLORER_LABELS.writeQueueOpenBillingAction;
-    case "inspect-outgoing":
-      return EXPLORER_LABELS.writeQueueInspectOutgoingAction;
-    case "discard-local-edits":
-      return EXPLORER_LABELS.writeQueueDiscardAction;
-    case "discard-local-copy":
-      return EXPLORER_LABELS.documentDiscardLocalCopyAction;
-  }
+  return DOCUMENT_ATTENTION_ACTION_LABELS[actionId];
 }
 
 export interface DocumentAttentionInput {
@@ -319,7 +311,7 @@ function buildSyncProblemActions(
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
 ): ReadonlyArray<DocumentBannerActionId> {
   const code = input.syncState.refusalCode;
-  const canRetry = code === null || !NON_RETRYABLE_REFUSALS.has(code);
+  const canRetry = code === null || !isNonRetryableRefusal(code);
   return [
     ...(canRetry ? (["retry-sync"] as const) : []),
     ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
@@ -409,18 +401,16 @@ export interface LocalSyncNoticePresentation {
 export function getLocalSyncNoticePresentation(
   notice: LocalSyncNotice,
 ): LocalSyncNoticePresentation {
-  const reason = notice.refusalCode
-    ? getSyncRefusalReasonLabel(notice.refusalCode)
-    : null;
   switch (notice.kind) {
-    case "container_move_reverted":
-      return {
-        description:
-          reason ??
-          "A queued folder move could not be applied and was returned to its previous location.",
-        title: "Folder move reverted",
-        tone: "warning",
-      };
+    case "container_move_reverted": {
+      const description =
+        notice.refusalCode === "carried_rekey_limit_reached"
+          ? EXPLORER_LABELS.writeQueueRevertedCarriedRekeyLimitReached
+          : (notice.refusalCode &&
+              getSyncRefusalReasonLabel(notice.refusalCode)) ||
+            "A queued folder move could not be applied and was returned to its previous location.";
+      return { description, title: "Folder move reverted", tone: "warning" };
+    }
     case "folders_left_out":
       return {
         description: notice.message,

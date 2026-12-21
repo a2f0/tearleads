@@ -1,7 +1,7 @@
 //! Document purge submission/verification and frontier/metadata helpers for
 //! [`super::executor::DefaultSyncLaneExecutor`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::documents::{
@@ -260,13 +260,13 @@ where
     let ctr_mh = auth_hashes
         .last()
         .ok_or_else(|| SyncError::protocol("empty authorizing path for purge"))?;
-    let body = json!({
-        "authorizingContainerManifestHashes": auth_hashes,
+    let body = crate::json_obj! {
+        "authorizingContainerManifestHashes": &auth_hashes,
         "containerId": cid,
         "containerManifestHash": ctr_mh,
-        "documentManifestHash": doc_mh,
+        "documentManifestHash": &doc_mh,
         "eventType": "document.purge",
-    });
+    };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -283,11 +283,11 @@ where
         },
         exec.author(),
     )?;
-    let req_body = json!({
+    let req_body = crate::json_obj! {
         "authorizingContainerPathRefs": path_refs,
         "body": body,
         "event": signed.event,
-    });
+    };
     let proof = match submit_document_purge(client, document_id, &req_body) {
         Ok(proof) => proof,
         // The document or a folder above it changed after the head was read.
@@ -367,7 +367,7 @@ fn extract_purge_plan_inputs(
             "purge auth path state",
         )?;
         auth_hashes.push(mh.to_owned());
-        path_refs.push(json!({ "containerId": node_cid, "manifestHash": mh }));
+        path_refs.push(crate::json_obj! { "containerId": node_cid, "manifestHash": mh });
     }
     Ok((org_id, cid, doc_mh, auth_hashes, path_refs, matched_entry))
 }

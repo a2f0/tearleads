@@ -2,10 +2,8 @@
 //! projections, principal policy bundles, pulled document updates, and
 //! attachment bindings for on-demand peer chain warming.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
 
 use super::attachments::BlobAttachmentSummaryWire;
 use super::document_sync_types::{DocumentSyncUpdateWire, WriterKeyIdentity};
@@ -20,7 +18,7 @@ pub(super) fn collect_missing_projection_signer_users(
     projection: &Value,
     signers: &super::WriterKeyMap,
 ) -> Vec<String> {
-    let mut missing = BTreeSet::new();
+    let mut missing = StringSet::new();
     collect_projection_signer_users_inner(projection, signers, false, &mut missing);
     missing.into_iter().collect()
 }
@@ -31,8 +29,8 @@ pub(super) fn collect_missing_projection_signer_users(
 pub(super) fn collect_missing_projection_device_chain_users(
     projection: &Value,
     signers: &super::WriterKeyMap,
-) -> BTreeSet<String> {
-    let mut missing = BTreeSet::new();
+) -> StringSet {
+    let mut missing = StringSet::new();
     collect_projection_signer_users_inner(projection, signers, true, &mut missing);
     missing
 }
@@ -41,7 +39,7 @@ fn collect_projection_signer_users_inner(
     projection: &Value,
     signers: &super::WriterKeyMap,
     device_only: bool,
-    out: &mut BTreeSet<String>,
+    out: &mut StringSet,
 ) {
     let mut visit_array = |arr: Option<&Vec<Value>>| {
         for bundle in arr.into_iter().flatten() {
@@ -114,7 +112,7 @@ fn collect_bundle_event_signer(
     bundle: &Value,
     signers: &super::WriterKeyMap,
     device_only: bool,
-    out: &mut BTreeSet<String>,
+    out: &mut StringSet,
 ) {
     if let Some(ev) = bundle.get("event").and_then(|e| e.get("event")) {
         record_missing_signer_triplet_filtered(
@@ -138,7 +136,7 @@ pub(super) fn collect_missing_policy_bundle_signer_users(
     signers: &super::WriterKeyMap,
     histories: &StringMap<TrustedUserChainHistory>,
 ) -> Vec<String> {
-    let mut missing = BTreeSet::new();
+    let mut missing = StringSet::new();
     let mut check_state = |state: &Value| {
         let (Some(uid), Some(did), Some(fp)) = (
             state.get("signerUserId").and_then(Value::as_str),
@@ -196,7 +194,7 @@ pub(super) fn collect_missing_update_signer_users(
     bundles: &[Value],
     signers: &super::WriterKeyMap,
 ) -> Vec<String> {
-    let mut missing = BTreeSet::new();
+    let mut missing = StringSet::new();
     for update in updates {
         record_missing_signer_triplet(
             &update.write_header,
@@ -228,7 +226,7 @@ pub(super) fn collect_missing_attachment_signer_users(
     binding: &BlobAttachmentSummaryWire,
     signers: &super::WriterKeyMap,
 ) -> Vec<String> {
-    let mut missing = BTreeSet::new();
+    let mut missing = StringSet::new();
     if let Some(ev) = binding.binding_event.get("event") {
         record_missing_signer_triplet(
             ev,
@@ -256,7 +254,7 @@ fn record_missing_signer_triplet(
     device_field: &str,
     fp_field: &str,
     signers: &super::WriterKeyMap,
-    out: &mut BTreeSet<String>,
+    out: &mut StringSet,
 ) {
     record_missing_signer_triplet_filtered(
         obj,
@@ -276,7 +274,7 @@ fn record_missing_signer_triplet_filtered(
     fp_field: &str,
     signers: &super::WriterKeyMap,
     device_only: bool,
-    out: &mut BTreeSet<String>,
+    out: &mut StringSet,
 ) {
     let (Some(uid), Some(did), Some(fp)) = (
         obj.get(user_field).and_then(Value::as_str),

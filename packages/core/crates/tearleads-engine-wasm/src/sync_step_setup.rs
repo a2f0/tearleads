@@ -168,9 +168,11 @@ impl WasmSyncRuntime {
         LaneStartOutcome::Settled
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        sync_deps: &mut crate::session_state::SyncHostDeps<'_>,
         now_ms: u64,
         admitted: &AdmittedLane,
         container_id: &str,
@@ -259,6 +261,7 @@ impl WasmSyncRuntime {
         if self.executor.is_some() {
             return Ok(self.start_live_document_sync(
                 host,
+                sync_deps,
                 now_ms,
                 admitted,
                 tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
@@ -279,8 +282,8 @@ impl WasmSyncRuntime {
         Ok(LaneStartOutcome::Settled)
     }
 
-    fn warm_container_ids(&mut self) -> std::collections::BTreeSet<String> {
-        tearleads_core::canonical::collect_btree_set(
+    fn warm_container_ids(&mut self) -> tearleads_core::canonical::StringSet {
+        tearleads_core::canonical::StringSet::from_iter(
             self.engine
                 .held_citations_mut()
                 .kek_levels
@@ -292,7 +295,7 @@ impl WasmSyncRuntime {
 
     fn has_warm_ancestor<H: EngineHostCallbacks>(
         storage: &mut HostStoragePort<'_, H>,
-        warm_cids: &std::collections::BTreeSet<String>,
+        warm_cids: &tearleads_core::canonical::StringSet,
         start: Option<&str>,
     ) -> bool {
         let mut cur = start.map(str::to_owned);

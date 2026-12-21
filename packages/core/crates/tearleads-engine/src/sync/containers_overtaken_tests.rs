@@ -1,8 +1,6 @@
 //! A listing that was on its way while one of its folders was removed.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::container_restorations::{
     count_container_removals, list_owed_container_restorations,
@@ -10,6 +8,7 @@ use tearleads_client::repos::container_restorations::{
 use tearleads_client::repos::containers::{get_container, quarantine_containers_discovery};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
@@ -101,7 +100,7 @@ fn crawl(
 }
 
 fn root_lane() -> ParentLaneBatchEntry {
-    let paused = BTreeSet::new();
+    let paused = StringSet::new();
     ParentLaneBatchEntry::new(None, "root".to_owned(), None, "rev".to_owned(), paused)
 }
 

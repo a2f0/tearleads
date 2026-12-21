@@ -93,6 +93,13 @@ pub enum SyncError {
     /// Server reported `404 document_not_found`, without a purge proof that this device can follow.
     #[error("Remote document deletion is missing its signed purge proof")]
     MissingPurgeProof,
+    /// Server returned an empty device chain for a registered account.
+    ///
+    /// Registration commits version 1 atomically with the user, so an honest
+    /// server never serves an empty chain; refusing prevents a dishonest server
+    /// from splitting the account into a second root-signed history.
+    #[error("The server returned no device history for this account; refusing to start a new one.")]
+    EmptyDeviceChain,
     /// Stale ancestor KEK cannot be repaired by this caller (`ContainerKekRepairInaccessibleError`).
     #[error("container KEK repair inaccessible for container {container_id}")]
     ContainerKekRepairInaccessible {
@@ -345,7 +352,7 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
             resp.status
         )));
     }
-    let parsed_body = serde_json::from_slice::<Value>(&resp.body).ok();
+    let parsed_body = crate::json_build::parse_json_slice(&resp.body).ok();
     let code = parsed_body
         .as_ref()
         .and_then(|v| v.get("code"))

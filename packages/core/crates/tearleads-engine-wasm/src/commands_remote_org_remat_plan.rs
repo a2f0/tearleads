@@ -1,10 +1,10 @@
 //! Projection batch fetching and container-mutation planning for the containers
 //! a group commit rewrites.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::granted_folders::query_folders_to_rewrite;
 use tearleads_engine::admin::group_commit::MemberEnrolment;
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -35,7 +35,7 @@ use crate::sync_effects::StepHttpPort;
 pub(crate) struct RematBatchState {
     pub(crate) projections_by_id: BTreeMap<String, Value>,
     pub(crate) authored_paths: Vec<Value>,
-    pub(crate) rotated_container_ids: BTreeSet<String>,
+    pub(crate) rotated_container_ids: StringSet,
     pub(crate) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
 }
 
@@ -92,7 +92,7 @@ fn fetch_raw_projections_batch<H: EngineHostCallbacks>(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
-    may_be_deleted: &BTreeSet<String>,
+    may_be_deleted: &StringSet,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
     if ids.is_empty() {
         return Ok(BTreeMap::new());
@@ -166,7 +166,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
-    may_be_deleted: &BTreeSet<String>,
+    may_be_deleted: &StringSet,
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
     author: &ContainerMutationAuthor,
@@ -375,7 +375,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     required_ids: &[String],
     batch: &mut PlannedGroupBatch,
 ) -> Result<(), SyncError> {
-    let mut existing: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let mut existing: StringSet = tearleads_core::canonical::StringSet::from_iter(
         batch.heads.iter().map(|h| h.container_id.clone()),
     );
     let mut to_fetch = Vec::new();
@@ -404,7 +404,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         ports.client,
         ports.held,
         &to_fetch,
-        &BTreeSet::new(),
+        &StringSet::new(),
     )?;
     let mut served_list = Vec::with_capacity(to_fetch.len());
     for cid in &to_fetch {

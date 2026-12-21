@@ -1,9 +1,8 @@
 //! Canonical local SQLite migration registry (v2 through v28) and shared SQL
 //! introspection helpers for migration steps and schema verification.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::migrations::SchemaError;
 
@@ -156,12 +155,12 @@ pub(super) fn has_table<S: StoragePort + ?Sized>(
 pub(super) fn table_columns<S: StoragePort + ?Sized>(
     storage: &mut S,
     table: &str,
-) -> Result<BTreeSet<String>, SchemaError> {
+) -> Result<StringSet, SchemaError> {
     let result = storage.exec(&SqlQuery {
         sql: "SELECT name FROM pragma_table_info(?1)".to_owned(),
         bindings: vec![SqlValue::Text(table.to_owned())],
     })?;
-    let mut columns = BTreeSet::new();
+    let mut columns = StringSet::new();
     for row in result.rows {
         if let Some(SqlValue::Text(name)) = row.columns.get("name") {
             columns.insert(name.to_ascii_lowercase());

@@ -1,7 +1,7 @@
 //! Local persistence of committed principal policy bundles into
 //! `principal_policy_bundles` and monotonic policy checkpoints.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
@@ -113,11 +113,11 @@ fn load_previous_policy_states<S: StoragePort + ?Sized>(
         }
         previous_states.extend(prior);
     }
-    previous_states.push(json!({
+    previous_states.push(tearleads_engine::json_obj! {
         "state": prev_st,
         "projection": prev_proj,
         "grants": prev_grants,
-    }));
+    });
     Some(previous_states)
 }
 
@@ -141,12 +141,12 @@ fn persist_single_committed_policy<S: StoragePort + ?Sized>(
     let version = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
 
-    let payload_val = json!({
+    let payload_val = tearleads_engine::json_obj! {
         "principalType": kind,
         "principalId": pid,
-        "stateHash": head.state_hash,
+        "stateHash": &head.state_hash,
         "ciphertext": fields.ciphertext,
-    });
+    };
     let (
         Ok(current_state_json),
         Ok(current_payload_json),

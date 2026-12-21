@@ -35,6 +35,32 @@ fn first_held_path(host: &NativeCallbackHost, state: &mut WasmEngineState) -> (V
     (pending, path)
 }
 
+fn confirm_held_and_sync(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut Server,
+    app_kind: &str,
+    local_id: &str,
+    held_path: &str,
+) {
+    assert!(confirm_place(host, state, app_kind, local_id, held_path));
+    server.serve(host, state);
+}
+
+fn expect_held_bucket(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    bucket: &str,
+    code_field: &str,
+) -> (Value, String) {
+    let (pending, path) = first_held_path(host, state);
+    assert_eq!(
+        pending[bucket][0][code_field], "folder_place_changed",
+        "{pending}"
+    );
+    (pending, path)
+}
+
 #[test]
 fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
     let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
@@ -42,11 +68,8 @@ fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 0);
 
-    let (pending, held_path) = first_held_path(&host, &mut state);
-    assert_eq!(
-        pending["queuedUpdates"][0]["syncFailureCode"], "folder_place_changed",
-        "{pending}"
-    );
+    let (pending, held_path) =
+        expect_held_bucket(&host, &mut state, "queuedUpdates", "syncFailureCode");
     let held = pending["heldPlaces"].as_array().unwrap();
     assert_eq!(held.len(), 1, "{pending}");
     let expected_path = format!("{PLANS_ID}/{SHARED_ID}//");
@@ -69,16 +92,16 @@ fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
     assert_eq!(server.sent_to("/documents"), 0);
 
     // Confirming the exact verified path clears the hold and sends the note.
-    assert!(confirm_place(
+    confirm_held_and_sync(
         &host,
         &mut state,
+        &mut server,
         "documents",
         NEW_NOTE,
-        &expected_path
-    ));
+        &expected_path,
+    );
     let after = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
     assert_eq!(after["heldPlaces"], json!([]), "{after}");
-    server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 1);
 }
 
@@ -96,14 +119,14 @@ fn confirming_held_place_releases_held_text_edit_after_restart() {
     assert_eq!(server.sent_to("/sync"), 0);
 
     let (_, held_path) = first_held_path(&host, &mut state);
-    assert!(confirm_place(
+    confirm_held_and_sync(
         &host,
         &mut state,
+        &mut server,
         "documents",
         LOCAL_ID,
-        &held_path
-    ));
-    server.serve(&host, &mut state);
+        &held_path,
+    );
     assert_eq!(server.sent_to("/sync"), 1);
 }
 
@@ -114,19 +137,15 @@ fn confirming_held_place_releases_held_move_and_attachment() {
     move_a_plain_note(&host, &mut state);
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/link"), 0);
-    let (pending, held_path) = first_held_path(&host, &mut state);
-    assert_eq!(
-        pending["localIntents"][0]["failureCode"], "folder_place_changed",
-        "{pending}"
-    );
-    assert!(confirm_place(
+    let (_, held_path) = expect_held_bucket(&host, &mut state, "localIntents", "failureCode");
+    confirm_held_and_sync(
         &host,
         &mut state,
+        &mut server,
         "documents",
         LOCAL_ID,
-        &held_path
-    ));
-    server.serve(&host, &mut state);
+        &held_path,
+    );
     assert_eq!(server.sent_to("/link"), 1);
 
     // 2. Held attachment sends after confirmation.
@@ -134,19 +153,16 @@ fn confirming_held_place_releases_held_move_and_attachment() {
     attach_a_file(&host, &mut state);
     server.serve(&host, &mut state);
     assert!(!server.sent.iter().any(|(url, _)| url.contains("/blobs/")));
-    let (pending, held_path) = first_held_path(&host, &mut state);
-    assert_eq!(
-        pending["pendingAttachments"][0]["syncFailureCode"], "folder_place_changed",
-        "{pending}"
-    );
-    assert!(confirm_place(
+    let (_, held_path) =
+        expect_held_bucket(&host, &mut state, "pendingAttachments", "syncFailureCode");
+    confirm_held_and_sync(
         &host,
         &mut state,
+        &mut server,
         "documents",
         LOCAL_ID,
-        &held_path
-    ));
-    server.serve(&host, &mut state);
+        &held_path,
+    );
     assert!(
         server.sent.iter().any(|(url, _)| url.contains("/blobs/")),
         "{:?}",

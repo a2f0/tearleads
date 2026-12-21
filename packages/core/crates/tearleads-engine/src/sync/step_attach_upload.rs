@@ -1,10 +1,10 @@
 //! Resumable pending attachment upload + multipart staging + atomic bind
 //! sub-machine ([`UploadPendingAttachmentsStep`]) for [`super::step_attach::AttachmentSyncStepMachine`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use std::fmt;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
@@ -165,7 +165,7 @@ impl UploadPendingAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<UploadPendingOutcome>, SyncError> {
         loop {
             if let Some(progress) = self.step_phase(deps, incoming.take(), warmed_users)? {
@@ -179,7 +179,7 @@ impl UploadPendingAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         match std::mem::replace(&mut self.phase, UploadPhase::StartRound) {
             UploadPhase::StartRound => self.step_start_round(deps),
@@ -260,7 +260,7 @@ impl UploadPendingAttachmentsStep {
         self.assert_folder_keys_current(deps)?;
         let app_kind = deps.exec.default_app_kind();
         let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
-        let recorded = tearleads_core::canonical::collect_btree_set(restore_attachment_slots(
+        let recorded = tearleads_core::canonical::StringSet::from_iter(restore_attachment_slots(
             deps.storage,
             app_kind,
             &self.local_id,
@@ -400,7 +400,7 @@ impl UploadPendingAttachmentsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         phase: UploadPhase,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         match phase {
             UploadPhase::DriveParts { mut active } => {

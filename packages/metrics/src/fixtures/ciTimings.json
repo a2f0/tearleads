@@ -1,0 +1,341 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-21T12:00:00.000Z",
+  "repo": "a2f0/tearleads",
+  "recentDays": 28,
+  "workflows": [
+    {
+      "workflow": "ci.yml",
+      "gate": "CI gate",
+      "firstRunDate": "2026-12-19",
+      "lastRunDate": "2026-12-21",
+      "totals": {
+        "runs": 50,
+        "success": 40,
+        "failure": 8,
+        "cancelled": 2,
+        "other": 0,
+        "reruns": 5,
+        "rerunRate": 0.1,
+        "flakyPasses": 4,
+        "timedRuns": 36,
+        "wallP50Ms": 1800000,
+        "wallP90Ms": 2400000,
+        "startLagP50Ms": 6000,
+        "startLagP90Ms": 18000,
+        "turbo": {
+          "hit": 420,
+          "miss": 80,
+          "bypass": 15,
+          "hitRate": 0.84
+        }
+      },
+      "lastToFinish": [
+        {
+          "lane": "core / Rust and WASM core",
+          "runs": 24,
+          "share": 0.6667
+        },
+        {
+          "lane": "core / OSS billing isolation",
+          "runs": 8,
+          "share": 0.2222
+        },
+        {
+          "lane": "Lint",
+          "runs": 4,
+          "share": 0.1111
+        }
+      ],
+      "lastToFinishRecent": [
+        {
+          "lane": "core / Rust and WASM core",
+          "runs": 18,
+          "share": 0.75
+        },
+        {
+          "lane": "Lint",
+          "runs": 6,
+          "share": 0.25
+        }
+      ],
+      "daily": [
+        {
+          "date": "2026-12-19",
+          "runs": 15,
+          "success": 12,
+          "failure": 2,
+          "cancelled": 1,
+          "other": 0,
+          "reruns": 1,
+          "rerunRate": 0.0667,
+          "flakyPasses": 1,
+          "timedRuns": 11,
+          "wallP50Ms": 1740000,
+          "wallP90Ms": 2220000,
+          "startLagP50Ms": 5000,
+          "startLagP90Ms": 14000,
+          "turbo": {
+            "hit": 140,
+            "miss": 30,
+            "bypass": 5,
+            "hitRate": 0.8235
+          }
+        },
+        {
+          "date": "2026-12-20",
+          "runs": 20,
+          "success": 16,
+          "failure": 3,
+          "cancelled": 1,
+          "other": 0,
+          "reruns": 2,
+          "rerunRate": 0.1,
+          "flakyPasses": 2,
+          "timedRuns": 14,
+          "wallP50Ms": 1800000,
+          "wallP90Ms": 2400000,
+          "startLagP50Ms": 6000,
+          "startLagP90Ms": 18000,
+          "turbo": {
+            "hit": 160,
+            "miss": 30,
+            "bypass": 5,
+            "hitRate": 0.8421
+          }
+        },
+        {
+          "date": "2026-12-21",
+          "runs": 15,
+          "success": 12,
+          "failure": 3,
+          "cancelled": 0,
+          "other": 0,
+          "reruns": 2,
+          "rerunRate": 0.1333,
+          "flakyPasses": 1,
+          "timedRuns": 11,
+          "wallP50Ms": 1920000,
+          "wallP90Ms": 2520000,
+          "startLagP50Ms": 7000,
+          "startLagP90Ms": 21000,
+          "turbo": {
+            "hit": 120,
+            "miss": 20,
+            "bypass": 5,
+            "hitRate": 0.8571
+          }
+        }
+      ],
+      "weekly": [
+        {
+          "week": "2026-12-14",
+          "runs": 35,
+          "success": 28,
+          "failure": 5,
+          "cancelled": 2,
+          "other": 0,
+          "reruns": 3,
+          "rerunRate": 0.0857,
+          "flakyPasses": 3,
+          "timedRuns": 25,
+          "wallP50Ms": 1770000,
+          "wallP90Ms": 2340000,
+          "startLagP50Ms": 6000,
+          "startLagP90Ms": 16000,
+          "turbo": {
+            "hit": 300,
+            "miss": 60,
+            "bypass": 10,
+            "hitRate": 0.8333
+          }
+        },
+        {
+          "week": "2026-12-21",
+          "runs": 15,
+          "success": 12,
+          "failure": 3,
+          "cancelled": 0,
+          "other": 0,
+          "reruns": 2,
+          "rerunRate": 0.1333,
+          "flakyPasses": 1,
+          "timedRuns": 11,
+          "wallP50Ms": 1920000,
+          "wallP90Ms": 2520000,
+          "startLagP50Ms": 7000,
+          "startLagP90Ms": 21000,
+          "turbo": {
+            "hit": 120,
+            "miss": 20,
+            "bypass": 5,
+            "hitRate": 0.8571
+          }
+        }
+      ],
+      "streaks": []
+    },
+    {
+      "workflow": "protocol-models.yml",
+      "gate": null,
+      "firstRunDate": null,
+      "lastRunDate": null,
+      "totals": {
+        "runs": 0,
+        "success": 0,
+        "failure": 0,
+        "cancelled": 0,
+        "other": 0,
+        "reruns": 0,
+        "rerunRate": null,
+        "flakyPasses": 0,
+        "timedRuns": 0,
+        "wallP50Ms": null,
+        "wallP90Ms": null,
+        "startLagP50Ms": null,
+        "startLagP90Ms": null,
+        "turbo": null
+      },
+      "lastToFinish": [],
+      "lastToFinishRecent": [],
+      "daily": [],
+      "weekly": [],
+      "streaks": []
+    },
+    {
+      "workflow": "kani-and-fuzz.yml",
+      "gate": null,
+      "firstRunDate": "2026-12-19",
+      "lastRunDate": "2026-12-21",
+      "totals": {
+        "runs": 20,
+        "success": 19,
+        "failure": 1,
+        "cancelled": 0,
+        "other": 0,
+        "reruns": 0,
+        "rerunRate": 0,
+        "flakyPasses": 0,
+        "timedRuns": 19,
+        "wallP50Ms": 165000,
+        "wallP90Ms": 204000,
+        "startLagP50Ms": 5000,
+        "startLagP90Ms": 12000,
+        "turbo": null
+      },
+      "lastToFinish": [
+        {
+          "lane": "Kani proofs",
+          "runs": 18,
+          "share": 0.9474
+        },
+        {
+          "lane": "Nightly libFuzzer",
+          "runs": 1,
+          "share": 0.0526
+        }
+      ],
+      "lastToFinishRecent": [
+        {
+          "lane": "Kani proofs",
+          "runs": 18,
+          "share": 0.9474
+        }
+      ],
+      "daily": [
+        {
+          "date": "2026-12-20",
+          "runs": 10,
+          "success": 10,
+          "failure": 0,
+          "cancelled": 0,
+          "other": 0,
+          "reruns": 0,
+          "rerunRate": 0,
+          "flakyPasses": 0,
+          "timedRuns": 10,
+          "wallP50Ms": 160000,
+          "wallP90Ms": 195000,
+          "startLagP50Ms": 4000,
+          "startLagP90Ms": 10000,
+          "turbo": null
+        },
+        {
+          "date": "2026-12-21",
+          "runs": 10,
+          "success": 9,
+          "failure": 1,
+          "cancelled": 0,
+          "other": 0,
+          "reruns": 0,
+          "rerunRate": 0,
+          "flakyPasses": 0,
+          "timedRuns": 9,
+          "wallP50Ms": 170000,
+          "wallP90Ms": 204000,
+          "startLagP50Ms": 6000,
+          "startLagP90Ms": 12000,
+          "turbo": null
+        }
+      ],
+      "weekly": [
+        {
+          "week": "2026-12-14",
+          "runs": 10,
+          "success": 10,
+          "failure": 0,
+          "cancelled": 0,
+          "other": 0,
+          "reruns": 0,
+          "rerunRate": 0,
+          "flakyPasses": 0,
+          "timedRuns": 10,
+          "wallP50Ms": 160000,
+          "wallP90Ms": 195000,
+          "startLagP50Ms": 4000,
+          "startLagP90Ms": 10000,
+          "turbo": null
+        },
+        {
+          "week": "2026-12-21",
+          "runs": 10,
+          "success": 9,
+          "failure": 1,
+          "cancelled": 0,
+          "other": 0,
+          "reruns": 0,
+          "rerunRate": 0,
+          "flakyPasses": 0,
+          "timedRuns": 9,
+          "wallP50Ms": 170000,
+          "wallP90Ms": 204000,
+          "startLagP50Ms": 6000,
+          "startLagP90Ms": 12000,
+          "turbo": null
+        }
+      ],
+      "streaks": [
+        {
+          "job": "Kani proofs",
+          "runs": 11,
+          "passes": 11,
+          "failures": 0,
+          "current": 11,
+          "longest": 11,
+          "lastConclusion": "success",
+          "lastRunDate": "2026-12-21"
+        },
+        {
+          "job": "Nightly libFuzzer",
+          "runs": 11,
+          "passes": 10,
+          "failures": 1,
+          "current": 0,
+          "longest": 10,
+          "lastConclusion": "failure",
+          "lastRunDate": "2026-12-21"
+        }
+      ]
+    }
+  ]
+}

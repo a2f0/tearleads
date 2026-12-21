@@ -2,10 +2,9 @@
 //! Roster Profiles container, that gives a roster entry its name. A roster entry
 //! without one shows its user ID.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::http::AdminHttpClient;
@@ -90,9 +89,9 @@ where
     K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    let mut visited = BTreeSet::new();
+    let mut visited = StringSet::new();
     for member in groups.iter().flat_map(|group| &group.members) {
-        if !visited.insert(member.contact_id.as_str()) {
+        if !visited.insert_str(member.contact_id.as_str()) {
             continue;
         }
         let registered = report

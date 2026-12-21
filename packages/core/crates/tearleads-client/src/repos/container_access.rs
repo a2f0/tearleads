@@ -18,9 +18,7 @@
 //! document-lane watermark is cleared and an owed `document_lane_revalidations`
 //! row is recorded inside the same savepoint.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -87,7 +85,7 @@ struct DeriveContext<'a> {
     containers: &'a [ContainerRecord],
     index: &'a [(&'a str, usize)],
     observed: &'a StringMap<String>,
-    paused_org_ids: &'a BTreeSet<String>,
+    paused_org_ids: &'a StringSet,
     move_sources: &'a [(String, Option<String>)],
 }
 
@@ -167,7 +165,7 @@ fn resolve_derived_level(
 pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
     storage: &mut S,
     observed_access_by_id: &StringMap<String>,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<RootAccessReconcileOutcome, RepoError> {
@@ -305,7 +303,7 @@ fn child_propagated_level(
 fn collect_descendant_access_updates<'a>(
     containers: &'a [ContainerRecord],
     changed_containers: &[(&str, &str)],
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     move_sources: &[(String, Option<String>)],
     now_iso: &str,
 ) -> PropagationWork<'a> {
@@ -418,7 +416,7 @@ fn collect_descendant_access_updates<'a>(
 pub fn propagate_container_effective_access_change<S: StoragePort + ?Sized>(
     storage: &mut S,
     changed_containers: &[(&str, &str)],
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     revalidation_revision: &str,
     now_iso: &str,
 ) -> Result<RootAccessReconcileOutcome, RepoError> {

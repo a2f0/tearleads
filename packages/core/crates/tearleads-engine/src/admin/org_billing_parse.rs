@@ -9,7 +9,7 @@ use super::org_billing_types::{
     StripeSyncOption, SyncBillingTierId,
 };
 use super::wire::{
-    opt_i64, opt_str, opt_u64, req_array, req_bool, req_non_empty_str, req_obj, req_str, req_u64,
+    JsonObjReader, opt_str, opt_u64, req_array, req_bool, req_obj, req_str, req_u64,
 };
 use crate::sync::SyncError;
 
@@ -54,24 +54,26 @@ pub(super) fn parse_organization_billing(value: &Value) -> Result<OrganizationBi
     if pending_seat_count == Some(0) {
         return Err(SyncError::protocol("pendingSeatCount must be >= 1"));
     }
-    Ok(OrganizationBilling {
-        organization_id: req_str(root, "organizationId", ctx)?,
-        active_member_count: req_u64(root, "activeMemberCount", ctx)?,
+    let mut r = JsonObjReader::new(root, ctx);
+    let rec = OrganizationBilling {
+        organization_id: r.req_str("organizationId"),
+        active_member_count: r.req_u64("activeMemberCount"),
         assigned_seat_count,
         assigned_user_ids,
-        current_user_has_sync_seat: req_bool(root, "currentUserHasSyncSeat", ctx)?,
+        current_user_has_sync_seat: r.req_bool("currentUserHasSyncSeat"),
         status,
-        trial_ends_at: opt_str(root, "trialEndsAt", ctx)?,
+        trial_ends_at: r.opt_str("trialEndsAt"),
         provider,
-        can_cancel_directly: req_bool(root, "canCancelDirectly", ctx)?,
+        can_cancel_directly: r.req_bool("canCancelDirectly"),
         subscription_source,
-        current_period_starts_at: opt_str(root, "currentPeriodStartsAt", ctx)?,
-        current_period_ends_at: opt_str(root, "currentPeriodEndsAt", ctx)?,
-        seat_count: req_u64(root, "seatCount", ctx)?,
+        current_period_starts_at: r.opt_str("currentPeriodStartsAt"),
+        current_period_ends_at: r.opt_str("currentPeriodEndsAt"),
+        seat_count: r.req_u64("seatCount"),
         pending_seat_count,
-        disabled_at: opt_str(root, "disabledAt", ctx)?,
-        purge_after: opt_str(root, "purgeAfter", ctx)?,
-    })
+        disabled_at: r.opt_str("disabledAt"),
+        purge_after: r.opt_str("purgeAfter"),
+    };
+    r.finish(rec)
 }
 
 pub(super) fn parse_organization_billing_history(
@@ -121,32 +123,34 @@ pub(crate) fn parse_organization_billing_history_entry(
             "invalid billing history environment '{env}'"
         )));
     }
-    Ok(OrganizationBillingHistoryEntry {
-        id: req_str(obj, "id", ctx)?,
+    let mut r = JsonObjReader::new(obj, ctx);
+    let rec = OrganizationBillingHistoryEntry {
+        id: r.req_str("id"),
         category,
         provider,
         environment,
-        event_type: req_str(obj, "eventType", ctx)?,
+        event_type: r.req_str("eventType"),
         outcome,
-        occurred_at: req_str(obj, "occurredAt", ctx)?,
-        product_id: opt_str(obj, "productId", ctx)?,
-        transaction_id: opt_str(obj, "transactionId", ctx)?,
-        invoice_id: opt_str(obj, "invoiceId", ctx)?,
-        subscription_id: opt_str(obj, "subscriptionId", ctx)?,
-        billing_reason: opt_str(obj, "billingReason", ctx)?,
-        seat_count: opt_u64(obj, "seatCount", ctx)?,
-        seat_delta: opt_i64(obj, "seatDelta", ctx)?,
-        active_seat_count: opt_u64(obj, "activeSeatCount", ctx)?,
-        price_id: opt_str(obj, "priceId", ctx)?,
-        unit_amount: opt_u64(obj, "unitAmount", ctx)?,
-        currency: opt_str(obj, "currency", ctx)?,
-        interval: opt_str(obj, "interval", ctx)?,
-        interval_count: opt_u64(obj, "intervalCount", ctx)?,
-        total_amount: opt_u64(obj, "totalAmount", ctx)?,
-        total_currency: opt_str(obj, "totalCurrency", ctx)?,
-        period_starts_at: opt_str(obj, "periodStartsAt", ctx)?,
-        period_ends_at: opt_str(obj, "periodEndsAt", ctx)?,
-    })
+        occurred_at: r.req_str("occurredAt"),
+        product_id: r.opt_str("productId"),
+        transaction_id: r.opt_str("transactionId"),
+        invoice_id: r.opt_str("invoiceId"),
+        subscription_id: r.opt_str("subscriptionId"),
+        billing_reason: r.opt_str("billingReason"),
+        seat_count: r.opt_u64("seatCount"),
+        seat_delta: r.opt_i64("seatDelta"),
+        active_seat_count: r.opt_u64("activeSeatCount"),
+        price_id: r.opt_str("priceId"),
+        unit_amount: r.opt_u64("unitAmount"),
+        currency: r.opt_str("currency"),
+        interval: r.opt_str("interval"),
+        interval_count: r.opt_u64("intervalCount"),
+        total_amount: r.opt_u64("totalAmount"),
+        total_currency: r.opt_str("totalCurrency"),
+        period_starts_at: r.opt_str("periodStartsAt"),
+        period_ends_at: r.opt_str("periodEndsAt"),
+    };
+    r.finish(rec)
 }
 
 pub(super) fn parse_native_eligibility(
@@ -185,16 +189,18 @@ pub(super) fn parse_stripe_options(value: &Value) -> Result<Vec<StripeSyncOption
         if seat_limit == 0 {
             return Err(SyncError::protocol("Stripe option seatLimit must be >= 1"));
         }
-        out.push(StripeSyncOption {
+        let mut r = JsonObjReader::new(obj, ctx);
+        let opt = StripeSyncOption {
             tier_id,
             seat_limit,
-            price_id: req_non_empty_str(obj, "priceId", ctx)?,
-            product_name: req_non_empty_str(obj, "productName", ctx)?,
-            currency: req_non_empty_str(obj, "currency", ctx)?,
-            unit_amount: opt_i64(obj, "unitAmount", ctx)?,
-            interval: opt_str(obj, "interval", ctx)?,
-            interval_count: opt_u64(obj, "intervalCount", ctx)?,
-        });
+            price_id: r.req_non_empty_str("priceId"),
+            product_name: r.req_non_empty_str("productName"),
+            currency: r.req_non_empty_str("currency"),
+            unit_amount: r.opt_i64("unitAmount"),
+            interval: r.opt_str("interval"),
+            interval_count: r.opt_u64("intervalCount"),
+        };
+        out.push(r.finish(opt)?);
     }
     Ok(out)
 }

@@ -20,6 +20,7 @@ use super::session::DocumentSession;
 use super::session_ops::apply_edit_to_doc;
 use super::session_ops_validate::collect_removed_attachment_slots;
 use super::session_persist::{create_and_persist_session, load_existing_session_parts};
+use super::session_refresh::DeltaPersistResult;
 use super::session_state::{DocumentSessionStateEvent, transition_session_lifecycle};
 use super::session_types::{
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionSnapshot,
@@ -43,6 +44,13 @@ pub struct ApplySessionEditRequest<'a> {
     pub base_version: Option<&'a str>,
     /// ISO-8601 timestamp for persisted history/projection metadata.
     pub now_iso: &'a str,
+}
+
+/// Persisted delta staged inside a remote-purge savepoint awaiting commit
+/// confirmation before updating in-memory session lifecycle state.
+pub(crate) struct StagedPurgeSessionPersist {
+    local_id: String,
+    result: DeltaPersistResult,
 }
 
 /// Manages open in-memory [`DocumentSession`] instances keyed by `local_id`,
@@ -142,6 +150,43 @@ impl DocumentSessionManager {
             self.sessions.remove(&local_id);
         }
         failures
+    }
+
+    /// Stages any unsaved in-memory edits on an open session matching
+    /// `(app_kind, local_id)` into `tx` so a verified remote purge detaches the
+    /// edits into Recovery instead of wiping them.
+    pub(crate) fn stage_dirty_for_purge_in_tx<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &mut self,
+        tx: &mut S,
+        rng: &mut R,
+        app_kind: &str,
+        local_id: &str,
+        now_iso: &str,
+    ) -> Result<Option<StagedPurgeSessionPersist>, EditingError> {
+        let Some(session) = self.sessions.get_mut(local_id) else {
+            return Ok(None);
+        };
+        if session.app_kind() != app_kind || !session.unsaved_local_edits() {
+            return Ok(None);
+        }
+        Ok(session
+            .stage_dirty_for_purge_in_tx(tx, rng, now_iso)?
+            .map(|result| StagedPurgeSessionPersist {
+                local_id: local_id.to_owned(),
+                result,
+            }))
+    }
+
+    /// Commits staged in-memory lifecycle updates after the remote-purge
+    /// savepoint commits, and refreshes the session against its Recovery row.
+    pub(crate) fn commit_staged_purge_persist<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        staged: StagedPurgeSessionPersist,
+    ) {
+        if let Some(session) = self.sessions.get_mut(&staged.local_id) {
+            session.finish_staged_purge_persist(storage, staged.result);
+        }
     }
 
     /// Opens an existing document into memory (refreshing an already-open
@@ -268,20 +313,20 @@ impl DocumentSessionManager {
         collect_removed_attachment_slots(req.edit, &mut removed_slots);
         let previously_live_removed: Vec<String> =
             if !removed_slots.is_empty() && session.document_id().is_some() {
-                let pending_slot_ids = tearleads_core::canonical::collect_btree_set(
+                let pending_slot_ids = tearleads_core::canonical::StringSet::from_iter(
                     list_pending_attachments(storage, req.local_id)
                         .unwrap_or_default()
                         .into_iter()
                         .map(|p| p.slot_id),
                 );
-                let live_before = tearleads_core::canonical::collect_btree_set(
+                let live_before = tearleads_core::canonical::StringSet::from_iter(
                     list_document_attachments(&session.doc)
                         .into_iter()
                         .map(|s| s.slot_id),
                 );
                 removed_slots
                     .iter()
-                    .filter(|s| live_before.contains(*s) && !pending_slot_ids.contains(*s))
+                    .filter(|s| live_before.contains(s) && !pending_slot_ids.contains(s))
                     .cloned()
                     .collect()
             } else {

@@ -1,11 +1,9 @@
 //! Structured hybrid search (`searchDocuments`) for `tearleads-engine-wasm`.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::DocumentProjectionRecord;
 use tearleads_client::repos::search::{search_containers_hybrid, search_documents_hybrid};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 use crate::commands_queries::{
@@ -81,7 +79,7 @@ const fn search_doc_order_sql(key: SearchSortKeyCore, dir: SearchSortDirCore) ->
 }
 
 fn build_doc_filter_sql(
-    allowed_containers: Option<&BTreeSet<String>>,
+    allowed_containers: Option<&StringSet>,
     document_kinds: Option<&[String]>,
 ) -> (String, Vec<SqlValue>, bool) {
     let mut clauses = vec!["document_kind <> ?1".to_owned()];
@@ -115,9 +113,9 @@ struct PagedDocRows {
 fn query_empty_docs_paged_sql<S: StoragePort + ?Sized>(
     storage: &mut S,
     input: &SearchDocumentsCoreInput<'_>,
-    allowed_containers: Option<&BTreeSet<String>>,
+    allowed_containers: Option<&StringSet>,
 ) -> Result<Option<PagedDocRows>, (&'static str, String)> {
-    if allowed_containers.is_some_and(BTreeSet::is_empty)
+    if allowed_containers.is_some_and(StringSet::is_empty)
         || input.document_kinds.is_some_and(<[String]>::is_empty)
     {
         return Ok(Some(PagedDocRows {
@@ -247,12 +245,12 @@ struct SearchCandidate {
 fn collect_matching_doc_items<S: StoragePort + ?Sized>(
     storage: &mut S,
     input: &SearchDocumentsCoreInput<'_>,
-    allowed_containers: Option<&BTreeSet<String>>,
+    allowed_containers: Option<&StringSet>,
     items: &mut Vec<SearchCandidate>,
 ) -> Result<(), (&'static str, String)> {
     let (query, allow_empty_query, document_kinds) =
         (input.query, input.allow_empty_query, input.document_kinds);
-    if allowed_containers.is_some_and(BTreeSet::is_empty)
+    if allowed_containers.is_some_and(StringSet::is_empty)
         || document_kinds.is_some_and(<[String]>::is_empty)
     {
         return Ok(());

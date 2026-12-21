@@ -2,9 +2,8 @@
 //! `container_metadata_revalidations`, `dormant_container_metadata`, and
 //! `dormant_metadata_sweep_requests`.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlRow, SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 pub use super::dormant_metadata::{
     DormantContainerMetadata, DormantMetadataSweepRequest, claim_dormant_metadata_sweep_attempt,
@@ -109,12 +108,12 @@ pub fn hold_container_document_tombstones<S: StoragePort + ?Sized>(
         return Ok(0);
     }
     run_in_savepoint(storage, "hold_doc_tombstones", |tx| {
-        let doc_ids: Vec<String> = tearleads_core::canonical::collect_btree_set(
+        let doc_ids: Vec<String> = tearleads_core::canonical::StringSet::from_iter(
             entries.iter().map(|e| e.document_id.clone()),
         )
         .into_iter()
         .collect();
-        let mut protected = BTreeSet::new();
+        let mut protected = StringSet::new();
         for chunk in doc_ids.chunks(SQLITE_IN_BATCH_SIZE) {
             let placeholders = in_placeholders(2, chunk.len());
             let mut bindings = Vec::with_capacity(1 + chunk.len());

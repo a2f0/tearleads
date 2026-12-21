@@ -16,13 +16,20 @@ export interface WriteQueueEntryCapabilities {
   readonly canSaveCopy: boolean;
 }
 
-export const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
-  "folder_place_changed",
-  "folder_role_refuted",
-  "foreign_container_create",
-  "foreign_document_create",
-  "remotely_purged",
-]);
+export function isNonRetryableRefusal(code: SyncRefusalCode): boolean {
+  switch (code) {
+    case "carried_rekey_limit_reached":
+    case "folder_place_changed":
+    case "folder_role_refuted":
+    case "foreign_container_create":
+    case "foreign_document_create":
+    case "path_too_deep":
+    case "remotely_purged":
+      return true;
+    default:
+      return false;
+  }
+}
 
 const TRANSIENT_CREATE_HOLDS: ReadonlySet<SyncRefusalCode> = new Set([
   "awaiting_parent_listing",
@@ -96,7 +103,7 @@ export function resolveWriteQueueEntryCapabilities(params: {
     canDiscardBlockedContainerCreate:
       isContainer &&
       (item.remoteId === null || codes.has("foreign_container_create")) &&
-      hasTerminalCreateFailure(item),
+      (hasTerminalCreateFailure(item) || item.heldPlace !== undefined),
     canDiscardLocalCopy:
       isDocument &&
       (item.containerId === null ||
@@ -112,7 +119,7 @@ export function resolveWriteQueueEntryCapabilities(params: {
     canEnableTwoFactor: codes.has("two_factor_required"),
     canOpenBilling: billingBlocked || codes.has("billing_paused"),
     canRetry:
-      !Array.from(codes).some((code) => NON_RETRYABLE_REFUSALS.has(code)) &&
+      !Array.from(codes).some(isNonRetryableRefusal) &&
       !(
         isContainer &&
         item.operations.some(

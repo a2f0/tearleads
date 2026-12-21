@@ -1,7 +1,6 @@
 //! Streaming `.tbu` v19 binary archive encoder matching
 //! `packages/client-sdk/src/data/backup/backupStreamEncoder.ts`.
 
-use serde_json::json;
 use tearleads_client::backup::header::{
     BACKUP_FORMAT_VERSION, BACKUP_IV_BYTES, BACKUP_SALT_BYTES, encode_backup_file_header,
 };
@@ -180,14 +179,14 @@ where
         drop(blob_ref);
     }
 
-    let end_json = json!({
+    let end_json = crate::json_obj! {
         "blobBytes": summary.blob_bytes,
         "blobCount": summary.blob_count,
         "chunkCount": u64::from(enc.chunk_index) + 1,
         "missingBlobCount": summary.missing_blob_count,
         "rowCount": summary.row_count,
         "tableCount": summary.table_count,
-    });
+    };
     enc.write_json_chunk(BACKUP_CHUNK_END, &end_json)?;
     Ok((manifest, enc.bytes_written))
 }

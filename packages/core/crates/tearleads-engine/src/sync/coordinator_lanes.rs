@@ -222,7 +222,7 @@ impl SyncLaneScheduler {
 
     /// Removes any queued non-running `ContainerParent` or `ContainerDocuments`
     /// lanes targeting a container ID in `deleted_ids`.
-    pub fn cancel_container_lanes(&mut self, deleted_ids: &std::collections::BTreeSet<String>) {
+    pub fn cancel_container_lanes(&mut self, deleted_ids: &tearleads_core::canonical::StringSet) {
         self.lanes.retain(|_, lane| {
             if lane.is_running() {
                 return true;

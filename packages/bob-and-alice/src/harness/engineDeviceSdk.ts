@@ -1,5 +1,6 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import {
+  bindEngineDeferredEnrollmentRetry,
   bindEngineKeyRotation,
   bindEngineSessionRenewal,
   bindEngineSessionRoot,
@@ -116,8 +117,14 @@ export function assembleEngineSdk(input: {
   const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
     apiBaseUrl: origin,
   });
+  const unbindEnrollmentRetry = bindEngineDeferredEnrollmentRetry(
+    engine,
+    shell,
+    { apiBaseUrl: origin },
+  );
 
   const dispose = () => {
+    unbindEnrollmentRetry();
     unbindKeyRotation();
     unbindRenewal();
     unbindRoot();

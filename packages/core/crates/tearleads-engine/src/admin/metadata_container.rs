@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -57,7 +57,7 @@ fn metadata_container_state<'a>(
         (&directory.admin_group_id, "admin"),
         (&directory.member_group_id, "read"),
     ]
-    .map(|(id, level)| json!({ "subjectType": "group", "subjectId": id, "accessLevel": level }));
+    .map(|(id, level)| crate::json_obj! { "subjectType": "group", "subjectId": id, "accessLevel": level });
     let grants = state.get("directGrants").and_then(Value::as_array);
     if !grants.is_some_and(|g| g.len() == readers.len() && readers.iter().all(|r| g.contains(r))) {
         return Err(SyncError::protocol(

@@ -147,10 +147,10 @@ export async function getEngineTwoFactorStatus(
   }
 }
 
-export async function beginEngineTwoFactorSetup(
-  client: EngineClient,
-  tearleads: Tearleads,
-): Promise<EngineTwoFactorSetupResult> {
+function requireTwoFactorRootSigningKeys(tearleads: Tearleads): {
+  readonly rootSigningPublicKeyBase64: string;
+  readonly rootSigningSecretKeyBase64: string;
+} {
   const signingKeyPair = tearleads.identity.signingKeyPair;
   if (!signingKeyPair) {
     throw new TwoFactorRequestError(
@@ -159,17 +159,30 @@ export async function beginEngineTwoFactorSetup(
       403,
     );
   }
+  return {
+    rootSigningPublicKeyBase64: bytesToBase64(signingKeyPair.signingPublicKey),
+    rootSigningSecretKeyBase64: bytesToBase64(signingKeyPair.signingPrivateKey),
+  };
+}
+
+function parseRecoveryCodes(data: Readonly<Record<string, unknown>>): string[] {
+  const recoveryCodes = readRecordField(data, "recoveryCodes");
+  return Array.isArray(recoveryCodes)
+    ? recoveryCodes.filter((c): c is string => typeof c === "string")
+    : [];
+}
+
+export async function beginEngineTwoFactorSetup(
+  client: EngineClient,
+  tearleads: Tearleads,
+): Promise<EngineTwoFactorSetupResult> {
+  const rootSigningKeys = requireTwoFactorRootSigningKeys(tearleads);
   const claimToken = generateEngineClaimToken();
   try {
     const data = await runEngineRemoteAuthWorkflow(client, {
       claimToken,
       operation: "twoFactorSetup",
-      rootSigningPublicKeyBase64: bytesToBase64(
-        signingKeyPair.signingPublicKey,
-      ),
-      rootSigningSecretKeyBase64: bytesToBase64(
-        signingKeyPair.signingPrivateKey,
-      ),
+      ...rootSigningKeys,
     });
     return {
       setup: {
@@ -194,26 +207,14 @@ export async function enableEngineTwoFactor(
     readonly setupChallenge: string;
   },
 ): Promise<string[]> {
-  const signingKeyPair = tearleads.identity.signingKeyPair;
-  if (!signingKeyPair) {
-    throw new TwoFactorRequestError(
-      "Two-factor setup requires the account root signing key.",
-      "two_factor_root_key_required",
-      403,
-    );
-  }
+  const rootSigningKeys = requireTwoFactorRootSigningKeys(tearleads);
   const claimToken = generateEngineClaimToken();
   try {
     const data = await runEngineRemoteAuthWorkflow(client, {
       claimToken,
       operation: "twoFactorEnable",
       rememberDevice: input.rememberDevice,
-      rootSigningPublicKeyBase64: bytesToBase64(
-        signingKeyPair.signingPublicKey,
-      ),
-      rootSigningSecretKeyBase64: bytesToBase64(
-        signingKeyPair.signingPrivateKey,
-      ),
+      ...rootSigningKeys,
       setupChallenge: input.setupChallenge,
       totpCode: input.code,
     });
@@ -224,10 +225,13 @@ export async function enableEngineTwoFactor(
       tearleads.session.setContext({ twoFactorDeviceToken: deviceToken });
     }
     notifyTwoFactorCache(client);
-    const recoveryCodes = readRecordField(data, "recoveryCodes");
-    return Array.isArray(recoveryCodes)
-      ? recoveryCodes.filter((c): c is string => typeof c === "string")
-      : [];
+    // Turning on two-factor verifies the live session in place (no credential
+    // reinstall needed), so wake any folder writes parked behind
+    // `two_factor_required` and clear lane backoff now.
+    void client
+      .dispatch({ method: "syncNow", resetBackoff: true })
+      .catch(() => undefined);
+    return parseRecoveryCodes(data);
   } catch (error: unknown) {
     mapTwoFactorWorkflowError(error);
   }
@@ -264,10 +268,7 @@ export async function regenerateEngineTwoFactorRecoveryCodes(
       operation: "twoFactorRegenerateRecoveryCodes",
     });
     notifyTwoFactorCache(client);
-    const recoveryCodes = readRecordField(data, "recoveryCodes");
-    return Array.isArray(recoveryCodes)
-      ? recoveryCodes.filter((c): c is string => typeof c === "string")
-      : [];
+    return parseRecoveryCodes(data);
   } catch (error: unknown) {
     mapTwoFactorWorkflowError(error);
   }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
+  type CompletedDownloadItem,
   type ContainerDocumentQueries,
   createDomainScope,
   type PendingDownloadQueueItem,
@@ -20,7 +21,6 @@ import {
 import type { ReactNode } from "react";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
-import { recordAppDomainDownloadCompleted } from "../../../../providers/sdk/domainDownloadHistory";
 import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import {
   type ExplorerDownloadDestinations,
@@ -41,9 +41,11 @@ let retryDownload = async (input: RetryDocumentDownloadInput) => {
 let tearleadsSpy: ReturnType<typeof spyOn> | null = null;
 let engineClientSpy: ReturnType<typeof spyOn> | null = null;
 let mockEngine = createMockEngineClient();
+let completedDownloads: CompletedDownloadItem[] = [];
 
 beforeEach(() => {
   retries = [];
+  completedDownloads = [];
   retryDownload = async (input) => {
     retries.push(input);
     return true;
@@ -52,6 +54,14 @@ beforeEach(() => {
     dispatch: (cmd) => {
       if (cmd.method === "syncNow") {
         return { kind: "ok" };
+      }
+      if (cmd.method === "listDownloadHistory") {
+        return { items: [...completedDownloads], kind: "downloadHistory" };
+      }
+      if (cmd.method === "clearDownloadHistory") {
+        const cleared = completedDownloads.length > 0;
+        completedDownloads = [];
+        return { cleared, kind: "downloadHistoryCleared" };
       }
       return undefined;
     },
@@ -262,7 +272,7 @@ test("Downloads lists first file downloads, retries each document once, and keep
   const completeSawDownloads = () => {
     for (const item of items) {
       if (item.objectKind === "attachment" && item.localId === "saw") {
-        recordAppDomainDownloadCompleted(domainScope, {
+        completedDownloads.unshift({
           ...saw,
           blobId: null,
           containerId: "garage",
@@ -412,7 +422,11 @@ test("Downloads reads nothing into the shared queue while the database is closed
   await act(async () => {
     await Promise.resolve();
   });
-  // A failure here would reach the tray's popover through the store.
+  // A failure here would reach the tray's popover through the store, and the
+  // engine's download history must not be queried while closed either.
   expect(reads).toBe(0);
+  expect(
+    mockEngine.dispatched.filter((cmd) => cmd.method === "listDownloadHistory"),
+  ).toHaveLength(0);
   expect(view.queryByText("Database is locked")).toBeNull();
 });

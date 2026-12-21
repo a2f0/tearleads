@@ -75,6 +75,7 @@ impl Name {
             crypto: &PureRustBulkCrypto,
             rng: &mut TestRng(random),
             held_citations: &mut HeldProjectionCitations::default(),
+            editing_sessions: None,
             env: StepHttpEnv {
                 api_origin: "https://api.tearleads.test",
                 bearer_token: None,

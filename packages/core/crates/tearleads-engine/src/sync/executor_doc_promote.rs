@@ -17,7 +17,6 @@ use tearleads_client::repos::verified_manifests::{
 
 use crate::auth::derive_stable_document_id;
 use crate::blobs::PureRustBulkCrypto;
-use serde_json::json;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
@@ -234,7 +233,7 @@ where
     if let (Some(s), Some(obj)) = (&seed, plan.request.as_object_mut()) {
         obj.insert(
             "initialSync".to_owned(),
-            json!({ "outgoingUpdates": [s.wire_json] }),
+            crate::json_obj! { "outgoingUpdates": crate::json_arr![&s.wire_json] },
         );
     }
     let served_str = serde_json::to_string(&plan.served_bundle)

@@ -27,6 +27,7 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     members,
     openGroupRoute,
     orgManagerActions,
+    profileDisplayNamesByUserId,
     refreshDirectoryAndGroups,
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail,
@@ -235,9 +236,13 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     setMutating,
   });
   const revokeGrant = useOrgManagerRevokeGrant({
+    currentUserId: appData.auth.userId,
+    directory,
+    groups,
     isOperationActive,
     organizationId: appData.auth.organizationId,
     orgManagerActions,
+    profileDisplayNamesByUserId,
     setError,
     setGrants,
     setGroupContainers,

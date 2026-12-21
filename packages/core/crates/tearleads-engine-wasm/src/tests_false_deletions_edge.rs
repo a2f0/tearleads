@@ -1,9 +1,8 @@
 //! Multi-organization starvation resistance, lane-failure gating, and signer-warmup refusals.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::repos::documents::upsert_document;
 use tearleads_client::repos::org_ops::write_org_sync_pause_change;
+use tearleads_core::canonical::StringSet;
 
 use super::*;
 
@@ -59,7 +58,7 @@ fn a_paused_earlier_organization_does_not_starve_the_users_organization() {
     let mut device = Device::with_synced_note();
     device.record_deletion(FOREIGN_ORG, false);
     plant_earlier_org_head(&device);
-    let paused = BTreeSet::from([EARLIER_ORG.to_owned()]);
+    let paused = StringSet::from([EARLIER_ORG.to_owned()]);
     write_org_sync_pause_change(
         &mut device.storage(),
         &paused,
@@ -177,7 +176,7 @@ fn seed_paused_metadata_contradiction(device: &Device, meta_doc: &str) {
         updated_at: NOW.to_owned(),
     };
     let _ = record_document_purge_checkpoint(&mut storage, &deletion).unwrap();
-    let paused = BTreeSet::from([EARLIER_ORG.to_owned()]);
+    let paused = StringSet::from([EARLIER_ORG.to_owned()]);
     write_org_sync_pause_change(&mut storage, &paused, &[EARLIER_ORG.to_owned()], &[]).unwrap();
 }
 
@@ -237,7 +236,10 @@ fn a_metadata_document_sync_respects_paused_and_unsettled_orgs() {
             .as_mut()
             .unwrap()
             .engine
-            .load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
+            .load_organization_pauses(
+                StringSet::new(),
+                tearleads_core::canonical::StringMap::new(),
+            );
         device.serve();
         assert_eq!(device.checks(), 1, "is_kept={is_kept} {:?}", device.paths());
         assert!(

@@ -5,7 +5,8 @@
 //! server could make it delete a document with a proof of its own making. The
 //! document is true where the user founded the organization: no server can sign that.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
@@ -334,7 +335,7 @@ pub enum DeletionCheckOutcome {
 /// proves the deletion false.
 pub(super) struct CheckDeletionsStep {
     remaining: VecDeque<String>,
-    active: Option<(String, GroupPolicyWarmupStep, BTreeSet<String>)>,
+    active: Option<(String, GroupPolicyWarmupStep, StringSet)>,
     settled_any: bool,
     unsettled_orgs: Vec<String>,
     deferred_err: Option<SyncError>,
@@ -361,7 +362,7 @@ impl CheckDeletionsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<DeletionCheckOutcome>, SyncError> {
         let own_id = deps.exec.author().signer_user_id.clone();
         loop {

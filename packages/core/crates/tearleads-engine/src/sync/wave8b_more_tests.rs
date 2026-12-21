@@ -9,8 +9,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
@@ -23,6 +21,7 @@ use tearleads_client::repos::intents::upsert_local_intent;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -122,7 +121,7 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     let mut exec = DefaultSyncLaneExecutor::new(actor.author, actor.caller_keys, "note", 21);
     let mut rng = TestRng(0x94);
     let mut held = HeldProjectionCitations::default();
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
 
     // All fresh -> MUST skip GET /documents/doc-up/attachments and initiate multipart directly.
     let mut deps = sec_deps(&mut exec, &mut db, Some(&mut blobs), &mut rng, &mut held);
@@ -200,7 +199,7 @@ fn projection_batch_targets_verify_container_batch_and_container_metadata() {
     )
     .unwrap();
     let mut held = HeldProjectionCitations::default();
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
 
     // 1) ContainerBatch: valid primary + valid extra + tampered extra -> valid cached, tampered dropped.

@@ -1,8 +1,6 @@
 //! Scope loading and deterministic HKDF replacement-ID derivation for
 //! [`super::remote_reset::clear_remote_sync_state`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
@@ -124,7 +122,7 @@ pub(super) fn col_i64(row: &SqlRow, col: &str) -> Option<i64> {
 }
 
 pub(super) fn is_remote_reset_sync_cursor(
-    container_ids: &BTreeSet<String>,
+    container_ids: &StringSet,
     lane_kind: &str,
     lane_id: &str,
 ) -> bool {
@@ -152,7 +150,7 @@ fn load_container_scope<S: StoragePort + ?Sized>(
         bindings: vec![SqlValue::Text(organization_id.to_owned())],
     })?;
     let mut container_rows = Vec::with_capacity(live.rows.len());
-    let mut id_set = BTreeSet::new();
+    let mut id_set = StringSet::new();
     for row in &live.rows {
         if let Some(id) = col_text(row, "id").filter(|s| !s.is_empty()) {
             let parent_id = col_text(row, "parent_id").filter(|s| !s.is_empty());
@@ -183,14 +181,14 @@ struct LoadedDocumentScope {
 fn load_document_scope<S: StoragePort + ?Sized>(
     tx: &mut S,
     organization_id: &str,
-    container_id_set: &BTreeSet<String>,
+    container_id_set: &StringSet,
 ) -> Result<LoadedDocumentScope, SyncError> {
     let placements = tx.exec(&SqlQuery {
         sql: r#"SELECT "container_id", "document_id" FROM "document_container_projection""#
             .to_owned(),
         bindings: Vec::new(),
     })?;
-    let mut linked_doc_ids = BTreeSet::new();
+    let mut linked_doc_ids = StringSet::new();
     for row in &placements.rows {
         if let (Some(cid), Some(did)) =
             (col_text(row, "container_id"), col_text(row, "document_id"))
@@ -204,7 +202,7 @@ fn load_document_scope<S: StoragePort + ?Sized>(
             .to_owned(),
         bindings: Vec::new(),
     })?;
-    let mut projected_local_ids = BTreeSet::new();
+    let mut projected_local_ids = StringSet::new();
     let mut proj_containers_all: StringMap<Option<String>> = StringMap::new();
     for row in &projections.rows {
         let Some(local_id) = col_text(row, "local_id").filter(|s| !s.is_empty()) else {
@@ -229,8 +227,8 @@ fn load_document_scope<S: StoragePort + ?Sized>(
         bindings: Vec::new(),
     })?;
     let mut document_rows = Vec::new();
-    let mut local_id_set = BTreeSet::new();
-    let mut old_doc_set = BTreeSet::new();
+    let mut local_id_set = StringSet::new();
+    let mut old_doc_set = StringSet::new();
     for row in &docs.rows {
         let (Some(app_kind), Some(local_id)) =
             (col_text(row, "app_kind"), col_text(row, "local_id"))
@@ -394,11 +392,12 @@ pub(super) fn load_remote_sync_state_snapshot<S: StoragePort + ?Sized>(
     organization_id: &str,
 ) -> Result<RemoteSyncStateSnapshot, SyncError> {
     let (container_ids, container_rows) = load_container_scope(tx, organization_id)?;
-    let container_id_set: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(container_ids.iter().cloned());
+    let container_id_set: StringSet =
+        tearleads_core::canonical::StringSet::from_iter(container_ids.iter().cloned());
     let doc_scope = load_document_scope(tx, organization_id, &container_id_set)?;
-    let doc_local_set: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(doc_scope.document_local_ids.iter().cloned());
+    let doc_local_set: StringSet = tearleads_core::canonical::StringSet::from_iter(
+        doc_scope.document_local_ids.iter().cloned(),
+    );
     let (cleared_principal_policy_count, principal_keys) =
         load_principal_scope(tx, organization_id)?;
 

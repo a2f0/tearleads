@@ -1,9 +1,7 @@
 //! Pure comparison between adjacent document history snapshots
 //! (`documentHistoryChange.ts`).
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::crdt::document_shape::{DocumentAttachment, DocumentRow};
 use crate::projectors::DocumentFieldValidationIssue;
@@ -158,7 +156,7 @@ fn compare_text_change(before: &str, after: &str) -> Option<DocumentHistoryTextC
 }
 
 fn changed_keys(before: &StringMap<String>, after: &StringMap<String>) -> Vec<String> {
-    let mut keys = BTreeSet::new();
+    let mut keys = StringSet::new();
     for key in before.keys().chain(after.keys()) {
         if before.get(key) != after.get(key) {
             keys.insert(key.clone());
@@ -173,8 +171,8 @@ fn compare_rows(before: &[DocumentRow], after: &[DocumentRow]) -> DocumentHistor
     for row in before {
         before_by_id.insert(row.id.clone(), row);
     }
-    let after_ids: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(after.iter().map(|r| r.id.clone()));
+    let after_ids: StringSet =
+        tearleads_core::canonical::StringSet::from_iter(after.iter().map(|r| r.id.clone()));
     let mut added = Vec::new();
     let mut changed = Vec::new();
     for row in after {
@@ -219,8 +217,8 @@ fn compare_attachments(
     for att in before {
         before_by_slot.insert(att.slot_id.clone(), att);
     }
-    let after_slots: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(after.iter().map(|a| a.slot_id.clone()));
+    let after_slots: StringSet =
+        tearleads_core::canonical::StringSet::from_iter(after.iter().map(|a| a.slot_id.clone()));
     let mut added = Vec::new();
     let mut replaced = Vec::new();
     for att in after {

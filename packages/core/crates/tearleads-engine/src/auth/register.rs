@@ -4,13 +4,9 @@
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::hash::sha256_bytes;
-use zeroize::Zeroizing;
 
 use super::derive_registration_organization_id;
-use super::device_keys::{
-    AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, author_user_device_state,
-    generate_user_device_keys,
-};
+use super::device_enrollment::author_genesis_device_state;
 pub(super) use super::register_bundle::{FoundingOrgBundle, build_founding_organization_bundle};
 pub use super::register_org_create::{
     ProvisionOrganizationInput, ProvisionedOrganization, provision_organization,
@@ -70,35 +66,14 @@ where
     let root_signing_fp = hex_lower(&sha256_bytes(&input.root_keys.signing_public_key));
     let signer_device_id = format!("signing-key:{root_signing_fp}");
 
-    let device_keys = generate_user_device_keys(rng)?;
-    let mut epoch1_secret = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *epoch1_secret)?;
-    let add_spec = AuthoredDeviceSpec {
-        device_id: &device_keys.device_id,
-        signing_public_key: &device_keys.signing_public_key,
-        encapsulation_public_key: &device_keys.encapsulation_public_key,
-        label: input.device_label,
-        descriptor: input.device_descriptor,
-    };
-    let empty_labels = tearleads_core::canonical::StringMap::new();
-    let genesis_device = author_user_device_state(
+    let genesis_device = author_genesis_device_state(
         crypto,
         rng,
-        &AuthorDeviceStateInput {
-            user_id: &user_id,
-            root_signing_public_key: &input.root_keys.signing_public_key,
-            root_recovery_public_key: &input.root_keys.recovery_public_key,
-            previous: None,
-            add_devices: &[add_spec],
-            remove_device_ids: &[],
-            update_device_labels: &empty_labels,
-            update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
-            key_epoch_secrets: &[*epoch1_secret],
-            signer: DeviceStateSigner::Root {
-                signing_secret_key: &input.root_keys.signing_secret_key,
-            },
-            signed_at: input.now_iso,
-        },
+        &user_id,
+        input.root_keys,
+        input.device_label,
+        input.device_descriptor,
+        input.now_iso,
     )?;
 
     let api_origin = client.api_origin().to_owned();
@@ -112,9 +87,9 @@ where
         signer_signing_secret_key: &input.root_keys.signing_secret_key,
         signer_key_fingerprint: &root_signing_fp,
         signer_device_id: &signer_device_id,
-        user_device_state_hash: &genesis_device.state_hash,
+        user_device_state_hash: &genesis_device.bundle.state_hash,
         user_key_epoch: 1,
-        user_epoch_secret: &epoch1_secret,
+        user_epoch_secret: &genesis_device.epoch1_secret,
         signed_at: input.now_iso,
     };
 
@@ -135,7 +110,7 @@ where
     let req_body = assemble_registration_request_body(
         &ctx,
         input.accepted_legal_terms_version,
-        &genesis_device.bundle_json,
+        &genesis_device.bundle.bundle_json,
         &bundle.admin_policy,
         &bundle.member_policy,
         &bundle.org_policy,
@@ -186,8 +161,9 @@ where
 
     let containers_to_persist = bundle.containers_to_persist();
     let profile_docs = bundle.profile_docs_to_persist();
-    let mut committed_set =
-        tearleads_core::canonical::collect_btree_set(parsed.committed_update_ids.iter().cloned());
+    let mut committed_set = tearleads_core::canonical::StringSet::from_iter(
+        parsed.committed_update_ids.iter().cloned(),
+    );
     if let Some(sys_arr) = resp
         .get("systemContainers")
         .and_then(serde_json::Value::as_array)
@@ -213,9 +189,7 @@ where
             user_id: &user_id,
             organization_id: &organization_id,
             root_keys: input.root_keys,
-            device_keys: &device_keys,
-            genesis_device_bundle: &genesis_device,
-            user_epoch1_secret: &epoch1_secret,
+            genesis_device: &genesis_device,
             policies: &[
                 &bundle.admin_policy,
                 &bundle.member_policy,
@@ -240,9 +214,9 @@ where
             root_metadata_document_id: bundle.root_meta_doc.document_id,
             organization_metadata_container_id: org_metadata_container_id,
             roster_profile_container_id: bundle.roster_container_id,
-            device_keys,
-            device_chain_state_hash: genesis_device.state_hash,
-            user_key_epoch1_secret: epoch1_secret,
+            device_keys: genesis_device.device_keys,
+            device_chain_state_hash: genesis_device.bundle.state_hash,
+            user_key_epoch1_secret: genesis_device.epoch1_secret,
             login_challenge: parsed.challenge,
             commit_lsn: parsed.commit_lsn,
             commit_lsn_mode: parsed.commit_lsn_mode,

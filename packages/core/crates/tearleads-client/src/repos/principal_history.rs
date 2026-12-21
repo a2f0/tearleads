@@ -2,9 +2,7 @@
 //! `principal_history_prefixes`, `principal_history_stages`, and
 //! `principal_key_envelope_archive`.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -173,7 +171,7 @@ fn load_nodes_with_old_children<S: StoragePort + ?Sized>(
     deduped: &StringMap<&PrincipalHistoryProofNode>,
     root_deltas: &[PrincipalHistoryRootDelta],
 ) -> Result<StringMap<PrincipalHistoryNode>, RepoError> {
-    let mut touched: BTreeSet<String> = BTreeSet::new();
+    let mut touched: StringSet = StringSet::new();
     for node in deduped.values() {
         touched.insert(node.hash.clone());
         touched.insert(node.left_hash.clone());
@@ -187,7 +185,7 @@ fn load_nodes_with_old_children<S: StoragePort + ?Sized>(
     let touched_vec: Vec<String> = touched.into_iter().collect();
     let mut state = load_nodes_by_hashes(tx, scope_id, &touched_vec)?;
 
-    let mut old_children = BTreeSet::new();
+    let mut old_children = StringSet::new();
     for (hash, next_node) in deduped {
         if let Some(prev) = state.get(hash)
             && (prev.left_hash.as_deref() != Some(next_node.left_hash.as_str())
@@ -237,7 +235,7 @@ pub fn write_principal_history_nodes<S: StoragePort + ?Sized>(
         }
         let mut state = load_nodes_with_old_children(tx, scope_id, &deduped, root_deltas)?;
 
-        let mut dirty = BTreeSet::new();
+        let mut dirty = StringSet::new();
         let mut child_deltas: Vec<(String, i64)> = Vec::new();
         for (hash, next_node) in &deduped {
             let prev = state.get(hash).cloned();
@@ -312,7 +310,7 @@ pub fn write_principal_history_nodes<S: StoragePort + ?Sized>(
 
 fn apply_in_memory_delta(
     state: &mut StringMap<PrincipalHistoryNode>,
-    dirty: &mut BTreeSet<String>,
+    dirty: &mut StringSet,
     scope_id: &str,
     organization_id: &str,
     hash: &str,

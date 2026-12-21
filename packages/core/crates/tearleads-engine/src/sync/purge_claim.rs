@@ -1,7 +1,7 @@
 //! What a purge proof claims: the document's head, its folder path, who deleted it,
 //! and the signed history that leads there from what this device has verified.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 use tearleads_core::keying::KeyingVerificationCode;
@@ -14,7 +14,7 @@ use super::http::SyncHttpClient;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::projection_verify_doc_changes::verify_purge_history;
 use super::purge::{
-    CommittedDocumentPurge, DocumentPurgeLocalMode, fetch_document_purge_proof,
+    CommittedDocumentPurge, DirtyPurgeFlush, DocumentPurgeLocalMode, fetch_document_purge_proof,
     verify_and_commit_document_purge_proof_with_mode,
 };
 use super::purge_path::{
@@ -115,7 +115,7 @@ impl PurgeClaim {
     pub(super) fn verified_path(&self) -> Value {
         let current = self.current_path.as_ref().map_or(&[][..], path_of);
         let path = [&self.path.verified, current].concat();
-        json!({ "path": path })
+        crate::json_obj! { "path": path }
     }
 
     /// Verifies what is new here, and commits the purge. The people who signed it and
@@ -135,6 +135,7 @@ impl PurgeClaim {
         app_kind: &str,
         now_iso: &str,
         local_mode: DocumentPurgeLocalMode,
+        flush_dirty_session: Option<&mut DirtyPurgeFlush<'_, S>>,
     ) -> Result<CommittedDocumentPurge, SyncError> {
         let signer_pk = self
             .signer_key(signers)
@@ -158,7 +159,8 @@ impl PurgeClaim {
                 return Err(SyncError::MissingPurgeProof);
             }
         }
-        let named = extract_verified_container_path_json(&json!({ "path": self.path.named }))?;
+        let named =
+            extract_verified_container_path_json(&crate::json_obj! { "path": self.path.named })?;
         let policies = build_optional_policies(groups);
         let grounds = PurgeGrounds {
             head: is_new.then_some(self.head),
@@ -178,6 +180,7 @@ impl PurgeClaim {
             now_iso,
             local_mode,
             &grounds,
+            flush_dirty_session,
         )
     }
 }
@@ -228,6 +231,7 @@ where
             app_kind,
             now_iso,
             mode,
+            None,
         )
         .map_err(refused_as_contradiction)
 }
@@ -247,7 +251,7 @@ fn evidence_of(proof: &Value, head: &PurgeStanding, path: &PathStanding) -> Valu
             "documentManifestContainerPaths",
         );
     } else if !path.has_news() && !path.has_older() {
-        return json!({ "path": path.named });
+        return crate::json_obj! { "path": &path.named };
     }
     take(
         "documentContainerManifestHistory",

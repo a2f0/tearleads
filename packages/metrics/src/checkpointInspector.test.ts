@@ -99,6 +99,41 @@ describe("renderCheckpointInspector", () => {
     );
   });
 
+  test("lists wire waste and route rank shifts against the previous checkpoint", () => {
+    const route = (name: string, statements: number) => ({
+      route: name,
+      requests: 2,
+      statements,
+      lockHoldStatements: 1,
+    });
+    const before = checkpoint(
+      0,
+      {},
+      {
+        rawSnapshot: { canaries: { echoBytes: 200, wsHints: 4 } },
+        topApiRoutes: [route("POST /a", 90), route("POST /b", 50)],
+      },
+    );
+    const after = checkpoint(
+      1,
+      {},
+      {
+        rawSnapshot: { canaries: { echoBytes: 100, wsHints: 4 } },
+        topApiRoutes: [route("POST /b", 70), route("POST /c", 60)],
+      },
+    );
+    const pane = paneOf(renderCheckpointInspector([before, after]), after.key);
+    expect(pane).toContain("<h4>Wire waste</h4>");
+    expect(pane).toContain('<td class="num">-50.0%</td>');
+    expect(pane).toContain("70 stmts · 2 reqs · 1 lock-hold · rank ↑1");
+    expect(pane).toContain("60 stmts · 2 reqs · 1 lock-hold · rank new");
+    const basePane = paneOf(
+      renderCheckpointInspector([before, after]),
+      before.key,
+    );
+    expect(basePane).toContain("90 stmts · 2 reqs · 1 lock-hold<");
+  });
+
   test("renders nothing without checkpoints", () => {
     expect(renderCheckpointInspector([])).toBe("");
   });

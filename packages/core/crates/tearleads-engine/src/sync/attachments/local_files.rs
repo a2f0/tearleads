@@ -1,15 +1,13 @@
 //! Local attachment files. They are named after their content, so the rows of
 //! several notes can name one file.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections,
     upsert_attachment_blob_projection,
 };
 use tearleads_client::repos::documents::is_storage_key_referenced_by_any_attachment;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -121,7 +119,7 @@ fn lost_file_prefix(local_id: &str) -> String {
 }
 
 /// Lets the next pass fetch the lost files of one note once more.
-pub(crate) fn forget_fetched_again(fetched_again: &mut BTreeSet<String>, local_id: &str) {
+pub(crate) fn forget_fetched_again(fetched_again: &mut StringSet, local_id: &str) {
     let prefix = lost_file_prefix(local_id);
     fetched_again.retain(|key| !key.starts_with(&prefix));
 }
@@ -137,7 +135,7 @@ pub(crate) fn list_held_slots<S, B>(
     storage: &mut S,
     mut blob_store: Option<&mut B>,
     local_id: &str,
-    fetched_again: &BTreeSet<String>,
+    fetched_again: &StringSet,
 ) -> Result<HeldSlots, SyncError>
 where
     S: StoragePort + ?Sized,

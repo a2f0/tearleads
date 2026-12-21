@@ -9,10 +9,9 @@
 //! manifest of the target (and its ancestor root for system containers) was
 //! signed by the authenticated session user.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::repos::containers::VerifiedSessionRoot;
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 pub use super::local_root_reconcile_fold::{
@@ -56,7 +55,7 @@ pub(crate) fn trace_create_manifest_bundle<'a>(
     expected_container_id: &str,
 ) -> Result<&'a Value, SyncError> {
     let mut current = head;
-    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut visited: StringSet = StringSet::new();
     for _ in 0..MAX_CREATE_LINEAGE_STEPS {
         let mh = current
             .get("manifestHash")

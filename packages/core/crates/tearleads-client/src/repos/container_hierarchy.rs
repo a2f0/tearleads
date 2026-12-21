@@ -1,9 +1,7 @@
 //! Container hierarchy invariants (cycle freedom, organization scope, and
 //! maximum path depth) shared by local moves and move-intent rollbacks.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
@@ -33,7 +31,7 @@ pub fn ancestor_chain_len(
     by_id: &StringMap<ContainerRecord>,
     start_id: &str,
 ) -> Result<usize, RepoError> {
-    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut visited: StringSet = StringSet::new();
     let mut cursor = Some(start_id);
     let mut len = 0_usize;
     while let Some(cid) = cursor {
@@ -60,7 +58,7 @@ pub fn is_ancestor_or_self(
     potential_ancestor: &str,
     node_id: &str,
 ) -> bool {
-    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut visited: StringSet = StringSet::new();
     let mut cursor = Some(node_id);
     while let Some(cid) = cursor {
         if cid == potential_ancestor {
@@ -86,7 +84,7 @@ pub fn subtree_max_height(by_id: &StringMap<ContainerRecord>, root_id: &str) -> 
         }
     }
     let mut stack = vec![(root_id, 1_usize)];
-    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut visited: StringSet = StringSet::new();
     let mut max_h = 1_usize;
     while let Some((cid, h)) = stack.pop() {
         if !visited.insert(cid.to_owned()) {
@@ -231,7 +229,7 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
 pub fn repoint_unlinked_doc_primary<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
-    removed_containers: &BTreeSet<String>,
+    removed_containers: &StringSet,
     surviving_container_id: &str,
     now_iso: &str,
 ) -> Result<(), RepoError> {

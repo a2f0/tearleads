@@ -1,11 +1,10 @@
 //! Command handlers and tape-driven remote workflow executor for
 //! `deleteContainer`, `purgeContainer`, and `emptyTrash`.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::containers::get_container;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -49,7 +48,7 @@ pub(crate) enum ContainerDeletePurgeSpec {
         required_ancestor_id: Option<String>,
     },
     /// `purgeContainer`, or `emptyTrash` if it keeps its root.
-    PurgeTree(PurgeRun),
+    PurgeTree(Box<PurgeRun>),
     PurgeDocument {
         local_id: String,
         document_id: String,
@@ -98,12 +97,12 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 required_ancestor_id.as_deref(),
                 now_iso,
             )?;
-            json!({
+            tearleads_engine::json_obj! {
                 "mode": "remote",
                 "containerId": out.container_id,
                 "deleted": true,
                 "deletedAt": out.deleted_at,
-            })
+            }
         }
         ContainerDeletePurgeSpec::PurgeTree(run) => {
             let exec = require_executor(executor, spec.operation_name())?;
@@ -119,7 +118,7 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 now_iso,
             )?;
             let left = out.not_reached.as_deref();
-            json!({
+            tearleads_engine::json_obj! {
                 "mode": "remote",
                 "rootContainerId": out.root_container_id,
                 "purgedDocumentCount": out.purged_document_count,
@@ -129,7 +128,7 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 "deletedContainerIds": out.deleted_container_ids,
                 "notReachedCount": left.map_or(0, PurgeSelection::remaining_count),
                 "continuation": left.map(PurgeSelection::continuation),
-            })
+            }
         }
         ContainerDeletePurgeSpec::PurgeDocument {
             local_id,
@@ -149,17 +148,18 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 now_iso,
             )?;
             if let DocumentPurgeOutcome::Purged(committed) = outcome {
-                let evicted = tearleads_core::canonical::collect_btree_set([document_id.clone()]);
+                let evicted =
+                    tearleads_core::canonical::StringSet::from_iter([document_id.clone()]);
                 exec.evict_document_projections(&evicted);
                 purge_local_document_rows(storage, local_id)?;
-                json!({
+                tearleads_engine::json_obj! {
                     "mode": "remote",
                     "documentId": document_id,
                     "purgedAt": committed.purge_checkpoint.updated_at,
                     "reclaimedBlobStorageKeys": committed.reclaimed_blob_storage_keys,
-                })
+                }
             } else {
-                json!({ "mode": "remote", "keptDocumentId": document_id })
+                tearleads_engine::json_obj! { "mode": "remote", "keptDocumentId": document_id }
             }
         }
     };
@@ -172,7 +172,7 @@ pub(crate) fn on_remote_container_delete_purge_committed(
     rt: &mut crate::sync_runtime::WasmSyncRuntime,
     payload: &Value,
 ) {
-    let mut ids = BTreeSet::new();
+    let mut ids = StringSet::new();
     if let Some(cid) = payload.get("containerId").and_then(Value::as_str)
         && !cid.is_empty()
     {
@@ -288,7 +288,7 @@ pub(crate) fn remote_mode_status_json(
     let status = state.sync.as_ref().map_or(Value::Null, |rt| {
         rt.status_json_with_workflow(effects, workflow)
     });
-    json!({ "mode": "remote", "syncStatus": status })
+    serde_json::json!({ "mode": "remote", "syncStatus": status })
 }
 
 #[inline(never)]
@@ -311,7 +311,7 @@ pub(crate) fn delete_container_core<H: EngineHostCallbacks>(
             .map_err(|e| ("invalid_input", e.to_string()))?;
         state.primary_doc_cache.clear();
         if let Some(ref mut rt) = state.sync {
-            let mut ids = BTreeSet::new();
+            let mut ids = StringSet::new();
             ids.insert(container_id.to_owned());
             rt.engine.drop_container_lanes(&ids);
         }
@@ -375,7 +375,7 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
             .map_err(|e| ("invalid_input", e.to_string()))?;
         state.primary_doc_cache.clear();
         if let Some(ref mut rt) = state.sync {
-            let ids = tearleads_core::canonical::collect_btree_set(
+            let ids = tearleads_core::canonical::StringSet::from_iter(
                 out.deleted_container_ids.iter().cloned(),
             );
             rt.engine.drop_container_lanes(&ids);
@@ -383,7 +383,7 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
         return Ok(PurgeContainerOutcome::Local(out));
     };
     let now_ms = host.now_ms();
-    let spec = ContainerDeletePurgeSpec::PurgeTree(PurgeRun::new(selection));
+    let spec = ContainerDeletePurgeSpec::PurgeTree(Box::new(PurgeRun::new(selection)));
     let (effects, workflow) =
         start_delete_purge_tape_raw(host, state, spec, true, "purge/emptyTrash", now_ms)?;
     Ok(PurgeContainerOutcome::Remote { effects, workflow })

@@ -1,13 +1,11 @@
 //! Reads again the users and groups that a key is about to be wrapped for, once
 //! this device or the server is past the state the executor holds of them.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
@@ -308,7 +306,7 @@ pub(super) struct DeferredSignerWarmup {
 pub(super) struct RecipientRefreshStep {
     phase: RefreshPhase,
     /// Users asked for by this read. A later one asks again, as they may have changed.
-    attempted_users: BTreeSet<String>,
+    attempted_users: StringSet,
 }
 
 /// Reads unpinned signers and group policies for descendant folders, holding
@@ -322,7 +320,7 @@ impl DeferredSignerRefreshStep {
         outdated: Vec<ReferencedGroupTarget>,
         referenced: Vec<ReferencedGroupTarget>,
     ) -> Self {
-        let attempted_users = BTreeSet::new();
+        let attempted_users = StringSet::new();
         let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
         Self(RecipientRefreshStep {
             phase: RefreshPhase::Users {
@@ -345,7 +343,7 @@ impl DeferredSignerRefreshStep {
 
 impl RecipientRefreshStep {
     pub(super) fn new(outdated: OutdatedRecipients) -> Self {
-        let attempted_users = BTreeSet::new();
+        let attempted_users = StringSet::new();
         let users = PeerChainWarmupStep::of_all(outdated.users, &attempted_users)
             .with_named_states(outdated.named_states);
         Self {

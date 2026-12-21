@@ -3,8 +3,8 @@
 //! pending upload/bind, removed-slot detach reconciliation, and verified
 //! Loro-driven attachment hydration.
 
-use std::collections::BTreeSet;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
@@ -85,7 +85,7 @@ pub(super) enum FolderKeys {
 pub struct AttachmentSyncStepMachine {
     pub(super) local_id: String,
     pub(super) document_id: String,
-    pub(super) warmed_users: BTreeSet<String>,
+    pub(super) warmed_users: StringSet,
     download_limits: HydrateDownloadLimits,
     pub(super) outgoing: OutgoingWrites,
     completed_downloads: Vec<HydratedAttachmentDownload>,
@@ -108,7 +108,7 @@ impl AttachmentSyncStepMachine {
         Self {
             local_id: local_id.into(),
             document_id: document_id.into(),
-            warmed_users: BTreeSet::new(),
+            warmed_users: StringSet::new(),
             download_limits: HydrateDownloadLimits::default(),
             outgoing: OutgoingWrites::Send,
             completed_downloads: Vec::new(),

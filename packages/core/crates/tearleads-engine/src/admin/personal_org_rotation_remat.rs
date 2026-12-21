@@ -1,11 +1,9 @@
 //! Container KEK rematerialization, journaled compound policy submission, and
 //! ack persistence for [`super::personal_org_rotation`].
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::{StringMap, collect_btree_set};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -263,7 +261,7 @@ where
         now_iso,
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
-    let granted = collect_btree_set(ids.iter().cloned());
+    let granted = StringSet::from_iter(ids.iter().cloned());
     let mut served =
         fetch_verified_projections(storage, client, held, &ids, &granted, &ctx, trust)?;
     let mut before_policies = group_policies.clone();
@@ -372,10 +370,10 @@ where
                 Value::Array(plan_state.requests.clone()),
             );
         }
-        let compound = json!({
-            "groupPolicy": group_policy_req,
+        let compound = crate::json_obj! {
+            "groupPolicy": &group_policy_req,
             "organizationPolicy": org_policy_req,
-        });
+        };
         let outcome = submit_journaled_principal_mutation(
             storage,
             client,
@@ -412,7 +410,7 @@ where
                 {
                     return Err(error);
                 }
-                let none = BTreeSet::new();
+                let none = StringSet::new();
                 let fetched =
                     fetch_verified_projections(storage, client, held, &missing, &none, ctx, trust)?;
                 plan_state.projections_by_id.extend(fetched);

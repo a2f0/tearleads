@@ -13,7 +13,7 @@
 //!   the stored keys instead of enrolling a second device, while a clear `4xx`
 //!   server refusal erases those pending keys.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
 use tearleads_client::repos::{device_enrollments as enroll_repo, org_ops};
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -130,11 +130,12 @@ fn read_org_provisioning_attempt<S: StoragePort + ?Sized>(
     if !is_org_create_request(request) {
         return Ok(None);
     }
-    let body: Value = serde_json::from_slice(&request.body).map_err(|err| {
-        SyncError::Protocol(format!(
-            "organization creation request body is not valid JSON: {err}"
-        ))
-    })?;
+    let body: Value =
+        tearleads_engine::json_build::parse_json_slice(&request.body).map_err(|err| {
+            SyncError::Protocol(format!(
+                "organization creation request body is not valid JSON: {err}"
+            ))
+        })?;
     let organization_id = body
         .get("organizationId")
         .and_then(Value::as_str)
@@ -311,7 +312,7 @@ pub(crate) fn exec_settled_personal_org_rotation<H: EngineHostCallbacks>(
         };
         if let Some((status, invalidate_slices)) = ended {
             return Ok((
-                json!({ "status": status, "rotatedAdmins": false, "rotatedMembers": false }),
+                tearleads_engine::json_obj! { "status": status, "rotatedAdmins": false, "rotatedMembers": false },
                 invalidate_slices,
             ));
         }

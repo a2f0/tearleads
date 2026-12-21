@@ -3,7 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "description": "Tests validate the real performance epoch ledger, rust-core benchmarks, codebase line-count and API surface datasets, the API route probe, embedded page logic, and rendered HTML/SEO output.",
+      "description": "Tests validate the real performance epoch ledger, rust-core benchmarks, codebase line-count, API surface, and formal verification datasets, the API route probe, embedded page logic, and rendered HTML/SEO output.",
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/packages/performance/results/**",
@@ -27,7 +27,13 @@
       "env": [
         "PUBLIC_ENVIRONMENT",
         "REVIEWS_SUMMARY_PATH",
-        "REVIEWS_SUMMARY_MAX_AGE_HOURS"
+        "REVIEWS_SUMMARY_MAX_AGE_HOURS",
+        "CI_TIMINGS_PATH",
+        "CI_TIMINGS_MAX_AGE_HOURS",
+        "DELIVERY_SUMMARY_PATH",
+        "DELIVERY_SUMMARY_MAX_AGE_HOURS",
+        "NIGHTLY_PROBES_PATH",
+        "NIGHTLY_PROBES_MAX_AGE_HOURS"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",

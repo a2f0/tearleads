@@ -270,6 +270,7 @@ fn sync_below_a_closed_folder(
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
         let req = match machine.step(&mut deps, incoming.take()) {

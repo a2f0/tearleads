@@ -5,8 +5,8 @@
 //! Each HTTP boundary pauses cleanly with [`SyncStepProgress::NeedHttp`] without
 //! ever replaying SQLite savepoints or CSPRNG nonces.
 
-use std::collections::BTreeSet;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
@@ -122,7 +122,7 @@ pub struct DocumentSyncStepMachine {
     pub(super) app_kind: String,
     pub(super) local_id: String,
     pub(super) document_id: String,
-    pub(super) warmed_users: BTreeSet<String>,
+    pub(super) warmed_users: StringSet,
     pub(super) doc_projection: Option<Value>,
     extra_prefetch_doc_ids: Vec<String>,
     extra_prefetch_meta_containers: Vec<(String, String)>,
@@ -160,7 +160,7 @@ impl DocumentSyncStepMachine {
             app_kind: app_kind.into(),
             local_id: local_id.into(),
             document_id: document_id.into(),
-            warmed_users: BTreeSet::new(),
+            warmed_users: StringSet::new(),
             doc_projection: None,
             extra_prefetch_doc_ids: Vec::new(),
             extra_prefetch_meta_containers: Vec::new(),

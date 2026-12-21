@@ -4,7 +4,7 @@
 //! several runs. Nothing about it is stored: a run hands back what it has not
 //! reached, and the caller starts the next one with that.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::SyncError;
 use super::purge_placement::ExpectedPurgePlacement;
@@ -69,17 +69,17 @@ impl PurgeSelection {
     /// hands back what it was started with got no further.
     #[must_use]
     pub fn continuation(&self) -> String {
-        json!({
-            "rootId": self.root_id,
+        let payload = crate::json_obj! {
+            "rootId": &self.root_id,
             "keepRoot": self.keep_root,
             "parentId": self.expected.root_parent_id(),
             "trashId": self.expected.trash_id(),
             "scope": self.expected.folders(),
-            "documents": self.documents,
-            "folders": self.folders,
+            "documents": &self.documents,
+            "folders": &self.folders,
             "unlinkCount": self.unlink_count,
-        })
-        .to_string()
+        };
+        serde_json::to_string(&payload).unwrap_or_default()
     }
 
     /// Reads what [`Self::continuation`] wrote for the same command.
@@ -121,7 +121,7 @@ impl PurgeSelection {
                 root_id.to_owned(),
                 parent_id,
                 trash_id,
-                tearleads_core::canonical::collect_btree_set(ids("scope")?),
+                tearleads_core::canonical::StringSet::from_iter(ids("scope")?),
             ),
             documents: ids("documents")?,
             folders,

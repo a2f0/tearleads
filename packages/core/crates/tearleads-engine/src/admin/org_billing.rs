@@ -3,7 +3,6 @@
 //! Stripe options/inline checkout/hosted session/cancel/plan change) plus
 //! [`resolve_organization_billing_view`].
 
-use serde_json::json;
 use tearleads_client::ports::{ClockPort, HttpPort};
 
 use super::http::AdminHttpClient;
@@ -158,7 +157,7 @@ pub fn create_stripe_checkout<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     if price_id.is_empty() {
         return Err(SyncError::protocol("priceId must be non-empty"));
     }
-    let body = json!({ "priceId": price_id });
+    let body = crate::json_obj! { "priceId": price_id };
     let resp = client.post_json(
         &format!("/organizations/{organization_id}/billing/stripe/checkout"),
         Some(&body),
@@ -189,7 +188,7 @@ pub fn create_stripe_checkout_session<H: HttpPort + ?Sized, K: ClockPort + ?Size
             "priceId and returnUrl must be non-empty",
         ));
     }
-    let body = json!({ "priceId": price_id, "returnUrl": return_url });
+    let body = crate::json_obj! { "priceId": price_id, "returnUrl": return_url };
     let resp = client.post_json(
         &format!("/organizations/{organization_id}/billing/stripe/checkout-session"),
         Some(&body),
@@ -240,7 +239,7 @@ pub fn change_stripe_plan<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             "priceId must be non-empty and currentSeatCount >= 1",
         ));
     }
-    let body = json!({ "priceId": price_id, "currentSeatCount": current_seat_count });
+    let body = crate::json_obj! { "priceId": price_id, "currentSeatCount": current_seat_count };
     let resp = match client.post_json(
         &format!("/organizations/{organization_id}/billing/stripe/plan"),
         Some(&body),

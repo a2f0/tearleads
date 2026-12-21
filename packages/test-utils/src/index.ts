@@ -1,4 +1,11 @@
 export {
+  type AssertBuiltWorkspaceDepsOptions,
+  type AssertNativeCoreLibraryOptions,
+  assertBuiltWorkspaceDepsFresh,
+  assertNativeCoreLibraryFresh,
+  type BuiltWorkspaceDepSpec,
+} from "./builtArtifactGuards";
+export {
   asContainerMutationFixture,
   type ContainerMutationFixture,
   createContainerMutationResponseFromRequest,

@@ -4,9 +4,7 @@
 //! completions admitted before that epoch are ignored so a stale in-flight boot
 //! or reconnect crawl can neither prematurely confirm nor abort an active refresh.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 /// Recorded confirmation of a completed root (and optional root-child) listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,8 +43,8 @@ pub(crate) enum RootListingRefreshState {
     Refreshing {
         refresh_epoch: u64,
         root_answer: RootAnswer,
-        pending_child_root_ids: BTreeSet<String>,
-        completed_child_root_ids: BTreeSet<String>,
+        pending_child_root_ids: StringSet,
+        completed_child_root_ids: StringSet,
         /// By the id of the listed folder.
         unproven_roles: StringMap<UnprovenRole>,
         confirm_child_listing: bool,
@@ -154,14 +152,14 @@ pub(crate) enum RootListingRefreshEvent {
         confirm_child_listing: bool,
         include_child_listing: bool,
         organization_id: Option<String>,
-        known_root_ids: BTreeSet<String>,
+        known_root_ids: StringSet,
     },
     ParentLaneSucceeded {
         parent_id: Option<String>,
         lane_refresh_epoch: u64,
         /// Every root of the refreshed organization, with the roots' listing.
-        root_ids: BTreeSet<String>,
-        unproven_role_ids: BTreeSet<String>,
+        root_ids: StringSet,
+        unproven_role_ids: StringSet,
         confirmed_at: String,
     },
     /// A sync read the signed head of a listed folder, or failed to.
@@ -183,7 +181,7 @@ fn on_begin_refresh(
     confirm_child_listing: bool,
     include_child_listing: bool,
     organization_id: Option<String>,
-    known_root_ids: BTreeSet<String>,
+    known_root_ids: StringSet,
 ) -> RootListingRefreshState {
     let (effective_confirm, effective_include, effective_org, pending_child_root_ids, prior) =
         match state {
@@ -205,7 +203,7 @@ fn on_begin_refresh(
                 let mut pending = if eff_confirm {
                     prev_pending
                 } else {
-                    BTreeSet::new()
+                    StringSet::new()
                 };
                 if eff_confirm {
                     pending.extend(known_root_ids);
@@ -216,7 +214,7 @@ fn on_begin_refresh(
                 let pending = if confirm_child_listing {
                     known_root_ids
                 } else {
-                    BTreeSet::new()
+                    StringSet::new()
                 };
                 (
                     confirm_child_listing,
@@ -233,7 +231,7 @@ fn on_begin_refresh(
             has_failed_child: false,
         },
         pending_child_root_ids,
-        completed_child_root_ids: BTreeSet::new(),
+        completed_child_root_ids: StringSet::new(),
         unproven_roles: StringMap::new(),
         confirm_child_listing: effective_confirm,
         include_child_listing: effective_include,
@@ -323,8 +321,8 @@ fn on_root_parent_succeeded(
     state: RootListingRefreshState,
     parent_id: Option<String>,
     lane_refresh_epoch: u64,
-    root_ids: &BTreeSet<String>,
-    listed_role_ids: BTreeSet<String>,
+    root_ids: &StringSet,
+    listed_role_ids: StringSet,
     confirmed_at: String,
 ) -> RootListingRefreshState {
     match state {

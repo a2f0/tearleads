@@ -10,14 +10,13 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -332,7 +331,7 @@ fn executor_caches_evict_descendants_and_gate_cross_user_carry_over() {
     exec.prime_verified_doc_projection("doc-1".to_owned(), json!({ "documentId": "doc-1" }));
     assert!(exec.has_prefetched_doc_projection("doc-1"));
 
-    let mut evict = BTreeSet::new();
+    let mut evict = StringSet::new();
     evict.insert("c-parent".to_owned());
     exec.evict_container_projections(&evict);
     assert!(

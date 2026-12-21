@@ -1,10 +1,9 @@
 //! Target-wrapping, predecessor-bridge/keyring sealing, and writer-signed
 //! `DocumentContentKeyBundle` assembly for stale document content-key healing.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
@@ -46,7 +45,7 @@ pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
 ) -> Result<(Vec<Value>, Vec<String>, String), SyncError> {
     let mut target_envelopes = Vec::with_capacity(verified_targets.len());
     let mut target_refs = Vec::with_capacity(verified_targets.len());
-    let mut opening_hashes = BTreeSet::new();
+    let mut opening_hashes = StringSet::new();
     for target in verified_targets {
         let public_key = target.public_key.for_wrapping()?;
         if let Some(kek) = collected_keks.get(&target.key_epoch_id) {
@@ -143,26 +142,26 @@ pub(super) fn seal_and_sign_healed_bundle<C: BulkCryptoPort + ?Sized, R: RngPort
 
     let signed_bundle = sign_document_content_key_bundle(
         rng,
-        &json!({
+        &crate::json_obj! {
             "version": 1,
-            "documentId": spec.document_id,
+            "documentId": &spec.document_id,
             "organizationId": spec.organization_id,
             "linkSetManifestHash": spec.link_set_manifest_hash,
             "openingContainerManifestHashes": spec.opening_hashes,
             "authorizingManifestHashes": spec.auth_hashes,
             "contentKeyEpoch": spec.next_epoch,
-            "contentKeyCommitment": spec.next_commitment,
+            "contentKeyCommitment": &spec.next_commitment,
             "predecessorBridgeHash": bridge_hash,
             "sealedKeyringHash": keyring_hash,
-            "signerUserId": spec.author.signer_user_id,
-            "signerDeviceId": spec.author.signer_device_id,
+            "signerUserId": &spec.author.signer_user_id,
+            "signerDeviceId": &spec.author.signer_device_id,
             "signerKeyFingerprint": spec.author.signer_key_fingerprint(),
             "signedAt": spec.signed_at,
-        }),
+        },
         &spec.author.signer_secret_key,
     )?;
-    let request_bundle = json!({
-        "contentKeyCommitment": spec.next_commitment,
+    let request_bundle = crate::json_obj! {
+        "contentKeyCommitment": &spec.next_commitment,
         "contentKeyEpoch": spec.next_epoch,
         "linkSetManifestHash": spec.link_set_manifest_hash,
         "predecessorBridge": bridge_json,
@@ -170,7 +169,7 @@ pub(super) fn seal_and_sign_healed_bundle<C: BulkCryptoPort + ?Sized, R: RngPort
         "signedBundle": signed_bundle.signed_bundle,
         "targetHash": spec.computed_target_hash,
         "targets": spec.target_envelopes,
-    });
+    };
     let mut response_bundle = request_bundle.clone();
     if let Some(obj) = response_bundle.as_object_mut() {
         obj.insert(
@@ -250,7 +249,7 @@ pub(super) fn build_authorizing_path_refs(doc_projection: &Value) -> Result<Valu
                 .and_then(Value::as_str)
                 .ok_or_else(|| SyncError::protocol("auth path bundle missing containerId"))?;
             let mh = req_field(b, "manifestHash", "auth path bundle")?;
-            refs.push(json!({ "containerId": cid, "manifestHash": mh }));
+            refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
         }
         all_refs.push(Value::Array(refs));
     }
@@ -260,7 +259,7 @@ pub(super) fn build_authorizing_path_refs(doc_projection: &Value) -> Result<Valu
 pub(super) fn collect_authorizing_manifest_hashes(
     doc_projection: &Value,
 ) -> Result<Vec<String>, SyncError> {
-    let mut set = BTreeSet::new();
+    let mut set = StringSet::new();
     let paths = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)

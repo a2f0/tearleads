@@ -9,8 +9,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::document_runtime::record_attachment_slots;
@@ -21,6 +19,7 @@ use tearleads_client::repos::intent_ops::{
 use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -98,7 +97,7 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
     )
     .unwrap();
     let mut held = HeldProjectionCitations::default();
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
 
     // While a move of the folder waits, nothing is asked and the slot is kept for later.
@@ -203,7 +202,7 @@ fn step_policy_warmup_rejects_unchanged_and_tampered_member_envelopes_root() {
     )
     .unwrap();
     let mut held = HeldProjectionCitations::default();
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
 
     // Build signed 2-state group policy chain (v1 -> v2) so v1 requires historical envelopes fetch.
     let sign_state = |ver: u64, key_epoch: u64, prev: Option<&str>, seed: u8| {

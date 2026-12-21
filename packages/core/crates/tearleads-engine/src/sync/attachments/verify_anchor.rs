@@ -1,10 +1,8 @@
 //! Document-manifest and container-path anchoring checks for attachment blob
 //! `WriteHeader` verification (`blobWriteAuthorizationAnchor.ts` parity).
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
-use tearleads_core::canonical::parse_canonical_json;
+use tearleads_core::canonical::{StringSet, parse_canonical_json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::container::access::{
@@ -30,12 +28,12 @@ pub(super) fn assert_write_targets_anchored_to_document_manifest<'a>(
     let anchored_doc_hash = document_manifest
         .get("manifestHash")
         .and_then(Value::as_str);
-    let anchored_containers: BTreeSet<String> = document_manifest
+    let anchored_containers: StringSet = document_manifest
         .get("state")
         .and_then(|s| s.get("linkedContainerIds"))
         .and_then(Value::as_array)
         .map(|arr| {
-            tearleads_core::canonical::collect_btree_set(
+            tearleads_core::canonical::StringSet::from_iter(
                 arr.iter().filter_map(Value::as_str).map(str::to_owned),
             )
         })
@@ -70,7 +68,7 @@ pub(super) fn assert_write_header_deps_anchored(
     write_header: &Value,
     anchored_targets: &[&BlobContentKeyTargetRef],
 ) -> Result<(), SyncError> {
-    let anchored_leaf_hashes: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let anchored_leaf_hashes: StringSet = tearleads_core::canonical::StringSet::from_iter(
         anchored_targets
             .iter()
             .map(|t| t.container_manifest_hash.clone()),

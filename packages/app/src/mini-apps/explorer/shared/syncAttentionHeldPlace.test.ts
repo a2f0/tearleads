@@ -123,5 +123,30 @@ describe("folder_place_changed confirmation presentation", () => {
       canEnableTwoFactor: true,
       canRetry: false,
     });
+
+    // Held local-only folder creates remain discardable even when a prior
+    // transient refusal code (such as two_factor_required) is still attached.
+    const heldContainerWithPriorRetryable = resolveWriteQueueEntryCapabilities({
+      billingBlocked: false,
+      item: {
+        ...item,
+        localId: "ctr-local-1",
+        name: "Subfolder",
+        objectKind: "container",
+        operations: [
+          {
+            ...createOp,
+            refusalCode: "two_factor_required",
+          },
+        ],
+        primaryRefusalCode: "two_factor_required",
+      },
+    });
+    expect(heldContainerWithPriorRetryable).toMatchObject({
+      canConfirmHeldPlace: true,
+      canDiscardBlockedContainerCreate: true,
+      canEnableTwoFactor: true,
+      canRetry: false,
+    });
   });
 });

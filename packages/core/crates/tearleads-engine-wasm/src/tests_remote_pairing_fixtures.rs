@@ -7,8 +7,14 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::auth::device_enrollment::{
+    RootKeyMaterial, author_genesis_device_state, persist_genesis_device_enrollment,
+};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
+use zeroize::Zeroizing;
 
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
@@ -34,6 +40,51 @@ impl RootKeys {
             decap: encode_canonical_base64(&decap),
         }
     }
+    fn to_material(&self) -> RootKeyMaterial {
+        RootKeyMaterial {
+            signing_public_key: decode_canonical_base64(&self.verify).unwrap(),
+            signing_secret_key: Zeroizing::new(decode_canonical_base64(&self.sign).unwrap()),
+            recovery_public_key: decode_canonical_base64(&self.encap).unwrap(),
+            recovery_secret_key: Zeroizing::new(decode_canonical_base64(&self.decap).unwrap()),
+        }
+    }
+}
+
+/// Registers the founding genesis (v1) device directly in `host`'s database
+/// and `server`, mirroring production `POST /auth/register`.
+fn register_genesis_device(
+    host: &NativeCallbackHost,
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) {
+    let origin = "https://api.tearleads.test";
+    let now_iso = "2026-04-01T12:00:00.000Z";
+    let root_keys = keys.to_material();
+    let mut rng = HostRng::new(host);
+    let genesis = author_genesis_device_state(
+        &PureRustBulkCrypto,
+        &mut rng,
+        TEST_USER_ID,
+        &root_keys,
+        Some("Founder Root"),
+        None,
+        now_iso,
+    )
+    .unwrap();
+    let (status, _) = server
+        .handle_auth_and_chain("PUT", "/auth/device-state", &genesis.bundle.bundle_json)
+        .unwrap();
+    assert_eq!(status, 200);
+    let mut storage = HostStoragePort::new(host);
+    let _ = persist_genesis_device_enrollment(
+        &mut storage,
+        origin,
+        TEST_USER_ID,
+        &root_keys,
+        &genesis,
+        now_iso,
+    )
+    .unwrap();
 }
 
 /// Enrolls the root device of [`TEST_USER_ID`] with `server`.
@@ -57,8 +108,25 @@ pub(crate) fn enroll_root(
             "provenance": "self"
         }),
     );
-    enroll_device(&host, &mut state, server, keys);
+    if server.links.is_empty() {
+        register_genesis_device(&host, server, keys);
+    } else {
+        enroll_device(&host, &mut state, server, keys);
+    }
     (host, state)
+}
+
+/// Builds the `remoteAuthWorkflow` payload for enrolling a device with `keys`.
+pub(crate) fn enroll_device_payload(keys: &RootKeys, label: &str) -> Value {
+    json!({
+        "operation": "enrollDevice",
+        "userId": TEST_USER_ID,
+        "signingPublicKeyBase64": keys.verify,
+        "signingSecretKeyBase64": keys.sign,
+        "recoveryPublicKeyBase64": keys.encap,
+        "recoverySecretKeyBase64": keys.decap,
+        "label": label,
+    })
 }
 
 /// Enrolls the install with the root keys, as its first device or a new one.
@@ -72,15 +140,7 @@ pub(crate) fn enroll_device(
         host,
         state,
         "remoteAuthWorkflow",
-        &json!({
-            "operation": "enrollDevice",
-            "userId": TEST_USER_ID,
-            "signingPublicKeyBase64": keys.verify,
-            "signingSecretKeyBase64": keys.sign,
-            "recoveryPublicKeyBase64": keys.encap,
-            "recoverySecretKeyBase64": keys.decap,
-            "label": "Founder Root",
-        }),
+        &enroll_device_payload(keys, "Founder Root"),
     );
     let enrolled = drive_workflow(host, state, server, started);
     assert_eq!(enrolled["lastWorkflowResult"]["ok"], true);

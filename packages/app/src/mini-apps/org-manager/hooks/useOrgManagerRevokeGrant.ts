@@ -1,7 +1,9 @@
 import type {
   OrganizationContainerGrant,
   OrganizationContainerGrants,
+  OrganizationDirectory,
   OrganizationGroupContainers,
+  OrganizationGroupSummary,
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
 import type { Dispatch, SetStateAction } from "react";
@@ -13,12 +15,17 @@ import {
   removeRevokedGrantFromGroupContainers,
   removeRevokedGrantFromUserDetail,
 } from "../grants/grantState";
+import { formatRevokeGrantError } from "../grants/revokeGrantErrorMessage";
 import { runScopedOrgMutation } from "./runScopedOrgMutation";
 
 export function useOrgManagerRevokeGrant(input: {
+  currentUserId: string | null;
+  directory: OrganizationDirectory | null;
+  groups: ReadonlyArray<OrganizationGroupSummary>;
   isOperationActive: (organizationId: string) => boolean;
   organizationId: string | null;
   orgManagerActions: ReturnType<typeof useOrgManagerActions>;
+  profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   setError: Dispatch<SetStateAction<string | null>>;
   setGrants: Dispatch<SetStateAction<OrganizationContainerGrants | null>>;
   setGroupContainers: Dispatch<
@@ -28,9 +35,13 @@ export function useOrgManagerRevokeGrant(input: {
   setUserDetail: Dispatch<SetStateAction<OrganizationUserDetail | null>>;
 }) {
   const {
+    currentUserId,
+    directory,
+    groups,
     isOperationActive,
     organizationId,
     orgManagerActions,
+    profileDisplayNamesByUserId,
     setError,
     setGrants,
     setGroupContainers,
@@ -46,6 +57,17 @@ export function useOrgManagerRevokeGrant(input: {
       }
 
       await runScopedOrgMutation({
+        formatError: (error) =>
+          formatRevokeGrantError(
+            grant,
+            {
+              currentUserId,
+              directory,
+              groups,
+              profileDisplayNamesByUserId,
+            },
+            error,
+          ),
         isOperationActive,
         logError,
         operationOrganizationId: organizationId,
@@ -69,10 +91,14 @@ export function useOrgManagerRevokeGrant(input: {
       });
     },
     [
+      currentUserId,
+      directory,
+      groups,
       isOperationActive,
       logError,
       organizationId,
       orgManagerActions,
+      profileDisplayNamesByUserId,
       setError,
       setGrants,
       setGroupContainers,

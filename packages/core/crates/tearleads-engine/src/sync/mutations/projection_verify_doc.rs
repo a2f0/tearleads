@@ -2,10 +2,8 @@
 //! `authorizingContainerPaths`, `linkedContainerPublicPaths`, and signed
 //! `contentKeyBundle`) against trusted `WriterKeyIdentity` ML-DSA-87 keys.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::SyncError;
 use super::super::cited_paths::collect_container_event_dependencies;
@@ -49,7 +47,7 @@ pub(super) fn verify_document_writer_projection_with_memo(
     doc_projection: &Value,
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-) -> Result<(BTreeSet<String>, VerificationMemo), SyncError> {
+) -> Result<(StringSet, VerificationMemo), SyncError> {
     let document_id = req_str(doc_projection, "documentId", "document projection")?;
     let doc_manifest = doc_projection
         .get("documentManifest")
@@ -109,7 +107,7 @@ pub(super) fn verify_document_writer_projection_with_memo(
         std::iter::once(doc_manifest)
             .chain(doc_history)
             .filter_map(|manifest| Some((manifest.get("manifestHash")?.as_str()?, manifest)))
-            .filter(|(hash, _)| verified_doc_hashes.contains(*hash))
+            .filter(|(hash, _)| verified_doc_hashes.contains(hash))
             .map(|(hash, manifest)| (hash.to_owned(), manifest)),
     );
     let bundle = doc_projection
@@ -161,7 +159,7 @@ fn verify_authorizing_paths<'a>(
     memo: &mut VerificationMemo,
 ) -> Result<
     (
-        BTreeSet<String>,
+        StringSet,
         StringMap<String>,
         tearleads_core::canonical::StringMap<&'a Value>,
     ),
@@ -179,7 +177,7 @@ fn verify_authorizing_paths<'a>(
         .ok_or_else(|| {
             SyncError::protocol("document projection missing authorizingContainerPaths")
         })?;
-    let mut seen_containers = BTreeSet::new();
+    let mut seen_containers = StringSet::new();
     let mut cited_hashes: StringMap<String> = StringMap::new();
     for auth in auth_paths {
         verify_container_writer_projection_with_memo(
@@ -252,7 +250,7 @@ fn verify_authorizing_paths<'a>(
 fn verify_public_paths<'a>(
     doc_projection: &'a Value,
     doc_org_id: &str,
-    mut seen_containers: BTreeSet<String>,
+    mut seen_containers: StringSet,
     mut cited_hashes: StringMap<String>,
     history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
     signer_public_keys: &super::super::WriterKeyMap,

@@ -2,13 +2,12 @@
 //! a new one first, once in each pass.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, list_pending_attachments,
     upsert_pending_attachment,
 };
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -160,7 +159,7 @@ fn an_uploaded_file_is_not_bound_under_the_folders_old_key() {
     step.phase = UploadPhase::StartBind {
         active: Box::new(uploaded),
     };
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let refused = left_out.run_machine(|deps, incoming| step.step(deps, incoming, &mut warmed));
     assert_outdated(&refused.map(drop));
     left_out.assert_nothing_written();

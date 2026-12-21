@@ -6,7 +6,7 @@ pub use super::local_sync_notices::{
     LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES, delete_local_sync_notice,
     list_local_sync_notices, record_local_sync_notice,
 };
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text};
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text};
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
@@ -179,30 +179,28 @@ pub(super) fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, Rep
             });
         }
     };
-    Ok(LocalIntentRecord {
-        id: req_text(row, "local_intents", "id")?,
+    let mut r = super::RowReader::new(row, "local_intents");
+    let rec = LocalIntentRecord {
+        id: r.req_text("id"),
         lane,
-        intent_type: req_text(row, "local_intents", "intent_type")?,
-        subject_id: req_text(row, "local_intents", "subject_id")?,
-        local_id: opt_text(row, "local_intents", "local_id")?,
-        target_container_id: req_text(row, "local_intents", "target_container_id")?,
-        source_container_id: opt_text(row, "local_intents", "source_container_id")?,
-        replace_linked_containers: req_bool(row, "local_intents", "replace_linked_containers")?,
-        remote_container_id: opt_text(row, "local_intents", "remote_container_id")?,
-        remote_metadata_document_id: opt_text(row, "local_intents", "remote_metadata_document_id")?,
-        remote_metadata_access_state_hash: opt_text(
-            row,
-            "local_intents",
-            "remote_metadata_access_state_hash",
-        )?,
+        intent_type: r.req_text("intent_type"),
+        subject_id: r.req_text("subject_id"),
+        local_id: r.opt_text("local_id"),
+        target_container_id: r.req_text("target_container_id"),
+        source_container_id: r.opt_text("source_container_id"),
+        replace_linked_containers: r.req_bool("replace_linked_containers"),
+        remote_container_id: r.opt_text("remote_container_id"),
+        remote_metadata_document_id: r.opt_text("remote_metadata_document_id"),
+        remote_metadata_access_state_hash: r.opt_text("remote_metadata_access_state_hash"),
         sync_status,
         hold,
-        failure_code: opt_text(row, "local_intents", "failure_code")?,
-        last_error: opt_text(row, "local_intents", "last_error")?,
-        last_attempted_at: opt_text(row, "local_intents", "last_attempted_at")?,
-        created_at: req_text(row, "local_intents", "created_at")?,
-        updated_at: req_text(row, "local_intents", "updated_at")?,
-    })
+        failure_code: r.opt_text("failure_code"),
+        last_error: r.opt_text("last_error"),
+        last_attempted_at: r.opt_text("last_attempted_at"),
+        created_at: r.req_text("created_at"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec)
 }
 
 pub(super) const SELECT_INTENT_COLS: &str = "id, lane, intent_type, subject_id, local_id, \

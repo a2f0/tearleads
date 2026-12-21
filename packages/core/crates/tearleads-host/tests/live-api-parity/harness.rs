@@ -5,7 +5,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code, unreachable_pub)]
 
-use std::collections::BTreeSet;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,7 +15,7 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
-use tearleads_core::canonical::device_signer_name;
+use tearleads_core::canonical::{StringSet, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -115,7 +114,8 @@ impl LiveClient {
             user_id: user.user_id.clone(),
             device_id: device.device_id.clone(),
         });
-        engine.load_organization_pauses(BTreeSet::new(), tearleads_client::ports::StringMap::new());
+        engine
+            .load_organization_pauses(StringSet::new(), tearleads_client::ports::StringMap::new());
 
         {
             let (db, blobs) = store.split_mut();

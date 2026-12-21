@@ -1,6 +1,6 @@
 //! Which access a user has along a verified container path.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
 use tearleads_core::keying::enums::ContainerAccessLevel;
@@ -58,7 +58,7 @@ pub(super) fn container_path_allows_admin(
     user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<bool, SyncError> {
-    let path = extract_verified_container_path_json(&json!({ "path": path }))?;
+    let path = extract_verified_container_path_json(&crate::json_obj! { "path": path })?;
     let label = Some("container");
     let level = container_path_level(&path, user_id, label, None, group_policies)?;
     Ok(level.as_deref() == Some("admin"))

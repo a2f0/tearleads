@@ -85,6 +85,12 @@ export function createMockEngineClient(
       if (command.method === "syncStatus") {
         return { kind: "syncStatus", status: currentSyncStatus };
       }
+      if (command.method === "listDownloadHistory") {
+        return { items: [], kind: "downloadHistory" };
+      }
+      if (command.method === "clearDownloadHistory") {
+        return { cleared: false, kind: "downloadHistoryCleared" };
+      }
       return { kind: "ok" };
     },
     getSnapshot: (slice?: string) => {

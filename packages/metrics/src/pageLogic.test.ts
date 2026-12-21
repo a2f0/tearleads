@@ -169,6 +169,12 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(resolveHashRoute("#api", ["e4/000-baseline"])).toEqual({
       section: "api",
     });
+    expect(resolveHashRoute("#formal", ["e4/000-baseline"])).toEqual({
+      section: "formal",
+    });
+    expect(resolveHashRoute("#ci", ["e4/000-baseline"])).toEqual({
+      section: "ci",
+    });
     expect(resolveHashRoute("#reviews", ["e4/000-baseline"])).toEqual({
       section: "reviews",
     });
@@ -185,6 +191,8 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(tabHashFor("tab-core", "e4/000-baseline")).toBe("#core");
     expect(tabHashFor("tab-codebase", null)).toBe("#codebase");
     expect(tabHashFor("tab-api", null)).toBe("#api");
+    expect(tabHashFor("tab-formal", null)).toBe("#formal");
+    expect(tabHashFor("tab-ci", null)).toBe("#ci");
     expect(tabHashFor("tab-reviews", null)).toBe("#reviews");
     expect(tabHashFor("scope-all", null)).toBeNull();
     for (const [tabId, activeCp, expected] of [
@@ -197,6 +205,8 @@ describe("pageLogic state machine & pure helpers", () => {
       ["tab-core", null, { section: "core" }],
       ["tab-codebase", null, { section: "codebase" }],
       ["tab-api", null, { section: "api" }],
+      ["tab-formal", null, { section: "formal" }],
+      ["tab-ci", null, { section: "ci" }],
       ["tab-reviews", null, { section: "reviews" }],
     ] as const) {
       const hash = tabHashFor(tabId, activeCp);
@@ -236,9 +246,17 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(runtime.resolveHashRoute("#core", [])).toEqual({
       section: "core",
     });
+    expect(runtime.resolveHashRoute("#formal", [])).toEqual({
+      section: "formal",
+    });
+    expect(runtime.resolveHashRoute("#ci", [])).toEqual({
+      section: "ci",
+    });
     expect(runtime.resolveHashRoute("#reviews", [])).toEqual({
       section: "reviews",
     });
+    expect(runtime.tabHashFor("tab-formal", null)).toBe("#formal");
+    expect(runtime.tabHashFor("tab-ci", null)).toBe("#ci");
     expect(runtime.tabHashFor("tab-reviews", null)).toBe("#reviews");
     expect(runtime.tabHashFor("tab-epochs", "e4/000-baseline")).toBe(
       "#e4/000-baseline",

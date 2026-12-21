@@ -128,11 +128,46 @@ impl StringSet {
         self.index.keys().all(|k| other.index.contains_key(k))
     }
 
+    /// Iterates elements present in `self` and absent from `other` in
+    /// ascending lexicographical order.
+    #[inline(never)]
+    #[must_use]
+    pub fn difference<'a>(&'a self, other: &'a Self) -> StringSetDifference<'a> {
+        StringSetDifference {
+            iter: self.index.keys(),
+            other,
+        }
+    }
+
     /// Consumes the set into a `Vec<String>` in ascending lexicographical order.
     #[inline(never)]
     #[must_use]
     pub fn into_vec(self) -> Vec<String> {
         self.index.into_keys().collect()
+    }
+}
+
+/// Ascending iterator over elements in one [`StringSet`] and absent from another.
+pub struct StringSetDifference<'a> {
+    iter: Keys<'a, String, usize>,
+    other: &'a StringSet,
+}
+
+impl fmt::Debug for StringSetDifference<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StringSetDifference")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> Iterator for StringSetDifference<'a> {
+    type Item = &'a String;
+
+    #[inline(never)]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.iter
+            .by_ref()
+            .find(|&key| !self.other.index.contains_key(key.as_str()))
     }
 }
 
@@ -158,6 +193,14 @@ impl Extend<String> for StringSet {
     fn extend<T: IntoIterator<Item = String>>(&mut self, iter: T) {
         for item in iter {
             let _ = self.insert(item);
+        }
+    }
+}
+
+impl<'a> Extend<&'a str> for StringSet {
+    fn extend<T: IntoIterator<Item = &'a str>>(&mut self, iter: T) {
+        for item in iter {
+            let _ = self.insert_str(item);
         }
     }
 }
@@ -226,6 +269,10 @@ mod tests {
         assert!(!b.is_subset(&a));
         assert!(a.is_disjoint(&c));
         assert!(!a.is_disjoint(&b));
+        assert_eq!(
+            b.difference(&a).map(String::as_str).collect::<Vec<_>>(),
+            vec!["c"]
+        );
         assert_eq!(a.into_vec(), vec!["a".to_owned(), "b".to_owned()]);
     }
 }
