@@ -264,8 +264,10 @@ function codebaseFilterAndHashWiring(): string {
     const route = resolveHashRoute(location.hash, checkpointKeys);
     if (!route) return;
     if (route.section !== "epochs") {
-      const tab = document.getElementById("tab-" + route.section);
-      if (tab) tab.checked = true;
+      for (const id of routeRadioIds(route.section)) {
+        const radio = document.getElementById(id);
+        if (radio) radio.checked = true;
+      }
       return;
     }
     const epochsTab = document.getElementById("tab-epochs");
@@ -275,8 +277,11 @@ function codebaseFilterAndHashWiring(): string {
   for (const radio of document.querySelectorAll(".tab-radio, .scope-radio")) {
     radio.addEventListener("change", () => {
       dispatchTip({ type: "dismiss" });
-      if (!radio.classList.contains("tab-radio")) return;
-      const hash = tabHashFor(radio.id, pickedCheckpoint);
+      if (!radio.classList.contains("tab-radio") && !radio.classList.contains("view-radio")) return;
+      // Returning to the Codebase tab keeps its Code Health view in the hash.
+      const viewHealth = document.getElementById("view-health");
+      const hashId = radio.id === "tab-codebase" && viewHealth && viewHealth.checked ? "view-health" : radio.id;
+      const hash = tabHashFor(hashId, pickedCheckpoint);
       if (hash) history.replaceState(null, "", hash);
     });
   }
