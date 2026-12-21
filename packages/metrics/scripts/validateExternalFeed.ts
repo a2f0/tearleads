@@ -7,8 +7,8 @@
 import {
   loadOptionalCiTimingsSummary,
   loadOptionalDeliverySummary,
-  loadOptionalNightlyProbesPlaceholder,
 } from "../src/ciDelivery";
+import { loadOptionalNightlyProbes } from "../src/nightlyProbes";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 
 const [feed, feedPath, maxAgeHoursRaw] = process.argv.slice(2);
@@ -31,7 +31,7 @@ try {
       await loadOptionalDeliverySummary(feedPath, maxAgeHoursRaw);
       break;
     case "nightly-probes":
-      await loadOptionalNightlyProbesPlaceholder(feedPath, maxAgeHoursRaw);
+      await loadOptionalNightlyProbes(feedPath, maxAgeHoursRaw);
       break;
     default:
       throw new Error(`Unsupported external feed '${feed}'`);

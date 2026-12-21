@@ -6,8 +6,13 @@
  */
 
 import type { UnifiedMilestone } from "./milestones";
+import type {
+  NightlyProbesHistory,
+  NightlyWasmArtifactSize,
+} from "./nightlyProbesTypes";
 import {
   type MetricsDatasets,
+  pickAllowed,
   projectApiSurfaceExport,
   projectCiTimingsExport,
   projectCodebaseExport,
@@ -124,6 +129,81 @@ type ExportTuple = readonly [
   payload: unknown,
 ];
 
+function projectWasmArtifact(artifact: NightlyWasmArtifactSize | null) {
+  if (!artifact) return null;
+  return {
+    ...pickAllowed(artifact, ["rawBytes", "gzipBytes"]),
+    topCrates: artifact.topCrates.map((crate) =>
+      pickAllowed(crate, ["crate", "bytes"]),
+    ),
+  };
+}
+
+function projectNightlyProbesExport(history: NightlyProbesHistory) {
+  return {
+    ...pickAllowed(history, ["schemaVersion", "generatedAt", "repo"]),
+    hardware: pickAllowed(history.hardware, ["platform", "arch", "cpuModel"]),
+    runs: history.runs.map((run) => ({
+      ...pickAllowed(run, ["date", "recordedAt", "revision", "status"]),
+      wasmSize: {
+        status: run.wasmSize.status,
+        crypto: projectWasmArtifact(run.wasmSize.crypto),
+        engine: projectWasmArtifact(run.wasmSize.engine),
+      },
+      engineWorker: {
+        status: run.engineWorker.status,
+        bundleGzipBytes: run.engineWorker.bundleGzipBytes,
+        browsers: run.engineWorker.browsers.map((browser) =>
+          pickAllowed(browser, [
+            "browser",
+            "coldOpenMigrateMs",
+            "warmFtsMs",
+            "warmCrdtMs",
+            "warmPkMs",
+            "writeTxMs",
+            "wasmMemoryBytes",
+            "jsHeapBytes",
+          ]),
+        ),
+      },
+      liveSites: {
+        status: run.liveSites.status,
+        sites: run.liveSites.sites.map((site) =>
+          pickAllowed(site, [
+            "url",
+            "readyMedianMs",
+            "readyMinMs",
+            "readyMaxMs",
+            "requests",
+            "transferredBytes",
+            "networkDoneMs",
+            "runs",
+          ]),
+        ),
+      },
+      inventory: pickAllowed(run.inventory, [
+        "status",
+        "postgresTables",
+        "postgresIndexes",
+        "sqliteTables",
+        "openApiOperations",
+        "canaryBudgetsPassing",
+        "canaryBudgetViolations",
+      ]),
+      canaries: pickAllowed(run.canaries, [
+        "status",
+        "passedPhases",
+        "failedPhases",
+        "totalRequests",
+        "totalRequestBytes",
+        "totalResponseBytes",
+        "totalStatements",
+        "totalWallMs",
+      ]),
+    })),
+  };
+}
+
 function collectOptionalExports(input: StaticExportInput): ExportTuple[] {
   const list: ExportTuple[] = [];
   if (input.codeHealth) {
@@ -172,6 +252,14 @@ function collectOptionalExports(input: StaticExportInput): ExportTuple[] {
       input.delivery.generatedAt,
       input.delivery.totals.mergedPrs,
       projectDeliveryExport(input.delivery),
+    ]);
+  }
+  if (input.nightlyProbes) {
+    list.push([
+      "nightly-probes",
+      input.nightlyProbes.generatedAt,
+      input.nightlyProbes.runs.length,
+      projectNightlyProbesExport(input.nightlyProbes),
     ]);
   }
   return list;

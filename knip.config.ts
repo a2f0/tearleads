@@ -348,6 +348,7 @@ const productionConfig = {
         "scripts/collectCodeHealth.ts!",
         "scripts/collectFormalMetrics.ts!",
         "scripts/collectLines.ts!",
+        "scripts/collectNightlyProbes.ts!",
         "scripts/probeApiRoutes.ts!",
         "scripts/validateExternalFeed.ts!",
         "scripts/validateReviewsSummary.ts!",

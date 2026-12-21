@@ -26,6 +26,7 @@ import {
   type MilestoneRegistry,
   type UnifiedMilestone,
 } from "./milestones";
+import { nightlyProbesSubtitleClause } from "./nightlyProbesView";
 import { renderPulseOverview } from "./pulseOverview";
 import {
   renderReviewsView,
@@ -168,6 +169,7 @@ function buildSiteSubtitle(input: RenderSiteInput): string {
       : "",
     input.codeHealth ? codeHealthSummary(input.codeHealth) : "",
     input.formal ? formalSubtitleClause(input.formal) : "",
+    input.nightlyProbes ? nightlyProbesSubtitleClause(input.nightlyProbes) : "",
     input.ciTimings || input.delivery
       ? ciDeliverySubtitleClause(input.ciTimings, input.delivery)
       : "",
@@ -216,6 +218,7 @@ function buildOptionalTabs(
     });
   }
   const notes = [
+    input.nightlyProbes ? "nightly hardware probes" : "",
     input.ciTimings ? "CI timings" : "",
     input.delivery ? "delivery" : "",
     input.reviews ? "nightly review" : "",
@@ -246,7 +249,7 @@ function renderIndexPage(
   milestones: readonly UnifiedMilestone[],
   referenceIso: string,
 ): string {
-  const epochsRendered = renderEpochsView(input.epochs);
+  const epochsRendered = renderEpochsView(input.epochs, input.nightlyProbes);
   const codebaseHtml = renderCodebaseView(input.codebase, {
     wrapSection: !input.codeHealth,
     milestones,
@@ -351,6 +354,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     ...(input.formal ? [input.formal.generatedAt] : []),
     input.rustCore.updatedAt,
     ...(input.engineWorker ? [input.engineWorker.updatedAt] : []),
+    ...(input.nightlyProbes ? [input.nightlyProbes.generatedAt] : []),
     ...(input.ciTimings ? [input.ciTimings.generatedAt] : []),
     ...(input.delivery ? [input.delivery.generatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),

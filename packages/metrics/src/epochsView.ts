@@ -21,6 +21,8 @@ import {
   type EpochLedger,
   summarizeMetricSpan,
 } from "./epochs";
+import type { NightlyProbesHistory } from "./nightlyProbesTypes";
+import { renderNightlyProbesSection } from "./nightlyProbesView";
 import { renderMetricTrendSvg, renderSparklineSvg } from "./svgCharts";
 import { escapeHtml, formatMetricValue, formatSignedPercent } from "./web";
 
@@ -51,21 +53,27 @@ function buildEpochScopes(ledger: EpochLedger): EpochScope[] {
   return scopes;
 }
 
+function formatDeltaBadge(delta: {
+  readonly pct?: number | undefined;
+  readonly verdict: string;
+}): { readonly pctText: string; readonly badgeClass: string } {
+  const pctText =
+    delta.pct !== undefined ? formatSignedPercent(delta.pct) : "baseline";
+  const badgeClass =
+    delta.verdict === "improved"
+      ? "badge-good"
+      : delta.verdict === "regressed"
+        ? "badge-bad"
+        : "badge-neutral";
+  return { pctText, badgeClass };
+}
+
 function renderHeadlineCards(scope: EpochScope): string {
   const headlineSpecs = METRIC_SPECS.filter((spec) => spec.headline);
   const cards = headlineSpecs.flatMap((spec) => {
     const span = summarizeMetricSpan(spec, scope.checkpoints);
     if (!span.first || !span.last) return [];
-    const pctText =
-      span.delta.pct !== undefined
-        ? formatSignedPercent(span.delta.pct)
-        : "baseline";
-    const badgeClass =
-      span.delta.verdict === "improved"
-        ? "badge-good"
-        : span.delta.verdict === "regressed"
-          ? "badge-bad"
-          : "badge-neutral";
+    const { pctText, badgeClass } = formatDeltaBadge(span.delta);
     const spark = renderSparklineSvg(span.points, span.delta.verdict);
     return [
       `<article class="kpi-card">`,
@@ -150,16 +158,7 @@ function renderTrendGrid(scope: EpochScope): string {
   const cards = METRIC_SPECS.flatMap((spec) => {
     const span = summarizeMetricSpan(spec, scope.checkpoints);
     if (!span.first || !span.last) return [];
-    const pctText =
-      span.delta.pct !== undefined
-        ? formatSignedPercent(span.delta.pct)
-        : "baseline";
-    const badgeClass =
-      span.delta.verdict === "improved"
-        ? "badge-good"
-        : span.delta.verdict === "regressed"
-          ? "badge-bad"
-          : "badge-neutral";
+    const { pctText, badgeClass } = formatDeltaBadge(span.delta);
     const svg = renderMetricTrendSvg(
       spec,
       scope.checkpoints,
@@ -192,7 +191,10 @@ function renderDimensionFilters(): string {
   ].join("\n");
 }
 
-export function renderEpochsView(ledger: EpochLedger): {
+export function renderEpochsView(
+  ledger: EpochLedger,
+  nightlyProbes?: NightlyProbesHistory,
+): {
   readonly radios: string;
   readonly html: string;
   readonly scopes: readonly EpochScope[];
@@ -230,6 +232,7 @@ export function renderEpochsView(ledger: EpochLedger): {
     renderDimensionFilters(),
     panes,
     renderCheckpointInspector(ledger.checkpoints),
+    ...(nightlyProbes ? [renderNightlyProbesSection(nightlyProbes)] : []),
     `</div>`,
   ].join("\n");
 

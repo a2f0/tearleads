@@ -51,7 +51,7 @@ async function runDeployFeedsTest(options: {
       [
         "matrix-artifacts/tearleads/nightly-probes.json",
         modes.nightlyProbes ?? "missing",
-        { schemaVersion: 1, probes: [] },
+        METRICS_FEED_FIXTURES.nightlyProbes,
       ],
     ];
     for (const [rel, mode, fixture] of seeds) {
@@ -219,6 +219,13 @@ test("nightly-probes is optional when absent, validated when present or explicit
   });
   expect(presentBadJson.exitCode).toBe(1);
   expect(presentBadJson.seen).toBeNull();
+
+  const presentMalformed = await runDeployFeedsTest({
+    modes: { nightlyProbes: "malformed" },
+  });
+  expect(presentMalformed.exitCode).toBe(1);
+  expect(presentMalformed.stderr).toContain("Unexpected field");
+  expect(presentMalformed.seen).toBeNull();
 
   const presentStale = await runDeployFeedsTest({
     modes: { nightlyProbes: "stale-generated-at" },

@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "./apiSurface";
 import {
@@ -11,7 +9,6 @@ import {
   loadDeliverySummary,
   loadOptionalCiTimingsSummary,
   loadOptionalDeliverySummary,
-  loadOptionalNightlyProbesPlaceholder,
   parseCiTimingsSummary,
   parseDeliverySummary,
 } from "./ciDelivery";
@@ -29,6 +26,7 @@ const srcDir = dirname(fileURLToPath(import.meta.url));
 const ciFixturePath = resolve(srcDir, "fixtures/ciTimings.json");
 const deliveryFixturePath = resolve(srcDir, "fixtures/deliverySummary.json");
 const reviewsFixturePath = resolve(srcDir, "fixtures/reviewsSummary.json");
+const nightlyProbesFixturePath = resolve(srcDir, "fixtures/nightlyProbes.json");
 
 function loadBaseInputs() {
   const perfDir = resolve(srcDir, "../../performance/results");
@@ -38,6 +36,21 @@ function loadBaseInputs() {
     loadApiSurfaceHistory(resolve(srcDir, "../data/apiSurface.json")),
     loadRustCoreBenchmarks(resolve(perfDir, "rust-core/benchmarks.json")),
   ]);
+}
+
+async function assertOptionalStaleRejection<T>(
+  loadOptional: (
+    path: string | undefined,
+    maxAge?: string,
+    nowMs?: number,
+  ) => Promise<T | undefined>,
+  fixturePath: string,
+): Promise<void> {
+  expect(await loadOptional(undefined)).toBeUndefined();
+  expect(await loadOptional("  ")).toBeUndefined();
+  await expect(
+    loadOptional(fixturePath, "12", Date.parse("2026-12-22T12:00:00.000Z")),
+  ).rejects.toThrow(/stale/);
 }
 
 describe("ci-timings closed-schema loader", () => {
@@ -169,16 +182,10 @@ describe("ci-timings closed-schema loader", () => {
     expect(() =>
       assertCiTimingsFresh(ci, 12, Date.parse("2026-12-22T12:00:00.000Z")),
     ).toThrow(/stale/);
-
-    expect(await loadOptionalCiTimingsSummary(undefined)).toBeUndefined();
-    expect(await loadOptionalCiTimingsSummary("  ")).toBeUndefined();
-    await expect(
-      loadOptionalCiTimingsSummary(
-        ciFixturePath,
-        "12",
-        Date.parse("2026-12-22T12:00:00.000Z"),
-      ),
-    ).rejects.toThrow(/stale/);
+    await assertOptionalStaleRejection(
+      loadOptionalCiTimingsSummary,
+      ciFixturePath,
+    );
   });
 });
 
@@ -252,51 +259,10 @@ describe("delivery closed-schema loader", () => {
         Date.parse("2026-12-22T12:00:00.000Z"),
       ),
     ).toThrow(/stale/);
-
-    expect(await loadOptionalDeliverySummary(undefined)).toBeUndefined();
-    await expect(
-      loadOptionalDeliverySummary(
-        deliveryFixturePath,
-        "12",
-        Date.parse("2026-12-22T12:00:00.000Z"),
-      ),
-    ).rejects.toThrow(/stale/);
-  });
-
-  test("nightly-probes placeholder validates JSON object and optional generatedAt freshness", async () => {
-    expect(
-      await loadOptionalNightlyProbesPlaceholder(undefined),
-    ).toBeUndefined();
-    const temp = mkdtempSync(join(tmpdir(), "nightly-probes-"));
-    try {
-      const validPath = resolve(temp, "valid.json");
-      await Bun.write(
-        validPath,
-        JSON.stringify({ generatedAt: "2026-12-21T12:00:00.000Z", ok: true }),
-      );
-      expect(
-        await loadOptionalNightlyProbesPlaceholder(
-          validPath,
-          "36",
-          Date.parse("2026-12-22T00:00:00.000Z"),
-        ),
-      ).toEqual({ generatedAt: "2026-12-21T12:00:00.000Z", ok: true });
-      await expect(
-        loadOptionalNightlyProbesPlaceholder(
-          validPath,
-          "6",
-          Date.parse("2026-12-22T00:00:00.000Z"),
-        ),
-      ).rejects.toThrow(/stale/);
-
-      const arrayPath = resolve(temp, "array.json");
-      await Bun.write(arrayPath, "[]");
-      await expect(
-        loadOptionalNightlyProbesPlaceholder(arrayPath),
-      ).rejects.toThrow(/must be an object/);
-    } finally {
-      rmSync(temp, { recursive: true, force: true });
-    }
+    await assertOptionalStaleRejection(
+      loadOptionalDeliverySummary,
+      deliveryFixturePath,
+    );
   });
 });
 
@@ -405,18 +371,22 @@ describe("CI & Delivery static view and validateExternalFeed CLI", () => {
     expect(without.has("sitemap.xml")).toBe(false);
   });
 
-  test("validateExternalFeed.ts validates reviews, ci, delivery, and rejects broken feeds", () => {
+  test("validateExternalFeed.ts validates reviews, ci, delivery, nightly-probes, and rejects broken feeds", () => {
     const script = resolve(srcDir, "..", "scripts", "validateExternalFeed.ts");
     const run = (args: readonly string[]) =>
       Bun.spawnSync([process.execPath, script, ...args], { stderr: "pipe" });
     expect(run(["reviews", reviewsFixturePath]).exitCode).toBe(0);
     expect(run(["ci", ciFixturePath]).exitCode).toBe(0);
     expect(run(["delivery", deliveryFixturePath]).exitCode).toBe(0);
+    expect(run(["nightly-probes", nightlyProbesFixturePath]).exitCode).toBe(0);
     const badFeed = run(["unknown", ciFixturePath]);
     expect(badFeed.exitCode).toBe(1);
     expect(badFeed.stderr.toString()).toContain("Unsupported external feed");
     const wrongSchema = run(["ci", deliveryFixturePath]);
     expect(wrongSchema.exitCode).toBe(1);
     expect(wrongSchema.stderr.toString()).toContain("Unexpected field");
+    const wrongNightly = run(["nightly-probes", ciFixturePath]);
+    expect(wrongNightly.exitCode).toBe(1);
+    expect(wrongNightly.stderr.toString()).toContain("Unexpected field");
   });
 });

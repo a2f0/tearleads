@@ -19,6 +19,7 @@ import { readWireWaste } from "./epochHotspots";
 import type { EpochLedger } from "./epochs";
 import type { FormalVerificationHistory } from "./formalVerification";
 import type { UnifiedMilestone } from "./milestones";
+import type { NightlyProbesHistory } from "./nightlyProbesTypes";
 import type { ReviewsSummary } from "./reviewsTypes";
 import type { RustCoreBenchmarkLedger } from "./rustCore";
 
@@ -31,13 +32,14 @@ export interface MetricsDatasets {
   readonly formal?: FormalVerificationHistory | undefined;
   readonly rustCore: RustCoreBenchmarkLedger;
   readonly engineWorker?: EngineWorkerLedger | undefined;
+  readonly nightlyProbes?: NightlyProbesHistory | undefined;
   readonly ciTimings?: CiTimingsSummary | undefined;
   readonly delivery?: DeliverySummary | undefined;
   readonly reviews?: ReviewsSummary | undefined;
 }
 
 /** Reconstruct an object containing strictly the listed compile-time keys (omitting undefined). */
-function pickAllowed<T extends object, K extends keyof T>(
+export function pickAllowed<T extends object, K extends keyof T>(
   source: T,
   keys: readonly K[],
 ): Partial<Pick<T, K>> {

@@ -13,6 +13,7 @@ import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
 import { loadFormalVerificationHistory } from "./formalVerification";
 import { loadMilestoneRegistry } from "./milestones";
+import { loadNightlyProbes } from "./nightlyProbes";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { loadRustCoreBenchmarks } from "./rustCore";
 import { renderSite } from "./site";
@@ -298,22 +299,36 @@ describe("renderSite", () => {
     expect(html).not.toContain("generated/data JSON");
   });
 
-  test("renders the engine-worker panels inside the Rust / WASM Core tab", async () => {
-    const [{ epochs, codebase, apiSurface, rustCore }, engineWorker] =
-      await Promise.all([
-        loadSiteInputs(),
-        loadEngineWorkerLedger(
-          resolve(resultsDir, "engine-worker", "benchmarks.json"),
-        ),
-      ]);
+  test("renders the engine-worker panels and optional nightly-probes watch cleanly", async () => {
+    const [
+      { epochs, codebase, apiSurface, rustCore },
+      engineWorker,
+      nightlyProbes,
+    ] = await Promise.all([
+      loadSiteInputs(),
+      loadEngineWorkerLedger(
+        resolve(resultsDir, "engine-worker", "benchmarks.json"),
+      ),
+      loadNightlyProbes(resolve(srcDir, "fixtures/nightlyProbes.json")),
+    ]);
     const input = { epochs, codebase, apiSurface, rustCore };
-    const html =
-      renderSite({ ...input, engineWorker, environment: "production" }).get(
-        "index.html",
-      ) ?? "";
+    const rendered = renderSite({
+      ...input,
+      engineWorker,
+      nightlyProbes,
+      environment: "production",
+    });
+    const html = rendered.get("index.html") ?? "";
+    const epochsStart = html.indexOf('class="section-epochs"');
     const coreStart = html.indexOf('class="section-core"');
     const coreEnd = html.indexOf('id="core-history"');
+    const nightlyAt = html.indexOf('id="nightly-probes"');
     expect(coreStart).toBeGreaterThan(-1);
+    expect(nightlyAt).toBeGreaterThan(epochsStart);
+    expect(nightlyAt).toBeLessThan(coreStart);
+    expect(html).toContain('id="nightly-probes-alerts"');
+    expect(html).toContain("Automated Nightly Watch · Fixed Hardware");
+    expect(rendered.has("data/nightly-probes.json")).toBe(true);
     expect(html.indexOf('id="core-engine-worker"')).toBeGreaterThan(coreEnd);
     expect(html).toContain('id="core-engine-stack"');
     expect(html).toContain('id="core-wasm-crates"');
@@ -321,9 +336,10 @@ describe("renderSite", () => {
       '<div class="kpi-label">tearleads_engine_wasm.wasm</div>',
     );
 
-    const without =
-      renderSite({ ...input, environment: "production" }).get("index.html") ??
-      "";
+    const withoutFiles = renderSite({ ...input, environment: "production" });
+    const without = withoutFiles.get("index.html") ?? "";
     expect(without).not.toContain('id="core-engine-worker"');
+    expect(without).not.toContain('id="nightly-probes"');
+    expect(withoutFiles.has("data/nightly-probes.json")).toBe(false);
   });
 });

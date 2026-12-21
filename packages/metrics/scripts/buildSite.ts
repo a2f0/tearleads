@@ -13,7 +13,6 @@ import { loadApiSurfaceHistory } from "../src/apiSurface";
 import {
   loadOptionalCiTimingsSummary,
   loadOptionalDeliverySummary,
-  loadOptionalNightlyProbesPlaceholder,
 } from "../src/ciDelivery";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import { loadCodeHealthHistory } from "../src/codeHealth";
@@ -21,6 +20,7 @@ import { loadEngineWorkerLedger } from "../src/engineWorker";
 import { loadEpochLedger } from "../src/epochs";
 import { loadFormalVerificationHistory } from "../src/formalVerification";
 import { loadMilestoneRegistry } from "../src/milestones";
+import { loadOptionalNightlyProbes } from "../src/nightlyProbes";
 import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
@@ -111,7 +111,7 @@ export async function buildSite(): Promise<{
       DELIVERY_SUMMARY_MAX_AGE_HOURS,
     ),
   ]);
-  await loadOptionalNightlyProbesPlaceholder(
+  const nightlyProbes = await loadOptionalNightlyProbes(
     NIGHTLY_PROBES_PATH,
     NIGHTLY_PROBES_MAX_AGE_HOURS,
   );
@@ -124,6 +124,7 @@ export async function buildSite(): Promise<{
     rustCore,
     engineWorker,
     milestones,
+    nightlyProbes,
     ciTimings,
     delivery,
     reviews,

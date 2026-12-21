@@ -150,15 +150,35 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
     `ci` or `delivery` is loaded.
   - `nightly-probes`: `NIGHTLY_PROBES_PATH` (`tearleads/nightly-probes.json`,
     override `--without-nightly-probes`) — optional when absent on disk,
-    validated for JSON shape and freshness when present or explicitly set.
+    validated against closed `schemaVersion: 1` and freshness when present or
+    explicitly set. Renders the visually distinct **Automated Nightly Watch**
+    panel (`#nightly-probes`) with step-regression alert badges
+    (`#nightly-probes-alerts`) at the bottom of Performance Epochs: WASM size
+    and top-8 crates (`tearleads_wasm_bg.wasm` and
+    `tearleads_engine_wasm.wasm`), cross-browser engine-worker latencies, live
+    production site load (`tearleads.com` and `app.tearleads.com`), and
+    inventory / request-canary drift. Recorded with
+    `bun run metrics:nightly-probes` (`--out`, `--force`, `--probes`,
+    `--timeout-ms`, `--json`; relative `--out` resolves against `INIT_CWD` or
+    the repository root), which skips unchanged `HEAD` revisions after a prior
+    `ok` run covering the selected probes (refreshing `generatedAt`; pass
+    `--force` or `--force --probes liveSites` to re-measure production sites
+    without a new commit), rebuilds runtime artifacts via `build:runtime`
+    before `engineWorker`/`canaries`, isolates each sub-probe with explicit
+    per-command timeouts, and strips hostnames, usernames, and local paths
+    before atomic writes.
+    Step regressions flag WASM / worker bundle gzip (+2% or +20 KB),
+    engine-worker median latency (+15%), live-site ready median (+20%) or
+    transferred bytes (+10%), inventory canary budget violations (`> 0`), and
+    canary totals (+10%) or failed phases (`> 0`).
   CI builds (`bun run build:metrics` with all feed env vars unset) omit the
-  external tabs cleanly. Deployment scripts fail closed when `reviews`, `ci`,
-  or `delivery` is missing, malformed, or stale unless the corresponding
-  `--without-*` flag is passed. `src/fixtures/reviewsSummary.json` (v1),
-  `src/fixtures/reviewsSummaryV2.json`, `src/fixtures/ciTimings.json`, and
-  `src/fixtures/deliverySummary.json` are the committed test fixtures; point
-  their env vars at absolute fixture paths before `bun run build:metrics` to
-  preview locally.
+  external tabs and `#nightly-probes` cleanly. Deployment scripts fail closed
+  when `reviews`, `ci`, or `delivery` is missing, malformed, or stale unless the
+  corresponding `--without-*` flag is passed. `src/fixtures/reviewsSummary.json`
+  (v1), `src/fixtures/reviewsSummaryV2.json`, `src/fixtures/ciTimings.json`,
+  `src/fixtures/deliverySummary.json`, and `src/fixtures/nightlyProbes.json` are
+  the committed test fixtures; point their env vars at absolute fixture paths
+  before `bun run build:metrics` to preview locally.
 
 The Codebase tab's Lines view module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar
@@ -201,8 +221,9 @@ fields against the previous checkpoint
   `data/index.json` indexing every active dataset (`epochs.json`,
   `codebase.json`, `code-health.json`, `api-surface.json`, `formal.json`,
   `rust-core.json`, `engine-worker.json`, `milestones.json`, and loaded
-  external feeds `reviews.json`, `ci-timings.json`, `delivery.json`). Every
-  dataset passes closed-schema loading and explicit allowlist field projection,
+  external feeds `reviews.json`, `ci-timings.json`, `delivery.json`, and
+  `nightly-probes.json`). Every dataset passes closed-schema loading and
+  explicit allowlist field projection,
   and `assertPublicExportSafe` fails closed on forbidden keys (`branch`,
   `machineId`, `hostname`, `email`, `secret`, `token`, `rawSnapshot`, etc.) and
   leaked local path, email, or secret token patterns.
@@ -229,6 +250,7 @@ bun run metrics:health --full             # remeasure every day and sample
 bun run metrics:health --ref origin/main  # walk a specific ref's first-parent history
 bun run metrics:health --no-footprint     # skip the build-dependent footprint samples
 bun run metrics:health --footprint weekly # sample the footprint weekly instead of monthly
+bun run metrics:nightly-probes [--force] [--probes <csv>] [--json]  # record fixed-hardware nightly probes
 bun run metrics:lines --pr <n> --agent "<agent>" --effort "<effort>"
 bun run --filter=metrics test             # validate data, logic, and SEO output
 ```

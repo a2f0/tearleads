@@ -52,7 +52,7 @@ case "$FEED" in
     ENV_MAX_AGE_NAME="NIGHTLY_PROBES_MAX_AGE_HOURS"
     REL_PATH="tearleads/nightly-probes.json"
     WITHOUT_FLAG="--without-nightly-probes"
-    REFRESH_HINT="matrix nightly probes collector"
+    REFRESH_HINT="'bun run metrics:nightly-probes'"
     ;;
   *)
     echo "ERROR: Unsupported external feed '$FEED'." >&2

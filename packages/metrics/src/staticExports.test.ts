@@ -10,6 +10,7 @@ import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
 import { loadFormalVerificationHistory } from "./formalVerification";
 import { buildUnifiedMilestones, loadMilestoneRegistry } from "./milestones";
+import { loadNightlyProbes } from "./nightlyProbes";
 import { assessCollectorFreshness, renderPulseOverview } from "./pulseOverview";
 import { loadReviewsSummary } from "./reviews";
 import { loadRustCoreBenchmarks } from "./rustCore";
@@ -37,6 +38,7 @@ async function loadAllDatasets() {
     reviews,
     ciTimings,
     delivery,
+    nightlyProbes,
   ] = await Promise.all([
     loadEpochLedger(resultsDir),
     loadCodebaseLinesHistory(resolve(dataDir, "codebaseLines.json")),
@@ -51,6 +53,7 @@ async function loadAllDatasets() {
     loadReviewsSummary(resolve(fixturesDir, "reviewsSummaryV2.json")),
     loadCiTimingsSummary(resolve(fixturesDir, "ciTimings.json")),
     loadDeliverySummary(resolve(fixturesDir, "deliverySummary.json")),
+    loadNightlyProbes(resolve(fixturesDir, "nightlyProbes.json")),
   ]);
   const milestones = buildUnifiedMilestones({
     curated: curatedMilestones,
@@ -69,6 +72,7 @@ async function loadAllDatasets() {
     reviews,
     ciTimings,
     delivery,
+    nightlyProbes,
   };
 }
 
@@ -130,6 +134,7 @@ describe("static JSON data exports & privacy fail-closed guard", () => {
       "data/reviews.json",
       "data/ci-timings.json",
       "data/delivery.json",
+      "data/nightly-probes.json",
     ];
     for (const path of expectedPaths) {
       expect(fullFiles.has(path)).toBe(true);
@@ -164,6 +169,7 @@ describe("static JSON data exports & privacy fail-closed guard", () => {
     expect(minimalFiles.has("data/reviews.json")).toBe(false);
     expect(minimalFiles.has("data/ci-timings.json")).toBe(false);
     expect(minimalFiles.has("data/delivery.json")).toBe(false);
+    expect(minimalFiles.has("data/nightly-probes.json")).toBe(false);
     const minimalManifest = JSON.parse(
       minimalFiles.get("data/index.json") ?? "{}",
     );
