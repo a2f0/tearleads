@@ -50,6 +50,33 @@ jobs:
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
 
+      # Only restore and save the Cargo cache when Turbo will actually compile
+      # Rust; skipping it on a Turbo hit avoids downloading target/ on every
+      # non-Rust PR and prevents saving an empty target/ entry on a cold hit.
+      - name: Check Turbo build cache
+        id: turbo-cache
+        run: |
+          hit="false"
+          if [ "${TURBO_FORCE:-false}" != "true" ] && [ "${TURBO_FORCE:-false}" != "1" ]; then
+            if dry_json="$(bunx --no-install turbo run build --filter=@tearleads/core --dry=json)"; then
+              hit="$(printf '%s' "$dry_json" | bun -e '
+                const d = JSON.parse(await Bun.stdin.text());
+                const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+                const allHit = tasks.length > 0 && tasks.every((t) => t?.cache?.status === "HIT");
+                console.log(allHit ? "true" : "false");
+              ' || echo "false")"
+            fi
+          fi
+          echo "hit=${hit:-false}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Cargo artifacts
+        if: steps.turbo-cache.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: core-wasm-rust
+          cache-bin: false
+
       - name: Build @tearleads/core WASM
         run: bunx --no-install turbo run build --filter=@tearleads/core
 
