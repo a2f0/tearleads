@@ -8,12 +8,17 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
+use super::super::folder_key_currency::outdated_levels;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use super::super::served_organization::hold_to_known_organization;
 use super::ack_verify::parse_and_verify_container_rotation_ack;
+use super::author::UserEncryptionTarget;
 use super::plan_helpers::read_projection_leaf;
+use super::plan_kek_rotate::refresh_user_device_heads;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
+use super::projection_verify::is_missing_projection_signer;
 use super::wire_types::{
     ContainerMutationPlanHead, ContainerRotationAck, MAX_ROTATION_CONTAINER_REKEYS,
     classify_container_mutation_http_error, parse_descendant_rekeys_required,
@@ -79,6 +84,46 @@ pub fn rebase_on_deepest_ancestor(served: &Value, speculative_paths: &[Value]) -
     best.map(|(_, proj)| proj)
 }
 
+/// The folder IDs on `projection`'s path from root to leaf.
+#[must_use]
+pub fn path_container_ids(projection: &Value) -> Vec<String> {
+    let levels = projection["path"].as_array().into_iter().flatten();
+    levels
+        .filter_map(|b| b.pointer("/state/containerId").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The projection of the folder at `index` on the path of `descendant`.
+#[must_use]
+pub fn ancestor_projection(descendant: &Value, index: usize) -> Option<Value> {
+    let path = descendant.get("path")?.as_array()?.get(..=index)?;
+    let keks = descendant.get("containerKeks")?.as_array()?.get(..=index)?;
+    let container_id = keks.last()?.get("containerId")?.clone();
+    let mut ancestor = descendant.as_object()?.clone();
+    ancestor.insert("containerId".to_owned(), container_id);
+    ancestor.insert("path".to_owned(), Value::Array(path.to_vec()));
+    ancestor.insert("containerKeks".to_owned(), Value::Array(keks.to_vec()));
+    Some(Value::Object(ancestor))
+}
+
+/// The topmost folder above the one of `projection` that hangs on an older key of the
+/// folder above it, and needs a new key first.
+///
+/// Does not look at groups: the server may refuse a rotation that changes more folders
+/// than it has to. Whoever seals something for a folder below looks at them.
+#[must_use]
+pub fn outdated_folder_above(projection: &Value) -> Option<Value> {
+    let keks = projection.get("containerKeks")?.as_array()?;
+    let outdated = outdated_levels(keks).find(|id| !id.is_empty())?;
+    let index = keks
+        .iter()
+        .position(|level| level.get("containerId").and_then(Value::as_str) == Some(outdated))?;
+    (index + 1 < keks.len())
+        .then(|| ancestor_projection(projection, index))
+        .flatten()
+}
+
 /// Plans carried descendant rekeys in server-named parent-first order for a
 /// primary rotation (`planCarriedDescendantRekeys` in `carriedDescendantRekeys.ts`).
 ///
@@ -129,13 +174,7 @@ where
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
         }
     }
@@ -174,6 +213,80 @@ pub(in crate::sync) fn validate_descendant_ids(
     Ok(unique)
 }
 
+/// `served` on the new keys of `speculative_paths`, if it is the folder `container_id` of that
+/// organization and sits below the first of them.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if the server sent another folder.
+pub fn place_served_descendant(
+    served: &Value,
+    container_id: &str,
+    organization_id: &str,
+    speculative_paths: &[Value],
+) -> Result<Value, SyncError> {
+    let leaf = read_projection_leaf(served)?;
+    if leaf.container_id != container_id {
+        return Err(SyncError::Protocol(format!(
+            "served descendant projection containerId {} disagreed with requested {container_id}",
+            leaf.container_id
+        )));
+    }
+    if leaf.organization_id != organization_id {
+        return Err(SyncError::Protocol(format!(
+            "descendant {container_id} belongs to organization {}, expected {organization_id}",
+            leaf.organization_id
+        )));
+    }
+    rebase_on_deepest_ancestor(served, speculative_paths).ok_or_else(|| {
+        SyncError::Protocol(format!(
+            "required descendant {container_id} does not sit below the rotated container"
+        ))
+    })
+}
+
+/// Checks that `user_targets` and `checkpoints` cover every direct user grant across all
+/// verified `projections`, returning every unread or outdated person at once.
+///
+/// # Errors
+/// Returns [`SyncError::PeopleUnread`] if any direct user recipient is unread or outdated,
+/// or [`SyncError::Protocol`] if a projection leaf is malformed.
+pub fn check_unread_people_of_folders<'a>(
+    projections: impl IntoIterator<Item = &'a Value>,
+    author_user_id: &str,
+    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    checkpoints: &RecipientCheckpoints,
+) -> Result<(), SyncError> {
+    let mut unread = BTreeMap::new();
+    for projection in projections {
+        let state = read_projection_leaf(projection)?.state;
+        let grants = state.get("directGrants").and_then(Value::as_array);
+        match refresh_user_device_heads(
+            state,
+            grants.map_or(&[], Vec::as_slice),
+            author_user_id,
+            user_targets,
+            checkpoints,
+        ) {
+            Err(SyncError::PeopleUnread(people)) => {
+                for (id, states) in people {
+                    let entry = unread.entry(id).or_insert_with(Vec::new);
+                    for state in states {
+                        if !entry.contains(&state) {
+                            entry.push(state);
+                        }
+                    }
+                }
+            }
+            read => drop(read?),
+        }
+    }
+    if unread.is_empty() {
+        Ok(())
+    } else {
+        Err(SyncError::PeopleUnread(unread))
+    }
+}
+
 /// Plans the rekeys of `unique_ids`, which `primary_plan` carries, from what
 /// the server sent for them.
 #[allow(clippy::too_many_arguments)]
@@ -193,7 +306,7 @@ where
     R: RngPort + ?Sized,
 {
     let primary_org_id = &primary_plan.head.organization_id;
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
     let mut known_keks = base_known_keks.clone();
     let _ = known_keks.insert(
@@ -202,31 +315,46 @@ where
     );
     let mut planned = Vec::with_capacity(unique_ids.len());
 
+    // Check every served descendant's identity, organization, and placement under the
+    // primary rotation before verifying signatures or asking to read unknown signers.
+    let mut placed = Vec::with_capacity(unique_ids.len());
     for container_id in unique_ids {
         let served = served_by_id.get(container_id).ok_or_else(|| {
             SyncError::Protocol(format!(
                 "missing served writer projection for required descendant {container_id}"
             ))
         })?;
-        ctx.accept(storage, served)?;
-        let served_leaf = read_projection_leaf(served)?;
-        if served_leaf.container_id != container_id {
-            return Err(SyncError::Protocol(format!(
-                "served descendant projection containerId {} disagreed with requested {container_id}",
-                served_leaf.container_id
-            )));
+        // Refuse a folder already known in another organization before placement or reads.
+        let _ = hold_to_known_organization(storage, served)?;
+        let _ = place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
+        placed.push((container_id, served));
+    }
+
+    let mut unread_signers = Vec::new();
+    for (container_id, served) in &placed {
+        match ctx.accept(storage, served) {
+            Ok(()) => {}
+            Err(err) if is_missing_projection_signer(&err) => {
+                unread_signers.push((*container_id).clone());
+            }
+            Err(err) => return Err(err),
         }
-        if served_leaf.organization_id != primary_org_id {
-            return Err(SyncError::Protocol(format!(
-                "descendant {container_id} belongs to organization {}, expected {primary_org_id}",
-                served_leaf.organization_id
-            )));
-        }
-        let rebased = rebase_on_deepest_ancestor(served, &speculative_paths).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "required descendant {container_id} does not sit below the rotated container"
-            ))
-        })?;
+    }
+    if !unread_signers.is_empty() {
+        return Err(SyncError::SignersUnread(unread_signers));
+    }
+
+    // All the people to read are named at once, so that each folder costs no request.
+    check_unread_people_of_folders(
+        placed.iter().map(|(_, served)| *served),
+        &ctx.author.signer_user_id,
+        ctx.user_targets,
+        &checkpoints,
+    )?;
+
+    for (container_id, served) in placed {
+        let rebased =
+            place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
         let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);
         let rekey_plan = build_container_rekey_plan(crypto, rng, &input)?;
         let _ = known_keks.insert(

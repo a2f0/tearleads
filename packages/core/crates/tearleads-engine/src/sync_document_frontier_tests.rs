@@ -32,7 +32,7 @@ use crate::sync_container_test_helpers::{
     signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_founder};
 
 struct FrontierFixture {
     doc_plan: MetadataDocumentCreatePlan,
@@ -188,6 +188,8 @@ fn queue_local_note_update(db: &mut NativeSqliteConnection, update_id: &str, now
 fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() {
     let dir = TempTestDir::new("doc-frontier-refresh");
     let mut db = open_chacha_db(&dir, "client.db", 11);
+    // Simplified: a real organization has no root folders by two people.
+    seed_founder(&mut db, "org-1", "bob");
     let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(97);
     let mut rng = SplitMixRng(0xBEEF_0000_0000_0002);

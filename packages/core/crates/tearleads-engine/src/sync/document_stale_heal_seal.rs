@@ -25,10 +25,10 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentPullFrontier;
 use super::http::SyncHttpClient;
-use super::mutations::ancestor_repair::{
-    first_stale_document_container, repair_document_ancestors_standalone,
-};
+use super::mutations::ancestor_repair::repair_document_ancestors_standalone;
 use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
+use super::mutations::stale_levels::report_older_group_keys;
 use super::mutations::workflows::ContainerMutationContext;
 use super::projections::{
     query_document_writer_projections, verify_signed_document_content_key_bundle,
@@ -48,9 +48,10 @@ pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     let mut target_refs = Vec::with_capacity(verified_targets.len());
     let mut opening_hashes = BTreeSet::new();
     for target in verified_targets {
+        let public_key = target.public_key.for_wrapping()?;
         if let Some(kek) = collected_keks.get(&target.key_epoch_id) {
             let pair = derive_container_kek_wrapping_key_pair(&target.id, kek)?;
-            if encode_canonical_base64(&pair.public_key) != target.key_public_key {
+            if encode_canonical_base64(&pair.public_key) != public_key {
                 return Err(SyncError::Crypto(format!(
                     "container {} public key disagrees with held KEK",
                     target.id
@@ -66,7 +67,7 @@ pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
                 container_manifest_hash: &target.manifest_hash,
                 container_key_epoch_id: &target.key_epoch_id,
                 container_key_epoch: target.key_epoch,
-                container_public_key_b64: &target.key_public_key,
+                container_public_key_b64: public_key,
             },
             new_dek,
         )?;
@@ -220,13 +221,7 @@ where
                 document_id: did,
                 failure,
             } if did == document_id => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
             _ => {}
         }
@@ -289,7 +284,7 @@ pub(super) fn repair_and_refresh_document_projection<S, H, K, C, R>(
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     document_id: &str,
-    current_projection: Value,
+    mut current_projection: Value,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     repaired_containers: &mut Vec<String>,
@@ -301,7 +296,18 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let was_stale = first_stale_document_container(&current_projection).is_some();
+    let mut stale = StaleDocumentFolders::of(storage, &current_projection, ctx.group_policies)?;
+    if !stale.newer_group_keys.is_empty() {
+        // The copy held here may be from before the group's key change.
+        current_projection =
+            fetch_single_document_projection(storage, client, held, document_id, ctx)?;
+        let (origin, known) = (client.api_origin(), &stale.newer_group_keys);
+        for path in linked_paths(&current_projection) {
+            report_older_group_keys(storage, path, known, origin, ctx.now_iso);
+        }
+        stale = StaleDocumentFolders::of(storage, &current_projection, ctx.group_policies)?;
+    }
+    let was_stale = !stale.linked.is_empty();
     let newly = repair_document_ancestors_standalone(
         storage,
         client,

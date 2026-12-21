@@ -288,6 +288,8 @@ impl WasmSyncRuntime {
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
             initial_held_citations,
+            precommit_replay: crate::commands_remote_rotation_marker::TapePrecommitReplay::default(
+            ),
         };
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {

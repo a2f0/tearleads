@@ -4,7 +4,7 @@ import { getRustSyncClient } from "../shared/rustClient";
  * Closed user-facing attention categories and typed refusal codes shared across
  * local persistence, sync write-paths, pending-write queues, document sync
  * states, and UI surfaces. Rust (`tearleads-client::sync::attention`) is the
- * single source of truth; the fixed 26-code taxonomy is cached after its first
+ * single source of truth; the fixed 27-code taxonomy is cached after its first
  * lookup per code so UI render rollups stay O(1) with zero FFI overhead.
  */
 export const SYNC_ATTENTION_CATEGORIES = [
@@ -22,6 +22,7 @@ export const SYNC_REFUSAL_CODES = [
   "awaiting_parent_listing",
   "slot_taken",
   "parent_not_synced",
+  "folder_move_refused",
   "billing_paused",
   "two_factor_required",
   // Access lost — permission revoked, parent detached, or remotely purged with
@@ -116,13 +117,30 @@ function readCategoryPriority(category: SyncAttentionCategory): number {
   return 4;
 }
 
-export type LocalSyncNoticeKind = "container_move_reverted";
+/**
+ * - `container_move_reverted`: a queued folder move was undone.
+ * - `folders_left_out`: folders that the server says were deleted kept their old
+ *   keys when a group got a new one. One notice names all of an organization's.
+ */
+export type LocalSyncNoticeKind =
+  | "container_move_reverted"
+  | "folders_left_out";
+
+const LOCAL_SYNC_NOTICE_KINDS: Readonly<Record<LocalSyncNoticeKind, true>> = {
+  container_move_reverted: true,
+  folders_left_out: true,
+};
+
+export function isLocalSyncNoticeKind(
+  value: string,
+): value is LocalSyncNoticeKind {
+  return Object.hasOwn(LOCAL_SYNC_NOTICE_KINDS, value);
+}
 
 /**
- * Payload-free, device-local notice explaining an automatic local action that
- * left nothing in the outbound queue (for example, reverting a queued folder
- * move that exceeded a structural server bound). Never exported into `.tbu`
- * backups.
+ * Device-local notice explaining an automatic local action that left nothing in
+ * the outbound queue (for example, reverting a queued folder move that exceeded
+ * a structural server bound). Never exported into `.tbu` backups.
  */
 export interface LocalSyncNotice {
   readonly createdAt: string;

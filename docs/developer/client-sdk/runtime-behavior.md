@@ -72,17 +72,73 @@ user's own devices again:
 - The devices cannot be read: the marker stays, and the check stays due.
 
 An install knows of a new key if it removed the device itself, or if it has
-signed in with its root keys since. Others do not look yet, and the
-[sign-in audit](../audits/sign-in-workflows.md#1-removed-devices-keep-their-access)
-lists them.
+signed in since. The answer to a sign-in names the newest state of the user's
+devices. If that is not the state the install has stored, the engine reads the
+devices in the same workflow, verifies them, and stores the new key. This
+includes the sign-in that the engine does by itself when a session expires, so an
+install that stays open hears of the key within 24 hours. A sign-in stands even
+if this read fails, and the next one looks again.
 
 A check waits until sync is quiet, for at most 10 seconds, and checks are at
 least 30 seconds apart. A failed one stays due; its retries start at 30 seconds
 and grow to 30 minutes. What a check costs is in the
 [request budgets](../../sync/request-budgets.md#checks-for-stale-keys).
 
-Nothing does this for shared organizations yet, for the reasons in the same
-audit.
+### Shared organizations
+
+The same binding follows every shared organization that the user has not paused.
+It asks the engine when the install connects, when an organization changed, after
+a removal on this install, and every 10 minutes. Asking costs no request: the
+engine decides from local state whether a look is due
+([`key_look_schedule.rs`](../../../packages/core/crates/tearleads-engine/src/admin/key_look_schedule.rs)).
+It is due once a day, 10 minutes after a change, and at once if the install
+already knows of a newer key. It never is for a user who is no administrator.
+
+A look does not start in the first 5 seconds of a connection, and it waits up to
+two minutes for sync to become quiet. It reads the device chain of every member
+and compares it with the keys that the groups are wrapped for. A group with an
+outdated member gets a new key, which is wrapped for everybody's current one, and
+its folders get new keys in the same commit. One run sends a limited number of
+requests and rotates at most one group. The engine keeps what it has read until
+the look is finished, but drops it when the session ends or the `Members` group
+changes, and reads a chain again after 10 minutes.
+
+- **A failed read is an error**, not a look that found nothing. It is tried again
+  with the pauses above and counts for no day. An answer that breaks off counts
+  as a failed read.
+- **Every recipient must be known.** A member whom this install has not verified
+  itself, through a link, must be vouched for by the signed member lists, as when
+  a folder is shared. If nobody does, the groups of this member keep their keys.
+  An identity that contradicts the signed list is recorded as a
+  `principal.group.rotate` security incident. This includes the other
+  administrators: an install that has seen the founder's identity but never
+  verified it leaves the rotation to another administrator's install.
+- **A refused group does not stop the others.** This also holds for a group
+  whose policy or rotation was refused. It is tried again at the next question
+  after the organization changed, a newer key became known, or the user verified
+  a member through a link: the refused one, or an administrator who vouches for
+  them. Without such a sign, it is tried again after 10 minutes, and each further
+  refusal doubles the wait, up to a day.
+- **A policy that contradicts a pinned user is an incident.** A policy whose
+  signer this install has never seen is not: the install cannot check it, so it
+  leaves the rotation to another administrator. Nor is a folder whose last change
+  the install cannot check for lack of such a group, if the group has access to
+  that folder or to one above it. The folder's other groups keep their keys then.
+- **So is a list that contradicts an earlier one.** If the server shows an older
+  device list or policy than the install has seen, the engine asks once more,
+  because a newer answer may have arrived in between. What still contradicts is
+  refused like a wrong signature.
+- **Leaving ends a look.** So do pausing the organization, signing out, and
+  closing the app. What the engine still answers then counts for nothing, and
+  the refused groups are no longer listed.
+- **The user is told.** `getGroupKeyRefusals` lists the groups that keep their
+  keys and the members it is about, also after a restart. The app names both in
+  a banner above the taskbar and in the Security tab.
+- **Two administrators at once** are no problem. The server accepts the first
+  commit. The other install reads the new state and finds nothing left to do.
+
+What it costs, and how long a removed device can still read, is in the
+[request budgets](../../sync/request-budgets.md#the-daily-look-at-shared-organizations).
 
 ## Request scope
 

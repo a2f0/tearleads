@@ -15,7 +15,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
-    UsedHeldCitations, to_served_access_manifest_bundle,
+    MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations, to_served_access_manifest_bundle,
 };
 use super::step_http::run_step_machine_blocking;
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -65,6 +65,60 @@ pub(super) fn fetch_and_verify_container_projection<
 }
 
 /// Fetches, warms any unknown peer chains and referenced `group` principal
+/// policies (plus caller group ML-KEM unwrap keys), and cryptographically
+/// verifies a batch of `ContainerWriterProjection`s, chunked by
+/// [`MAX_WRITER_PROJECTION_BATCH_ITEMS`].
+pub(super) fn fetch_and_verify_container_projections_batch<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_ids: &[String],
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let mut seen = BTreeSet::new();
+    let unique_ids: Vec<String> = container_ids
+        .iter()
+        .filter(|id| seen.insert((*id).clone()))
+        .cloned()
+        .collect();
+    let mut warmed_users = BTreeSet::new();
+    let mut rng = NoopRng;
+    for chunk in unique_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
+        let Some((primary_id, extra_ids)) = chunk.split_first() else {
+            continue;
+        };
+        let mut step = if extra_ids.is_empty() {
+            FetchVerifiedProjectionStep::container(primary_id)
+        } else {
+            FetchVerifiedProjectionStep::container_batch(primary_id, extra_ids.to_vec())
+        };
+        let _ = run_step_machine_blocking(
+            exec,
+            storage,
+            client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            held,
+            now_iso,
+            |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+        )?;
+        for eid in extra_ids {
+            if !step.verified_extra_ids.contains(eid) {
+                let _ = fetch_and_verify_container_projection(
+                    exec, storage, client, held, eid, now_iso,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Fetches, warms any unknown peer chains and referenced `group` principal
 /// policies, and cryptographically verifies two `ContainerWriterProjection`s
 /// in one batched `POST /containers/writer-projections/query` round trip.
 #[allow(clippy::too_many_arguments)]
@@ -101,7 +155,12 @@ pub(super) fn fetch_and_verify_container_projections_pair<
         now_iso,
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     )?;
-    let secondary = match exec.cached_container_projection(storage, secondary_id)? {
+    let cached = if step.verified_extra_ids.contains(secondary_id) {
+        exec.cached_container_projection(storage, secondary_id)?
+    } else {
+        None
+    };
+    let secondary = match cached {
         Some(cached) => cached.clone(),
         None => fetch_and_verify_container_projection(
             exec,
@@ -167,13 +226,7 @@ pub(super) fn extract_container_projection_item(
                 container_id: cid,
                 failure,
             } if cid == container_id => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
             _ => {}
         }
@@ -197,13 +250,7 @@ pub(super) fn extract_document_projection_item(
                 document_id: did,
                 failure,
             } if did == document_id => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
             _ => {}
         }

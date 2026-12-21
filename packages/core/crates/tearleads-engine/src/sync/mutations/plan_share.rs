@@ -12,6 +12,7 @@ use super::super::SyncError;
 use super::super::crypto_kek_wrap::derive_user_recipient_key_epoch_id;
 use super::super::document_write::random_uuid_v4;
 use super::ack_verify::req_str;
+use super::ancestor_repair::carries_direct_grant;
 use super::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
     DerivedAccessManifestResult, GroupPrincipalPolicyRef, SignedAccessEventResult,
@@ -22,6 +23,7 @@ use super::plan_helpers::{
     parent_kek_ref_from_level, path_refs_from_bundles, read_projection_leaf, sort_grants_and_heads,
     unique_sorted_path_hashes,
 };
+use super::stale_levels::StaleLevels;
 use super::wire_types::ContainerMutationPlanHead;
 use super::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection, build_container_group_wrap,
@@ -63,6 +65,7 @@ pub struct ContainerSharePlan {
 /// # Errors
 /// Returns [`SyncError::ContainerAuthorAccess`] if author lacks `Admin`,
 /// [`SyncError::ContainerKekTargetUnreachable`] if target KEK cannot be unwrapped,
+/// [`SyncError::Protocol`] if a container on the path lacks the newer key of a group,
 /// or [`SyncError`] on signing/wrapping failure.
 #[allow(clippy::too_many_arguments)]
 pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
@@ -86,6 +89,13 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
+    let stale = StaleLevels::compared_with(projection, group_policies)?;
+    if !stale.newer_group_keys.is_empty() {
+        return Err(SyncError::Protocol(format!(
+            "container {} or one above it needs a new key before it can be shared",
+            leaf.container_id
+        )));
+    }
     let unwrapped =
         unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, known_keks)?;
     let target_kek = unwrapped.get(leaf.key_epoch_id).ok_or_else(|| {
@@ -93,6 +103,11 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             container_id: leaf.container_id.to_owned(),
         }
     })?;
+    // Whoever gets the first grant here could never rekey a folder above. Later
+    // grants find the path current, as no rotation may leave it outdated.
+    if !carries_direct_grant(projection) {
+        let _ = leaf.as_parent()?.public_key.for_wrapping()?;
+    }
 
     let spec = ShareRecipientSpec::from_recipient(recipient);
     let (body, signed, next_epoch, derived) =

@@ -406,6 +406,7 @@ fn author_successor<R: RngPort + ?Sized>(
                     context,
                     removed_user_id: user_id,
                     remaining_member_targets: &member_targets(input, &remaining)?,
+                    admin_group_id: &directory.descriptor.admin_group_id,
                 },
             )?
         }

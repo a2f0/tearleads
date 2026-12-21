@@ -32,6 +32,7 @@ const MAX_VERIFICATION_STEPS: usize = 1024 * MAX_CONTAINER_PATH_LENGTH;
 /// Memoized verified facts for one container manifest bundle.
 #[derive(Clone)]
 pub(super) struct VerifiedContainerNode {
+    pub(super) signer_user_id: String,
     pub(super) container_id: String,
     pub(super) organization_id: String,
     pub(super) parent_id: Option<String>,
@@ -249,6 +250,7 @@ fn verify_single_bundle_with_core(
         .and_then(Value::as_u64)
         .unwrap_or(1);
     Ok(VerifiedContainerNode {
+        signer_user_id: signer_user_id.to_owned(),
         container_id,
         organization_id,
         parent_id,

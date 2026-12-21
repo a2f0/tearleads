@@ -6,72 +6,25 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningKeyPair,
-} from "@tearleads/crypto";
-import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
-import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import type { Tearleads } from "../../Tearleads";
 import { enqueueClientWorkflow } from "../engineRemoteWorkflow";
 import { removeEngineDevice } from "./engineDevicesAndTwoFactor";
 import { bindEngineKeyRotation } from "./engineKeyRotation";
-import { CONNECTED, createEngine } from "./engineKeyRotation.testFixtures";
+import {
+  ALICE,
+  API_BASE_URL,
+  CONNECTED,
+  cleanUp,
+  cleanups,
+  createEngine,
+  follow,
+  PERSONAL,
+  settle,
+  signedIn,
+  until,
+} from "./engineKeyRotation.testFixtures";
 
-const API_BASE_URL = "https://api.example.test";
-const PERSONAL = "org-own";
-const ALICE = "alice";
-
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
-});
-
-function signedIn() {
-  const tearleads = createEngineRuntimeShell({
-    apiBaseUrl: API_BASE_URL,
-    identity: {
-      encapsulationKeyPair: generateKemSeedAndKeyPair(),
-      signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(7)),
-    },
-    logger: quietLogger,
-  });
-  tearleads.session.setContext({
-    authToken: "token",
-    defaultOrganizationId: PERSONAL,
-    isAuthenticated: true,
-    organizationId: PERSONAL,
-    userId: ALICE,
-  });
-  cleanups.push(() => tearleads.dispose());
-  return tearleads;
-}
-
-function follow(intervalMs = 5) {
-  const engine = createEngine();
-  const tearleads = signedIn();
-  const unbind = bindEngineKeyRotation(engine.client, tearleads, {
-    apiBaseUrl: API_BASE_URL,
-    timing: {
-      maxQuietWaitMs: intervalMs,
-      maxRetryMs: intervalMs,
-      minIntervalMs: intervalMs,
-    },
-  });
-  cleanups.push(unbind);
-  return { engine, tearleads, unbind };
-}
-
-/** Lets every check that can start by now run to its end. */
-const settle = () => Bun.sleep(40);
-
-async function until(done: () => boolean) {
-  const deadline = Date.now() + 2_000;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await Bun.sleep(1);
-  }
-}
+afterEach(cleanUp);
 
 /** Starts a rotation whose request waits behind another workflow. */
 async function queueRotation(engine: ReturnType<typeof createEngine>) {
@@ -124,6 +77,17 @@ describe("bindEngineKeyRotation", () => {
     engine.emit(CONNECTED);
     await settle();
     expect(engine.rotations()).toEqual([PERSONAL]);
+  });
+
+  test("a key that a renewed session brings is found without a reconnect", async () => {
+    const { engine } = follow();
+    engine.emit(CONNECTED);
+    await settle();
+    expect(engine.rotations()).toEqual([]);
+    engine.emit({ ...CONNECTED, sessionStanding: "renewing" });
+    engine.local.keyEpochCount = 2;
+    engine.emit({ ...CONNECTED, sessionStanding: "usable" });
+    await until(() => engine.rotations().length === 1);
   });
 
   test("a refused rotation is reported and tried again", async () => {

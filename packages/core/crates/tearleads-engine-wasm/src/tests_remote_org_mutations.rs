@@ -7,7 +7,7 @@ use tearleads_client::repos::org_ops::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::admin::org_replacement::{
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
 };
@@ -18,11 +18,13 @@ use tearleads_engine::admin::policy_mutations::{
     build_initial_group_policy, build_projection_member,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
+use crate::tests_remote_org_history_page::hold_directory_with;
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const OLD_ORG_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -45,11 +47,16 @@ pub(super) struct TestKeys {
     pub(super) decap_key: Vec<u8>,
     pub(super) signing_fp: String,
     pub(super) device_hash: String,
+    /// What an enrolled device keeps to derive the key pair that opens what was
+    /// sealed for the user.
+    pub(super) epoch_secret: [u8; 32],
 }
 
 pub(super) fn gen_keys(seed: u8) -> TestKeys {
     let (verify_key, sign_key) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    let (encap_key, decap_key) = ml_kem1024_keygen(&[seed.wrapping_add(1); 64]).unwrap();
+    let epoch_secret = [seed.wrapping_add(1); 32];
+    let pair = derive_user_encryption_key_pair(&epoch_secret).unwrap();
+    let (encap_key, decap_key) = (pair.public_key, pair.secret_key.to_vec());
     let signing_fp = hex_lower(&sha256_bytes(&verify_key));
     let device_hash = hex_lower(&sha256_bytes(&encap_key));
     TestKeys {
@@ -59,6 +66,7 @@ pub(super) fn gen_keys(seed: u8) -> TestKeys {
         decap_key,
         signing_fp,
         device_hash,
+        epoch_secret,
     }
 }
 
@@ -422,6 +430,7 @@ fn remote_org_load_verified_merkle_policy_history() {
     let alice = gen_keys(0x65);
     let bob = gen_keys(0x75);
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
+    hold_directory_with(&host, &alice, &g2.head);
     let bad_fp = call_raw(
         &host,
         &mut state,

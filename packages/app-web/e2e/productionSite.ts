@@ -29,12 +29,19 @@ const contentTypes: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
+/** The server takes a request for this file and never answers it. */
+export const LOST_REQUEST_PATH = "/lost-request.js";
+
 export interface ProductionSite {
   readonly close: () => Promise<void>;
   readonly distDir: string;
+  /** How many requests for {@link LOST_REQUEST_PATH} came in. */
+  readonly lostRequests: () => number;
   readonly origin: string;
   /** Publishes another directory, as a deploy does. */
   readonly serve: (distDir: string) => void;
+  /** While silent, the server takes every request and never answers it. */
+  readonly setSilent: (silent: boolean) => void;
 }
 
 // Serve deployment output without Bun's development bundler, which selects a
@@ -60,8 +67,15 @@ export async function startProductionSite(
   const cspHeader = await readDeployCspHeader();
   const distDir = join(appDir, "dist");
   let servedDir = distDir;
+  let isSilent = false;
+  let lostRequests = 0;
   const server = createServer((request, response) => {
+    if (isSilent) return;
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (pathname === LOST_REQUEST_PATH) {
+      lostRequests += 1;
+      return;
+    }
     // Cloudflare Static Assets redirects this filename to its canonical URL.
     if (pathname === "/index.html") {
       response.writeHead(308, { Location: "/" });
@@ -118,9 +132,15 @@ export async function startProductionSite(
     return {
       close,
       distDir,
+      lostRequests: () => lostRequests,
       origin,
       serve: (nextDir) => {
         servedDir = nextDir;
+      },
+      setSilent: (silent) => {
+        isSilent = silent;
+        // The requests it kept would never end.
+        if (!silent) server.closeAllConnections();
       },
     };
   } catch (error) {
@@ -178,7 +198,6 @@ export async function createNextRelease(distDir: string) {
   await rm(join(nextDir, script));
   await rm(join(nextDir, core));
   return {
-    cacheName,
     distDir: nextDir,
     enginePath: `/engine/${nextEngine}/engine-worker.js`,
     remove: () => rm(nextDir, { force: true, recursive: true }),

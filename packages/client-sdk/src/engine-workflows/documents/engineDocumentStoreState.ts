@@ -16,6 +16,7 @@ import { createInitialEngineDocumentSnapshot } from "./engineDocumentStoreHelper
 import {
   type EngineDocumentTypedFields,
   NO_TYPED_FIELDS,
+  unsavedFieldPatch,
   unsavedFieldsReason,
 } from "./engineDocumentTypedFields";
 import {
@@ -75,6 +76,17 @@ export interface EngineDocumentStoreState {
   writeChain: Promise<void>;
 }
 
+/** The file that the engine recorded for a slot in its last answer. */
+export function recordedStorageKey(
+  state: Pick<EngineDocumentStoreState, "engineSession">,
+  slotId: string,
+): string | undefined {
+  const key = state.engineSession?.attachments.find(
+    (attachment) => attachment.slotId === slotId,
+  )?.storageKey;
+  return key || undefined;
+}
+
 /** Why something typed here could not be stored, if so. */
 export function unsavedReasonOf(
   state: EngineDocumentStoreState,
@@ -82,6 +94,17 @@ export function unsavedReasonOf(
   return state.typedText.status === "unsaved"
     ? state.typedText.reason
     : unsavedFieldsReason(state.typedFields);
+}
+
+/** What was typed here and could not be stored. */
+export function unsavedInputOf(
+  state: EngineDocumentStoreState,
+): DocumentSnapshot["unsavedInput"] {
+  if (unsavedReasonOf(state) === null) return undefined;
+  return {
+    structuredFields: unsavedFieldPatch(state.typedFields),
+    text: state.typedText.status === "unsaved" ? state.typedText.text : null,
+  };
 }
 
 export function createInitialStoreState(

@@ -231,11 +231,15 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "access_manifest_checkpoints",
     "document_purge_checkpoints",
     "principal_policy_checkpoints",
+    // repos/container_restorations.rs (1)
+    "container_restorations",
     // repos/containers.rs + containers_removal.rs (4)
     "container_hydration_tombstones",
     "containers",
     "superseded_container_bindings",
     "verified_session_roots",
+    // repos/container_roles.rs (1)
+    "container_role_claims",
     // repos/container_reconcile.rs + dormant_metadata.rs (4)
     "container_document_tombstone_holds",
     "container_metadata_revalidations",
@@ -269,9 +273,13 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "user_device_chain_checkpoints",
     // repos/incidents.rs (1)
     "security_incidents",
-    // repos/intents.rs (2)
+    // repos/intents.rs (1)
     "local_intents",
+    // repos/local_sync_notices.rs (2)
+    "folders_left_out",
     "local_sync_notices",
+    // repos/key_looks.rs (1)
+    "organization_key_looks",
     // repos/org_anchors.rs (2)
     "organization_founders",
     "principal_grant_retirements",
@@ -337,10 +345,10 @@ fn file_references_table_in_sql(source: &str, table: &str) -> bool {
 }
 
 #[test]
-fn all_77_canonical_sqlite_tables_have_rust_repository_coverage() {
+fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
     let canonical: BTreeSet<&str> = all_tables().into_iter().map(|t| t.name).collect();
-    assert_eq!(canonical.len(), 77);
+    assert_eq!(canonical.len(), 81);
     assert_eq!(
         covered, canonical,
         "every canonical SQLite table must be owned by a Rust repository"

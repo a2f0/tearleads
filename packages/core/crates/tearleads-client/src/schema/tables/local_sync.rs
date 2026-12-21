@@ -1,4 +1,5 @@
-//! Canonical SQLite tables for sync watermarks, lane revalidations, local intents, and local sync notices.
+//! Canonical SQLite tables for sync watermarks, lane revalidations, local intents, local
+//! sync notices, and the folders that a key change left out.
 
 use super::super::{TableCategory, TableDefinition, TableKind};
 
@@ -17,9 +18,10 @@ use super::super::{TableCategory, TableDefinition, TableKind};
 ///
 /// Columns:
 /// - `lane_kind`: Sync lane category, such as `container_parent` or
-///   `container_documents`. `container_restoration` stores the last reconciled
-///   access loss for a folder, and `container_organization` the organization of a
-///   folder whose row was removed, with the time that row was made.
+///   `container_documents`. `container_organization` stores the organization
+///   of a folder whose row was removed, with the time that row was made. Earlier
+///   builds also wrote `container_restoration` and `container_quarantine_parent`
+///   rows, which nothing reads any more.
 /// - `lane_id`: Lane identity. Root parent sync uses `root`, child sync uses a
 ///   parent-prefixed container id, and document lanes use the container id.
 /// - `watermark_updated_at`: Server `updatedAt` value for the stored watermark;
@@ -115,8 +117,9 @@ const DOCUMENT_LANE_REVALIDATIONS: TableDefinition = TableDefinition {
 ///   `unavailable` for placements).
 /// - `hold_kind` / `hold_since`: Typed hold on a pending container create
 ///   (`awaiting_parent_listing` with `holdSince`, `slot_taken`, or
-///   `path_too_deep`) or `placement_reconciled` on a parked `document.placement`
-///   intent whose local links already match the verified server head, keeping
+///   `path_too_deep`), `placement_reconciled` on a parked `document.placement`
+///   intent whose local links already match the verified server head, or
+///   `cancelled` on a cancelled move waiting for one fresh server read, keeping
 ///   `lastError` strictly for real replay failures.
 /// - `failure_code`: Closed `SyncRefusalCode` persisted alongside `lastError`.
 /// - `last_error` / `last_attempted_at`: Replay diagnostics.
@@ -162,7 +165,7 @@ const LOCAL_INTENTS: TableDefinition = TableDefinition {
 /// Columns:
 /// - `id`: Notice id: a random UUID unless the writer supplies one.
 /// - `kind`: What the automatic action was. `container_move_reverted` is the only
-///   kind, and a row of any other kind is skipped when notices are listed.
+///   kind stored here, and a row of an unknown kind is skipped when notices are listed.
 /// - `organization_id`: Organization of the affected object, or null when it has none. A
 ///   listing shows the current organization's notices and those with none,
 ///   plus, when given the accessible organizations, those whose organization
@@ -192,9 +195,45 @@ const LOCAL_SYNC_NOTICES: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Folders that a key change left out, because the server said that they were
+/// deleted. A group that loses a member or a device gets a new key, and so does every
+/// folder it can open, except these. Device-local, like `local_sync_notices`.
+///
+/// A folder that the server lists as deleted is put here before any key change, only to
+/// keep its name: its row in `containers` goes at once, and the notice needs the name
+/// later. A folder that this device merely lost access to is not put here.
+///
+/// Columns:
+/// - `container_id`: The folder. Its row goes once it has a new key after all.
+/// - `organization_id`: Organization of the folder. One notice names all of them.
+/// - `name`: Name this device last knew the folder by, or null.
+/// - `state`: `name_kept`, `left_out` or `dismissed`. `name_kept`: no key change has left
+///   the folder out, and no notice names it. The row goes with the next key change after
+///   which no group has a grant to the folder, when the user logs out, and with a remote
+///   reset. `left_out`: a key change left it out, and the notice names it. `dismissed`:
+///   the user has dismissed that notice. The row stays, so a later key change does not
+///   report the folder again.
+/// - `recorded_at`: When the name was kept, or when the folder was first left out, as
+///   ISO-8601 text.
+const FOLDERS_LEFT_OUT: TableDefinition = TableDefinition {
+    name: "folders_left_out",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "folders_left_out" (
+  "container_id" TEXT NOT NULL PRIMARY KEY,
+  "organization_id" TEXT NOT NULL,
+  "name" TEXT,
+  "state" TEXT NOT NULL,
+  "recorded_at" TEXT NOT NULL
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     CONTAINER_SYNC_WATERMARKS,
     DOCUMENT_LANE_REVALIDATIONS,
+    FOLDERS_LEFT_OUT,
     LOCAL_INTENTS,
     LOCAL_SYNC_NOTICES,
 ];

@@ -78,7 +78,7 @@ unless noted.
 | [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Open Org Manager and select Admins | 2 | One two-factor status check and one read-model read; provisioning primed the founder's organization and Admins policies locally |
 | [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Add a new peer to Admins, including peer convergence | 30, plus each validated preparation response (at most one) | 145,000 request and 585,000 response bytes; 4 organization-policy, 3 group-policy, 1 memberships and 0 history reads; up to 2 device-chain reads (1 measured: the new admin's head, checked once for Members and Admins); no read-model read (the commit's response carries the actor's delta); batched container/metadata projections (`POST /containers/writer-projections/query` up to 7; `POST /documents/writer-projections/query` up to 7, `8` after a real stale-target `409`); read-only pulls batched via `POST /documents/pulls/query` (up to 2) plus up to 7 singular syncs, none write-bearing and none of the organization profile; 2 recitations; 1 policy commit; no standalone share |
 | [`DualPaneProvider.sharing.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx) (root grant after attachment writes) | Create a folder and a note with an attachment, share the root with an active roster peer, and settle the peer's discovery; measured after provisioning and roster import | 41 | 146,000 request and 415,000 response bytes; 12 syncs (1-2 write-bearing, at most 10 read-only); batched container/metadata projections (`POST /containers/writer-projections/query` up to 7; `POST /documents/writer-projections/query` up to 8); 5 parent-lane queries (3 when both spaced descendant recitations land before `selectSharedRoot`, 5 when post-share settle finishes inside the recitation spacing window in [`workflows_move_recite.rs`](../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)); 3 listings; no read-model read; 5 organization-policy reads; 3 recitations; 1 share |
-| [`DualPaneProvider.recoveredNoteEditing.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.recoveredNoteEditing.test.tsx) | Explorer Refresh after three edits of a recovered device whose hints were lost | 5 | Measured exactly, with no headroom; a quiet Refresh (3), one projection, and one batched pull that brings every edit; byte ceilings keep about 15% headroom over 5,083 request and 66,380 response bytes. `app_recovery_tests.rs` pins 6 for 51 edits: a singular sync instead of the pull, and a device-chain read |
+| [`DualPaneProvider.recoveredNoteEditing.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.recoveredNoteEditing.test.tsx) | Explorer Refresh after three edits of a recovered device whose hints were lost | 6 | Measured exactly, with no headroom; a quiet Refresh (3), one projection, one batched pull that brings every edit, and a device-chain read to check who signed them; byte ceilings keep about 15% headroom over 4,933 request and 96,116 response bytes. `app_recovery_tests.rs` pins 6 for 51 edits too, with a singular sync instead of the pull |
 | [`packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx`](../../packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx) | Upload one small image from Explorer | 5 | One document create, one multipart stage, one attachment binding that carries the first content update and acknowledges its KEK targets by hash, and one organization-policy read shared by the create and the bind's sync drain (4 API calls measured, plus 1 optional root container projection when the upload is the first write to need it; part bytes go directly to signed object storage via `PUT /upload-part`, so API part-upload count is 0); no sync, per-part authorization, stage-completion, or document-listing request; 55,500 request and 2,300 response bytes, plus the bytes of that one allowed root projection read when it happens |
 | [`DualPaneProvider.activePeerRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx) | An active peer reconciles an ungranted custom-group change | Exactly 4 | One read-model read, two organization-policy reads and one group-policy read; no container or document request and no Admins-policy read |
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
@@ -257,25 +257,25 @@ These are baselines, not claimed optimizations or outage/retry limits.
 
 ## Checks for stale keys
 
-After somebody removes a device, an install that knows of their new key
-[looks for groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
-in the personal organization that are still wrapped to the old one, once per
-start. An install that knows of none sends nothing, so the restarts above
-include none of this. A look that finds nothing costs
-two reads: the user's own `GET /auth/device-states/:userId`, and
-`GET /principals/organization/:organizationId/policy`. The groups come from
-local state as long as that policy names the versions held there.
-[`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts)
-pins this.
+After a device removal, an install aware of the new key
+[checks personal-org groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+once per start. An install with no newer key sends nothing. A clean check costs
+two reads (`GET /auth/device-states/:userId` and
+`GET /principals/organization/:organizationId/policy`); groups stay local when
+the policy matches stored versions
+([`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts)).
 
-A removal or a key rotation whose answer never came adds to this. The next check
-first reads the user's own devices, and then their keys if the server took the
-change. If it did not, the check is repeated after 30 and 60 seconds and so on,
-for two minutes, with one `GET /auth/device-states/:userId` each time. After a
-check that brought a new key, the next regained connection looks once more.
+Sign-in reads devices (and then keys) only when the answer names an unstored
+state. An unanswered removal or rotation checks devices again at 30s, 60s, up to
+two minutes; a check that finds a new key checks once more on reconnect. Checks
+run as exclusive workflows, so concurrent user writes wait.
 
-A check that sends requests is an exclusive workflow, so a write that the user
-makes meanwhile waits for it.
+### The daily look at shared organizations
+
+The one idle-start exception: once per 24 hours, an administrator's install
+[reads every member's keys](request-budgets/shared-key-look.md) (one request
+each). Until then a removed device can still read shared groups (up to a day, or
+longer if no administrator's client runs).
 
 ## Explorer refresh and rebuild
 

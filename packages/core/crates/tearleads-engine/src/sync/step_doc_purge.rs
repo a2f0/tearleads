@@ -11,7 +11,7 @@ use std::fmt;
 use serde_json::json;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
-    get_access_manifest_checkpoint, get_principal_policy_checkpoint,
+    PrincipalPolicyPin, get_access_manifest_checkpoint, get_principal_policy_checkpoint,
 };
 use tearleads_client::repos::documents::{get_document, get_document_projection};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
@@ -19,6 +19,8 @@ use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::commit_warmed_group_policies;
+use super::executor_workflows::DocumentSyncPassOutcome;
+use super::false_deletions::CheckDeletionsStep;
 use super::mutations::wire_types::{is_already_deleted_container_error, is_forbidden_error};
 use super::purge::DocumentPurgeLocalMode;
 use super::purge_claim::PurgeClaim;
@@ -47,6 +49,8 @@ pub(super) fn is_authoritative_doc_not_found(err: &SyncError) -> bool {
 
 /// What is under way.
 enum PurgeRecoveryPhase {
+    /// The document is recorded as deleted, in an organization that it is not in.
+    CheckRecord(Box<CheckDeletionsStep>),
     StartFetchProof,
     AwaitProof,
     /// This device has verified a later state of a folder on the path than the purge
@@ -83,6 +87,7 @@ pub(super) struct RecoverDocumentPurgeStep {
     app_kind: String,
     local_id: String,
     document_id: String,
+    unsettled_deletion_orgs: Vec<String>,
     phase: PurgeRecoveryPhase,
 }
 
@@ -103,8 +108,20 @@ impl RecoverDocumentPurgeStep {
             app_kind,
             local_id,
             document_id,
+            unsettled_deletion_orgs: Vec::new(),
             phase: PurgeRecoveryPhase::StartFetchProof,
         }
+    }
+
+    /// Looks into the record of a deletion, instead of proving a new one.
+    pub(super) fn checking(mut self, known_organization_ids: Vec<String>) -> Self {
+        let check = CheckDeletionsStep::new(known_organization_ids);
+        self.phase = PurgeRecoveryPhase::CheckRecord(Box::new(check));
+        self
+    }
+
+    pub(super) fn take_unsettled_deletion_orgs(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsettled_deletion_orgs)
     }
 
     #[inline(never)]
@@ -113,9 +130,23 @@ impl RecoverDocumentPurgeStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<SyncStepProgress<()>, SyncError> {
+    ) -> Result<SyncStepProgress<DocumentSyncPassOutcome>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, PurgeRecoveryPhase::Done) {
+                PurgeRecoveryPhase::CheckRecord(mut check) => {
+                    let progress = check.step(deps, incoming.take(), warmed_users);
+                    self.unsettled_deletion_orgs
+                        .extend(check.take_unsettled_orgs());
+                    return match progress? {
+                        SyncStepProgress::NeedHttp(req) => {
+                            self.phase = PurgeRecoveryPhase::CheckRecord(check);
+                            Ok(SyncStepProgress::NeedHttp(req))
+                        }
+                        SyncStepProgress::Done(outcome) => Ok(SyncStepProgress::Done(
+                            DocumentSyncPassOutcome::DeletionChecked(outcome),
+                        )),
+                    };
+                }
                 PurgeRecoveryPhase::StartFetchProof => {
                     let req = self.build_fetch_proof_request(deps)?;
                     self.phase = PurgeRecoveryPhase::AwaitProof;
@@ -164,14 +195,11 @@ impl RecoverDocumentPurgeStep {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                         SyncStepProgress::Done(staged) => {
-                            let (_, _, _, groups, keys) = deps.exec.split_trust_mut();
-                            let now_iso = deps.env.now_iso;
                             commit_warmed_group_policies(
                                 deps.storage,
                                 staged,
-                                groups,
-                                keys,
-                                now_iso,
+                                deps.exec,
+                                deps.env.now_iso,
                             )?;
                             deps.exec.note_trust_commit();
                             let people = claim.missing_signers(deps.exec.signer_public_keys());
@@ -212,10 +240,16 @@ impl RecoverDocumentPurgeStep {
                     SyncStepProgress::Done(()) => {
                         self.commit_verified_purge(deps, *claim)
                             .map_err(refused_as_contradiction)?;
-                        return Ok(SyncStepProgress::Done(()));
+                        return Ok(SyncStepProgress::Done(
+                            DocumentSyncPassOutcome::TerminallyPurged,
+                        ));
                     }
                 },
-                PurgeRecoveryPhase::Done => return Ok(SyncStepProgress::Done(())),
+                PurgeRecoveryPhase::Done => {
+                    return Ok(SyncStepProgress::Done(
+                        DocumentSyncPassOutcome::TerminallyPurged,
+                    ));
+                }
             }
         }
     }
@@ -316,7 +350,10 @@ fn warm_policies<P: StepPorts>(
             continue;
         }
         let known = get_principal_policy_checkpoint(deps.storage, "group", id)?;
-        if known.is_none_or(|known| known.organization_id != group.organization_id) {
+        if known.is_none_or(|known| {
+            known.organization_id != group.organization_id
+                || !matches!(known.pin, PrincipalPolicyPin::Pinned { .. })
+        }) {
             return Err(SyncError::MissingPurgeProof);
         }
     }
@@ -347,7 +384,7 @@ fn warm_signers<P: StepPorts>(
     let attempted = BTreeSet::new();
     Ok(PurgeRecoveryPhase::WarmSigners {
         claim,
-        sub: Box::new(PeerChainWarmupStep::new(missing, &attempted)),
+        sub: Box::new(PeerChainWarmupStep::new(missing, &attempted).holding()),
         attempted,
     })
 }

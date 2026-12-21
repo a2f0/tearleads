@@ -349,6 +349,7 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,
+            new_row_salt: None,
             projection_metadata: None,
             now_iso: "2026-04-01T00:00:04Z",
         },

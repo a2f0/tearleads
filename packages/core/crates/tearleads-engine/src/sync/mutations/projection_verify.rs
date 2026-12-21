@@ -27,7 +27,7 @@ use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
 /// Matches server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) plus maximum path
 /// depth (`MAX_CONTAINER_PATH_LENGTH = 100`) so containers with >512 grants still verify.
-pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENGTH;
+pub(in crate::sync) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENGTH;
 
 /// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
 /// `ContainerWriterProjection` against `signer_public_keys` and `group_policies`
@@ -98,6 +98,7 @@ pub(super) fn verify_container_writer_projection_with_memo(
     )?;
     for (verified, level) in verified_path.iter().zip(keks.iter()) {
         verify_kek_level_against_bundle(verified, level)?;
+        verify_kek_level_parent_as_signed(verified, level, memo)?;
     }
     let leaf = verified_path
         .last()
@@ -132,6 +133,15 @@ pub(super) fn verify_container_manifest_path(
     let mut prev_cid: Option<String> = None;
     for (idx, bundle) in path.iter().enumerate() {
         let mh = req_str(bundle, "manifestHash", "path bundle")?;
+        // Everything after this reads the copy on the path, so that one is verified.
+        if bundles_by_hash
+            .get(mh)
+            .is_some_and(|other| *other != bundle)
+        {
+            return Err(SyncError::Crypto(format!(
+                "conflicting container manifest bundle bytes for {mh}"
+            )));
+        }
         let verified = verify_container_bundle_memoized(
             mh,
             bundles_by_hash,
@@ -166,6 +176,38 @@ pub(super) fn verify_container_manifest_path(
         verified_nodes.push(verified);
     }
     Ok(verified_nodes)
+}
+
+/// Compares the parent key that `level` was made under with the signed one.
+///
+/// Nobody signs a key level, and whoever was removed above can wrap the old key
+/// for the new parent key. The signed state pins the parent state that the key
+/// was made under: only an event that makes a new key changes the pin.
+fn verify_kek_level_parent_as_signed(
+    verified: &VerifiedContainerNode,
+    level: &Value,
+    memo: &VerificationMemo,
+) -> Result<(), SyncError> {
+    let cid = verified.container_id.as_str();
+    let signed = match verified.parent_manifest_hash.as_deref() {
+        None => None,
+        Some(pin) => {
+            let parent = memo.get(pin).ok_or_else(|| {
+                SyncError::Crypto(format!("missing pinned parent manifest for {cid}"))
+            })?;
+            let epoch_id = req_str(&parent.state, "containerKeyEpochId", "pinned parent state")?;
+            Some(epoch_id)
+        }
+    };
+    let served = level
+        .get("parentContainerKeyEpochId")
+        .and_then(Value::as_str);
+    if served != signed {
+        return Err(SyncError::Crypto(format!(
+            "containerKek parentContainerKeyEpochId for {cid} disagrees with its signed parent"
+        )));
+    }
+    Ok(())
 }
 
 fn verify_kek_level_against_bundle(
@@ -357,6 +399,14 @@ pub(super) fn verify_signed_access_bundle_event<'a>(
     ))
 }
 
+const MISSING_TRUSTED_SIGNER_PREFIX: &str = "missing trusted ML-DSA-87 public key for signer ";
+
+/// Whether `err` indicates that a projection event signer's trusted public key is missing.
+#[must_use]
+pub fn is_missing_projection_signer(err: &SyncError) -> bool {
+    matches!(err, SyncError::Crypto(msg) if msg.starts_with(MISSING_TRUSTED_SIGNER_PREFIX))
+}
+
 pub(super) fn resolve_signer_pk<'a>(
     signed_obj: &Value,
     signer_public_keys: &'a super::super::WriterKeyMap,
@@ -375,9 +425,7 @@ pub(super) fn resolve_signer_pk<'a>(
             }
         })
         .ok_or_else(|| {
-            SyncError::Crypto(format!(
-                "missing trusted ML-DSA-87 public key for signer {uid}/{did}/{fp}"
-            ))
+            SyncError::Crypto(format!("{MISSING_TRUSTED_SIGNER_PREFIX}{uid}/{did}/{fp}"))
         })?;
     if hex_lower(&sha256_bytes(pk)) != fp {
         return Err(SyncError::Crypto(format!(

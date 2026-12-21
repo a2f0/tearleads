@@ -1,6 +1,8 @@
 //! Repositories for `containers`, `container_hydration_tombstones`,
 //! `verified_session_roots`, and `superseded_container_bindings`.
 
+use std::collections::BTreeSet;
+
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::checkpoints::list_access_manifest_checkpoints_of_object;
@@ -189,6 +191,34 @@ pub fn list_child_containers<S: StoragePort + ?Sized>(
     res.rows.iter().map(decode_container).collect()
 }
 
+/// Lists the synced containers that this device last saw anywhere below `ids`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_synced_containers_below<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    ids: &BTreeSet<String>,
+) -> Result<Vec<String>, RepoError> {
+    let mut below = BTreeSet::new();
+    for id in ids {
+        let res = exec_sql(
+            storage,
+            r#"WITH RECURSIVE below(id, synced) AS (
+                 SELECT id, server_created_at FROM "containers" WHERE parent_id = ?1
+                 UNION
+                 SELECT c.id, c.server_created_at
+                 FROM "containers" c JOIN below b ON c.parent_id = b.id
+               )
+               SELECT id FROM below WHERE synced IS NOT NULL"#,
+            vec![SqlValue::Text(id.clone())],
+        )?;
+        for row in &res.rows {
+            let _ = below.insert(req_text(row, "containers", "id")?);
+        }
+    }
+    Ok(below.into_iter().collect())
+}
+
 /// Lists all containers marked `root_lane_member = 1` for `organization_id`.
 ///
 /// # Errors
@@ -271,7 +301,8 @@ pub struct ContainerHydrationTombstone {
 
 /// Records a container removal in `container_hydration_tombstones`, raising
 /// `generation`, clearing `cleared` back to `false`, keeping `deleted` sticky,
-/// and preserving the later `updated_at`.
+/// and preserving the later `updated_at`. A listing from before the removal no
+/// longer asks for the container.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -300,6 +331,11 @@ pub fn record_container_tombstone<S: StoragePort + ?Sized>(
                 SqlValue::Text(reason.as_str().to_owned()),
                 SqlValue::Text(updated_at.to_owned()),
             ],
+        )?;
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
+            vec![SqlValue::Text(container_id.to_owned())],
         )?;
         get_container_tombstone(tx, container_id)?.ok_or_else(|| RepoError::CorruptRow {
             table: "container_hydration_tombstones",

@@ -29,7 +29,6 @@ export type EngineProtoDocumentMethodKey =
   | "readDocument"
   | "deleteDocument"
   | "listDocuments"
-  | "setDocumentContainerLinks"
   | "listDocumentContainerLinks"
   | "listDocumentHistory"
   | "purgeDocument"
@@ -122,14 +121,6 @@ export function createDocumentProtoMethods(
         ),
       );
     },
-    setDocumentContainerLinks(localId, containerIds) {
-      return [
-        ...clients.documents.setDocumentContainerLinks({
-          containerIds: [...containerIds],
-          localId,
-        }).containerIds,
-      ];
-    },
   };
 }
 
@@ -213,16 +204,6 @@ export function createAsyncDocumentProtoMethods(
           buildSaveDocumentRequest(params, runtimePeerSeed),
         ),
       );
-    },
-    async setDocumentContainerLinks(localId, containerIds) {
-      return [
-        ...(
-          await clients.documents.setDocumentContainerLinks({
-            containerIds: [...containerIds],
-            localId,
-          })
-        ).containerIds,
-      ];
     },
   };
 }

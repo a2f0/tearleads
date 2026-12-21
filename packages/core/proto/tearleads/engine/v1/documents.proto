@@ -13,7 +13,6 @@ service EngineDocumentService {
   rpc ReadDocument(ReadDocumentRequest) returns (ReadDocumentResponse);
   rpc DeleteDocument(DeleteDocumentRequest) returns (DeleteDocumentResponse);
   rpc ListDocuments(ListDocumentsRequest) returns (ListDocumentsResponse);
-  rpc SetDocumentContainerLinks(SetDocumentContainerLinksRequest) returns (SetDocumentContainerLinksResponse);
   rpc ListDocumentContainerLinks(ListDocumentContainerLinksRequest) returns (ListDocumentContainerLinksResponse);
   rpc ListDocumentHistory(ListDocumentHistoryRequest) returns (ListDocumentHistoryResponse);
   rpc PurgeDocument(PurgeDocumentRequest) returns (PurgeDocumentResponse);
@@ -244,16 +243,6 @@ message ListDocumentsRequest {
 
 message ListDocumentsResponse {
   repeated DocumentSummary documents = 1;
-}
-
-message SetDocumentContainerLinksRequest {
-  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  repeated string container_ids = 2 [(tearleads.core.v1.require_well_formed) = true];
-}
-
-message SetDocumentContainerLinksResponse {
-  string local_id = 1;
-  repeated string container_ids = 2;
 }
 
 message ListDocumentContainerLinksRequest {

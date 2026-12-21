@@ -1,5 +1,7 @@
 //! Error types for the Rust imperative sync engine.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
@@ -7,6 +9,7 @@ use tearleads_core::CoreError;
 use tearleads_core::keying::KeyingRefusal;
 use thiserror::Error;
 
+use super::http::json_body::parse_json_body;
 use super::recipient_checkpoints::Recipient;
 use crate::blobs::BlobError;
 use crate::crdt::EngineCrdtError;
@@ -97,6 +100,12 @@ pub enum SyncError {
         /// Stale container ID that this caller cannot rekey.
         container_id: String,
     },
+    /// A folder on the path needs a new key before anything is encrypted for it.
+    #[error("container {container_id} needs a new key before anything is encrypted for it")]
+    ContainerKekRepairRequired {
+        /// The folder whose key was made under an older key of the folder above.
+        container_id: String,
+    },
     /// Author lacks required `write` or `admin` access on the verified container path.
     #[error("container author lacks required access: {0}")]
     ContainerAuthorAccess(String),
@@ -114,6 +123,19 @@ pub enum SyncError {
     /// A key was about to be wrapped for a state this device has moved past.
     #[error("the state held for {0} is stale")]
     RecipientBehind(Recipient),
+    /// A folder about to get a new key is shared with people whose key this device lacks, or
+    /// holds only an older one of than the folder names. Each comes with the device states
+    /// that the verified folder names.
+    #[error("the keys of the people {0:?} have to be read first")]
+    PeopleUnread(BTreeMap<String, Vec<String>>),
+    /// Folders that get a new key with another one are signed by somebody whose key this
+    /// device lacks.
+    #[error("the signers of the folders {0:?} have to be read first")]
+    SignersUnread(Vec<String>),
+    /// The signed state of a folder that a listing has named again could not be
+    /// read or used yet. The user has not seen the folder, so it is no refusal.
+    #[error("a listed folder is read again later: {0}")]
+    RestorationDeferred(String),
     /// Container path exceeds `MAX_CONTAINER_PATH_LENGTH` (`container_path_too_deep`).
     #[error("container path exceeds maximum depth")]
     ContainerPathTooDeep,
@@ -164,8 +186,9 @@ impl SyncError {
     }
 
     /// Returns `true` when the failure is temporary (no answer, rate limit, `5xx`,
-    /// `202` preparation pending, expired session, or a recipient to read again),
-    /// so the engine retries it without raising a user-facing refusal code.
+    /// `202` preparation pending, expired session, a recipient or a listed folder to
+    /// read again, or a folder to rekey first), so the engine retries it without a
+    /// user-facing refusal code.
     #[must_use]
     pub const fn is_transient_failure(&self) -> bool {
         matches!(
@@ -174,6 +197,10 @@ impl SyncError {
                 | Self::PreparationExhausted { .. }
                 | Self::AmbiguousPreparationOutcome(_)
                 | Self::RecipientBehind(_)
+                | Self::PeopleUnread(_)
+                | Self::SignersUnread(_)
+                | Self::RestorationDeferred(_)
+                | Self::ContainerKekRepairRequired { .. }
                 | Self::HttpStatus {
                     status: 401 | 408 | 429 | 500..=599,
                     ..
@@ -258,11 +285,6 @@ pub(super) fn parse_retry_after_ms(headers: &[HttpHeader]) -> Option<u64> {
     find_header(headers, "retry-after")
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .map(|secs| secs.saturating_mul(1_000))
-}
-
-pub(super) fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {
-    serde_json::from_slice(body)
-        .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")))
 }
 
 fn non_json_content_type(headers: &[HttpHeader]) -> Option<&str> {
@@ -368,133 +390,5 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn resp(status: u16, content_type: Option<&str>, body: &[u8]) -> HttpResponse {
-        HttpResponse {
-            status,
-            headers: content_type
-                .map(|value| {
-                    vec![HttpHeader {
-                        name: "Content-Type".to_owned(),
-                        value: value.to_owned(),
-                    }]
-                })
-                .unwrap_or_default(),
-            body: body.to_vec(),
-        }
-    }
-
-    #[test]
-    fn captive_portal_html_and_redirects_classify_as_transient_network() {
-        let html = resp(200, Some("text/html; charset=utf-8"), b"<html>login</html>");
-        let err = parse_json_response_body(&html).unwrap_err();
-        assert!(err.is_transport_failure());
-        assert!(err.is_transient_failure());
-
-        let redirect = resp(302, Some("text/html"), b"");
-        let redirect_err = classify_http_error(&redirect);
-        assert!(redirect_err.is_transport_failure());
-        assert!(redirect_err.is_transient_failure());
-    }
-
-    #[test]
-    fn malformed_json_with_json_or_missing_content_type_stays_protocol_error() {
-        let broken_json = resp(200, Some("application/json; charset=utf-8"), b"{bad");
-        assert!(matches!(
-            parse_json_response_body(&broken_json),
-            Err(SyncError::Protocol(_))
-        ));
-
-        let broken_problem_json = resp(200, Some("application/problem+json"), b"{bad");
-        assert!(matches!(
-            parse_json_response_body(&broken_problem_json),
-            Err(SyncError::Protocol(_))
-        ));
-
-        let missing_header = resp(200, None, b"{bad");
-        assert!(matches!(
-            parse_json_response_body(&missing_header),
-            Err(SyncError::Protocol(_))
-        ));
-    }
-
-    #[test]
-    fn unauthorized_401_vs_two_factor_401_classification() {
-        let expired = classify_http_error(&resp(
-            401,
-            Some("application/json"),
-            br#"{"error":"expired token"}"#,
-        ));
-        assert!(expired.is_transient_failure());
-        assert!(matches!(expired, SyncError::HttpStatus { status: 401, .. }));
-
-        let two_factor = classify_http_error(&resp(
-            401,
-            Some("application/json"),
-            br#"{"code":"two_factor_required","error":"2FA code needed"}"#,
-        ));
-        assert!(!two_factor.is_transient_failure());
-        assert!(matches!(two_factor, SyncError::TwoFactorRequired { .. }));
-    }
-
-    #[test]
-    fn classify_sync_error_handles_transient_and_refusal_variants() {
-        use crate::sync::coordinator::classify_sync_error;
-        use tearleads_client::sync::attention::SyncRefusalCode;
-
-        let http = |status: u16, code: Option<&str>| SyncError::HttpStatus {
-            status,
-            code: code.map(str::to_owned),
-            message: format!("HTTP {status}"),
-            retry_after_ms: None,
-            body: None,
-        };
-        for status in [401, 408, 429, 500, 502, 503, 504] {
-            assert_eq!(classify_sync_error(&http(status, None)), None);
-        }
-        assert_eq!(
-            classify_sync_error(&SyncError::Port(PortError::Network("drop".to_owned()))),
-            None
-        );
-        assert_eq!(
-            classify_sync_error(&SyncError::PreparationExhausted {
-                attempts: 4,
-                progress_token: None,
-                retry_after_ms: None,
-            }),
-            None
-        );
-        assert_eq!(
-            classify_sync_error(&SyncError::AmbiguousPreparationOutcome(Box::new(http(
-                503, None
-            )))),
-            None
-        );
-        assert_eq!(
-            classify_sync_error(&SyncError::TwoFactorRequired {
-                code: "two_factor_required".to_owned(),
-                message: "2FA".to_owned(),
-                retry_after_ms: None,
-            }),
-            Some(SyncRefusalCode::TwoFactorRequired)
-        );
-        #[cfg(feature = "billing")]
-        assert_eq!(
-            classify_sync_error(&SyncError::PaymentRequired {
-                organization_id: Some("org-1".to_owned()),
-                message: "billing paused".to_owned(),
-            }),
-            Some(SyncRefusalCode::BillingPaused)
-        );
-        assert_eq!(
-            classify_sync_error(&http(403, Some("write_access_denied"))),
-            Some(SyncRefusalCode::WriteAccessDenied)
-        );
-        assert_eq!(
-            classify_sync_error(&http(400, None)),
-            Some(SyncRefusalCode::ServerRejected)
-        );
-    }
-}
+#[path = "error_tests.rs"]
+mod tests;

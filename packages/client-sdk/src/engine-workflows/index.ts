@@ -59,6 +59,10 @@ export {
   updateEngineDeviceDescriptor,
 } from "./auth/engineDevicesAndTwoFactor";
 export {
+  type GroupKeyRefusal,
+  getGroupKeyRefusals,
+} from "./auth/engineGroupKeyRefusals";
+export {
   createEngineIdentityLinkForUser,
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
@@ -99,6 +103,7 @@ export {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
 } from "./documents/engineContainerItemWindow";
+export { runEngineCheckHeldAttachments } from "./documents/engineDocumentHeldFiles";
 export {
   type AsyncLoadableDocumentHistory,
   inspectEngineDocumentBlame,
@@ -169,7 +174,6 @@ export {
   type EngineDocumentOpsContext,
   requestEngineDocumentSync,
   runEngineAttachFiles,
-  runEngineCheckHeldAttachments,
   runEngineRelinkDocument,
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
@@ -259,15 +263,12 @@ export {
   buildUserShareTargetsAndSigners,
   hasMatchingDirectUserGrant,
   loadContainerProjection,
-  loadGroupSharePolicyHistory,
   type ParsedGroupPolicyHead,
   parseGroupPolicyHead,
   parsePolicyHistoryCurrentBundle,
-  resolveGroupShareTargetInfo,
   resolveShareAuthorContext,
   resolveUserShareRecipientFingerprint,
   type ShareAuthorContext,
-  verifyCustomGroupShareName,
   verifyEngineRosterRecipient,
 } from "./org/engineContainerShareHelpers";
 export {
@@ -333,7 +334,11 @@ export {
   verifyExpectedGroupName,
 } from "./org/engineOrgPolicyLoading";
 export { createEnginePolicyJournalActions } from "./org/engineOrgPolicyWorkflows";
-export { createOrganizationViaEngine } from "./org/engineOrgProvision";
+export {
+  completeStoreRestoreOrganization,
+  createOrganizationViaEngine,
+  prepareStoreRestoreOrganization,
+} from "./org/engineOrgProvision";
 export {
   type EngineOrgSessionOptions,
   getCachedEngineUserOrganizations,

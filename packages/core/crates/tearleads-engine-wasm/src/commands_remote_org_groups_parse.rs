@@ -6,9 +6,9 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
-use tearleads_engine::admin::policy_mutations::PrincipalSigner;
 #[cfg(test)]
-use tearleads_engine::admin::policy_mutations::{PrincipalGrantEntry, PrincipalHeadRef};
+use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::admin::policy_mutations::PrincipalSigner;
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -108,11 +108,6 @@ pub(crate) fn parse_owned_signer(
         signing_public_key: req_b64_bytes(s, "signingPublicKeyBase64")?,
         signing_secret_key: req_b64_secret(s, "signingSecretKeyBase64")?,
     })
-}
-
-#[cfg(test)]
-pub(crate) fn parse_head_ref(val: &Value) -> Result<PrincipalHeadRef, (&'static str, String)> {
-    PrincipalHeadRef::from_json(val).map_err(|e| ("invalid_params", e.to_string()))
 }
 
 #[cfg(test)]

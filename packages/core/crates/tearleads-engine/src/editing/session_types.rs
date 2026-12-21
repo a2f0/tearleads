@@ -159,6 +159,8 @@ pub struct OpenDocumentSessionOptions {
     pub app_kind: String,
     /// Deterministic Loro peer ID for local authoring.
     pub peer_id: PeerID,
+    /// Salt behind `peer_id`, kept in the row on brand-new creation.
+    pub peer_salt: Option<String>,
     /// Document kind used when creating a new document (defaults to `"note"`).
     pub document_kind: String,
     /// Optional server document ID when already known.
@@ -198,6 +200,7 @@ impl OpenDocumentSessionOptions {
             local_id: local_id.into(),
             app_kind: DOCUMENTS_APP_KIND.to_owned(),
             peer_id,
+            peer_salt: None,
             document_kind: DEFAULT_DOCUMENT_KIND.to_owned(),
             document_id: None,
             container_id: None,
@@ -343,6 +346,25 @@ impl DocumentSessionWriteAccess {
     #[must_use]
     pub const fn is_relinked_elsewhere(self) -> bool {
         matches!(self, Self::RelinkedElsewhere)
+    }
+}
+
+/// What became of an edit that may name the version it was made for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEditOutcome {
+    /// The document holds the edit.
+    Applied(DocumentSessionSnapshot),
+    /// The document has changes that the caller had not seen. Nothing was edited.
+    Overtaken(DocumentSessionSnapshot),
+}
+
+impl SessionEditOutcome {
+    /// The document as it is now.
+    #[must_use]
+    pub fn into_snapshot(self) -> DocumentSessionSnapshot {
+        match self {
+            Self::Applied(snapshot) | Self::Overtaken(snapshot) => snapshot,
+        }
     }
 }
 

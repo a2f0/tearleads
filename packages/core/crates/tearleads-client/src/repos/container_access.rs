@@ -70,7 +70,7 @@ fn build_index(containers: &[ContainerRecord]) -> Vec<(&str, usize)> {
         .enumerate()
         .map(|(i, c)| (c.id.as_str(), i))
         .collect();
-    index.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    tearleads_core::canonical::sort_stable_by(&mut index, |a, b| a.0.cmp(b.0));
     index
 }
 

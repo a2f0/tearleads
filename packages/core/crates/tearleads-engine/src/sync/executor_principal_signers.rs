@@ -10,16 +10,16 @@ use super::executor_chains::TrustedUserChainHistory;
 use super::principal_sync::{ExpectedPrincipalHead, PrincipalPolicySignerKey};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ReferencedGroupTarget {
-    pub(super) organization_id: String,
-    pub(super) head: ExpectedPrincipalHead,
+pub(crate) struct ReferencedGroupTarget {
+    pub(crate) organization_id: String,
+    pub(crate) head: ExpectedPrincipalHead,
 }
 
 /// Collects every referenced `group` principal head cited anywhere inside a
 /// served `ContainerWriterProjection` or `DocumentWriterProjection`, reading
 /// top-level `bundle.state.*`, `bundle.manifest.organizationId`, and
 /// `bundle.event.{event,body}.*`.
-pub(super) fn collect_projection_group_refs(
+pub(crate) fn collect_projection_group_refs(
     projection: &Value,
     out: &mut Vec<ReferencedGroupTarget>,
 ) {
@@ -76,7 +76,7 @@ pub(super) fn collect_projection_group_refs(
     }
 }
 
-fn collect_bundle_group_refs(bundle: &Value, out: &mut Vec<ReferencedGroupTarget>) {
+pub(super) fn collect_bundle_group_refs(bundle: &Value, out: &mut Vec<ReferencedGroupTarget>) {
     // Only use organizationId carried inside the signed bundle itself (never
     // fall back to an unsigned outer projection wrapper field).
     let org_id = bundle

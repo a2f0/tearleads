@@ -113,13 +113,15 @@ function isGroupMemberRemovable(
   member: OrganizationGroupMember,
   props: GroupMembersProps,
 ): boolean {
-  const adminCount = props.members.filter(
-    (candidate) => candidate.role === "admin",
-  ).length;
+  // Of the two built-in groups, Admins has to keep an admin, and holds nobody
+  // else. In Members only the founder is an admin, but never alone if somebody
+  // else can remove them: the API keeps everybody in Admins in Members as well.
+  const isLastOfAdmins =
+    props.protectSelf && member.role === "admin" && props.members.length <= 1;
   return (
     !(props.protectSelf && member.userId === props.userId) &&
     member.userId !== props.protectedUserId &&
-    !(member.role === "admin" && adminCount <= 1) &&
+    !isLastOfAdmins &&
     member.userId !== props.removingUserId &&
     !props.mutating
   );

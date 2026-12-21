@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -79,8 +80,11 @@ where
                 local_id,
                 document_id,
             } => {
-                let needs_sync =
-                    has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
+                let owes_read =
+                    find_document_listing_revalidation(self.tx, &local_id, &document_id)
+                        .map_or(true, |owed| owed.is_some());
+                let needs_sync = owes_read
+                    || has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
                 json!({
                     "outcome": "settled",
                     "createdDocumentLocalId": local_id,
@@ -183,13 +187,25 @@ where
                     intent,
                     self.now_iso,
                 )?;
-                let tag = match out {
-                    ContainerMoveReplayOutcome::Settled => "settled",
-                    ContainerMoveReplayOutcome::Deferred => "deferred",
-                    ContainerMoveReplayOutcome::Reverted => "reverted",
-                    ContainerMoveReplayOutcome::Parked => "parked",
-                };
-                Ok(json!({ "outcome": tag }))
+                Ok(match out {
+                    ContainerMoveReplayOutcome::ParentCrawlNeeded {
+                        parent_container_ids,
+                    } => json!({
+                        "outcome": "parked",
+                        "crawlParentContainerIds": parent_container_ids,
+                        "crawlRoot": parent_container_ids.is_empty(),
+                    }),
+                    other => {
+                        let tag = match other {
+                            ContainerMoveReplayOutcome::Settled => "settled",
+                            ContainerMoveReplayOutcome::Deferred => "deferred",
+                            ContainerMoveReplayOutcome::Reverted => "reverted",
+                            ContainerMoveReplayOutcome::Parked
+                            | ContainerMoveReplayOutcome::ParentCrawlNeeded { .. } => "parked",
+                        };
+                        json!({ "outcome": tag })
+                    }
+                })
             }
             LocalIntentLane::DocumentPlacement => {
                 let settled = replay_document_placement_intent(
@@ -351,6 +367,7 @@ impl WasmSyncRuntime {
 
     pub(crate) fn clear_adoption_retry_backoff(&mut self) {
         self.adoption_retry_state.clear();
+        self.refused_move_retry_state.clear();
     }
 
     pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {

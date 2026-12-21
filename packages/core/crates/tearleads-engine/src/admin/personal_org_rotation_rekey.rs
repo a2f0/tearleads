@@ -1,13 +1,14 @@
 //! Container writer-projection verification and depth-ordered KEK rekey
 //! planning for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_map};
 use zeroize::Zeroizing;
 
+use super::granted_folders::{query_folders_to_rewrite, renew_returned_ancestor};
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_remat::{
@@ -20,14 +21,15 @@ use super::policy_mutations::{
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalSigner,
     build_organization_directory_successor_policy, build_rotate_group_key_policy,
 };
-use super::policy_snapshot::parse_snapshot_from_summary;
+use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary};
+use super::shared_org_rotation_refusals::explain_refused_folder;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
-    build_container_rekey_plan, rebase_on_deepest_ancestor,
+    GroupPrincipalPolicyRef, build_container_rekey_plan, outdated_folder_above, path_container_ids,
+    rebase_on_deepest_ancestor,
 };
-use crate::sync::projections::query_container_writer_projections;
-use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 pub(super) struct RekeyPlanState {
@@ -38,45 +40,102 @@ pub(super) struct RekeyPlanState {
     pub(super) requests: Vec<Value>,
 }
 
+/// Reads the folders `ids` and verifies them, except one of `may_be_deleted` that the
+/// server says was deleted. See [`query_folders_to_rewrite`].
 pub(super) fn fetch_verified_projections<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
     ctx: &ContainerMutationContext<'_>,
+    trust: &ResolvedRotationTrust,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let batch = query_container_writer_projections(client.as_sync_client_mut(), ids, false, held)?;
-    let mut out = BTreeMap::new();
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
+    let served = query_folders_to_rewrite(
+        storage,
+        client.as_sync_client_mut(),
+        held,
+        ids,
+        may_be_deleted,
+    )?;
+    for (_, projection) in &served {
+        ctx.accept(storage, projection).map_err(|err| {
+            explain_refused_folder(
+                storage,
+                err,
                 projection,
-                ..
-            } => {
-                ctx.accept(storage, &projection)?;
-                let _ = out.insert(container_id, projection);
-            }
-            DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
-            }
-        }
+                &ctx.author.organization_id,
+                ctx.group_policies,
+                &trust.unreadable_groups,
+            )
+        })?;
     }
-    Ok(out)
+    Ok(collect_btree_map(served))
+}
+
+/// Renews any accessible ancestor above the granted folders in `served` that still cites
+/// an older key of another group, before the granted folders wrap their new keys under it.
+///
+/// Only groups as they stand before this commit (`before_policies`) are used. If this user
+/// may not give the ancestor a new key, the rotation goes on without it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
+    ctx: &ContainerMutationContext<'_>,
+    before_policies: &StringMap<GroupPrincipalPolicyRef>,
+    trust: &ResolvedRotationTrust,
+    served: &mut BTreeMap<String, Value>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+    evicted: &mut BTreeSet<String>,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let before_ctx = ContainerMutationContext {
+        group_policies: before_policies,
+        ..*ctx
+    };
+    for id in ids {
+        let Some(folder) = served.get(id) else {
+            continue;
+        };
+        let path = path_container_ids(folder);
+        let Some(index) = path.iter().rposition(|cid| !may_be_deleted.contains(cid)) else {
+            continue;
+        };
+        if !renew_returned_ancestor(
+            storage,
+            client.as_sync_client_mut(),
+            crypto,
+            rng,
+            held,
+            folder,
+            index,
+            &before_ctx,
+            known_keks,
+        )? {
+            continue;
+        }
+        evicted.extend(path.iter().cloned());
+        *served =
+            fetch_verified_projections(storage, client, held, ids, may_be_deleted, ctx, trust)?;
+    }
+    Ok(())
 }
 
 pub(super) fn plan_rekeys_for_ids<S, R, C>(
@@ -92,7 +151,7 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let mut sorted: Vec<(usize, &str)> = Vec::with_capacity(ids.len());
     for cid in ids {
         let proj = plan_state.projections_by_id.get(cid).ok_or_else(|| {
@@ -108,40 +167,73 @@ where
         a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1))
     });
     for (_, cid) in sorted {
-        let base_proj = plan_state
+        let served = plan_state
             .projections_by_id
             .get(cid)
             .cloned()
             .ok_or_else(|| {
                 SyncError::Protocol(format!("missing projection for container '{cid}'"))
             })?;
-        let proj =
-            rebase_on_deepest_ancestor(&base_proj, &plan_state.authored_paths).unwrap_or(base_proj);
-        let plan = build_container_rekey_plan(
-            crypto,
-            rng,
-            &ContainerRotationPlanInput {
-                projection: &proj,
-                keyring_entries_override: None,
-                author: ctx.author,
-                caller_keys: ctx.caller_keys,
-                user_targets: ctx.user_targets,
-                group_policies: ctx.group_policies,
-                checkpoints: &checkpoints,
-                known_keks: &plan_state.temp_keks,
-                signed_at: ctx.now_iso,
-            },
-        )?;
-        let _ = plan_state
-            .temp_keks
-            .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
-        let _ = plan_state
-            .projections_by_id
-            .insert(cid.to_owned(), plan.writer_projection.clone());
-        plan_state.authored_paths.push(plan.writer_projection);
-        plan_state.requests.push(plan.request);
-        plan_state.heads.push(plan.head);
+        loop {
+            let proj = rebase_on_deepest_ancestor(&served, &plan_state.authored_paths)
+                .unwrap_or_else(|| served.clone());
+            // A folder in between without a grant gets its new key first.
+            let Some(above) = outdated_folder_above(&proj) else {
+                plan_rekey(crypto, rng, ctx, &checkpoints, &proj, plan_state)?;
+                break;
+            };
+            plan_rekey(crypto, rng, ctx, &checkpoints, &above, plan_state)?;
+        }
     }
+    Ok(())
+}
+
+fn plan_rekey<R, C>(
+    crypto: &C,
+    rng: &mut R,
+    ctx: &ContainerMutationContext<'_>,
+    checkpoints: &RecipientCheckpoints,
+    projection: &Value,
+    plan_state: &mut RekeyPlanState,
+) -> Result<(), SyncError>
+where
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let plan = build_container_rekey_plan(
+        crypto,
+        rng,
+        &ContainerRotationPlanInput {
+            projection,
+            keyring_entries_override: None,
+            author: ctx.author,
+            caller_keys: ctx.caller_keys,
+            user_targets: ctx.user_targets,
+            group_policies: ctx.group_policies,
+            checkpoints,
+            known_keks: &plan_state.temp_keks,
+            signed_at: ctx.now_iso,
+        },
+    )?;
+    let container_id = plan.head.container_id.clone();
+    if plan_state
+        .heads
+        .iter()
+        .any(|head| head.container_id == container_id)
+    {
+        return Err(SyncError::Protocol(format!(
+            "container {container_id} would get two new keys in one commit"
+        )));
+    }
+    let _ = plan_state
+        .temp_keks
+        .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
+    let _ = plan_state
+        .projections_by_id
+        .insert(container_id, plan.writer_projection.clone());
+    plan_state.authored_paths.push(plan.writer_projection);
+    plan_state.requests.push(plan.request);
+    plan_state.heads.push(plan.head);
     Ok(())
 }
 
@@ -193,7 +285,7 @@ where
         .chain(admins_snap.projection.iter())
         .map(|m| m.user_id.clone())
         .collect();
-    member_ids.sort();
+    tearleads_core::canonical::sort_stable(&mut member_ids);
     member_ids.dedup();
     ensure_member_targets_resolved(storage, client, trust, &member_ids, now_iso)?;
 
@@ -263,6 +355,7 @@ where
         now_iso,
         now_epoch_ms,
     )?;
+    let target_policy_before = build_group_policy_ref(target_summary, None);
     let _ = commit_rotated_group_with_rekeys(
         storage,
         client,
@@ -277,6 +370,7 @@ where
         &org_policy.request_json,
         &caller_keys,
         &group_policies,
+        &target_policy_before,
         trust,
         now_iso,
         effects,

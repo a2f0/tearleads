@@ -362,13 +362,15 @@ test(
     );
     expect(getDroppedShareNotificationCount()).toBe(0);
     // Label and metadata-root verification share the cached signed organization
-    // keyring and only fetch the new read-model delta and committed group head.
+    // keyring and only fetch the new read-model delta, the organization's policy,
+    // which says who may sign for the group, and the committed group head.
     expect(
       peerMutationRequests.map(
         (request) => `${request.method} ${requestPath(request.url)}`,
       ),
     ).toEqual([
       `GET /organizations/${founderSession.organizationId}/read-model`,
+      `GET /principals/organization/${founderSession.organizationId}/policy`,
       `GET /principals/group/${groupId}/policy`,
     ]);
     // The unchanged Admins head is already a completed local stage.

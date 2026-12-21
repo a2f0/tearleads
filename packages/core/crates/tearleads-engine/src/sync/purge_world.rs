@@ -358,6 +358,7 @@ impl World {
             RecoverDocumentPurgeStep::new("notes".to_owned(), NOTE.to_owned(), DOC.to_owned());
         let mut warmed = BTreeSet::new();
         self.run(|deps, incoming| step.step(deps, incoming, &mut warmed))
+            .map(drop)
     }
 
     /// Whether this device still has the note, and nothing that keeps it from

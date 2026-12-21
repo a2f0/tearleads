@@ -17,13 +17,13 @@ use super::author::{
     build_container_key_epoch_json, derive_container_manifest_from_state, sign_access_event,
 };
 use super::plan_helpers::{
-    ProjectionLeaf, build_speculative_kek_level, collect_policy_refs_for_paths,
+    ParentTarget, ProjectionLeaf, build_speculative_kek_level, collect_policy_refs_for_paths,
     manifest_ref_from_bundle, path_refs_from_bundles, read_projection_leaf, sort_grants_and_heads,
     unique_sorted_path_hashes,
 };
 use super::plan_kek_rotate::{
     RotatedKekArtifacts, build_rotation_wraps, mint_and_seal_rotated_kek, refresh_principal_heads,
-    refresh_user_device_heads,
+    refresh_user_device_heads_for_input,
 };
 use super::wire_types::ContainerMutationPlanHead;
 use super::wraps::{
@@ -248,7 +248,7 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         .cloned()
         .unwrap_or_default();
     let principal_heads = refresh_principal_heads(leaf.state, &grants_raw, input.group_policies);
-    let user_heads = refresh_user_device_heads(&grants_raw, input.user_targets)?;
+    let user_heads = refresh_user_device_heads_for_input(leaf.state, &grants_raw, input)?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(grants_raw, principal_heads, user_heads);
     let parent_manifest_hash = leaf
@@ -275,7 +275,7 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             rotated,
             new_parent_id: leaf.parent_id,
             new_parent_manifest_hash: parent_manifest_hash,
-            parent_target: leaf.parent_manifest_bundle.zip(leaf.parent_kek),
+            parent_target: leaf.parent_target()?,
             unwrapped_keks: &unwrapped,
             dest_projection: None,
             direct_grants,
@@ -294,7 +294,7 @@ pub(super) struct RotationFinalizeInput<'a> {
     pub(super) rotated: RotatedKekArtifacts,
     pub(super) new_parent_id: Option<&'a str>,
     pub(super) new_parent_manifest_hash: Option<&'a str>,
-    pub(super) parent_target: Option<(&'a Value, &'a Value)>,
+    pub(super) parent_target: Option<ParentTarget<'a>>,
     pub(super) unwrapped_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     pub(super) dest_projection: Option<&'a Value>,
     pub(super) direct_grants: Vec<Value>,
@@ -357,7 +357,8 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
     }))?;
     let parent_ep_id = spec
         .parent_target
-        .map(|(_, k)| req_str(k, "containerKeyEpochId", "parent KEK"))
+        .as_ref()
+        .map(|target| req_str(target.kek, "containerKeyEpochId", "parent KEK"))
         .transpose()?;
     let key_epoch = build_container_key_epoch_json(
         spec.leaf.container_id,
@@ -372,7 +373,7 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
         &spec.rotated.next_epoch_id,
         &derived.manifest_hash,
         &spec.rotated.next_kek,
-        spec.parent_target,
+        spec.parent_target.as_ref(),
         spec.unwrapped_keks,
         &spec.direct_grants,
         spec.input.user_targets,

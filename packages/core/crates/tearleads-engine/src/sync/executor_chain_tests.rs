@@ -326,6 +326,7 @@ fn run_single_update_pull(
         is_first_page: true,
         sent_processed_cursor: None,
         rebuild_budget_bytes: None,
+        new_row_salt: None,
         projection_metadata: Some(&mat_input),
         now_iso: "2026-04-07T00:03:00.000Z",
     };

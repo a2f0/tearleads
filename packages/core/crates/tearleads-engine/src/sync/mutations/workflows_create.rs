@@ -2,6 +2,7 @@
 //! parent KEK repair, initial metadata seed update, ack correlation, and
 //! savepoint-atomic SQLite persistence.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ use super::ack_persist::{
     persist_acknowledged_container_create_atomically, served_bundle_from_plan_head,
 };
 use super::ack_verify::parse_and_verify_container_create_ack;
-use super::ancestor_repair::projection_with_current_ancestors;
+use super::ancestor_repair::projection_for_wrapping;
 use super::author::GroupPrincipalPolicyRef;
 use super::plan_create::{
     ChildContainerCreateInput, ContainerCreatePlan, build_child_container_create_plan,
@@ -89,22 +90,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let parent_id = parent_projection
-        .get("containerId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("parent projection missing containerId"))?
-        .to_owned();
-    let current_parent = projection_with_current_ancestors(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        &parent_id,
-        parent_projection,
-        ctx,
-        known_keks,
-    )?;
+    let parent = ctx
+        .accept_held(storage, client, held, Cow::Owned(parent_projection))?
+        .into_owned();
+    let renewed =
+        projection_for_wrapping(storage, client, crypto, rng, held, &parent, ctx, known_keks)?;
+    let current_parent = renewed.unwrap_or(parent);
     let checkpoints = RecipientCheckpoints::load(storage)?;
     let ctr_plan = build_child_container_create_plan(
         crypto,

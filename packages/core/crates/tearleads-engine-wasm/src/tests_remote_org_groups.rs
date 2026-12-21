@@ -34,6 +34,8 @@ use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 
 #[path = "tests_remote_org_group_checkpoints.rs"]
 mod checkpoints;
+#[path = "tests_remote_org_group_deleted_folders.rs"]
+mod deleted_folders;
 #[path = "tests_remote_org_group_names.rs"]
 mod names;
 #[path = "tests_remote_org_group_names_readers.rs"]
@@ -55,8 +57,8 @@ pub(crate) struct GroupFixture {
     pub(crate) members: SignedPrincipalPolicyOutput,
     pub(crate) alice: TestKeys,
     bob: TestKeys,
-    admins: Value,
-    directory: Value,
+    pub(crate) admins: Value,
+    pub(crate) directory: Value,
 }
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
@@ -334,8 +336,6 @@ impl Groups {
         let done = deliver_json(&self.host, &mut self.state, id, 200, &answer);
         let data = done["lastWorkflowResult"]["data"].clone();
         assert_eq!(data["outcome"], "committed", "{done}");
-        // The page reloads the directory before its next change.
-        cache_policy(&self.host, &body["organizationPolicy"]);
         self.directory_hash = compute_authored_policy_head(&body["organizationPolicy"])
             .unwrap()
             .state_hash;

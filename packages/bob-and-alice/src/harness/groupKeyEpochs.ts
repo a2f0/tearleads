@@ -1,5 +1,7 @@
 import { isPrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { Device } from "./device";
+import type { World } from "./world";
+import type { User } from "./worldTypes";
 
 /**
  * The epoch of the user key that the server's copy of a group wraps its key to
@@ -25,6 +27,32 @@ export async function readMemberKeyEpoch(
   );
   if (!own) throw new Error(`${userId} has no envelope in group ${groupId}`);
   return own.userKeyEpoch;
+}
+
+/** Gives `member` a new key while none of `admins` is online. */
+export async function renewMemberKey(
+  world: World,
+  member: User,
+  admins: readonly User[],
+): Promise<void> {
+  const [laptop] = member.devices;
+  if (!laptop) throw new Error(`${member.name} has no device`);
+  const phone = await world.restartDevice(
+    member,
+    await world.newDevice(member),
+  );
+  const phoneId = (await phone.sdk.session.listSessions()).find(
+    (session) => session.isCurrent,
+  )?.deviceId;
+  if (!phoneId) throw new Error("expected the phone's device");
+  for (const device of admins.flatMap((admin) => admin.devices.slice(0, 1))) {
+    await device.idle();
+    device.setOnline(false);
+  }
+  const outcome = await laptop.sdk.devices.remove(phoneId);
+  if (outcome.status !== "removed" || outcome.thisInstall)
+    throw new Error(`the phone was not removed: ${JSON.stringify(outcome)}`);
+  member.devices.splice(member.devices.indexOf(phone), 1);
 }
 
 /** The Admins and Members groups of the organization `device` works in. */

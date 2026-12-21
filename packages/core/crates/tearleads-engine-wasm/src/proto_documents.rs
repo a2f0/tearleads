@@ -14,17 +14,16 @@ use tearleads_proto::engine::v1::{
     ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest, RelinkDocumentResponse,
     RestoreDocumentContentRequest, RestoreDocumentContentResponse, RunIndexBackfillBatchRequest,
     RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse,
-    SetDocumentContainerLinksRequest, SetDocumentContainerLinksResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_doc_lifecycle::{delete_document_core, set_document_container_links_core};
+use crate::commands_doc_lifecycle::delete_document_core;
 use crate::commands_document_summaries::list_container_document_summaries_proto;
 use crate::commands_documents::read_document_core;
 use crate::commands_projection::inspect_document_blame_core;
 use crate::commands_sessions_history::run_index_backfill_batch_core;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::proto_containers_recovery::{reconcile_editing_sessions_refresh, usize_to_u64};
+use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
     validate_opt_non_empty,
@@ -48,13 +47,6 @@ const DELETE_DOCUMENT_SLICES: &[SliceId] = &[
     SliceId::Contacts,
     SliceId::SyncQueues,
     SliceId::SystemMonitor,
-];
-
-const SET_LINKS_SLICES: &[SliceId] = &[
-    SliceId::Explorer,
-    SliceId::DocumentSession,
-    SliceId::Favorites,
-    SliceId::Contacts,
 ];
 
 const BACKFILL_SLICES: &[SliceId] = &[SliceId::Explorer, SliceId::Calendar, SliceId::SystemMonitor];
@@ -139,22 +131,6 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         let documents = list_container_document_summaries_proto(&mut storage, container_id)
             .map_err(EngineProtoError::from_cmd_err)?;
         Ok(ListDocumentsResponse { documents })
-    }
-
-    fn set_document_container_links(
-        &mut self,
-        request: SetDocumentContainerLinksRequest,
-    ) -> Result<SetDocumentContainerLinksResponse, Self::Error> {
-        let local_id = require_non_empty(&request.local_id, "localId")?;
-        let container_ids =
-            set_document_container_links_core(self.host, local_id, &request.container_ids)
-                .map_err(EngineProtoError::from_cmd_err)?;
-        let _ = reconcile_editing_sessions_refresh(self);
-        self.state.bump_slices(SET_LINKS_SLICES);
-        Ok(SetDocumentContainerLinksResponse {
-            local_id: local_id.to_owned(),
-            container_ids,
-        })
     }
 
     fn list_document_container_links(

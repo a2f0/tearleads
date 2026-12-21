@@ -7,31 +7,28 @@ use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, ContactsSliceParams,
     DocumentHistorySliceParams, DocumentSessionSliceParams, ExplorerSliceParams,
     FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse, GetSyncStatusRequest,
-    GetSyncStatusResponse, InstallBlobKeyRequest, InstallBlobKeyResponse, OrgManagerSliceParams,
-    RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
-    RemoteContainerMutationRequest, RemoteOrgWorkflowRequest, RemoteRootAdminRequest,
-    RemoteRootAdminResponse, RootAdminOperation, RuntimeSliceParams, SaveDocumentRequest,
-    SaveDocumentResponse, SeedLocalSyncRefusalsRequest, SeedLocalSyncRefusalsResponse,
-    SyncAuthorCredentials, SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse,
-    SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest,
-    SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
-    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
-    SyncListDocumentAttachmentsRequest, SyncListDocumentAttachmentsResponse, SyncLoginWsTicket,
-    SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse,
-    SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse,
-    SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncPullDocumentPageRequest,
-    SyncPullDocumentPageResponse, SyncQueryContainerProjectionsRequest,
-    SyncQueryContainerProjectionsResponse, SyncQueuesSliceParams, SyncRefreshRootLaneRequest,
-    SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
-    SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
-    SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
-    SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStatus,
-    SyncStepRequest, SyncStepResponse, SystemMonitorSliceParams, TakeRemoteWorkflowResultRequest,
-    TakeRemoteWorkflowResultResponse, get_slice_snapshot_request, get_slice_snapshot_response,
-    host_effect,
+    GetSyncStatusResponse, OrgManagerSliceParams, RemoteAuthWorkflowOperation,
+    RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse, RemoteContainerMutationRequest,
+    RemoteOrgWorkflowRequest, RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation,
+    RuntimeSliceParams, SaveDocumentRequest, SaveDocumentResponse, SyncAuthorCredentials,
+    SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest,
+    SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse,
+    SyncHttpHeader, SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
+    SyncInstallCredentialsResponse, SyncLifecycle, SyncListDocumentAttachmentsRequest,
+    SyncListDocumentAttachmentsResponse, SyncLoginWsTicket, SyncLogoutRequest, SyncLogoutResponse,
+    SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse,
+    SyncOnWsFrameRequest, SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
+    SyncPullDocumentPageRequest, SyncPullDocumentPageResponse,
+    SyncQueryContainerProjectionsRequest, SyncQueryContainerProjectionsResponse,
+    SyncQueuesSliceParams, SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse,
+    SyncRequestAttachmentSyncRequest, SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest,
+    SyncRequestCrawlResponse, SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse,
+    SyncSetOnlineRequest, SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse,
+    SyncStatus, SyncStepRequest, SyncStepResponse, SystemMonitorSliceParams,
+    TakeRemoteWorkflowResultRequest, TakeRemoteWorkflowResultResponse, get_slice_snapshot_request,
+    get_slice_snapshot_response, host_effect,
 };
 use tearleads_proto::v1::ErrorCode;
-use tearleads_viewmodels::slice::SliceId;
 
 use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -44,7 +41,7 @@ fn sync_rpc(name: &str) -> String {
     format!("tearleads.engine.v1.EngineSyncService/{name}")
 }
 
-fn remote_rpc(name: &str) -> String {
+pub(crate) fn remote_rpc(name: &str) -> String {
     format!("tearleads.engine.v1.EngineRemoteWorkflowService/{name}")
 }
 
@@ -404,7 +401,7 @@ pub(crate) fn find_send_http_request_id(status: Option<&SyncStatus>) -> Option<u
 }
 
 #[test]
-fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
+fn remote_service_workflows_and_claim() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_authed_sync(&mut h)?;
 
@@ -453,41 +450,5 @@ fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
     )?;
     assert!(!claimed.found);
 
-    // SeedLocalSyncRefusals requires allowLocalSeeding: true via InstallBlobKey.
-    let (_, sk) = ml_dsa87_keygen(&[0x77; 32])?;
-    let seed_req = SeedLocalSyncRefusalsRequest {
-        organization_id: "org-seed".to_owned(),
-        root_id: "root-seed".to_owned(),
-        target_folder_id: None,
-        signing_private_key: sk,
-        include_local_sync_notice: Some(true),
-    };
-    h.expect_err(
-        &remote_rpc("SeedLocalSyncRefusals"),
-        &seed_req,
-        ErrorCode::InvalidArgument,
-    )?;
-
-    let _: InstallBlobKeyResponse = h.call(
-        "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
-        &InstallBlobKeyRequest {
-            blob_key: vec![0x22; 32],
-            blob_namespace: "ns-seed".to_owned(),
-            allow_local_seeding: true,
-        },
-    )?;
-    let mut boot_seed = BootstrapLocalRootContainerRequest::default();
-    boot_seed.container_id = Some("root-seed".to_owned());
-    boot_seed.organization_id = Some("org-seed".to_owned());
-    let _: BootstrapLocalRootContainerResponse = h.call(
-        "tearleads.engine.v1.EngineContainerService/BootstrapLocalRootContainer",
-        &boot_seed,
-    )?;
-    let rev_before = h.state.slice_revision(SliceId::SyncQueues).0;
-    let seeded: SeedLocalSyncRefusalsResponse =
-        h.call(&remote_rpc("SeedLocalSyncRefusals"), &seed_req)?;
-    assert!(seeded.fixture_count > 0);
-    assert!(seeded.notice_id.is_some());
-    assert!(h.state.slice_revision(SliceId::SyncQueues).0 > rev_before);
     Ok(())
 }

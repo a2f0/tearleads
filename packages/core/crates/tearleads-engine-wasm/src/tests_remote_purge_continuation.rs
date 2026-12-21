@@ -202,8 +202,17 @@ pub(crate) fn save_in(
 
 /// Moves a document out of `CHILD` on this device, without sending the move.
 pub(crate) fn move_home(host: &NativeCallbackHost, state: &mut WasmEngineState, local_id: &str) {
+    move_between(host, state, local_id, [CHILD, HOME]);
+}
+
+pub(crate) fn move_between(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    [from, to]: [&str; 2],
+) {
     let saved_sync = state.sync.take();
-    let input = json!({ "localId": local_id, "targetContainerId": HOME, "addContainerIds": [HOME], "removeContainerIds": [CHILD] });
+    let input = json!({ "localId": local_id, "targetContainerId": to, "addContainerIds": [to], "removeContainerIds": [from] });
     let moved = call_ok(host, state, "relinkDocument", &input);
     assert_eq!(moved["changed"], true);
     state.sync = saved_sync;

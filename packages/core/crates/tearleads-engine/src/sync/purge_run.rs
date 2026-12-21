@@ -27,10 +27,10 @@ use super::purge_selection::PurgeSelection;
 #[derive(Debug, Clone)]
 pub struct PurgeRun {
     selection: PurgeSelection,
-    places: RefCell<BTreeMap<usize, Arc<ExpectedPurgePlacement>>>,
+    places: RefCell<Vec<(usize, Arc<ExpectedPurgePlacement>)>>,
     documents: RefCell<BTreeMap<(usize, String), Option<ShownDocument>>>,
     sent: RefCell<BTreeMap<(usize, String), Option<bool>>>,
-    deletable: RefCell<BTreeMap<(usize, String), bool>>,
+    deletable: RefCell<BTreeMap<(usize, String), Option<bool>>>,
 }
 
 /// Where this device shows a document of the selection.
@@ -71,7 +71,7 @@ impl PurgeRun {
     pub const fn new(selection: PurgeSelection) -> Self {
         Self {
             selection,
-            places: RefCell::new(BTreeMap::new()),
+            places: RefCell::new(Vec::new()),
             documents: RefCell::new(BTreeMap::new()),
             sent: RefCell::new(BTreeMap::new()),
             deletable: RefCell::new(BTreeMap::new()),
@@ -92,15 +92,15 @@ impl PurgeRun {
         requests: usize,
     ) -> Result<Arc<ExpectedPurgePlacement>, SyncError> {
         let mut places = self.places.borrow_mut();
-        if let Some(known) = places.get(&requests) {
+        if let Some((_, known)) = places.iter().find(|(at, _)| *at == requests) {
             return Ok(Arc::clone(known));
         }
         let now = self.place_now(storage)?;
-        let place = match places.values().next_back() {
-            Some(last) if **last == now => Arc::clone(last),
+        let place = match places.last() {
+            Some((_, last)) if **last == now => Arc::clone(last),
             _ => Arc::new(now),
         };
-        let _ = places.insert(requests, Arc::clone(&place));
+        places.push((requests, Arc::clone(&place)));
         Ok(place)
     }
 
@@ -143,10 +143,13 @@ impl PurgeRun {
         requests: usize,
         folder: &str,
     ) -> Result<bool, SyncError> {
-        remembered(&self.deletable, (requests, folder), || {
-            Ok(self.place_at(storage, requests)?.folders().contains(folder)
-                && local_container_content(storage, folder)?.is_none())
-        })
+        let is_deletable = remembered(&self.deletable, (requests, folder), || {
+            let is_in_place = self.place_at(storage, requests)?.folders().contains(folder);
+            Ok(Some(
+                is_in_place && local_container_content(storage, folder)?.is_none(),
+            ))
+        })?;
+        Ok(is_deletable == Some(true))
     }
 
     /// Whether a document that was never sent may still go: it is in `now`, where
@@ -181,8 +184,9 @@ impl PurgeRun {
             && enclosing_trash(storage, root_id)?.as_deref() == expected.trash_id()
         {
             let (_, shown) = collect_subtree_containers_leaf_first(storage, root_id, false)?;
-            folders = tearleads_core::canonical::collect_btree_set(shown.into_iter().map(|c| c.id));
-            folders.retain(|id| expected.folders().contains(id));
+            let mut shown: Vec<String> = shown.into_iter().map(|folder| folder.id).collect();
+            shown.retain(|id| expected.folders().contains(id));
+            folders = tearleads_core::canonical::collect_btree_set(shown);
         }
         Ok(expected.narrowed_to(folders))
     }

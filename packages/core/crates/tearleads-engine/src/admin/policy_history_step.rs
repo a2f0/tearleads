@@ -13,17 +13,21 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
+use super::policy_history_directory::false_group_held;
 use super::policy_history_persist::{
-    FinalizeHistoryContext, finalize_verified_history, names_outdated_group,
+    FinalizeHistoryContext, finalize_verified_history, outdated_directory,
 };
 use super::policy_history_signers::{
-    add_device_signers, missing_device_signers, pinned_chain_target,
+    add_device_signers, add_pinned_root_signers, lacks_only_unpinned_signers,
+    missing_device_signers, pinned_chain_target,
 };
 use super::policy_history_walk::{
-    HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, extract_state_hash,
+    HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext,
+    check_missing_signer_against_checkpoint, checkpoint_to_json, extract_state_hash,
     parse_policy_page, validate_principal_kind, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
+use super::shared_org_rotation_refusals::is_temporary;
 use super::wire::push_query_param;
 use crate::sync::device_chain_step::DeviceChainSyncStep;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -104,14 +108,8 @@ pub struct PolicyHistoryReadStep {
     read: PolicyHistoryRead,
     phase: Phase,
     restarts: Restarts,
-}
-
-/// How often a read started over, by what another operation did meanwhile. Each
-/// has its own bound, as only the second one may end in a refusal of the server.
-#[derive(Debug, Clone, Copy, Default)]
-struct Restarts {
-    checkpoint_moved: u8,
-    group_read: u8,
+    /// See [`lacks_only_unpinned_signers`], for the page that was refused.
+    pub(super) unpinned_signers_only: bool,
 }
 
 impl std::fmt::Debug for PolicyHistoryReadStep {
@@ -132,10 +130,8 @@ impl PolicyHistoryReadStep {
         Self {
             read,
             phase: Phase::Start,
-            restarts: Restarts {
-                checkpoint_moved: 0,
-                group_read: 0,
-            },
+            restarts: Restarts::ZERO,
+            unpinned_signers_only: false,
         }
     }
 
@@ -269,6 +265,7 @@ impl PolicyHistoryReadStep {
     ) -> Result<Progress, SyncError> {
         let page = parse_policy_page(body, walk.after_version, self.known_current_state())?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page.current_state)?;
+        add_pinned_root_signers(storage, api_origin, &page.entries, &mut walk.signers);
         let remaining = missing_device_signers(&page.entries, &walk.signers, &walk.warmed_users);
         let warmup = Box::new(SignerWarmup {
             page,
@@ -291,7 +288,7 @@ impl PolicyHistoryReadStep {
         loop {
             if warmup.active.is_none() {
                 let Some(user_id) = warmup.remaining.pop_front() else {
-                    return self.check_page(storage, now_iso, walk, &warmup.page);
+                    return self.check_page(storage, api_origin, now_iso, walk, &warmup.page);
                 };
                 let _ = walk.warmed_users.insert(user_id.clone());
                 let Some(target) = pinned_chain_target(storage, api_origin, &user_id) else {
@@ -310,7 +307,9 @@ impl PolicyHistoryReadStep {
                 Ok(VerifiedReadProgress::Done(synced)) => {
                     add_device_signers(&mut walk.signers, user_id, &synced);
                 }
-                Err(err @ (SyncError::Port(_) | SyncError::Keying(_))) => return Err(err),
+                Err(err) if is_temporary(&err) || matches!(err, SyncError::Keying(_)) => {
+                    return Err(err);
+                }
                 // The page check reports a signer that stays unknown.
                 Err(_) => {}
             }
@@ -321,24 +320,33 @@ impl PolicyHistoryReadStep {
     fn check_page<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
+        api_origin: &str,
         now_iso: &str,
         mut walk: Box<Walk>,
         page: &VerifiedPageSlice,
     ) -> Result<Progress, SyncError> {
         let checkpoint = checkpoint_to_json(&walk.checkpoint);
-        walk_and_verify_page(
-            &mut walk.state,
-            &page.entries,
-            &WalkPageContext {
-                principal_type: &self.read.principal_type,
-                principal_id: &self.read.principal_id,
-                signers: &walk.signers,
-                external_authority: self.read.external_authority.as_ref(),
-                expected_references: &self.read.expected_references,
-                checkpoint_json: checkpoint.as_ref(),
-                more: page.next_after_version.is_some(),
-            },
-        )?;
+        let walk_ctx = WalkPageContext {
+            principal_type: &self.read.principal_type,
+            principal_id: &self.read.principal_id,
+            signers: &walk.signers,
+            external_authority: self.read.external_authority.as_ref(),
+            expected_references: &self.read.expected_references,
+            checkpoint_json: checkpoint.as_ref(),
+            more: page.next_after_version.is_some(),
+        };
+        if let Err(err) = walk_and_verify_page(&mut walk.state, &page.entries, &walk_ctx) {
+            if check_missing_signer_against_checkpoint(
+                &err,
+                &walk.checkpoint,
+                walk.after_version,
+                page,
+            )? {
+                self.unpinned_signers_only =
+                    lacks_only_unpinned_signers(storage, api_origin, &page.entries, &walk.signers);
+            }
+            return Err(err);
+        }
         let Some(next) = page.next_after_version else {
             return self.finish(storage, now_iso, *walk, page);
         };
@@ -411,15 +419,18 @@ impl PolicyHistoryReadStep {
         )?;
         if self.read.principal_type == "organization"
             && walk.requested_head.is_none()
-            && names_outdated_group(storage, &verified)?
+            && let Some(directory) = outdated_directory(storage, &verified)?
         {
             // Another operation may have read the group while this one waited.
             let again = self.restart(storage, |count| &mut count.group_read);
             return again.unwrap_or_else(|| {
-                Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::Rollback,
-                    "Requested principal history predates the local checkpoint: the organization directory names an older group",
-                )))
+                let false_group = false_group_held(storage, &directory)?;
+                Err(false_group.unwrap_or_else(|| {
+                    SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::Rollback,
+                        "Requested principal history predates the local checkpoint: the organization directory names an older group",
+                    ))
+                }))
             });
         }
         Ok(VerifiedReadProgress::Done(verified))

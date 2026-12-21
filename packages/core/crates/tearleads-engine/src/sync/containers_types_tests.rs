@@ -74,6 +74,7 @@ fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
     let mut client_unlink = authed_client(&mut http_unlink, &clock);
     let _ = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client_unlink,
         "c-write",
         "documents",
@@ -137,7 +138,7 @@ fn remote_move_updates_unsynced_move_source_and_cancel_restores_remote_parent() 
     assert_ctr_lvl(&mut db, "grand-g", "read");
 
     // Cancelling the local move restores server truth `parent-z`, not stale `parent-a`.
-    let cancelled = cancel_container_move(&mut db, "moving-f", T2).unwrap();
+    let cancelled = cancel_container_move(&mut db, &mut rng, "moving-f", T2).unwrap();
     assert!(cancelled.cancelled);
     assert_eq!(cancelled.restored_parent_id.as_deref(), Some("parent-z"));
     assert_eq!(
@@ -235,7 +236,7 @@ fn pending_document_placement_derives_access_from_server_links() {
         &[],
         "2026-04-01T00:03:01.000Z",
     );
-    assert!(back.changed && !back.intent_enqueued);
+    assert!(back.changed && back.intent_enqueued);
 
     let linked_admin = do_relink(
         &mut db,
@@ -354,6 +355,10 @@ fn pending_replace_placement_preserves_server_links_across_trash_keep_and_chains
 #[test]
 fn rehydration_clears_dormant_metadata_for_revoked_create() {
     use tearleads_client::repos::container_reconcile::list_dormant_container_metadata_by_org;
+    use tearleads_client::repos::container_restorations::list_owed_container_restorations;
+
+    use super::super::container_restorations::containers_fence::listed_container;
+    use super::super::container_restorations::containers_restore::show_restored_container;
 
     use super::super::mutations::create_adoption::tests::{
         crawl_parent_page_once, seed_local_pending_create,
@@ -398,7 +403,6 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
     let mut live = full_item("revoked-f", "admin", None);
     live["parentId"] = json!("root-1");
     live["updatedAt"] = json!(T2);
-    live["restorationId"] = json!("a".repeat(64));
     crawl_parent_page_once(
         &mut db,
         &clock,
@@ -408,6 +412,19 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
         "r2",
         T2,
     );
+    let dormant = list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap();
+    assert_eq!(dormant.len(), 1, "a listing alone shows no removed folder");
+    let owed = list_owed_container_restorations(&mut db).unwrap().remove(0);
+    let shown = show_restored_container(
+        &mut db,
+        &owed,
+        &listed_container(&owed).unwrap(),
+        &std::collections::BTreeSet::new(),
+        "r2",
+        T2,
+        &mut crate::sync::containers::ParentLaneCrawlOutcome::default(),
+    );
+    assert!(shown.unwrap());
     assert_eq!(
         list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
         Vec::new()

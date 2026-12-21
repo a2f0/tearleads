@@ -287,10 +287,18 @@ function DocumentsProviderSession({
     return engineStore.retainSession();
   }, [engineStore]);
 
-  // Opening the document is the first access that checks its held files.
+  // Opening the document is the first access that checks its held files. A lost
+  // one can only be fetched while online and for the user who is signed in, so a
+  // new connection and a new sign-in check again. The first sign-in keeps the
+  // domain scope, and after a reload the user ID is known before it.
   useEffect(() => {
     void store.checkHeldAttachments();
-  }, [store]);
+  }, [
+    runtime.auth.isAuthenticated,
+    runtime.state.domainScope,
+    runtime.state.online,
+    store,
+  ]);
 
   useEffect(() => {
     store.requestSync();

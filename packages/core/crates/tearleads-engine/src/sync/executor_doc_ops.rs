@@ -1,5 +1,4 @@
-//! Document creation (`POST /documents`) for
-//! [`super::executor::DefaultSyncLaneExecutor`].
+//! Document creation (`POST /documents`) for the sync executor.
 
 use loro::LoroDoc;
 use serde_json::{Value, json};
@@ -24,18 +23,19 @@ use crate::crdt::{encode_base64, encode_version_vector, export_updates_since};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
 use super::SyncError;
-use super::container_path_access::resolve_verified_container_write_access_level;
 use super::crypto_dek::derive_document_content_key_commitment;
 use super::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
-use super::document_stale_heal_support::req_field;
 use super::document_write::{
     DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
 use super::executor_trust::fetch_and_verify_container_projection;
+use super::folder_key_currency::new_document::{
+    FolderForNewDocument, VerifiedTargetContainer, target_for_new_document,
+};
 use super::http::SyncHttpClient;
 use super::mutations::author::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
@@ -45,16 +45,6 @@ use super::projections_citations::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
-
-pub(super) struct VerifiedTargetContainer {
-    pub(super) org_id: String,
-    pub(super) ctr_mh: String,
-    pub(super) ctr_ke_id: String,
-    pub(super) ctr_ke: u32,
-    pub(super) ctr_pk: String,
-    pub(super) dep_hashes: Vec<String>,
-    pub(super) target_path_refs: Vec<Value>,
-}
 
 pub(super) struct SignedDocumentCreatePlan {
     pub(super) document_id: String,
@@ -97,12 +87,19 @@ where
         container_id,
         now_iso,
     )?;
-    let effective_access = resolve_verified_container_write_access_level(
-        &ctr_proj,
-        &exec.author().signer_user_id,
-        exec.group_policies(),
+    let FolderForNewDocument {
+        effective_access,
+        target,
+        ..
+    } = target_for_new_document(
+        exec,
+        storage,
+        client,
+        rng,
+        held_citations,
+        ctr_proj,
+        now_iso,
     )?;
-    let target = extract_target_container(&ctr_proj)?;
     let plan = build_document_create_plan_with_id(
         rng,
         exec.author(),
@@ -111,10 +108,9 @@ where
         None,
         now_iso,
     )?;
-    // Prepare all fallible local payloads BEFORE sending `POST /documents` so
-    // only a SQLite write error can occur after server acceptance (and even
-    // then, the server already holds epoch-1 DEK wrapped to `container_id`'s
-    // KEK, so the next container document-lane crawl recovers `document_id`).
+    // Prepare all fallible local payloads BEFORE sending `POST /documents` so only a SQLite
+    // write error can occur after server acceptance (and even then, the server already holds
+    // epoch-1 DEK wrapped to the folder's KEK, so the next crawl recovers `document_id`).
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     let staged_initial = PreparedInitialDoc::prepare(rng, initial_doc)?;
@@ -164,57 +160,6 @@ where
     })
 }
 
-pub(super) fn extract_target_container(
-    ctr_proj: &Value,
-) -> Result<VerifiedTargetContainer, SyncError> {
-    let path = ctr_proj
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
-    let leaf_m = path
-        .last()
-        .ok_or_else(|| SyncError::protocol("container projection empty path"))?;
-    let leaf_k = ctr_proj
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|a| a.last())
-        .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
-    let leaf_state = leaf_m
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("container leaf missing state"))?;
-    let ctr_ke = u32::try_from(
-        leaf_k
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::protocol("container leaf KEK missing epoch"))?,
-    )
-    .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
-    let mut dep_hashes = Vec::with_capacity(path.len());
-    let mut target_path_refs = Vec::with_capacity(path.len());
-    for node in path {
-        let mh = req_field(node, "manifestHash", "container path bundle")?;
-        let cid = req_field(
-            node.get("state")
-                .ok_or_else(|| SyncError::protocol("path missing state"))?,
-            "containerId",
-            "container path state",
-        )?;
-        dep_hashes.push(mh.to_owned());
-        target_path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));
-    }
-    Ok(VerifiedTargetContainer {
-        org_id: req_field(leaf_state, "organizationId", "container leaf state")?.to_owned(),
-        ctr_mh: req_field(leaf_m, "manifestHash", "container leaf manifest")?.to_owned(),
-        ctr_ke_id: req_field(leaf_k, "containerKeyEpochId", "container leaf KEK")?.to_owned(),
-        ctr_ke,
-        ctr_pk: req_field(leaf_state, "containerKeyPublicKey", "container leaf state")?.to_owned(),
-        dep_hashes,
-        target_path_refs,
-    })
-}
-
 pub(super) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
     rng: &mut R,
     author: &ContainerMutationAuthor,
@@ -239,7 +184,7 @@ pub(super) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
             container_manifest_hash: &target.ctr_mh,
             container_key_epoch_id: &target.ctr_ke_id,
             container_key_epoch: target.ctr_ke,
-            container_public_key_b64: &target.ctr_pk,
+            container_public_key_b64: target.public_key.for_wrapping()?,
         },
         &document_dek,
     )?;

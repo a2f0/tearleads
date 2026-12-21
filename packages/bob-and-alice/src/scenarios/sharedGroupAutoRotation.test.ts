@@ -3,6 +3,7 @@ import { unwrapDek } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
+import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 
@@ -91,7 +92,7 @@ async function fetchLatestContainerKekEpoch(
   return latest.keyEpoch.keyEpoch;
 }
 
-test("member continues reading/writing after device removal before admin rotation, then admin auto-rotates shared groups on sync without prompt", async () => {
+test("member continues reading/writing after device removal before admin rotation, then admin auto-rotates shared groups without prompt", async () => {
   const activeWorld = await World.create();
   world = activeWorld;
 
@@ -237,24 +238,28 @@ test("member continues reading/writing after device removal before admin rotatio
     "bobTablet reads bobLaptop's server-accepted pre-rotation edit while Alice is still offline",
   );
 
-  // 4. Alice switches back to her personal org, comes back online, and simply
-  //    refreshes her memberships (without even opening the shared org's
-  //    directory!). Her client AUTOMATICALLY detects Bob's stale envelope
-  //    (epoch 1 < 2) and rotates Members and Editors without any user prompt.
+  // 4. Alice switches back to her personal org and comes back online a day
+  //    later. She does not open the shared org at all. Her client looks at the
+  //    members' keys, sees that Bob has a newer one (epoch 1 < 2), and rotates
+  //    Members and Editors without any user prompt.
   aliceDevice.enterOrganization(alicePersonalOrgId);
+  letADayPassSinceKeyLooks(aliceDevice);
   aliceDevice.setOnline(true);
-  await aliceDevice.sdk.organizations.memberships.refresh();
 
-  await until(async () => {
-    const policy = await fetchGroupPolicyOrPending(
-      aliceDevice,
-      editors.groupId,
-    );
-    const bobEnv = policy?.currentMemberEnvelopes.envelopes.find(
-      (env) => env.userId === bob.userId,
-    );
-    return bobEnv?.userKeyEpoch === 2;
-  }, "alice automatically rotates Editors to Bob's userKeyEpoch 2");
+  await until(
+    async () => {
+      const policy = await fetchGroupPolicyOrPending(
+        aliceDevice,
+        editors.groupId,
+      );
+      const bobEnv = policy?.currentMemberEnvelopes.envelopes.find(
+        (env) => env.userId === bob.userId,
+      );
+      return bobEnv?.userKeyEpoch === 2;
+    },
+    "alice automatically rotates Editors to Bob's userKeyEpoch 2",
+    60_000,
+  );
 
   await until(async () => {
     const policy = await fetchGroupPolicyOrPending(

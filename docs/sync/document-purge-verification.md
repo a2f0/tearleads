@@ -68,6 +68,35 @@ so the path that came with the proof is compared with the pins alone. An
 unsigned not-found answer never removes a copy. A proof that is refused during a
 deletion is recorded under the same rule as in the document's own sync.
 
+## Records of earlier builds
+
+Earlier builds accepted the proof of a deletion in any organization. A server
+could make one up in an organization of its own, and the device then removed its
+copy and recorded the document as deleted for good. A document never changes its
+organization, so such a record contradicts the head that the device had verified
+before. The rows do not tell which of the two is false, because a server can
+have planted either. Only the signature under the first state of an
+organization's policy does: if the user founded the organization in which the
+device knows the document, the deletion elsewhere is false
+([`sync/false_deletions.rs`](../../packages/core/crates/tearleads-engine/src/sync/false_deletions.rs)).
+
+- Each start looks for such records with one local query. Without one, nothing
+  is requested. With some, the sync reads the policy of each organization in
+  question once, and only if the user has signed in on this device with their
+  own key.
+- If the user founded it, the record and the head of the other organization go,
+  the copy is no longer marked as deleted, and every folder of the true
+  organization is listed once from its beginning, because a deletion leaves no
+  trace of the folder. The verified head stays, so nobody can serve an older
+  state afterwards. Edits that were never sent wait until the folder is listed
+  again.
+- If somebody else founded it, nothing is taken back. The device records a
+  security incident and leaves the decision to the user.
+- Either answer is kept, so each deletion is looked into once. A refusal or an
+  answer that cannot be verified changes nothing and is asked for again at the
+  next start. After a lost connection, or while a second factor is missing, the
+  sync asks again by itself.
+
 ## Before a purge is signed
 
 A purge is permanent, and the folder a document is shown in comes from an
@@ -85,7 +114,10 @@ the document's verified head, which must not be older than its own checkpoints
 If any of this fails, or the user may no longer read the document, nothing is
 signed. The client sets the document's local
 folders to the signed ones, unless a move made on this device is still to be
-sent, counts the document as kept, and goes on with the rest. An unlink is checked
+sent, counts the document as kept, and goes on with the rest. A note made on this
+device whose document somebody else created is kept too: it is freed from that
+document first, as [TLP-04](../protocol-specification/tlp-04-document-sync.md)
+describes. An unlink is checked
 the same way against the exact head that it is signed for. The API refuses a purge
 or unlink signed for an older head, so a move that commits in between also keeps
 the document. Its local folders are then corrected by the next sync.
@@ -142,6 +174,15 @@ hands back what it has not reached, and the caller starts the next run with that
   What was never sent is deleted without a request, so it can be moved out until
   the last answer of its run is in.
 - What the user may no longer read or change is kept, and the rest is deleted.
+- A document that is also in a folder outside the selection is only taken out of
+  the selected one, and gets a new key that is wrapped for the folder it stays in.
+  The client keeps it if the user may not write in that folder, or if that folder
+  needs a new key first and the user cannot see to it. If the client went by an
+  older head, it reads the document once more before it decides. If the other folder
+  turns out to be gone, the document still stays this time, because the client has
+  shown it there as well. The next deletion takes it.
+- An answer that contradicts a signature, a lost connection, and a missing second
+  factor still end the deletion, and the user hears of them.
 - Each item is tried once. What a run kept is not tried again by the next one, so
   it cannot use up the requests of the items after it.
 - A document or folder that is already gone when its turn comes is skipped. A

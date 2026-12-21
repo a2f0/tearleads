@@ -181,7 +181,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
           },
           callerKeys: {},
           claimToken: "initiator-nonce-0123456789abcdef",
-          operation: "create",
+          operation: "revoke",
         },
         method: "remoteContainerMutation",
       },
@@ -283,7 +283,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
       },
       {
         id: 16,
-        input: { operation: "create" },
+        input: { operation: "revoke" },
         method: "remoteContainerMutation",
       },
       {

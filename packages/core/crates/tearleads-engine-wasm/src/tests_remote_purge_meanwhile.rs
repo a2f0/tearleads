@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::delete_containers_cascade;
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_engine::sync::mutations::purge_local_document_rows;
 
@@ -18,10 +19,12 @@ use crate::tests_live_sync::ORG_ID;
 use crate::tests_live_sync_fixtures::call_ok;
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_purge::{CHILD, Meanwhile, ONLY, PARENT, PurgeMock, SHARED, TRASH};
-use crate::tests_remote_purge_continuation::{LargeTrash, doomed_id, kept_id, move_home, save_in};
+use crate::tests_remote_purge_continuation::{
+    LargeTrash, doomed_id, kept_id, move_between, move_home, save_in,
+};
 use crate::tests_remote_purge_placement::{
-    HOME, SIGNED_TRASH, engine_with_trash_tree, failing, not_found, run_purge, serving,
-    shown_folder, signed_with,
+    HOME, SIGNED_TRASH, engine_with_trash_tree, failing, not_found, purge_with_a_move_meanwhile,
+    run_purge, serving, show_only_in, shown_folder, signed_with,
 };
 
 #[test]
@@ -77,7 +80,7 @@ fn put_new_folder_in(host: &NativeCallbackHost, state: &mut WasmEngineState, par
 
 /// Puts `HOME` outside the Trash, and empties the Trash while the user does
 /// `edit` as the server gets the first request at `path`.
-fn run_with_an_edit(
+pub(crate) fn run_with_an_edit(
     trash: &mut LargeTrash,
     path: &str,
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
@@ -395,4 +398,67 @@ fn an_unsent_document_put_into_a_folder_that_was_not_checked_is_kept() {
         Some(PARENT)
     );
     assert_eq!(data["deletedContainerIds"], json!([CHILD]));
+}
+
+#[test]
+fn a_folder_that_only_this_device_moved_meanwhile_keeps_its_documents() {
+    let cases = [
+        (PARENT, PARENT, HOME, json!([CHILD, PARENT])),
+        (CHILD, PARENT, HOME, json!([CHILD])),
+        // It is still in the Trash, but no longer where the user selected it.
+        (CHILD, CHILD, TRASH, json!([CHILD])),
+    ];
+    for (selected, moved, target, kept) in cases {
+        let input = json!({ "containerId": selected });
+        let command = ("purgeContainer", &input);
+        let (data, ops) = purge_with_a_move_meanwhile(command, SIGNED_TRASH, |host, state| {
+            show_only_in(host, CHILD);
+            upsert_synced_ctr(host, state, moved, Some(target), "Moved", None);
+        });
+        assert_eq!(ops, Vec::<String>::new());
+        assert_eq!(data["purgedDocumentCount"], 0);
+        assert_eq!(data["keptContainerIds"], kept);
+    }
+}
+
+#[test]
+fn a_document_that_only_its_row_shows_elsewhere_is_kept() {
+    let mut trash = LargeTrash::with(0, 1);
+    let read = "/documents/writer-projections/query";
+    let (data, ops) = run_with_an_edit(&mut trash, read, |host, state| {
+        move_home(host, state, "b-doomed-000");
+        let mut storage = HostStoragePort::new(host);
+        let at = "2026-04-07T00:00:00.000Z";
+        replace_document_container_links(&mut storage, &doomed_id(0), &[], at).unwrap();
+    });
+    assert!(!ops.iter().any(|op| op.contains(&doomed_id(0))), "{ops:?}");
+    assert_eq!(data["purgedDocumentCount"], 1);
+    assert_eq!(data["keptDocumentCount"], 1);
+    assert_eq!(
+        shown_folder(&trash.host, "b-doomed-000").as_deref(),
+        Some(HOME)
+    );
+}
+
+#[test]
+fn an_unsent_document_taken_out_and_put_back_during_a_run_is_kept() {
+    let mut trash = LargeTrash::with(0, 1);
+    add_home(&trash.host, &mut trash.state);
+    save_in(&trash.host, &mut trash.state, CHILD, "a-unsent", None);
+    // Out while its folder is checked, back while the server deletes the next one.
+    let moves = [
+        ("/containers/writer-projections/query", [CHILD, HOME]),
+        ("/purge", [HOME, CHILD]),
+    ];
+    let made = Cell::new(0);
+    let meanwhile: &Meanwhile<'_> = &|host, state, url| {
+        if let Some((_, way)) = moves.get(made.get()).filter(|(path, _)| url.contains(path)) {
+            move_between(host, state, "a-unsent", *way);
+            made.set(made.get() + 1);
+        }
+    };
+    let (data, _) = trash.run_with(&Value::Null, None, Some(meanwhile));
+    assert_eq!(made.get(), 2);
+    assert_eq!(data["keptDocumentCount"], 1);
+    assert!(trash.is_shown("a-unsent"));
 }

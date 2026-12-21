@@ -72,6 +72,7 @@ pub(crate) fn edit_envelope(
                 edit: Some(pb::DocumentSessionEdit { edit: Some(edit) }),
                 commit_mode: mode.into(),
                 user_id: None,
+                base_version: None,
             })),
             encryption: None,
         },

@@ -173,7 +173,7 @@ pub(super) fn settle_path<S: StoragePort + ?Sized>(
         collect_manifest_links(path_of(history), &mut links);
         let folders = folders.and_then(Value::as_array);
         collect_manifest_links(folders.map_or(&[], Vec::as_slice), &mut links);
-        advance_container_path_checkpoints(storage, &standing.news, &links, now_iso)?;
+        advance_container_path_checkpoints(storage, &standing.news, &links, None, now_iso)?;
     }
     Ok(())
 }

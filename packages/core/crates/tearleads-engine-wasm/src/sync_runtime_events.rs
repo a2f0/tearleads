@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{WebSocketFrame, WebSocketState};
+use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::logout_session;
@@ -20,6 +21,11 @@ use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::{DriverEvent, IntentReplayWaitState, RootListingRefreshEvent};
+
+/// Both ways to log out call this. Neither fails because of it.
+pub(crate) fn forget_names_on_logout<H: EngineHostCallbacks>(host: &H) {
+    let _ = forget_kept_folder_names(&mut HostStoragePort::new(host));
+}
 
 impl WasmSyncRuntime {
     pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
@@ -221,6 +227,7 @@ impl WasmSyncRuntime {
         self.pending_document_syncs.clear();
         self.pending_metadata_syncs.clear();
         self.pending_attachment_syncs.clear();
+        self.held_by_moves.clear();
         self.intent_replay_wait = IntentReplayWaitState::Idle;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
         self.primary_doc_cache_dirty = false;
@@ -230,7 +237,9 @@ impl WasmSyncRuntime {
         self.initiator_pairings.clear();
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
+        self.unsettled_deletion_orgs.clear();
         self.pending_deleted_create_widening.clear();
+        self.claimed_role_ids.clear();
         self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
@@ -288,7 +297,7 @@ impl WasmSyncRuntime {
         for op in self.driver.take_all_http() {
             let result = self
                 .requeue_interrupted_op(host, op, effects)
-                .and_then(|op| encode_cancelled_workflow(op, CancelReason::Stopped));
+                .and_then(|op| encode_cancelled_workflow(host, op, CancelReason::Stopped));
             self.cancelled_workflow_results.extend(result);
         }
     }
@@ -307,7 +316,7 @@ impl WasmSyncRuntime {
         }
         let cancelled = self.driver.take_all_http().into_iter();
         self.cancelled_workflow_results.extend(
-            cancelled.filter_map(|op| encode_cancelled_workflow(op, CancelReason::Stopped)),
+            cancelled.filter_map(|op| encode_cancelled_workflow(host, op, CancelReason::Stopped)),
         );
         let mut effects = Vec::new();
         self.driver
@@ -338,6 +347,7 @@ impl WasmSyncRuntime {
                 });
             }
         }
+        forget_names_on_logout(host);
         self.clear_ephemeral_state();
         self.engine.enter_logged_out();
         (effects, self.cancelled_workflow_results.first().cloned())
@@ -354,5 +364,46 @@ impl WasmSyncRuntime {
         self.engine.scheduler_mut().dispose();
         self.clear_ephemeral_state();
         self.engine.enter_logged_out();
+    }
+
+    pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
+        self.engine.request_container_crawl(parent_id);
+    }
+
+    pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
+        self.engine.request_document_lane_crawl(container_id);
+    }
+
+    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("doc:{document_id}"));
+        self.engine.request_document_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_metadata_document_sync(
+        &mut self,
+        container_id: String,
+        document_id: String,
+    ) {
+        self.engine
+            .request_metadata_document_sync(container_id, document_id);
+    }
+
+    pub(crate) fn request_local_intents_replay(&mut self) {
+        self.engine.request_local_intents_replay();
+    }
+
+    /// The page asks for the attachments of a note, so its lost files are tried
+    /// once more. The page asks by itself only once for each lost file.
+    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
+        if let Some(executor) = self.executor.as_mut() {
+            executor.retry_lost_files(&local_id);
+        }
+        self.request_attachment_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_attachment_sync(local_id, document_id);
     }
 }

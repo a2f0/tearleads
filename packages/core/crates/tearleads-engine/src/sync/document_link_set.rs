@@ -21,11 +21,13 @@ use super::document_link_set_load::{load_current_document, load_target_container
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified_wrap_targets};
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
+use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
+use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
 use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
@@ -221,6 +223,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    // Loading or renewing `target_proj` may warm a newer group key, or the
+    // server may have returned a stale linked folder after repair.
+    let stale = StaleDocumentFolders::of(storage, doc_proj, exec.group_policies())?;
+    assert_linked_folder_keys_current(doc_proj, stale)?;
     let target_wrap = target_wrap_from_container_projection(target_proj)?;
     let target_path_refs = container_path_refs(target_proj)?;
     let kek_targets = doc_proj
@@ -411,27 +417,30 @@ where
             may_use_cache,
             now_iso,
         )?;
-        match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
+        let mut ports = MutationPorts {
+            exec: &mut *exec,
+            storage: &mut *storage,
+            client: &mut *client,
+            crypto,
+            rng: &mut *rng,
+            held: &mut *held,
+        };
+        match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
             Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
-                let mut ports = MutationPorts {
-                    exec: &mut *exec,
-                    storage: &mut *storage,
-                    client: &mut *client,
-                    crypto,
-                    rng: &mut *rng,
-                    held: &mut *held,
-                };
                 let folders = [&doc_proj, &target_proj];
-                match checked.next(&mut ports, folders, &parsed.org_id, now_iso)? {
-                    Some(next) => evidence = next,
-                    None => return Err(denied),
-                }
+                let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
+                evidence = next.ok_or(denied)?;
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
                 continue;
             }
             access => access?,
         }
+        let target_proj = match op {
+            // Nothing is encrypted for the folder that the document leaves.
+            DocumentLinkSetOp::Unlink => target_proj,
+            DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
+        };
         let sub = prepare_link_set_submission(
             exec,
             storage,

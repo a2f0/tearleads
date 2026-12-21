@@ -220,6 +220,7 @@ pub(crate) fn encode_session_snapshot_proto(
         calendar_changed: snap.slice_changes.calendar,
         created,
         persisted,
+        overtaken: false,
     }
 }
 

@@ -186,6 +186,7 @@ fn document_lane_tombstone_compares_iso8601_instants_not_lexicographic_strings()
     let mut client = authed_client(&mut http, &clock);
     let out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-iso",
         "notes",

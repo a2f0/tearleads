@@ -5,6 +5,7 @@ import {
   registerEngineDocumentWriteProbe,
   unregisterEngineDocumentWriteProbe,
 } from "../engineDocumentWritesRegistry";
+import { recheckLostFiles, requestLostFiles } from "./engineDocumentHeldFiles";
 import {
   createDocumentStoreLifecycle,
   createInitialStoreState,
@@ -16,7 +17,10 @@ import {
   createEngineDocumentStoreMethods,
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
-import { unsavedReasonOf } from "./engineDocumentStoreState";
+import {
+  recordedStorageKey,
+  unsavedReasonOf,
+} from "./engineDocumentStoreState";
 import {
   type EngineDocumentTypedFieldsEvent,
   transitionEngineDocumentTypedFields,
@@ -70,6 +74,21 @@ function createOpsContext(
   };
   return {
     applyEdit: writer.applyEdit,
+    applySavedKind(kind, structuredFields) {
+      if (state.engineSession) {
+        state.engineSession = {
+          ...state.engineSession,
+          documentKind: kind,
+          structuredFields,
+        };
+      }
+      state.snapshot = {
+        ...state.snapshot,
+        documentKind: kind,
+        structuredFields,
+      };
+      lifecycle.showUnconfirmed();
+    },
     applySessionSnapshot: lifecycle.applySessionSnapshot,
     client,
     ensureInitialized: lifecycle.ensureInitialized,
@@ -80,17 +99,23 @@ function createOpsContext(
     },
     getContainerId: () => state.config.containerId,
     getDocumentId: () => state.config.documentId,
+    getDomainScope: () => state.runtime.state.domainScope,
+    getEngineSession: () => state.engineSession,
+    getRecordedStorageKey: (slotId) => recordedStorageKey(state, slotId),
     getSnapshot: () => state.snapshot,
     getStatusBySlot: () => state.statusBySlot,
     getStorageKeysBySlot: () => state.storageKeysBySlot,
     getUserId: () => state.runtime.auth.userId,
     isDeferredBirth: () => state.config.deferInitialUpdate,
+    isOnline: () => state.runtime.state.online,
+    isSignedIn: () => state.runtime.auth.isAuthenticated,
     localId,
     async openForWriting(isCurrent) {
       const isOpen = await writer.openForWriting(isCurrent);
       if (isOpen) changeTypedFields({ type: "opened" });
       return isOpen;
     },
+    openSession: lifecycle.openSession,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {
@@ -215,11 +240,15 @@ export function getOrCreateEngineDocumentStore(
 
   const state = createInitialStoreState(initialRuntime, options);
   let storeRef: EngineDocumentStore | null = null;
-  const lifecycle = createDocumentStoreLifecycle(client, localId, state, () => {
-    if (storeRef && byId.get(localId) === storeRef) {
-      byId.delete(localId);
-      unregisterEngineDocumentWriteProbe(client, localId);
-    }
+  const lifecycle = createDocumentStoreLifecycle(client, localId, state, {
+    onIdleUnused() {
+      if (storeRef && byId.get(localId) === storeRef) {
+        byId.delete(localId);
+        unregisterEngineDocumentWriteProbe(client, localId);
+      }
+    },
+    onSynced: () => void recheckLostFiles(opsCtx),
+    onSyncReady: () => void requestLostFiles(opsCtx),
   });
   const opsCtx = createOpsContext(client, localId, state, lifecycle);
 

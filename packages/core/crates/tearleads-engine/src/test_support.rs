@@ -14,6 +14,9 @@ use tearleads_client::repos::attachments::{
 };
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, save_current_principal_policy_bundle,
+};
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -27,6 +30,7 @@ use crate::sync::attachments::{
     sign_blob_attachment_write_header, wrap_blob_content_key_targets,
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::hex_lower;
 
 pub(crate) struct FixedClock(pub(crate) u64);
@@ -133,7 +137,15 @@ impl AttachmentTestFixture {
         ctr_manifest_hash: &str,
     ) -> AttachmentAccessMaterial {
         let mut pks = tearleads_core::canonical::StringMap::new();
-        pks.insert("cke-1".to_owned(), self.kem_pk.clone());
+        let public_key = FolderPublicKey::of_path(
+            &[json!({ "state": {
+                "containerKeyEpochId": "cke-1",
+                "containerKeyPublicKey": encode_canonical_base64(&self.kem_pk),
+            } })],
+            &[json!({ "containerKeyEpochId": "cke-1" })],
+        )
+        .unwrap();
+        pks.insert("cke-1".to_owned(), public_key);
         AttachmentAccessMaterial {
             organization_id: "org-1".to_owned(),
             document_manifest_hash: doc_manifest_hash.to_owned(),
@@ -258,6 +270,26 @@ pub(crate) fn seed_container(
         },
     )
     .unwrap();
+}
+
+/// The device has verified the policy of `org_id`, which `user_id` founded.
+pub(crate) fn seed_founder(db: &mut impl StoragePort, org_id: &str, user_id: &str) {
+    let state = json!({ "version": 1, "signerUserId": user_id });
+    let bundle = PrincipalPolicyBundle {
+        principal_type: "organization".to_owned(),
+        principal_id: org_id.to_owned(),
+        state_hash: format!("state-{org_id}"),
+        is_current: true,
+        identity_bundle_format: 1,
+        current_state_json: state.to_string(),
+        current_payload_json: "{}".to_owned(),
+        current_projection_json: "{}".to_owned(),
+        current_grants_json: "[]".to_owned(),
+        current_member_envelopes_json: "[]".to_owned(),
+        previous_states_json: "[]".to_owned(),
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    };
+    assert!(save_current_principal_policy_bundle(db, &bundle, 1, None, None, &[]).unwrap());
 }
 
 pub(crate) fn seed_document_stub(

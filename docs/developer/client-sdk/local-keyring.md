@@ -195,6 +195,8 @@ An administrator sets the requirement per
 member with `organizations.setRosterTwoFactorRequired(userId, required)`, and
 directory users report it as `twoFactorRequired`.
 
-`prepareNativeSubscriptionRestoreOrganization()` durably replays one fresh
-restore org. Activate it, then call
-`completeNativeSubscriptionRestoreOrganization(organizationId)`.
+[`prepareStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
+durably replays one fresh restore organization through the Rust engine. Claim
+the store subscription on the server, bind and activate the organization, then
+call [`completeStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
+to forget the stored provisioning attempt so a later restore starts fresh.

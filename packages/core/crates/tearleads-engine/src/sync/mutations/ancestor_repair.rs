@@ -6,57 +6,21 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
-use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use super::plan_helpers::read_projection_leaf;
+use super::stale_document_folders::StaleDocumentFolders;
+use super::stale_levels::{StaleLevels, report_older_group_keys};
+use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
 
-/// Walks `projection["containerKeks"]` root-to-leaf and returns the shallowest
-/// `containerId` whose `parentContainerKeyEpochId` differs from its parent
-/// level's current `containerKeyEpochId` (`firstStaleKekLevelId` in `shareAncestorRepair.ts`).
-#[must_use]
-pub fn first_stale_kek_level_id(projection: &Value) -> Option<String> {
-    collect_stale_kek_level_ids(projection).into_iter().next()
-}
-
-fn collect_stale_kek_level_ids(projection: &Value) -> Vec<String> {
-    let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut stale = Vec::new();
-    for idx in 1..keks.len() {
-        let Some(parent_ep) = keks
-            .get(idx - 1)
-            .and_then(|l| l.get("containerKeyEpochId"))
-            .and_then(Value::as_str)
-        else {
-            continue;
-        };
-        if let Some(level) = keks.get(idx)
-            && level
-                .get("parentContainerKeyEpochId")
-                .and_then(Value::as_str)
-                != Some(parent_ep)
-            && let Some(cid) = level.get("containerId").and_then(Value::as_str)
-        {
-            stale.push(cid.to_owned());
-        }
-    }
-    stale
-}
-
 /// Returns `true` when the leaf container in `projection` carries at least one
-/// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts:21-29`).
-///
-/// Mirrors TypeScript's `serverDecidesStaleLevel` (`shareAncestorRepair.ts:78-87`):
-/// only a container with zero direct grants (a first grant) is refused by the server
-/// when an ancestor is stale; if an anomalous server ever left a level above an
-/// already-granted container stale where this caller cannot rekey it, letting the
-/// server decide matches TS parity rather than blocking a grant the server accepts.
+/// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts`).
 #[must_use]
 pub fn carries_direct_grant(projection: &Value) -> bool {
     projection
@@ -70,20 +34,16 @@ pub fn carries_direct_grant(projection: &Value) -> bool {
 }
 
 /// Walks the ancestor chain of `container_id` root-to-leaf, repairing every
-/// stale KEK reference parent-first via [`rekey_container`] until the full path
-/// is current (`projectionWithCurrentAncestors` in `shareAncestorRepair.ts`).
+/// stale KEK reference parent-first via [`rekey_container`] until the path is
+/// current (`projectionWithCurrentAncestors` in `shareAncestorRepair.ts`).
 ///
-/// Defensive fallback: when a stale ancestor (`stale_id != container_id`) is
-/// inaccessible to this caller (`ContainerAuthorAccess` or
-/// `ContainerKekTargetUnreachable`) AND the target container already carries a
-/// direct grant, returns the current projection so the server decides whether
-/// the share is allowed. Otherwise classifies the failure as
-/// [`SyncError::ContainerKekRepairInaccessible`].
+/// If a stale ancestor (`stale_id != container_id`) is inaccessible AND the
+/// target already carries a direct grant (and lacks no newer group key), lets
+/// the server decide; otherwise classifies it as [`SyncError::ContainerKekRepairInaccessible`].
 ///
 /// # Errors
-/// Returns [`SyncError::ContainerKekRepairInaccessible`] if a required stale
-/// level cannot be repaired by this caller, [`SyncError::Protocol`] on malformed
-/// projections or non-converging loops, or [`SyncError`] on HTTP/storage failure.
+/// Returns [`SyncError::ContainerKekRepairInaccessible`], [`SyncError::Protocol`],
+/// or an HTTP/storage error.
 #[allow(clippy::too_many_arguments)]
 pub fn projection_with_current_ancestors<S, H, K, C, R>(
     storage: &mut S,
@@ -94,6 +54,181 @@ pub fn projection_with_current_ancestors<S, H, K, C, R>(
     container_id: &str,
     initial_projection: Value,
     ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let projection = ctx
+        .accept_held(storage, client, held, Cow::Owned(initial_projection))?
+        .into_owned();
+    repair_held_projection(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        container_id,
+        projection,
+        RepairPurpose::Share,
+        ctx,
+        known_keks,
+    )
+}
+
+/// The verified `projection` of a folder with all keys on its path current, for a new key
+/// or new content in the folder. Refuses if one of them stays outdated. Returns `None`,
+/// and sends nothing, if they are current already.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn projection_for_wrapping<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    projection: &Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Option<Value>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let stale = StaleLevels::of(storage, projection, ctx.group_policies)?;
+    if stale.container_ids.is_empty() {
+        return Ok(None);
+    }
+    repair_held_projection(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        read_projection_leaf(projection)?.container_id,
+        projection.clone(),
+        RepairPurpose::Wrap,
+        ctx,
+        known_keks,
+    )
+    .map(Some)
+}
+
+/// What the keys on a path are made current for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RepairPurpose {
+    /// Giving the folder's present key to someone else.
+    Share,
+    /// Encrypting something new for the folder's key.
+    Wrap,
+    /// Giving the folder itself a new key, so only those above must be current.
+    Rekey,
+}
+
+/// How [`projection_for_rotation`] treats the leaf folder itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RotationLeaf {
+    /// Keep the leaf as-is (only repair outdated ancestors).
+    AncestorsOnly,
+    /// Do not pre-rekey the leaf, but refetch and report if it cites an older group key.
+    ReportIfBehind,
+    /// Pre-rekey the leaf as well as any outdated ancestors.
+    RenewLeaf,
+}
+
+/// `projection` with keys on its path current before a rotation.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn projection_for_rotation<'p, S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    projection: Cow<'p, Value>,
+    leaf: RotationLeaf,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Cow<'p, Value>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    if leaf == RotationLeaf::RenewLeaf {
+        return Ok(projection_for_wrapping(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &projection,
+            ctx,
+            known_keks,
+        )?
+        .map_or(projection, Cow::Owned));
+    }
+    let cid = read_projection_leaf(&projection)?.container_id.to_owned();
+    let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
+    if stale.container_ids.first().is_none_or(|id| *id == cid) {
+        if leaf != RotationLeaf::ReportIfBehind || stale.newer_group_keys.is_empty() {
+            return Ok(projection);
+        }
+        let live = fetch_single_container_projection(storage, client, held, &cid, ctx)?;
+        let api = client.api_origin();
+        report_older_group_keys(storage, &live, &stale.newer_group_keys, api, ctx.now_iso);
+        let live_stale = StaleLevels::of(storage, &live, ctx.group_policies)?;
+        if live_stale.container_ids.first().is_none_or(|id| *id == cid) {
+            return Ok(Cow::Owned(live));
+        }
+        let (repaired, _) = repair_projection_ancestors(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &cid,
+            live,
+            RepairPurpose::Rekey,
+            ctx,
+            known_keks,
+        )?;
+        return Ok(Cow::Owned(repaired));
+    }
+    repair_held_projection(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &cid,
+        projection.into_owned(),
+        RepairPurpose::Rekey,
+        ctx,
+        known_keks,
+    )
+    .map(Cow::Owned)
+}
+
+/// [`repair_projection_ancestors`] for a verified copy that this device holds.
+#[allow(clippy::too_many_arguments)]
+fn repair_held_projection<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    mut projection: Value,
+    purpose: RepairPurpose,
+    ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SyncError>
 where
@@ -103,6 +238,13 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let known = StaleLevels::of(storage, &projection, ctx.group_policies)?.newer_group_keys;
+    if !known.is_empty() {
+        // It may be from before the group's key change.
+        projection = fetch_single_container_projection(storage, client, held, container_id, ctx)?;
+        let api = client.api_origin();
+        report_older_group_keys(storage, &projection, &known, api, ctx.now_iso);
+    }
     let (projection, _repaired) = repair_projection_ancestors(
         storage,
         client,
@@ -110,7 +252,8 @@ where
         rng,
         held,
         container_id,
-        initial_projection,
+        projection,
+        purpose,
         ctx,
         known_keks,
     )?;
@@ -131,7 +274,8 @@ fn repair_projection_ancestors<S, H, K, C, R>(
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     container_id: &str,
-    initial_projection: Value,
+    mut projection: Value,
+    purpose: RepairPurpose,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(Value, Vec<String>), SyncError>
@@ -142,27 +286,31 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut projection = ctx
-        .accept_held(storage, client, held, Cow::Owned(initial_projection))?
-        .into_owned();
     let mut repaired_set = BTreeSet::new();
     let mut repaired_order = Vec::new();
 
     for _ in 0..MAX_CONTAINER_PATH_LENGTH {
-        let Some(stale_level_id) = first_stale_kek_level_id(&projection) else {
+        let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
+        let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
             return Ok((projection, repaired_order));
         };
+        if purpose == RepairPurpose::Rekey && stale_level_id == container_id {
+            return Ok((projection, repaired_order));
+        }
         if !repaired_set.insert(stale_level_id.clone()) {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair failed to advance stale container {stale_level_id}"
             )));
         }
-        let inaccessible_policy =
-            if stale_level_id != container_id && carries_direct_grant(&projection) {
-                InaccessiblePolicy::ServerDecides
-            } else {
-                InaccessiblePolicy::Refuse
-            };
+        let inaccessible_policy = if purpose == RepairPurpose::Share
+            && stale.newer_group_keys.is_empty()
+            && stale_level_id != container_id
+            && carries_direct_grant(&projection)
+        {
+            InaccessiblePolicy::ServerDecides
+        } else {
+            InaccessiblePolicy::Refuse
+        };
         let stale_projection = if stale_level_id == container_id {
             projection.clone()
         } else {
@@ -214,49 +362,8 @@ where
     )))
 }
 
-/// One stale container level detected inside a document writer projection's
-/// `authorizingContainerPaths`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaleDocumentContainer {
-    /// Stale container ID (shallowest first).
-    pub container_id: String,
-    /// Target linked container ID at the leaf of the authorizing path.
-    pub target_container_id: String,
-}
-
-/// Finds the shallowest stale KEK level across all `authorizingContainerPaths`
-/// in a `DocumentWriterProjection` (`firstStaleKekLevelId` across auth paths).
-#[must_use]
-pub fn first_stale_document_container(doc_projection: &Value) -> Option<StaleDocumentContainer> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")?
-        .as_array()?;
-    for auth_path in paths {
-        if let Some(stale_id) = first_stale_kek_level_id(auth_path) {
-            let target_id = auth_path
-                .get("containerId")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    auth_path
-                        .get("containerKeks")
-                        .and_then(Value::as_array)
-                        .and_then(|a| a.last())
-                        .and_then(|l| l.get("containerId"))
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or(&stale_id)
-                .to_owned();
-            return Some(StaleDocumentContainer {
-                container_id: stale_id,
-                target_container_id: target_id,
-            });
-        }
-    }
-    None
-}
-
-/// Repairs stale container KEK levels named by a document projection's
-/// `authorizingContainerPaths` parent-first via standalone [`rekey_container`]
+/// Repairs the paths of the folders that a document is in, and of
+/// `explicit_container_ids`, parent-first via standalone [`rekey_container`]
 /// calls (handling carried descendant rekeys automatically on `409`).
 ///
 /// Returns the IDs of the containers repaired in execution order.
@@ -283,7 +390,9 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let targets = collect_stale_levels_for_document(doc_projection, explicit_container_ids);
+    let mut targets = StaleDocumentFolders::of(storage, doc_projection, ctx.group_policies)?.linked;
+    targets.extend(explicit_container_ids.into_iter().flatten().cloned());
+    targets.retain(|id| !id.is_empty());
     let mut repaired = Vec::with_capacity(targets.len());
     let mut visited = BTreeSet::new();
 
@@ -299,9 +408,6 @@ where
                 }
                 Err(err) => return Err(err),
             };
-        if first_stale_kek_level_id(&proj).is_none() {
-            continue;
-        }
         let (_, newly_repaired) = repair_projection_ancestors(
             storage,
             client,
@@ -310,6 +416,7 @@ where
             held,
             &container_id,
             proj,
+            RepairPurpose::Wrap,
             ctx,
             known_keks,
         )?;
@@ -320,34 +427,6 @@ where
         }
     }
     Ok(repaired)
-}
-
-pub(crate) fn collect_stale_levels_for_document(
-    doc_projection: &Value,
-    explicit_container_ids: Option<&[String]>,
-) -> Vec<String> {
-    let mut ordered = Vec::new();
-    let mut seen = BTreeSet::new();
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for auth_path in paths {
-            for cid in collect_stale_kek_level_ids(auth_path) {
-                if seen.insert(cid.clone()) {
-                    ordered.push(cid);
-                }
-            }
-        }
-    }
-    if let Some(ids) = explicit_container_ids {
-        for id in ids {
-            if !id.is_empty() && seen.insert(id.clone()) {
-                ordered.push(id.clone());
-            }
-        }
-    }
-    ordered
 }
 
 /// Fetches one container and accepts it, like
@@ -392,13 +471,7 @@ where
                 container_id: cid,
                 failure,
             } if cid == container_id => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
             _ => {}
         }
@@ -409,24 +482,16 @@ where
 }
 
 pub(crate) fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::HttpStatus {
-                status: 403 | 404,
-                ..
-            }
-    )
+    is_rekey_inaccessible_error(err) || matches!(err, SyncError::HttpStatus { status: 404, .. })
 }
 
 /// Only access/key-reachability or HTTP 403 refusals on `POST /containers/{id}/rekey`
 /// classify as inaccessible; HTTP 404 on the rekey POST propagates as a routing/state error.
+/// A missing second factor is no such refusal: the user can do something about it.
 pub(crate) fn is_rekey_inaccessible_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::HttpStatus { status: 403, .. }
-    )
+    is_forbidden_error(err)
+        || matches!(
+            err,
+            SyncError::ContainerAuthorAccess(_) | SyncError::ContainerKekTargetUnreachable { .. }
+        )
 }

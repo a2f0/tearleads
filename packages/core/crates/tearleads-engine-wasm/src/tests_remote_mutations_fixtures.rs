@@ -2,29 +2,38 @@
 //! [`super::tests_remote_mutations`].
 
 use serde_json::{Value, json};
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
 use tearleads_engine::sync::crypto_kek_wrap::{
-    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+    compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
+    compute_container_key_epoch_hash,
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
-    AccessEventSignInput, ContainerMutationAuthor, UserEncryptionTarget,
-    build_container_key_epoch_json, build_container_user_wrap,
-    derive_container_manifest_from_state, sign_access_event,
+    AccessEventSignInput, CallerUnwrapKeys, ContainerMutationAuthor, ContainerRotationPlanInput,
+    GroupPrincipalPolicyRef, UserEncryptionTarget, build_container_key_epoch_json,
+    build_container_rekey_plan, build_container_user_wrap, derive_container_manifest_from_state,
+    derive_document_link_set_manifest_from_state, rebase_container_writer_projection,
+    sign_access_event,
 };
 use tearleads_engine::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
-use crate::host_bridge::HostRng;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
+use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
+use crate::tests_live_sync_fixtures::ContainerFixture;
 
 pub(crate) struct ActorFixture {
     author: ContainerMutationAuthor,
@@ -149,43 +158,125 @@ pub(crate) fn build_root_projection(
     (proj, root_kek, derived.state)
 }
 
-pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
-    let (body, event, key_epoch) = (&req["body"], &req["event"], &req["keyEpoch"]);
+/// The entries `name` of a container's state after `body`. A rekey or move names all of
+/// them anew, a share puts `added` in the place of the one with the same `id`, and a
+/// removal takes one out.
+fn entries_after(body: &Value, state: &Value, name: &str, added: &str, id: &str) -> Vec<Value> {
+    if let Some(all) = body[name].as_array() {
+        return all.clone();
+    }
+    let mut entries = state[name].as_array().unwrap().clone();
+    if !body[added].is_null() {
+        entries.retain(|entry| entry[id] != body[added][id]);
+        entries.push(body[added].clone());
+    }
+    if body["eventType"] == "container.revoke" {
+        entries.retain(|entry| entry[id] != body["subjectId"]);
+    }
+    entries
+}
+
+/// The state of a container after a share, rekey, removal, or move in `prev_state`.
+pub(crate) fn bundle_after(req: &Value, prev_state: &Value) -> Value {
+    let (body, event) = (&req["body"], &req["event"]);
     let ev_hash = hex_lower(&keying_domain_hash(
         KeyingHashDomain::AccessEvent,
         &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
     ));
-    let mut grants = prev_state["directGrants"].as_array().unwrap().clone();
-    grants.push(body["grant"].clone());
-    let mut ph = prev_state["referencedPrincipalHeads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    if !body["referencedPrincipalHead"].is_null() {
-        ph.push(body["referencedPrincipalHead"].clone());
-    }
-    let mut uh = prev_state["referencedUserDeviceHeads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    if !body["referencedUserDeviceHead"].is_null() {
-        uh.push(body["referencedUserDeviceHead"].clone());
-    }
+    let next = |name, added, id| entries_after(body, prev_state, name, added, id);
+    let grants = next("directGrants", "grant", "subjectId");
+    let ph = next(
+        "referencedPrincipalHeads",
+        "referencedPrincipalHead",
+        "principalId",
+    );
+    let uh = next(
+        "referencedUserDeviceHeads",
+        "referencedUserDeviceHead",
+        "userId",
+    );
+    let epoch = prev_state["epoch"].as_u64().unwrap() + 1;
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1, "containerId": event["objectId"], "organizationId": event["organizationId"],
-        "epoch": 2, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
-        "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
+        "epoch": epoch, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
+        "parentContainerId": body.get("parentContainerId").unwrap_or(&prev_state["parentContainerId"]),
+        "parentManifestHash": body.get("parentManifestHash").unwrap_or(&prev_state["parentManifestHash"]),
         "metadataDocumentId": prev_state["metadataDocumentId"], "systemSlot": prev_state["systemSlot"],
-        "containerKeyEpochId": prev_state["containerKeyEpochId"],
-        "containerKeyPublicKey": prev_state["containerKeyPublicKey"],
+        "containerKeyEpochId": body["containerKeyEpochId"],
+        "containerKeyPublicKey": body["containerKeyPublicKey"],
         "directGrants": grants, "referencedPrincipalHeads": ph,
         "referencedUserDeviceHeads": uh,
     }))
     .unwrap();
-    let full = json!({
+    json!({
         "event": { "body": body, "event": event, "eventHash": ev_hash },
         "manifest": derived.manifest, "manifestHash": derived.manifest_hash, "state": derived.state,
+    })
+}
+
+/// What the server answers to a `POST /documents` create request.
+pub(crate) fn build_doc_create_ack(req: &Value) -> Value {
+    let (body, event) = (&req["body"], &req["event"]);
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
+    ));
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": event["objectId"],
+        "organizationId": event["organizationId"],
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": ev_hash,
+        "linkedContainerIds": [body["containerId"]],
+    }))
+    .unwrap();
+    let full = json!({
+        "event": { "body": body, "event": event, "eventHash": ev_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
     });
+    let bundle_digest =
+        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
+            .unwrap();
+    let seed_ids: Vec<Value> = req
+        .pointer("/initialSync/outgoingUpdates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|u| u["id"].clone())
+        .collect();
+    let mut ack = json!({
+        "id": event["objectId"],
+        "bundleDigest": bundle_digest,
+        "contentKeyEpoch": 1,
+        "eventHash": ev_hash,
+        "manifestHash": derived.manifest_hash,
+        "targetHash": req["contentKeyBundle"]["targetHash"],
+        "createdAt": "2026-04-01T00:00:00.000Z",
+    });
+    if !seed_ids.is_empty() {
+        ack["initialSync"] = json!({
+            "acceptedOutgoingUpdateIds": seed_ids,
+            "commitLsn": "0/1",
+        });
+    }
+    ack
+}
+
+/// The server's acknowledgement of a folder move from `prev_state`.
+pub(crate) fn build_move_ack(req: &Value, prev_state: &Value) -> Value {
+    build_share_ack(req, prev_state)
+}
+
+/// The server's acknowledgement of a share, rekey, removal, or move of a container in
+/// `prev_state`.
+pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
+    let (event, key_epoch, keyring) = (&req["event"], &req["keyEpoch"], &req["keyring"]);
+    let full = bundle_after(req, prev_state);
+    let keyring_hash =
+        (!keyring.is_null()).then(|| compute_container_kek_keyring_hash(keyring).unwrap());
     let targets: Vec<Value> = req["wraps"]
         .as_array()
         .unwrap()
@@ -201,36 +292,128 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     json!({
         "bundleDigest": compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap()).unwrap(),
         "containerId": event["objectId"], "organizationId": event["organizationId"],
-        "parentId": Value::Null, "systemSlot": prev_state["systemSlot"],
-        "manifestHead": { "epoch": 2, "manifestHash": derived.manifest_hash },
-        "eventHash": ev_hash, "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
+        "parentId": full["state"]["parentContainerId"], "systemSlot": full["state"]["systemSlot"],
+        "manifestHead": { "epoch": full["state"]["epoch"], "manifestHash": full["manifestHash"] },
+        "eventHash": full["event"]["eventHash"], "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
         "containerKek": {
             "containerKeyEpoch": key_epoch["keyEpoch"], "containerKeyEpochId": key_epoch["id"],
             "keyEpochHash": compute_container_key_epoch_hash(key_epoch).unwrap(),
-            "keyringHash": Value::Null,
+            "keyringHash": keyring_hash,
             "keyTargetHash": compute_container_kek_recipient_target_hash(&Value::Array(targets)).unwrap(),
-            "parentContainerKeyEpochId": Value::Null,
+            "parentContainerKeyEpochId": key_epoch["parentContainerKeyEpochId"],
         },
     })
 }
 
+/// `ctr-sub`, which `alice` made in `ctr-root`. A group can write to the root. If
+/// `outdated`, the root has a new key since, which the folder does not follow yet.
+pub(crate) fn folder_below_a_group(
+    host: &NativeCallbackHost,
+    alice: &ActorFixture,
+    outdated: bool,
+) -> Value {
+    let mut rng = HostRng::new(host);
+    let (group_key, _) = ml_kem1024_keygen(&[0x71; 64]).unwrap();
+    let group = GroupPrincipalPolicyRef {
+        principal_id: "group-1".to_owned(),
+        version: 1,
+        key_epoch: 1,
+        state_hash: "a".repeat(64),
+        key_fingerprint: hex_lower(&sha256_bytes(&group_key)),
+        encapsulation_public_key_b64: encode_canonical_base64(&group_key),
+        member_user_ids: vec!["alice".to_owned()],
+        member_identities: std::collections::BTreeMap::new(),
+        historical_heads: Vec::new(),
+    };
+    let readers = [Reader::Admin(&alice.target), Reader::Group(&group, "write")];
+    let mut made = |id: &str, parent, readers: &[Reader<'_>]| {
+        build_shared_container_fixture(&mut rng, "org-1", id, parent, None, &alice.author, readers)
+    };
+    let root = made("ctr-root", None, &readers);
+    let sub = made("ctr-sub", Some(("ctr-root", &root)), &[]);
+    if !outdated {
+        return full_projection(&sub, &[&root, &sub]);
+    }
+    let owner = (&alice.author, &alice.target, &alice.kem_sk);
+    let groups = StringMap::from([("group-1".to_owned(), group)]);
+    behind_its_parent(host, &root, &sub, owner, &groups)
+}
+
+fn full_projection(folder: &ContainerFixture, path: &[&ContainerFixture]) -> Value {
+    let mut projection = folder.proj_wire.clone();
+    projection["path"] = path.iter().map(|level| level.bundle.clone()).collect();
+    projection["policyEvidence"] = json!({ "organizationPayloads": [] });
+    projection
+}
+
+/// `folder` after `owner` gave its `parent` a new key, which the folder does not follow
+/// yet. The parent is a root.
+pub(crate) fn behind_its_parent(
+    host: &NativeCallbackHost,
+    parent: &ContainerFixture,
+    folder: &ContainerFixture,
+    (author, target, kem_sk): (
+        &ContainerMutationAuthor,
+        &UserEncryptionTarget,
+        &Zeroizing<Vec<u8>>,
+    ),
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Value {
+    let mut caller_keys = CallerUnwrapKeys::default();
+    let _ = caller_keys
+        .user_secret_keys_by_fingerprint
+        .insert(target.key_fingerprint.clone(), kem_sk.clone());
+    let renewed = build_container_rekey_plan(
+        &PureRustBulkCrypto,
+        &mut HostRng::new(host),
+        &ContainerRotationPlanInput {
+            projection: &full_projection(parent, &[parent]),
+            keyring_entries_override: None,
+            author,
+            caller_keys: &caller_keys,
+            user_targets: &StringMap::from([(target.user_id.clone(), target.clone())]),
+            group_policies: groups,
+            checkpoints: &RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+            known_keks: &StringMap::new(),
+            signed_at: "2026-04-02T00:00:00.000Z",
+        },
+    )
+    .unwrap();
+    let folder = full_projection(folder, &[parent, folder]);
+    rebase_container_writer_projection(&folder, &renewed.writer_projection).unwrap()
+}
+
+/// The server's answer to a query for the folder that `proj` describes.
 pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
-    let bundle = &proj["path"][0];
-    let mh = bundle["manifestHash"].as_str().unwrap().to_owned();
     let mut bundles = serde_json::Map::new();
-    bundles.insert(
-        mh.clone(),
-        to_served_access_manifest_bundle(bundle).unwrap(),
-    );
+    let mut cite = |states: &Value| -> Value {
+        let cited = states.as_array().unwrap().iter().map(|bundle| {
+            let hash = bundle["manifestHash"].as_str().unwrap().to_owned();
+            let served = to_served_access_manifest_bundle(bundle).unwrap();
+            let _ = bundles.insert(hash.clone(), served);
+            Value::String(hash)
+        });
+        cited.collect()
+    };
     let mut wire = proj.as_object().unwrap().clone();
     wire.remove("policyEvidence");
-    wire.insert("path".to_owned(), json!([mh]));
+    wire["path"] = cite(&proj["path"]);
+    for level in wire["containerKeks"].as_array_mut().unwrap() {
+        let older = cite(&level["containerManifestHistory"]);
+        level["containerManifestHistory"] = older;
+    }
+    let org_id = proj["organizationId"].as_str().unwrap();
     json!({
         "bundles": Value::Object(bundles),
         "omittedBundles": [],
-        "policyEvidenceByOrganization": { "org-1": { "organizationPayloads": [] } },
+        "policyEvidenceByOrganization": { org_id: { "organizationPayloads": [] } },
         "results": [{ "containerId": proj["containerId"], "projection": Value::Object(wire) }],
     })
+}
+
+/// The container that `projection` describes, as the server answers a request for it.
+pub(crate) fn served(projection: &Value) -> Value {
+    encode_projection_query_body(projection)
 }
 
 pub(crate) fn build_share_command_params(

@@ -127,6 +127,7 @@ pub fn preflight_security_anchors<S: StoragePort + ?Sized>(
 
 pub(super) fn reconcile_restored_backup_documents<S: StoragePort + ?Sized>(
     tx: &mut S,
+    peer_salt: &str,
     now_iso: &str,
 ) -> Result<(), EngineBackupError> {
     let tables = list_user_tables(tx)?;
@@ -134,6 +135,14 @@ pub(super) fn reconcile_restored_backup_documents<S: StoragePort + ?Sized>(
     if !has_table("documents") {
         return Ok(());
     }
+    // This device may have written more under its old numbers since the backup. The
+    // counts behind them are older now, so it goes on under new ones. One salt is
+    // enough for all rows, because the number also depends on the row's name.
+    // Edits that wait in the backup keep the number they were written with.
+    let _ = tx.exec(&SqlQuery {
+        sql: r#"UPDATE "documents" SET peer_salt = ?1"#.to_owned(),
+        bindings: vec![SqlValue::Text(peer_salt.to_owned())],
+    })?;
     let mut purged_by_doc_id: BTreeMap<String, String> = BTreeMap::new();
     if has_table("document_purge_checkpoints") {
         let res = exec_plain(

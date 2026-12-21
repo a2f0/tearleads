@@ -96,11 +96,9 @@ fn decode_upsert_row_edit(
     now_iso: &str,
 ) -> Result<DocumentSessionEdit, EngineProtoError> {
     let row_id = require_non_empty(&e.row_id, "rowId")?.to_owned();
-    let fields: BTreeMap<String, String> = e
-        .fields
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+        e.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+    );
     let user_id = validate_opt_non_empty(e.user_id.as_deref(), "userId")?
         .unwrap_or(default_user_id)
         .to_owned();
@@ -251,11 +249,12 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
         let initial_seed_tag =
             validate_opt_non_empty(request.initial_seed_tag.as_deref(), "initialSeedTag")?
                 .map(str::to_owned);
-        let initial_fields: BTreeMap<String, String> = request
-            .initial_fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let initial_fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+            request
+                .initial_fields
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
 
         let out = open_document_session_core(
             self.host,
@@ -327,6 +326,8 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                 let now_iso = format_epoch_ms_iso(self.host.now_ms());
                 let default_user_id =
                     validate_opt_non_empty(op.user_id.as_deref(), "userId")?.unwrap_or("local");
+                let base_version =
+                    validate_opt_non_empty(op.base_version.as_deref(), "baseVersion")?;
                 let commit_mode = decode_commit_mode(op.commit_mode)?;
                 let raw_edit = op.edit.as_ref().ok_or_else(|| {
                     EngineProtoError::invalid_argument("missing required 'edit' object")
@@ -349,6 +350,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                         attachment_projections: &projections,
                         commit_mode,
                         encryption: extract_blob_override(request.encryption.as_ref()),
+                        base_version,
                         now_iso: &now_iso,
                     },
                 )
@@ -368,17 +370,19 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                 out.snapshot.slice_changes.contact,
             );
             self.state.bump_slices(&dirty);
-        } else {
+        } else if !out.overtaken {
             self.state.bump_slices(&[SliceId::DocumentSession]);
         }
 
+        let mut snapshot = encode_session_snapshot_proto(
+            out.snapshot,
+            &out.storage_keys,
+            None,
+            Some(out.persisted),
+        );
+        snapshot.overtaken = out.overtaken;
         Ok(ApplyDocumentSessionEditResponse {
-            snapshot: Some(encode_session_snapshot_proto(
-                out.snapshot,
-                &out.storage_keys,
-                None,
-                Some(out.persisted),
-            )),
+            snapshot: Some(snapshot),
         })
     }
 

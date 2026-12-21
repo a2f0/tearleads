@@ -3,6 +3,7 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::is_container_binding_superseded;
+use tearleads_client::repos::local_sync_notices::record_folders_left_out;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
@@ -307,6 +308,19 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     let dir = TempTestDir::new("remote-reset-replace");
     let mut db = open_chacha_db(&dir, "reset.db", 0x11);
     seed_org_data(&mut db);
+    for (folder, org) in [("gone", OLD_ORG), ("gone-elsewhere", NEW_ORG)] {
+        record_folders_left_out(&mut db, org, &[folder], NOW_ISO).unwrap();
+    }
+    for removed in [OLD_CHILD, "ctr-elsewhere"] {
+        for insert in [
+            r#"INSERT INTO "container_hydration_tombstones" (container_id, reason, updated_at)
+               VALUES (?1, 'access_revoked', 'then')"#,
+            r#"INSERT INTO "container_restorations" (container_id, generation, listed_row, listed_at)
+               VALUES (?1, 1, '{}', 'then')"#,
+        ] {
+            exec(&mut db, insert, vec![SqlValue::Text(removed.to_owned())]);
+        }
+    }
     let mut rng = TestRng(81);
     let secret = Zeroizing::new([0x55_u8; 32]);
 
@@ -332,44 +346,42 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     assert_eq!(res.queued_container_create_count, 2);
     assert_eq!(res.queued_document_update_count, 3);
     assert_eq!(res.queued_attachment_upload_count, 1);
+    for table in ["container_hydration_tombstones", "container_restorations"] {
+        let left = format!(r#"SELECT group_concat("container_id") AS ids FROM "{table}""#);
+        let left = query_val(&mut db, &left, Vec::new(), "ids");
+        assert_eq!(left, SqlValue::Text("ctr-elsewhere".to_owned()), "{table}");
+    }
 
-    assert_eq!(
-        query_val(
-            &mut db,
-            r#"SELECT COUNT(*) AS cnt FROM "principal_policy_checkpoints""#,
-            Vec::new(),
-            "cnt"
+    for (sql, col, expected) in [
+        (
+            r#"SELECT COUNT(*) AS v FROM "principal_policy_checkpoints""#,
+            "v",
+            SqlValue::Integer(1),
         ),
-        SqlValue::Integer(1)
-    );
-    assert_eq!(
-        query_val(
-            &mut db,
-            r#"SELECT COUNT(*) AS cnt FROM "principal_policy_bundles""#,
-            Vec::new(),
-            "cnt"
+        (
+            r#"SELECT COUNT(*) AS v FROM "principal_policy_bundles""#,
+            "v",
+            SqlValue::Integer(0),
         ),
-        SqlValue::Integer(0)
-    );
+        (
+            r#"SELECT group_concat("container_id") AS v FROM "folders_left_out""#,
+            "v",
+            SqlValue::Text("gone-elsewhere".to_owned()),
+        ),
+        (
+            r#"SELECT "storage_key" AS v FROM "document_orphan_blob_reclaims""#,
+            "v",
+            SqlValue::Text("sk-dropped".to_owned()),
+        ),
+        (
+            r#"SELECT "slot_id" AS v FROM "document_pending_attachments""#,
+            "v",
+            SqlValue::Text("slot-live".to_owned()),
+        ),
+    ] {
+        assert_eq!(query_val(&mut db, sql, Vec::new(), col), expected, "{sql}");
+    }
     assert_derived_containers_and_self_contact(&mut db, &secret);
-    assert_eq!(
-        query_val(
-            &mut db,
-            r#"SELECT "storage_key" FROM "document_orphan_blob_reclaims""#,
-            Vec::new(),
-            "storage_key"
-        ),
-        SqlValue::Text("sk-dropped".to_owned())
-    );
-    assert_eq!(
-        query_val(
-            &mut db,
-            r#"SELECT "slot_id" FROM "document_pending_attachments""#,
-            Vec::new(),
-            "slot_id"
-        ),
-        SqlValue::Text("slot-live".to_owned())
-    );
 }
 
 fn assert_derived_containers_and_self_contact(

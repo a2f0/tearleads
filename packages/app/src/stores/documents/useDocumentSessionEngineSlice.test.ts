@@ -59,13 +59,22 @@ test("a document that is not open yet is shown as it is stored", () => {
 });
 
 test("what could not be stored before the document opened stays in view", () => {
-  const fields = { structuredFields: { city: "Basel" } };
-  expect(shown({ ...fields, unsaved: "refused" })).toEqual({
+  const fields = { structuredFields: { city: "Basel" }, text: null };
+  expect(shown({ unsaved: "refused", unsavedInput: fields })).toEqual({
     structuredFields: { city: "Basel", name: "Ada" },
     text: "As stored",
   });
-  expect(shown({ text: "As typed", unsaved: "refused" })).toEqual({
+  const text = { structuredFields: {}, text: "As typed" };
+  expect(shown({ unsaved: "refused", unsavedInput: text })).toEqual({
     structuredFields: { city: "Bern", name: "Ada" },
     text: "As typed",
+  });
+});
+
+test("what was cleared before the document opened stays cleared", () => {
+  const unsavedInput = { structuredFields: { city: null }, text: "" };
+  expect(shown({ unsaved: "refused", unsavedInput })).toEqual({
+    structuredFields: { name: "Ada" },
+    text: "",
   });
 });

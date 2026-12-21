@@ -23,11 +23,12 @@ service EngineRemoteWorkflowService {
 }
 
 enum RemoteContainerMutationOperation {
+  reserved 1, 3, 4;
+  reserved "REMOTE_CONTAINER_MUTATION_OPERATION_CREATE";
+  reserved "REMOTE_CONTAINER_MUTATION_OPERATION_MOVE";
+  reserved "REMOTE_CONTAINER_MUTATION_OPERATION_REKEY";
   REMOTE_CONTAINER_MUTATION_OPERATION_UNSPECIFIED = 0;
-  REMOTE_CONTAINER_MUTATION_OPERATION_CREATE = 1;
   REMOTE_CONTAINER_MUTATION_OPERATION_SHARE = 2;
-  REMOTE_CONTAINER_MUTATION_OPERATION_MOVE = 3;
-  REMOTE_CONTAINER_MUTATION_OPERATION_REKEY = 4;
   REMOTE_CONTAINER_MUTATION_OPERATION_REVOKE = 5;
   REMOTE_CONTAINER_MUTATION_OPERATION_VERIFY_DOCUMENT_HISTORY = 6;
   REMOTE_CONTAINER_MUTATION_OPERATION_RECOVER_DETACHED_ATTACHMENTS = 7;
@@ -46,17 +47,6 @@ message RemoteShareRecipient {
   string access_level = 3 [(tearleads.core.v1.require_well_formed) = true];
 }
 
-message RemoteInitialGroupGrant {
-  string principal_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  string access_level = 2 [(tearleads.core.v1.require_well_formed) = true];
-}
-
-message RemoteKekKeyringEntry {
-  string container_key_epoch_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  // Raw 32-byte KEK key material (zeroized on drop).
-  bytes key_material = 2 [(tearleads.core.v1.zeroize) = true];
-}
-
 message RemoteDetachedAttachmentTarget {
   string slot_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string name = 2 [(tearleads.core.v1.require_well_formed) = true];
@@ -66,15 +56,18 @@ message RemoteDetachedAttachmentTarget {
 }
 
 message RemoteContainerMutationRequest {
-  reserved 1;
-  reserved "params_json";
+  reserved 1, 11, 13, 14, 16 to 18, 21 to 24;
+  reserved "params_json", "parent_projection_json", "source_projection_json";
+  reserved "dest_projection_json", "metadata_document_id", "system_slot";
+  reserved "initial_group_grants", "destination_parent_id", "adopt_applied_move";
+  reserved "keyring_entries_override", "has_keyring_entries_override";
   RemoteContainerMutationOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // Shared author & unwrap context for create/share/move/rekey/revoke.
+  // Shared author & unwrap context for share/revoke.
   optional SyncAuthorCredentials author = 5;
   optional SyncCallerUnwrapKeys caller_keys = 6;
   repeated SyncUserEncryptionTarget user_targets = 7;
@@ -83,33 +76,13 @@ message RemoteContainerMutationRequest {
   map<string, bytes> known_keks = 10 [(tearleads.core.v1.zeroize) = true];
   // Opaque server-signed ContainerWriterProjectionResponse JSON objects
   // forwarded across the ABI for cryptographic verification (zeroized on drop).
-  optional string parent_projection_json = 11 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
   optional string projection_json = 12 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  optional string source_projection_json = 13 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
-  optional string dest_projection_json = 14 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
   optional string container_id = 15 [(tearleads.core.v1.require_well_formed) = true];
-  optional string metadata_document_id = 16 [(tearleads.core.v1.require_well_formed) = true];
-  optional string system_slot = 17 [(tearleads.core.v1.require_well_formed) = true];
-  repeated RemoteInitialGroupGrant initial_group_grants = 18;
   optional RemoteShareRecipient recipient = 19;
   optional string read_model_cursor = 20 [(tearleads.core.v1.require_well_formed) = true];
-  optional string destination_parent_id = 21 [(tearleads.core.v1.require_well_formed) = true];
-  bool adopt_applied_move = 22;
-  repeated RemoteKekKeyringEntry keyring_entries_override = 23;
-  // Distinguishes an explicit empty override list from omitted default behavior.
-  bool has_keyring_entries_override = 24;
   optional string subject_type = 25 [(tearleads.core.v1.require_well_formed) = true];
   optional string subject_id = 26 [(tearleads.core.v1.require_well_formed) = true];
   // `verifyDocumentHistory` and `recoverDetachedAttachments` fields.

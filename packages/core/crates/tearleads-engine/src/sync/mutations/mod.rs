@@ -33,6 +33,7 @@ mod plan_revoke;
 mod plan_share;
 mod projection_citations;
 mod projection_replay;
+pub(in crate::sync) mod projection_signers;
 /// Cryptographic verification of container and document writer projections.
 pub(super) mod projection_verify;
 pub(in crate::sync) mod projection_verify_doc;
@@ -40,6 +41,9 @@ mod projection_verify_doc_chain;
 pub(in crate::sync) mod projection_verify_doc_changes;
 pub(in crate::sync) mod projection_verify_doc_key;
 mod purge_limits;
+pub(in crate::sync) mod stale_document_folders;
+/// Which folders of a path need a new key before anything is sealed below them.
+pub mod stale_levels;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
@@ -61,9 +65,7 @@ pub use self::ack_verify::{
     parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
 };
 pub use self::ancestor_repair::{
-    StaleDocumentContainer, carries_direct_grant, first_stale_document_container,
-    first_stale_kek_level_id, projection_with_current_ancestors,
-    repair_document_ancestors_standalone,
+    carries_direct_grant, projection_with_current_ancestors, repair_document_ancestors_standalone,
 };
 pub(crate) use self::ancestor_repair::{
     fetch_single_container_projection, query_single_container_projection,
@@ -76,8 +78,10 @@ pub use self::author::{
     sign_access_event,
 };
 pub use self::carried_rekeys::{
-    SubmittedContainerRotation, plan_carried_descendant_rekeys, rebase_container_writer_projection,
-    rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
+    SubmittedContainerRotation, ancestor_projection, check_unread_people_of_folders,
+    outdated_folder_above, path_container_ids, place_served_descendant,
+    plan_carried_descendant_rekeys, rebase_container_writer_projection, rebase_on_deepest_ancestor,
+    submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
@@ -113,9 +117,10 @@ pub use self::purge_limits::purge_request_limit;
 // `step_projection_checkpoints::accept_container_projection` instead.
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
-#[cfg(not(test))]
-pub(super) use self::projection_verify::verify_container_writer_projection;
-pub use self::projection_verify::verify_document_writer_projection;
+pub use self::projection_verify::{
+    is_missing_projection_signer, verify_document_writer_projection,
+};
+pub(crate) use self::wire_types::is_forbidden_error;
 pub use self::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,

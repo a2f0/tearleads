@@ -92,12 +92,7 @@ fn encode_uncommitted(
         fields.insert("outcome".to_owned(), Value::from(outcome));
         fields.insert("groupId".to_owned(), Value::from(spec.group_id.as_str()));
     }
-    let slices = if may_have_committed {
-        vec!["org-manager", "system-monitor"]
-    } else {
-        Vec::new()
-    };
-    (payload, slices)
+    (payload, vec!["org-manager", "explorer", "system-monitor"])
 }
 
 /// Stores what the server committed and reports it.
@@ -178,6 +173,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         held,
         projection,
         &directory,
+        spec.author.loaded()?,
         &mut signers,
         now_iso,
     )?;
@@ -221,6 +217,8 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
         let Some(exec) = executor.as_deref_mut() else {
             return report.ok_or(err);
         };
+        // The folders may have got new keys already, which makes the copies of them older.
+        exec.clear_prefetched_doc_caches();
         let mut ports = MutationPorts {
             exec,
             storage: &mut *storage,
@@ -333,9 +331,13 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
         )
         .map(CommitAttempt::Finished),
         JournalSubmitOutcome::InitialRefusal { error } => Ok(CommitAttempt::Refused(error)),
-        JournalSubmitOutcome::OutcomeUnknown { error } => Ok(CommitAttempt::Finished(
-            encode_uncommitted("outcome_unknown", spec, &error, true),
-        )),
+        JournalSubmitOutcome::OutcomeUnknown { error } => {
+            if let Some(exec) = executor {
+                exec.clear_prefetched_doc_caches();
+            }
+            let report = encode_uncommitted("outcome_unknown", spec, &error, true);
+            Ok(CommitAttempt::Finished(report))
+        }
     }
 }
 
@@ -372,6 +374,9 @@ fn submit_with_containers<H: EngineHostCallbacks>(
     let inputs = RematMutationInputs {
         author: spec.author.loaded()?,
         user_targets,
+        user_chain_histories: executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::trusted_chain_histories),
         caller_keys: &containers.caller_keys,
         group_policies: &group_policies,
         now_iso,

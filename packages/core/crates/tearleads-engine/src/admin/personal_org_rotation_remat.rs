@@ -1,26 +1,28 @@
 //! Container KEK rematerialization, journaled compound policy submission, and
 //! ack persistence for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_set};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
+use super::granted_folders::report_returned_folders;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_rekey::{
-    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids,
+    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
 };
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, load_group_summary,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal::{
-    AuthoredPrincipalMutation, DeviceSignerScope, JournalRecoveryOutcome, JournalSigningKeypair,
-    JournalSubmitOutcome, PrincipalMutationJournalScope, recover_journaled_principal_mutation,
+    AuthoredPrincipalMutation, DeviceSignerScope, JournalReadResult, JournalRecoveryOutcome,
+    JournalSigningKeypair, JournalSubmitOutcome, PrincipalMutationJournalScope,
+    read_journaled_principal_mutation, recover_journaled_principal_mutation,
     submit_journaled_principal_mutation,
 };
 use super::policy_mutations::{
@@ -38,6 +40,7 @@ use crate::sync::mutations::{
     persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
@@ -91,7 +94,9 @@ where
     );
     let admins_ext = build_ext_auth_json(admins_summary);
     for head in &descriptor.group_heads {
-        if !all_groups.contains_key(&head.principal_id) {
+        if !all_groups.contains_key(&head.principal_id)
+            && !trust.unreadable_groups.contains(&head.principal_id)
+        {
             let loaded = load_group_summary(
                 storage,
                 client,
@@ -118,6 +123,12 @@ where
             head: rotated_head,
             encapsulation_public_key: next_enc_pk,
             member_user_ids: &summary.member_user_ids,
+            member_identities: extract_member_identities(
+                summary
+                    .current_bundle
+                    .as_ref()
+                    .and_then(|it| it.get("currentProjection")),
+            ),
         });
         let policy = build_group_policy_ref(summary, next_override);
         file_group_keys(&snap, &policy, &mut caller_keys);
@@ -153,6 +164,19 @@ pub(super) fn build_rotation_journal_scope(
             fingerprint: active_signer_fp,
         }),
     }
+}
+
+/// Whether a rotation was sent whose outcome is unknown.
+pub(super) fn is_rotation_pending<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: &str,
+    actor: &PersonalOrgRotationActor<'_>,
+) -> Result<bool, SyncError> {
+    let scope = build_rotation_journal_scope(api_origin, organization_id, actor);
+    let saved =
+        read_journaled_principal_mutation(storage, &scope, actor.signer_signing_public_key)?;
+    Ok(!matches!(saved, JournalReadResult::Empty))
 }
 
 /// Replays and clears any pending `principal_mutation_journal` entry for this
@@ -210,6 +234,7 @@ pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
     org_policy_req: &Value,
     caller_keys: &CallerUnwrapKeys,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    target_policy_before: &GroupPrincipalPolicyRef,
     trust: &ResolvedRotationTrust,
     now_iso: &str,
     effects: &mut PersonalOrgRotationEffects,
@@ -232,15 +257,49 @@ where
         author: &author,
         caller_keys,
         user_targets: &trust.user_targets,
+        user_chain_histories: Some(&trust.user_chain_histories),
         group_policies,
         signer_public_keys: &trust.writer_signers,
         now_iso,
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
+    let granted = collect_btree_set(ids.iter().cloned());
+    let mut served =
+        fetch_verified_projections(storage, client, held, &ids, &granted, &ctx, trust)?;
+    let mut before_policies = group_policies.clone();
+    let _ = before_policies.insert(
+        target_policy_before.principal_id.clone(),
+        target_policy_before.clone(),
+    );
+    let mut temp_keks = StringMap::new();
+    renew_returned_ancestors(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &ids,
+        &granted,
+        &ctx,
+        &before_policies,
+        trust,
+        &mut served,
+        &mut temp_keks,
+        &mut effects.evicted_container_ids,
+    )?;
+    report_returned_folders(
+        storage,
+        served.values(),
+        group_policies,
+        &[group_id],
+        client.as_sync_client().api_origin(),
+        now_iso,
+    );
+    let ids: Vec<String> = served.keys().cloned().collect();
     let mut plan_state = RekeyPlanState {
-        projections_by_id: fetch_verified_projections(storage, client, held, &ids, &ctx)?,
+        projections_by_id: served,
         authored_paths: Vec::new(),
-        temp_keks: StringMap::new(),
+        temp_keks,
         heads: Vec::new(),
         requests: Vec::new(),
     };
@@ -258,6 +317,7 @@ where
         group_policy_req,
         org_policy_req,
         &ctx,
+        trust,
         &mut plan_state,
         effects,
     )?;
@@ -291,6 +351,7 @@ fn submit_with_carried_rekeys<S, H, K, R, C>(
     mut group_policy_req: Value,
     org_policy_req: &Value,
     ctx: &ContainerMutationContext<'_>,
+    trust: &ResolvedRotationTrust,
     plan_state: &mut RekeyPlanState,
     effects: &mut PersonalOrgRotationEffects,
 ) -> Result<Value, SyncError>
@@ -351,7 +412,9 @@ where
                 {
                     return Err(error);
                 }
-                let fetched = fetch_verified_projections(storage, client, held, &missing, ctx)?;
+                let none = BTreeSet::new();
+                let fetched =
+                    fetch_verified_projections(storage, client, held, &missing, &none, ctx, trust)?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;

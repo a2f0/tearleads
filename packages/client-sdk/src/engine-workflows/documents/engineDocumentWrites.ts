@@ -11,6 +11,11 @@ import {
   MAX_EDIT_ATTEMPTS,
   remainingDocumentEdit,
 } from "./engineDocumentEditRecovery";
+import {
+  FIRST_ENGINE_WAIT_MS,
+  MAX_ENGINE_WAIT_MS,
+  waitForEngine,
+} from "./engineDocumentEngineLoss";
 import type { createDocumentStoreLifecycle } from "./engineDocumentStoreLifecycle";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 import {
@@ -20,13 +25,12 @@ import {
   type UnsavedReason,
 } from "./engineDocumentTypedText";
 
-const FIRST_ENGINE_WAIT_MS = 250;
-const MAX_ENGINE_WAIT_MS = 8_000;
-
 type DocumentStoreLifecycle = ReturnType<typeof createDocumentStoreLifecycle>;
 
 export interface EngineDocumentEditOptions {
   readonly commitMode?: "deferRemoteSync" | "immediate" | "stageOnly";
+  /** True when an earlier lost command may already have persisted the edit. */
+  readonly mayAlreadyBeStored?: boolean | undefined;
   readonly onBeforeApplySnapshot?: (() => void) | undefined;
   readonly stillCurrent?: (() => boolean) | undefined;
 }
@@ -62,20 +66,6 @@ export interface EngineDocumentWriter {
   readonly writeTypedText: (text: string, seq: number | null) => Promise<void>;
 }
 
-/** Waits for another engine to take over, or for `delayMs`. */
-function waitForEngine(client: EngineClient, delayMs: number): Promise<void> {
-  return new Promise((resolve) => {
-    let unsubscribe: (() => void) | undefined;
-    const done = () => {
-      clearTimeout(timer);
-      unsubscribe?.();
-      resolve();
-    };
-    const timer = setTimeout(done, delayMs);
-    unsubscribe = client.onEngineRestart?.(done);
-  });
-}
-
 interface WriterContext {
   readonly client: EngineClient;
   readonly lifecycle: DocumentStoreLifecycle;
@@ -98,8 +88,12 @@ async function openForWriting(
   return false;
 }
 
-/** "not-open": nothing was sent, since the document closed just before. */
-type WriteOutcome = "lost" | "not-open" | "refused" | "stored";
+/**
+ * "not-open": nothing was sent, since the document closed just before.
+ * "overtaken": nothing was stored, since the document has a change that this
+ * page had not seen. It has now.
+ */
+type WriteOutcome = "lost" | "not-open" | "overtaken" | "refused" | "stored";
 
 /** One attempt on the open session. Throws what opening again cannot help. */
 async function tryWrite(
@@ -124,6 +118,11 @@ async function tryWrite(
       params,
     });
     if (response.kind !== "documentSessionSnapshot") return "refused";
+    if (response.snapshot.overtaken) {
+      input.onNotTaken?.();
+      lifecycle.applySessionSnapshot(response.snapshot);
+      return "overtaken";
+    }
     input.onStored?.(response.snapshot);
     lifecycle.applySessionSnapshot(response.snapshot);
     return "stored";
@@ -210,7 +209,8 @@ function storeTypedText(ctx: WriterContext, text: string): Promise<boolean> {
     onNotTaken: () => changeTypedText(state, { type: "not-taken" }),
     onStored: ({ text: engineText }) =>
       changeTypedText(state, { engineText, text: sentFor, type: "stored" }),
-    prepare: ({ text: engineText }, retried) => {
+    prepare: ({ text: engineText, versionVector: version }, retried) => {
+      changeTypedText(state, { type: "still-at", version });
       const typed = state.typedText;
       if (typed.status === "none" || typed.versions.length === 0) {
         const latest = typed.status === "none" ? text : typed.text;
@@ -220,8 +220,15 @@ function storeTypedText(ctx: WriterContext, text: string): Promise<boolean> {
       sentFor = state.typedText.text;
       const next = resolveTypedText(state.typedText, engineText);
       if (retried && next === engineText) return null;
-      changeTypedText(state, { engineText: next, text: sentFor, type: "sent" });
-      return editParams(ctx, { kind: "setText", text: next });
+      changeTypedText(state, {
+        engineText: next,
+        text: sentFor,
+        type: "sent",
+        version,
+      });
+      // The engine replaces the whole text, so it must be the text seen here.
+      const params = editParams(ctx, { kind: "setText", text: next });
+      return { ...params, baseVersion: version };
     },
   });
 }
@@ -263,7 +270,10 @@ export function createEngineDocumentWriter(
           ? { onStored: options.onBeforeApplySnapshot }
           : {}),
         prepare: (session, retried) => {
-          const left = retried ? remainingDocumentEdit(edit, session) : edit;
+          const left =
+            retried || options?.mayAlreadyBeStored
+              ? remainingDocumentEdit(edit, session)
+              : edit;
           return left && editParams(ctx, left, options?.commitMode);
         },
         stillCurrent: options?.stillCurrent,

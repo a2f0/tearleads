@@ -139,6 +139,21 @@ test("the install that removed a device finishes the rotation after a reload", a
   expectNoSecurityIncidents(world);
 }, 180_000);
 
+test("a paired install finishes another one's removal when it signs in again", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const laptop = await world.restartDevice(alice);
+  const tablet = await pairNewDevice(world, alice, laptop, "alice-tablet");
+  // The laptop stays closed from here on.
+  const groupIds = await removePhoneWithoutRotation(world, alice, laptop);
+  for (const groupId of groupIds)
+    expect(await readMemberKeyEpoch(tablet, groupId, alice.userId)).toBe(1);
+  const restarted = await world.restartDevice(alice, tablet);
+  expect(restarted.sdk.identity.signingKeyPair).toBeNull();
+  await untilRotated(restarted, alice, groupIds);
+  expectNoSecurityIncidents(world);
+}, 180_000);
+
 /** Starts removing a new phone, and holds that one request at `phase`. */
 async function holdPhoneRemoval(
   current: World,

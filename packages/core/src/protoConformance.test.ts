@@ -158,12 +158,14 @@ function runStatefulCrudSessionAndSlices(transport: CoreWasmTransport): {
   ).toBe(ErrorCode.INVALID_ARGUMENT);
   expect(
     captureCoreErrorCode(() =>
-      clients.vfs.vfsStat({ path: "/Conformance Space/NoSuchFile.md" }),
+      clients.documents.readDocument({ localId: "no-such-doc" }),
     ),
   ).toBe(ErrorCode.NOT_FOUND);
   // Extension 50001 (`require_well_formed`) rejects lone UTF-16 surrogates pre-FFI.
   expect(
-    captureCoreErrorCode(() => clients.vfs.vfsStat({ path: "/bad\uD800path" })),
+    captureCoreErrorCode(() =>
+      clients.documents.readDocument({ localId: "bad\uD800doc" }),
+    ),
   ).toBe(ErrorCode.INVALID_ARGUMENT);
 
   const read = clients.documents.readDocument({ localId: "doc-ts-conf" });

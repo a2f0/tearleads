@@ -30,7 +30,7 @@ use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
-pub(crate) fn gen_root_keys(rng: &mut TestRng) -> RootKeyMaterial {
+pub(crate) fn gen_root_keys<R: RngPort>(rng: &mut R) -> RootKeyMaterial {
     let (mut s_seed, mut k_seed) = ([0_u8; 32], [0_u8; 64]);
     rng.fill_bytes(&mut s_seed).unwrap();
     rng.fill_bytes(&mut k_seed).unwrap();

@@ -35,9 +35,13 @@ pub mod sync;
 pub mod vfs;
 
 #[cfg(test)]
+mod admin_granted_folders_tests;
+#[cfg(test)]
 mod admin_grants_billing_tests;
 #[cfg(test)]
 mod admin_group_commit_fixtures;
+#[cfg(test)]
+mod admin_group_commit_founder_tests;
 #[cfg(test)]
 mod admin_group_commit_member_key_tests;
 #[cfg(test)]
@@ -48,6 +52,10 @@ mod admin_group_commit_vector_tests;
 mod admin_group_metadata_tests;
 #[cfg(test)]
 mod admin_invented_identity_fixtures;
+#[cfg(test)]
+mod admin_key_look_facts_tests;
+#[cfg(test)]
+mod admin_key_look_schedule_tests;
 #[cfg(test)]
 mod admin_member_identity_tests;
 #[cfg(test)]
@@ -62,6 +70,8 @@ mod admin_personal_org_rotation_fixtures;
 mod admin_personal_org_rotation_stale_tests;
 #[cfg(test)]
 mod admin_personal_org_rotation_tests;
+#[cfg(test)]
+mod admin_policy_history_page_admins_tests;
 #[cfg(test)]
 mod admin_policy_history_page_fixtures;
 #[cfg(test)]
@@ -79,9 +89,25 @@ mod admin_root_ops_tests;
 #[cfg(test)]
 mod admin_root_tests;
 #[cfg(test)]
+mod admin_roster_vouching_checkpoint_tests;
+#[cfg(test)]
 mod admin_roster_vouching_fixtures;
 #[cfg(test)]
 mod admin_roster_vouching_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_folder_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_folder_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_history_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_recipient_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_refusal_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_tests;
 #[cfg(test)]
 mod auth_device_descriptor_peer_tests;
 #[cfg(test)]
@@ -102,6 +128,8 @@ mod auth_device_recovery_tests;
 mod auth_device_security_tests;
 #[cfg(test)]
 mod auth_enrolled_signer_tests;
+#[cfg(all(test, feature = "billing"))]
+mod auth_org_create_restore_tests;
 #[cfg(test)]
 mod auth_org_create_stale_device_tests;
 #[cfg(test)]
@@ -127,6 +155,8 @@ mod crdt_interop_tests;
 #[cfg(test)]
 mod editing_backfill_projection_tests;
 #[cfg(test)]
+mod editing_held_births_tests;
+#[cfg(test)]
 mod editing_history_blame_tests;
 #[cfg(test)]
 mod editing_history_verify_tests;
@@ -136,6 +166,8 @@ mod editing_local_projection_tests;
 mod editing_projection_edge_tests;
 #[cfg(test)]
 mod editing_queue_exists_tests;
+#[cfg(test)]
+mod editing_session_base_version_tests;
 #[cfg(test)]
 mod editing_session_guards_tests;
 #[cfg(test)]
@@ -224,6 +256,8 @@ mod sync_document_stale_heal_keyring_helpers;
 mod sync_document_stale_heal_tests;
 #[cfg(test)]
 mod sync_document_voids_tests;
+#[cfg(test)]
+mod sync_false_deletions_tests;
 #[cfg(test)]
 mod sync_lane_guards_tests;
 #[cfg(test)]

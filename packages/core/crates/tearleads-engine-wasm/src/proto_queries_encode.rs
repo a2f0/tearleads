@@ -266,6 +266,7 @@ pub(crate) fn encode_pending_attachment_proto(
         document_id: a.document_id,
         container_id: a.container_id,
         title: a.title,
+        sync_failure_code: a.sync_failure_code,
     }
 }
 

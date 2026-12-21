@@ -45,7 +45,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         "async-proto-seed",
       );
 
-      expect((await asyncHost.version()).tableCount).toBe(77);
+      expect((await asyncHost.version()).tableCount).toBe(81);
       expect((await asyncHost.migrateSchema()).schemaVersion).toBe(28);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,
@@ -124,7 +124,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         (await asyncHost.finishBackupRestore(beginRes.sessionId)).tableCount,
       ).toBeGreaterThan(0);
 
-      // Container CRUD, search, tombstone, recovery, and device-first mutations
+      // Container CRUD, search, recovery, and device-first mutations
       // route over binary Protobuf with zero JSON calls.
       const root = await asyncHost.bootstrapLocalRootContainer({
         containerId: "async-root",
@@ -138,10 +138,10 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       });
       expect(created.container.name).toBe("Async Folder");
       expect(await asyncHost.listContainers("org-async")).toHaveLength(2);
-      expect(await asyncHost.listChildContainers("async-root")).toHaveLength(1);
-      expect(await asyncHost.searchContainers("Async")).toEqual([
-        created.container.id,
-      ]);
+      const explorer = await asyncHost.getSliceSnapshot("explorer", {
+        searchQuery: "Async",
+      });
+      expect(explorer.state.searchContainerIds).toEqual([created.container.id]);
       const renamed = await asyncHost.renameContainer({
         containerId: created.container.id,
         name: "Renamed Async Folder",
@@ -177,14 +177,6 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       const cancelled = await asyncHost.cancelContainerMove("async-synced");
       expect(cancelled.cancelled).toBe(true);
       expect(cancelled.container.parentId).toBe("async-root");
-      expect(
-        (
-          await asyncHost.recordContainerTombstone(
-            created.container.id,
-            "deleted",
-          )
-        ).reason,
-      ).toBe("deleted");
       expect(await asyncHost.listRecoveryFolders()).toEqual([]);
       const deletedLocal = await asyncHost.deleteContainer(
         created.container.id,
@@ -296,7 +288,15 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         paused: true,
         pausedCount: 1,
       });
-      expect(await asyncHost.listLocalIntents()).toEqual([]);
+      expect(await asyncHost.listLocalIntents()).toMatchObject([
+        {
+          holdKind: "cancelled",
+          lane: "container.move",
+          subjectId: "async-synced",
+          syncStatus: "pending",
+          targetContainerId: "async-root",
+        },
+      ]);
       expect(await asyncHost.listLocalSyncNotices()).toEqual([]);
       expect(
         await asyncHost.recordSecurityIncident({

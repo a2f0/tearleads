@@ -1,14 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { cjkPdf, uploadAndOpenPdf } from "./pdfFixtures";
+import { menuButton, PAGE_CORE, waitForServiceWorker } from "./productionPage";
 import { observeProductionSentry } from "./productionSentryAssertions";
-import {
-  createNextRelease,
-  type ProductionSite,
-  startProductionSite,
-} from "./productionSite";
+import { type ProductionSite, startProductionSite } from "./productionSite";
+import { testReleaseUpdate } from "./releaseUpdateTests";
 
 async function assertDemoLayout(page: Page): Promise<void> {
   const originalViewport = page.viewportSize();
@@ -130,33 +128,6 @@ async function verifyBlobMediaAllowed(page: Page): Promise<void> {
   });
 }
 
-const PAGE_CORE = /\/tearleads-core-[a-z0-9]+\.wasm$/;
-
-function menuButton(page: Page) {
-  return page.getByRole("button", { name: "Menu", exact: true }).first();
-}
-
-function waitForServiceWorker(page: Page) {
-  return page.waitForFunction(
-    () => navigator.serviceWorker.controller !== null,
-  );
-}
-
-/** The file that the page's own index.html names. */
-async function pageCorePath(page: Page): Promise<string> {
-  const href = await page
-    .locator("link[rel=preload][as=fetch]")
-    .getAttribute("href");
-  expect(href).toMatch(PAGE_CORE);
-  return href ?? "";
-}
-
-/** The engines that run in a page's workers. */
-function enginePaths(page: Page): string[] {
-  const paths = page.workers().map((worker) => new URL(worker.url()).pathname);
-  return [...new Set(paths.filter((path) => path.startsWith("/engine/")))];
-}
-
 function testPageCoreDownload(site: () => ProductionSite): void {
   test("a failed page core download offers another try", async ({ page }) => {
     let attempts = 0;
@@ -216,57 +187,17 @@ function testPageCoreDownload(site: () => ProductionSite): void {
   });
 }
 
-function testRelease(site: () => ProductionSite): void {
-  test("an update starts offline and keeps the open page's files", async ({
-    context,
-    page,
-  }) => {
+function testSilentServer(site: () => ProductionSite): void {
+  test("the app starts while the server never answers", async ({ page }) => {
     await page.goto(site().origin);
     await expect(menuButton(page)).toBeVisible();
     await waitForServiceWorker(page);
-    const openPageCore = await pageCorePath(page);
-    await expect.poll(() => enginePaths(page)).toHaveLength(1);
-    const openEngine = enginePaths(page);
-
-    const next = await createNextRelease(site().distDir);
+    site().setSilent(true);
     try {
-      site().serve(next.distDir);
-      const updated = await context.newPage();
-      await updated.goto(site().origin);
-      await expect(menuButton(updated)).toBeVisible();
-      await updated.waitForFunction(async (cacheName) => {
-        const registration = await navigator.serviceWorker.ready;
-        return (
-          registration.active?.state === "activated" &&
-          !registration.installing &&
-          !registration.waiting &&
-          (await caches.has(cacheName))
-        );
-      }, next.cacheName);
-      expect(await pageCorePath(updated)).not.toBe(openPageCore);
-
-      // The server has only the new release, so the old file can come from
-      // nowhere but the service worker.
-      const fromServer = await page.request.get(site().origin + openPageCore);
-      expect(fromServer.status()).toBe(404);
-      const fromPage = await page.evaluate(
-        async (path) => (await fetch(path, { cache: "reload" })).status,
-        openPageCore,
-      );
-      expect(fromPage).toBe(200);
-
-      // Neither page ever runs the engine of the other one's release.
-      expect(enginePaths(page)).toEqual(openEngine);
-      await page.close();
-      await expect.poll(() => enginePaths(updated)).toEqual([next.enginePath]);
-
-      await context.setOffline(true);
-      await updated.reload();
-      await expect(menuButton(updated)).toBeVisible();
-      await expect.poll(() => enginePaths(updated)).toEqual([next.enginePath]);
+      await page.reload();
+      await expect(menuButton(page)).toBeVisible();
     } finally {
-      site().serve(site().distDir);
-      await next.remove();
+      site().setSilent(false);
     }
   });
 }
@@ -281,6 +212,19 @@ for (const variant of ["app", "demo"]) {
     });
 
     test.afterAll(() => site?.close());
+
+    test("ships the engine file of its variant", async () => {
+      const name = "tearleads_engine_wasm.wasm";
+      const engines = join(site.distDir, "engine");
+      const [release = "", ...others] = await readdir(engines);
+      expect(others).toEqual([]);
+      const shipped = await readFile(join(engines, release, name));
+      const directory = variant === "demo" ? "engine-dev" : "engine";
+      const built = await readFile(
+        new URL(`../../core/pkg/${directory}/${name}`, import.meta.url),
+      );
+      expect(shipped.equals(built)).toBe(true);
+    });
 
     test("starts and reloads offline", async ({ context, page }) => {
       test.setTimeout(90_000);
@@ -341,7 +285,8 @@ for (const variant of ["app", "demo"]) {
 
     if (variant === "app") {
       testPageCoreDownload(() => site);
-      testRelease(() => site);
+      testReleaseUpdate(() => site);
+      testSilentServer(() => site);
     }
   });
 }

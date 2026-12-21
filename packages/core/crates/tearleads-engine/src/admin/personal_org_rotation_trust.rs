@@ -1,11 +1,11 @@
 //! Verified device-chain trust resolution and history loading helpers for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
-use tearleads_core::canonical::{StringMap, device_signer_name};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
@@ -13,8 +13,7 @@ use tearleads_core::keying::device::progress::HeldSigningKey;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::PersonalOrgRotationActor;
 use super::policy_history::{
-    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
-    fetch_and_verify_principal_policy_history,
+    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary, read_principal_history,
 };
 use super::policy_mutations::{
     MemberEncryptionTarget, OrganizationAuthorityDescriptor,
@@ -25,16 +24,26 @@ use crate::auth::current_enrollment::require_active_signer;
 use crate::sync::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
 };
-use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
-use crate::sync::{SyncError, WriterKeyMap, f64_to_u64, hex_lower};
+use crate::sync::verified_read::ask_again_if_older;
+use crate::sync::{
+    SyncError, TrustedUserChainHistory, WriterKeyMap, f64_to_u64, hex_lower,
+    register_synced_chain_signers,
+};
 
 pub(super) struct ResolvedRotationTrust {
     pub(super) policy_signers: Vec<PrincipalPolicySignerKey>,
     pub(super) writer_signers: WriterKeyMap,
-    pub(super) member_targets: BTreeMap<String, MemberEncryptionTarget>,
+    pub(super) member_targets: StringMap<MemberEncryptionTarget>,
     pub(super) user_targets: StringMap<UserEncryptionTarget>,
+    /// Groups whose policy was refused. A folder that is shared with one of them
+    /// cannot get a new key, and neither can the groups it is shared with too.
+    pub(super) unreadable_groups: BTreeSet<String>,
+    /// Whether the organization is shared, so that administrators whom this
+    /// install does not know may have signed its policies.
+    pub(super) is_shared: bool,
+    pub(super) user_chain_histories: StringMap<TrustedUserChainHistory>,
 }
 
 impl ResolvedRotationTrust {
@@ -42,9 +51,23 @@ impl ResolvedRotationTrust {
         Self {
             policy_signers: Vec::new(),
             writer_signers: WriterKeyMap::new(),
-            member_targets: BTreeMap::new(),
+            member_targets: StringMap::new(),
             user_targets: StringMap::new(),
+            unreadable_groups: BTreeSet::new(),
+            is_shared: false,
+            user_chain_histories: StringMap::new(),
         }
+    }
+
+    /// Drops all trust material for a refused `user_id`, so neither wraps nor
+    /// policy/folder signature checks accept their keys during the rest of this run.
+    pub(super) fn remove_target(&mut self, user_id: &str) {
+        let _ = self.member_targets.remove(user_id);
+        let _ = self.user_targets.remove(user_id);
+        self.policy_signers.retain(|s| s.user_id != user_id);
+        self.writer_signers
+            .retain(|id, _| id.writer_user_id != user_id);
+        let _ = self.user_chain_histories.remove(user_id);
     }
 
     fn add_policy_signer(&mut self, uid: &str, fp: &str, pk: Vec<u8>) {
@@ -61,13 +84,6 @@ impl ResolvedRotationTrust {
         }
     }
 
-    fn add_writer_signer(&mut self, uid: &str, device_id: &str, fp: &str, pk: Vec<u8>) {
-        let key = WriterKeyIdentity::new(uid, device_id, fp);
-        if !self.writer_signers.contains_key(&key) {
-            let _ = self.writer_signers.insert(key, pk);
-        }
-    }
-
     pub(super) fn register_verified_user_chain(
         &mut self,
         user_id: &str,
@@ -76,61 +92,18 @@ impl ResolvedRotationTrust {
     ) -> Result<(), SyncError> {
         let root_fp = hex_lower(&sha256_bytes(root_signing_pk));
         self.add_policy_signer(user_id, &root_fp, root_signing_pk.to_vec());
-        self.add_writer_signer(user_id, "root", &root_fp, root_signing_pk.to_vec());
-        self.add_writer_signer(
-            user_id,
-            &format!("signing-key:{root_fp}"),
-            &root_fp,
-            root_signing_pk.to_vec(),
-        );
-        self.register_chain_device_signers(user_id, synced);
-        self.register_chain_head_target(user_id, synced)
-    }
-
-    fn register_chain_device_signers(&mut self, user_id: &str, synced: &SyncedUserDeviceChain) {
-        let state_hashes: Vec<String> = synced
-            .advance
-            .state_hashes
-            .iter()
-            .map(|h| hex_lower(h))
-            .collect();
-        for (idx, dev) in synced.chain.devices.iter().enumerate() {
-            let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key else {
-                continue;
-            };
-            self.add_policy_signer(user_id, &dev.signing_key_fingerprint, pk.clone());
-            self.add_writer_signer(
-                user_id,
-                &dev.device_id,
-                &dev.signing_key_fingerprint,
-                pk.clone(),
-            );
-            let added_ver = synced
-                .advance
-                .added_devices
-                .get(idx)
-                .map_or(1_u64, |a| f64_to_u64(a.added_version).unwrap_or(1));
-            let removed_ver = synced
-                .advance
-                .added_devices
-                .get(idx)
-                .and_then(|a| a.removed_version)
-                .and_then(|v| f64_to_u64(v).ok());
-            for (v_idx, sh) in state_hashes.iter().enumerate() {
-                let ver = u64::try_from(v_idx + 1).unwrap_or(u64::MAX);
-                if ver >= added_ver
-                    && removed_ver.is_none_or(|r| ver < r)
-                    && let Some(canon) = device_signer_name(&dev.device_id, sh)
-                {
-                    self.add_writer_signer(
-                        user_id,
-                        &canon,
-                        &dev.signing_key_fingerprint,
-                        pk.clone(),
-                    );
-                }
+        for dev in &synced.chain.devices {
+            if let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key {
+                self.add_policy_signer(user_id, &dev.signing_key_fingerprint, pk.clone());
             }
         }
+        register_synced_chain_signers(
+            &mut self.user_chain_histories,
+            &mut self.writer_signers,
+            root_signing_pk,
+            synced,
+        )?;
+        self.register_chain_head_target(user_id, synced)
     }
 
     fn register_chain_head_target(
@@ -179,6 +152,35 @@ impl ResolvedRotationTrust {
     }
 }
 
+/// Reads a user's device chain, and checks it against the root keys.
+pub(super) fn read_device_chain<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    now_iso: &str,
+) -> Result<SyncedUserDeviceChain, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    ask_again_if_older(|| {
+        sync_user_device_chain(
+            storage,
+            client.as_sync_client_mut(),
+            SyncUserDeviceChainParams {
+                user_id,
+                root_signing_public_key,
+                root_recovery_public_key,
+                starting_chain: None,
+                now_iso,
+            },
+        )
+    })
+}
+
 /// Reads the devices of the user who rotates, and trusts them. Nothing is sent,
 /// not even a rotation stored earlier, for a device that was removed itself.
 pub(super) fn trust_own_devices<S, H, K>(
@@ -192,16 +194,13 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let own_chain = sync_user_device_chain(
+    let own_chain = read_device_chain(
         storage,
-        client.as_sync_client_mut(),
-        SyncUserDeviceChainParams {
-            user_id: actor.user_id,
-            root_signing_public_key: actor.root_signing_public_key,
-            root_recovery_public_key: actor.root_recovery_public_key,
-            starting_chain: None,
-            now_iso,
-        },
+        client,
+        actor.user_id,
+        actor.root_signing_public_key,
+        actor.root_recovery_public_key,
+        now_iso,
     )?;
     require_active_signer(&own_chain, actor.device_id)?;
     let mut trust = ResolvedRotationTrust::new();
@@ -268,9 +267,10 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let org_summary = fetch_and_verify_principal_policy_history(
+    let org_summary = read_history(
         storage,
         client,
+        trust,
         &PrincipalHistoryFetchRequest {
             organization_id,
             principal_type: "organization",
@@ -306,9 +306,10 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    fetch_and_verify_principal_policy_history(
+    read_history(
         storage,
         client,
+        trust,
         &PrincipalHistoryFetchRequest {
             organization_id,
             principal_type: "group",
@@ -324,6 +325,20 @@ where
     )
 }
 
+fn read_history<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    trust: &ResolvedRotationTrust,
+    request: &PrincipalHistoryFetchRequest<'_>,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    ask_again_if_older(|| read_principal_history(storage, client, request, trust.is_shared))
+}
+
 pub(super) fn find_group_head_hash<'a>(
     desc: &'a OrganizationAuthorityDescriptor,
     group_id: &str,
@@ -336,4 +351,96 @@ pub(super) fn find_group_head_hash<'a>(
 
 pub(super) fn build_ext_auth_json(summary: &VerifiedPrincipalHistorySummary) -> Value {
     summary.external_authority()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use tearleads_client::schema::ensure_all_client_tables;
+    use tearleads_sqlite::NativeSqliteConnection;
+
+    use super::*;
+    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
+    use crate::sync_transport_tests::json_resp;
+    use crate::test_support::FixedClock;
+
+    #[test]
+    fn remove_target_purges_policy_writer_and_chain_history_trust() {
+        let mut db = NativeSqliteConnection::open_memory().unwrap();
+        ensure_all_client_tables(&mut db, 1).unwrap();
+        let dana = build_device_chain_fixture();
+        pin_fixture_root_identity(&mut db, &dana);
+        let body = serde_json::json!({
+            "head": { "userId": dana.user_id, "version": 1, "stateHash": dana.hash1 },
+            "links": [dana.link1],
+        });
+        let mut http = DynamicMockHttp::new(move |_: &tearleads_client::ports::HttpRequest| {
+            json_resp(200, &body)
+        });
+        let clock = FixedClock(1_780_358_400_000);
+        let synced = sync_user_device_chain(
+            &mut db,
+            &mut authed_mock_client(&mut http, &clock),
+            SyncUserDeviceChainParams {
+                user_id: dana.user_id,
+                root_signing_public_key: &dana.root_sign_pk,
+                root_recovery_public_key: &dana.root_rec_pk,
+                starting_chain: None,
+                now_iso: "2026-06-02T00:00:00.000Z",
+            },
+        )
+        .unwrap();
+
+        let mut trust = ResolvedRotationTrust::new();
+        trust
+            .register_verified_user_chain(dana.user_id, &dana.root_sign_pk, &synced)
+            .unwrap();
+        trust.add_policy_signer("other-user", "fp-other", vec![1, 2, 3]);
+
+        assert!(trust.member_targets.contains_key(dana.user_id));
+        assert!(trust.user_targets.contains_key(dana.user_id));
+        assert!(
+            trust
+                .policy_signers
+                .iter()
+                .any(|s| s.user_id == dana.user_id)
+        );
+        assert!(
+            trust
+                .writer_signers
+                .iter()
+                .any(|(id, _)| id.writer_user_id == dana.user_id)
+        );
+        assert!(trust.user_chain_histories.contains_key(dana.user_id));
+
+        trust.remove_target(dana.user_id);
+
+        assert!(!trust.member_targets.contains_key(dana.user_id));
+        assert!(!trust.user_targets.contains_key(dana.user_id));
+        assert!(
+            !trust
+                .policy_signers
+                .iter()
+                .any(|s| s.user_id == dana.user_id),
+            "refused user remained in policy_signers"
+        );
+        assert!(
+            !trust
+                .writer_signers
+                .iter()
+                .any(|(id, _)| id.writer_user_id == dana.user_id),
+            "refused user remained in writer_signers"
+        );
+        assert!(
+            !trust.user_chain_histories.contains_key(dana.user_id),
+            "refused user remained in user_chain_histories"
+        );
+        assert!(
+            trust
+                .policy_signers
+                .iter()
+                .any(|s| s.user_id == "other-user")
+        );
+    }
 }

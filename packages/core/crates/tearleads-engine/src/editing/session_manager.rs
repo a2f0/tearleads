@@ -1,17 +1,16 @@
 //! Registry and lifecycle coordinator for open interactive CRDT document
 //! sessions keyed by `local_id` ([`DocumentSessionManager`]).
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_pending_attachments,
 };
 use tearleads_client::repos::document_runtime::record_attachment_slots;
-use tearleads_client::repos::documents::{get_document, get_document_projection};
+use tearleads_client::repos::documents::get_document;
 use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::list_document_attachments;
+use crate::crdt::{encode_version_vector, version_vectors_equal};
 
 use crate::materializer::ProjectionSliceChanges;
 
@@ -24,7 +23,7 @@ use super::session_persist::{create_and_persist_session, load_existing_session_p
 use super::session_state::{DocumentSessionStateEvent, transition_session_lifecycle};
 use super::session_types::{
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionSnapshot,
-    OpenDocumentSessionOptions,
+    OpenDocumentSessionOptions, SessionEditOutcome,
 };
 
 /// Parameters for applying one edit with optional verified local attachment
@@ -39,6 +38,9 @@ pub struct ApplySessionEditRequest<'a> {
     pub attachment_projections: &'a [AttachmentBlobProjectionRecord],
     /// Durability strategy (`Immediate`, `DeferRemoteSync`, or `StageOnly`).
     pub commit_mode: DocumentSessionCommitMode,
+    /// Version vector of the snapshot that the edit was made for. An edit that
+    /// replaces a whole value needs it, or it removes what arrived meanwhile.
+    pub base_version: Option<&'a str>,
     /// ISO-8601 timestamp for persisted history/projection metadata.
     pub now_iso: &'a str,
 }
@@ -142,67 +144,6 @@ impl DocumentSessionManager {
         failures
     }
 
-    /// Reconciles open sessions after `deleted_container_ids` were removed:
-    /// sessions in unrelated containers stay open untouched; sessions whose
-    /// `container_id` was deleted refresh from storage, reload their updated
-    /// placement, flush any staged edits, and close ONLY when those steps
-    /// succeed (leaving a session open on flush failure or read-only/relinked
-    /// refusal so staged edits are never silently dropped).
-    pub fn reconcile_deleted_containers<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        rng: &mut R,
-        deleted_container_ids: &BTreeSet<String>,
-        now_iso: &str,
-    ) -> Vec<(String, EditingError)> {
-        let affected: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|(_, s)| {
-                s.container_id()
-                    .is_some_and(|cid| deleted_container_ids.contains(cid))
-            })
-            .map(|(lid, _)| lid.clone())
-            .collect();
-        let mut failures = Vec::new();
-        for local_id in affected {
-            let mut should_close = true;
-            if let Some(session) = self.sessions.get_mut(&local_id) {
-                match session.refresh_from_storage(storage) {
-                    Ok(false) => {}
-                    Err(err) => {
-                        failures.push((local_id.clone(), err));
-                        should_close = false;
-                    }
-                    Ok(true) => match get_document_projection(storage, &local_id) {
-                        Err(err) => {
-                            failures.push((local_id.clone(), EditingError::Repo(err)));
-                            should_close = false;
-                        }
-                        Ok(proj) => {
-                            session.container_id = proj.and_then(|p| p.container_id);
-                            if session.unsaved_local_edits() {
-                                let flush_res = session.check_writable().and_then(|()| {
-                                    session
-                                        .persist_dirty_delta(storage, rng, false, now_iso)
-                                        .map(|_| ())
-                                });
-                                if let Err(err) = flush_res {
-                                    failures.push((local_id.clone(), err));
-                                    should_close = false;
-                                }
-                            }
-                        }
-                    },
-                }
-            }
-            if should_close {
-                self.sessions.remove(&local_id);
-            }
-        }
-        failures
-    }
-
     /// Opens an existing document into memory (refreshing an already-open
     /// session against SQLite if present), or creates and persists a new
     /// document when `options.create_if_missing` is `true`.
@@ -294,14 +235,18 @@ impl DocumentSessionManager {
                 edit,
                 attachment_projections: &[],
                 commit_mode,
+                base_version: None,
                 now_iso,
             },
         )
+        .map(SessionEditOutcome::into_snapshot)
     }
 
     /// Applies one fine-grained [`DocumentSessionEdit`] along with locally
     /// verified [`AttachmentBlobProjectionRecord`]s persisted atomically inside
     /// the same savepoint as the CRDT history update and document projections.
+    ///
+    /// Edits nothing if the document is no longer at `base_version`.
     ///
     /// # Errors
     /// Returns [`EditingError`] if the session is closed, read-only, relinked
@@ -311,8 +256,14 @@ impl DocumentSessionManager {
         storage: &mut S,
         rng: &mut R,
         req: &ApplySessionEditRequest<'_>,
-    ) -> Result<DocumentSessionSnapshot, EditingError> {
+    ) -> Result<SessionEditOutcome, EditingError> {
         let session = self.get_writable_refreshed(storage, req.local_id)?;
+        if let Some(base) = req.base_version
+            && !version_vectors_equal(Some(base), Some(&encode_version_vector(&session.doc)))?
+        {
+            let now = session.snapshot(None, ProjectionSliceChanges::default());
+            return Ok(SessionEditOutcome::Overtaken(now));
+        }
         let mut removed_slots = Vec::new();
         collect_removed_attachment_slots(req.edit, &mut removed_slots);
         let previously_live_removed: Vec<String> =
@@ -381,7 +332,8 @@ impl DocumentSessionManager {
             )?;
         }
 
-        Ok(session.snapshot(queued_update_id, slice_changes))
+        let edited = session.snapshot(queued_update_id, slice_changes);
+        Ok(SessionEditOutcome::Applied(edited))
     }
 
     /// Flushes any coalesced in-memory edits (`StageOnly`) on `local_id` into

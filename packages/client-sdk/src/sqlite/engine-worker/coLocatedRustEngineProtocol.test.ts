@@ -282,16 +282,6 @@ describe("coLocatedRustEngineProtocol request validation", () => {
   test("validates every extra domain and ViewModel slice method at the worker trust boundary", () => {
     const validExtra: unknown[] = [
       { containerId: "c1", id: 101, method: "getContainer" },
-      { id: 102, method: "listChildContainers", parentId: "p1" },
-      { force: true, id: 103, ids: ["c1", "c2"], method: "deleteContainers" },
-      { id: 104, limit: 20, method: "searchContainers", query: "docs" },
-      {
-        containerId: "c1",
-        id: 105,
-        method: "recordContainerTombstone",
-        reason: "deleted",
-        updatedAt: "2026-08-01T00:00:00Z",
-      },
       {
         force: false,
         id: 106,
@@ -299,12 +289,6 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         method: "deleteDocument",
         onlyIf: "never-sent",
         purgeBlobs: true,
-      },
-      {
-        containerIds: ["c1"],
-        id: 107,
-        localId: "d1",
-        method: "setDocumentContainerLinks",
       },
       { id: 108, localId: "d1", method: "listDocumentContainerLinks" },
       {
@@ -331,10 +315,10 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       },
       {
         id: 114,
-        lane: "document",
+        lane: "document.placement",
         limit: 25,
         method: "listLocalIntents",
-        status: "queued",
+        status: "pending",
       },
       { id: 115, method: "listLocalSyncNotices" },
       { id: 116, limit: 15, method: "listSecurityIncidents" },
@@ -406,23 +390,8 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         session: "not-an-object",
       },
       { containerId: "", id: 201, method: "getContainer" },
-      { id: 202, method: "listChildContainers" },
-      { id: 203, ids: [""], method: "deleteContainers" },
-      { id: 204, limit: 0, method: "searchContainers", query: "q" },
-      {
-        containerId: "c1",
-        id: 205,
-        method: "recordContainerTombstone",
-        reason: "bogus",
-      },
       { force: "yes", id: 206, localId: "d1", method: "deleteDocument" },
       { id: 206, localId: "d1", method: "deleteDocument", onlyIf: "bogus" },
-      {
-        containerIds: [123],
-        id: 207,
-        localId: "d1",
-        method: "setDocumentContainerLinks",
-      },
       { id: 208, method: "listDocumentContainerLinks" },
       { id: 209, limit: -5, localId: "d1", method: "listDocumentHistory" },
       { id: 210, limit: 1.5, method: "listContacts" },
@@ -452,6 +421,7 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
       expect(extractMalformedRequestId(sample)).toBe(sample.id);
     }
+
     // Object.prototype keys must never pass validation or throw.
     for (const protoMethod of [
       "constructor",

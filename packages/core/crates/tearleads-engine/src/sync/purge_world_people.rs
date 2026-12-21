@@ -1,6 +1,7 @@
 //! The people of [`super::purge_world`], and their team.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use tearleads_core::hash::sha256_bytes;
@@ -12,7 +13,7 @@ use crate::admin::policy_mutations_ops::{
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
-    ALICE, CAROL, DAVE, EVE, MEMBER_GRP as TEAM, MockRosterHttp, NOW_ISO, ORG_ID as ORG,
+    ADMIN_GRP, ALICE, CAROL, DAVE, EVE, MEMBER_GRP as TEAM, MockRosterHttp, NOW_ISO, ORG_ID as ORG,
     RosterUser, add_member, init_group,
 };
 use crate::sync_container_test_helpers::UserActor;
@@ -89,6 +90,7 @@ pub(super) fn remove_carol(people: &mut MockRosterHttp) {
     let [first, second] = team_states();
     let members = [alice, carol].map(|person| person.projection("admin"));
     let removal = RemoveGroupMemberInput {
+        admin_group_id: ADMIN_GRP,
         context: GroupPolicyUpdateContext {
             current: &snapshot_from_output(&second, members.to_vec(), vec![]),
             external_authority: None,
@@ -120,6 +122,7 @@ pub(super) fn people_and_team() -> (MockRosterHttp, GroupPrincipalPolicyRef) {
         key_fingerprint: second.head.key_fingerprint.clone(),
         encapsulation_public_key_b64: key.as_str().unwrap().to_owned(),
         member_user_ids: vec![ALICE.to_owned(), CAROL.to_owned()],
+        member_identities: BTreeMap::new(),
         historical_heads: Vec::new(),
     };
     (people, team)

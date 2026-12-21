@@ -449,6 +449,7 @@ fn document_listing_revalidations_preserve_revision_and_prune_unheld() {
             .revision,
         "rev-1"
     );
+    replace_document_container_links(&mut db, "doc-1", &["ctr-1"], "t1").unwrap();
     assert_eq!(
         forget_unheld_document_listing_revalidations(&mut db).unwrap(),
         1

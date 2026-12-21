@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
+use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
@@ -22,13 +24,13 @@ use crate::sync_container_test_helpers::{
 };
 use crate::test_support::FixedClock;
 
-use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::rebase_container_writer_projection;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_repair::RepairDocumentAncestorsStep;
+use super::{SyncError, hex_lower};
 
 pub(super) fn lane_of(user: &UserActor) -> DefaultSyncLaneExecutor {
     DefaultSyncLaneExecutor::new(user.author.clone(), user.caller_keys(), "documents", 7)
@@ -81,6 +83,23 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
     let mut exec = lane_of(&world.alice);
     exec.register_user_target(world.alice.target.clone());
     exec.register_user_target(world.bob.target.clone());
+    exec.register_trusted_user_chain(
+        &world.bob.author.signer_public_key,
+        UserDeviceChain {
+            user_id: world.bob.target.user_id.clone(),
+            root_signing_key_fingerprint: hex_lower(&sha256_bytes(
+                &world.bob.author.signer_public_key,
+            )),
+            root_recovery_key_fingerprint: world.bob.target.key_fingerprint.clone(),
+            head_version: 1.0,
+            head_key_epoch: f64::from(world.bob.target.user_key_epoch),
+            head_user_encryption_key_fingerprint: world.bob.target.key_fingerprint.clone(),
+            head_state_hash: Some(world.bob.target.user_device_state_hash.clone()),
+            devices: Vec::new(),
+            key_epoch_fingerprints: vec![world.bob.target.key_fingerprint.clone()],
+        },
+    )
+    .unwrap();
     let queries = Cell::new(0);
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         if !req.url.ends_with("/containers/writer-projections/query") {
@@ -115,9 +134,9 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
         NOW,
         |deps, incoming| {
             if !has_learned && (learned == Learned::Before || queries.get() == 1) {
-                let signers = deps.exec.signer_public_keys();
-                let groups = StringMap::new();
-                accept_container_projection(deps.storage, &states[1], signers, &groups, NOW)?;
+                let (author, signers) = (deps.exec.author(), deps.exec.signer_public_keys());
+                let (learned, none) = (&states[1], StringMap::new());
+                accept_container_projection(deps.storage, learned, author, signers, &none, NOW)?;
                 deps.exec.note_trust_commit();
                 has_learned = true;
             }

@@ -1,13 +1,13 @@
 //! End-to-end Rust tests for stateful `EngineDocumentService` Protobuf RPCs:
 //! `SaveDocument`, `ReadDocument`, `DeleteDocument`, `ListDocuments`,
-//! `SetDocumentContainerLinks`, `ListDocumentContainerLinks`,
-//! `ListDocumentHistory`, `PurgeDocument`, `RelinkDocument`,
+//! `ListDocumentContainerLinks`, `ListDocumentHistory`, `PurgeDocument`, `RelinkDocument`,
 //! `RestoreDocumentContent`, `RunIndexBackfillBatch`, and `InspectDocumentBlame`.
 
 use std::collections::HashMap;
 
 use serde_json::json;
 use tearleads_client::ports::{BulkCryptoPort as _, SqlQuery, StoragePort as _};
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
@@ -19,13 +19,13 @@ use tearleads_proto::engine::v1::{
     PurgeDocumentResponse, ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest,
     RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
     RestoreDocumentPayload, RestoreIconUpdate, RunIndexBackfillBatchRequest,
-    RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse,
-    SetDocumentContainerLinksRequest, SetDocumentContainerLinksResponse, SyncLifecycle,
+    RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse, SyncLifecycle,
     WriteBlobRequest, WriteBlobResponse, document_raw_field_value, host_effect,
     purge_document_response, restore_document_content_request,
 };
 use tearleads_proto::v1::ErrorCode;
 
+use crate::host_bridge::HostStoragePort;
 use crate::tests_live_sync_fixtures::LiveActor;
 use crate::tests_proto_containers::{TestRes, boot_root, create_child, run_json_cmd};
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -141,14 +141,9 @@ fn proto_documents_crud_links_history_and_delete() -> TestRes {
     assert_eq!(listed.documents.len(), 1);
     assert_eq!(listed.documents[0].title, "Initial body");
 
-    let linked: SetDocumentContainerLinksResponse = h.call(
-        &doc_rpc("SetDocumentContainerLinks"),
-        &SetDocumentContainerLinksRequest {
-            local_id: "doc-1".to_owned(),
-            container_ids: vec!["ctr-b".to_owned(), "ctr-a".to_owned()],
-        },
-    )?;
-    assert_eq!(linked.container_ids, vec!["ctr-b", "ctr-a"]);
+    let mut storage = HostStoragePort::new(&h.host);
+    let linked = ["ctr-b", "ctr-a"];
+    replace_document_container_links(&mut storage, "doc-1", &linked, "2026-04-02T00:00:00Z")?;
     let links: ListDocumentContainerLinksResponse = h.call(
         &doc_rpc("ListDocumentContainerLinks"),
         &ListDocumentContainerLinksRequest {

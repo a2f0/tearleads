@@ -237,16 +237,20 @@ impl GroupPolicyWarmupStep {
         deps: &StepRuntimeDeps<'_, P>,
         groups: Vec<ReferencedGroupTarget>,
     ) -> Self {
-        let mut step = Self::for_outdated(deps, groups);
+        let mut step = Self::for_outdated(deps, groups, Vec::new());
         step.stores_all = true;
         step
     }
 
-    /// Stages `policy`, which is verified, if it took long to read or all are stored.
-    pub(super) fn keep_if_long(&mut self, policy: &Value, now_iso: &str) {
+    /// Stages `policy`, which is verified, if it took long to read, all are stored,
+    /// or it tells who founded an organization, so that none is asked for again.
+    pub(super) fn keep_if_needed_again(&mut self, policy: &Value, now_iso: &str) {
         if let Some(row) = row_of(policy, now_iso).filter(|row| {
             let id = &row.principal_id;
-            self.long_reads.remove(id) || self.stores_all
+            let names_founder = row.principal_type == "organization";
+            self.long_reads.remove(id)
+                || self.stores_all
+                || (names_founder && self.founder_reads.need(id))
         }) {
             self.staged.histories.push(row);
         }

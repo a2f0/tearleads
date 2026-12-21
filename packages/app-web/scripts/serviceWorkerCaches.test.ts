@@ -47,7 +47,11 @@ interface WorkerEvent {
 function startWorker(
   stored: Map<string, Files>,
   precacheUrls: readonly string[],
-  network: () => Promise<Response> = async () => new Response("network"),
+  network: (
+    request: Request,
+    init?: RequestInit,
+  ) => Promise<Response> = async () => new Response("network"),
+  wait: (done: () => void, ms: number) => unknown = setTimeout,
 ) {
   const listeners = new Map<string, (event: WorkerEvent) => void>();
   const self = {
@@ -60,10 +64,11 @@ function startWorker(
     cacheName: "tearleads-app-web-new",
     precacheUrls,
   });
-  new Function("self", "caches", "fetch", source)(
+  new Function("self", "caches", "fetch", "setTimeout", source)(
     self,
     fakeCaches(stored),
     network,
+    wait,
   );
   return {
     activate: async () => {
@@ -75,11 +80,14 @@ function startWorker(
       });
       await done;
     },
-    get: async (path: string, init?: RequestInit) => {
+    get: async (path: string, init?: RequestInit, mode?: "navigate") => {
       let response: Promise<Response> | undefined;
       const pending: Promise<unknown>[] = [];
+      const request = new Request(`https://app.test${path}`, init);
+      // A page cannot create such a request, only the browser can.
+      if (mode) Object.defineProperty(request, "mode", { value: mode });
       listeners.get("fetch")?.({
-        request: new Request(`https://app.test${path}`, init),
+        request,
         respondWith: (answer) => {
           response = answer;
         },
@@ -198,4 +206,66 @@ test("a retry replaces a damaged copy, and uses it without a server", async () =
   expect(await gone.get("/tearleads-core-previous.wasm", retry)).toBe(
     "previous core",
   );
+});
+
+/** A server that takes the request and never finishes, and the limit's clock. */
+function hangingServer(answer?: Response) {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const limits: { readonly end: () => void; readonly ms: number }[] = [];
+  return {
+    limits,
+    network: (_request: Request, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return answer
+        ? Promise.resolve(answer)
+        : new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          });
+    },
+    signals,
+    wait: (end: () => void, ms: number) => limits.push({ end, ms }),
+  };
+}
+
+test("a page load gets the cached shell once the server has been silent for 3 seconds", async () => {
+  const headersOnly = new Response(new ReadableStream({ start: () => {} }));
+  for (const answer of [undefined, headersOnly]) {
+    const server = hangingServer(answer);
+    const worker = startWorker(
+      storedReleases(),
+      NEW_URLS,
+      server.network,
+      server.wait,
+    );
+    const loaded = worker.get("/app/notes", {}, "navigate");
+    expect(server.limits.map(({ ms }) => ms)).toEqual([3_000]);
+    expect(server.signals[0]?.aborted).toBe(false);
+    server.limits[0]?.end();
+    expect(await loaded).toBe("new shell");
+    expect(server.signals[0]?.aborted).toBe(true);
+  }
+});
+
+test("a page load prefers the network, and waits for it without a cached shell", async () => {
+  const navigate = ["/app/notes", {}, "navigate"] as const;
+  const online = startWorker(storedReleases(), NEW_URLS);
+  expect(await online.get(...navigate)).toBe("network");
+  const offline = startWorker(storedReleases(), NEW_URLS, async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  expect(await offline.get(...navigate)).toBe("new shell");
+
+  const late = Promise.withResolvers<Response>();
+  const slow = startWorker(
+    new Map(),
+    NEW_URLS,
+    () => late.promise,
+    (end) => end(),
+  );
+  const loaded = slow.get(...navigate);
+  await Bun.sleep(5);
+  late.resolve(new Response("late page"));
+  expect(await loaded).toBe("late page");
 });

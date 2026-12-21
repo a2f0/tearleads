@@ -1,3 +1,4 @@
+import type { EngineListLocalIntentsOptions } from "./engineLocalIntents";
 import type { EngineMutationMethods } from "./engineMutationTypes";
 import type { EngineQueryMethods } from "./engineQueryTypes";
 import type { EngineSessionMethods } from "./engineSessionTypes";
@@ -55,14 +56,6 @@ export interface EngineContactSummary {
   readonly userId: string | null;
   readonly encapsulationPublicKey: string | null;
   readonly isSelf: boolean;
-  readonly updatedAt: string;
-}
-
-export interface EngineContainerTombstoneResult {
-  readonly containerId: string;
-  readonly reason: "deleted" | "access_revoked";
-  readonly generation: number;
-  readonly cleared: boolean;
   readonly updatedAt: string;
 }
 
@@ -169,7 +162,7 @@ export interface EngineOrgReadModelResult {
   readonly dataUsage: EngineOrgDataUsageSummary | null;
 }
 
-export type { EngineLocalIntentSummary };
+export type { EngineListLocalIntentsOptions, EngineLocalIntentSummary };
 
 export interface EngineLocalSyncNoticeSummary {
   readonly id: string;
@@ -236,23 +229,6 @@ export interface EngineDomainMethods
   listContainers(
     organizationId?: string,
   ): ReadonlyArray<EngineWasmContainerSummary>;
-  listChildContainers(
-    parentId: string,
-  ): ReadonlyArray<EngineWasmContainerSummary>;
-  /** Local-only recursive container cleanup (refuses paused-org containers or pending intents unless `force: true`; does not queue server deletes). `deletedCount` includes deleted descendant containers. */
-  deleteContainers(
-    ids: ReadonlyArray<string>,
-    options?: { readonly force?: boolean },
-  ): {
-    readonly deletedCount: number;
-    readonly retainedSessionIds?: ReadonlyArray<string>;
-  };
-  searchContainers(query: string, limit?: number): ReadonlyArray<string>;
-  recordContainerTombstone(
-    containerId: string,
-    reason: "deleted" | "access_revoked",
-    updatedAt?: string,
-  ): EngineContainerTombstoneResult;
   saveDocument(
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult;
@@ -266,11 +242,6 @@ export interface EngineDomainMethods
       readonly purgeBlobs?: boolean;
     },
   ): EngineDeleteDocumentResult;
-  /** Local-only container-link update: first ID becomes primary container (or `null` when empty, unassigning the document from all containers); `listDocumentContainerLinks` returns canonical sorted IDs. Does not queue a server mutation. */
-  setDocumentContainerLinks(
-    localId: string,
-    containerIds: ReadonlyArray<string>,
-  ): ReadonlyArray<string>;
   listDocumentContainerLinks(localId: string): ReadonlyArray<string>;
   listDocumentHistory(
     localId: string,
@@ -303,11 +274,9 @@ export interface EngineDomainMethods
     readonly paused: boolean;
     readonly pausedCount: number;
   };
-  listLocalIntents(options?: {
-    readonly lane?: string;
-    readonly status?: string;
-    readonly limit?: number;
-  }): ReadonlyArray<EngineLocalIntentSummary>;
+  listLocalIntents(
+    options?: EngineListLocalIntentsOptions,
+  ): ReadonlyArray<EngineLocalIntentSummary>;
   listLocalSyncNotices(): ReadonlyArray<EngineLocalSyncNoticeSummary>;
   listSecurityIncidents(
     limit?: number,

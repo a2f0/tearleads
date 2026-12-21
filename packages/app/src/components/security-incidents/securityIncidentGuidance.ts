@@ -8,6 +8,8 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  * What a user can do about an incident:
  * - `disclosed`: this device once accepted false data, so what the user wrote
  *   there may have been read.
+ * - `copy`: this device stopped sending an item that the server had connected
+ *   to somebody else's. Its text is still here and can be saved as a copy.
  * - `restore`: the server served state behind what this device verified,
  *   which an honest server does only after a restore from a backup. The device
  *   is stranded until its local database is purged.
@@ -16,6 +18,7 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  * - `update`: a newer app version recorded a code this version does not know.
  */
 export type SecurityIncidentRecovery =
+  | "copy"
   | "disclosed"
   | "report"
   | "restore"
@@ -27,6 +30,8 @@ type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation">;
 export interface SecurityIncidentGuidance {
   readonly explanation: string;
   readonly recovery: SecurityIncidentRecovery;
+  /** Whether the explanation asks to export and to restore the identity. */
+  readonly startsOver?: true;
   readonly title: string;
 }
 
@@ -111,43 +116,70 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
+/** What to say if this device used something false for a while. */
+function acceptedFalseData(
+  title: string,
+  explanation: string,
+): SecurityIncidentGuidance {
+  return { explanation, recovery: "disclosed", title };
+}
+
 /** The operations that the engine names when the code alone does not tell what to do. */
 const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
-  new Map([
-    [
-      "document.deletion",
-      {
+  new Map(
+    Object.entries<SecurityIncidentGuidance>({
+      "document.deletion": {
         explanation:
           "The server says that this document was deleted, but its proof contradicts what this device has verified. This device keeps its copy. You can still read and edit it here, but it no longer syncs.",
         recovery: "report",
         title: "False deletion refused",
       },
-    ],
-    [
-      "organization.accepted",
-      {
+      "group.accepted": acceptedFalseData(
+        "False group accepted",
+        "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key. Do not restore a backup made on this device. It would bring the false version back.",
+      ),
+      "organization.accepted": acceptedFalseData(
+        "False organization accepted",
+        "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
+      ),
+      "organization.founder": {
         explanation:
-          "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
-        recovery: "disclosed",
-        title: "False organization accepted",
+          "The server offered a folder as part of an organization, but the organization's founder did not make it. This device does not use or show the folder.",
+        recovery: "report",
+        title: "Folder not from this organization",
       },
-    ],
-    [
-      "organization.undecided",
-      {
-        explanation:
+      "organization.undecided": {
+        ...acceptedFalseData(
+          "Two organizations",
           "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
-        recovery: "disclosed",
-        title: "Two organizations",
+        ),
+        startsOver: true,
       },
-    ],
-  ]);
+    }),
+  );
+
+/** Incidents that only their operation and code together explain. */
+const FOREIGN_ITEM_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
+  new Map(
+    Object.entries<SecurityIncidentGuidance>({
+      "document.adoption.verify signer_mismatch": {
+        explanation:
+          "The server had connected this item to one that somebody else created. This device has stopped sending it, and your text is still here. That person may have been able to read what was sent before.",
+        recovery: "copy",
+        title: "Connected to somebody else's item",
+      },
+    }),
+  );
 
 export function getSecurityIncidentGuidance({
   code,
   operation,
 }: SecurityIncidentKind): SecurityIncidentGuidance {
-  return OPERATION_GUIDANCE.get(operation) ?? INCIDENT_GUIDANCE[code];
+  return (
+    OPERATION_GUIDANCE.get(operation) ??
+    FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
+    INCIDENT_GUIDANCE[code]
+  );
 }
 
 export interface SecurityIncidentRecoveryGuidance {
@@ -158,6 +190,11 @@ export interface SecurityIncidentRecoveryGuidance {
 const RECOVERY_GUIDANCE: Readonly<
   Record<SecurityIncidentRecovery, SecurityIncidentRecoveryGuidance>
 > = {
+  copy: {
+    description:
+      "Open the item and save it as a copy: the copy syncs as a new item of your own, and you can then discard the old one. The server may have been tampered with, so also report this to whoever runs it.",
+    title: "An item needs to be saved as a copy",
+  },
   disclosed: {
     description:
       "What you wrote in the affected items meanwhile may have been readable to whoever controls your server, and that cannot be taken back. Change any passwords or other secrets you wrote there. Those changes may also be missing on your other devices, so check the items and make them again if needed. Report this as tampering to someone you trust to look into the server.",
@@ -180,9 +217,10 @@ const RECOVERY_GUIDANCE: Readonly<
   },
 };
 
-/** Most urgent first: what got out, a stranded device, then refused data. */
+/** Most urgent first: what got out, an item to save, a stranded device, then refused data. */
 const RECOVERY_ORDER: ReadonlyArray<SecurityIncidentRecovery> = [
   "disclosed",
+  "copy",
   "restore",
   "report",
   "update",
@@ -197,6 +235,7 @@ export function getSecurityIncidentRecoveryGuidance(
 const RECOVERY_TONES: Readonly<
   Record<SecurityIncidentRecovery, MiniAppNoticeBannerTone>
 > = {
+  copy: "error",
   disclosed: "error",
   report: "warning",
   restore: "error",
@@ -217,6 +256,17 @@ export function listSecurityIncidentRecoveries(
     incidents.map((incident) => getSecurityIncidentGuidance(incident).recovery),
   );
   return RECOVERY_ORDER.filter((recovery) => needed.has(recovery));
+}
+
+/** Whether the way out of these incidents is to export and restore the identity. */
+export function securityIncidentsStartOver(
+  recovery: SecurityIncidentRecovery,
+  incidents: ReadonlyArray<SecurityIncidentKind>,
+): boolean {
+  if (recovery === "restore") return true;
+  return incidents
+    .map(getSecurityIncidentGuidance)
+    .some((guidance) => guidance.recovery === recovery && guidance.startsOver);
 }
 
 /**

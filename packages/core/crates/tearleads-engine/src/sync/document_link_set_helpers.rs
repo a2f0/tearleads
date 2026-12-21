@@ -10,7 +10,7 @@ use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::documents::{
     find_document_by_server_id, get_document_projection, replace_document_container_links,
     update_document_projection_container, upsert_document,
@@ -22,20 +22,24 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, Local
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
+use crate::editing::cancelled_moves::is_cancelled;
 use crate::editing::document_relink_intent::{
     mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
 };
 
 use super::SyncError;
 use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
+use super::cancelled_moves::{placement_needs_fresh_head, settle_cancelled_placement};
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
+use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
-use super::mutations::wire_types::classify_parkable_intent_http_error;
+use super::mutations::wire_types::classify_parkable_move_error;
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -95,23 +99,25 @@ pub(super) fn authorizing_path_refs_for_link_set(
 pub(super) fn target_wrap_from_container_projection(
     container_projection: &Value,
 ) -> Result<VerifiedDocWrapTarget, SyncError> {
-    let leaf_bundle = container_projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let levels = |field: &str| {
+        container_projection
+            .get(field)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let (path, keks) = (levels("path"), levels("containerKeks"));
+    let leaf_bundle = path
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf bundle"))?;
-    let leaf_kek = container_projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
+    let leaf_kek = keks
+        .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf containerKek"))?;
     let state = leaf_bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("container leaf bundle missing state"))?;
     let id = req_field(state, "containerId", "container leaf state")?.to_owned();
     let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
-    let key_public_key =
-        req_field(state, "containerKeyPublicKey", "container leaf state")?.to_owned();
+    let public_key = FolderPublicKey::of_path(path, keks)?;
     let key_epoch_id = req_field(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
     let key_epoch_u64 = leaf_kek
         .get("containerKeyEpoch")
@@ -127,7 +133,7 @@ pub(super) fn target_wrap_from_container_projection(
         manifest_hash,
         key_epoch_id,
         key_epoch,
-        key_public_key,
+        public_key,
     })
 }
 
@@ -317,23 +323,22 @@ where
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
-    let mut links = tearleads_core::canonical::collect_btree_set(
-        targets
-            .iter()
-            .filter(|t| {
-                matches!(
-                    t.operation,
-                    IntentLinkOperation::Link | IntentLinkOperation::Keep
-                )
-            })
-            .map(|t| t.container_id.clone()),
-    );
-    let mut unlinks = tearleads_core::canonical::collect_btree_set(
-        targets
-            .iter()
-            .filter(|t| t.operation == IntentLinkOperation::Unlink)
-            .map(|t| t.container_id.clone()),
-    );
+    if placement_needs_fresh_head(intent, &targets) {
+        exec.remove_verified_doc_projection(&intent.subject_id);
+    }
+    match leave_foreign_document_before_move(exec, storage, rng, client, held, intent, now_iso) {
+        Ok(false) => {}
+        Ok(true) => return Ok(true),
+        Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),
+    }
+    if is_cancelled(intent) {
+        return settle_cancelled_placement(exec, storage, client, held, intent, now_iso);
+    }
+    let folders = |wanted: bool| {
+        let matching = targets.iter().filter(|t| t.operation.is_wanted() == wanted);
+        tearleads_core::canonical::collect_btree_set(matching.map(|t| t.container_id.clone()))
+    };
+    let (mut links, mut unlinks) = (folders(true), folders(false));
     if links.is_empty() && unlinks.is_empty() {
         links.insert(intent.target_container_id.clone());
         if let Some(ref src) = intent.source_container_id
@@ -341,6 +346,11 @@ where
         {
             unlinks.insert(src.clone());
         }
+    }
+    // Earlier versions could store such an entry: the note is to leave the folder that
+    // it is to be in. Nothing is sent, so it also stays where others moved it since.
+    if links.is_empty() {
+        unlinks.remove(&intent.target_container_id);
     }
 
     let mut latest_linked: Option<Vec<String>> = None;
@@ -366,16 +376,9 @@ where
     if intent.replace_linked_containers
         && let Some(ref current) = latest_linked
     {
-        for cid in current {
-            if !links.contains(cid) {
-                unlinks.insert(cid.clone());
-            }
-        }
+        unlinks.extend(current.iter().filter(|cid| !links.contains(*cid)).cloned());
     }
-    for cid in &unlinks {
-        if links.contains(cid) {
-            continue;
-        }
+    for cid in unlinks.difference(&links) {
         if let Err(err) = mutate_document_link_set(
             exec,
             storage,
@@ -420,17 +423,19 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         SyncError::ContainerAuthorAccess(_) => {
             Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
         }
-        _ => classify_parkable_intent_http_error(&err, "write_access_denied"),
+        _ => classify_parkable_move_error(&err, "write_access_denied"),
     };
     let Some((status, code)) = parked else {
         return Err(err);
     };
     let msg = err.to_string();
+    let cancelled = is_cancelled(intent);
     // Reconcile local placement from the verified server head held by this
     // replay turn inside the same CAS savepoint as parking, so a stale refusal
     // whose intent was superseded mid-flight never overwrites a newer local move.
-    let server_linked = exec
-        .get_verified_doc_projection_for_reconcile(&intent.subject_id)
+    let server_linked = (!cancelled)
+        .then(|| exec.get_verified_doc_projection_for_reconcile(&intent.subject_id))
+        .flatten()
         .and_then(|proj| {
             let (links, _, _) = extract_adopted_manifest_meta(proj, "");
             let non_empty: Vec<String> = links.into_iter().filter(|c| !c.is_empty()).collect();
@@ -452,7 +457,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                 now_iso,
             },
         )?;
-        if parked {
+        if parked && !cancelled {
             if let Some(links) = server_linked {
                 let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
                 replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;

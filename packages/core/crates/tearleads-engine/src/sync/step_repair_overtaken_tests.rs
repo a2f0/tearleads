@@ -16,14 +16,17 @@ use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
 
+use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
-use super::mutations::ContainerShareRecipient;
+use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{
-    AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_while,
+    AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_document_while,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
+use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
 
 /// What another lane reads while an answer is on its way.
 #[derive(Clone, Copy)]
@@ -46,19 +49,30 @@ fn repair(
     cites_older: bool,
 ) -> (usize, Repaired) {
     let mut team = Team::new();
-    let carol = team.here.carol.actor();
-    team.lane.register_user_target(carol.target.clone());
-    let above = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
+    let dana = build_device_chain_fixture();
+    pin_fixture_root_identity(&mut team.here.storage, &dana);
+    let devices = read_on_the_page(&dana, false, &mut team.here.storage);
+    let known = team
+        .lane
+        .register_synced_user_chain(&dana.root_sign_pk, &devices);
+    known.unwrap();
+    let target = target_of(&dana);
+    let folder = team.folder_shared_with(BEFORE, "ctr-team");
+    let above = folder.needs_key;
+    let document = team.document_in(&above);
     let rng = &mut SplitMixRng(9);
-    let mut states = vec![folder_in(rng, &above, "ctr-below", &team.alice)];
+    let mut states = vec![folder_in(rng, &folder.current, "ctr-below", &team.alice)];
     for access_level in ["read", "write"] {
         let recipient = ContainerShareRecipient::User {
-            target: &carol.target,
+            target: &target,
             access_level,
         };
         let newest = states.last().unwrap();
         let (next, _) = share_container_to(rng, newest, &team.alice, &recipient, SIGNED_AT);
         states.push(next);
+    }
+    for below in &mut states {
+        *below = rebase_container_writer_projection(below, &above).unwrap();
     }
 
     let (asked, answered) = (Cell::new(0), Cell::new(0));
@@ -79,6 +93,7 @@ fn repair(
         policy_answer(&team.served[state], request)
     };
     let signers = team.lane.signer_public_keys().clone();
+    let author = &team.alice.author;
     let newer = &team.states[AFTER].state_hash;
     let mut left = overtaken.iter().peekable();
     let meanwhile = |storage: &mut NativeSqliteConnection, lane: &mut DefaultSyncLaneExecutor| {
@@ -87,8 +102,8 @@ fn repair(
         };
         match *read {
             Reads::Below(state) => {
-                let none = StringMap::new();
-                accept_container_projection(storage, &states[state], &signers, &none, SIGNED_AT)
+                let (folder, none) = (&states[state], StringMap::new());
+                accept_container_projection(storage, folder, author, &signers, &none, SIGNED_AT)
                     .unwrap();
             }
             Reads::Group(version) => {
@@ -113,7 +128,8 @@ fn repair(
         needs_a_key_below(body)
     };
     let storage = &mut team.here.storage;
-    let done = repair_while(&mut team.lane, storage, &above, reads, writes, meanwhile);
+    let lane = &mut team.lane;
+    let done = repair_document_while(lane, storage, document, &above, reads, writes, meanwhile);
     (asked.get(), done)
 }
 
@@ -135,6 +151,18 @@ fn a_group_may_be_overtaken_after_the_folder_below_was() {
     let (asked, done) = repair(&[0, 1, 1], &[BEFORE, AFTER], &overtaken, false);
     assert_eq!((asked, done.group_reads()), (3, 2), "{:?}", done.result);
     assert_eq!(done.cited(), [3, 4, 4]);
+}
+
+/// Another change comes with each answer. The group is read twice at most, and then the
+/// repair waits for the next pass: the server was not at fault.
+#[test]
+fn a_group_may_be_overtaken_each_time_that_it_is_read() {
+    let overtaken = [(0, GROUP), (1, GROUP), (2, Reads::Group(5))];
+    let (_, done) = repair(&[0], &[BEFORE, AFTER], &overtaken, false);
+    assert_eq!(done.group_reads(), 2, "{:?}", done.result);
+    assert_eq!(done.writes.len(), 0, "{:?}", done.result);
+    let waits = matches!(done.result, Err(SyncError::RecipientBehind(_)));
+    assert!(waits, "{:?}", done.result);
 }
 
 /// The server refuses the rekey because the group is newer. That state is overtaken

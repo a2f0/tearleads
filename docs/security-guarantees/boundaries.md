@@ -105,8 +105,25 @@ transparency log.
 
 - **Observed vs. anchored pins:** Access-event and document-writer signer
   lookups, and members of verified policies, pin on first sight (`observed`),
-  which cannot authenticate a stranger's keys. Policy signers are resolved
-  before signatures are checked, so a refused policy pins none of them.
+  which cannot authenticate a stranger's keys. Policy signers are held in
+  memory until their policy is verified and retained alongside an accepted
+  projection or recipient refresh, so a refused or unreferenced policy pins
+  none of them. Unpinned policy signers are compared against the
+  `identityBundleFingerprint` committed in the authorizing prior policy state
+  or cited `Admins` projection before the policy is accepted. The sync also
+  pins the signers of a folder or document projection only once it has accepted
+  the projection, and only those whose signatures that took.
+- **No invented signer under a known name:** Before the sync pins a signer of a
+  folder or document projection, it compares the identity with everything that
+  others have signed about that user in the folder states that the projection
+  rests on: the state of their devices if a folder is shared with them, and the
+  `identityBundleFingerprint` of their member entry if it is shared with their
+  group
+  ([`vouched_users.rs`](../../packages/core/crates/tearleads-engine/src/sync/vouched_users.rs)).
+  If something differs, or nobody names the signer, the projection is refused, no
+  identity is pinned, and no key or text is sent. Nobody can have named whoever
+  made a root folder before that. The sync accepts that identity on first sight,
+  unless a later state of somebody else contradicts it.
 - **Identity links & roster vouching:** An independently exchanged
   [identity link](../developer/client-sdk/trusted-user-identity.md#identity-links)
   binds the service, user ID, algorithms, and both keys. Adding a contact,
@@ -131,10 +148,16 @@ transparency log.
   If they differ, nothing is signed or sent, the error names the user, and the app
   records a security incident. This also catches a wrong pin from an earlier
   answer. Such a pin is never replaced: until the local data is reset, the client
-  gives that group no new key while the user is a member. Folders shared with a
-  user directly are not covered yet: the signed folder state cites the state of
-  the user's devices, but the client does not compare that with the identity it
-  has pinned before it wraps a later key of the folder.
+  gives that group no new key while the user is a member.
+- **Folders shared with a user directly:** The signed folder state cites a state
+  of the user's devices. Before the sync renews a folder's key, it compares that
+  state with the devices it has read for the user, also if the identity is pinned
+  already
+  ([`named_identity.rs`](../../packages/core/crates/tearleads-engine/src/sync/named_identity.rs)).
+  If the devices never had that state, no key is made, an identity that is not
+  pinned yet stays unpinned, and a security incident names the user. Shares,
+  moves, and other changes that wrap a folder's key do not make this comparison
+  yet.
 - **Explicit trust boundaries:** Roster vouching trusts every vouching
   administrator — a careless or malicious authenticated admin can introduce a
   false binding that later admissions trust. Chain admission neither upgrades
@@ -182,6 +205,25 @@ the principal and granted containers, leaving old keys no forward bridge:
   refused as a rollback (benign because tombstoned groups cannot be
   re-granted). Organizations cannot receive container grants, reserved groups
   provide broad access, and all grants stay in-organization.
+
+### A Deleted Folder Is The Server's Word
+
+Deleting a folder is not a signed event, and a group's signed policy keeps the
+grant of a deleted folder. A key change leaves out a granted folder that the
+server reports as `container_not_found`, or nobody could leave the group any
+more. Any other failure stops the change, and so does a folder that the server
+still serves inside the deleted one. The user sees which folders were left out.
+An honest API refuses a commit that leaves out a folder it still has.
+
+- **What a dishonest server can do:** hide a live folder during a removal, so
+  that it keeps the key the removed member has, and show it again later. The
+  removed member can then read what is written there by a device that has not
+  heard of the group's new key. The server can also cause that by withholding the
+  group's new state.
+- **What it cannot do:** have a device write there that knows the group's new
+  key. That device first gives the folder a new key, which needs access to it, and
+  records a security incident. A folder that an honest server lost and restored
+  from a backup becomes usable again the same way.
 
 ### Transparency Requires A Pinned View Or Witnessing
 
@@ -344,9 +386,12 @@ this guarantee.
 
 If the client has never pinned or independently verified a user's signing key,
 a compromised server can return a fake signing key and a fake policy chain that
-is internally consistent with that fake key.
+is internally consistent with that fake key. For the signers of folders and
+documents, the sync detects this if an authentic folder state that somebody else
+signed names the user.
 
-Result: not reliably detected without prior trust in the identity key binding.
+Result: otherwise not reliably detected without prior trust in the identity key
+binding.
 
 ### Co-Linked Container Public Manifests
 

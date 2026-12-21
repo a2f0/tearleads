@@ -209,13 +209,15 @@ fn a_document_only_listed_in_trash_is_kept_while_the_rest_is_purged() {
 #[test]
 fn a_folder_whose_signed_path_is_not_in_a_signed_trash_keeps_its_documents() {
     let elsewhere = ("20000000-0000-4000-8000-000000000059", true);
-    for signed_trash in [elsewhere, LISTED_AS_TRASH] {
+    // The head of a folder that is only listed as the Trash takes that role from it.
+    // Nothing is in a Trash then, and the rest of the run leaves everything alone.
+    for (signed_trash, kept, unlinked) in [(elsewhere, 1, 1), (LISTED_AS_TRASH, 2, 0)] {
         let links: [&[&str]; 2] = [&[CHILD, KEEP], &[CHILD]];
         let (host, data, ops) = empty_trash_of(links, signed_trash, None);
         assert_eq!(ops, Vec::<String>::new());
         assert_eq!(data["purgedDocumentCount"], 0);
-        assert_eq!(data["keptDocumentCount"], 1);
-        assert_eq!(data["unlinkedDocumentCount"], 1);
+        assert_eq!(data["keptDocumentCount"], kept);
+        assert_eq!(data["unlinkedDocumentCount"], unlinked);
         assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
         assert_eq!(local_folders(&host, ONLY), [CHILD]);
     }
@@ -342,7 +344,7 @@ fn a_document_that_stays_in_a_selected_folder_is_not_reported_as_taken_out() {
 }
 
 /// Starts `command`, makes `edit` while it waits for the server, and finishes it.
-fn purge_with_a_move_meanwhile(
+pub(crate) fn purge_with_a_move_meanwhile(
     (command, input): (&str, &Value),
     signed_trash: (&str, bool),
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
@@ -361,7 +363,7 @@ fn purge_with_a_move_meanwhile(
 
 pub(crate) const HOME: &str = "20000000-0000-4000-8000-0000000000a2";
 
-fn show_only_in(host: &NativeCallbackHost, folder: &str) {
+pub(crate) fn show_only_in(host: &NativeCallbackHost, folder: &str) {
     let mut storage = HostStoragePort::new(host);
     let at = "2026-04-07T00:00:00.000Z";
     replace_document_container_links(&mut storage, ONLY, &[folder], at).unwrap();
@@ -387,20 +389,6 @@ fn a_folder_keeps_its_documents_where_this_and_another_device_moved_it_meanwhile
         });
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["purgedDocumentCount"], 0);
-}
-
-#[test]
-fn a_folder_that_only_this_device_moved_meanwhile_keeps_its_documents() {
-    for (selected, kept) in [(PARENT, json!([CHILD, PARENT])), (CHILD, json!([CHILD]))] {
-        let input = json!({ "containerId": selected });
-        let command = ("purgeContainer", &input);
-        let (data, ops) = purge_with_a_move_meanwhile(command, SIGNED_TRASH, |host, state| {
-            upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
-        });
-        assert_eq!(ops, Vec::<String>::new());
-        assert_eq!(data["purgedDocumentCount"], 0);
-        assert_eq!(data["keptContainerIds"], kept);
-    }
 }
 
 #[test]

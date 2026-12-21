@@ -1,9 +1,11 @@
 //! The containers a group commit has to rewrite: which grants they come from,
 //! and every group policy and key their new key wraps are built with.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_set};
 
 use super::group_commit::{GroupCommitChange, GroupCommitInput};
 use super::group_commit_directory::add_directory_groups;
@@ -17,6 +19,7 @@ use super::policy_snapshot::{
 };
 use crate::sync::SyncError;
 use crate::sync::mutations::{CallerUnwrapKeys, GroupPrincipalPolicyRef};
+use crate::sync::recipient_checkpoints::extract_member_identities;
 
 /// The Members enrolment that a commit carries beside its group.
 #[derive(Debug, Clone)]
@@ -27,9 +30,8 @@ pub struct MemberEnrolment {
     pub grants: Vec<PrincipalGrantEntry>,
     /// Whether enrolling the user rotated the Members key.
     pub key_rotated: bool,
-    /// The committed group as it stands before the commit. The server applies
-    /// the enrolment first, so its containers still name this head.
-    pub group_before_commit: GroupPrincipalPolicyRef,
+    /// Members as it stands before the commit.
+    pub before_commit: GroupPrincipalPolicyRef,
 }
 
 /// How a commit changes the containers its groups can open.
@@ -41,6 +43,12 @@ pub struct GrantedContainers {
     pub key_rotated: bool,
     /// The container the group loses access to.
     pub revoked_container_id: Option<String>,
+    /// The containers that the commit leaves out if they were deleted: those that a
+    /// group could open before it, except the one it is about.
+    pub may_be_deleted: BTreeSet<String>,
+    /// The committed group as it stands before the commit. The server applies the
+    /// enrolment first, so its containers still name this head.
+    pub group_before_commit: GroupPrincipalPolicyRef,
     /// The Members enrolment, if the commit has one.
     pub member: Option<MemberEnrolment>,
     /// Every group in the directory as it stands after the commit.
@@ -53,6 +61,24 @@ pub struct GrantedContainers {
 pub(super) struct GroupSuccessor {
     pub(super) current: CachedPolicy,
     pub(super) next: SignedPrincipalPolicyOutput,
+}
+
+impl GrantedContainers {
+    /// Whether the first change that the commit makes to the folder gives it a new key.
+    /// The enrolment is applied first. Taking a folder away from the group always changes
+    /// the group's key.
+    #[must_use]
+    pub fn rotates(&self, container_id: &str) -> bool {
+        let lists = |grants: &[PrincipalGrantEntry]| {
+            grants
+                .iter()
+                .any(|grant| grant.container_id == container_id)
+        };
+        match &self.member {
+            Some(member) if lists(&member.grants) => member.key_rotated,
+            _ => self.key_rotated && lists(&self.grants),
+        }
+    }
 }
 
 impl GroupSuccessor {
@@ -82,6 +108,9 @@ impl GroupSuccessor {
                 head: &self.next.head,
                 encapsulation_public_key,
                 member_user_ids: &member_user_ids,
+                member_identities: extract_member_identities(
+                    self.next.request_json.get("projection"),
+                ),
             }),
         ))
     }
@@ -105,6 +134,14 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
     if grants.is_empty() && enrolled.is_none_or(|m| m.current.snapshot.grants.is_empty()) {
         return Ok(None);
     }
+    let current = std::iter::once(group).chain(enrolled);
+    let granted = current.flat_map(|successor| &successor.current.snapshot.grants);
+    let mut may_be_deleted = collect_btree_set(granted.map(|grant| grant.container_id.clone()));
+    if let GroupCommitChange::SetGrant(PrincipalGrantEntry { container_id, .. })
+    | GroupCommitChange::RevokeGrant { container_id } = change
+    {
+        let _ = may_be_deleted.remove(container_id);
+    }
     let mut group_policies = StringMap::new();
     let mut caller_keys = input.caller_keys.clone();
     for successor in std::iter::once(group).chain(enrolled) {
@@ -120,11 +157,13 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
             GroupCommitChange::RevokeGrant { container_id } => Some(container_id.clone()),
             _ => None,
         },
+        may_be_deleted,
+        group_before_commit: build_group_policy_ref(&group.current.summary, None),
         member: enrolled.map(|members| MemberEnrolment {
             group_id: members.next.head.principal_id.clone(),
             grants: members.current.snapshot.grants.clone(),
             key_rotated: members.key_rotated(),
-            group_before_commit: build_group_policy_ref(&group.current.summary, None),
+            before_commit: build_group_policy_ref(&members.current.summary, None),
         }),
         group_policies,
         caller_keys,

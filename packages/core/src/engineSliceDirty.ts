@@ -23,6 +23,8 @@ export interface DirtySliceSaveHints {
   readonly metadataUpdated?: boolean | undefined;
   /** For `applyDocumentSessionEdit`: `false` for `stageOnly` / `markRelinkedElsewhere`. */
   readonly persisted?: boolean | undefined;
+  /** For `applyDocumentSessionEdit`: `true` when `baseVersion` did not match and nothing changed. */
+  readonly overtaken?: boolean | undefined;
   /** For `runIndexBackfillBatch`: explicit override, or derived from processed/pruned counts. */
   readonly backfillChanged?: boolean | undefined;
   readonly processedDocuments?: number | undefined;
@@ -110,16 +112,6 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   deleteBlob: ["blobs"],
   deleteBlobThumbnail: ["explorer", "document-session"],
   deleteContainer: CONTAINER_PURGE_SLICES,
-  deleteContainers: [
-    "explorer",
-    "document-session",
-    "favorites",
-    "contacts",
-    "org-manager",
-    "sync-queues",
-    "system-monitor",
-    "containers",
-  ],
   deleteDocument: [
     "explorer",
     "document-session",
@@ -138,13 +130,6 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   purgeContainer: CONTAINER_PURGE_SLICES,
   purgeDocument: CONTAINER_PURGE_SLICES,
   recordBlobThumbnail: ["explorer", "document-session"],
-  recordContainerTombstone: [
-    "explorer",
-    "favorites",
-    "org-manager",
-    "system-monitor",
-    "containers",
-  ],
   relinkDocument: [
     "explorer",
     "document-session",
@@ -169,13 +154,6 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "favorites",
     "sync-queues",
     "system-monitor",
-  ],
-  setDocumentContainerLinks: [
-    "explorer",
-    "document-session",
-    "favorites",
-    "contacts",
-    "documents",
   ],
   setIdentityAccountBinding: ["runtime", "system-monitor"],
   setOrgSyncPause: ["runtime", "org-manager", "sync-queues", "system-monitor"],
@@ -278,6 +256,15 @@ const CONDITIONAL_DIRTY_SLICES: Readonly<
   },
 };
 
+function dirtySlicesForSessionEdit(
+  saveHints?: DirtySliceSaveHints,
+): ReadonlyArray<string> {
+  if (saveHints?.overtaken === true) return [];
+  return saveHints?.persisted === false
+    ? ["document-session"]
+    : dirtySlicesForSaveDocument(saveHints);
+}
+
 /**
  * Computes canonical {@link EngineSliceId} keys (plus backward-compatible
  * coarse tokens `"containers"`, `"documents"`, `"blobs"`) invalidated by a
@@ -307,9 +294,7 @@ export function dirtyEngineSlicesForMethod(
         ? dirtySlicesForSaveDocument(saveHints)
         : [];
     case "applyDocumentSessionEdit":
-      return saveHints?.persisted === false
-        ? ["document-session"]
-        : dirtySlicesForSaveDocument(saveHints);
+      return dirtySlicesForSessionEdit(saveHints);
     case "ensureSystemContainer":
       return dirtySlicesForEnsureSystemContainer(saveHints);
     case "runIndexBackfillBatch":

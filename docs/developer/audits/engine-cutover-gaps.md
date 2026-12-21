@@ -21,8 +21,7 @@ afterwards. **Read** means it comes from the code alone.
   Trash ([14](#14-the-listing-says-which-folder-is-trash)). With the same
   listings a dishonest server can put a folder back into an organization it left
   ([17](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again)),
-  or bring back a folder the user lost
-  ([18](engine-uncalled-functions.md#a-folder-comes-back-without-proof)).
+  or bring back a folder the user lost (18, fixed since).
   Removed devices keep their keys
   ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody checks who
   signed a leave request ([16](#16-leave-requests-are-not-checked)).
@@ -30,7 +29,8 @@ afterwards. **Read** means it comes from the code alone.
   Trash" on a device that has not heard that the note's folder left Trash
   ([1](#1-folder-listings-are-believed)).
 - Three leave a user stuck: a group member who cannot be removed
-  ([3](#3-a-deleted-folder-blocks-group-changes)), an edit that never shows
+  ([3](#3-a-deleted-folder-blocks-group-changes), fixed since), an edit that
+  never shows
   ([4](#4-an-edit-listed-before-a-restart-is-never-read), fixed since), and a
   refused move that Retry cannot send
   ([7](#7-a-refused-move-is-never-sent-again)).
@@ -42,8 +42,8 @@ afterwards. **Read** means it comes from the code alone.
 | # | Lost | Evidence | Owner |
 | --- | --- | --- | --- |
 | 1 | Checking folder listings against the signed head | Run | B12, design approved; Team A for the purge, in `fix/purge-placement-check` |
-| 2 | Key rotation after a device removal | Run, see the sign-in audit | B7b, the personal organization first; shared ones after Team A's `fix/new-organization-current-key-stack` |
-| 3 | Changing a group after its folder was deleted | Run | Team A |
+| 2 | Key rotation after a device removal | Run, see the sign-in audit | Fixed by B7b, [#4134](https://github.com/a2f0/tearleads/pull/4134) for the personal organization; shared ones by a daily look |
+| 3 | Changing a group after its folder was deleted | Run | Fixed by Team A, `fix/deleted-folders-on-folder-keys` |
 | 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | Fixed by B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
 | 5 | Catching up while the live connection is down | Run | Team A (B16) |
 | 6 | Changing an organization from a paired install | Read | Team A, `fix/enrolled-device-org-signer` |
@@ -53,14 +53,14 @@ afterwards. **Read** means it comes from the code alone.
 | 10 | Telling the app that billing blocks sync | Read | B11 |
 | 11 | Leaving rejected updates out of attribution | Run | B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
-| 13 | Smaller ones | Read | see the entry |
-| 14 | Checking a listed folder's role and name | Run | B17 |
+| 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
+| 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
-| 18 | [Checking a folder that comes back](engine-uncalled-functions.md#a-folder-comes-back-without-proof) | Read | Team B, after B17 |
+| 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
 | 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
-| 20 | Restoring a store subscription | Read | B19 |
+| 20 | Restoring a store subscription | Read | Fixed by B19 |
 
 Three more are covered by work already under way, and are not described below:
 
@@ -137,22 +137,19 @@ caller back in place, the engine's own rotation
 ([`shared_org_rotation.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs))
 showed five faults:
 
-- **Only a sole signer can rotate.** Run: a second administrator, with everybody's
-  identity pinned, fails with `missing_dependency`, and the engine records a
-  security incident although the server is honest.
-- **A deleted folder stops its group.** Run, see entry 3.
-- **A failed read counts as nothing to do.** Run: after one `503` for a member's
-  key, nothing was tried again in 61 seconds.
-- **About 62 members are the limit.** Read: each member costs one request, and a
-  workflow may send 64 (`MAX_REMOTE_WORKFLOW_STEPS`).
-- **A member this install never verified stops it.** Run, in a personal
-  organization as well: the rotation ends with "missing trusted identity pin for
-  member"
-  ([`personal_org_rotation_trust.rs:198`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_trust.rs)),
-  the group stays at epoch 1, and no incident is recorded. Sharing a folder asks
-  the signed member list in that case (`verifyRosterRecipient`).
+- **Only a sole signer could rotate.** Fixed: a second administrator with pinned
+  identities no longer fails with `missing_dependency`.
+- **A deleted folder stops its group.** Run, fixed since, see entry 3.
+- **A failed read counted as nothing to do.** Fixed: a `503` on a member's key
+  is now retried.
+- **About 62 members were the limit.** Fixed: a look spans several workflows
+  rather than hitting the 64-step cap (`MAX_REMOTE_WORKFLOW_STEPS`).
+- **A member this install never verified stops it.** Fixed for shared
+  organizations, which ask the signed member list (`verifyRosterRecipient`);
+  personal ones still stop (`personal_org_rotation_trust.rs`).
 
-**Fix:** under way as B7b, for the personal organization first.
+**Fix:** done, apart from the deleted folder; see
+[when it runs](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device).
 
 ### 3. A deleted folder blocks group changes
 
@@ -177,14 +174,14 @@ key and bring it back afterwards. The table is still there
 (`is_principal_grant_retired`,
 [`org_anchors.rs:102`](../../../packages/core/crates/tearleads-client/src/repos/org_anchors.rs)).
 
-That missing check cannot be used against anyone while the engine fails instead
-of skipping. It can once the engine skips.
-
-**Fix:** skip the folder, record it, and refuse its later heads, in one change.
-The table's present writer
-([`commands_remote_org_groups.rs:356`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_groups.rs))
-records folders whose grant was revoked. Those still exist, so they must not
-feed the check.
+**Fixed:** the engine skips a folder that the server reports as deleted, and
+tells the user which. It does not look the folder up in that table, whose writer
+records revoked grants of folders that still exist. It compares keys instead: a
+folder whose key is older than its group's gets a new one before a device writes
+to it, and the device records a security incident
+([`stale_levels.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs)).
+What a dishonest server can still do is in
+[Security boundaries](../../security-guarantees/boundaries.md#a-deleted-folder-is-the-servers-word).
 
 ### 4. An edit listed before a restart is never read
 
@@ -337,11 +334,16 @@ name it are deleted.
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
 | Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | Read it from the engine |
 | The names of custom groups while offline. They are kept in memory only ([`engineGroupNameHydration.ts:22`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts)), and `save_org_group_display_names` ([`org_read_model.rs:241`](../../../packages/core/crates/tearleads-client/src/repos/org_read_model.rs)) has no caller | After a restart without a network, the group is called "Group name unavailable" | Save the names. Team B, late |
-| Sending an imported picture, PDF, audio, video or other binary file. Its first edit is held back until the file is attached, and nothing looks for such documents at start (`list_deferred_tail_document_scopes`, [`documents.rs:243`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs)) | If the app closes while such a file is being imported, the document stays on the device, unsent and not listed as unsynced. Attaching a file or changing a field sends it; by reading, changing its text does not | Team B, early. List them in `select_local_document_create` ([`sync_intent_eligible.rs:364`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs)) |
+| Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The stored bytes stay on the device for good | Record the document and the key before the bytes are written, and say in the document that it has no file |
 | Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | Team A. Call `recite_held_pinned_descendants` there too |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
 
 ### 14. The listing says which folder is Trash
+
+**Fixed.** A listed role or name counts only if the folder's signed head has it
+([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs)).
+A false role stored before the fix stays until the folder is next verified; B17's
+second part covers that. The rest describes `3bc45ccf7`.
 
 A folder's signed head names its parent, its role (Trash, Contacts and so on)
 and the document that holds its name. Before, the client checked a listed folder
@@ -369,9 +371,6 @@ What a dishonest server gains, without any security incident on the device:
 
 Whether the server can show the name of *another* folder is not answered yet. In
 the run, the swapped document never reached the client.
-
-**Fix:** count a listed role or name document only when the signed head of the
-folder confirms it. B17.
 
 ### 15. The listing sets a folder's access level
 
@@ -421,19 +420,18 @@ as the old client did, so that both ways a directory arrives are covered. B18.
 ### 20. A store subscription cannot be restored
 
 A user who bought a subscription in the App Store or Play Store and starts over
-with a new identity can move it to a new organization. Both steps now throw
-([`engineShellSession.ts:136`](../../../packages/client-sdk/src/client/session/engineShellSession.ts)
-and `:210`), while Billing still offers the button
-([`useRestoreOrganizationWiring.ts:22`](../../../packages/app/src/mini-apps/org-manager/billing/useRestoreOrganizationWiring.ts)).
-The store does not sell the product twice, so the user has paid and gets
-nothing. Moving a subscription to the replacement of a purged organization is a
-different path and is not affected. Pull request #3975 put the two stubs in.
-[Local keyring](../client-sdk/local-keyring.md) and
-[RevenueCat billing](../billing/revenuecat-billing.md) still promise the
-restore.
+with a new identity can move it to a new organization. Both steps threw in
+[`engineShellSession.ts`](../../../packages/client-sdk/src/client/session/engineShellSession.ts),
+while Billing still offered the button
+([`useRestoreOrganizationWiring.ts`](../../../packages/app/src/mini-apps/org-manager/billing/useRestoreOrganizationWiring.ts)).
+The store does not sell the product twice, so the user paid and got nothing.
+Moving a subscription to a purged organization's replacement was not affected.
+PR #3975 put the two stubs in.
 
-**Fix:** create the organization through the engine, which can already do it for
-a normal new organization. B19. The
+**Fixed** since: [`prepareStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
+provisions the destination with `nativeSubscriptionRestore: true` and keeps the
+attempt until claim and activation succeed; [`completeStoreRestoreOrganization`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgProvision.ts)
+then forgets it, and the throwing stubs were removed. The
 [list](engine-uncalled-functions.md#session-methods-that-throw) has every other
 method that throws.
 
@@ -445,7 +443,6 @@ These are the jobs it does that the app does not, or does elsewhere.
 
 | The harness | The app |
 | --- | --- |
-| Rotates shared organizations and retries the personal rotation ([`engineDeviceOrgFacade.ts:61`](../../../packages/bob-and-alice/src/harness/engineDeviceOrgFacade.ts), [`engineDeviceAuthFacade.ts:74`](../../../packages/bob-and-alice/src/harness/engineDeviceAuthFacade.ts)) | Nothing. Entry 2 |
 | Fills in the device's signer ([`engineDeviceSecondaryFacades.ts:167`](../../../packages/bob-and-alice/src/harness/engineDeviceSecondaryFacades.ts)) | Nothing. Entry 6 |
 | Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Nothing. Entry 8 |
 | Leaves rejected updates out of attribution ([`engineDeviceAttribution.ts:37`](../../../packages/bob-and-alice/src/harness/engineDeviceAttribution.ts)) | Nothing. Entry 11 |

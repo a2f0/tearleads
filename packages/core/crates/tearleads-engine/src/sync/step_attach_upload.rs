@@ -10,11 +10,14 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::attachments::{
     AttachmentAccessMaterial, MAX_DOCUMENT_VERSION_REFRESHES, PreparedBindEnvelope,
     is_multipart_stage_replaceable, parse_document_attachments_list, parse_multipart_stage,
 };
+use super::folder_key_currency::assert_linked_folder_keys_current;
+use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_attach_bind::{
     BindPostOutcome, settle_adopt_bindings_response, settle_bind_post_response,
     verify_grant_and_build_put, verify_part_put_etag,
@@ -35,6 +38,8 @@ use super::{SyncError, validate_path_segment};
 pub(super) struct UploadPendingOutcome {
     pub(super) doc_projection: Value,
     pub(super) access: AttachmentAccessMaterial,
+    /// Whether a move made meanwhile keeps back what was added since.
+    pub(super) outgoing: OutgoingWrites,
 }
 
 pub(super) enum UploadPhase {
@@ -193,17 +198,33 @@ impl UploadPendingAttachmentsStep {
         }
     }
 
+    fn finished(&mut self, outgoing: OutgoingWrites) -> SyncStepProgress<UploadPendingOutcome> {
+        SyncStepProgress::Done(UploadPendingOutcome {
+            doc_projection: std::mem::take(&mut self.doc_projection),
+            access: self.access.clone(),
+            outgoing,
+        })
+    }
+
     fn step_start_round<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         let pending_rows = list_pending_attachments(deps.storage, &self.local_id)?;
         if pending_rows.is_empty() {
-            return Ok(Some(SyncStepProgress::Done(UploadPendingOutcome {
-                doc_projection: std::mem::take(&mut self.doc_projection),
-                access: self.access.clone(),
-            })));
+            return Ok(Some(self.finished(OutgoingWrites::Send)));
         }
+        // Asked in every round, since each reads the list of files again.
+        let outgoing = OutgoingWrites::Send.after_document_moves(
+            deps.storage,
+            &self.local_id,
+            &self.document_id,
+        )?;
+        if outgoing != OutgoingWrites::Send {
+            return Ok(Some(self.finished(outgoing)));
+        }
+        // Before any file is sent, as its key could not be wrapped afterwards.
+        self.assert_folder_keys_current(deps)?;
         let app_kind = deps.exec.default_app_kind();
         let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
         let recorded = tearleads_core::canonical::collect_btree_set(restore_attachment_slots(
@@ -238,16 +259,23 @@ impl UploadPendingAttachmentsStep {
         Ok(Some(SyncStepProgress::NeedHttp(req)))
     }
 
+    /// Refuses to go on, until the next pass, if the key of a folder is outdated.
+    fn assert_folder_keys_current<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<(), SyncError> {
+        let groups = deps.exec.group_policies();
+        let stale = StaleDocumentFolders::of(deps.storage, &self.doc_projection, groups)?;
+        assert_linked_folder_keys_current(&self.doc_projection, stale)
+    }
+
     fn step_next_pending<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         let Some(pending) = self.pending_queue.pop_front() else {
             if !self.need_doc_sync_retry {
-                return Ok(Some(SyncStepProgress::Done(UploadPendingOutcome {
-                    doc_projection: std::mem::take(&mut self.doc_projection),
-                    access: self.access.clone(),
-                })));
+                return Ok(Some(self.finished(OutgoingWrites::Send)));
             }
             if self.version_round >= MAX_DOCUMENT_VERSION_REFRESHES {
                 return Err(SyncError::Protocol(format!(
@@ -387,6 +415,8 @@ impl UploadPendingAttachmentsStep {
                 Ok(None)
             }
             UploadPhase::StartBind { mut active } => {
+                // The document and its groups may have been read again meanwhile.
+                self.assert_folder_keys_current(deps)?;
                 let (req, prepared) =
                     build_signed_bind_http_request(deps, &self.document_id, &mut active)?;
                 self.phase = UploadPhase::AwaitBindPost {

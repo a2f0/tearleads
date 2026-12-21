@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-pub use super::org_read_model_apply::apply_org_read_model_response;
+pub use super::org_read_model_apply::{
+    apply_org_read_model_response, load_org_read_model_requester,
+};
 pub use super::org_read_model_denials::{
     clear_org_presentation_denial, has_org_presentation_denial, record_org_presentation_denials,
 };

@@ -26,20 +26,29 @@ import {
   getExplorerUploadsSummaryLabel,
   getExplorerWriteQueueSummaryLabel,
 } from "../../labels";
+import { resolveWriteQueueEntryCapabilities } from "../../shared/syncAttentionPresentation";
 import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
 import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import {
+  WriteQueueConfirmDialog,
+  type WriteQueueConfirmMode,
+  type WriteQueueDiscardMode,
+} from "../sync/ExplorerWriteQueueConfirmDialog";
+import {
   ExplorerWriteQueueEntryView,
   WriteQueueBlockers,
-  WriteQueueDiscardConfirmDialog,
-  type WriteQueueDiscardMode,
   WriteQueueLoadError,
 } from "../sync/ExplorerWriteQueueViews";
 import {
   useWriteQueueActions,
   type WriteQueueActions,
 } from "../sync/useWriteQueueActions";
-import { countWriteQueueWrites } from "../sync/writeQueueItems";
+import {
+  countWriteQueueWrites,
+  getMoveReturnPath,
+  getWriteQueueItemKey,
+  getWriteQueueItemName,
+} from "../sync/writeQueueItems";
 import { ExplorerOutgoingTable } from "./ExplorerOutgoingTable";
 import {
   deriveOutgoingRows,
@@ -122,15 +131,46 @@ function OutgoingEmptyMessage(params: {
   );
 }
 
-interface DiscardRequest {
+interface ConfirmRequest {
   readonly item: PendingWriteQueueItem;
-  readonly mode: WriteQueueDiscardMode;
+  readonly mode: WriteQueueConfirmMode;
 }
 
-function useOutgoingDiscardExecution(params: ExplorerOutgoingViewProps) {
+function canCancelMove(item: PendingWriteQueueItem): boolean {
+  const caps = resolveWriteQueueEntryCapabilities({
+    billingBlocked: false,
+    item,
+  });
+  return caps.canCancelDocumentMove || caps.canCancelContainerMove;
+}
+
+/**
+ * The open question. One about a move shows the entry as it is now, and closes
+ * when that move has ended.
+ */
+function useOutgoingConfirmRequest(
+  writes: ReadonlyArray<PendingWriteQueueItem>,
+) {
+  const [request, setRequest] = useState<ConfirmRequest | null>(null);
+  if (request?.mode !== "cancel-move") return [request, setRequest] as const;
+  const key = getWriteQueueItemKey(request.item);
+  const item = writes.find((write) => getWriteQueueItemKey(write) === key);
+  if (item && canCancelMove(item)) {
+    return [{ ...request, item }, setRequest] as const;
+  }
+  setRequest(null);
+  return [null, setRequest] as const;
+}
+
+function useOutgoingConfirmExecution(params: ExplorerOutgoingViewProps) {
   const { discardPendingWrites, recoveryActions } = params;
+  const cancelMove = useOutgoingCancelMove(recoveryActions);
   return useCallback(
-    (request: DiscardRequest) => {
+    (request: ConfirmRequest) => {
+      if (request.mode === "cancel-move") {
+        cancelMove(request.item);
+        return;
+      }
       if (request.mode === "local-copy") {
         if (!recoveryActions) return;
         void recoveryActions.discardLocalDocument(
@@ -148,7 +188,7 @@ function useOutgoingDiscardExecution(params: ExplorerOutgoingViewProps) {
       }
       discardPendingWrites(request.item);
     },
-    [discardPendingWrites, recoveryActions],
+    [cancelMove, discardPendingWrites, recoveryActions],
   );
 }
 
@@ -271,17 +311,22 @@ function ExplorerOutgoingList(
 
 /** The Outgoing tab's content, from what its panel read. */
 export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
-  const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(
-    null,
+  const [confirmRequest, setConfirmRequest] = useOutgoingConfirmRequest(
+    params.writes,
   );
-  const executeDiscard = useOutgoingDiscardExecution(params);
-  const cancelMove = useOutgoingCancelMove(params.recoveryActions);
+  const executeConfirmed = useOutgoingConfirmExecution(params);
+  const requestCancelMove = useCallback(
+    (item: PendingWriteQueueItem) =>
+      setConfirmRequest({ item, mode: "cancel-move" }),
+    [setConfirmRequest],
+  );
+  const onCancelMove = params.recoveryActions ? requestCancelMove : undefined;
   const requestDiscard = useCallback(
     (
       item: PendingWriteQueueItem,
       mode: WriteQueueDiscardMode = "local-edits",
-    ) => setDiscardRequest({ item, mode }),
-    [],
+    ) => setConfirmRequest({ item, mode }),
+    [setConfirmRequest],
   );
 
   return (
@@ -289,13 +334,13 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
       {params.selectedEntryKey === null ? (
         <ExplorerOutgoingList
           {...params}
-          onCancelMove={params.recoveryActions ? cancelMove : undefined}
+          onCancelMove={onCancelMove}
           onRequestDiscard={requestDiscard}
         />
       ) : (
         <ExplorerWriteQueueEntryView
           actions={{
-            cancelMove: params.recoveryActions ? cancelMove : undefined,
+            cancelMove: onCancelMove,
             canDiscardRecoveryObjects: Boolean(params.recoveryActions),
             openBilling: params.recoveryActions?.openBillingSettings,
             openContainerInfoRoute: params.openContainerInfoRoute,
@@ -319,15 +364,20 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
           snapshot={params.snapshot}
         />
       )}
-      {discardRequest ? (
-        <WriteQueueDiscardConfirmDialog
-          item={discardRequest.item}
-          mode={discardRequest.mode}
-          onCancel={() => setDiscardRequest(null)}
+      {confirmRequest ? (
+        <WriteQueueConfirmDialog
+          mode={confirmRequest.mode}
+          name={getWriteQueueItemName(confirmRequest.item)}
+          returnPath={getMoveReturnPath(
+            params.nodes,
+            confirmRequest.item.operations.find(({ kind }) => kind === "move")
+              ?.returnContainerId,
+          )}
+          onCancel={() => setConfirmRequest(null)}
           onConfirm={() => {
-            const current = discardRequest;
-            setDiscardRequest(null);
-            executeDiscard(current);
+            const current = confirmRequest;
+            setConfirmRequest(null);
+            executeConfirmed(current);
           }}
         />
       ) : null}
