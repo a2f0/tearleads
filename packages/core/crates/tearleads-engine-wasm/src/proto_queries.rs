@@ -2,20 +2,22 @@
 
 use tearleads_client::repos::documents::{DocumentProjectionRecord, list_contact_projections};
 use tearleads_client::repos::intents::delete_local_sync_notice;
+use tearleads_client::repos::verdicts::list_final_void_update_ids;
 use tearleads_engine::editing::list_pending_downloads;
+use tearleads_engine::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use tearleads_proto::engine::v1::{
-    ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, ContactSummary, ContainerSearchItem,
+    ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, ContactSummary,
     DigestDocumentFoldersRequest, DigestDocumentFoldersResponse, DigestDocumentsRequest,
     DigestDocumentsResponse, DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse,
     DocumentSummary, EngineQueryServiceHandler, FindDocumentSummaryRequest,
     FindDocumentSummaryResponse, ListAllDocumentsRequest, ListAllDocumentsResponse,
     ListCalendarSourcesRequest, ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
     ListContactIdentityCandidatesResponse, ListContactsRequest, ListContactsResponse,
+    ListDocumentFinalVoidUpdateIdsRequest, ListDocumentFinalVoidUpdateIdsResponse,
     ListDownloadHistoryRequest, ListDownloadHistoryResponse, ListPendingDownloadsRequest,
     ListPendingDownloadsResponse, ListPendingWritesRequest, ListPendingWritesResponse,
     LoadDocumentSummaryRequest, LoadDocumentSummaryResponse, QueryCalendarRequest,
     QueryCalendarResponse, QueryScopeKind, SearchDocumentsRequest, SearchDocumentsResponse,
-    SearchResultItem, search_result_item,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -49,7 +51,7 @@ use crate::proto_queries_encode::{
     decode_scope_filter_proto, decode_search_item_kinds, decode_search_sort,
     encode_calendar_item_proto, encode_calendar_source_proto, encode_completed_download_proto,
     encode_identity_candidate_proto, encode_pending_attachment_proto,
-    encode_pending_download_proto, encode_queued_update_proto,
+    encode_pending_download_proto, encode_queued_update_proto, encode_search_documents_response,
 };
 use crate::read_transaction::ReadTransaction;
 
@@ -169,6 +171,18 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         })
     }
 
+    fn list_document_final_void_update_ids(
+        &mut self,
+        request: ListDocumentFinalVoidUpdateIdsRequest,
+    ) -> Result<ListDocumentFinalVoidUpdateIdsResponse, Self::Error> {
+        let document_id = require_non_empty(&request.document_id, "documentId")?;
+        let mut storage = HostStoragePort::new(self.host);
+        let update_ids =
+            list_final_void_update_ids(&mut storage, document_id, DOCUMENT_VERDICT_JUDGE)
+                .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        Ok(ListDocumentFinalVoidUpdateIdsResponse { update_ids })
+    }
+
     fn search_documents(
         &mut self,
         request: SearchDocumentsRequest,
@@ -216,41 +230,14 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             })
             .collect();
         let mut storage = HostStoragePort::new(self.host);
-        let mut rich_docs = encode_rich_document_summaries_proto(&mut storage, &doc_projs)
-            .map_err(EngineProtoError::from_cmd_err)?
-            .into_iter();
-        let mut local_ids = Vec::new();
-        let mut items = Vec::with_capacity(res.items.len());
-        for item in res.items {
-            match item {
-                SearchResultItemCore::Document(p) => {
-                    local_ids.push(p.local_id);
-                    if let Some(doc) = rich_docs.next() {
-                        items.push(SearchResultItem {
-                            item: Some(search_result_item::Item::Document(doc)),
-                        });
-                    }
-                }
-                SearchResultItemCore::Container(c) => {
-                    items.push(SearchResultItem {
-                        item: Some(search_result_item::Item::Container(ContainerSearchItem {
-                            id: c.id,
-                            parent_id: c.parent_id,
-                            organization_id: c.organization_id,
-                            title: c.title,
-                            icon: c.icon,
-                            updated_at: c.updated_at,
-                        })),
-                    });
-                }
-            }
-        }
-        Ok(SearchDocumentsResponse {
-            local_ids,
-            items,
-            total_count: usize_to_u64(res.total_count),
-            unhydrated_document_count: res.unhydrated_count,
-        })
+        let rich_docs = encode_rich_document_summaries_proto(&mut storage, &doc_projs)
+            .map_err(EngineProtoError::from_cmd_err)?;
+        Ok(encode_search_documents_response(
+            res.items,
+            rich_docs,
+            res.total_count,
+            res.unhydrated_count,
+        ))
     }
 
     fn query_calendar(

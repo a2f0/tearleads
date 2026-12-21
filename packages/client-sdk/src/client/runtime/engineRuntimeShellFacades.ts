@@ -23,6 +23,11 @@ import type { OrganizationMemberships, Organizations } from "../organizations";
 import type { UserDevices } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
 import {
+  type EngineShellDocumentFinalVoidUpdateIdsLoader,
+  loadShellDocumentAttributionRanges,
+  loadShellDocumentEditAttribution,
+} from "./engineRuntimeShellAttribution";
+import {
   createIdleContainerDocumentLinks,
   createIdleContainerDocumentQueries,
   createIdleDocumentStore,
@@ -211,31 +216,6 @@ export function createShellDocuments(input: {
   };
 }
 
-async function loadShellDocumentAttributionRanges(
-  apiClient: ApiClient,
-  query: Parameters<ContainerContents["loadDocumentAttributionRanges"]>[0],
-) {
-  const page = await apiClient.listDocumentEditAttributionRanges(
-    query.documentId,
-    {
-      cursor: query.cursor,
-      expectedRevision: query.expectedRevision,
-      limit: query.limit,
-    },
-  );
-  if (!page) {
-    throw new Error(
-      `Edit attribution ranges were unavailable for document ${query.documentId}.`,
-    );
-  }
-  if (page.documentId !== query.documentId) {
-    throw new Error(
-      `Edit attribution ranges belonged to document ${page.documentId}, not ${query.documentId}.`,
-    );
-  }
-  return { ...page, voidUpdateIds: [] };
-}
-
 function loadShellContainerInfo(
   apiClient: ApiClient,
   infoInput: Parameters<ContainerContents["loadContainerInfo"]>[0],
@@ -264,6 +244,9 @@ export function createShellContainerContents(input: {
     containerId?: string | null | undefined,
   ) => DocumentsRuntime;
   readonly idleDeviceFirst: DeviceFirstContainerContents;
+  readonly loadDocumentFinalVoidUpdateIds?:
+    | EngineShellDocumentFinalVoidUpdateIdsLoader
+    | undefined;
   readonly reportSecurityIncident: SecurityIncidentReporter;
 }): ContainerContents {
   const {
@@ -271,6 +254,7 @@ export function createShellContainerContents(input: {
     containerRuntime,
     documentsRuntime,
     idleDeviceFirst,
+    loadDocumentFinalVoidUpdateIds,
     reportSecurityIncident,
   } = input;
   const idleDocumentQueries = createIdleContainerDocumentQueries();
@@ -297,9 +281,17 @@ export function createShellContainerContents(input: {
     loadContainerInfo: (infoInput) =>
       loadShellContainerInfo(apiClient, infoInput),
     loadDocumentAttributionRanges: (query) =>
-      loadShellDocumentAttributionRanges(apiClient, query),
+      loadShellDocumentAttributionRanges(
+        apiClient,
+        query,
+        loadDocumentFinalVoidUpdateIds,
+      ),
     loadDocumentEditAttribution: (documentId) =>
-      apiClient.getDocumentEditAttribution(documentId),
+      loadShellDocumentEditAttribution(
+        apiClient,
+        documentId,
+        loadDocumentFinalVoidUpdateIds,
+      ),
     loadDocumentInfo: (infoInput) => {
       const resolved =
         infoInput.localDocumentInfo ??
@@ -308,6 +300,13 @@ export function createShellContainerContents(input: {
         apiClient,
         attachments: resolved.attachments,
         attributionRequestKey: infoInput.attributionRequestKey,
+        loadAttribution: (documentId) =>
+          loadShellDocumentEditAttribution(
+            apiClient,
+            documentId,
+            loadDocumentFinalVoidUpdateIds,
+            infoInput.attributionRequestKey,
+          ),
         local: resolved.local,
         localId: infoInput.localId,
         remoteInfoMode: infoInput.remoteInfoMode,

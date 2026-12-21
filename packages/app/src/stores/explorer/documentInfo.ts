@@ -10,6 +10,7 @@ type DocumentInfoAttachment = DocumentInfo["attachments"][number];
 type DocumentInfoLocalDetails = DocumentInfo["local"];
 
 import {
+  listEngineDocumentFinalVoidUpdateIds,
   loadEngineDocumentSummary,
   parseSyncRefusalCode,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -94,6 +95,12 @@ async function loadEngineLocalDocumentInfo(
     engineClient.dispatch({ method: "listPendingWrites" }),
     listEngineBlobInfo(engineClient, { limit: 999 }),
   ]);
+  const voidUpdateIds = summary?.documentId
+    ? await listEngineDocumentFinalVoidUpdateIds(
+        engineClient,
+        summary.documentId,
+      )
+    : [];
   const pendingWrites =
     pendingRes.kind === "pendingWrites" ? pendingRes.result : null;
   const pendingUpdate =
@@ -142,7 +149,7 @@ async function loadEngineLocalDocumentInfo(
     }),
     title: summary?.title ?? null,
     updatedAt: summary?.updatedAt ?? null,
-    voidUpdateCount: 0,
+    voidUpdateCount: voidUpdateIds.length,
   };
   return { attachments, contentSnapshot: null, local };
 }

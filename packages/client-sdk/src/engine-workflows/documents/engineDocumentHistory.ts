@@ -312,6 +312,19 @@ export async function inspectEngineDocumentBlame(
   return response.kind === "documentBlame" ? response.result : null;
 }
 
+export async function listEngineDocumentFinalVoidUpdateIds(
+  client: EngineClient,
+  documentId: string,
+): Promise<ReadonlyArray<string>> {
+  const response = await client.dispatch({
+    documentId,
+    method: "listDocumentFinalVoidUpdateIds",
+  });
+  return response.kind === "documentFinalVoidUpdateIds"
+    ? response.updateIds
+    : [];
+}
+
 export async function listEngineDocumentHistoryEntries(
   client: EngineClient,
   localId: string,

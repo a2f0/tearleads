@@ -6,12 +6,14 @@ import {
   createEncryptedBlobStore,
   createEngineRuntimeShell,
   createLazyEncryptedBlobStore,
+  type EngineShellDocumentFinalVoidUpdateIdsLoader,
   type EngineShellSessionRenewer,
   type LocalKeyPurpose,
   type LocalKeyring,
   type Tearleads,
 } from "@tearleads/client-sdk";
 import {
+  type Context,
   createContext,
   type PropsWithChildren,
   useCallback,
@@ -57,6 +59,9 @@ export type RuntimeSnapshot = Omit<TearleadsRuntimeInput, "auth" | "infra"> & {
 const RuntimeContext = createContext<RuntimeSnapshot | null>(null);
 const SessionExpiredRenewerContext = createContext<
   ((renewer: EngineShellSessionRenewer | null) => void) | null
+>(null);
+const DocumentFinalVoidUpdateIdsLoaderContext = createContext<
+  ((loader: EngineShellDocumentFinalVoidUpdateIdsLoader | null) => void) | null
 >(null);
 
 function allowDevelopmentBlobStoreFallback(): boolean {
@@ -261,6 +266,28 @@ function useRuntimeSnapshot(tearleads: Tearleads): RuntimeSnapshot {
   );
 }
 
+function useRegisteredRef<T>() {
+  const ref = useRef<T | null>(null);
+  const register = useCallback((value: T | null) => {
+    ref.current = value;
+  }, []);
+  return [ref, register] as const;
+}
+
+function useRegisterContextCallback<T>(
+  context: Context<((value: T | null) => void) | null>,
+  value: T | null,
+): void {
+  const register = useContext(context);
+  useEffect(() => {
+    if (!register) return;
+    register(value);
+    return () => {
+      register(null);
+    };
+  }, [register, value]);
+}
+
 export function TearleadsProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const localKeyringLock = useLocalKeyringLock();
@@ -270,15 +297,12 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
     hostConfig.createBlobStore,
     localKeyringLock.createLocalKeyring,
   );
-  const sessionExpiredRenewerRef = useRef<EngineShellSessionRenewer | null>(
-    null,
-  );
-  const registerSessionExpiredRenewer = useCallback(
-    (renewer: EngineShellSessionRenewer | null) => {
-      sessionExpiredRenewerRef.current = renewer;
-    },
-    [],
-  );
+  const [sessionExpiredRenewerRef, registerSessionExpiredRenewer] =
+    useRegisteredRef<EngineShellSessionRenewer>();
+  const [
+    documentFinalVoidUpdateIdsLoaderRef,
+    registerDocumentFinalVoidUpdateIdsLoader,
+  ] = useRegisteredRef<EngineShellDocumentFinalVoidUpdateIdsLoader>();
   const [tearleads] = useState(() => {
     const instance = createEngineRuntimeShell({
       apiBaseUrl: hostConfig.apiBaseUrl,
@@ -288,6 +312,9 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
       ),
       blobStoreFactory,
       documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+      loadDocumentFinalVoidUpdateIds: (documentId) =>
+        documentFinalVoidUpdateIdsLoaderRef.current?.(documentId) ??
+        Promise.resolve([]),
       logger: { log, logError },
       onSessionExpired: () =>
         sessionExpiredRenewerRef.current?.() ?? Promise.resolve(null),
@@ -327,12 +354,28 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
       <SessionExpiredRenewerContext.Provider
         value={registerSessionExpiredRenewer}
       >
-        <RuntimeContext.Provider value={runtimeSnapshot}>
-          {children}
-        </RuntimeContext.Provider>
+        <DocumentFinalVoidUpdateIdsLoaderContext.Provider
+          value={registerDocumentFinalVoidUpdateIdsLoader}
+        >
+          <RuntimeContext.Provider value={runtimeSnapshot}>
+            {children}
+          </RuntimeContext.Provider>
+        </DocumentFinalVoidUpdateIdsLoaderContext.Provider>
       </SessionExpiredRenewerContext.Provider>
     </SdkContext.Provider>
   );
+}
+
+/**
+ * Registers the active host's final void-verdict reader (for example,
+ * `listEngineDocumentFinalVoidUpdateIds` on the active Rust `EngineClient`)
+ * with the enclosing `TearleadsProvider` so edit attribution excludes locally
+ * voided updates.
+ */
+export function useRegisterDocumentFinalVoidUpdateIdsLoader(
+  loader: EngineShellDocumentFinalVoidUpdateIdsLoader | null,
+): void {
+  useRegisterContextCallback(DocumentFinalVoidUpdateIdsLoaderContext, loader);
 }
 
 /**
@@ -342,14 +385,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
 export function useRegisterSessionExpiredRenewer(
   renewer: EngineShellSessionRenewer | null,
 ): void {
-  const register = useContext(SessionExpiredRenewerContext);
-  useEffect(() => {
-    if (!register) return;
-    register(renewer);
-    return () => {
-      register(null);
-    };
-  }, [register, renewer]);
+  useRegisterContextCallback(SessionExpiredRenewerContext, renewer);
 }
 
 export function useOptionalTearleads(): Tearleads | null {

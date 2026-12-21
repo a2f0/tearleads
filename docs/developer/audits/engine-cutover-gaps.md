@@ -51,7 +51,7 @@ afterwards. **Read** means it comes from the code alone.
 | 8 | Sending parked writes after two-factor is turned on | Run | Fixed by B7d |
 | 9 | Trying a failed device enrolment again | Run | Fixed by B7d |
 | 10 | Telling the app that billing blocks sync | Read | B11 |
-| 11 | Leaving rejected updates out of attribution | Run | B13 |
+| 11 | Leaving rejected updates out of attribution | Run | Fixed by B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
 | 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
@@ -287,22 +287,18 @@ a change of organization, and "another organization cannot sync" never shows.
 
 ### 11. Attribution includes rejected updates
 
-A device rejects an update that does not match its signature or its writer.
-Before, Document Info, Edit Ranges and History left those out. Now the shell
-returns the server's answer as it is
-([`engineRuntimeShellFacades.ts:236`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellFacades.ts)),
-and the count of rejected updates is always 0.
+**Fixed** (B13): `EngineQueryService/ListDocumentFinalVoidUpdateIds`
+([`proto_queries.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_queries.rs))
+reads final void verdicts via `list_final_void_update_ids`
+([`verdicts.rs:108`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)).
+[`engineRuntimeShellAttribution.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellAttribution.ts)
+filters `loadDocumentEditAttribution`, `loadDocumentInfo`, and
+`loadDocumentAttributionRanges` (using the single compact endpoint when there
+are no local voids), [`documentInfo.ts`](../../../packages/app/src/stores/explorer/documentInfo.ts)
+populates `voidUpdateCount`, and the harness's raw-SQL filter was removed.
 
-In the run, `falseSpanAttribution` failed as soon as the harness stopped
-filtering for the app. With an honest server the effect is small: an edit can be
-credited to the wrong device of the same user. A dishonest server gains nothing,
-because attribution is not signed.
-[Attribution](../../attribution-and-loro-updates.md) still promises the filter.
-
-**Fix:** let the engine filter, since it holds the rejected ids
-(`list_final_void_update_ids`,
-[`verdicts.rs:106`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)),
-then remove the harness's copy.
+Before (`5eb6eb47f`), the shell returned the server's attribution unfiltered and
+reported `voidUpdateCount: 0`.
 
 ### 12. Attachment bytes stay after their document is gone
 
@@ -438,7 +434,7 @@ These are the jobs it does that the app does not, or does elsewhere.
 | --- | --- |
 | Fills in the device's signer ([`engineDeviceSecondaryFacades.ts:167`](../../../packages/bob-and-alice/src/harness/engineDeviceSecondaryFacades.ts)) | Nothing. Entry 6 |
 | Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Removed in B7d; [`enableEngineTwoFactor`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) wakes parked writes directly |
-| Leaves rejected updates out of attribution ([`engineDeviceAttribution.ts:37`](../../../packages/bob-and-alice/src/harness/engineDeviceAttribution.ts)) | Nothing. Entry 11 |
+| Leaves rejected updates out of attribution (`engineDeviceAttribution.ts:37`) | Removed in B13; [`engineRuntimeShellAttribution.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellAttribution.ts) filters through `ListDocumentFinalVoidUpdateIds` |
 | Installs the credentials again after a login, a new organization or a recovery (`engineDeviceAuthFacade.ts:52`) | [`useEngineLiveSync.ts:175`](../../../packages/app/src/providers/engine/useEngineLiveSync.ts) does |
 | Renews expired sessions ([`engineDeviceSdk.ts:108`](../../../packages/bob-and-alice/src/harness/engineDeviceSdk.ts)) | [`useEngineSessionRenewal.ts:18`](../../../packages/app/src/providers/crypto/useEngineSessionRenewal.ts) does |
 | Tells the engine about the network | `useEngineLiveSync.ts` does |

@@ -112,6 +112,7 @@ export { runEngineCheckHeldAttachments } from "./documents/engineDocumentHeldFil
 export {
   type AsyncLoadableDocumentHistory,
   inspectEngineDocumentBlame,
+  listEngineDocumentFinalVoidUpdateIds,
   listEngineDocumentHistoryEntries,
   openEngineDocumentHistory,
   openEngineDocumentHistoryFromSnapshot,
