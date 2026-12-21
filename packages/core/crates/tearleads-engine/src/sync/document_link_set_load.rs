@@ -1,51 +1,103 @@
-//! Loads the document and the folder of a link or unlink.
+//! Loads the document and the folder of a link or unlink and resolves its
+//! authorizing paths and next wrap targets.
 
-use serde_json::Value;
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
-use super::executor::DefaultSyncLaneExecutor;
+use super::document_link_set::DocumentLinkSetOp;
+use super::document_stale_heal_support::{
+    VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
+};
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
-use super::http::SyncHttpClient;
-use super::projections_citations::HeldProjectionCitations;
 use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
 
-pub(super) fn load_target_container_projection<S, H, K>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    target_container_id: &str,
-    use_cache: bool,
-    now_iso: &str,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    if use_cache
-        && let Some(cached) = exec.cached_container_projection(storage, target_container_id)?
-    {
-        return Ok(cached.clone());
+pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
+    let path = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
+    let mut refs = Vec::with_capacity(path.len());
+    for bundle in path {
+        let cid = bundle
+            .get("state")
+            .and_then(|s| s.get("containerId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
+        let mh = req_field(bundle, "manifestHash", "path bundle")?;
+        refs.push(json!({ "containerId": cid, "manifestHash": mh }));
     }
-    fetch_and_verify_container_projection(exec, storage, client, held, target_container_id, now_iso)
+    Ok(refs)
 }
 
-/// The document with the keys of its folders current, rekeying them if needed.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn load_current_document<S, H, K, C, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    document_id: &str,
-    use_cached: bool,
+pub(super) fn authorizing_path_refs_for_link_set(
+    doc_projection: &Value,
+    op: DocumentLinkSetOp,
+    target_container_id: &str,
+) -> Result<(Vec<Value>, Vec<String>), SyncError> {
+    let paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
+    let mut all_refs = Vec::new();
+    let mut flat_hashes = BTreeSet::new();
+    for auth in paths {
+        let refs = container_path_refs(auth)?;
+        let leaf_cid = refs
+            .last()
+            .and_then(|r| r.get("containerId"))
+            .and_then(Value::as_str);
+        if op == DocumentLinkSetOp::Unlink && leaf_cid == Some(target_container_id) {
+            continue;
+        }
+        for r in &refs {
+            if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
+                flat_hashes.insert(mh.to_owned());
+            }
+        }
+        all_refs.push(Value::Array(refs));
+    }
+    if all_refs.is_empty() {
+        return Err(SyncError::protocol(
+            "document link-set authorizing paths are missing",
+        ));
+    }
+    Ok((all_refs, flat_hashes.into_iter().collect()))
+}
+
+pub(super) fn resolve_next_link_targets(
+    doc_proj: &Value,
+    doc_state: &Value,
+    op: DocumentLinkSetOp,
+    target_container_id: &str,
+    target_wrap: &VerifiedDocWrapTarget,
+) -> Result<(Vec<VerifiedDocWrapTarget>, Vec<String>), SyncError> {
+    let kek_targets = doc_proj
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
+    let mut next_targets = resolve_verified_wrap_targets(doc_proj, doc_state, kek_targets)?;
+    match op {
+        DocumentLinkSetOp::Link => next_targets.push(target_wrap.clone()),
+        DocumentLinkSetOp::Unlink => next_targets.retain(|t| t.id != target_container_id),
+    }
+    tearleads_core::canonical::sort_stable_by(&mut next_targets, |a, b| {
+        compare_canonical_strings(&a.id, &b.id)
+    });
+    let next_linked_ids = next_targets.iter().map(|t| t.id.clone()).collect();
+    Ok((next_targets, next_linked_ids))
+}
+
+pub(super) fn load_target_container_projection<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    target_container_id: &str,
+    use_cache: bool,
     now_iso: &str,
 ) -> Result<Value, SyncError>
 where
@@ -55,27 +107,61 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    if use_cache
+        && let Some(cached) = ports
+            .exec
+            .cached_container_projection(ports.storage, target_container_id)?
+    {
+        return Ok(cached.clone());
+    }
+    fetch_and_verify_container_projection(
+        ports.exec,
+        ports.storage,
+        ports.client,
+        ports.held,
+        target_container_id,
+        now_iso,
+    )
+}
+
+/// The document with the keys of its folders current, rekeying them if needed,
+/// together with whether it came from the in-memory verified projection cache.
+pub(super) fn load_current_document<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    document_id: &str,
+    use_cached: bool,
+    now_iso: &str,
+) -> Result<(Value, bool), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
     let cached = if use_cached {
-        exec.cached_document_projection(storage, document_id)?
+        ports
+            .exec
+            .cached_document_projection(ports.storage, document_id)?
     } else {
         None
     };
+    let from_cache = cached.is_some();
     let document = match cached {
         Some(cached) => cached,
-        None => {
-            fetch_and_verify_document_projection(exec, storage, client, held, document_id, now_iso)?
-        }
+        None => fetch_and_verify_document_projection(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.held,
+            document_id,
+            now_iso,
+        )?,
     };
     let step = RepairDocumentAncestorsStep::new(document_id.to_owned(), document);
-    let mut ports = MutationPorts {
-        exec: &mut *exec,
-        storage: &mut *storage,
-        client: &mut *client,
-        crypto,
-        rng: &mut *rng,
-        held: &mut *held,
-    };
     let doc_proj = ports.run_repair(step, now_iso)?;
-    exec.insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
-    Ok(doc_proj)
+    ports
+        .exec
+        .insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
+    Ok((doc_proj, from_cache))
 }
