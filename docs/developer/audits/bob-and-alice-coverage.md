@@ -20,8 +20,8 @@ so they are not elapsed time.
 | `speed up` | 5 | 291.6 |
 | `needs sim feature` | 1 | 7.6 |
 | `retire` | 1 | 0.2 |
-| `after Phase 4` | 30 | 848.0 |
-| Total | 67 | 1,704.2 |
+| `after Phase 4` | 36 | 848.0 |
+| Total | 73 | 1,704.2 |
 
 - Almost nothing can be retired today. The one `retire` row saves 0.2 seconds.
 - Half of the time waits for Phase 4 of
@@ -32,7 +32,7 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 89 test files: 83 scenarios, 5 harness tests, and
+There are 99 test files: 93 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
 The timings table has 61. The remaining ones were added after #4092 last
 refreshed it. Their rows say `not timed`, and the seconds above leave them out.
@@ -144,6 +144,7 @@ check them before adding a simulator test for the same thing.
 | [`listedFolderNote`](../../../packages/bob-and-alice/src/scenarios/listedFolderNote.test.ts) | not timed | A note that a member wrote in a shared folder never becomes that folder's name, even if the server names it as the folder's metadata document. | Two authors' signed documents and the note's real content. | The engine tests in `container_roles_tests.rs`. Left out: a note as the document. |
 | [`listedFolderRename`](../../../packages/bob-and-alice/src/scenarios/listedFolderRename.test.ts) | not timed | A folder's new name is never sent to a shared note that the server names as the folder's metadata document. The rename reaches the folder's own document instead. | Two authors' signed documents, and which document each request is for. | The engine tests in `container_role_rename_tests.rs`. Left out: the API, and the new name on the folder's other device. |
 | [`interruptedImport`](../../../packages/bob-and-alice/src/scenarios/interruptedImport.test.ts) | not timed | An import that the app's end cut short is sent two minutes later with the text typed since, an import that takes longer sends its file afterwards, one that fails sends its document at once, and an ordinary one still sends both together. On the WASM host, because it moves the clock. | The second device's copy and its file. | The engine tests in `editing_held_births_tests.rs` and `tests_held_births.rs`. Left out of the scenario: a killed process, which the second file covers. |
+| [`typingOverRemoteEdits`](../../../packages/bob-and-alice/src/scenarios/typingOverRemoteEdits.test.ts) | not timed | A phone that sends the whole note with every key press keeps the words a laptop adds meanwhile, at the other end and at the same place. Both end with the same text. | The order of real pulls and edits. | SDK `engineDocumentOvertaken` and engine `editing_session_base_version_tests`, with one edit at a time. Left out: the second device, the pace. |
 | [`oversizedCreate`](../../../packages/bob-and-alice/src/scenarios/oversizedCreate.test.ts) | 9.9 | A first write over the size limit stays queued with its reason, and the harness does not count it as created. | Little. Half of it tests the harness. | None. |
 | [`duplicateQueuedEdit`](../../../packages/bob-and-alice/src/scenarios/duplicateQueuedEdit.test.ts) | 6.7 | Two quick edits and a restart leave two queued updates, even when a sync pass races the second. One user, no sharing. | Nothing. | Sim `an_offline_queue_drains_on_reconnect` is close to the control case. Left out: the racing pass. This needs a simulator test, not a feature. |
 | [`organizationCreationRetry`](../../../packages/bob-and-alice/src/scenarios/organizationCreationRetry.test.ts) | 0.0 | A create whose response was lost is found and adopted, in the same run or after a restart. Its work is in `beforeAll`, so its real time is not in the table. | The commit and the replayed receipt. | None. |
@@ -236,6 +237,12 @@ No single test matches the whole file. Each assertion has its own:
 | [`sharedOrgKeyLook`](../../../packages/bob-and-alice/src/scenarios/sharedOrgKeyLook.test.ts) | not timed | An administrator who did not found the organization rotates it for a member they never verified, after the first read failed with `503`. A second start on the same day reads no member's keys. | Accepting a rotation that another administrator signed. | `admin_shared_org_rotation_tests.rs` and `engineKeyRotationShared.test.ts`, each with a fake on the other side. |
 | [`sharedRotationManyFolders`](../../../packages/bob-and-alice/src/scenarios/sharedRotationManyFolders.test.ts) | not timed | Five outdated groups with 20 folders each and `Members` are rotated one per run, and no run takes as long as the page waits. It prints each run's time and requests. | Accepting a commit with 20 folders. | `admin_shared_org_rotation_tests.rs` has two groups and no folders. |
 | [`trashPurgePlacement`](../../../packages/bob-and-alice/src/scenarios/trashPurgePlacement.test.ts) | not timed | Emptying Trash purges what is still in it and keeps what another device took out meanwhile, with folders, unsent edits, and a purge done elsewhere first. | The purge, its proof, and the refused unlink. | Live 05 purges one document. Left out: every race. |
+| [`deletedFolderRemoval`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRemoval.test.ts) | not timed | A group with a deleted folder takes a member, gets another folder, and loses a member. The folder is named once, also after a restart. | Accepting a commit without the deleted folder. | None. |
+| [`deletedFolderRotation`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRotation.test.ts) | not timed | After a lost phone is removed, the groups of its user get new keys although one of their folders was deleted. | Accepting a commit without the deleted folder. | None. |
+| [`hiddenFolderKey`](../../../packages/bob-and-alice/src/scenarios/hiddenFolderKey.test.ts) | not timed | A folder that the server hid while a member was removed gets a new key before anything is written to it or it is shared. The test hides its row. | Accepting the late key. | None. |
+| [`hiddenFolderSharing`](../../../packages/bob-and-alice/src/scenarios/hiddenFolderSharing.test.ts) | not timed | A folder that the server hid while a member was removed gets one new key before it is given to another group, also after a refusal, a restart, and from two devices at once. A moved one gets one more before the move. The test hides its row. | Accepting the late key, the shares, and the moves. | None. |
+| [`listingAfterKeyRenewal`](../../../packages/bob-and-alice/src/scenarios/listingAfterKeyRenewal.test.ts) | not timed | After a removal renewed a note's key, a restart still reads what a peer wrote meanwhile, once, and follows a move after three renewals. | The listing under an unchanged manifest. | None. |
+| [`adminWritesAfterFounderLeft`](../../../packages/bob-and-alice/src/scenarios/adminWritesAfterFounderLeft.test.ts) | not timed | An admin who removed the founder from Admins goes on making notes. The founder reads those that Members can open, and not the others. | Accepting the renewed root key. | None. |
 
 ## Simulator features that would help
 
@@ -253,38 +260,5 @@ simulator take over device behavior from rows that now have another verdict.
 
 ## Leads for speeding up scenarios
 
-These come from reading the harness. Except where an item says so, none is
-measured, so profile before changing anything. #4060 records that about four
-fifths of a scenario is spent outside the engine host.
-
-- **One API per file (done).** Each file used to boot its own server, database,
-  and modules. Each of the four workers now keeps one set for all its files; see
-  [the measurements](test-optimization.md).
-- **Registration.** `Device.register` generates ML-KEM and ML-DSA keys,
-  bootstraps, registers, and signs in. Most scenarios do this for two to six
-  users, and every new device migrates a new client database.
-- **Directory reloads.** `addToOrganization` loads the directory, creates and
-  verifies an identity link, commits the group, waits for idle, and loads the
-  directory again. Group changes and `revoke` end with the same reload.
-- **Serial reads.** `expectAccess` reads on each device of each user in turn. A
-  cold read refreshes the tree, waits for idle, and runs discovery.
-- **Restarts.** `restart` reopens an encrypted database, which derives its key
-  again, and signs in again.
-- **Idle polling.** `waitForEngineIdle` needs two quiet polls 25 ms apart, and
-  `until` polls every 25 ms.
-- **Request history.** `DeviceTransport` parses a copy of every JSON body and
-  keeps it.
-- **One world per case (left alone).** `createRetryAfterFolderChange` and
-  `containerCreateRetryAfterPeerDelete` build ten each,
-  `createRetryAfterPeerChange` eight, and `rosterVouchedShare` three. Now that
-  files share an API, a world costs little more than its users, each about 0.75
-  seconds to register on a busy host. Sharing worlds would save an estimated 30
-  seconds of CPU time over both shards, and one failing case could then break
-  the cases after it.
-- **Waits, which should stay.** `realtimeHints` has four of 150 ms, each before
-  a check that no hint arrived. `deviceFirstCatchUp` has eleven quiet windows,
-  which end once a device has sent no request for 200 to 400 ms, and its checks
-  that nothing was sent rely on them. A shorter wait could miss a late hint or
-  request. `createRetryAfterPeerChange` waits 500 ms for a listing to be
-  applied, and a listing that is late weakens the test without failing it. All
-  of them are small next to the totals.
+See [bob-and-alice-speed-leads.md](bob-and-alice-speed-leads.md) for the harness
+speed-up notes and intentional waits.

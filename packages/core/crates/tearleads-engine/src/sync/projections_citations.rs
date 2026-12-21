@@ -315,6 +315,18 @@ pub struct ProjectionBatchFailure {
     pub error: String,
 }
 
+impl From<ProjectionBatchFailure> for SyncError {
+    fn from(failure: ProjectionBatchFailure) -> Self {
+        Self::HttpStatus {
+            status: failure.status,
+            code: failure.code,
+            message: failure.error,
+            retry_after_ms: None,
+            body: None,
+        }
+    }
+}
+
 /// One decoded result from `POST /containers/writer-projections/query`.
 #[derive(Debug, Clone)]
 pub enum DecodedContainerProjectionItem {

@@ -134,7 +134,7 @@ pub use session_state::{
 pub use session_types::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
     DocumentSessionEdit, DocumentSessionSnapshot, DocumentSessionWriteAccess,
-    OpenDocumentSessionOptions, TextSpliceEncoding, can_write_effective_access_level,
-    normalize_effective_access_level, normalize_icon_id, read_stored_document_icon,
-    resolve_export_base_version, write_stored_document_icon,
+    OpenDocumentSessionOptions, SessionEditOutcome, TextSpliceEncoding,
+    can_write_effective_access_level, normalize_effective_access_level, normalize_icon_id,
+    read_stored_document_icon, resolve_export_base_version, write_stored_document_icon,
 };

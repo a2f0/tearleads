@@ -29,7 +29,8 @@ afterwards. **Read** means it comes from the code alone.
   Trash" on a device that has not heard that the note's folder left Trash
   ([1](#1-folder-listings-are-believed)).
 - Three leave a user stuck: a group member who cannot be removed
-  ([3](#3-a-deleted-folder-blocks-group-changes)), an edit that never shows
+  ([3](#3-a-deleted-folder-blocks-group-changes), fixed since), an edit that
+  never shows
   ([4](#4-an-edit-listed-before-a-restart-is-never-read), fixed since), and a
   refused move that Retry cannot send
   ([7](#7-a-refused-move-is-never-sent-again)).
@@ -41,8 +42,8 @@ afterwards. **Read** means it comes from the code alone.
 | # | Lost | Evidence | Owner |
 | --- | --- | --- | --- |
 | 1 | Checking folder listings against the signed head | Run | B12, design approved; Team A for the purge, in `fix/purge-placement-check` |
-| 2 | Key rotation after a device removal | Run, see the sign-in audit | Fixed by B7b, [#4134](https://github.com/a2f0/tearleads/pull/4134) for the personal organization; shared ones by a daily look. A deleted folder still blocks it, see 3 |
-| 3 | Changing a group after its folder was deleted | Run | Team A |
+| 2 | Key rotation after a device removal | Run, see the sign-in audit | Fixed by B7b, [#4134](https://github.com/a2f0/tearleads/pull/4134) for the personal organization; shared ones by a daily look |
+| 3 | Changing a group after its folder was deleted | Run | Fixed by Team A, `fix/deleted-folders-on-folder-keys` |
 | 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | Fixed by B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
 | 5 | Catching up while the live connection is down | Run | Team A (B16) |
 | 6 | Changing an organization from a paired install | Read | Team A, `fix/enrolled-device-org-signer` |
@@ -138,7 +139,7 @@ showed five faults:
 
 - **Only a sole signer could rotate.** Fixed: a second administrator with pinned
   identities no longer fails with `missing_dependency`.
-- **A deleted folder stops its group.** Run, see entry 3.
+- **A deleted folder stops its group.** Run, fixed since, see entry 3.
 - **A failed read counted as nothing to do.** Fixed: a `503` on a member's key
   is now retried.
 - **About 62 members were the limit.** Fixed: a look spans several workflows
@@ -173,14 +174,14 @@ key and bring it back afterwards. The table is still there
 (`is_principal_grant_retired`,
 [`org_anchors.rs:102`](../../../packages/core/crates/tearleads-client/src/repos/org_anchors.rs)).
 
-That missing check cannot be used against anyone while the engine fails instead
-of skipping. It can once the engine skips.
-
-**Fix:** skip the folder, record it, and refuse its later heads, in one change.
-The table's present writer
-([`commands_remote_org_groups.rs:356`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_groups.rs))
-records folders whose grant was revoked. Those still exist, so they must not
-feed the check.
+**Fixed:** the engine skips a folder that the server reports as deleted, and
+tells the user which. It does not look the folder up in that table, whose writer
+records revoked grants of folders that still exist. It compares keys instead: a
+folder whose key is older than its group's gets a new one before a device writes
+to it, and the device records a security incident
+([`stale_levels.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs)).
+What a dishonest server can still do is in
+[Security boundaries](../../security-guarantees/boundaries.md#a-deleted-folder-is-the-servers-word).
 
 ### 4. An edit listed before a restart is never read
 

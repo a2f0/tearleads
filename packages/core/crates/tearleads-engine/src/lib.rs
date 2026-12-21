@@ -35,6 +35,8 @@ pub mod sync;
 pub mod vfs;
 
 #[cfg(test)]
+mod admin_granted_folders_tests;
+#[cfg(test)]
 mod admin_grants_billing_tests;
 #[cfg(test)]
 mod admin_group_commit_fixtures;
@@ -164,6 +166,8 @@ mod editing_local_projection_tests;
 mod editing_projection_edge_tests;
 #[cfg(test)]
 mod editing_queue_exists_tests;
+#[cfg(test)]
+mod editing_session_base_version_tests;
 #[cfg(test)]
 mod editing_session_guards_tests;
 #[cfg(test)]

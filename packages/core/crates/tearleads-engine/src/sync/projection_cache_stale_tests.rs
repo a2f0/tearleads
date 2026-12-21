@@ -25,7 +25,8 @@ use crate::sync_container_stale_projection_helpers::{
     NOW, World, assert_refused, folder_in, rekeyed,
 };
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, signer_keys_for,
+    status_resp,
 };
 use crate::test_support::{FixedClock, TestRng, seed_container};
 
@@ -39,17 +40,22 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::{accept_container_projection, accept_extra_projections};
 use super::step_repair_stale_tests::lane_of;
 
-/// A document that Alice made in `plan`'s container, served with the container
+/// A document that `user` made in `plan`'s container, served with the container
 /// as it is in `container`.
-fn document_in(world: &World, plan: &ContainerCreatePlan, container: &Value) -> (String, Value) {
+pub(super) fn document_in(
+    user: &UserActor,
+    plan: &ContainerCreatePlan,
+    container: &Value,
+) -> (String, Value) {
     let rng = &mut SplitMixRng(0xD0C);
-    let made = build_metadata_document_create_plan(rng, plan, &world.alice.author, NOW).unwrap();
-    let leaf = container["path"].as_array().unwrap().last().unwrap();
+    let made = build_metadata_document_create_plan(rng, plan, &user.author, NOW).unwrap();
+    let last_of = |field: &str| container[field].as_array().unwrap().last().unwrap();
+    let leaf = last_of("path");
     let targets = json!([{
         "containerId": container["containerId"],
         "containerManifestHash": leaf["manifestHash"],
         "containerKeyEpochId": leaf["state"]["containerKeyEpochId"],
-        "containerKeyEpoch": container["containerKeks"][0]["containerKeyEpoch"],
+        "containerKeyEpoch": last_of("containerKeks")["containerKeyEpoch"],
     }]);
     let mut bundle = made.request["contentKeyBundle"].clone();
     bundle["documentId"] = json!(made.document_id);
@@ -151,7 +157,7 @@ fn relink(
 fn a_refused_link_change_is_signed_again_only_if_it_is_still_wanted() {
     for (wanted_again, attempts) in [(true, 2), (false, 1)] {
         let mut world = World::new();
-        let (id, document) = document_in(&world, &world.root, &world.shared);
+        let (id, document) = document_in(&world.alice, &world.root, &world.shared);
         let other = world.other.writer_projection.clone();
         let mut exec = lane_of(&world.alice);
         exec.prime_verified_doc_projection(id.clone(), document.clone());
@@ -192,7 +198,7 @@ fn a_refused_link_change_is_signed_again_only_if_it_is_still_wanted() {
 #[test]
 fn a_kept_document_is_not_used_once_one_of_its_containers_has_changed() {
     let mut world = World::new();
-    let (id, document) = document_in(&world, &world.root, &world.shared);
+    let (id, document) = document_in(&world.alice, &world.root, &world.shared);
     let mut exec = lane_of(&world.alice);
     exec.prime_verified_doc_projection(id.clone(), document.clone());
     let other = world.other.writer_projection.clone();

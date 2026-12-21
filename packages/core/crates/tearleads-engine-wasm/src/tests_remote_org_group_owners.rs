@@ -421,7 +421,7 @@ fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state(
 
 fn grant_refused_over_another_group(enrolled: bool) {
     let mut shared = Shared::new();
-    let container = served(&shared.projection);
+    let folders = [served(&shared.projection), served(&shared.renewed)];
     let mut grant = json!({
         "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
     });
@@ -430,8 +430,8 @@ fn grant_refused_over_another_group(enrolled: bool) {
         (grant["author"], signer) = shared.groups.enrol_phone();
     }
     let mut step = shared.groups.ask("setGrant", &grant);
-    for version in [1, 2] {
-        step = shared.serve(&container, &step);
+    for (version, container) in (1..).zip(&folders) {
+        step = shared.serve(container, &step);
         let (id, _, url, commit) = first_http(&step);
         assert!(
             url.ends_with(&format!("{MEMBER_GRP}/policy-commit")),

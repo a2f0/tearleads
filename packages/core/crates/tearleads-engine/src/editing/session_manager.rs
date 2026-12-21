@@ -10,6 +10,7 @@ use tearleads_client::repos::documents::get_document;
 use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::list_document_attachments;
+use crate::crdt::{encode_version_vector, version_vectors_equal};
 
 use crate::materializer::ProjectionSliceChanges;
 
@@ -22,7 +23,7 @@ use super::session_persist::{create_and_persist_session, load_existing_session_p
 use super::session_state::{DocumentSessionStateEvent, transition_session_lifecycle};
 use super::session_types::{
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionSnapshot,
-    OpenDocumentSessionOptions,
+    OpenDocumentSessionOptions, SessionEditOutcome,
 };
 
 /// Parameters for applying one edit with optional verified local attachment
@@ -37,6 +38,9 @@ pub struct ApplySessionEditRequest<'a> {
     pub attachment_projections: &'a [AttachmentBlobProjectionRecord],
     /// Durability strategy (`Immediate`, `DeferRemoteSync`, or `StageOnly`).
     pub commit_mode: DocumentSessionCommitMode,
+    /// Version vector of the snapshot that the edit was made for. An edit that
+    /// replaces a whole value needs it, or it removes what arrived meanwhile.
+    pub base_version: Option<&'a str>,
     /// ISO-8601 timestamp for persisted history/projection metadata.
     pub now_iso: &'a str,
 }
@@ -231,14 +235,18 @@ impl DocumentSessionManager {
                 edit,
                 attachment_projections: &[],
                 commit_mode,
+                base_version: None,
                 now_iso,
             },
         )
+        .map(SessionEditOutcome::into_snapshot)
     }
 
     /// Applies one fine-grained [`DocumentSessionEdit`] along with locally
     /// verified [`AttachmentBlobProjectionRecord`]s persisted atomically inside
     /// the same savepoint as the CRDT history update and document projections.
+    ///
+    /// Edits nothing if the document is no longer at `base_version`.
     ///
     /// # Errors
     /// Returns [`EditingError`] if the session is closed, read-only, relinked
@@ -248,8 +256,14 @@ impl DocumentSessionManager {
         storage: &mut S,
         rng: &mut R,
         req: &ApplySessionEditRequest<'_>,
-    ) -> Result<DocumentSessionSnapshot, EditingError> {
+    ) -> Result<SessionEditOutcome, EditingError> {
         let session = self.get_writable_refreshed(storage, req.local_id)?;
+        if let Some(base) = req.base_version
+            && !version_vectors_equal(Some(base), Some(&encode_version_vector(&session.doc)))?
+        {
+            let now = session.snapshot(None, ProjectionSliceChanges::default());
+            return Ok(SessionEditOutcome::Overtaken(now));
+        }
         let mut removed_slots = Vec::new();
         collect_removed_attachment_slots(req.edit, &mut removed_slots);
         let previously_live_removed: Vec<String> =
@@ -318,7 +332,8 @@ impl DocumentSessionManager {
             )?;
         }
 
-        Ok(session.snapshot(queued_update_id, slice_changes))
+        let edited = session.snapshot(queued_update_id, slice_changes);
+        Ok(SessionEditOutcome::Applied(edited))
     }
 
     /// Flushes any coalesced in-memory edits (`StageOnly`) on `local_id` into

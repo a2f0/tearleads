@@ -93,6 +93,8 @@ message DocumentSessionSnapshot {
   bool calendar_changed = 24;
   optional bool created = 25;
   optional bool persisted = 26;
+  // The edit was made for an older version and was not carried out.
+  bool overtaken = 27;
 }
 
 message OpenDocumentSessionResponse {
@@ -183,6 +185,9 @@ message ApplySessionEditOperation {
   DocumentSessionEdit edit = 1;
   DocumentSessionCommitMode commit_mode = 2;
   optional string user_id = 3;
+  // The version_vector of the snapshot this edit was made for. If the document
+  // has changed since, nothing is edited and the answer says `overtaken`.
+  optional string base_version = 4;
 }
 
 message ApplyDocumentSessionEditRequest {

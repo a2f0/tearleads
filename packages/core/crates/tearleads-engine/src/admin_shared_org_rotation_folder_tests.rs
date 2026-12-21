@@ -60,7 +60,7 @@ fn a_folder_whose_editors_can_be_read_is_accepted() {
         let last = (0..10).find_map(|_| org.rotate(&mut rng).err());
         assert_eq!(
             org.http.rotated,
-            [ADMIN_GRP, EDITORS_GRP, MEMBER_GRP],
+            [ADMIN_GRP, MEMBER_GRP],
             "{editors:?}: {last:?}"
         );
         let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();

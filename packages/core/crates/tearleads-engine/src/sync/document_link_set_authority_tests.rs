@@ -21,6 +21,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
+use crate::sync_container_stale_projection_helpers::rekeyed_for;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, signer_keys_for, status_resp,
 };
@@ -63,6 +64,7 @@ fn link_of_bob(
         elsewhere.apply(&commit);
     }
     let now = policies_served(&mut elsewhere);
+    let policy_now = group_of(&mut elsewhere, group);
 
     let (alice, bob) = (org.alice.actor(), org.bob.actor());
     let home = make_root_plan(&mut TestRng(61), ORG, FOLDER, &bob);
@@ -76,6 +78,14 @@ fn link_of_bob(
     let rng = &mut SplitMixRng(63);
     let [target, other] = [&before_grant, &other]
         .map(|folder| share_container_to(rng, folder, &alice, &recipient, SIGNED_AT).0);
+    // Nobody in the team could open its key, so it got a new one with Bob. The server
+    // demands a new key for each of the group's folders in the same commit.
+    let target_now = if policy_now.key_epoch == policy.key_epoch {
+        target.clone()
+    } else {
+        let groups = StringMap::from([(group.to_owned(), policy_now)]);
+        rekeyed_for(&target, &alice, &groups)
+    };
     let db = &mut org.storage;
     for id in [FOLDER, TARGET, OTHER] {
         seed_container(db, id, ORG, None, true);
@@ -115,7 +125,7 @@ fn link_of_bob(
         exec.prime_verified_container_projection(TARGET.to_owned(), before_grant.clone());
     }
 
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| answer(&now, &target, req));
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| answer(&now, &target_now, req));
     let client = &mut authed_mock_client(&mut http, &CLOCK);
     let result = mutate_document_link_set(
         &mut exec,

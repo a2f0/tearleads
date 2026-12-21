@@ -17,6 +17,7 @@ use super::attachments::{
     is_multipart_stage_replaceable, parse_document_attachments_list, parse_multipart_stage,
 };
 use super::folder_key_currency::assert_linked_folder_keys_current;
+use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_attach_bind::{
     BindPostOutcome, settle_adopt_bindings_response, settle_bind_post_response,
     verify_grant_and_build_put, verify_part_put_etag,
@@ -223,7 +224,7 @@ impl UploadPendingAttachmentsStep {
             return Ok(Some(self.finished(outgoing)));
         }
         // Before any file is sent, as its key could not be wrapped afterwards.
-        assert_linked_folder_keys_current(&self.doc_projection)?;
+        self.assert_folder_keys_current(deps)?;
         let app_kind = deps.exec.default_app_kind();
         let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
         let recorded = tearleads_core::canonical::collect_btree_set(restore_attachment_slots(
@@ -256,6 +257,16 @@ impl UploadPendingAttachmentsStep {
         )?;
         self.phase = UploadPhase::AwaitExistingBindings { pending_rows };
         Ok(Some(SyncStepProgress::NeedHttp(req)))
+    }
+
+    /// Refuses to go on, until the next pass, if the key of a folder is outdated.
+    fn assert_folder_keys_current<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<(), SyncError> {
+        let groups = deps.exec.group_policies();
+        let stale = StaleDocumentFolders::of(deps.storage, &self.doc_projection, groups)?;
+        assert_linked_folder_keys_current(&self.doc_projection, stale)
     }
 
     fn step_next_pending<P: StepPorts>(
@@ -404,6 +415,8 @@ impl UploadPendingAttachmentsStep {
                 Ok(None)
             }
             UploadPhase::StartBind { mut active } => {
+                // The document and its groups may have been read again meanwhile.
+                self.assert_folder_keys_current(deps)?;
                 let (req, prepared) =
                     build_signed_bind_http_request(deps, &self.document_id, &mut active)?;
                 self.phase = UploadPhase::AwaitBindPost {

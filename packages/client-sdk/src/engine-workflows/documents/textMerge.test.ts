@@ -81,7 +81,7 @@ test("typing appears once whether or not the engine stored it before it stopped"
     let state: EngineDocumentTypedText = NO_TYPED_TEXT;
     for (const event of [
       { engineText: before, text: typed, type: "typed" },
-      { engineText: typed, text: typed, type: "sent" },
+      { engineText: typed, text: typed, type: "sent", version: "v1" },
       { engineText: before, text: later, type: "typed" },
     ] as const) {
       state = transitionEngineDocumentTypedText(state, event);
@@ -104,7 +104,12 @@ test("a write that fails again and again keeps the first version and the newest 
   });
   for (let count = 1; count <= 100; count += 1) {
     const text = String(count);
-    const sent = { engineText: text, text, type: "sent" } as const;
+    const sent = {
+      engineText: text,
+      text,
+      type: "sent",
+      version: "v1",
+    } as const;
     state = transitionEngineDocumentTypedText(state, sent);
   }
   if (state.status === "none") throw new Error("typed text was dropped");

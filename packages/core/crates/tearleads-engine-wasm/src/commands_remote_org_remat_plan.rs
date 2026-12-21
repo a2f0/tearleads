@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_engine::admin::granted_folders::query_folders_to_rewrite;
 use tearleads_engine::admin::group_commit::MemberEnrolment;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -18,10 +19,7 @@ use tearleads_engine::sync::mutations::{
     is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
 };
-use tearleads_engine::sync::projections::query_container_writer_projections;
-use tearleads_engine::sync::projections_wire::{
-    DecodedContainerProjectionItem, HeldProjectionCitations,
-};
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{
@@ -87,42 +85,28 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
-fn fetch_raw_projections_batch(
+/// Reads the folders `ids` without verifying them, leaving out any folder in
+/// `may_be_deleted` that the server says was deleted. See [`query_folders_to_rewrite`].
+fn fetch_raw_projections_batch<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let batch = query_container_writer_projections(client.as_sync_client_mut(), ids, false, held)?;
+    let raw_projs = query_folders_to_rewrite(
+        storage,
+        client.as_sync_client_mut(),
+        held,
+        ids,
+        may_be_deleted,
+    )?;
     let mut out = BTreeMap::new();
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } => {
-                let _ = out.insert(container_id, projection);
-            }
-            DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
-            }
-        }
-    }
-    for id in ids {
-        if !out.contains_key(id) {
-            return Err(SyncError::Protocol(format!(
-                "container writer projection query omitted {id}"
-            )));
-        }
+    for (container_id, projection) in raw_projs {
+        let _ = out.insert(container_id, projection);
     }
     Ok(out)
 }
@@ -151,9 +135,9 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
     )?;
     let mut unread_signers = Vec::new();
     for id in ids {
-        let projection = raw.get(id).ok_or_else(|| {
-            SyncError::Protocol(format!("container writer projection query omitted {id}"))
-        })?;
+        let Some(projection) = raw.get(id) else {
+            continue;
+        };
         match accept_container_projection(
             storage,
             projection,
@@ -173,6 +157,8 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
     Ok(())
 }
 
+/// Reads the folders `ids` and verifies them, except one of `may_be_deleted` that the
+/// server says was deleted. See [`query_folders_to_rewrite`].
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
@@ -180,13 +166,14 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
     author: &ContainerMutationAuthor,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
-    let raw = fetch_raw_projections_batch(client, held, ids)?;
+    let raw = fetch_raw_projections_batch(storage, client, held, ids, may_be_deleted)?;
     verify_projections_batch(
         storage,
         client,
@@ -348,12 +335,13 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     ctx: &ContainerMutationContext<'_>,
     checkpoints: &RecipientCheckpoints,
     state: &mut RematBatchState,
+    before: &GroupPrincipalPolicyRef,
     member: &MemberEnrolment,
+    grants: &[PrincipalGrantEntry],
 ) -> Result<PlannedGroupBatch, SyncError> {
     // The server applies `memberPolicy` and its `containerMutations` before
     // `groupPolicy`, so they name the committed group by its head before the
     // commit.
-    let before = &member.group_before_commit;
     let mut member_policies = ctx.group_policies.clone();
     let _ = member_policies.insert(before.principal_id.clone(), before.clone());
     let member_ctx = ContainerMutationContext {
@@ -372,7 +360,7 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
         state,
         &GrantBatchTarget {
             group_id: &member.group_id,
-            grants: &member.grants,
+            grants,
             key_rotated: member.key_rotated,
             revoked_container_id: None,
         },
@@ -411,7 +399,13 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     }
     // Fetch raw projections and validate known cross-org conflicts and placement under
     // planned rotations before warming signers, verifying signatures, or emitting SignersUnread.
-    let fetched = fetch_raw_projections_batch(ports.client, ports.held, &to_fetch)?;
+    let fetched = fetch_raw_projections_batch(
+        ports.storage,
+        ports.client,
+        ports.held,
+        &to_fetch,
+        &BTreeSet::new(),
+    )?;
     let mut served_list = Vec::with_capacity(to_fetch.len());
     for cid in &to_fetch {
         let served = fetched.get(cid).ok_or_else(|| {

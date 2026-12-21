@@ -64,8 +64,11 @@ export class ReplaceableEngine {
   onStepLost: (method: string) => void = () => undefined;
   /** No engine answers while this is false. */
   isRunning = true;
+  /** Edits that were made for an older version of their document. */
+  overtaken = 0;
   private freshRowSeq = 0;
   private readonly restartListeners = new Set<() => void>();
+  private readonly versions = new Map<string, number>();
   private sessions = new Set<string>();
 
   readonly client: EngineClient = {
@@ -96,8 +99,19 @@ export class ReplaceableEngine {
   };
 
   store(localId: string, document: Partial<StoredDocument>): void {
-    const held = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
-    this.disk.set(localId, { ...held, ...document });
+    this.write(localId, {
+      ...(this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT),
+      ...document,
+    });
+  }
+
+  private write(localId: string, document: StoredDocument): void {
+    this.disk.set(localId, document);
+    this.versions.set(localId, (this.versions.get(localId) ?? 0) + 1);
+  }
+
+  private version(localId: string): string {
+    return `v${this.versions.get(localId) ?? 0}`;
   }
 
   text(localId: string): string | undefined {
@@ -182,7 +196,7 @@ export class ReplaceableEngine {
       if (params.createIfMissing === false) {
         throw new Error("[NOT_FOUND] [not_found] document not found");
       }
-      this.disk.set(params.localId, EMPTY_STORED_DOCUMENT);
+      this.write(params.localId, EMPTY_STORED_DOCUMENT);
     }
     this.sessions.add(params.localId);
     const answer = this.answer(params.localId);
@@ -353,6 +367,11 @@ export class ReplaceableEngine {
     if (!document)
       throw new Error("[NOT_FOUND] [not_found] document not found");
     if (!("edit" in params)) throw new Error("only edits are known");
+    const { baseVersion } = params;
+    if (baseVersion !== undefined && baseVersion !== this.version(localId)) {
+      this.overtaken += 1;
+      return this.answer(localId, true);
+    }
     const fate = this.nextEdits.shift();
     if (fate === "refused")
       throw new Error("[INTERNAL] [repo_error] disk full");
@@ -361,7 +380,7 @@ export class ReplaceableEngine {
       throw new Error("[NOT_FOUND] [not_found] blob not found");
     if (fate !== "lost-before") {
       this.edits.push(params.edit);
-      this.disk.set(localId, applyFakeEdit(document, params.edit));
+      this.write(localId, applyFakeEdit(document, params.edit));
     }
     if (fate) {
       this.sessions = new Set();
@@ -370,7 +389,10 @@ export class ReplaceableEngine {
     return this.answer(localId);
   }
 
-  private answer(localId: string): EngineClientCommandResult {
+  private answer(
+    localId: string,
+    overtaken = false,
+  ): EngineClientCommandResult {
     const document = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
     const structuredFields =
       this.preservesExistingKind &&
@@ -389,6 +411,7 @@ export class ReplaceableEngine {
         fieldValidationIssues: [],
         hasPendingLocalWrites: false,
         localId,
+        ...(overtaken ? { overtaken } : {}),
         pendingBaseVersion: "{}",
         queuedUpdateId: null,
         relinkedElsewhere: false,
@@ -396,7 +419,7 @@ export class ReplaceableEngine {
         structuredFields,
         title: document.text,
         unsavedLocalEdits: false,
-        versionVector: "{}",
+        versionVector: this.version(localId),
         writeAccess: document.canWrite ? "writable" : "read_only",
       },
     };

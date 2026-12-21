@@ -8,12 +8,12 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
+use super::super::folder_key_currency::outdated_levels;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::super::served_organization::hold_to_known_organization;
 use super::ack_verify::parse_and_verify_container_rotation_ack;
-use super::ancestor_repair::first_stale_kek_level_id;
 use super::author::UserEncryptionTarget;
 use super::plan_helpers::read_projection_leaf;
 use super::plan_kek_rotate::refresh_user_device_heads;
@@ -84,6 +84,16 @@ pub fn rebase_on_deepest_ancestor(served: &Value, speculative_paths: &[Value]) -
     best.map(|(_, proj)| proj)
 }
 
+/// The folder IDs on `projection`'s path from root to leaf.
+#[must_use]
+pub fn path_container_ids(projection: &Value) -> Vec<String> {
+    let levels = projection["path"].as_array().into_iter().flatten();
+    levels
+        .filter_map(|b| b.pointer("/state/containerId").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The projection of the folder at `index` on the path of `descendant`.
 #[must_use]
 pub fn ancestor_projection(descendant: &Value, index: usize) -> Option<Value> {
@@ -97,14 +107,18 @@ pub fn ancestor_projection(descendant: &Value, index: usize) -> Option<Value> {
     Some(Value::Object(ancestor))
 }
 
-/// The topmost folder above the one of `projection` that needs a new key first.
+/// The topmost folder above the one of `projection` that hangs on an older key of the
+/// folder above it, and needs a new key first.
+///
+/// Does not look at groups: the server may refuse a rotation that changes more folders
+/// than it has to. Whoever seals something for a folder below looks at them.
 #[must_use]
 pub fn outdated_folder_above(projection: &Value) -> Option<Value> {
-    let outdated = first_stale_kek_level_id(projection)?;
     let keks = projection.get("containerKeks")?.as_array()?;
-    let index = keks.iter().position(|level| {
-        level.get("containerId").and_then(Value::as_str) == Some(outdated.as_str())
-    })?;
+    let outdated = outdated_levels(keks).find(|id| !id.is_empty())?;
+    let index = keks
+        .iter()
+        .position(|level| level.get("containerId").and_then(Value::as_str) == Some(outdated))?;
     (index + 1 < keks.len())
         .then(|| ancestor_projection(projection, index))
         .flatten()
@@ -160,13 +174,7 @@ where
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
         }
     }

@@ -21,6 +21,7 @@ use tearleads_client::repos::intent_ops::{
     wake_hydrated_container_creates_in_tx,
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+use tearleads_client::repos::local_sync_notices::keep_names_of_deleted_folders;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     request_document_lane_revalidations, save_container_sync_watermark,
@@ -419,6 +420,12 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
                     .chain(opts.extra_preserved_root_ids.iter().cloned()),
             );
             let pre_containers = list_all_containers(tx)?;
+            let deleted: Vec<&str> = tombstones
+                .iter()
+                .filter(|t| t.reason == TombstoneReason::Deleted)
+                .map(|t| t.container_id.as_str())
+                .collect();
+            keep_names_of_deleted_folders(tx, &deleted, opts.now_iso)?;
             let quarantined =
                 quarantine_containers_discovery_preserving(tx, &removals, &preserved_ids)?;
             reconcile_quarantined_creates_in_tx(

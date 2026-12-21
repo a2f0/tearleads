@@ -88,8 +88,12 @@ async function openForWriting(
   return false;
 }
 
-/** "not-open": nothing was sent, since the document closed just before. */
-type WriteOutcome = "lost" | "not-open" | "refused" | "stored";
+/**
+ * "not-open": nothing was sent, since the document closed just before.
+ * "overtaken": nothing was stored, since the document has a change that this
+ * page had not seen. It has now.
+ */
+type WriteOutcome = "lost" | "not-open" | "overtaken" | "refused" | "stored";
 
 /** One attempt on the open session. Throws what opening again cannot help. */
 async function tryWrite(
@@ -114,6 +118,11 @@ async function tryWrite(
       params,
     });
     if (response.kind !== "documentSessionSnapshot") return "refused";
+    if (response.snapshot.overtaken) {
+      input.onNotTaken?.();
+      lifecycle.applySessionSnapshot(response.snapshot);
+      return "overtaken";
+    }
     input.onStored?.(response.snapshot);
     lifecycle.applySessionSnapshot(response.snapshot);
     return "stored";
@@ -200,7 +209,8 @@ function storeTypedText(ctx: WriterContext, text: string): Promise<boolean> {
     onNotTaken: () => changeTypedText(state, { type: "not-taken" }),
     onStored: ({ text: engineText }) =>
       changeTypedText(state, { engineText, text: sentFor, type: "stored" }),
-    prepare: ({ text: engineText }, retried) => {
+    prepare: ({ text: engineText, versionVector: version }, retried) => {
+      changeTypedText(state, { type: "still-at", version });
       const typed = state.typedText;
       if (typed.status === "none" || typed.versions.length === 0) {
         const latest = typed.status === "none" ? text : typed.text;
@@ -210,8 +220,15 @@ function storeTypedText(ctx: WriterContext, text: string): Promise<boolean> {
       sentFor = state.typedText.text;
       const next = resolveTypedText(state.typedText, engineText);
       if (retried && next === engineText) return null;
-      changeTypedText(state, { engineText: next, text: sentFor, type: "sent" });
-      return editParams(ctx, { kind: "setText", text: next });
+      changeTypedText(state, {
+        engineText: next,
+        text: sentFor,
+        type: "sent",
+        version,
+      });
+      // The engine replaces the whole text, so it must be the text seen here.
+      const params = editParams(ctx, { kind: "setText", text: next });
+      return { ...params, baseVersion: version };
     },
   });
 }
