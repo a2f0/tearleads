@@ -58,6 +58,9 @@
     "rust-core": {
       "cache": false
     },
+    "engine-worker:record": {
+      "cache": false
+    },
     "sweep": {
       "cache": false
     }

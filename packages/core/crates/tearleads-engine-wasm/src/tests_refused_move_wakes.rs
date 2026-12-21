@@ -155,3 +155,204 @@ fn retry_clears_intent_backoff_immediately() {
     );
     world.assert_parked(FOLDER);
 }
+
+const STRUCTURAL_LIMIT_CASES: [(&str, &str); 2] = [
+    ("container_path_too_deep", "path_too_deep"),
+    (
+        "container_carried_rekey_limit_reached",
+        "carried_rekey_limit_reached",
+    ),
+];
+
+#[test]
+fn sync_now_and_relaunch_never_wake_terminal_move_limits() {
+    use tearleads_client::repos::intent_ops::{
+        RecordIntentErrorCas, record_local_intent_error_cas,
+    };
+    use tearleads_client::repos::intents::{
+        LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus,
+    };
+
+    use crate::host_bridge::HostStoragePort;
+
+    for (_, failure_code) in STRUCTURAL_LIMIT_CASES {
+        for status in [
+            LocalIntentSyncStatus::Blocked,
+            LocalIntentSyncStatus::Denied,
+        ] {
+            let mut world = World::with_refused_move();
+            let cur = world.queued_move(FOLDER).unwrap();
+            assert!(
+                record_local_intent_error_cas(
+                    &mut HostStoragePort::new(world.host()),
+                    &RecordIntentErrorCas {
+                        lane: LocalIntentLane::ContainerMove,
+                        subject_id: FOLDER,
+                        expected_id: &cur.id,
+                        expected_updated_at: &cur.updated_at,
+                        sync_status: status,
+                        failure_code: Some(failure_code),
+                        last_error: "structural limit",
+                        hold: Some(&LocalIntentHold::None),
+                        now_iso: "2026-04-08T00:00:00.000Z",
+                    },
+                )
+                .unwrap()
+            );
+
+            for params in [
+                json!({}),
+                json!({ "resetBackoff": true }),
+                json!({ "retryItemId": FOLDER }),
+                json!({ "retryItemId": FOLDER, "resetBackoff": true }),
+            ] {
+                let _ = world.call("syncRequestCrawl", &params);
+                assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} {params}");
+            }
+            world.set_session("bearer-renewed");
+            assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} renewed");
+            world.relaunch();
+            assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} relaunch");
+            let parked = world.queued_move(FOLDER).unwrap();
+            assert_eq!(parked.sync_status, status, "{failure_code}");
+            assert_eq!(parked.failure_code.as_deref(), Some(failure_code));
+        }
+    }
+}
+
+#[test]
+fn sync_now_and_relaunch_never_wake_terminal_create_limits() {
+    use tearleads_client::repos::intent_ops::get_local_intent;
+    use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+
+    use crate::host_bridge::HostStoragePort;
+    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};
+
+    for (wire_code, failure_code) in STRUCTURAL_LIMIT_CASES {
+        let mut world = World::new();
+        world.server.move_status = 409;
+        world.server.refusal = json!({ "code": wire_code, "error": "limit" });
+        let created = world.call(
+            "createChildContainer",
+            &json!({
+                "parentId": FOLDER,
+                "organizationId": ORG_ID,
+                "name": "Limited",
+                "runtimePeerSeed": RUNTIME_SEED,
+            }),
+        );
+        let cid = created["container"]["id"].as_str().unwrap().to_owned();
+        let _ = world.run();
+        assert!(
+            world
+                .server
+                .requests
+                .iter()
+                .any(|p| p.ends_with("/containers/with-metadata-document")),
+            "{wire_code} create never reached server: {:?}",
+            world.server.requests
+        );
+        let intent = get_local_intent(
+            &mut HostStoragePort::new(world.host()),
+            LocalIntentLane::ContainerCreate,
+            &cid,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            intent.sync_status,
+            LocalIntentSyncStatus::Blocked,
+            "{wire_code}"
+        );
+        assert_eq!(
+            intent.failure_code.as_deref(),
+            Some(failure_code),
+            "{wire_code}"
+        );
+
+        let before = world.server.requests.len();
+        for params in [
+            json!({}),
+            json!({ "resetBackoff": true }),
+            json!({ "retryItemId": cid }),
+        ] {
+            let _ = world.call("syncRequestCrawl", &params);
+            let _ = world.run();
+        }
+        world.relaunch();
+        let _ = world.run();
+        assert!(
+            !world.server.requests[before..]
+                .iter()
+                .any(|p| p.ends_with("/containers/with-metadata-document")),
+            "{failure_code} create woke on syncNow/relaunch: {:?}",
+            &world.server.requests[before..]
+        );
+    }
+}
+
+#[test]
+fn sync_now_container_crawl_never_wakes_terminal_doc_limits() {
+    use tearleads_client::repos::documents::{
+        DocumentSyncFailure, get_document, set_document_sync_failure,
+    };
+
+    use crate::host_bridge::HostStoragePort;
+    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};
+
+    for (_, failure_code) in STRUCTURAL_LIMIT_CASES {
+        let mut world = World::new();
+        let note_id = format!("limited-note-{failure_code}");
+        let _ = world.call(
+            "saveDocument",
+            &json!({
+                "localId": note_id,
+                "containerId": FOLDER,
+                "organizationId": ORG_ID,
+                "documentKind": "note",
+                "title": "Limited",
+                "text": "body",
+                "runtimePeerSeed": RUNTIME_SEED,
+            }),
+        );
+        assert!(
+            set_document_sync_failure(
+                &mut HostStoragePort::new(world.host()),
+                "documents",
+                &note_id,
+                &DocumentSyncFailure::Failed {
+                    code: Some(failure_code.to_owned()),
+                    message: "limit".to_owned(),
+                    attempted_at: "2026-04-08T00:00:00.000Z".to_owned(),
+                },
+                "2026-04-08T00:00:00.000Z",
+            )
+            .unwrap()
+        );
+        let before = world.server.requests.len();
+        let _ = world.call("syncRequestCrawl", &json!({ "containerId": FOLDER }));
+        let _ = world.run();
+        assert!(
+            !world.server.requests[before..]
+                .iter()
+                .any(|p| p == "/documents"),
+            "{failure_code} doc woke on syncNow(containerId): {:?}",
+            &world.server.requests[before..]
+        );
+        let doc = get_document(
+            &mut HostStoragePort::new(world.host()),
+            "documents",
+            &note_id,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            matches!(
+                doc.sync_failure,
+                DocumentSyncFailure::Failed { code: Some(ref c), .. } if c == failure_code
+            ),
+            "syncNow(containerId) cleared {failure_code}: {:?}",
+            doc.sync_failure
+        );
+    }
+}

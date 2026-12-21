@@ -186,6 +186,7 @@ ${scopeRules(scopes)}
 .core-bar-line{display:grid;grid-template-columns:48px 1fr 78px;align-items:center;gap:8px;margin-top:4px}
 .core-bar-tag{font-family:${FONT_MONO};font-size:11px;color:var(--ink-3)}
 .core-track{height:8px}
+.core-bar-cell{min-width:120px;width:22%}
 .core-bar-val{font-family:${FONT_MONO};font-size:11.5px;color:var(--ink-2);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .data-table{width:100%;border-collapse:collapse;font-size:12.5px}
 .data-table th,.data-table td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}

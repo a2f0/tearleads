@@ -8,6 +8,7 @@ import { apiSurfaceTabLabel, renderApiSurfaceView } from "./apiSurfaceView";
 import { buildClientScript } from "./clientScript";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
+import type { EngineWorkerLedger } from "./engineWorker";
 import type { EpochLedger } from "./epochs";
 import { renderEpochsView } from "./epochsView";
 import type { FormalVerificationHistory } from "./formalVerification";
@@ -57,6 +58,7 @@ export interface RenderSiteInput {
   /** Omitted only by tests that do not exercise the Formal Verification tab. */
   readonly formal?: FormalVerificationHistory | undefined;
   readonly rustCore: RustCoreBenchmarkLedger;
+  readonly engineWorker?: EngineWorkerLedger | undefined;
   readonly reviews?: ReviewsSummary | undefined;
   readonly environment: DeployEnvironment;
 }
@@ -207,7 +209,7 @@ ${epochsRendered.radios}
 <label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>${formal.tab}${reviewsTab}
 </nav>
 ${epochsRendered.html}
-${renderRustCoreView(input.rustCore)}
+${renderRustCoreView(input.rustCore, input.engineWorker)}
 ${codebaseHtml}
 ${renderApiSurfaceView(input.apiSurface)}${formal.section}${reviewsSection}
 </main>
@@ -256,6 +258,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     input.apiSurface.generatedAt,
     ...(input.formal ? [input.formal.generatedAt] : []),
     input.rustCore.updatedAt,
+    ...(input.engineWorker ? [input.engineWorker.updatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),
   ].reduce((latest, value) => (value > latest ? value : latest));
   const files = new Map<string, string>([

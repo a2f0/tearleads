@@ -208,6 +208,7 @@ describe("benchmarkEngineWorker helpers", () => {
         platform: "darwin",
         arch: "arm64",
         cpu: "Apple M-series",
+        loadAverage1m: 4.5,
       },
       config: {
         browsers: ["chromium", "firefox", "webkit"],
@@ -252,6 +253,7 @@ describe("benchmarkEngineWorker helpers", () => {
     expect(md).toContain("WebKit (Safari)");
     expect(md).toContain("| N/A |");
     expect(md).toContain("Combined Totals");
+    expect(md).toContain("| Load average (1 min) | 4.50 |");
   });
 
   it("prepends the memory-probe prelude without altering original worker code", () => {

@@ -27,6 +27,12 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
   listed as not yet migrated and left out of the speedups. See the
   [Rust core benchmarks](../performance/rust-core-benchmarks.md) for the suites,
   the carried JavaScript baselines, and each flag.
+- **Engine worker benchmarks**: read at build time from
+  `packages/performance/results/engine-worker/benchmarks.json` and shown on the
+  Rust / WASM Core tab: cross-browser `/engine-worker.js` latency and memory,
+  the worker stack size per checkpoint, and per-crate size of both WASM
+  artifacts. The [ledger README](../performance/results/engine-worker/README.md)
+  describes recording a checkpoint with `bun run perf:engine-worker:record`.
 - **Codebase line counts**: read from `packages/metrics/data/codebaseLines.json`,
   which `bun run metrics:lines` updates incrementally from first-parent git
   history using `tokei`. It mirrors
