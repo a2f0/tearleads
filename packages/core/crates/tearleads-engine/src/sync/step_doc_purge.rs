@@ -15,6 +15,8 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::documents::{get_document, get_document_projection};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 
+use tearleads_core::keying::KeyingVerificationCode;
+
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::commit_warmed_group_policies;
@@ -25,7 +27,7 @@ use super::purge::DocumentPurgeLocalMode;
 use super::purge_claim::PurgeClaim;
 use super::purge_path::current_folder_for;
 use super::purge_signers::VouchForSignersStep;
-use super::purge_standing::refused_as_contradiction;
+use super::purge_standing::{contradiction, refused_as_contradiction};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -195,7 +197,10 @@ impl RecoverDocumentPurgeStep {
                     claim,
                     mut sub,
                     mut attempted,
-                } => match sub.step(deps, incoming.take(), &mut attempted)? {
+                } => match sub
+                    .step(deps, incoming.take(), &mut attempted)
+                    .map_err(refused_as_contradiction)?
+                {
                     SyncStepProgress::NeedHttp(req) => {
                         self.phase = PurgeRecoveryPhase::WarmSigners {
                             claim,
@@ -261,7 +266,10 @@ impl RecoverDocumentPurgeStep {
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, warmed_users)? {
+        match sub
+            .step(deps, incoming, warmed_users)
+            .map_err(refused_as_contradiction)?
+        {
             SyncStepProgress::NeedHttp(req) => {
                 self.phase = PurgeRecoveryPhase::WarmPolicies { claim, sub };
                 Ok(Some(req))
@@ -270,8 +278,12 @@ impl RecoverDocumentPurgeStep {
                 commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
                 deps.exec.note_trust_commit();
                 let people = claim.missing_signers(deps.exec.signer_public_keys());
-                let sub =
-                    VouchForSignersStep::new(people, claim.verified_path(), claim.evidence.clone());
+                let sub = VouchForSignersStep::new(
+                    claim.organization_id.clone(),
+                    people,
+                    claim.verified_path(),
+                    claim.evidence.clone(),
+                );
                 self.phase = PurgeRecoveryPhase::VouchForSigners {
                     claim,
                     sub: Box::new(sub),
@@ -373,6 +385,12 @@ fn warm_policies<P: StepPorts>(
     let mut groups = Vec::new();
     collect_projection_group_refs(&claim.evidence, &mut groups);
     for group in &groups {
+        if group.organization_id != claim.organization_id {
+            return Err(contradiction(
+                KeyingVerificationCode::ObjectMismatch,
+                "a folder on the path names a group of another organization",
+            ));
+        }
         let key = (
             group.organization_id.clone(),
             group.head.principal_id.clone(),

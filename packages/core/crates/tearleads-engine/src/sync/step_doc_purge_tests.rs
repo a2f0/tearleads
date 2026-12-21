@@ -198,17 +198,7 @@ fn a_deletion_asks_for_the_proof_alone_if_this_device_has_verified_all_of_it() {
     );
 }
 
-#[test]
-fn fetch_and_commit_claim_accepts_an_ancestor_later_proof_over_a_leaf_folder() {
-    let mut world = World::new();
-    world.trust(&CAROL_);
-    world.move_note(&ALICE_, SUB);
-    world.sync_note();
-    world.delete_note(&CAROL_);
-    // Rekey the ancestor (TRASH), leaving leaf SUB at epoch 1.
-    world.rekey(TRASH);
-    world.read_folder(TRASH).unwrap();
-    let leaf = world.folder(SUB);
+fn commit_claim_with_leaf(world: &mut World, leaf: &serde_json::Value) {
     let proof = world.proof.clone().unwrap();
     let (_, team) = people_and_team();
     let groups = StringMap::from([(team.principal_id.clone(), team)]);
@@ -234,11 +224,38 @@ fn fetch_and_commit_claim_accepts_an_ancestor_later_proof_over_a_leaf_folder() {
         &groups,
         DOC,
         ORG,
-        &leaf,
+        leaf,
         None,
         "notes",
         "2026-04-03T00:00:00.000Z",
     );
     assert!(committed.is_ok(), "{committed:?}");
     assert!(world.knows_deletion());
+}
+
+#[test]
+fn fetch_and_commit_claim_accepts_an_ancestor_later_proof_over_a_leaf_folder() {
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    world.move_note(&ALICE_, SUB);
+    world.sync_note();
+    world.delete_note(&CAROL_);
+    // Rekey the ancestor (TRASH), leaving leaf SUB at epoch 1.
+    world.rekey(TRASH);
+    world.read_folder(TRASH).unwrap();
+    let leaf = world.folder(SUB);
+    commit_claim_with_leaf(&mut world, &leaf);
+}
+
+#[test]
+fn a_full_history_proof_against_a_mid_chain_pin_is_accepted() {
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    // Epoch 1 in OLD -> moved to SUB (synced and pinned mid-chain) -> moved to TRASH & purged.
+    world.move_note(&CAROL_, SUB);
+    world.sync_note();
+    world.move_note(&CAROL_, TRASH);
+    world.delete_note(&CAROL_);
+    let leaf = world.folder(TRASH);
+    commit_claim_with_leaf(&mut world, &leaf);
 }

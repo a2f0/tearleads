@@ -4,11 +4,14 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::repos::checkpoints::{
+    advance_principal_policy_checkpoint, pin_principal_policy_owner,
+};
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::admin_roster_vouching_fixtures::ORG_ID as ORG;
+use crate::admin_roster_vouching_fixtures::{MEMBER_GRP as TEAM, ORG_ID as ORG};
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::SplitMixRng;
 
@@ -397,5 +400,71 @@ fn a_missing_purge_signer_key_defers_as_remote_not_found_uncoded() {
     assert_eq!(
         classify_sync_error(&err),
         Some(SyncRefusalCode::RemoteNotFoundUncoded)
+    );
+}
+
+#[test]
+fn a_proof_citing_a_pinned_group_from_another_organization_is_refused() {
+    let other_org = "99999999-2222-4333-8444-555555555555";
+    let foreign_group = "88888888-2222-4333-8444-555555555555";
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    world.sync_note();
+    let _ = pin_principal_policy_owner(&mut world.db, "group", foreign_group, other_org).unwrap();
+    let _ = advance_principal_policy_checkpoint(
+        &mut world.db,
+        "group",
+        foreign_group,
+        other_org,
+        1,
+        &"11".repeat(32),
+        "2026-04-03T00:00:00.000Z",
+    )
+    .unwrap();
+    world.restart();
+    world.move_note(&CAROL_, TRASH);
+    world.delete_note(&CAROL_);
+    // Inject an unverified container bundle in evidence citing the foreign org's pinned group.
+    world.proof.as_mut().unwrap()["documentContainerManifestHistory"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "manifestHash": "22".repeat(32),
+            "state": {
+                "organizationId": other_org,
+                "referencedPrincipalHeads": [{
+                    "principalType": "group",
+                    "principalId": foreign_group,
+                    "version": 1,
+                    "keyEpoch": 1,
+                    "stateHash": "11".repeat(32),
+                    "keyFingerprint": "33".repeat(32),
+                }],
+            },
+        }));
+    stays(
+        &mut world,
+        &Kept::Refused(KeyingVerificationCode::ObjectMismatch),
+        "foreign org pinned group",
+    );
+    assert_eq!(world.reads_of("/policy"), 0, "{:?}", world.asked);
+    assert_eq!(world.reads_of("/auth/"), 0, "{:?}", world.asked);
+}
+
+#[test]
+fn a_tampered_group_policy_during_purge_recovery_is_marked_as_refused_deletion() {
+    let mut world = World::new();
+    world.sync_note();
+    world.restart();
+    world.move_note(&CAROL_, TRASH);
+    world.delete_note(&CAROL_);
+    // Tamper the team policy signature served during WarmPolicies.
+    let key = format!("/principals/group/{TEAM}/policy");
+    let policy = world.people.policies.get_mut(&key).unwrap();
+    forge_signature(&mut policy["currentState"]);
+    stays(
+        &mut world,
+        &Kept::Refused(KeyingVerificationCode::SignatureMismatch),
+        "tampered group policy",
     );
 }

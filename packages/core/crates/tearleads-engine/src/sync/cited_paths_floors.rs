@@ -358,7 +358,30 @@ pub(super) fn collect_document_chain_since<'a>(
             }
         }
     }
-    if chain.len() != history.len() + 1 {
+    // When `since` is set, an honest server may still include ancestors older
+    // than `since` (e.g. a full-history proof fetched without a checkpoint hint
+    // or racing with a local checkpoint advance). Walk those ancestors so they
+    // are accounted for while still rejecting unreferenced/stray bundles.
+    let mut tail = current;
+    if since.is_some() {
+        while let Some(prev_mh) = tail
+            .pointer("/event/event/previousManifestHash")
+            .or_else(|| tail.pointer("/state/previousManifestHash"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let Some(prev) = by_hash.get(prev_mh).copied() else {
+                break;
+            };
+            if !seen.insert(prev_mh.to_owned()) || seen.len() >= MAX_LINEAGE_STEPS {
+                return Err(SyncError::crypto(
+                    "document manifest history chain cycle or depth limit exceeded",
+                ));
+            }
+            tail = prev;
+        }
+    }
+    if seen.len() != history.len() + 1 {
         return Err(SyncError::crypto(
             "document manifest history contains unreferenced bundle",
         ));

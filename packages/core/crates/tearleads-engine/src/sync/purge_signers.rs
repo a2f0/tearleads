@@ -52,6 +52,7 @@ impl Commitments {
     fn of<S: StoragePort + ?Sized>(
         storage: &mut S,
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
+        organization_id: &str,
         verified: &Value,
         evidence: &Value,
         user_id: &str,
@@ -73,6 +74,7 @@ impl Commitments {
         let mut groups = Vec::new();
         collect_projection_group_refs(verified, &mut groups);
         collect_projection_group_refs(evidence, &mut groups);
+        groups.retain(|group| group.organization_id == organization_id);
         let mut seen = BTreeSet::new();
         groups.retain(|group| seen.insert(group.head.principal_id.clone()));
         for group in groups {
@@ -128,6 +130,7 @@ enum Phase {
 /// Pins every person of a purge proof who is new to this device, or ends without
 /// pinning one whose key nothing commits to.
 pub(super) struct VouchForSignersStep {
+    organization_id: String,
     people: Vec<String>,
     verified: Value,
     evidence: Value,
@@ -145,8 +148,14 @@ impl fmt::Debug for VouchForSignersStep {
 impl VouchForSignersStep {
     /// `verified` is `{ path }` with folder states that this device has verified.
     /// `evidence` names the groups, which have to be stored already with their members.
-    pub(super) const fn new(people: Vec<String>, verified: Value, evidence: Value) -> Self {
+    pub(super) const fn new(
+        organization_id: String,
+        people: Vec<String>,
+        verified: Value,
+        evidence: Value,
+    ) -> Self {
         Self {
+            organization_id,
             people,
             verified,
             evidence,
@@ -172,6 +181,7 @@ impl VouchForSignersStep {
                     let committed = Commitments::of(
                         deps.storage,
                         deps.exec.group_policies(),
+                        &self.organization_id,
                         &self.verified,
                         &self.evidence,
                         &user_id,
