@@ -405,6 +405,9 @@ impl WasmSyncRuntime {
         if let Some(executor) = self.executor.as_mut() {
             executor.retry_lost_files(&local_id);
         }
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("blob:{document_id}"));
         self.request_attachment_sync(local_id, document_id);
     }
 

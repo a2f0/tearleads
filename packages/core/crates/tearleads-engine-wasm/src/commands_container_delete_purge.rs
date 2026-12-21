@@ -197,6 +197,7 @@ pub(crate) fn on_remote_container_delete_purge_committed(
             .retain(|_, (_, doc_id)| doc_id != did);
         rt.pending_attachment_syncs
             .retain(|_, (_, doc_id)| doc_id != did);
+        rt.engine.drop_document_lanes(did, Some(did));
     }
     rt.primary_doc_cache_dirty = true;
 }

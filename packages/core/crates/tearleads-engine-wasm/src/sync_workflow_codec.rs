@@ -130,36 +130,16 @@ impl WasmSyncRuntime {
             RealtimeConnectionState::Acknowledged { .. } => "acknowledged",
             RealtimeConnectionState::Closed => "closed",
         };
-        let mut pending_docs: Vec<Value> = self
-            .pending_document_syncs
-            .values()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        if let Some((local_id, document_id)) = self.driver.in_flight_document_sync()
-            && !self
-                .pending_document_syncs
-                .values()
-                .any(|(l, d)| l == local_id && d == document_id)
-        {
-            pending_docs.push(json!({ "localId": local_id, "documentId": document_id }));
-        }
-        let mut pending_atts: Vec<Value> = self
-            .pending_attachment_syncs
-            .values()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        if let Some((local_id, document_id)) = self.driver.in_flight_attachment_sync()
-            && !self
-                .pending_attachment_syncs
-                .values()
-                .any(|(l, d)| l == local_id && d == document_id)
-        {
-            pending_atts.push(json!({ "localId": local_id, "documentId": document_id }));
-        }
+        let encode_pairs = |pairs: Vec<(&str, &str)>| -> Vec<Value> {
+            pairs
+                .into_iter()
+                .map(|(local_id, document_id)| {
+                    json!({ "localId": local_id, "documentId": document_id })
+                })
+                .collect()
+        };
+        let pending_docs = encode_pairs(self.collect_pending_sync_pairs(false));
+        let pending_atts = encode_pairs(self.collect_pending_sync_pairs(true));
         let memberships_json: Vec<Value> = self
             .memberships
             .applied

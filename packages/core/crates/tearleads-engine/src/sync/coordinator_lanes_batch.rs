@@ -146,6 +146,56 @@ impl SyncLaneScheduler {
         out
     }
 
+    /// Lists immediately queued (`Idle` + `Queued`) `(local_id, document_id)`
+    /// pairs for `DocumentSync` lanes in deterministic key order, excluding
+    /// backed-off, delayed, running, settled, and synthetic empty-`local_id`
+    /// deletion-check lanes.
+    #[must_use]
+    pub fn queued_document_syncs(&self) -> Vec<(&str, &str)> {
+        self.queued_sync_pairs(false)
+    }
+
+    /// Lists immediately queued (`Idle` + `Queued`) `(local_id, document_id)`
+    /// pairs for `AttachmentSync` lanes in deterministic key order, excluding
+    /// backed-off, delayed, running, and settled lanes.
+    #[must_use]
+    pub fn queued_attachment_syncs(&self) -> Vec<(&str, &str)> {
+        self.queued_sync_pairs(true)
+    }
+
+    fn queued_sync_pairs(&self, attachments: bool) -> Vec<(&str, &str)> {
+        if self.disposed {
+            return Vec::new();
+        }
+        self.lanes
+            .values()
+            .filter_map(|lane| {
+                if !matches!(lane.run, SyncLaneRun::Idle)
+                    || !matches!(lane.request, SyncLaneRequest::Queued)
+                {
+                    return None;
+                }
+                match (&lane.kind, attachments) {
+                    (
+                        SyncLaneKind::DocumentSync {
+                            local_id,
+                            document_id,
+                        },
+                        false,
+                    )
+                    | (
+                        SyncLaneKind::AttachmentSync {
+                            local_id,
+                            document_id,
+                        },
+                        true,
+                    ) if !local_id.is_empty() => Some((local_id.as_str(), document_id.as_str())),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
     /// Peeks up to `limit` distinct `document_id`s from runnable `DocumentSync`
     /// and `MetadataDocumentSync` lanes (excluding `exclude_doc_id`) for batched
     /// writer-projection prefetching without admitting or mutating them.
