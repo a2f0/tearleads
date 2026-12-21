@@ -18,19 +18,28 @@ use crate::admin_unknown_signer_tests::{Device, MALLORY, People, key_of};
 use crate::sync::SyncError;
 use crate::test_support::TestRng;
 
+fn verify_member(
+    device: &mut Device,
+    http: &mut MockRosterHttp,
+    user_id: &str,
+    head: &str,
+) -> Result<RosterRecipientAdmission, SyncError> {
+    run_verify(
+        &mut device.storage,
+        http,
+        user_id,
+        Some(MEMBER_GRP),
+        Some(head),
+    )
+}
+
 /// Alice vouches for Dave. Nothing in that says who Eve is, who signed the last change.
 #[test]
 fn vouching_for_a_recipient_stores_no_admin_whom_others_name_differently() {
     let people = People::new(&mut TestRng(70));
     let mut device = Device::of(&people.alice);
     let (mut http, head) = people.served(MEMBER_GRP, &people.invented_eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    );
+    let checked = verify_member(&mut device, &mut http, DAVE, &head);
     assert!(matches!(checked, Err(SyncError::Keying(_))), "{checked:?}");
     assert_eq!(
         device.stored_key(EVE),
@@ -45,14 +54,7 @@ fn vouching_for_a_recipient_stores_the_admins_who_signed() {
     let people = People::new(&mut TestRng(70));
     let mut device = Device::of(&people.alice);
     let (mut http, head) = people.served(MEMBER_GRP, &people.eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    )
-    .unwrap();
+    let checked = verify_member(&mut device, &mut http, DAVE, &head).unwrap();
     assert!(matches!(
         checked,
         RosterRecipientAdmission::RosterVouched { .. }
@@ -67,13 +69,7 @@ fn vouching_for_a_recipient_stores_no_external_authority_admin_whom_admins_names
     let people = People::new(&mut TestRng(75));
     let mut device = Device::of(&people.alice);
     let (mut http, head) = people.served_external_authority(&people.invented_eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    );
+    let checked = verify_member(&mut device, &mut http, DAVE, &head);
     assert!(matches!(checked, Err(SyncError::Keying(_))), "{checked:?}");
     assert_eq!(device.stored_key(EVE), None);
     assert_eq!(device.stored_key(DAVE), None);
@@ -84,14 +80,7 @@ fn vouching_for_a_recipient_stores_real_external_authority_admin() {
     let people = People::new(&mut TestRng(75));
     let mut device = Device::of(&people.alice);
     let (mut http, head) = people.served_external_authority(&people.eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&head),
-    )
-    .unwrap();
+    let checked = verify_member(&mut device, &mut http, DAVE, &head).unwrap();
     assert!(matches!(
         checked,
         RosterRecipientAdmission::RosterVouched { .. }
@@ -125,7 +114,6 @@ fn vouching_for_a_recipient_forgets_signers_staged_during_failed_first_read() {
         &alice.enc_sk,
     );
     let org = founded_by(rng, alice, [&a1, &m2]);
-    // Forged Members history signed by Mallory (self-signed v1), NOT in org directory.
     let forged = init_group(rng, &mallory.root_signer(), MEMBER_GRP, mallory);
 
     let mut http = MockRosterHttp::new();
@@ -138,14 +126,7 @@ fn vouching_for_a_recipient_forgets_signers_staged_during_failed_first_read() {
     http.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
 
     let mut device = Device::of(alice);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        DAVE,
-        Some(MEMBER_GRP),
-        Some(&forged.head.state_hash),
-    )
-    .unwrap();
+    let checked = verify_member(&mut device, &mut http, DAVE, &forged.head.state_hash).unwrap();
     assert!(matches!(
         checked,
         RosterRecipientAdmission::RosterVouched { .. }
@@ -174,7 +155,6 @@ fn vouching_refuses_contradictory_members_projection_for_staged_admins_signer() 
     } = &people;
     let rng = &mut TestRng(82);
     let founder = alice.root_signer();
-    // Admins: Alice adds real Eve, then real Eve adds Dave (so Eve is staged during Admins).
     let a1 = init_group(rng, &founder, ADMIN_GRP, alice);
     let a2 = add_member(
         rng,
@@ -192,7 +172,6 @@ fn vouching_refuses_contradictory_members_projection_for_staged_admins_signer() 
         (dave, "admin"),
         &eve.enc_sk,
     );
-    // Members: Alice adds a wrong-fingerprint Eve, then real Eve signs Members v3 via Admins.
     let wrong_fp_eve = RosterUser {
         bundle_fp: "f".repeat(64),
         ..RosterUser::create(&mut TestRng(83), EVE)
@@ -239,14 +218,7 @@ fn vouching_refuses_contradictory_members_projection_for_staged_admins_signer() 
     http.register_policy("group", MEMBER_GRP, &[&m1, &m2, &m3]);
 
     let mut device = Device::of(alice);
-    // Target MALLORY is absent from Members; contradiction MUST still raise Keying + incident!
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        MALLORY,
-        Some(MEMBER_GRP),
-        Some(&m3.head.state_hash),
-    );
+    let checked = verify_member(&mut device, &mut http, MALLORY, &m3.head.state_hash);
     assert!(matches!(checked, Err(SyncError::Keying(_))), "{checked:?}");
     assert_eq!(device.stored_key(EVE), None);
     assert_eq!(device.stored_key(MALLORY), None);
@@ -260,13 +232,7 @@ fn a_made_up_admin_vouches_for_nobody() {
     let people = People::new(&mut TestRng(70));
     let mut device = Device::of(&people.alice);
     let (mut http, head) = people.served(MEMBER_GRP, &people.invented_eve);
-    let checked = run_verify(
-        &mut device.storage,
-        &mut http,
-        MALLORY,
-        Some(MEMBER_GRP),
-        Some(&head),
-    );
+    let checked = verify_member(&mut device, &mut http, MALLORY, &head);
     assert!(
         !matches!(
             checked,

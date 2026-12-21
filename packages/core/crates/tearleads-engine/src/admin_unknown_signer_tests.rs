@@ -92,12 +92,7 @@ impl People {
         );
         let dev_id = signer.device_signer_id();
         let last_signer = if use_device_signer {
-            PrincipalSigner {
-                device_id: &dev_id,
-                signing_public_key: &signer.device_sig_pk,
-                signing_secret_key: &signer.device_sig_sk,
-                ..signer.root_signer()
-            }
+            device_signer_of(signer, &dev_id)
         } else {
             signer.root_signer()
         };
@@ -339,24 +334,53 @@ fn device_signed_unpinned_admin_opens_and_rejects_invented_identity() {
     assert_eq!(device.stored_key(EVE), Some(key_of(eve)));
 }
 
+fn device_signer_of<'a>(user: &'a RosterUser, dev_id: &'a str) -> PrincipalSigner<'a> {
+    PrincipalSigner {
+        device_id: dev_id,
+        signing_public_key: &user.device_sig_pk,
+        signing_secret_key: &user.device_sig_sk,
+        ..user.root_signer()
+    }
+}
+
+fn assert_seeded_caller_policy(
+    alice: &RosterUser,
+    fake_alice: &RosterUser,
+    states: &[&SignedPrincipalPolicyOutput],
+    expected_member: &str,
+) {
+    let head = states.last().unwrap().head.state_hash.clone();
+    let mut forged = MockRosterHttp::new();
+    forged.register_user(fake_alice);
+    forged.register_policy("group", ADMIN_GRP, states);
+    let mut device = Device::unpinned();
+    let err = device.opens_admins(&mut (forged, head.clone()), alice);
+    assert!(matches!(err, Err(SyncError::Keying(_))), "{err:?}");
+    assert_eq!(device.stored_key(ALICE), None);
+
+    let mut honest = MockRosterHttp::new();
+    honest.register_user(alice);
+    honest.register_policy("group", ADMIN_GRP, states);
+    let members = device.opens_admins(&mut (honest, head), alice).unwrap();
+    assert!(
+        members.iter().any(|id| id == expected_member),
+        "{members:?}"
+    );
+    assert_eq!(device.stored_key(ALICE), Some(key_of(alice)));
+}
+
 /// A caller-supplied root signer (not yet pinned in SQLite) who signs genesis with
 /// their root key and a successor with an enrolled device key MUST succeed when the
 /// server serves their real identity and fail with `Keying` when it substitutes another.
 #[test]
 fn caller_supplied_unpinned_root_signer_can_follow_own_device_signed_successor() {
     let people = People::new(&mut TestRng(78));
-    let alice = &people.alice;
-    let dave = &people.dave;
+    let (alice, dave) = (&people.alice, &people.dave);
     let fake_alice = RosterUser::create(&mut TestRng(79), ALICE);
     let rng = &mut TestRng(80);
     let v1 = init_group(rng, &alice.root_signer(), ADMIN_GRP, alice);
     let dev_id = alice.device_signer_id();
-    let dev_signer = PrincipalSigner {
-        device_id: &dev_id,
-        signing_public_key: &alice.device_sig_pk,
-        signing_secret_key: &alice.device_sig_sk,
-        ..alice.root_signer()
-    };
+    let dev_signer = device_signer_of(alice, &dev_id);
     let v2 = add_member(
         rng,
         &dev_signer,
@@ -365,22 +389,7 @@ fn caller_supplied_unpinned_root_signer_can_follow_own_device_signed_successor()
         (dave, "member"),
         &alice.enc_sk,
     );
-    let mut forged = MockRosterHttp::new();
-    forged.register_user(&fake_alice);
-    forged.register_policy("group", ADMIN_GRP, &[&v1, &v2]);
-    let mut device = Device::unpinned();
-    let err = device.opens_admins(&mut (forged, v2.head.state_hash.clone()), alice);
-    assert!(matches!(err, Err(SyncError::Keying(_))), "{err:?}");
-    assert_eq!(device.stored_key(ALICE), None);
-
-    let mut honest = MockRosterHttp::new();
-    honest.register_user(alice);
-    honest.register_policy("group", ADMIN_GRP, &[&v1, &v2]);
-    let members = device
-        .opens_admins(&mut (honest, v2.head.state_hash), alice)
-        .unwrap();
-    assert!(members.iter().any(|id| id == DAVE), "{members:?}");
-    assert_eq!(device.stored_key(ALICE), Some(key_of(alice)));
+    assert_seeded_caller_policy(alice, &fake_alice, &[&v1, &v2], DAVE);
 }
 
 /// An unpinned caller supplying their root key in `signers` MUST also be able to
@@ -392,29 +401,9 @@ fn caller_supplied_unpinned_root_signer_can_verify_own_device_signed_genesis() {
     let fake_alice = RosterUser::create(&mut TestRng(85), ALICE);
     let rng = &mut TestRng(86);
     let dev_id = alice.device_signer_id();
-    let dev_signer = PrincipalSigner {
-        device_id: &dev_id,
-        signing_public_key: &alice.device_sig_pk,
-        signing_secret_key: &alice.device_sig_sk,
-        ..alice.root_signer()
-    };
+    let dev_signer = device_signer_of(alice, &dev_id);
     let v1 = init_group(rng, &dev_signer, ADMIN_GRP, alice);
-    let mut forged = MockRosterHttp::new();
-    forged.register_user(&fake_alice);
-    forged.register_policy("group", ADMIN_GRP, &[&v1]);
-    let mut device = Device::unpinned();
-    let err = device.opens_admins(&mut (forged, v1.head.state_hash.clone()), alice);
-    assert!(matches!(err, Err(SyncError::Keying(_))), "{err:?}");
-    assert_eq!(device.stored_key(ALICE), None);
-
-    let mut honest = MockRosterHttp::new();
-    honest.register_user(alice);
-    honest.register_policy("group", ADMIN_GRP, &[&v1]);
-    let members = device
-        .opens_admins(&mut (honest, v1.head.state_hash), alice)
-        .unwrap();
-    assert!(members.iter().any(|id| id == ALICE), "{members:?}");
-    assert_eq!(device.stored_key(ALICE), Some(key_of(alice)));
+    assert_seeded_caller_policy(alice, &fake_alice, &[&v1], ALICE);
 }
 
 /// Across multiple policy pages (>32 states), an unpinned admin who signs page 1 with
@@ -458,12 +447,7 @@ fn multi_page_unpinned_admin_upgrades_from_root_on_page_one_to_device_on_page_tw
     }
     // v35 on page 2: signed by unpinned Eve's DEVICE key.
     let eve_dev_id = eve.device_signer_id();
-    let eve_dev_signer = PrincipalSigner {
-        device_id: &eve_dev_id,
-        signing_public_key: &eve.device_sig_pk,
-        signing_secret_key: &eve.device_sig_sk,
-        ..eve.root_signer()
-    };
+    let eve_dev_signer = device_signer_of(eve, &eve_dev_id);
     let v35 = rotate_with(rng, states.last().unwrap(), &eve_dev_signer);
     states.push(v35);
 

@@ -94,9 +94,9 @@ pub(super) fn authorizing_projection<'a>(
 /// or `external_authority` naming that signer.
 ///
 /// Genesis entries (`idx == 0`, no `externalAuthority`) are exempt from requiring a
-/// prior projection ONLY when the exact key that signed them was already supplied by
-/// the caller in `seed_signers`; their root/device binding and projection commitment
-/// are still verified below.
+/// prior projection ONLY when the signing key or the signer's root key was already
+/// supplied by the caller in `seed_signers`; root/device-chain authorization and
+/// projection commitments are still verified below.
 pub(super) fn check_held_signer_identities(
     held: &[UnstoredIdentity],
     leaf_entries: &[(String, Value)],

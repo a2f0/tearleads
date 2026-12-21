@@ -72,21 +72,8 @@ impl StagedAdmissionCache {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        if let Some(cached) = self.durable_pins.get(user_id) {
-            if let Some(pin) = cached {
-                return Ok(Some(pin.clone()));
-            }
-        } else {
-            let durable = get_trusted_user_identity_pin(storage, &self.api_origin, user_id)?;
-            let _ = self
-                .durable_pins
-                .insert(user_id.to_owned(), durable.clone());
-            if let Some(pin) = durable {
-                return Ok(Some(pin));
-            }
-        }
-        if let Some(staged) = self.staged_pins.get(user_id) {
-            return Ok(Some(staged.clone()));
+        if let Some(pin) = self.known_pin(storage, user_id)? {
+            return Ok(Some(pin));
         }
         let fetched = fetch_user_identity_unpinned(
             client.as_sync_client_mut(),
