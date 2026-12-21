@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{
+    HttpPort, HttpRequest, HttpResponse, PortError, SqlQuery, SqlValue, StoragePort,
+};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, upsert_trusted_user_identity_pin,
 };
@@ -17,6 +19,7 @@ use crate::admin::policy_mutations_ops::{
     build_initial_organization_policy, build_remove_group_member_policy,
 };
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
+use crate::admin::roster_vouching::{VerifyRosterRecipientInput, verify_roster_vouched_recipient};
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
@@ -24,6 +27,7 @@ use crate::admin_roster_vouching_fixtures::{
 };
 use crate::sync::SyncError;
 use crate::sync::http::SessionContext;
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -230,6 +234,47 @@ impl World {
         let mut client = AdminHttpClient::new(ORIGIN, &mut self.http, &clock).unwrap();
         client.set_session(session(ALICE)).unwrap();
         check_pending_leave_requests(&mut self.db, &mut client, ORG_ID, NOW_ISO)
+    }
+
+    /// Runs roster vouching with Alice's device key pre-seeded while
+    /// `/auth/device-states/{ALICE}` fails with HTTP 503, exercising
+    /// `verify_org_genesis_founder`'s transient-error handling directly.
+    pub(crate) fn verify_dave_with_alice_device_503(&mut self, device_fp: &str) -> SyncError {
+        struct Device503<'a>(&'a mut MockRosterHttp);
+        impl HttpPort for Device503<'_> {
+            fn send(&mut self, req: &HttpRequest) -> Result<HttpResponse, PortError> {
+                if req.url.contains(&format!("/auth/device-states/{ALICE}")) {
+                    return Ok(crate::sync_transport_tests::json_resp(
+                        503,
+                        &serde_json::json!({ "error": "unavailable" }),
+                    ));
+                }
+                self.0.send(req)
+            }
+        }
+        let clock = FixedClock(1_775_100_000_000);
+        let mut failing = Device503(&mut self.http);
+        let mut client = AdminHttpClient::new(ORIGIN, &mut failing, &clock).unwrap();
+        client.set_session(session(ALICE)).unwrap();
+        let seeded = [PrincipalPolicySignerKey {
+            user_id: ALICE.to_owned(),
+            signing_key_fingerprint: device_fp.to_owned(),
+            signing_public_key: self.alice.device_sig_pk.clone(),
+        }];
+        verify_roster_vouched_recipient(
+            &mut self.db,
+            &mut client,
+            &VerifyRosterRecipientInput {
+                organization_id: ORG_ID,
+                user_id: DAVE,
+                members_group_id: None,
+                members_state_hash: None,
+                signers: &seeded,
+                operation: "organization.leave_request.verify",
+                now_iso: NOW_ISO,
+            },
+        )
+        .unwrap_err()
     }
 
     pub(crate) fn shown(&mut self) -> Vec<String> {

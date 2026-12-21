@@ -318,16 +318,24 @@ where
     let Some(founder_pin) = cache.load_pin(storage, client, &founder.user_id)? else {
         return Err(equivocation());
     };
-    assert_admission_signer_matches(storage, client, cache, state, &founder_pin)
-        .map_err(|_| equivocation())?;
+    if let Err(err) = assert_admission_signer_matches(storage, client, cache, state, &founder_pin) {
+        return Err(match err {
+            SyncError::Keying(_) | SyncError::Crypto(_) => equivocation(),
+            other => other,
+        });
+    }
     let Some(member) = entry
         .get("projection")
         .and_then(|proj| find_projection_member(proj, &founder.user_id))
     else {
         return Err(equivocation());
     };
-    assert_identity_commitment(cache.api_origin(), member, &founder_pin)
-        .map_err(|_| equivocation())?;
+    if let Err(err) = assert_identity_commitment(cache.api_origin(), member, &founder_pin) {
+        return Err(match err {
+            SyncError::Keying(_) | SyncError::Crypto(_) => equivocation(),
+            other => other,
+        });
+    }
     let signer_fp = state
         .get("signerUserKeyFingerprint")
         .and_then(Value::as_str);

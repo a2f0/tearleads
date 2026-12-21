@@ -343,6 +343,12 @@ impl WasmSyncRuntime {
                 ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
                     self.note_trust_commit();
+                } else if matches!(
+                    input.spec,
+                    RemoteTapeSpec::OrgWorkflow(spec)
+                        if matches!(**spec, OrgWorkflowSpec::FlushPersonalOrgRotation(_))
+                ) {
+                    self.note_trust_commit();
                 }
             }
             RemoteStepOutcome::Finished {

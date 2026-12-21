@@ -467,11 +467,15 @@ fn a_device_signed_founder_org_and_members_chain_anchors_leave_checks() {
     let device_fp = crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(
         &world.alice.device_sig_pk,
     ));
-    pin_founder(&mut world, device_fp, org_genesis.clone());
+    pin_founder(&mut world, device_fp.clone(), org_genesis.clone());
     assert_eq!(world.check().unwrap().settled, 1);
     assert_eq!(world.shown(), [DAVE]);
 
-    // 3. Mismatched fingerprint is still refused as equivocation.
+    // 3. Transient 503 fetching the founder's device chain propagates as 503, not Equivocation.
+    let err = world.verify_dave_with_alice_device_503(&device_fp);
+    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+
+    // 4. Mismatched fingerprint is still refused as equivocation.
     world.exec(r#"DELETE FROM "organization_leave_request_checks""#, &[]);
     pin_founder(&mut world, "0".repeat(64), org_genesis);
     assert!(matches!(world.check(), Err(SyncError::Keying(_))));

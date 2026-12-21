@@ -94,20 +94,23 @@ where
         // The member list moved on, and the directory that goes with it is on its way.
         return Ok(report);
     }
-    let founder_root = match members.verified_founder.clone() {
-        Some(anchor) => Some(anchor),
-        None => match get_organization_founder(storage, organization_id)? {
-            Some(founder) => Some(resolve_verified_founder_root(
-                storage,
-                client,
-                &mut cache,
-                organization_id,
-                &founder,
-            )?),
-            None => None,
-        },
-    };
-    if !members_history_is_anchored(storage, client, &mut cache, &members, founder_root.as_ref())? {
+    let mut anchored = members_history_is_anchored(
+        storage,
+        client,
+        &mut cache,
+        &members,
+        members.verified_founder.as_ref(),
+    )?;
+    if !anchored
+        && members.verified_founder.is_none()
+        && let Some(founder) = get_organization_founder(storage, organization_id)?
+    {
+        let anchor =
+            resolve_verified_founder_root(storage, client, &mut cache, organization_id, &founder)?;
+        anchored =
+            members_history_is_anchored(storage, client, &mut cache, &members, Some(&anchor))?;
+    }
+    if !anchored {
         // Refuse to settle requests against a policy chain that is not anchored
         // to any durably trusted pin or pinned organization founder.
         return Ok(report);
