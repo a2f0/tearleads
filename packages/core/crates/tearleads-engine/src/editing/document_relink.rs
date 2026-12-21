@@ -4,8 +4,6 @@
 //! and enqueues/coalesces a `document.placement` local intent with
 //! `document_intent_link_targets`.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
@@ -19,7 +17,7 @@ use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::run_in_savepoint;
 
 use crate::sync::document_write::random_uuid_v4;
-use tearleads_core::canonical::{StringMap, collect_btree_set};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::cancelled_moves::try_cancel_document_placement_intent;
 use super::document_relink_intent::{
@@ -70,10 +68,10 @@ pub struct RelinkDocumentResult {
 }
 
 fn resolve_target_sets(
-    current: &BTreeSet<String>,
+    current: &StringSet,
     input: &RelinkDocumentInput<'_>,
-) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
-    let mut adds = BTreeSet::new();
+) -> (StringSet, StringSet, StringSet) {
+    let mut adds = StringSet::new();
     if let Some(target) = input.target_container_id.filter(|s| !s.is_empty()) {
         adds.insert(target.to_owned());
     }
@@ -82,7 +80,7 @@ fn resolve_target_sets(
             adds.insert(cid.clone());
         }
     }
-    let mut removes = BTreeSet::new();
+    let mut removes = StringSet::new();
     if let Some(source) = input.source_container_id.filter(|s| !s.is_empty()) {
         removes.insert(source.to_owned());
     }
@@ -96,7 +94,7 @@ fn resolve_target_sets(
         removes.remove(added);
     }
 
-    let next: BTreeSet<String> = if input.replace_linked_containers {
+    let next: StringSet = if input.replace_linked_containers {
         adds.clone()
     } else {
         let mut set = current.clone();
@@ -108,16 +106,16 @@ fn resolve_target_sets(
         }
         set
     };
-    let to_link = collect_btree_set(next.difference(current).cloned());
-    let to_unlink = collect_btree_set(current.difference(&next).cloned());
+    let to_link = StringSet::from_iter(next.difference(current).cloned());
+    let to_unlink = StringSet::from_iter(current.difference(&next).cloned());
     (next, to_link, to_unlink)
 }
 
 fn coalesce_placement_targets(
     existing_targets: &StringMap<IntentLinkOperation>,
-    to_link: &BTreeSet<String>,
-    to_unlink: &BTreeSet<String>,
-    next_links: &BTreeSet<String>,
+    to_link: &StringSet,
+    to_unlink: &StringSet,
+    next_links: &StringSet,
     effective_replace: bool,
 ) -> Vec<(IntentLinkOperation, String)> {
     let mut merged = existing_targets.clone();
@@ -158,9 +156,9 @@ fn ensure_writable_relink_doc<S: StoragePort + ?Sized>(
 
 fn validate_relink_targets<S: StoragePort + ?Sized>(
     storage: &mut S,
-    current_links: &BTreeSet<String>,
-    next_links: &BTreeSet<String>,
-    to_link: &BTreeSet<String>,
+    current_links: &StringSet,
+    next_links: &StringSet,
+    to_link: &StringSet,
     proj_org: Option<String>,
     is_uploaded: bool,
 ) -> Result<(Option<String>, StringMap<ContainerRecord>), EditingError> {
@@ -210,9 +208,9 @@ struct RelinkIntentWrite<'a> {
     replace_linked_containers: bool,
     next_intent_id: &'a str,
     now_iso: &'a str,
-    to_link: &'a BTreeSet<String>,
-    to_unlink: &'a BTreeSet<String>,
-    next_links: &'a BTreeSet<String>,
+    to_link: &'a StringSet,
+    to_unlink: &'a StringSet,
+    next_links: &'a StringSet,
     target_records: &'a StringMap<ContainerRecord>,
 }
 
@@ -353,7 +351,7 @@ fn clear_foreign_create_failure_on_move<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn validate_next_links(is_synced: bool, next_links: &BTreeSet<String>) -> Result<(), EditingError> {
+fn validate_next_links(is_synced: bool, next_links: &StringSet) -> Result<(), EditingError> {
     if next_links.is_empty() {
         return Err(EditingError::InvalidInput(
             "document must remain linked to at least one container".to_owned(),

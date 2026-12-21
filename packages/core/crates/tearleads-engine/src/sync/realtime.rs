@@ -1,13 +1,12 @@
 //! Target-neutral realtime WebSocket controller enforcing
 //! `ContainerInterest.tla`, `RestartProbeConvergence.tla`, and `CatchUpCoordination.tla`.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{ClockPort, HttpPort, WebSocketFrame, WebSocketPort, WebSocketState};
 use tearleads_client::subsystems::containers::{
     ReconnectRefreshOutcome, ReconnectRefreshState, TreeCatchUpStatus,
 };
 use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_catch_up};
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::http::SyncHttpClient;
@@ -32,7 +31,7 @@ pub struct RealtimeController {
     pub(super) state: RealtimeConnectionState,
     pub(super) catch_up: CatchUpState,
     pub(super) reconnect: ReconnectCrawlTracker,
-    pub(super) declared_containers: BTreeSet<String>,
+    pub(super) declared_containers: StringSet,
     pub(super) pending_acks: PendingDeclarations,
     declared_organization_id: Option<String>,
     desired_organization_id: Option<String>,
@@ -60,7 +59,7 @@ impl RealtimeController {
             },
             catch_up: CatchUpState::Idle,
             reconnect: ReconnectCrawlTracker::new(),
-            declared_containers: BTreeSet::new(),
+            declared_containers: StringSet::new(),
             pending_acks: PendingDeclarations::default(),
             declared_organization_id: None,
             desired_organization_id: None,
@@ -115,7 +114,7 @@ impl RealtimeController {
 
     /// Currently declared container root IDs.
     #[must_use]
-    pub const fn declared_containers(&self) -> &BTreeSet<String> {
+    pub const fn declared_containers(&self) -> &StringSet {
         &self.declared_containers
     }
 

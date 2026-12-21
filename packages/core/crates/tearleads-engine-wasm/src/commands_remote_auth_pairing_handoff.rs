@@ -3,7 +3,7 @@
 //! into the paired account's persistent `EngineClient` via `claimToken`-gated
 //! `takeRemoteWorkflowResult`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::device_pairing_commitment;
 use tearleads_core::keying::device::pairing::verify_device_pairing_approval_tag;
@@ -31,28 +31,28 @@ pub(crate) fn encode_approved_pairing_handoff(
             session.pairing_id
         )));
     };
-    Ok(json!({
-        "pairingId": session.pairing_id,
-        "deviceId": session.device_keys.device_id,
-        "signingPublicKeyBase64": encode_canonical_base64(&session.device_keys.signing_public_key),
-        "signingSecretKeyBase64": encode_canonical_base64(&session.device_keys.signing_secret_key),
-        "encapsulationPublicKeyBase64": encode_canonical_base64(&session.device_keys.encapsulation_public_key),
-        "encapsulationSecretKeyBase64": encode_canonical_base64(&session.device_keys.encapsulation_secret_key),
-        "pairingNonceHex": session.pairing_nonce_hex.as_str(),
-        "statusToken": session.status_token.as_str(),
-        "commitmentHex": session.commitment_hex,
-        "pairingToken": session.token.as_str(),
-        "sasCode": session.sas_code,
-        "expiresAt": session.expires_at,
-        "approved": {
-            "userId": approved.user_id,
-            "rootSigningPublicKeyBase64": encode_canonical_base64(&approved.root_signing_public_key),
-            "rootRecoveryPublicKeyBase64": encode_canonical_base64(&approved.root_recovery_public_key),
-            "headStateHash": approved.head_state_hash,
-            "approvalTag": approved.approval_tag,
-            "expiresAt": approved.expires_at,
-        },
-    }))
+    Ok(tearleads_engine::json_obj! {
+            "pairingId": &session.pairing_id,
+            "deviceId": &session.device_keys.device_id,
+            "signingPublicKeyBase64": encode_canonical_base64(&session.device_keys.signing_public_key),
+            "signingSecretKeyBase64": encode_canonical_base64(&session.device_keys.signing_secret_key),
+            "encapsulationPublicKeyBase64": encode_canonical_base64(&session.device_keys.encapsulation_public_key),
+            "encapsulationSecretKeyBase64": encode_canonical_base64(&session.device_keys.encapsulation_secret_key),
+            "pairingNonceHex": session.pairing_nonce_hex.as_str(),
+            "statusToken": session.status_token.as_str(),
+            "commitmentHex": &session.commitment_hex,
+            "pairingToken": session.token.as_str(),
+            "sasCode": &session.sas_code,
+            "expiresAt": &session.expires_at,
+            "approved": tearleads_engine::json_obj! {
+                "userId": &approved.user_id,
+                "rootSigningPublicKeyBase64": encode_canonical_base64(&approved.root_signing_public_key),
+                "rootRecoveryPublicKeyBase64": encode_canonical_base64(&approved.root_recovery_public_key),
+                "headStateHash": &approved.head_state_hash,
+                "approvalTag": &approved.approval_tag,
+                "expiresAt": &approved.expires_at,
+    },
+    })
 }
 
 #[inline(never)]
@@ -94,12 +94,12 @@ fn verify_handoff_commitment_and_tag(
 ) -> Result<(), (&'static str, String)> {
     // Cryptographically re-verify commitment & HMAC approval tag so a handoff
     // cannot substitute root public keys or device keys across engine boundaries.
-    let comm_art = artifact_from_json(&json!({
+    let comm_art = artifact_from_json(&tearleads_engine::json_obj! {
         "pairingId": pairing_id,
-        "deviceId": device_keys.device_id,
+        "deviceId": &device_keys.device_id,
         "signingPublicKey": encode_canonical_base64(&device_keys.signing_public_key),
         "encapsulationPublicKey": encode_canonical_base64(&device_keys.encapsulation_public_key),
-    }))
+})
     .map_err(|e| ("invalid_params", format!("invalid pairing commitment: {e}")))?;
     let expected_comm = read_artifact(
         Some(&comm_art),
@@ -114,13 +114,13 @@ fn verify_handoff_commitment_and_tag(
             "pairingSessionHandoff commitmentHex mismatch",
         ));
     }
-    let approval_art = artifact_from_json(&json!({
-        "pairingId": pairing_id,
-        "userId": approved.user_id,
-        "rootSigningPublicKey": encode_canonical_base64(&approved.root_signing_public_key),
-        "rootRecoveryPublicKey": encode_canonical_base64(&approved.root_recovery_public_key),
-        "headStateHash": approved.head_state_hash,
-    }))
+    let approval_art = artifact_from_json(&tearleads_engine::json_obj! {
+            "pairingId": pairing_id,
+            "userId": &approved.user_id,
+            "rootSigningPublicKey": encode_canonical_base64(&approved.root_signing_public_key),
+            "rootRecoveryPublicKey": encode_canonical_base64(&approved.root_recovery_public_key),
+            "headStateHash": &approved.head_state_hash,
+    })
     .map_err(|e| {
         (
             "invalid_params",

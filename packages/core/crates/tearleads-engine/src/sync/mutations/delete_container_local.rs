@@ -1,8 +1,6 @@
 //! Local subtree inspection, local-only container deletion, and local-only
 //! subtree purge helpers backing [`super::delete_container`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_hierarchy::cleanup_intents_for_deleted_container;
 use tearleads_client::repos::containers::{
@@ -12,6 +10,7 @@ use tearleads_client::repos::containers::{
 use tearleads_client::repos::documents::delete_document_local_records;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::delete_container_search_entry;
+use tearleads_core::canonical::StringSet;
 
 use crate::materializer::delete_document_projections;
 use crate::seed::deterministic::derive_organization_trash_system_slot;
@@ -106,7 +105,7 @@ pub fn collect_subtree_containers_leaf_first<S: StoragePort + ?Sized>(
             kids.push(rec.id.as_str());
         }
     }
-    let mut visited = BTreeSet::new();
+    let mut visited = StringSet::new();
     let mut order_top_down: Vec<String> = Vec::new();
     let mut queue = std::collections::VecDeque::new();
     queue.push_back(root_id.to_owned());
@@ -137,7 +136,7 @@ pub fn collect_subtree_containers_leaf_first<S: StoragePort + ?Sized>(
 
 pub(super) fn collect_documents_in_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
-    scope_container_ids: &BTreeSet<String>,
+    scope_container_ids: &StringSet,
 ) -> Result<Vec<AffectedDocumentRow>, SyncError> {
     if scope_container_ids.is_empty() {
         return Ok(Vec::new());
@@ -254,7 +253,7 @@ pub(in crate::sync) fn local_container_content<S: StoragePort + ?Sized>(
     if !kids.is_empty() {
         return Ok(Some("child containers"));
     }
-    let scope = tearleads_core::canonical::collect_btree_set([container_id.to_owned()]);
+    let scope = tearleads_core::canonical::StringSet::from_iter([container_id.to_owned()]);
     let docs = collect_documents_in_containers(storage, &scope)?;
     Ok((!docs.is_empty()).then_some("documents"))
 }
@@ -298,7 +297,7 @@ fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
         )));
     }
     let mut doc_scope =
-        tearleads_core::canonical::collect_btree_set(to_delete.iter().map(|c| c.id.clone()));
+        tearleads_core::canonical::StringSet::from_iter(to_delete.iter().map(|c| c.id.clone()));
     doc_scope.insert(root_id.to_owned());
     let docs = collect_documents_in_containers(storage, &doc_scope)?;
     Ok(PurgeScope {

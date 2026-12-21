@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
+use tearleads_client::ports::StringSet;
 use tearleads_client::repos::container_access::{
     RootAccessReconcileOutcome, normalize_effective_access_level,
     propagate_container_effective_access_change, reconcile_root_membership_and_effective_access,
@@ -68,7 +67,7 @@ fn seed_doc(
 fn reconcile(
     db: &mut NativeSqliteConnection,
     entries: &[(&str, &str)],
-    paused: &BTreeSet<String>,
+    paused: &StringSet,
     rev: &str,
     ts: &str,
 ) -> RootAccessReconcileOutcome {
@@ -129,7 +128,7 @@ fn seed_sample_hierarchy(db: &mut NativeSqliteConnection) {
 fn root_reconcile_propagates_upgrades_and_skips_quiet_noop() {
     let mut db = open_db();
     seed_sample_hierarchy(&mut db);
-    let none = BTreeSet::new();
+    let none = StringSet::new();
     let obs = &[
         ("root-f", "write"),
         ("sub-direct", "write"),
@@ -170,7 +169,7 @@ fn root_reconcile_propagates_upgrades_and_skips_quiet_noop() {
 fn root_reconcile_propagates_downgrades_and_direct_grant_removal() {
     let mut db = open_db();
     seed_sample_hierarchy(&mut db);
-    let none = BTreeSet::new();
+    let none = StringSet::new();
     let _ = reconcile(
         &mut db,
         &[
@@ -279,7 +278,7 @@ fn roster_profiles_admin_promotion_resets_watermark_and_records_revalidation() {
     )
     .unwrap();
 
-    let none = BTreeSet::new();
+    let none = StringSet::new();
     let out_w = reconcile(&mut db, &[("org-root", "write")], &none, "rev-w", T1);
     assert_eq!(
         out_w.roster_profile_admin_promoted_ids,
@@ -332,7 +331,7 @@ fn skips_paused_orgs_local_only_rows_and_handles_cycles() {
     seed_synced(&mut db, "cyc-a", Some("cyc-b"), "read", false);
     seed_synced(&mut db, "cyc-b", Some("cyc-a"), "read", false);
 
-    let paused = BTreeSet::from(["org-paused".to_owned()]);
+    let paused = StringSet::from(["org-paused".to_owned()]);
     assert!(!reconcile(&mut db, &[("paused-root", "admin")], &paused, "rev-1", T1).any_changed());
     assert_eq!(ctr_lvl(&mut db, "paused-root"), "read");
     assert_eq!(ctr_lvl(&mut db, "local-only-ctr"), "admin");
@@ -349,7 +348,7 @@ fn incremental_propagation_respects_root_lane_members() {
     let prop_up = propagate_container_effective_access_change(
         &mut db,
         &[("p-root", "read")],
-        &BTreeSet::new(),
+        &StringSet::new(),
         "rev-up",
         T1,
     )
@@ -371,7 +370,7 @@ fn incremental_propagation_respects_root_lane_members() {
     let _ = propagate_container_effective_access_change(
         &mut db,
         &[("p-root", "admin")],
-        &BTreeSet::new(),
+        &StringSet::new(),
         "rev-dn",
         T2,
     )
@@ -405,7 +404,7 @@ fn quarantine_preserves_live_preserved_ids_while_fencing_unpreserved_descendants
     replace_document_container_links(&mut db, "srv-shared", &["sticky-root", "live-promoted"], T0)
         .unwrap();
 
-    let preserved = BTreeSet::from(["live-promoted".to_owned()]);
+    let preserved = StringSet::from(["live-promoted".to_owned()]);
     let q = quarantine_containers_discovery_preserving(&mut db, &[("p", T1)], &preserved).unwrap();
     let mut removed = q.quarantined_ids;
     removed.sort();

@@ -61,7 +61,7 @@ pub(super) fn unique_child_folder_name<S: StoragePort + ?Sized>(
     desired_name: &str,
 ) -> Result<String, SeedError> {
     let siblings = list_child_containers(storage, parent_id)?;
-    let sibling_names = tearleads_core::canonical::collect_btree_set(
+    let sibling_names = tearleads_core::canonical::StringSet::from_iter(
         siblings.iter().filter_map(|c| c.display_name.clone()),
     );
     Ok(unique_folder_name(desired_name, &sibling_names))

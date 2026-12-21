@@ -1,6 +1,6 @@
 //! What a failed attempt to create an organization leaves behind on this device.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -74,11 +74,11 @@ pub(crate) fn keep_verified_key_state<H: EngineHostCallbacks>(
         now_iso,
     );
     Ok((
-        json!({
-            "outcome": "failed",
-            "code": code,
-            "error": err.to_string(),
-        }),
+        tearleads_engine::json_obj! {
+                    "outcome": "failed",
+                    "code": code,
+                    "error": err.to_string(),
+        },
         vec!["runtime", "system-monitor"],
     ))
 }

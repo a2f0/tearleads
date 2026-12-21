@@ -1,6 +1,6 @@
 //! HTTP transport helpers for attachment staging, bind/detach, listing, and download.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort};
 use tearleads_core::hash::sha256_bytes;
 
@@ -37,21 +37,21 @@ pub fn initiate_multipart_blob_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     let parts_json: Vec<Value> = first_parts
         .iter()
         .map(|p| {
-            json!({
-                "partNumber": p.part_number,
-                "byteLength": p.byte_length,
-                "contentMd5": p.content_md5,
-            })
+            crate::json_obj! {
+                            "partNumber": p.part_number,
+                            "byteLength": p.byte_length,
+                            "contentMd5": &p.content_md5,
+            }
         })
         .collect();
     let resp = client.post_json(
         "/blobs/stages/multipart",
-        Some(&json!({
-            "organizationId": organization_id,
-            "byteLength": byte_length,
-            "sha256": sha256,
-            "firstParts": parts_json,
-        })),
+        Some(&crate::json_obj! {
+                    "organizationId": organization_id,
+                    "byteLength": byte_length,
+                    "sha256": sha256,
+                    "firstParts": parts_json,
+        }),
         true,
     )?;
     let stage = parse_multipart_stage(&resp, false)?;
@@ -111,11 +111,11 @@ pub fn request_multipart_part_upload_grant<H: HttpPort + ?Sized, K: ClockPort + 
     let path = format!("/blobs/stages/multipart/{stage_id}/parts/{part_number}/upload");
     let resp = client.post_json(
         &path,
-        Some(&json!({
-            "uploadId": upload_id,
-            "byteLength": byte_length,
-            "contentMd5": content_md5,
-        })),
+        Some(&crate::json_obj! {
+                    "uploadId": upload_id,
+                    "byteLength": byte_length,
+                    "contentMd5": content_md5,
+        }),
         true,
     )?;
     if resp.get("stageId").and_then(Value::as_str) != Some(stage_id)
@@ -287,7 +287,7 @@ pub(crate) fn parse_document_attachments_list(
         .as_array()
         .ok_or_else(|| SyncError::protocol("document attachments response must be array"))?;
     let mut out = Vec::with_capacity(arr.len());
-    let mut seen_slots = std::collections::BTreeSet::new();
+    let mut seen_slots = tearleads_core::canonical::StringSet::new();
     for entry in arr {
         let item = parse_attachment_summary(entry)?;
         if !seen_slots.insert(item.slot_id.clone()) {

@@ -1,6 +1,6 @@
 //! Cached principal policy history loader and current-bundle hash verification.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::keying::principal::{
@@ -93,22 +93,22 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
     else {
         return Ok(None);
     };
-    entries.push(json!({
-        "state": current_state,
-        "projection": current_projection,
-        "grants": current_grants,
-    }));
+    entries.push(crate::json_obj! {
+        "state": &current_state,
+        "projection": &current_projection,
+        "grants": &current_grants,
+    });
     let Some(authority_states) = authority_states_of(&entries) else {
         return Ok(None);
     };
     let current_member_envelopes = if raw_envelopes.is_array() {
-        json!({
+        crate::json_obj! {
             "principalType": principal_type,
             "principalId": principal_id,
             "epoch": head.key_epoch,
-            "stateHash": head.state_hash,
+            "stateHash": &head.state_hash,
             "envelopes": raw_envelopes,
-        })
+        }
     } else {
         raw_envelopes
     };
@@ -189,11 +189,11 @@ pub(super) fn verify_and_build_current_bundle(
             "currentMemberEnvelopes root does not match signed currentState.memberEnvelopesRoot",
         )));
     }
-    Ok(Some(json!({
-        "currentState": current_state,
-        "currentProjection": current_projection,
-        "currentGrants": current_grants,
-        "currentPayload": payload,
-        "currentMemberEnvelopes": member_envelopes,
-    })))
+    Ok(Some(crate::json_obj! {
+            "currentState": current_state,
+            "currentProjection": current_projection,
+            "currentGrants": current_grants,
+            "currentPayload": payload,
+            "currentMemberEnvelopes": member_envelopes,
+    }))
 }

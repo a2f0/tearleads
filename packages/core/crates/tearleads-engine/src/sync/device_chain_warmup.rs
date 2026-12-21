@@ -1,12 +1,10 @@
 //! On-demand peer device-chain warmup for container writer projections verified
 //! inside remote container mutations and group-policy rematerialization.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
@@ -35,7 +33,7 @@ pub fn warm_missing_projection_device_signers<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     projections: &[&Value],
-    only: Option<&BTreeSet<String>>,
+    only: Option<&StringSet>,
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
     now_iso: &str,
@@ -45,7 +43,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut missing = BTreeSet::new();
+    let mut missing = StringSet::new();
     for proj in projections {
         missing.extend(collect_missing_projection_device_chain_users(proj, signers));
     }

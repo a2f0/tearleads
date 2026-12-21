@@ -1,10 +1,9 @@
 //! What a look at an organization's member keys already read. One run sends a
 //! limited number of requests, so the look at a large organization takes several.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use super::roster_vouching_session::RosterVouching;
@@ -60,17 +59,17 @@ pub struct UnfinishedKeyLook {
     pub(super) groups: StringMap<Arc<[WrappedMember]>>,
     chains: StringMap<Arc<ReadMemberChain>>,
     /// Members whom a verified administrator vouches for, besides the pinned ones.
-    pub(super) admitted: BTreeSet<String>,
+    pub(super) admitted: StringSet,
     /// Members whose key must not be used, and why.
     pub(super) refused: StringMap<Arc<SyncError>>,
     /// Groups that could not be read or rotated, by the hash of their state. They
     /// are left out until the next look.
     pub(super) refused_groups: StringMap<KeyRefusal>,
     /// Those of them whose policy could not be read, by the same hash.
-    pub(super) unreadable_groups: BTreeSet<String>,
+    pub(super) unreadable_groups: StringSet,
     pub(super) vouching: Option<RosterVouching>,
     /// Whom this install had verified itself when the refusals were decided.
-    verified: BTreeSet<String>,
+    verified: StringSet,
     /// Whether the run under way refused a member or a group.
     refused_now: bool,
     /// Another administrator committed first, and the look started again.
@@ -85,7 +84,7 @@ impl UnfinishedKeyLook {
     /// look fetches the newer chain instead of reusing the stale cache.
     pub fn drop_older_chains(
         &mut self,
-        reasons: &BTreeSet<String>,
+        reasons: &StringSet,
         known_chains: &StringMap<UserDeviceChain>,
     ) {
         let mut newer_epochs: StringMap<u64> = StringMap::new();
@@ -112,12 +111,7 @@ impl UnfinishedKeyLook {
 
     /// Goes on with the look if the `Members` group has not changed since.
     /// `verified` are the users whom this install has verified itself by now.
-    pub(super) fn resume(
-        &mut self,
-        members: &LookedAtMembers,
-        verified: BTreeSet<String>,
-        now_ms: u64,
-    ) {
+    pub(super) fn resume(&mut self, members: &LookedAtMembers, verified: StringSet, now_ms: u64) {
         if self.members() != Some(members) {
             let before = std::mem::take(self);
             self.phase = KeyLookPhase::InProgress(members.clone());

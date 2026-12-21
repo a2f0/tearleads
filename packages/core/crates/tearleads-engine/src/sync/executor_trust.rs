@@ -3,10 +3,9 @@
 //! with on-demand peer chain warming and staged group policy warming) and
 //! post-verification held-citation caching.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, PortError, RngPort, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
 
@@ -96,7 +95,7 @@ fn run_projection_step<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPo
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     step: &mut FetchVerifiedProjectionStep,
-    warmed_users: &mut BTreeSet<String>,
+    warmed_users: &mut StringSet,
     now_iso: &str,
     mut answer_status: Option<&mut u16>,
 ) -> Result<Value, SyncError> {
@@ -133,7 +132,7 @@ fn read_container_projection<
     answer_status: &mut u16,
 ) -> Result<Value, SyncError> {
     let mut step = FetchVerifiedProjectionStep::container(container_id);
-    let mut warmed_users = BTreeSet::new();
+    let mut warmed_users = StringSet::new();
     run_projection_step(
         exec,
         storage,
@@ -162,13 +161,13 @@ pub(super) fn fetch_and_verify_container_projections_batch<
     container_ids: &[String],
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let unique_ids: Vec<String> = container_ids
         .iter()
         .filter(|id| seen.insert((*id).clone()))
         .cloned()
         .collect();
-    let mut warmed_users = BTreeSet::new();
+    let mut warmed_users = StringSet::new();
     for chunk in unique_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
         let Some((primary_id, extra_ids)) = chunk.split_first() else {
             continue;
@@ -224,7 +223,7 @@ pub(super) fn fetch_and_verify_container_projections_pair<
     }
     let mut step =
         FetchVerifiedProjectionStep::container_batch(primary_id, vec![secondary_id.to_owned()]);
-    let mut warmed_users = BTreeSet::new();
+    let mut warmed_users = StringSet::new();
     let primary = run_projection_step(
         exec,
         storage,
@@ -271,7 +270,7 @@ pub(super) fn fetch_and_verify_document_projection<
     now_iso: &str,
 ) -> Result<Value, SyncError> {
     let mut step = FetchVerifiedProjectionStep::document(document_id);
-    let mut warmed_users = BTreeSet::new();
+    let mut warmed_users = StringSet::new();
     run_projection_step(
         exec,
         storage,

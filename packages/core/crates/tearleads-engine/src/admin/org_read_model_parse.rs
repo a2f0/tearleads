@@ -1,17 +1,16 @@
 //! Strict v6 wire JSON parser for `GET /organizations/{id}/read-model`.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus,
     OrgGroupMemberRole, OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgReadModelMode,
     ReplacedGroupMembership,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::org_read_model::{ORGANIZATION_READ_MODEL_WIRE_VERSION, ParsedOrgReadModelPage};
 use super::wire::{
-    opt_str, req_array, req_bool, req_i64, req_non_empty_str, req_obj, req_str, req_u64,
+    JsonObjReader, opt_str, req_array, req_bool, req_non_empty_str, req_obj, req_str, req_u64,
 };
 use crate::sync::SyncError;
 
@@ -154,23 +153,25 @@ fn parse_directory_lane(
                 ));
             }
         };
-        users.push(OrgDirectoryUserRow {
+        let mut r = JsonObjReader::new(u, ctx);
+        let row = OrgDirectoryUserRow {
             organization_id: expected_org_id.to_owned(),
-            user_id: req_non_empty_str(u, "userId", ctx)?,
+            user_id: r.req_non_empty_str("userId"),
             sort_order: i64::try_from(idx).unwrap_or(i64::MAX),
-            signing_key_fingerprint: req_str(u, "signingKeyFingerprint", ctx)?,
-            encapsulation_key_fingerprint: req_str(u, "encapsulationKeyFingerprint", ctx)?,
-            is_personal_organization_owner: req_bool(u, "isPersonalOrganizationOwner", ctx)?,
-            created_at: req_str(u, "createdAt", ctx)?,
+            signing_key_fingerprint: r.req_str("signingKeyFingerprint"),
+            encapsulation_key_fingerprint: r.req_str("encapsulationKeyFingerprint"),
+            is_personal_organization_owner: r.req_bool("isPersonalOrganizationOwner"),
+            created_at: r.req_str("createdAt"),
             status,
-            profile_document_id: opt_str(u, "profileDocumentId", ctx)?,
-            joined_at: req_str(u, "joinedAt", ctx)?,
-            updated_at: req_str(u, "updatedAt", ctx)?,
-            disabled_at: opt_str(u, "disabledAt", ctx)?,
-            disabled_by_user_id: opt_str(u, "disabledByUserId", ctx)?,
+            profile_document_id: r.opt_str("profileDocumentId"),
+            joined_at: r.req_str("joinedAt"),
+            updated_at: r.req_str("updatedAt"),
+            disabled_at: r.opt_str("disabledAt"),
+            disabled_by_user_id: r.opt_str("disabledByUserId"),
             leave_request,
-            two_factor_required: req_bool(u, "twoFactorRequired", ctx)?,
-        });
+            two_factor_required: r.req_bool("twoFactorRequired"),
+        };
+        users.push(r.finish(row)?);
     }
     Ok((profile_document_id, users))
 }
@@ -178,29 +179,32 @@ fn parse_directory_lane(
 fn parse_verified_state(
     val: &Value,
     require_non_empty_hash: bool,
-    ctx: &str,
+    ctx: &'static str,
 ) -> Result<OrgGroupVerifiedState, SyncError> {
     let obj = req_obj(val, ctx)?;
+    let mut r = JsonObjReader::new(obj, ctx);
     let state_hash = if require_non_empty_hash {
-        req_non_empty_str(obj, "stateHash", ctx)?
+        r.req_non_empty_str("stateHash")
     } else {
-        req_str(obj, "stateHash", ctx)?
+        r.req_str("stateHash")
     };
-    let state_version = req_i64(obj, "version", ctx)?;
-    let key_epoch = req_i64(obj, "keyEpoch", ctx)?;
-    let member_count = req_i64(obj, "memberCount", ctx)?;
+    let state_version = r.req_i64("version");
+    let key_epoch = r.req_i64("keyEpoch");
+    let member_count = r.req_i64("memberCount");
+    r.check()?;
     if state_version < 1 || key_epoch < 1 || member_count < 0 {
         return Err(SyncError::Protocol(format!(
             "{ctx}: invalid version/keyEpoch/memberCount"
         )));
     }
-    Ok(OrgGroupVerifiedState {
+    let rec = OrgGroupVerifiedState {
         state_hash,
         state_version,
         key_epoch,
-        key_fingerprint: req_non_empty_str(obj, "keyFingerprint", ctx)?,
+        key_fingerprint: r.req_non_empty_str("keyFingerprint"),
         member_count,
-    })
+    };
+    r.finish(rec)
 }
 
 #[inline(never)]
@@ -274,7 +278,7 @@ fn parse_memberships_lane(
             "snapshot groupMemberships cannot list deletedGroupIds",
         ));
     }
-    let mut seen_groups = BTreeSet::new();
+    let mut seen_groups = StringSet::new();
     let mut replaced = Vec::with_capacity(groups_arr.len());
     for item in groups_arr {
         let g = req_obj(item, "org_read_model.groupMemberships.group")?;
@@ -286,7 +290,7 @@ fn parse_memberships_lane(
         }
         let state_hash = req_non_empty_str(g, "stateHash", ctx)?;
         let members_arr = req_array(g, "members", ctx)?;
-        let mut seen_users = BTreeSet::new();
+        let mut seen_users = StringSet::new();
         let mut members = Vec::with_capacity(members_arr.len());
         for (idx, m_val) in members_arr.iter().enumerate() {
             let m = req_obj(m_val, "org_read_model.groupMemberships.member")?;
@@ -315,7 +319,7 @@ fn parse_memberships_lane(
             members,
         });
     }
-    let mut seen_deleted = BTreeSet::new();
+    let mut seen_deleted = StringSet::new();
     let mut deleted = Vec::with_capacity(deleted_arr.len());
     for item in deleted_arr {
         let gid = item
@@ -344,16 +348,18 @@ fn parse_grants_lane(
         return Err(SyncError::protocol("grants lane organizationId mismatch"));
     }
     let arr = req_array(obj, "grants", ctx)?;
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     let mut rows = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
         let g = req_obj(item, "org_read_model.grants.item")?;
-        let container_id = req_non_empty_str(g, "containerId", ctx)?;
-        let subject_type = req_str(g, "subjectType", ctx)?;
-        let subject_id = req_non_empty_str(g, "subjectId", ctx)?;
-        let user_id = opt_str(g, "userId", ctx)?;
-        let group_id = opt_str(g, "groupId", ctx)?;
-        let signing_fp = opt_str(g, "signingKeyFingerprint", ctx)?;
+        let mut r = JsonObjReader::new(g, ctx);
+        let container_id = r.req_non_empty_str("containerId");
+        let subject_type = r.req_str("subjectType");
+        let subject_id = r.req_non_empty_str("subjectId");
+        let user_id = r.opt_str("userId");
+        let group_id = r.opt_str("groupId");
+        let signing_fp = r.opt_str("signingKeyFingerprint");
+        r.check()?;
         let subject = match subject_type.as_str() {
             "user" if user_id.as_deref() == Some(subject_id.as_str()) && group_id.is_none() => {
                 OrgContainerGrantSubject::User {
@@ -381,34 +387,37 @@ fn parse_grants_lane(
                 "duplicate container grant in read model",
             ));
         }
-        let access_level = req_str(g, "accessLevel", ctx)?;
+        let access_level = r.req_str("accessLevel");
+        r.check()?;
         if !matches!(access_level.as_str(), "read" | "write" | "admin") {
             return Err(SyncError::Protocol(format!(
                 "invalid container grant accessLevel '{access_level}'"
             )));
         }
-        let depth = req_i64(g, "depth", ctx)?;
-        let epoch = req_i64(g, "metadataAccessEpoch", ctx)?;
+        let depth = r.req_i64("depth");
+        let epoch = r.req_i64("metadataAccessEpoch");
+        r.check()?;
         if depth < 0 || epoch < 1 {
             return Err(SyncError::protocol(
                 "invalid grant depth or metadataAccessEpoch",
             ));
         }
-        rows.push(OrgContainerGrantRow {
+        let row = OrgContainerGrantRow {
             organization_id: expected_org_id.to_owned(),
             container_id,
             subject,
             sort_order: i64::try_from(idx).unwrap_or(i64::MAX),
             access_level,
-            created_at: req_str(g, "createdAt", ctx)?,
+            created_at: r.req_str("createdAt"),
             depth,
-            is_builtin: req_bool(g, "isBuiltin", ctx)?,
+            is_builtin: r.req_bool("isBuiltin"),
             metadata_access_epoch: epoch,
-            metadata_access_state_hash: req_non_empty_str(g, "metadataAccessStateHash", ctx)?,
-            metadata_document_id: opt_str(g, "metadataDocumentId", ctx)?,
-            parent_id: opt_str(g, "parentId", ctx)?,
-            updated_at: req_str(g, "updatedAt", ctx)?,
-        });
+            metadata_access_state_hash: r.req_non_empty_str("metadataAccessStateHash"),
+            metadata_document_id: r.opt_str("metadataDocumentId"),
+            parent_id: r.opt_str("parentId"),
+            updated_at: r.req_str("updatedAt"),
+        };
+        rows.push(r.finish(row)?);
     }
     Ok(rows)
 }

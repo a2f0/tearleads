@@ -1,9 +1,8 @@
 //! Strict response and conflict parsers for document sync
 //! (`POST /documents/pulls/query`, `POST /documents/{id}/sync`).
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 pub use super::document_sync_types::{
@@ -129,7 +128,7 @@ fn parse_accepted_outgoing_ids(resp: &Value) -> Result<Vec<String>, SyncError> {
         ));
     }
     let mut accepted = Vec::with_capacity(accepted_raw.len());
-    let mut seen_accepted: BTreeSet<String> = BTreeSet::new();
+    let mut seen_accepted: StringSet = StringSet::new();
     for item in accepted_raw {
         let id = item
             .as_str()
@@ -186,7 +185,7 @@ fn parse_response_updates(
     if updates_raw.len() > MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES {
         return Err(SyncError::protocol("updates page exceeds limit"));
     }
-    let mut seen_ids = BTreeSet::new();
+    let mut seen_ids = StringSet::new();
     let mut updates = Vec::with_capacity(updates_raw.len());
     for u in updates_raw {
         let parsed = parse_sync_update(u, expected_document_id)?;

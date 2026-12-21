@@ -2,11 +2,10 @@
 //! `syncAutomaticContainerRekeys.ts` parity).
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
@@ -286,7 +285,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut repaired_set = BTreeSet::new();
+    let mut repaired_set = StringSet::new();
     let mut repaired_order = Vec::new();
 
     for _ in 0..MAX_CONTAINER_PATH_LENGTH {
@@ -394,7 +393,7 @@ where
     targets.extend(explicit_container_ids.into_iter().flatten().cloned());
     targets.retain(|id| !id.is_empty());
     let mut repaired = Vec::with_capacity(targets.len());
-    let mut visited = BTreeSet::new();
+    let mut visited = StringSet::new();
 
     for container_id in targets {
         if !visited.insert(container_id.clone()) {

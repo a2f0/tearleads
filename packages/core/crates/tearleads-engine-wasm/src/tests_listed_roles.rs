@@ -2,8 +2,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_roles::{
@@ -14,6 +12,7 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus, upsert_local_intent,
 };
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::auth::derive_system_container_id;
 use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind};
 
@@ -310,7 +309,7 @@ fn roles_that_cannot_be_read_leave_the_listing_unconfirmed() {
     // Another document's lane ends. Only the folder's own deletion ends this.
     engine.drop_document_lanes("note", Some("doc-note"));
     assert_eq!(failing(engine), expected);
-    engine.drop_container_lanes(&BTreeSet::from([ROOT_ID.to_owned()]));
+    engine.drop_container_lanes(&StringSet::from([ROOT_ID.to_owned()]));
     let left = format!("{:?}", engine.scheduler());
     assert_eq!(failing(engine), [] as [String; 0], "{left}");
 }

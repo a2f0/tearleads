@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame,
@@ -13,6 +11,7 @@ use tearleads_client::repos::watermarks::{
     DocumentLaneRevalidation, request_document_lane_revalidations,
 };
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_core::canonical::StringSet;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
@@ -122,7 +121,10 @@ fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
 
     let mut engine = test_engine();
     sign_in(&mut engine, &clock);
-    engine.load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
+    engine.load_organization_pauses(
+        StringSet::new(),
+        tearleads_core::canonical::StringMap::new(),
+    );
     engine.request_metadata_document_sync("ctr".to_owned(), "meta-listed".to_owned());
 
     let mut exec = RecordingExecutor {
@@ -225,7 +227,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     engine.mark_organization_pauses_read_failed();
     assert!(engine.is_organization_sync_blocked("org-active"));
 
-    let mut paused = BTreeSet::new();
+    let mut paused = StringSet::new();
     paused.insert("org-paused".to_owned());
     engine.load_organization_pauses(paused, tearleads_core::canonical::StringMap::new());
     assert!(!engine.is_organization_sync_blocked("org-active"));
@@ -376,7 +378,10 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     assert_eq!(exec.synced_attachments, vec!["doc-b"]);
 
     // Unpausing org-paused replays parked doc-p automatically!
-    engine.load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
+    engine.load_organization_pauses(
+        StringSet::new(),
+        tearleads_core::canonical::StringMap::new(),
+    );
     let r6 = engine
         .step(&mut deps, &mut exec, "2026-04-01T00:00:06Z")
         .unwrap();

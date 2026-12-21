@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
@@ -134,7 +134,7 @@ impl LeftOut {
         &mut self,
         step: &mut RepairDocumentAncestorsStep,
     ) -> Result<Value, SyncError> {
-        let mut warmed = BTreeSet::new();
+        let mut warmed = StringSet::new();
         self.run_machine(|deps, incoming| step.step(deps, incoming, &mut warmed))
     }
 

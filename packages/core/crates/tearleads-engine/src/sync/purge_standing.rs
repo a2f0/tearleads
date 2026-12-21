@@ -10,7 +10,7 @@
 //! device cannot connect with them may be honest, so the copy just stays, as if
 //! the server had sent no proof.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -71,10 +71,10 @@ pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
             "it is about another document",
         ));
     }
-    let served = json!({
-        "documentManifest": head,
-        "authorizingContainerPaths": [{ "path": authorizing_path }],
-    });
+    let served = crate::json_obj! {
+            "documentManifest": head,
+            "authorizingContainerPaths": crate::json_arr![crate::json_obj! { "path": authorizing_path }],
+    };
     let false_records =
         hold_to_known_organization(storage, &served).map_err(refused_as_contradiction)?;
     let pin = get_access_manifest_checkpoint(storage, "document", organization_id, document_id)?;

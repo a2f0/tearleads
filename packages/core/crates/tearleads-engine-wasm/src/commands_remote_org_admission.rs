@@ -2,7 +2,7 @@
 //! personal-organization device-removal key-epoch rotation
 //! (`flushPersonalOrgRotation`) parsers and executors.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -160,23 +160,24 @@ pub(crate) fn exec_verify_roster_recipient<H: EngineHostCallbacks>(
     };
     match verify_roster_vouched_recipient(storage, client, &input) {
         Ok(RosterRecipientAdmission::Verified { pin }) => Ok((
-            json!({
-                "status": "verified",
-                "pin": encode_user_identity_pin(&pin, false),
-            }),
+            tearleads_engine::json_obj! {
+                            "status": "verified",
+                            "pin": encode_user_identity_pin(&pin, false),
+            },
             Vec::new(),
         )),
         Ok(RosterRecipientAdmission::RosterVouched { pin, members_head }) => Ok((
-            json!({
-                "status": "roster_vouched",
-                "pin": encode_user_identity_pin(&pin, false),
-                "membersHead": members_head.to_json(),
-            }),
+            tearleads_engine::json_obj! {
+                            "status": "roster_vouched",
+                            "pin": encode_user_identity_pin(&pin, false),
+                            "membersHead": members_head.to_json(),
+            },
             vec!["contacts", "org-manager"],
         )),
-        Ok(RosterRecipientAdmission::Unvouched) => {
-            Ok((json!({ "status": "unvouched" }), Vec::new()))
-        }
+        Ok(RosterRecipientAdmission::Unvouched) => Ok((
+            tearleads_engine::json_obj! { "status": "unvouched" },
+            Vec::new(),
+        )),
         Err(err) => Err(err),
     }
 }
@@ -186,11 +187,11 @@ pub(crate) fn exec_verify_roster_recipient<H: EngineHostCallbacks>(
 pub(crate) fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'static str>)> {
     matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)).then(|| {
         (
-            json!({
-                "status": "refused",
-                "code": keying_refusal_code(err),
-                "error": err.to_string(),
-            }),
+            tearleads_engine::json_obj! {
+                            "status": "refused",
+                            "code": keying_refusal_code(err),
+                            "error": err.to_string(),
+            },
             vec!["system-monitor"],
         )
     })
@@ -320,7 +321,7 @@ fn apply_rotation_effects<H: EngineHostCallbacks>(
 }
 
 fn rotation_answer(status: &str, rotated: &[String], refusals: Option<Vec<Value>>) -> Value {
-    let mut answer = json!({ "rotatedGroupIds": rotated, "status": status });
+    let mut answer = tearleads_engine::json_obj! { "rotatedGroupIds": rotated, "status": status };
     if let (Some(fields), Some(refusals)) = (answer.as_object_mut(), refusals) {
         let _ = fields.insert("refusals".to_owned(), Value::Array(refusals));
     }
@@ -450,11 +451,11 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
     )?;
     match outcome {
         PendingPersonalOrgRotationFlushOutcome::None => Ok((
-            json!({
-                "status": "none",
-                "rotatedAdmins": false,
-                "rotatedMembers": false,
-            }),
+            tearleads_engine::json_obj! {
+                            "status": "none",
+                            "rotatedAdmins": false,
+                            "rotatedMembers": false,
+            },
             Vec::new(),
         )),
         PendingPersonalOrgRotationFlushOutcome::Rotated {
@@ -471,11 +472,11 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
                 now_iso,
             );
             Ok((
-                json!({
-                    "status": "rotated",
-                    "rotatedAdmins": rotated_admins,
-                    "rotatedMembers": rotated_members,
-                }),
+                tearleads_engine::json_obj! {
+                                    "status": "rotated",
+                                    "rotatedAdmins": rotated_admins,
+                                    "rotatedMembers": rotated_members,
+                },
                 vec!["org-manager", "explorer", "system-monitor"],
             ))
         }

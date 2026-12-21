@@ -1,10 +1,9 @@
 //! Renews the outdated keys on a folder's path before something new is
 //! encrypted for that folder.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::super::SyncError;
 use super::super::document_stale_heal_support::req_field;
@@ -55,7 +54,7 @@ where
         mut step: RepairDocumentAncestorsStep,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
-        let mut warmed_users = BTreeSet::new();
+        let mut warmed_users = StringSet::new();
         run_step_machine_blocking(
             self.exec,
             self.storage,

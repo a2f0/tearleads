@@ -5,13 +5,12 @@
 //! That is noted for the organization and stops no other folder. Only what concerns
 //! the account or this device ends the batch.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::executor_principals::StagedGroupPolicyWarmup;
@@ -23,7 +22,7 @@ use super::step_policy_warmup_authority::OrganizationAuthority;
 /// Whose founder the new root folders need.
 #[derive(Debug, Default)]
 pub(super) struct FounderReads {
-    waiting: BTreeSet<String>,
+    waiting: StringSet,
     /// The one that is being asked for, so that a failure is its own.
     asking: Option<String>,
 }
@@ -109,7 +108,7 @@ impl GroupPolicyWarmupStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<StagedGroupPolicyWarmup>, SyncError> {
         loop {
             let err = match self.advance(deps, incoming.take(), warmed_users) {

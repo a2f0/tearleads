@@ -3,10 +3,8 @@
 //! `tearleads-core`'s [`verify_container_access_manifest`] with iterative
 //! memoization by `manifestHash`.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -264,7 +262,7 @@ fn verify_kek_level_wraps_and_targets(
         .get("wraps")
         .and_then(Value::as_array)
         .ok_or_else(|| SyncError::Protocol(format!("containerKek for {cid} missing wraps")))?;
-    let mut actual_recipients: BTreeSet<String> = BTreeSet::new();
+    let mut actual_recipients: StringSet = StringSet::new();
     for wrap in wraps {
         if req_str(wrap, "containerKeyEpochId", "containerKek wrap")? != ep_id {
             return Err(SyncError::Crypto(format!(
@@ -307,7 +305,7 @@ fn verify_kek_level_wraps_and_targets(
             ),
         ));
     }
-    let mut expected_recipients: BTreeSet<String> = BTreeSet::new();
+    let mut expected_recipients: StringSet = StringSet::new();
     if let Some(grants) = verified.state.get("directGrants").and_then(Value::as_array) {
         for grant in grants {
             let st = req_str(grant, "subjectType", "verified directGrant")?;

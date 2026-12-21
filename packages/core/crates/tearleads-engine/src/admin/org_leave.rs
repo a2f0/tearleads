@@ -1,7 +1,7 @@
 //! Signed organization leave requests (`tearleads.organization-leave-request.v3`):
 //! authoring, ML-DSA-87 verification, filing, and withdrawal.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -54,21 +54,21 @@ impl OrganizationLeaveRequest {
     /// Serializes to wire JSON matching `OrganizationLeaveRequestSchema`.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "organizationId": self.organization_id,
-            "userId": self.user_id,
-            "requestedAt": self.requested_at,
-            "membersHead": {
-                "principalId": self.members_head.principal_id,
-                "version": self.members_head.version,
-                "keyEpoch": self.members_head.key_epoch,
-                "stateHash": self.members_head.state_hash,
-                "keyFingerprint": self.members_head.key_fingerprint,
-            },
-            "signerDeviceId": self.signer_device_id,
-            "signerKeyFingerprint": self.signer_key_fingerprint,
-            "signature": self.signature,
-        })
+        crate::json_obj! {
+                    "organizationId": &self.organization_id,
+                    "userId": &self.user_id,
+                    "requestedAt": &self.requested_at,
+                    "membersHead": crate::json_obj! {
+                        "principalId": &self.members_head.principal_id,
+                        "version": self.members_head.version,
+                        "keyEpoch": self.members_head.key_epoch,
+                        "stateHash": &self.members_head.state_hash,
+                        "keyFingerprint": &self.members_head.key_fingerprint,
+        },
+                    "signerDeviceId": &self.signer_device_id,
+                    "signerKeyFingerprint": &self.signer_key_fingerprint,
+                    "signature": &self.signature,
+        }
     }
 
     /// Parses a wire `OrganizationLeaveRequest` JSON object.
@@ -133,20 +133,20 @@ pub fn sign_organization_leave_request<R: RngPort + ?Sized>(
     members_head: &OrganizationLeaveMembersHead,
 ) -> Result<OrganizationLeaveRequest, SyncError> {
     let signer_fp = hex_lower(&sha256_bytes(signer.signing_public_key));
-    let unsigned = json!({
-        "organizationId": organization_id,
-        "userId": signer.user_id,
-        "requestedAt": requested_at,
-        "membersHead": {
-            "principalId": members_head.principal_id,
-            "version": members_head.version,
-            "keyEpoch": members_head.key_epoch,
-            "stateHash": members_head.state_hash,
-            "keyFingerprint": members_head.key_fingerprint,
-        },
-        "signerDeviceId": signer.device_id,
-        "signerKeyFingerprint": signer_fp,
-    });
+    let unsigned = crate::json_obj! {
+            "organizationId": organization_id,
+            "userId": signer.user_id,
+            "requestedAt": requested_at,
+            "membersHead": crate::json_obj! {
+                "principalId": &members_head.principal_id,
+                "version": members_head.version,
+                "keyEpoch": members_head.key_epoch,
+                "stateHash": &members_head.state_hash,
+                "keyFingerprint": &members_head.key_fingerprint,
+    },
+            "signerDeviceId": signer.device_id,
+            "signerKeyFingerprint": &signer_fp,
+        };
     let art = artifact_from_json(&unsigned)?;
     let frame = read_artifact(
         Some(&art),

@@ -7,7 +7,7 @@
 
 use thiserror::Error;
 
-pub use tearleads_core::canonical::StringMap;
+pub use tearleads_core::canonical::{StringMap, StringSet};
 
 mod sql_columns;
 

@@ -2,14 +2,14 @@
 //! (`GET /auth/user-identity/{userId}` + `GET /auth/device-states/{userId}`)
 //! for [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
@@ -68,20 +68,20 @@ impl fmt::Debug for PeerChainWarmupStep {
 
 impl PeerChainWarmupStep {
     #[must_use]
-    pub(super) fn new(candidates: Vec<String>, attempted_users: &BTreeSet<String>) -> Self {
+    pub(super) fn new(candidates: Vec<String>, attempted_users: &StringSet) -> Self {
         let left = MAX_PEER_WARMUPS_PER_PASS.saturating_sub(attempted_users.len());
         Self::up_to(left, candidates, attempted_users)
     }
 
     /// Reads every candidate, as none may be left out here.
     #[must_use]
-    pub(super) fn of_all(candidates: Vec<String>, attempted_users: &BTreeSet<String>) -> Self {
+    pub(super) fn of_all(candidates: Vec<String>, attempted_users: &StringSet) -> Self {
         Self::up_to(usize::MAX, candidates, attempted_users)
     }
 
-    fn up_to(limit: usize, candidates: Vec<String>, attempted_users: &BTreeSet<String>) -> Self {
+    fn up_to(limit: usize, candidates: Vec<String>, attempted_users: &StringSet) -> Self {
         let mut remaining = VecDeque::new();
-        let mut queued = BTreeSet::new();
+        let mut queued = StringSet::new();
         for uid in candidates {
             if remaining.len() >= limit {
                 break;
@@ -131,7 +131,7 @@ impl PeerChainWarmupStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        attempted_users: &mut BTreeSet<String>,
+        attempted_users: &mut StringSet,
     ) -> Result<SyncStepProgress<()>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, PeerWarmupPhase::NextUser) {
@@ -264,7 +264,7 @@ impl PeerChainWarmupStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut person: UnstoredIdentity,
         pages: DeviceChainPager,
-        attempted_users: &mut BTreeSet<String>,
+        attempted_users: &mut StringSet,
     ) -> Result<(), SyncError> {
         let added = person.add_devices(pages.fetched);
         let user_id = person.user_id();

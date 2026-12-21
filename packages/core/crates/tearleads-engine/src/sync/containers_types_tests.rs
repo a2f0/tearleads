@@ -5,6 +5,7 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_core::canonical::StringSet;
 
 use super::super::containers::{
     RootMembershipSweepEvent, RootMembershipSweepPhase, crawl_container_document_lane,
@@ -419,7 +420,7 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
         &mut db,
         &owed,
         &listed_container(&owed).unwrap(),
-        &std::collections::BTreeSet::new(),
+        &StringSet::new(),
         "r2",
         T2,
         &mut crate::sync::containers::ParentLaneCrawlOutcome::default(),

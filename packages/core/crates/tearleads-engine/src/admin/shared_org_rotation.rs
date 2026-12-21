@@ -6,8 +6,8 @@
 //! run sends a limited number of requests and rotates at most one group. The
 //! caller repeats it until the look is finished.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::identity_pins::list_verified_user_ids;
@@ -208,7 +208,7 @@ where
         {
             return Ok(None);
         }
-        let mut member_ids = BTreeSet::new();
+        let mut member_ids = StringSet::new();
         for head in &descriptor.group_heads {
             for wrap in look.wraps_of(&head.state_hash).unwrap_or_default() {
                 let _ = member_ids.insert(wrap.user_id.clone());

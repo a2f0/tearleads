@@ -3,10 +3,8 @@
 //! and budget rule directly to `tearleads-core`'s
 //! [`verify_container_access_manifest`].
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
-use tearleads_core::canonical::{StringMap, canonicalize_json};
+use serde_json::Value;
+use tearleads_core::canonical::{StringMap, StringSet, canonicalize_json};
 use tearleads_core::keying::container::access::{Cited, ReferencedPrincipalKey};
 use tearleads_core::keying::container::grants::{
     ContainerAccessManifestInput, verify_container_access_manifest,
@@ -61,7 +59,7 @@ pub(super) fn verify_container_bundle_memoized(
     memo: &mut VerificationMemo,
 ) -> Result<VerifiedContainerNode, SyncError> {
     let mut stack: Vec<(String, bool)> = vec![(target_hash.to_owned(), false)];
-    let mut visiting: BTreeSet<String> = BTreeSet::new();
+    let mut visiting: StringSet = StringSet::new();
     let mut steps: usize = 0;
 
     while let Some((mh, expanded)) = stack.pop() {
@@ -209,7 +207,7 @@ fn verify_single_bundle_with_core(
     let policies_json = build_referenced_principal_policies_json(group_policies);
     let derived_state_str = invoke_core_container_verifier(
         raw_body,
-        &json!({ "eventHash": event_hash, "event": raw_event }),
+        &crate::json_obj! { "eventHash": event_hash, "event": raw_event },
         &prev_manifest_json,
         &prev_path_json,
         &parent_path_json,
@@ -294,7 +292,8 @@ fn build_core_path_inputs(
             "{event_type} requires a verified predecessor manifest"
         ))
     })?;
-    let prev_manifest = json!({ "manifestHash": prev.manifest_hash, "state": prev.state });
+    let prev_manifest =
+        crate::json_obj! { "manifestHash": &prev.manifest_hash, "state": &prev.state };
     let mut prev_path = if let Some(parent_cid) = prev.parent_id.as_deref() {
         let cited = resolve_cited_ancestor_nodes(dep_hashes, parent_cid, memo)?;
         assert_cited_ancestors_do_not_regress(&cited, Some(prev), memo)?;
@@ -328,12 +327,12 @@ pub(super) fn path_entry_json(node: &VerifiedContainerNode) -> Value {
         .get("referencedPrincipalHeads")
         .filter(|v| v.is_array())
         .cloned()
-        .unwrap_or_else(|| json!([]));
-    json!({
-        "manifestHash": node.manifest_hash,
-        "state": node.state,
-        "principals": principals,
-    })
+        .unwrap_or_else(|| crate::json_arr![]);
+    crate::json_obj! {
+            "manifestHash": &node.manifest_hash,
+            "state": &node.state,
+            "principals": principals,
+    }
 }
 
 fn build_create_body_members(
@@ -355,7 +354,7 @@ fn build_create_body_members(
             let is_mem = group_policies
                 .get(pid)
                 .is_some_and(|p| p.is_user_member_at_referenced_head(h, signer_user_id));
-            is_mem.then(|| json!({ "principalType": pt, "principalId": pid }))
+            is_mem.then(|| crate::json_obj! { "principalType": pt, "principalId": pid })
         })
         .collect();
     Value::Array(members)

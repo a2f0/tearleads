@@ -6,16 +6,15 @@
 //! reads the folder, verifies it like every other read, and shows it only if the
 //! state gives the user access.
 
-use std::collections::BTreeSet;
 use std::{fmt, vec};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, count_container_restoration_try, list_owed_container_restorations,
     settle_container_restoration,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::container_restore_answer::{
     AskedFolder, Failure, FailureKind, answer_about, is_http_answer_failure,
@@ -70,12 +69,12 @@ struct VerifiedFolder {
 
 /// Reads the folders that are owed a read and shows those the user can reach.
 pub struct ContainerRestorationStep {
-    paused_org_ids: BTreeSet<String>,
+    paused_org_ids: StringSet,
     revalidation_revision: String,
     phase: RestorationPhase,
     /// Folders to verify, each with its own part of the answer.
     answered: vec::IntoIter<(AskedFolder, HttpResponse)>,
-    warmed_users: BTreeSet<String>,
+    warmed_users: StringSet,
     /// What the server did not hand out in this run.
     unread: StringMap<Failure>,
     /// The groups that this run asked for, and whether it holds their current state
@@ -102,13 +101,13 @@ impl fmt::Debug for ContainerRestorationStep {
 impl ContainerRestorationStep {
     /// Leaves out the folders of `paused_org_ids`, which wait for the resume.
     #[must_use]
-    pub fn new(paused_org_ids: BTreeSet<String>, revalidation_revision: String) -> Self {
+    pub fn new(paused_org_ids: StringSet, revalidation_revision: String) -> Self {
         Self {
             paused_org_ids,
             revalidation_revision,
             phase: RestorationPhase::Start,
             answered: Vec::new().into_iter(),
-            warmed_users: BTreeSet::new(),
+            warmed_users: StringSet::new(),
             unread: StringMap::new(),
             groups_read: StringMap::new(),
             overtaken: Vec::new(),
@@ -247,7 +246,7 @@ impl ContainerRestorationStep {
             return Ok(None);
         }
         let ids = Vec::from_iter(batch.iter().map(|owed| owed.container_id.as_str()));
-        let body = json!({ "containerIds": ids });
+        let body = crate::json_obj! { "containerIds": ids };
         let request =
             deps.env
                 .build_json_request(HttpMethod::Post, FOLDER_QUERY, Some(&body), true)?;

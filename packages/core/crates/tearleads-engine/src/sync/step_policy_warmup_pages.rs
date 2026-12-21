@@ -5,7 +5,7 @@
 //! They are joined with the new ones, and the verifier checks the result like a
 //! history that came in one answer.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
 use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
 use tearleads_client::repos::principal_policy::{
@@ -168,7 +168,7 @@ fn stored_states<S: StoragePort + ?Sized>(
     ) else {
         return Ok(Vec::new());
     };
-    states.push(json!({ "state": state, "projection": projection, "grants": grants }));
+    states.push(crate::json_obj! { "state": state, "projection": projection, "grants": grants });
     Ok(states)
 }
 

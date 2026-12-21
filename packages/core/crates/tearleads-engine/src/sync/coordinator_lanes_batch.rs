@@ -1,12 +1,11 @@
 //! Batch lane admission and read-only peeking helpers for
 //! [`super::coordinator_lanes::SyncLaneScheduler`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::sync::lane::{
     SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
     transition_sync_lane_request, transition_sync_lane_run,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
 
@@ -106,7 +105,7 @@ impl SyncLaneScheduler {
         }
         #[allow(clippy::cast_precision_loss)]
         let now_f64 = now_ms as f64;
-        let mut seen = BTreeSet::new();
+        let mut seen = StringSet::new();
         seen.insert(exclude_doc_id.to_owned());
         let mut out = Vec::new();
         for lane in self.lanes.values() {

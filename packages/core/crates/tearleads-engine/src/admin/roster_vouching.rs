@@ -1,7 +1,6 @@
 //! Transitive signed-roster vouching for unpinned share/group recipients
 //! (port of `rosterVouchedAdmission.ts` + `recipientAdmission.ts`).
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -9,7 +8,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
@@ -136,7 +135,7 @@ where
         "Members envelope differs from pinned identity",
     )?;
 
-    let mut visited = BTreeSet::new();
+    let mut visited = StringSet::new();
     let vouched = authenticate(
         storage,
         client,
@@ -170,7 +169,7 @@ fn authenticate<S, H, K>(
     pin: &TrustedUserIdentityPin,
     at_version: u64,
     current: bool,
-    visited: &mut BTreeSet<String>,
+    visited: &mut StringSet,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,

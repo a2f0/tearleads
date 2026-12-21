@@ -1,11 +1,9 @@
 //! Key envelope wrapping, sealed keyring construction, and carried device-entry
 //! helpers backing [`super::device_state_author::author_user_device_state`].
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -125,13 +123,13 @@ pub(super) fn build_key_envelopes<R: RngPort + ?Sized>(
                 Some(id) => ("device", Value::String((*id).to_owned())),
                 None => ("recovery", Value::Null),
             };
-            json!({
-                "recipientKind": kind,
-                "deviceId": dev_val,
-                "recipientKeyFingerprint": w.key_fingerprint,
-                "kemCipherText": encode_canonical_base64(&w.kem_ciphertext),
-                "wrappedKey": encode_canonical_base64(&w.wrapped_key),
-            })
+            crate::json_obj! {
+                            "recipientKind": kind,
+                            "deviceId": dev_val,
+                            "recipientKeyFingerprint": w.key_fingerprint,
+                            "kemCipherText": encode_canonical_base64(&w.kem_ciphertext),
+                            "wrappedKey": encode_canonical_base64(&w.wrapped_key),
+            }
         })
         .collect();
     Ok(Value::Array(arr))
@@ -151,15 +149,15 @@ pub(super) fn build_sealed_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
         .get(..all_secrets.len() - 1)
         .ok_or_else(|| SyncError::crypto("invalid predecessor secret slice"))?;
     let wire = seal_user_keyring(crypto, rng, user_id, current_secret, predecessors)?;
-    let json_val = json!({
-        "version": wire.version,
-        "sealingSuite": wire.sealing_suite,
-        "userId": wire.user_id,
-        "keyEpoch": wire.key_epoch,
-        "userEncryptionKeyFingerprint": wire.user_encryption_key_fingerprint,
-        "iv": wire.iv,
-        "sealed": wire.sealed,
-    });
+    let json_val = crate::json_obj! {
+            "version": wire.version,
+            "sealingSuite": wire.sealing_suite,
+            "userId": wire.user_id,
+            "keyEpoch": wire.key_epoch,
+            "userEncryptionKeyFingerprint": wire.user_encryption_key_fingerprint,
+            "iv": wire.iv,
+            "sealed": wire.sealed,
+    };
     let art = artifact_from_json(&json_val)?;
     let hash_hex = read_artifact(Some(&art), "sealedUserKeyring", |v| {
         let kr = SealedUserKeyring::normalize(v)?;
@@ -176,8 +174,8 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
     current_secret: &[u8; 32],
     target_epoch: u32,
 ) -> Result<Vec<UserDeviceEntry>, SyncError> {
-    let kept_ids: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(kept.iter().map(|d| d.device_id.clone()));
+    let kept_ids: StringSet =
+        tearleads_core::canonical::StringSet::from_iter(kept.iter().map(|d| d.device_id.clone()));
     assert_updates_kept(input.update_device_labels, &kept_ids, "label")?;
     assert_updates_kept(input.update_device_descriptors, &kept_ids, "descriptor")?;
     let prev_epoch_secret = match input.previous.as_ref() {
@@ -252,7 +250,7 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
 /// `userDeviceStateAuthoring.ts:assertUpdatesKept`).
 fn assert_updates_kept<V>(
     updates: &tearleads_core::canonical::StringMap<V>,
-    kept_ids: &BTreeSet<String>,
+    kept_ids: &StringSet,
     field: &str,
 ) -> Result<(), SyncError> {
     if updates.keys().all(|id| kept_ids.contains(id)) {

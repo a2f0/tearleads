@@ -1,11 +1,11 @@
 //! Shared projection readers, manifest-ref builders, policy-ref collectors,
 //! and canonical grant/head sorters for container mutation planners.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
@@ -153,14 +153,14 @@ pub(super) fn path_refs_from_bundles(bundles: &[Value]) -> Result<Vec<Value>, Sy
 }
 
 pub(super) fn unique_sorted_path_hashes(paths: &[&[Value]]) -> Result<Vec<String>, SyncError> {
-    let mut set = BTreeSet::new();
+    let mut set = StringSet::new();
     for path in paths {
         for bundle in *path {
             let hash = req_str(bundle, "manifestHash", "path bundle")?;
             let _ = set.insert(hash.to_owned());
         }
     }
-    Ok(set.into_iter().collect())
+    Ok(set.into_vec())
 }
 
 pub(super) fn parent_kek_ref_from_level(parent_kek: &Value) -> Result<Value, SyncError> {

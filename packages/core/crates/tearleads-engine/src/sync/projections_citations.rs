@@ -4,10 +4,12 @@
 //! Matches `packages/validators/src/util/servedManifestBundle.ts` and
 //! `packages/crypto/src/keying/core/canonicalJsonGuard.ts` bit-for-bit.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use serde_json::{Map, Value};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringSet, keying_domain_hash, parse_canonical_json,
+};
 
 use super::{SyncError, hex_lower, is_sha256_hex};
 
@@ -118,12 +120,12 @@ pub fn to_served_access_manifest_bundle(bundle: &Value) -> Result<Value, SyncErr
             }
         }
     }
-    Ok(json!({
-        "event": obj.get("event").cloned().unwrap_or(Value::Null),
-        "manifest": obj.get("manifest").cloned().unwrap_or(Value::Null),
-        "manifestHash": obj.get("manifestHash").cloned().unwrap_or(Value::Null),
-        "state": Value::Object(state),
-    }))
+    Ok(crate::json_obj! {
+            "event": obj.get("event").cloned().unwrap_or(Value::Null),
+            "manifest": obj.get("manifest").cloned().unwrap_or(Value::Null),
+            "manifestHash": obj.get("manifestHash").cloned().unwrap_or(Value::Null),
+            "state": Value::Object(state),
+    })
 }
 
 fn copy_or_remove(target: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
@@ -172,13 +174,13 @@ pub fn compute_access_manifest_bundle_digest(bundle: &Value) -> Result<String, S
     let obj = bundle
         .as_object()
         .ok_or_else(|| SyncError::protocol("access manifest bundle must be a JSON object"))?;
-    let served = json!({
-        "event": obj.get("event").ok_or_else(|| SyncError::protocol("bundle missing event"))?,
-        "manifest": obj.get("manifest").ok_or_else(|| SyncError::protocol("bundle missing manifest"))?,
-        "manifestHash": obj.get("manifestHash").and_then(Value::as_str)
-            .ok_or_else(|| SyncError::protocol("bundle missing manifestHash"))?,
-        "state": obj.get("state").ok_or_else(|| SyncError::protocol("bundle missing state"))?,
-    });
+    let served = crate::json_obj! {
+            "event": obj.get("event").ok_or_else(|| SyncError::protocol("bundle missing event"))?,
+            "manifest": obj.get("manifest").ok_or_else(|| SyncError::protocol("bundle missing manifest"))?,
+            "manifestHash": obj.get("manifestHash").and_then(Value::as_str)
+                .ok_or_else(|| SyncError::protocol("bundle missing manifestHash"))?,
+            "state": obj.get("state").ok_or_else(|| SyncError::protocol("bundle missing state"))?,
+    };
     let raw = serde_json::to_string(&served)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize bundle digest: {err}")))?;
     let parsed = parse_canonical_json(&raw)
@@ -297,11 +299,11 @@ impl HeldProjectionCitations {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsedHeldCitations {
     /// Held manifest bundle hashes consumed via `omittedBundles`.
-    pub bundle_hashes: BTreeSet<String>,
+    pub bundle_hashes: StringSet,
     /// Held KEK level digests consumed via `CitedContainerKekLevel`.
-    pub kek_level_digests: BTreeSet<String>,
+    pub kek_level_digests: StringSet,
     /// Held organization directory state hashes consumed for `null` payloads.
-    pub directory_state_hashes: BTreeSet<String>,
+    pub directory_state_hashes: StringSet,
 }
 
 /// Per-item failure inside a container or document writer-projection batch.
@@ -430,13 +432,13 @@ pub(super) fn req_non_empty_str<'a>(
 pub(super) fn expected_id_set(
     ids: &[String],
     label: &str,
-) -> Result<std::collections::BTreeSet<String>, SyncError> {
+) -> Result<tearleads_core::canonical::StringSet, SyncError> {
     if ids.is_empty() || ids.len() > MAX_WRITER_PROJECTION_BATCH_ITEMS {
         return Err(SyncError::Protocol(format!(
             "{label} expected IDs must be 1..={MAX_WRITER_PROJECTION_BATCH_ITEMS}"
         )));
     }
-    Ok(tearleads_core::canonical::collect_btree_set(
+    Ok(tearleads_core::canonical::StringSet::from_iter(
         ids.iter().cloned(),
     ))
 }
@@ -445,8 +447,8 @@ pub(super) fn parse_expected_item_id(
     obj: &Map<String, Value>,
     field: &str,
     label: &str,
-    expected: &std::collections::BTreeSet<String>,
-    seen: &mut std::collections::BTreeSet<String>,
+    expected: &tearleads_core::canonical::StringSet,
+    seen: &mut tearleads_core::canonical::StringSet,
 ) -> Result<String, SyncError> {
     let id = obj
         .get(field)

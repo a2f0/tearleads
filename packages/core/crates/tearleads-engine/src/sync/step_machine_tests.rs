@@ -10,8 +10,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
@@ -19,6 +17,7 @@ use tearleads_client::repos::identity_pins::{
     get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
 };
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -230,7 +229,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     );
     let mut rng = TestRng(7);
     let mut held = HeldProjectionCitations::default();
-    let mut attempted = BTreeSet::new();
+    let mut attempted = StringSet::new();
 
     let mut step = PeerChainWarmupStep::new(vec![peer.user_id.clone()], &attempted);
     let env = StepHttpEnv {
@@ -355,7 +354,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     assert!(exec.trusted_user_chain(&peer.user_id).is_some());
 
     // Second warmup for the same user skips GET /auth/user-identity because the pin exists!
-    let mut attempted2 = BTreeSet::new();
+    let mut attempted2 = StringSet::new();
     let mut step2 = PeerChainWarmupStep::new(vec![peer.user_id.clone()], &attempted2);
     let next_req = {
         let mut deps = StepRuntimeDeps::<
@@ -381,7 +380,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
 
     // 404 on unknown user skips without pinning or registering any signer key
     let missing_uid = "99999999-8888-4777-8666-555555555555";
-    let mut attempted3 = BTreeSet::new();
+    let mut attempted3 = StringSet::new();
     let mut step3 = PeerChainWarmupStep::new(vec![missing_uid.to_owned()], &attempted3);
     let mut deps =
         StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
@@ -416,7 +415,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     let mut bad_identity = peer.identity_response.clone();
     bad_identity["userId"] = json!(bad_uid);
     bad_identity["signingKeyFingerprint"] = json!("0".repeat(64));
-    let mut attempted4 = BTreeSet::new();
+    let mut attempted4 = StringSet::new();
     let mut step4 = PeerChainWarmupStep::new(vec![bad_uid.to_owned()], &attempted4);
     assert!(matches!(
         step4.step(&mut deps, None, &mut attempted4).unwrap(),
@@ -437,7 +436,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     // (same userId, different root key signing the chain) must fail closed!
     let forked =
         build_signed_peer_fixture(99, &peer.user_id, "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff");
-    let mut attempted5 = BTreeSet::new();
+    let mut attempted5 = StringSet::new();
     let mut step5 = PeerChainWarmupStep::new(vec![peer.user_id.clone()], &attempted5);
     assert!(matches!(
         step5.step(&mut deps, None, &mut attempted5).unwrap(),

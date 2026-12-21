@@ -1,10 +1,8 @@
 //! Transactional in-memory auth pairing/session scratch for `WasmSyncRuntime`.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
 use tearleads_engine::sync::SyncError;
@@ -69,14 +67,14 @@ pub(crate) struct AuthRuntimeScratch {
 /// that two overlapping pairing workflows keep each other's entries.
 pub(crate) struct PairingScratch<V> {
     entries: StringMap<V>,
-    changed: BTreeSet<String>,
+    changed: StringSet,
 }
 
 impl<V: Clone> PairingScratch<V> {
     fn copy(live: Option<&StringMap<V>>) -> Self {
         Self {
             entries: live.cloned().unwrap_or_else(StringMap::new),
-            changed: BTreeSet::new(),
+            changed: StringSet::new(),
         }
     }
 

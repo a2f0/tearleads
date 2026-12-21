@@ -3,12 +3,11 @@
 //! What the server says about one folder must not decide about another, so each
 //! one is verified from its own part, as if it had been asked for alone.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::ContainerRestoration;
+use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
@@ -172,7 +171,7 @@ impl AskedFolder {
         owed: ContainerRestoration,
         is_repeat: bool,
         deps: &mut StepRuntimeDeps<'_, P>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Self, SyncError> {
         deps.exec
             .remove_verified_container_projection(&owed.container_id);
@@ -193,7 +192,7 @@ impl AskedFolder {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         if std::mem::take(&mut self.is_decoding_answer) {
             step_without_citations(&mut self.read, deps, incoming, warmed_users)
@@ -210,7 +209,7 @@ fn step_without_citations<P: StepPorts>(
     read: &mut FetchVerifiedProjectionStep,
     deps: &mut StepRuntimeDeps<'_, P>,
     incoming: Option<Result<HttpResponse, PortError>>,
-    warmed_users: &mut BTreeSet<String>,
+    warmed_users: &mut StringSet,
 ) -> Result<SyncStepProgress<Value>, SyncError> {
     let mut no_citations = HeldProjectionCitations::default();
     let mut isolated = StepRuntimeDeps::<P> {

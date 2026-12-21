@@ -81,11 +81,12 @@ pub(crate) fn read_pending_device_enrollment<S: StoragePort + ?Sized>(
     if !is_device_state_put_request(request) {
         return Ok(None);
     }
-    let body: Value = serde_json::from_slice(&request.body).map_err(|err| {
-        SyncError::Protocol(format!(
-            "device state commit request body is not valid JSON: {err}"
-        ))
-    })?;
+    let body: Value =
+        tearleads_engine::json_build::parse_json_slice(&request.body).map_err(|err| {
+            SyncError::Protocol(format!(
+                "device state commit request body is not valid JSON: {err}"
+            ))
+        })?;
     let user_id = body
         .get("link")
         .and_then(|link| link.get("state"))

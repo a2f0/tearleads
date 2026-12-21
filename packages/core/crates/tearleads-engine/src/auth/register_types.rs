@@ -1,7 +1,7 @@
 //! Request/response types and input/acknowledgement validation for
 //! [`super::register`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
@@ -286,17 +286,17 @@ pub(super) fn assemble_org_provisioning_body_fields(
     );
     req.insert(
         "initialAdminGroup".to_owned(),
-        json!({
-            "groupId": admin_policy.principal_id,
-            "initialGroupPolicy": admin_policy.request_json,
-        }),
+        crate::json_obj! {
+                    "groupId": &admin_policy.principal_id,
+                    "initialGroupPolicy": &admin_policy.request_json,
+        },
     );
     req.insert(
         "initialMemberGroup".to_owned(),
-        json!({
-            "groupId": member_policy.principal_id,
-            "initialGroupPolicy": member_policy.request_json,
-        }),
+        crate::json_obj! {
+                    "groupId": &member_policy.principal_id,
+                    "initialGroupPolicy": &member_policy.request_json,
+        },
     );
     req.insert(
         "initialOrganizationPolicy".to_owned(),
@@ -424,10 +424,10 @@ fn system_container_request_json(
     plan: &BuiltContainerPlan,
     metadata_doc: &BuiltSeededDocument,
 ) -> Value {
-    json!({
-        "systemSlot": system_slot,
-        "container": plan.request_json,
-        "metadataDocument": metadata_doc.base_create_json,
-        "initialMetadataSync": metadata_doc.initial_sync_json,
-    })
+    crate::json_obj! {
+            "systemSlot": system_slot,
+            "container": &plan.request_json,
+            "metadataDocument": &metadata_doc.base_create_json,
+            "initialMetadataSync": &metadata_doc.initial_sync_json,
+    }
 }

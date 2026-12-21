@@ -1,12 +1,11 @@
 //! Parent-lane page delivery and container-tree completion handlers for
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
@@ -31,7 +30,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         outcome: &ParentLaneCrawlOutcome,
-        batch_crawled_parents: &BTreeSet<String>,
+        batch_crawled_parents: &StringSet,
     ) {
         if !outcome.hydrated_container_ids.is_empty() {
             self.engine.replay_parked_lanes();
@@ -71,7 +70,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         outcome: &ParentLaneCrawlOutcome,
-        batch_crawled_parents: &BTreeSet<String>,
+        batch_crawled_parents: &StringSet,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
         self.enqueue_parent_lane_outcome_followups(host, outcome, batch_crawled_parents);
@@ -125,7 +124,7 @@ impl WasmSyncRuntime {
         err: &SyncError,
         effects: &mut Vec<HostEffect>,
     ) {
-        let empty_parents = BTreeSet::new();
+        let empty_parents = StringSet::new();
         let mut any_committed = false;
         for lane in lanes {
             any_committed |= Self::outcome_committed_pages(&lane.entry.outcome);
@@ -186,7 +185,7 @@ impl WasmSyncRuntime {
         page: ParentLanePageState,
         effects: &mut Vec<HostEffect>,
     ) {
-        let empty_parents = BTreeSet::new();
+        let empty_parents = StringSet::new();
         let mut any_committed = false;
         for lane in page.lanes {
             any_committed |= Self::outcome_committed_pages(&lane.entry.outcome);
@@ -278,8 +277,8 @@ impl WasmSyncRuntime {
             .advance_parent_lane_batch_round(host, page, entries, steps, now_ms, &now_iso, effects);
         let any_completed =
             !round.completed_children.is_empty() || !round.completed_root.is_empty();
-        let batch_crawled_parents: std::collections::BTreeSet<String> =
-            tearleads_core::canonical::collect_btree_set(
+        let batch_crawled_parents: tearleads_core::canonical::StringSet =
+            tearleads_core::canonical::StringSet::from_iter(
                 round
                     .completed_children
                     .iter()
@@ -386,7 +385,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         lane: &ParentLaneAdmittedEntry,
-        batch_crawled_parents: &std::collections::BTreeSet<String>,
+        batch_crawled_parents: &tearleads_core::canonical::StringSet,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {

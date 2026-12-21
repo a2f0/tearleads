@@ -1,7 +1,8 @@
 //! Post-rekey phase dispatch, and reading the recipients of a rekey, for
 //! [`super::step_repair::RepairDocumentAncestorsStep`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
@@ -23,7 +24,7 @@ impl RepairDocumentAncestorsStep {
         phase: RepairPhase,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, RepairStepError> {
         match phase {
             RepairPhase::AwaitRekeyPost(ctx) => {
@@ -76,7 +77,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         match sub.step(deps, incoming, warmed_users)? {
             SyncStepProgress::NeedHttp(req) => {

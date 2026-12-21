@@ -9,6 +9,7 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::verdicts::{
     DocumentSyncVerdictInput, PullPageKind, PullPagePosition, record_document_sync_verdicts,
 };
+use tearleads_core::canonical::StringSet;
 
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_encoded_version_vector,
@@ -145,7 +146,7 @@ fn run_parent_lane<S: StoragePort>(db: &mut S, payload: &Value) -> Vec<(String, 
         "parent:root".to_owned(),
         None,
         "rev-1".to_owned(),
-        std::collections::BTreeSet::new(),
+        StringSet::new(),
     )];
     let _ = step_container_parent_lanes_batch(db, &mut client, NOW_ISO, &mut entries).unwrap();
     std::mem::take(&mut entries[0].outcome.metadata_sync_container_ids)

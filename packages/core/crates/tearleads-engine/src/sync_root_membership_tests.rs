@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::containers::{
@@ -15,6 +13,7 @@ use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, list_owed_document_lane_containers,
     save_container_sync_watermark,
 };
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
@@ -139,7 +138,7 @@ pub(crate) fn crawl_root(
     ts: &str,
 ) -> crate::sync::containers::ParentLaneCrawlOutcome {
     let mut client = authed_client(http, clock);
-    crawl_root_parent_lane_with_membership(db, &mut client, &BTreeSet::new(), rev, ts).unwrap()
+    crawl_root_parent_lane_with_membership(db, &mut client, &StringSet::new(), rev, ts).unwrap()
 }
 
 pub(crate) fn assert_ctr_lvl(
@@ -176,7 +175,10 @@ fn make_authed_engine() -> SyncEngine {
             login_ws_ticket: None,
         })
         .unwrap();
-    engine.load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
+    engine.load_organization_pauses(
+        StringSet::new(),
+        tearleads_core::canonical::StringMap::new(),
+    );
     engine
 }
 

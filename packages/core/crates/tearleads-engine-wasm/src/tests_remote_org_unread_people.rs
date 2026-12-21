@@ -1,6 +1,7 @@
 //! Unread-people aggregation, lane-fallback, and carried-descendant signer tests.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::HttpResponse;
 use tearleads_core::canonical::StringMap;
@@ -141,7 +142,7 @@ fn run_append_carried(
     let mut state = RematBatchState {
         projections_by_id: BTreeMap::new(),
         authored_paths: vec![parent.clone()],
-        rotated_container_ids: BTreeSet::new(),
+        rotated_container_ids: StringSet::new(),
         temp_keks: StringMap::new(),
     };
     let mut batch = PlannedGroupBatch::default();

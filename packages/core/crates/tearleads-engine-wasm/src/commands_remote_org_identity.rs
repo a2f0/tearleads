@@ -2,7 +2,7 @@
 //! (`importVerifiedUser`) reads: what local state answers, and how results are
 //! encoded.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, get_trusted_user_identity_pin,
@@ -122,18 +122,21 @@ pub(crate) fn encode_policy_history(
             "encapsulationPublicKey".to_owned(),
             Value::String(summary.encapsulation_public_key),
         );
-        obj.insert("memberUserIds".to_owned(), json!(summary.member_user_ids));
+        obj.insert(
+            "memberUserIds".to_owned(),
+            serde_json::Value::from(summary.member_user_ids),
+        );
     }
-    json!({
-        "scopeId": summary.scope_id,
-        "head": head_json,
-        "currentBundle": summary.current_bundle,
-        "groupRole": group_role.map(GroupRole::as_str),
-        "externalAuthority": external_authority,
-        "indexRootHash": summary.index_root_hash,
-        "treeSize": summary.tree_size,
-        "pagesFetched": summary.pages_fetched,
-    })
+    tearleads_engine::json_obj! {
+            "scopeId": summary.scope_id,
+            "head": head_json,
+            "currentBundle": summary.current_bundle,
+            "groupRole": group_role.map(GroupRole::as_str),
+            "externalAuthority": external_authority,
+            "indexRootHash": summary.index_root_hash,
+            "treeSize": summary.tree_size,
+            "pagesFetched": summary.pages_fetched,
+    }
 }
 
 fn verify_cached_user_identity_pin(
@@ -168,16 +171,16 @@ pub(crate) fn encode_imported_user(pin: &TrustedUserIdentityPin) -> ReadOutput {
 }
 
 pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_found: bool) -> Value {
-    let mut val = json!({
-        "identityTrustDomain": pin.identity_trust_domain,
-        "userId": pin.user_id,
-        "signingPublicKey": pin.signing_public_key,
-        "signingKeyFingerprint": pin.signing_key_fingerprint,
-        "encapsulationPublicKey": pin.encapsulation_public_key,
-        "encapsulationKeyFingerprint": pin.encapsulation_key_fingerprint,
-        "provenance": pin.provenance.as_str(),
-        "firstSeenAt": pin.first_seen_at,
-    });
+    let mut val = tearleads_engine::json_obj! {
+            "identityTrustDomain": &pin.identity_trust_domain,
+            "userId": &pin.user_id,
+            "signingPublicKey": &pin.signing_public_key,
+            "signingKeyFingerprint": &pin.signing_key_fingerprint,
+            "encapsulationPublicKey": &pin.encapsulation_public_key,
+            "encapsulationKeyFingerprint": &pin.encapsulation_key_fingerprint,
+            "provenance": pin.provenance.as_str(),
+            "firstSeenAt": &pin.first_seen_at,
+    };
     if include_found && let Some(obj) = val.as_object_mut() {
         obj.insert("found".to_owned(), Value::Bool(true));
     }
@@ -213,7 +216,10 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         let Some(cached) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
             .filter(|pin| pin.provenance >= *provenance)
         else {
-            return Ok(PreparedRead::Local((json!({ "found": false }), Vec::new())));
+            return Ok(PreparedRead::Local((
+                tearleads_engine::json_obj! { "found": false },
+                Vec::new(),
+            )));
         };
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         return Ok(PreparedRead::Local((

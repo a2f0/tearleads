@@ -133,20 +133,22 @@ pub fn get_user_device_enrollment<S: StoragePort + ?Sized>(
             detail: format!("enrolled device has invalid chain_version {chain_version}"),
         });
     }
-    Ok(Some(UserDeviceEnrollment {
-        identity_trust_domain: req_text(row, table, "identity_trust_domain")?,
-        user_id: req_text(row, table, "user_id")?,
+    let mut r = super::RowReader::new(row, table);
+    let rec = UserDeviceEnrollment {
+        identity_trust_domain: r.req_text("identity_trust_domain"),
+        user_id: r.req_text("user_id"),
         status,
-        device_id: req_text(row, table, "device_id")?,
-        signing_public_key: req_text(row, table, "signing_public_key")?,
-        signing_private_key: req_text(row, table, "signing_private_key")?,
-        encapsulation_public_key: req_text(row, table, "encapsulation_public_key")?,
-        encapsulation_secret_key: req_text(row, table, "encapsulation_secret_key")?,
-        key_epoch_secrets: req_text(row, table, "key_epoch_secrets")?,
+        device_id: r.req_text("device_id"),
+        signing_public_key: r.req_text("signing_public_key"),
+        signing_private_key: r.req_text("signing_private_key"),
+        encapsulation_public_key: r.req_text("encapsulation_public_key"),
+        encapsulation_secret_key: r.req_text("encapsulation_secret_key"),
+        key_epoch_secrets: r.req_text("key_epoch_secrets"),
         chain_version,
-        chain_state_hash: req_text(row, table, "chain_state_hash")?,
-        updated_at: req_text(row, table, "updated_at")?,
-    }))
+        chain_state_hash: r.req_text("chain_state_hash"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec).map(Some)
 }
 
 fn check_monotonic_chain(

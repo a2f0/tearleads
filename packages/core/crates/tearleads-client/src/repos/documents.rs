@@ -3,9 +3,7 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{
-    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
-};
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
 
 pub use super::document_avatar_projection::save_document_avatar_projection;
 pub use super::document_create_targets::{
@@ -182,25 +180,30 @@ const SELECT_DOCUMENT_COLS: &str = "app_kind, local_id, document_id, access_epoc
     sync_failure_attempted_at, updated_at";
 
 fn decode_document(row: &SqlRow) -> Result<DocumentRecord, RepoError> {
-    Ok(DocumentRecord {
-        app_kind: req_text(row, "documents", "app_kind")?,
-        local_id: req_text(row, "documents", "local_id")?,
-        document_id: opt_text(row, "documents", "document_id")?,
-        access_epoch: req_i64(row, "documents", "access_epoch")?,
-        access_state_hash: opt_text(row, "documents", "access_state_hash")?,
-        effective_access_level: req_text(row, "documents", "effective_access_level")?,
-        last_commit_lsn: opt_text(row, "documents", "last_commit_lsn")?,
-        pending_base_version: opt_text(row, "documents", "pending_base_version")?,
-        pull_continuation: opt_text(row, "documents", "pull_continuation")?,
-        peer_salt: opt_text(row, "documents", "peer_salt")?,
-        committed_version: opt_text(row, "documents", "committed_version")?,
-        recovery_generation: req_i64(row, "documents", "recovery_generation")?,
-        recovery_document_id: opt_text(row, "documents", "recovery_document_id")?,
-        snapshot_end_version: req_text(row, "documents", "snapshot_end_version")?,
-        restored_from_backup: req_bool(row, "documents", "restored_from_backup")?,
-        sync_failure: DocumentSyncFailure::decode(row)?,
-        updated_at: req_text(row, "documents", "updated_at")?,
-    })
+    let mut r = super::RowReader::new(row, "documents");
+    let rec = DocumentRecord {
+        app_kind: r.req_text("app_kind"),
+        local_id: r.req_text("local_id"),
+        document_id: r.opt_text("document_id"),
+        access_epoch: r.req_i64("access_epoch"),
+        access_state_hash: r.opt_text("access_state_hash"),
+        effective_access_level: r.req_text("effective_access_level"),
+        last_commit_lsn: r.opt_text("last_commit_lsn"),
+        pending_base_version: r.opt_text("pending_base_version"),
+        pull_continuation: r.opt_text("pull_continuation"),
+        peer_salt: r.opt_text("peer_salt"),
+        committed_version: r.opt_text("committed_version"),
+        recovery_generation: r.req_i64("recovery_generation"),
+        recovery_document_id: r.opt_text("recovery_document_id"),
+        snapshot_end_version: r.req_text("snapshot_end_version"),
+        restored_from_backup: r.req_bool("restored_from_backup"),
+        sync_failure: r.take_or(
+            || DocumentSyncFailure::decode(row),
+            DocumentSyncFailure::None,
+        ),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec)
 }
 
 /// Fetches one `documents` row by `(app_kind, local_id)`.

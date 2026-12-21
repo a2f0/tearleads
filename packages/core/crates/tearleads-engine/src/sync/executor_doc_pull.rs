@@ -221,7 +221,7 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
     let queued = list_queued_history_updates(storage, app_kind, local_id)?;
     let queued_bounds = collect_queued_range_bounds(&queued);
     let prev_rev = recon.checkpoint.as_ref().map(|c| c.revision.clone());
-    let consumed_row_ids: Vec<String> = tearleads_core::canonical::collect_btree_set(
+    let consumed_row_ids: Vec<String> = tearleads_core::canonical::StringSet::from_iter(
         recon
             .tail_rows
             .iter()

@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{
     HttpMethod, HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort,
 };
@@ -388,7 +388,7 @@ fn exec_savepoint_sql<S: StoragePort + ?Sized>(
 fn savepoint_error_outcome(err: &PortError) -> RemoteStepOutcome {
     RemoteStepOutcome::Finished {
         ok: false,
-        payload: json!({ "error": err.to_string() }),
+        payload: tearleads_engine::json_obj! { "error": err.to_string() },
         invalidate_slices: Vec::new(),
     }
 }

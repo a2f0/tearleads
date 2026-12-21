@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
@@ -220,17 +220,17 @@ fn build_create_container_payload(
     system_slot: Option<&str>,
     meta_seed: Option<&PreparedInitialSeedUpdate>,
 ) -> Value {
-    let mut payload = json!({
-        "container": ctr_request,
-        "metadataDocument": meta_request,
-    });
+    let mut payload = crate::json_obj! {
+            "container": ctr_request,
+            "metadataDocument": meta_request,
+    };
     if let (Some(slot), Some(obj)) = (system_slot, payload.as_object_mut()) {
         obj.insert("systemSlot".to_owned(), Value::String(slot.to_owned()));
     }
     if let (Some(seed), Some(obj)) = (meta_seed, payload.as_object_mut()) {
         obj.insert(
             "initialMetadataSync".to_owned(),
-            json!({ "outgoingUpdates": [seed.wire_json] }),
+            crate::json_obj! { "outgoingUpdates": crate::json_arr![&seed.wire_json] },
         );
     }
     payload

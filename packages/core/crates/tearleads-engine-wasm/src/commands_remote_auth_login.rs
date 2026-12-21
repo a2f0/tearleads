@@ -2,7 +2,7 @@
 //! signing key), `logout`, and `recoverWithSeedPhrase`, plus transactional
 //! in-memory pairing/session scratch for `WasmSyncRuntime`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -152,7 +152,7 @@ pub(crate) fn execute_login_logout_recovery<H: EngineHostCallbacks>(
             scratch.session_transition = AuthSessionTransition::Clear;
             logout_session(ctx.client)?;
             Ok((
-                json!({ "loggedOut": true }),
+                tearleads_engine::json_obj! { "loggedOut": true },
                 vec!["runtime", "sync-queues", "system-monitor"],
             ))
         }
@@ -317,22 +317,22 @@ fn exec_login<H: EngineHostCallbacks>(
         .as_ref()
         .map(|t| t.ticket.as_str());
     Ok((
-        json!({
-            "authenticated": true,
-            "userId": authed.session.user_id,
-            "token": authed.session.token,
-            "wsTicket": ws_ticket,
-            "organizationId": authed.organization_id,
-            "rootContainerId": root_container_id,
-            "isRoot": authed.is_root,
-            "twoFactorDeviceToken": authed.two_factor_device_token,
-            "userDeviceHeadVersion": authed.user_device_head_version,
-            "userDeviceHeadStateHash": authed.user_device_head_state_hash,
-            "signingKeyFingerprint": signing_fp,
-            "usedEnrolledDeviceKey": *use_enrolled_device_key,
-            "deviceId": resolved.device_id,
-            "sessionInstalled": false,
-        }),
+        tearleads_engine::json_obj! {
+                    "authenticated": true,
+                    "userId": authed.session.user_id,
+                    "token": authed.session.token,
+                    "wsTicket": ws_ticket,
+                    "organizationId": authed.organization_id,
+                    "rootContainerId": root_container_id,
+                    "isRoot": authed.is_root,
+                    "twoFactorDeviceToken": authed.two_factor_device_token,
+                    "userDeviceHeadVersion": authed.user_device_head_version,
+                    "userDeviceHeadStateHash": authed.user_device_head_state_hash,
+                    "signingKeyFingerprint": signing_fp,
+                    "usedEnrolledDeviceKey": *use_enrolled_device_key,
+                    "deviceId": resolved.device_id,
+                    "sessionInstalled": false,
+        },
         vec!["runtime", "sync-queues", "system-monitor"],
     ))
 }
@@ -383,10 +383,10 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
     )?;
     match outcome {
         SeedPhraseRecoveryOutcome::InvalidSeedPhrase { reason } => Ok((
-            json!({
-                "status": "invalid_seed_phrase",
-                "reason": reason,
-            }),
+            tearleads_engine::json_obj! {
+                            "status": "invalid_seed_phrase",
+                            "reason": reason,
+            },
             Vec::new(),
         )),
         SeedPhraseRecoveryOutcome::Recovered(rec) => {
@@ -409,25 +409,25 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
                 .as_ref()
                 .map(|t| t.ticket.as_str());
             Ok((
-                json!({
-                    "status": "recovered",
-                    "userId": rec.authenticated.session.user_id,
-                    "deviceId": rec.enrollment.device_id,
-                    "token": rec.authenticated.session.token,
-                    "wsTicket": ws_ticket,
-                    "organizationId": rec.authenticated.organization_id,
-                    "rootContainerId": root_container_id,
-                    "isRoot": rec.authenticated.is_root,
-                    "twoFactorDeviceToken": rec.authenticated.two_factor_device_token,
-                    "chainVersion": rec.chain_version,
-                    "chainStateHash": rec.chain_state_hash,
-                    "keyEpoch": rec.key_epoch,
-                    "removedDeviceCount": rec.removed_device_count,
-                    "rootSigningKeyFingerprint": rec.root_signing_key_fingerprint,
-                    "rootRecoveryKeyFingerprint": rec.root_recovery_key_fingerprint,
-                    "keyEpochCount": rec.key_epoch_secrets.len(),
-                    "sessionInstalled": false,
-                }),
+                tearleads_engine::json_obj! {
+                                    "status": "recovered",
+                                    "userId": rec.authenticated.session.user_id,
+                                    "deviceId": rec.enrollment.device_id,
+                                    "token": rec.authenticated.session.token,
+                                    "wsTicket": ws_ticket,
+                                    "organizationId": rec.authenticated.organization_id,
+                                    "rootContainerId": root_container_id,
+                                    "isRoot": rec.authenticated.is_root,
+                                    "twoFactorDeviceToken": rec.authenticated.two_factor_device_token,
+                                    "chainVersion": rec.chain_version,
+                                    "chainStateHash": rec.chain_state_hash,
+                                    "keyEpoch": rec.key_epoch,
+                                    "removedDeviceCount": rec.removed_device_count,
+                                    "rootSigningKeyFingerprint": rec.root_signing_key_fingerprint,
+                                    "rootRecoveryKeyFingerprint": rec.root_recovery_key_fingerprint,
+                                    "keyEpochCount": rec.key_epoch_secrets.len(),
+                                    "sessionInstalled": false,
+                },
                 vec!["runtime", "sync-queues", "system-monitor"],
             ))
         }

@@ -265,7 +265,7 @@ pub(super) fn rebuild_all_fts5_tables<S: StoragePort + ?Sized>(
     // tables, and `migrate_local_schema` returns early when the restored
     // database is already at the latest migration version.
     let initial_tables = list_user_tables(tx)?;
-    let existing_lower = tearleads_core::canonical::collect_btree_set(
+    let existing_lower = tearleads_core::canonical::StringSet::from_iter(
         initial_tables.iter().map(|t| t.name.to_ascii_lowercase()),
     );
     for fts in fts5_tables() {

@@ -4,8 +4,6 @@
 //! attachments, and an envelope names only its blob and its folder. So without these
 //! checks, the server could list the key of any other attachment of that folder here.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, PortError, RngPort, StoragePort,
@@ -191,7 +189,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut asked = BTreeSet::new();
+    let mut asked = StringSet::new();
     let mut warmup: Option<PeerChainWarmupStep> = None;
     run_step_machine_blocking(
         ports.exec,

@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
@@ -213,8 +214,6 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
 /// ancestor's renewed KEK rather than its outdated one.
 #[test]
 fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
-    use std::collections::BTreeSet;
-
     use crate::admin::http::AdminHttpClient;
     use crate::admin::personal_org_rotation_rekey::renew_returned_ancestors;
     use crate::admin::personal_org_rotation_trust::ResolvedRotationTrust;
@@ -231,10 +230,10 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
     left_out.folders.borrow_mut().push(below.clone());
 
     let ids = ["ctr-below".to_owned()];
-    let may_be_deleted = BTreeSet::from(["ctr-below".to_owned()]);
+    let may_be_deleted = StringSet::from(["ctr-below".to_owned()]);
     let mut served = BTreeMap::from([("ctr-below".to_owned(), below)]);
     let mut known_keks = StringMap::new();
-    let mut evicted = BTreeSet::new();
+    let mut evicted = StringSet::new();
     let clock = FixedClock(1_780_358_400_000);
 
     left_out

@@ -8,9 +8,10 @@
 //! enforcing document lineage floors and ancestor non-regression so earlier
 //! pre-revocation heads can never be replayed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
@@ -97,7 +98,7 @@ fn build_cited_path(
 ) -> Result<Vec<Value>, SyncError> {
     let leaf_org = req_state_str(leaf, "organizationId")?;
     let mut reversed = Vec::new();
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     let mut cursor = Some(leaf_cid);
     while let Some(cid) = cursor {
         if !seen.insert(cid.to_owned()) || reversed.len() >= MAX_CONTAINER_PATH_LENGTH {
@@ -213,12 +214,12 @@ pub fn build_authorizing_paths_evidence(
     principal_policies: Option<&Value>,
 ) -> Value {
     let (containers, chains, auth_paths) = pack_container_paths(dep_paths);
-    json!({
-        "containers": containers,
-        "chains": chains,
-        "authorizingContainerPaths": auth_paths,
-        "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
-    })
+    crate::json_obj! {
+            "containers": containers,
+            "chains": chains,
+            "authorizingContainerPaths": auth_paths,
+            "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
+    }
 }
 
 /// Extracts `manifestHash -> event.event.dependencyManifestHashes` for every
@@ -470,12 +471,12 @@ pub(super) fn container_path_entry_from_bundle(bundle: &Value) -> Result<Value, 
         .get("referencedPrincipalHeads")
         .filter(|v| v.is_array())
         .cloned()
-        .unwrap_or_else(|| json!([]));
-    Ok(json!({
-        "manifestHash": mh,
-        "state": state,
-        "principals": principals,
-    }))
+        .unwrap_or_else(|| crate::json_arr![]);
+    Ok(crate::json_obj! {
+            "manifestHash": mh,
+            "state": state,
+            "principals": principals,
+    })
 }
 
 pub(super) fn intern_container_path_entry(

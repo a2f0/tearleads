@@ -2,7 +2,8 @@
 //! decides about no other.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, StoragePort};
@@ -352,7 +353,7 @@ fn local_database_failure_propagates_instead_of_turning_down() {
         })
         .unwrap();
     let mut http = DynamicMockHttp::new(|req| folder_answer(&found, req));
-    let mut step = ContainerRestorationStep::new(BTreeSet::new(), "shown".to_owned());
+    let mut step = ContainerRestorationStep::new(StringSet::new(), "shown".to_owned());
     let err = run_step_machine_blocking(
         &mut shared.device.lane,
         &mut shared.device.db,

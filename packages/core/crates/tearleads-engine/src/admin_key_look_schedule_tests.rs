@@ -1,10 +1,9 @@
 //! When an administrator's install looks at the member keys of an organization.
 
-use std::collections::BTreeSet;
-
 use crate::admin::key_look_schedule::{
     FinishedKeyLook, KeyLookFacts, LOOK_AT_MEMBER_KEYS_EVERY_MS, should_look_at_member_keys,
 };
+use tearleads_core::canonical::StringSet;
 
 const LOOKED_AT_MS: i64 = 1_775_100_000_000;
 const MINUTE_MS: i64 = 60 * 1000;
@@ -13,19 +12,19 @@ const MINUTE_MS: i64 = 60 * 1000;
 fn facts() -> KeyLookFacts {
     KeyLookFacts {
         feed_cursor: "c1".to_owned(),
-        reasons: BTreeSet::new(),
+        reasons: StringSet::new(),
         has_other_members: true,
         last: Some(FinishedKeyLook {
             at_ms: LOOKED_AT_MS,
             feed_cursor: "c1".to_owned(),
-            reasons: BTreeSet::new(),
+            reasons: StringSet::new(),
             refusals: Vec::new(),
             refused_times: 0,
         }),
     }
 }
 
-fn keys(names: &[&str]) -> BTreeSet<String> {
+fn keys(names: &[&str]) -> StringSet {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 

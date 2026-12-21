@@ -1,11 +1,10 @@
 //! Immutable user identity pins (`trusted_user_identity_pins`) and verified
 //! user device-chain checkpoints (`user_device_chain_checkpoints`).
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
-use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, req_text, run_in_savepoint};
 
 /// Monotonic provenance lattice for `trusted_user_identity_pins`
 /// (`Observed < Link < SelfPin`).
@@ -103,19 +102,21 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
             column: "provenance",
             detail: format!("unknown provenance {raw_prov}"),
         })?;
-    Ok(Some(TrustedUserIdentityPin {
-        identity_trust_domain: text("identity_trust_domain")?,
-        user_id: text("user_id")?,
-        format_version: req_i64(row, table, "format_version")?,
-        signing_suite: text("signing_suite")?,
-        signing_public_key: text("signing_public_key")?,
-        signing_key_fingerprint: text("signing_key_fingerprint")?,
-        encapsulation_suite: text("encapsulation_suite")?,
-        encapsulation_public_key: text("encapsulation_public_key")?,
-        encapsulation_key_fingerprint: text("encapsulation_key_fingerprint")?,
-        first_seen_at: text("first_seen_at")?,
+    let mut r = super::RowReader::new(row, table);
+    let rec = TrustedUserIdentityPin {
+        identity_trust_domain: r.req_text("identity_trust_domain"),
+        user_id: r.req_text("user_id"),
+        format_version: r.req_i64("format_version"),
+        signing_suite: r.req_text("signing_suite"),
+        signing_public_key: r.req_text("signing_public_key"),
+        signing_key_fingerprint: r.req_text("signing_key_fingerprint"),
+        encapsulation_suite: r.req_text("encapsulation_suite"),
+        encapsulation_public_key: r.req_text("encapsulation_public_key"),
+        encapsulation_key_fingerprint: r.req_text("encapsulation_key_fingerprint"),
+        first_seen_at: r.req_text("first_seen_at"),
         provenance,
-    }))
+    };
+    r.finish(rec).map(Some)
 }
 
 /// Lists the users whose identity this install did not just take from the server.
@@ -125,7 +126,7 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
 pub fn list_verified_user_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
     identity_trust_domain: &str,
-) -> Result<BTreeSet<String>, RepoError> {
+) -> Result<StringSet, RepoError> {
     let res = exec_sql(
         storage,
         r#"SELECT user_id FROM "trusted_user_identity_pins"
@@ -312,27 +313,17 @@ pub fn get_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    Ok(Some(UserDeviceChainCheckpoint {
-        identity_trust_domain: req_text(
-            row,
-            "user_device_chain_checkpoints",
-            "identity_trust_domain",
-        )?,
-        user_id: req_text(row, "user_device_chain_checkpoints", "user_id")?,
-        root_signing_key_fingerprint: req_text(
-            row,
-            "user_device_chain_checkpoints",
-            "root_signing_key_fingerprint",
-        )?,
-        root_recovery_key_fingerprint: req_text(
-            row,
-            "user_device_chain_checkpoints",
-            "root_recovery_key_fingerprint",
-        )?,
-        version: req_i64(row, "user_device_chain_checkpoints", "version")?,
-        state_hash: req_text(row, "user_device_chain_checkpoints", "state_hash")?,
-        updated_at: req_text(row, "user_device_chain_checkpoints", "updated_at")?,
-    }))
+    let mut r = super::RowReader::new(row, "user_device_chain_checkpoints");
+    let rec = UserDeviceChainCheckpoint {
+        identity_trust_domain: r.req_text("identity_trust_domain"),
+        user_id: r.req_text("user_id"),
+        root_signing_key_fingerprint: r.req_text("root_signing_key_fingerprint"),
+        root_recovery_key_fingerprint: r.req_text("root_recovery_key_fingerprint"),
+        version: r.req_i64("version"),
+        state_hash: r.req_text("state_hash"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec).map(Some)
 }
 
 /// Reads the user and the state hash of every `user_device_chain_checkpoints` row.

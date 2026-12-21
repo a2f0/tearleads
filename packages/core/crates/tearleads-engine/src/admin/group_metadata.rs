@@ -4,7 +4,7 @@
 //! The payload is bit-for-bit what
 //! `packages/crypto/src/organization/groupMetadata.ts` writes and reads.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::hkdf_sha256;
@@ -138,13 +138,13 @@ fn encryption_context(key: &GroupMetadataKey<'_>, group_id: &str) -> Result<Vec<
             "Group metadata encryption scope fields must be non-empty",
         ));
     }
-    Ok(json!([
+    Ok(crate::json_arr![
         GROUP_METADATA_HKDF_DOMAIN,
         key.organization_id,
         group_id,
         key.container_id,
-        key.container_key_epoch_id,
-    ])
+        key.container_key_epoch_id
+    ]
     .to_string()
     .into_bytes())
 }
@@ -188,7 +188,7 @@ where
     let mut iv = [0_u8; 12];
     rng.fill_bytes(&mut iv)
         .map_err(|err| SyncError::Crypto(format!("group metadata IV generation failed: {err}")))?;
-    let plaintext = Zeroizing::new(json!({ "name": trimmed }).to_string());
+    let plaintext = Zeroizing::new(crate::json_obj! { "name": trimmed }.to_string());
     let ciphertext = crypto
         .aes_256_gcm_seal(&*dek, &iv, &context, plaintext.as_bytes())
         .map_err(|err| SyncError::Crypto(format!("group metadata AES-GCM seal failed: {err}")))?;
@@ -201,7 +201,13 @@ where
         ("iv", &encode_canonical_base64(&iv)),
         ("ciphertext", &encode_canonical_base64(&ciphertext)),
     ]
-    .map(|(field, value)| format!("{}:{}", json!(field), json!(value)))
+    .map(|(field, value)| {
+        format!(
+            "{}:{}",
+            serde_json::Value::from(field),
+            serde_json::Value::from(value)
+        )
+    })
     .join(",");
     Ok(encode_canonical_base64(format!("{{{fields}}}").as_bytes()))
 }
@@ -218,7 +224,7 @@ fn read_non_empty_field<'a>(
 
 fn decode_payload(payload: &str) -> Result<Value, SyncError> {
     decode_canonical_base64(payload)
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|bytes| crate::json_build::parse_json_slice(&bytes).ok())
         .ok_or_else(invalid)
 }
 
@@ -280,7 +286,7 @@ fn open_sealed_name<C: BulkCryptoPort + ?Sized>(
             .aes_256_gcm_open(&*dek, &sealed.iv, &context, &sealed.ciphertext)
             .map_err(|err| SyncError::Crypto(format!("group metadata decryption failed: {err}")))?,
     );
-    serde_json::from_slice::<Value>(&plaintext)
+    crate::json_build::parse_json_slice(&plaintext)
         .ok()
         .as_ref()
         .and_then(|value| value.get("name"))

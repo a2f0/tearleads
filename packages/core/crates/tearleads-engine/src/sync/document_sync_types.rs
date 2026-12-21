@@ -1,7 +1,7 @@
 //! Wire types for document sync (`POST /documents/pulls/query`,
 //! `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::SyncError;
 
@@ -61,7 +61,10 @@ impl DocumentPullFrontier {
                 "maxPageUpdates must be 1..={MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES}"
             )));
         }
-        obj.insert("contentKeyEpoch".to_owned(), json!(self.content_key_epoch));
+        obj.insert(
+            "contentKeyEpoch".to_owned(),
+            serde_json::Value::from(self.content_key_epoch),
+        );
         obj.insert(
             "expectedLinkSetManifestHash".to_owned(),
             Value::String(self.expected_link_set_manifest_hash.clone()),
@@ -77,7 +80,7 @@ impl DocumentPullFrontier {
                 .map_or(Value::Null, |v| Value::String(v.clone())),
         );
         if let Some(max_u) = self.max_page_updates {
-            obj.insert("maxPageUpdates".to_owned(), json!(max_u));
+            obj.insert("maxPageUpdates".to_owned(), serde_json::Value::from(max_u));
         }
         if let Some(ref lsn) = self.min_lsn {
             obj.insert("minLsn".to_owned(), Value::String(lsn.clone()));
@@ -119,15 +122,15 @@ impl DocumentOutgoingUpdateWire {
     /// Serializes into wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "id": self.id,
-            "dependencyVersionVector": self.dependency_version_vector,
-            "partialStartVersionVector": self.partial_start_version_vector,
-            "partialEndVersionVector": self.partial_end_version_vector,
-            "plaintextHash": self.plaintext_hash,
-            "encryptedData": self.encrypted_data,
-            "writeHeader": self.write_header,
-        })
+        crate::json_obj! {
+                    "id": &self.id,
+                    "dependencyVersionVector": &self.dependency_version_vector,
+                    "partialStartVersionVector": &self.partial_start_version_vector,
+                    "partialEndVersionVector": &self.partial_end_version_vector,
+                    "plaintextHash": &self.plaintext_hash,
+                    "encryptedData": &self.encrypted_data,
+                    "writeHeader": &self.write_header,
+        }
     }
 }
 
@@ -415,7 +418,7 @@ impl DocumentWriteAuthorizationEvidence {
         historical: bool,
     ) -> Self {
         Self {
-            document_manifest: json!({
+            document_manifest: serde_json::json!({
                 "manifestHash": document_manifest_hash,
                 "state": {
                     "documentId": document_id,
@@ -424,7 +427,7 @@ impl DocumentWriteAuthorizationEvidence {
                     "linkedContainerIds": [container_id],
                 },
             }),
-            document_kek_targets: json!({
+            document_kek_targets: serde_json::json!({
                 "documentId": document_id,
                 "linkSetManifestHash": document_manifest_hash,
                 "documentKeyTargetHash": document_target_hash,
@@ -433,7 +436,7 @@ impl DocumentWriteAuthorizationEvidence {
                     "containerManifestHash": container_manifest_hash,
                 }],
             }),
-            containers: vec![json!({
+            containers: vec![serde_json::json!({
                 "manifestHash": container_manifest_hash,
                 "state": {
                     "containerId": container_id,

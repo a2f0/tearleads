@@ -142,7 +142,7 @@ fn decode_catch_up_state(proto: Option<CatchUpStateProto>) -> Result<CatchUpStat
     let listings = CatchUpListings {
         wait_id: raw.wait_id,
         acknowledgements: raw.acknowledgements,
-        listed_since_container_ids: tearleads_core::canonical::collect_btree_set(
+        listed_since_container_ids: tearleads_core::canonical::StringSet::from_iter(
             raw.listed_since_container_ids,
         ),
         pending_generations: tearleads_core::canonical::StringMap::from_pairs(
@@ -155,13 +155,13 @@ fn decode_catch_up_state(proto: Option<CatchUpStateProto>) -> Result<CatchUpStat
         CatchUpStatus::Idle => Ok(CatchUpState::Idle),
         CatchUpStatus::AwaitingCrawl => Ok(CatchUpState::AwaitingCrawl(CatchUpPending {
             listings,
-            listed_now_container_ids: tearleads_core::canonical::collect_btree_set(
+            listed_now_container_ids: tearleads_core::canonical::StringSet::from_iter(
                 raw.listed_now_container_ids,
             ),
         })),
         CatchUpStatus::AwaitingTurn => Ok(CatchUpState::AwaitingTurn(CatchUpPending {
             listings,
-            listed_now_container_ids: tearleads_core::canonical::collect_btree_set(
+            listed_now_container_ids: tearleads_core::canonical::StringSet::from_iter(
                 raw.listed_now_container_ids,
             ),
         })),
@@ -291,7 +291,9 @@ pub(super) fn handle_transition_org_sync_pause_map(
     }
     let event = match OrgSyncPauseMapEventKind::try_from(request.event_kind) {
         Ok(OrgSyncPauseMapEventKind::Loaded) => OrganizationSyncPauseEvent::Loaded {
-            paused: tearleads_core::canonical::collect_btree_set(request.paused_organization_ids),
+            paused: tearleads_core::canonical::StringSet::from_iter(
+                request.paused_organization_ids,
+            ),
             resume_resets: tearleads_core::canonical::StringMap::from_pairs(
                 request
                     .resume_nonces

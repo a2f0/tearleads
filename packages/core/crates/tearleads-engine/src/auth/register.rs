@@ -186,8 +186,9 @@ where
 
     let containers_to_persist = bundle.containers_to_persist();
     let profile_docs = bundle.profile_docs_to_persist();
-    let mut committed_set =
-        tearleads_core::canonical::collect_btree_set(parsed.committed_update_ids.iter().cloned());
+    let mut committed_set = tearleads_core::canonical::StringSet::from_iter(
+        parsed.committed_update_ids.iter().cloned(),
+    );
     if let Some(sys_arr) = resp
         .get("systemContainers")
         .and_then(serde_json::Value::as_array)

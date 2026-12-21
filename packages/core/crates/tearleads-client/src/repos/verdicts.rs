@@ -41,17 +41,19 @@ pub fn get_document_sync_progress<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    Ok(Some(DocumentSyncProgress {
-        app_kind: req_text(row, "document_sync_progress", "app_kind")?,
-        local_id: req_text(row, "document_sync_progress", "local_id")?,
-        document_id: req_text(row, "document_sync_progress", "document_id")?,
-        through_update_id: opt_text(row, "document_sync_progress", "through_update_id")?,
-        through_update_count: opt_i64(row, "document_sync_progress", "through_update_count")?,
-        through_version: opt_text(row, "document_sync_progress", "through_version")?,
-        judge: opt_text(row, "document_sync_progress", "judge")?,
-        pull_judge: opt_text(row, "document_sync_progress", "pull_judge")?,
-        pull_sent_cursor: opt_text(row, "document_sync_progress", "pull_sent_cursor")?,
-    }))
+    let mut r = super::RowReader::new(row, "document_sync_progress");
+    let rec = DocumentSyncProgress {
+        app_kind: r.req_text("app_kind"),
+        local_id: r.req_text("local_id"),
+        document_id: r.req_text("document_id"),
+        through_update_id: r.opt_text("through_update_id"),
+        through_update_count: r.opt_i64("through_update_count"),
+        through_version: r.opt_text("through_version"),
+        judge: r.opt_text("judge"),
+        pull_judge: r.opt_text("pull_judge"),
+        pull_sent_cursor: r.opt_text("pull_sent_cursor"),
+    };
+    r.finish(rec).map(Some)
 }
 
 /// Reads all recorded import-judge void rows (`loro_import`, `loro_metadata`,

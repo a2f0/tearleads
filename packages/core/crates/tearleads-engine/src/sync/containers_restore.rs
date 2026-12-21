@@ -1,8 +1,6 @@
 //! Judges the signed state of a removed folder that a listing has named again,
 //! and shows the folder if its user can reach it.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_restorations::{
@@ -14,7 +12,7 @@ use tearleads_client::repos::container_roles::{
 use tearleads_client::repos::containers::clear_container_tombstone_if_generation;
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use super::containers_batch_entry::LatePages;
@@ -144,7 +142,7 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     owed: &ContainerRestoration,
     verified: &ContainerSummaryWire,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     revalidation_revision: &str,
     now_iso: &str,
     outcome: &mut ParentLaneCrawlOutcome,
@@ -179,7 +177,7 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
                 now_iso,
                 skip_watermark_write: false,
                 paused_org_ids,
-                extra_preserved_root_ids: &BTreeSet::new(),
+                extra_preserved_root_ids: &StringSet::new(),
                 removals_at_request: None,
                 late_pages: LatePages::AskAgain(0),
             },

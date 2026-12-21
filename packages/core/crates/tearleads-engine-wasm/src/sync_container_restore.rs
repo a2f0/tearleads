@@ -1,11 +1,10 @@
 //! Live runner of the lane that reads removed folders which a listing has named
 //! again, for [`WasmSyncRuntime`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::container_restorations::{
@@ -177,7 +176,7 @@ impl WasmSyncRuntime {
         done: &ContainerRestorationOutcome,
         effects: &mut Vec<HostEffect>,
     ) {
-        let no_parents = BTreeSet::new();
+        let no_parents = StringSet::new();
         let _ = self.flush_committed_parent_lane_outcome(host, &done.listed, &no_parents, effects);
         self.settle_refuted_role_followups(host, now_ms, effects);
         self.engine.record_container_restorations(done, now_ms);

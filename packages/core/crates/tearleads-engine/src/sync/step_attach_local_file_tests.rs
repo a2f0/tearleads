@@ -15,8 +15,6 @@ mod overtaken_file_tests;
 #[path = "step_attach_removed_file_tests.rs"]
 mod removed_file_tests;
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpResponse, SqlQuery, StoragePort};
 use tearleads_client::repos::attachments::{
@@ -25,6 +23,7 @@ use tearleads_client::repos::attachments::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -261,7 +260,7 @@ impl World {
             &mut self.rng,
             &mut held,
         );
-        let (mut warmed, mut incoming, mut asked) = (BTreeSet::new(), None, Vec::new());
+        let (mut warmed, mut incoming, mut asked) = (StringSet::new(), None, Vec::new());
         loop {
             match step.step(&mut deps, incoming.take(), &mut warmed) {
                 Err(err) => return (asked, Err(err)),
@@ -405,7 +404,7 @@ fn the_blocking_download_keeps_a_file_that_another_note_names() {
             document_authorization: &doc_auth,
             signer_public_keys: &signers,
             container_keks_by_epoch_id: &keks,
-            rejected_served_bindings: &mut BTreeSet::new(),
+            rejected_served_bindings: &mut StringSet::new(),
             now_iso: SEC_ENV.now_iso,
         },
     )

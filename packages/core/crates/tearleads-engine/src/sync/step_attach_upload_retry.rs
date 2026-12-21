@@ -1,9 +1,8 @@
 //! Retry, bind-access refresh, and post-stage activation helpers for
 //! [`super::step_attach_upload::UploadPendingAttachmentsStep`].
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::attachments::MultipartStageStatusWire;
@@ -22,7 +21,7 @@ impl UploadPendingAttachmentsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         phase: UploadPhase,
         incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
+        warmed_users: &mut StringSet,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         match phase {
             UploadPhase::RefreshBindAccess {

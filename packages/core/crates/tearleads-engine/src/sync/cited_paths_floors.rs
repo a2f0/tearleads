@@ -3,10 +3,10 @@
 //! and document manifest chain ordering shared across `tearleads-engine` and
 //! `tearleads-cli`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
@@ -40,7 +40,7 @@ pub fn descends_from(entries_by_hash: &StringMap<&Value>, head: &Value, floor: &
     };
     let floor_epoch = floor.pointer("/state/epoch").and_then(Value::as_u64);
     let mut current = Some(head);
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     while let Some(node) = current {
         let Some(mh) = node.get("manifestHash").and_then(Value::as_str) else {
             return false;
@@ -216,8 +216,8 @@ pub fn collect_document_manifest_floor_hashes(
     head: &Value,
     doc_by_hash: &StringMap<&Value>,
 ) -> Result<Vec<String>, SyncError> {
-    let mut floors: BTreeSet<String> = BTreeSet::new();
-    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut floors: StringSet = StringSet::new();
+    let mut visited: StringSet = StringSet::new();
     let mut current = head;
     while let Some(mh) = current.get("manifestHash").and_then(Value::as_str) {
         if !visited.insert(mh.to_owned()) || visited.len() >= MAX_LINEAGE_STEPS {
@@ -324,7 +324,7 @@ pub(super) fn collect_document_chain_since<'a>(
     }
 
     let mut chain = Vec::with_capacity(history.len() + 1);
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     let mut current = head;
     loop {
         let mh = req_field(current, "manifestHash", "document manifest")?;

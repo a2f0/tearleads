@@ -3,7 +3,7 @@
 //! settling ML-DSA-87 obligations FIRST and enforcing monotonic
 //! `access_manifest_checkpoints` and terminal `document_purge_checkpoints`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_document_purge_checkpoint,
@@ -183,7 +183,8 @@ pub fn verify_container_manifest_bundle<S: StoragePort + ?Sized>(
         extract_and_verify_bundle_event(ctx.bundle, "container", ctx.signer_public_key)?;
 
     let body_art = artifact_from_json(raw_body)?;
-    let ev_ev_art = artifact_from_json(&json!({ "eventHash": event_hash, "event": raw_event }))?;
+    let ev_ev_art =
+        artifact_from_json(&crate::json_obj! { "eventHash": &event_hash, "event": raw_event })?;
     let manifest_art = artifact_from_json(raw_manifest)?;
     let prev_art = artifact_from_json(ctx.previous_manifest.unwrap_or(&Value::Null))?;
     let prev_path_art = artifact_from_json(ctx.previous_container_path.unwrap_or(&Value::Null))?;
@@ -288,13 +289,13 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
         extract_and_verify_bundle_event(ctx.bundle, "document", ctx.signer_public_key)?;
 
     let body_art = artifact_from_json(raw_body)?;
-    let evi_art = artifact_from_json(&json!({
-        "event": { "eventHash": event_hash, "event": raw_event },
+    let evi_art = artifact_from_json(&crate::json_obj! {
+        "event": crate::json_obj! { "eventHash": &event_hash, "event": raw_event },
         "previousManifest": ctx.previous_manifest.cloned().unwrap_or(Value::Null),
         "targetContainerPath": ctx.target_container_path,
         "principalPolicies": ctx.principal_policies.cloned().unwrap_or(Value::Null),
         "historical": ctx.historical,
-    }))?;
+    })?;
     let manifest_art = artifact_from_json(raw_manifest)?;
     let paths_art = match ctx.authorizing_paths {
         Some(paths) => artifact_from_json(paths)?,
@@ -430,12 +431,12 @@ pub(super) fn verify_content_key_bundle_signature(
         .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
     let expected_signed_hash = expected_opening_manifest_hash.unwrap_or(link_set_hash);
 
-    let expected = json!({
-        "expectedDocumentId": document_id,
-        "expectedOrganizationId": expected_organization_id,
-        "expectedContentKeyCommitment": commitment,
-        "expectedLinkSetManifestHash": expected_signed_hash,
-    });
+    let expected = crate::json_obj! {
+            "expectedDocumentId": document_id,
+            "expectedOrganizationId": expected_organization_id,
+            "expectedContentKeyCommitment": commitment,
+            "expectedLinkSetManifestHash": expected_signed_hash,
+    };
     let bundle_art = artifact_from_json(signed_bundle)?;
     let expected_art = artifact_from_json(&expected)?;
     let bridge_art = artifact_from_json(obj.get("predecessorBridge").unwrap_or(&Value::Null))?;

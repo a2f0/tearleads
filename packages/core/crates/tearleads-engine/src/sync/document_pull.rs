@@ -2,10 +2,8 @@
 //! `POST /documents/{id}/sync`), sendable processed-cursor resolution,
 //! durable tail persistence, and atomic projection materialization.
 
-use std::collections::BTreeSet;
-
 use loro::PeerID;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::document_runtime::record_attachment_slots;
@@ -20,7 +18,7 @@ use tearleads_client::repos::verdicts::{
     list_recorded_import_voids, record_document_sync_verdicts,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
@@ -118,7 +116,7 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 
     let resp = client.post_json(
         "/documents/pulls/query",
-        Some(&json!({ "items": req_items })),
+        Some(&crate::json_obj! { "items": req_items }),
         true,
     )?;
     let raw_results = resp
@@ -127,7 +125,7 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         .filter(|a| !a.is_empty() && a.len() <= MAX_DOCUMENT_PULL_BATCH_ITEMS)
         .ok_or_else(|| SyncError::protocol("document pulls response missing results"))?;
 
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut out = Vec::with_capacity(raw_results.len());
     for entry in raw_results {
         let doc_id = entry

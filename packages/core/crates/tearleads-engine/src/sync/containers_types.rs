@@ -2,7 +2,7 @@
 //! container parent-lane and document-lane discovery
 //! (`POST /containers/parent-lanes/query` and `POST /containers/documents/query`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::containers::TombstoneReason;
 
 use super::SyncError;
@@ -25,7 +25,7 @@ pub struct SyncWatermarkWire {
 
 impl SyncWatermarkWire {
     pub(crate) fn to_json(&self) -> Value {
-        json!({ "id": self.id, "updatedAt": self.updated_at })
+        crate::json_obj! { "id": &self.id, "updatedAt": &self.updated_at }
     }
 
     pub(crate) fn parse_opt(val: Option<&Value>, label: &str) -> Result<Option<Self>, SyncError> {

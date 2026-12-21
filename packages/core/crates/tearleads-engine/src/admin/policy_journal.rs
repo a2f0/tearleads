@@ -2,7 +2,7 @@
 //! `principal_mutation_journal` with fail-closed recovery, explicit
 //! abandonment, and unreadable-record discard.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::principal_policy::{
     claim_principal_mutation_journal, clear_principal_mutation_journal,
@@ -76,21 +76,21 @@ impl AuthoredPrincipalMutation {
     #[must_use]
     pub fn to_json(&self) -> Value {
         match self {
-            Self::Compound { group_id, request } => json!({
-                "kind": "compound",
-                "groupId": group_id,
-                "request": request,
-            }),
-            Self::GroupCreate { group_id, request } => json!({
-                "kind": "group-create",
-                "groupId": group_id,
-                "request": request,
-            }),
-            Self::GroupDelete { group_id, request } => json!({
-                "kind": "group-delete",
-                "groupId": group_id,
-                "request": request,
-            }),
+            Self::Compound { group_id, request } => crate::json_obj! {
+                            "kind": "compound",
+                            "groupId": group_id,
+                            "request": request,
+            },
+            Self::GroupCreate { group_id, request } => crate::json_obj! {
+                            "kind": "group-create",
+                            "groupId": group_id,
+                            "request": request,
+            },
+            Self::GroupDelete { group_id, request } => crate::json_obj! {
+                            "kind": "group-delete",
+                            "groupId": group_id,
+                            "request": request,
+            },
         }
     }
 }

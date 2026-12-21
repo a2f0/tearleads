@@ -1,7 +1,7 @@
 //! Purged personal-organization replacement authorization signing, verification,
 //! and atomic founder + genesis policy checkpoint pinning.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
@@ -64,22 +64,22 @@ impl OrganizationReplacementAuthorization {
     /// Encodes as wire JSON matching `OrganizationReplacementAuthorizationSchema`.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "replacesOrganizationId": self.replaces_organization_id,
-            "organizationId": self.organization_id,
-            "rootContainerId": self.root_container_id,
-            "userId": self.user_id,
-            "organizationStateHash": self.organization_state_hash,
-            "adminGroupId": self.admin_group_id,
-            "adminGroupStateHash": self.admin_group_state_hash,
-            "memberGroupId": self.member_group_id,
-            "memberGroupStateHash": self.member_group_state_hash,
-            "rootManifestHash": self.root_manifest_hash,
-            "rootMetadataDocumentId": self.root_metadata_document_id,
-            "signerDeviceId": self.signer_device_id,
-            "signerKeyFingerprint": self.signer_key_fingerprint,
-            "signature": self.signature,
-        })
+        crate::json_obj! {
+                    "replacesOrganizationId": &self.replaces_organization_id,
+                    "organizationId": &self.organization_id,
+                    "rootContainerId": &self.root_container_id,
+                    "userId": &self.user_id,
+                    "organizationStateHash": &self.organization_state_hash,
+                    "adminGroupId": &self.admin_group_id,
+                    "adminGroupStateHash": &self.admin_group_state_hash,
+                    "memberGroupId": &self.member_group_id,
+                    "memberGroupStateHash": &self.member_group_state_hash,
+                    "rootManifestHash": &self.root_manifest_hash,
+                    "rootMetadataDocumentId": &self.root_metadata_document_id,
+                    "signerDeviceId": &self.signer_device_id,
+                    "signerKeyFingerprint": &self.signer_key_fingerprint,
+                    "signature": &self.signature,
+        }
     }
 
     /// Parses wire JSON into [`OrganizationReplacementAuthorization`].

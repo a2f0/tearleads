@@ -1,9 +1,7 @@
 //! Continuity folder/group projections, prepared attachment intents,
 //! deterministic `continuitySeedTag`, and collaborative addition diffs.
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::LoroDoc;
 use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
@@ -402,10 +400,10 @@ pub fn founding_seed_matches(
     if stored_rows.len() != expected_rows.len() {
         return false;
     }
-    let dynamic_keys: BTreeSet<String> = expected_document
+    let dynamic_keys: StringSet = expected_document
         .relative_dates
         .as_ref()
-        .map(|r| tearleads_core::canonical::collect_btree_set(r.row_keys.iter().cloned()))
+        .map(|r| tearleads_core::canonical::StringSet::from_iter(r.row_keys.iter().cloned()))
         .unwrap_or_default();
     for (stored, expected) in stored_rows.iter().zip(expected_rows.iter()) {
         if stored.fields.len() != expected.len() {

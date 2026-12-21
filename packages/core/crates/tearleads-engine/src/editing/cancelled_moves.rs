@@ -4,8 +4,6 @@
 //! A request whose answer was lost may have been accepted. So a move that the
 //! user cancels stays queued until a fresh read has shown where the item is.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
@@ -21,7 +19,7 @@ use tearleads_client::repos::intents::{
     LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
-use tearleads_core::canonical::collect_btree_set;
+use tearleads_core::canonical::StringSet;
 
 use crate::sync::document_write::random_uuid_v4;
 
@@ -101,7 +99,7 @@ fn take_back_targets<S: StoragePort + ?Sized>(
 fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
     tx: &mut S,
     server_doc_id: &str,
-    newly_restored: &BTreeSet<String>,
+    newly_restored: &StringSet,
     expected_org: Option<&str>,
 ) -> Result<(), EditingError> {
     if get_document_purge_checkpoint(tx, server_doc_id)?.is_some() {
@@ -184,7 +182,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
         if restored.is_empty() {
             return Ok(());
         }
-        let newly_restored = collect_btree_set(restored.difference(&current_links).cloned());
+        let newly_restored = StringSet::from_iter(restored.difference(&current_links).cloned());
         if let Err(err) =
             validate_cancel_restored_state(tx, &server_doc_id, &newly_restored, expected_org)
         {

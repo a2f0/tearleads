@@ -1,8 +1,6 @@
 //! Online attachment binding and hydration verification (`verifySeedDownloads.ts` parity).
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::attachments::{
@@ -40,7 +38,7 @@ pub fn verified_seed_storage_keys(
     held: &[AttachmentBlobProjectionRecord],
 ) -> Result<StringMap<String>, SeedError> {
     let mut remaining =
-        tearleads_core::canonical::collect_btree_set(expected_slots.iter().copied());
+        tearleads_core::canonical::StringSet::from_iter(expected_slots.iter().copied());
     let by_slot = tearleads_core::canonical::StringMap::from_pairs(
         held.iter()
             .filter(|row| row.detached_at.is_none())
@@ -124,7 +122,7 @@ where
                 )
             }),
     );
-    let mut rejected = BTreeSet::new();
+    let mut rejected = StringSet::new();
     let _ = hydrate_document_attachments(
         storage,
         sync_client,

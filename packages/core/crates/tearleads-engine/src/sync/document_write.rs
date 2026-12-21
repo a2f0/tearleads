@@ -1,7 +1,7 @@
 //! `WriteHeader` ML-DSA-87 signing and document creation (`POST /documents`)
 //! acknowledgement validation.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
 use tearleads_core::hash::sha256_bytes;
@@ -85,25 +85,25 @@ pub fn sign_write_header<R: RngPort + ?Sized>(
     tearleads_core::canonical::sort_stable(&mut deps);
     deps.dedup();
     let writer_fp = hex_lower(&sha256_bytes(input.writer_public_key));
-    let unsigned_json = json!({
-        "version": 1,
-        "dependencyManifestHashes": deps,
-        "organizationId": input.organization_id,
-        "objectKind": input.object_kind,
-        "objectId": input.object_id,
-        "accessManifestHash": input.access_manifest_hash,
-        "contentKeyEpoch": input.content_key_epoch,
-        "targetHash": input.target_hash,
-        "encryptionSuite": CONTENT_RECORD_ENCRYPTION_SUITE,
-        "contentRecordId": input.content_record_id,
-        "nonceDomainHash": input.nonce_domain_hash,
-        "metadataHash": input.metadata_hash,
-        "ciphertextHash": input.ciphertext_hash,
-        "writerUserId": input.writer_user_id,
-        "writerDeviceId": input.writer_device_id,
-        "writerKeyFingerprint": writer_fp,
-        "signedAt": input.signed_at,
-    });
+    let unsigned_json = crate::json_obj! {
+            "version": 1,
+            "dependencyManifestHashes": deps,
+            "organizationId": input.organization_id,
+            "objectKind": input.object_kind,
+            "objectId": input.object_id,
+            "accessManifestHash": input.access_manifest_hash,
+            "contentKeyEpoch": input.content_key_epoch,
+            "targetHash": input.target_hash,
+            "encryptionSuite": CONTENT_RECORD_ENCRYPTION_SUITE,
+            "contentRecordId": input.content_record_id,
+            "nonceDomainHash": input.nonce_domain_hash,
+            "metadataHash": input.metadata_hash,
+            "ciphertextHash": input.ciphertext_hash,
+            "writerUserId": input.writer_user_id,
+            "writerDeviceId": input.writer_device_id,
+            "writerKeyFingerprint": writer_fp,
+            "signedAt": input.signed_at,
+    };
     let unsigned_art = artifact_from_json(&unsigned_json)?;
     let signing_bytes = read_artifact(Some(&unsigned_art), "unsignedWriteHeader", |val| {
         let hdr = WriteHeader::normalize_unsigned(val)?;
@@ -430,17 +430,17 @@ pub(super) fn verify_update_write_header(
     let doc_auth_json = build_authorization_json_for_dependencies(doc_auth, &header_deps, None)?;
     let hdr_art = artifact_from_json(&update.write_header)?;
     let doc_auth_art = artifact_from_json(&doc_auth_json)?;
-    let evi_art = artifact_from_json(&json!({
-        "expectedAccessManifestHash": manifest_hash,
-        "expectedTargetHash": target_hash,
-        "expectedObject": {
-            "objectKind": "document",
-            "objectId": update.document_id,
-            "organizationId": organization_id,
-        },
-        "historical": doc_auth.historical,
-        "documentAuthorization": doc_auth_json,
-    }))?;
+    let evi_art = artifact_from_json(&crate::json_obj! {
+            "expectedAccessManifestHash": manifest_hash,
+            "expectedTargetHash": target_hash,
+            "expectedObject": crate::json_obj! {
+                "objectKind": "document",
+                "objectId": &update.document_id,
+                "organizationId": organization_id,
+    },
+            "historical": doc_auth.historical,
+            "documentAuthorization": doc_auth_json,
+    })?;
     let undef_art = artifact_undefined();
     let mut obligations = Obligations::new();
     let res = read_artifacts(

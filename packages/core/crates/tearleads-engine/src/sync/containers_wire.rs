@@ -1,11 +1,10 @@
 //! Batched HTTP queries and response parsers for
 //! `POST /containers/parent-lanes/query` and `POST /containers/documents/query`.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::containers::TombstoneReason;
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 pub use super::containers_types::{
@@ -28,8 +27,8 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
 ) -> Result<Vec<ContainerParentLaneResult>, SyncError> {
     validate_lane_batch_bounds(lanes.len(), lanes.iter().map(|l| l.limit))?;
     let mut req_lanes = Vec::with_capacity(lanes.len());
-    let mut ids_only_by_lane: BTreeSet<String> = BTreeSet::new();
-    let mut seen_req: BTreeSet<String> = BTreeSet::new();
+    let mut ids_only_by_lane: StringSet = StringSet::new();
+    let mut seen_req: StringSet = StringSet::new();
     for lane in lanes {
         if lane.lane_id.is_empty() || !seen_req.insert(lane.lane_id.clone()) {
             return Err(SyncError::protocol(
@@ -59,7 +58,7 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
                 .map_or(Value::Null, SyncWatermarkWire::to_json),
         );
         if let Some(lim) = lane.limit {
-            obj.insert("limit".to_owned(), json!(lim));
+            obj.insert("limit".to_owned(), serde_json::Value::from(lim));
         }
         if lane.ids_only {
             obj.insert("idsOnly".to_owned(), Value::Bool(true));
@@ -69,7 +68,7 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
 
     let resp = client.post_json(
         "/containers/parent-lanes/query",
-        Some(&json!({ "lanes": req_lanes })),
+        Some(&crate::json_obj! { "lanes": req_lanes }),
         true,
     )?;
     let results = resp
@@ -77,7 +76,7 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_READ_LANES)
         .ok_or_else(|| SyncError::protocol("parent-lanes response missing results"))?;
-    let mut seen_resp = BTreeSet::new();
+    let mut seen_resp = StringSet::new();
     let mut out = Vec::with_capacity(results.len());
     for entry in results {
         let lane_id = req_str(entry, "laneId", "parent-lane result")?.to_owned();
@@ -136,9 +135,9 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
 ) -> Result<Vec<ContainerDocumentLaneResult>, SyncError> {
     validate_lane_batch_bounds(lanes.len(), lanes.iter().map(|l| l.limit))?;
     let mut req_lanes = Vec::with_capacity(lanes.len());
-    let mut heads_only_lanes: BTreeSet<String> = BTreeSet::new();
-    let mut seen_req: BTreeSet<String> = BTreeSet::new();
-    let mut seen_containers: BTreeSet<String> = BTreeSet::new();
+    let mut heads_only_lanes: StringSet = StringSet::new();
+    let mut seen_req: StringSet = StringSet::new();
+    let mut seen_containers: StringSet = StringSet::new();
     for lane in lanes {
         if lane.lane_id.is_empty() || !seen_req.insert(lane.lane_id.clone()) {
             return Err(SyncError::protocol(
@@ -166,7 +165,7 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
                 .map_or(Value::Null, SyncWatermarkWire::to_json),
         );
         if let Some(lim) = lane.limit {
-            obj.insert("limit".to_owned(), json!(lim));
+            obj.insert("limit".to_owned(), serde_json::Value::from(lim));
         }
         if lane.heads_only {
             obj.insert("headsOnly".to_owned(), Value::Bool(true));
@@ -178,7 +177,7 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
     if let Some((parent_id, wm)) = after_parent_page {
         body.insert(
             "afterParentPage".to_owned(),
-            json!({ "parentId": parent_id, "watermark": wm.to_json() }),
+            crate::json_obj! { "parentId": parent_id, "watermark": wm.to_json() },
         );
     }
 
@@ -192,7 +191,7 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_READ_LANES)
         .ok_or_else(|| SyncError::protocol("document-lanes response missing results"))?;
-    let mut seen_resp = BTreeSet::new();
+    let mut seen_resp = StringSet::new();
     let mut out = Vec::with_capacity(results.len());
     for entry in results {
         let lane_id = req_str(entry, "laneId", "document-lane result")?.to_owned();

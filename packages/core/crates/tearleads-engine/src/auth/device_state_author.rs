@@ -1,6 +1,6 @@
 //! Verified user device-state bundle authoring (`authorUserDeviceState`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::hash::sha256_bytes;
@@ -279,11 +279,11 @@ fn sign_and_assemble_bundle<R: RngPort + ?Sized>(
     let mut added_keys: Vec<Value> = add_devices
         .iter()
         .map(|d| {
-            json!({
+            crate::json_obj! {
                 "deviceId": d.device_id,
                 "signingPublicKey": encode_canonical_base64(d.signing_public_key),
                 "encapsulationPublicKey": encode_canonical_base64(d.encapsulation_public_key),
-            })
+}
         })
         .collect();
     tearleads_core::canonical::sort_stable_by(&mut added_keys, |a, b| {
@@ -297,15 +297,15 @@ fn sign_and_assemble_bundle<R: RngPort + ?Sized>(
     } else {
         Value::String(encode_canonical_base64(user_enc_pk))
     };
-    Ok(json!({
-        "link": {
-            "state": state_json,
-            "addedDeviceKeys": added_keys,
-            "userEncryptionPublicKey": user_enc_pk_val,
-        },
-        "keyEnvelopes": envelopes_json,
-        "sealedUserKeyring": keyring_json,
-    }))
+    Ok(crate::json_obj! {
+            "link": crate::json_obj! {
+                "state": state_json,
+                "addedDeviceKeys": added_keys,
+                "userEncryptionPublicKey": user_enc_pk_val,
+    },
+            "keyEnvelopes": envelopes_json,
+            "sealedUserKeyring": keyring_json,
+    })
 }
 
 struct ResolvedSigner<'a> {
@@ -357,38 +357,38 @@ fn state_to_signed_json(state: &UserDeviceState, signature_b64: &str) -> Value {
         .devices
         .iter()
         .map(|d| {
-            json!({
-                "deviceId": d.device_id,
-                "signingKeyFingerprint": d.signing_key_fingerprint,
-                "encapsulationKeyFingerprint": d.encapsulation_key_fingerprint,
-                "addedAt": d.added_at,
-                "encryptedLabel": d.encrypted_label,
-                "encryptedDescriptor": d.encrypted_descriptor,
-            })
+            crate::json_obj! {
+                            "deviceId": &d.device_id,
+                            "signingKeyFingerprint": &d.signing_key_fingerprint,
+                            "encapsulationKeyFingerprint": &d.encapsulation_key_fingerprint,
+                            "addedAt": &d.added_at,
+                            "encryptedLabel": &d.encrypted_label,
+                            "encryptedDescriptor": &d.encrypted_descriptor,
+            }
         })
         .collect();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let version_u64 = state.version as u64;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let key_epoch_u64 = state.key_epoch as u64;
-    json!({
-        "suite": USER_DEVICE_STATE_SUITE,
-        "userId": state.user_id,
-        "version": version_u64,
-        "prevStateHash": state.prev_state_hash,
-        "keyEpoch": key_epoch_u64,
-        "rootSigningKeyFingerprint": state.root_signing_key_fingerprint,
-        "rootRecoveryKeyFingerprint": state.root_recovery_key_fingerprint,
-        "userEncryptionKeyFingerprint": state.user_encryption_key_fingerprint,
-        "devices": devices,
-        "keyEnvelopesHash": state.key_envelopes_hash,
-        "sealedUserKeyringHash": state.sealed_user_keyring_hash,
-        "signedAt": state.signed_at,
-        "signerKind": state.signer_kind.as_str(),
-        "signerDeviceId": state.signer_device_id,
-        "signerKeyFingerprint": state.signer_key_fingerprint,
-        "signature": signature_b64,
-    })
+    crate::json_obj! {
+            "suite": USER_DEVICE_STATE_SUITE,
+            "userId": &state.user_id,
+            "version": version_u64,
+            "prevStateHash": &state.prev_state_hash,
+            "keyEpoch": key_epoch_u64,
+            "rootSigningKeyFingerprint": &state.root_signing_key_fingerprint,
+            "rootRecoveryKeyFingerprint": &state.root_recovery_key_fingerprint,
+            "userEncryptionKeyFingerprint": &state.user_encryption_key_fingerprint,
+            "devices": devices,
+            "keyEnvelopesHash": &state.key_envelopes_hash,
+            "sealedUserKeyringHash": &state.sealed_user_keyring_hash,
+            "signedAt": &state.signed_at,
+            "signerKind": state.signer_kind.as_str(),
+            "signerDeviceId": &state.signer_device_id,
+            "signerKeyFingerprint": &state.signer_key_fingerprint,
+            "signature": signature_b64,
+    }
 }
 
 fn self_verify_authored_bundle(

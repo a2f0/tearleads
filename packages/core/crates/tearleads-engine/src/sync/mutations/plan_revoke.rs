@@ -1,6 +1,6 @@
 //! Container `revoke` rotation plan builder (`revokeManifest.ts` parity).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
@@ -94,17 +94,17 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
         .parent_manifest_bundle
         .map(|b| req_str(b, "manifestHash", "parent bundle"))
         .transpose()?;
-    let body = json!({
+    let body = crate::json_obj! {
         "eventType": "container.revoke",
         "parentManifestHash": parent_manifest_hash,
-        "containerKeyEpochId": rotated.next_epoch_id,
-        "containerKeyPublicKey": rotated.next_public_key_b64,
-        "keyringHash": rotated.keyring_hash,
-        "predecessorBridgeHash": rotated.bridge_hash,
-        "referencedUserDeviceHeads": referenced_user_device_heads,
+        "containerKeyEpochId": &rotated.next_epoch_id,
+        "containerKeyPublicKey": &rotated.next_public_key_b64,
+        "keyringHash": &rotated.keyring_hash,
+        "predecessorBridgeHash": &rotated.bridge_hash,
+        "referencedUserDeviceHeads": &referenced_user_device_heads,
         "subjectId": subject_id,
         "subjectType": subject_type,
-    });
+    };
     finalize_rotation_plan(
         rng,
         &RotationFinalizeInput {

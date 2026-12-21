@@ -2,10 +2,8 @@
 //! recite server acknowledgements against locally authored signed plans
 //! (`mutationAcknowledgement.ts` and `recitePlan.ts` parity).
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
-use tearleads_core::canonical::compare_canonical_strings;
+use serde_json::Value;
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 
 use super::super::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
@@ -231,7 +229,7 @@ pub fn parse_and_verify_container_recite_ack(
 
 pub(super) fn expected_targets_json(wraps: &[Value]) -> Result<Vec<Value>, SyncError> {
     let mut rows: Vec<((String, String, String), Value)> = Vec::with_capacity(wraps.len());
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: StringSet = StringSet::new();
     for wrap in wraps {
         let kind = req_str(wrap, "recipientKind", "wrap")?;
         let rid = req_str(wrap, "recipientId", "wrap")?;
@@ -245,12 +243,12 @@ pub(super) fn expected_targets_json(wraps: &[Value]) -> Result<Vec<Value>, SyncE
         let key = (kind.to_owned(), rid.to_owned(), ep_id.to_owned());
         rows.push((
             key,
-            json!({
-                "recipientKind": kind,
-                "recipientId": rid,
-                "recipientKeyEpochId": ep_id,
-                "recipientKeyFingerprint": fp,
-            }),
+            crate::json_obj! {
+                            "recipientKind": kind,
+                            "recipientId": rid,
+                            "recipientKeyEpochId": ep_id,
+                            "recipientKeyFingerprint": fp,
+            },
         ));
     }
     tearleads_core::canonical::sort_stable_by(&mut rows, |(a, _), (b, _)| {

@@ -2,8 +2,8 @@
 //! `keyringEntriesOverride` lineage validation matching
 //! `@tearleads/crypto/src/keying/containerKek/*` and `keyringOverrideLineage.ts`.
 
-use std::collections::BTreeSet;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
@@ -72,15 +72,15 @@ impl ContainerKekPredecessorBridgeWire {
     /// Serializes this predecessor bridge into canonical wire JSON.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        serde_json::json!({
-            "version": self.version,
-            "wrappingSuite": self.wrapping_suite,
-            "containerId": self.container_id,
-            "predecessorContainerKeyEpochId": self.predecessor_container_key_epoch_id,
-            "successorContainerKeyEpochId": self.successor_container_key_epoch_id,
-            "iv": self.iv,
-            "wrappedKey": self.wrapped_key,
-        })
+        crate::json_obj! {
+                    "version": self.version,
+                    "wrappingSuite": &self.wrapping_suite,
+                    "containerId": &self.container_id,
+                    "predecessorContainerKeyEpochId": &self.predecessor_container_key_epoch_id,
+                    "successorContainerKeyEpochId": &self.successor_container_key_epoch_id,
+                    "iv": &self.iv,
+                    "wrappedKey": &self.wrapped_key,
+        }
     }
 }
 
@@ -94,9 +94,9 @@ impl ContainerKekPredecessorBridgeWire {
 pub fn verify_container_kek_keyring_entries_for_seal(
     container_id: &str,
     entries: &[ContainerKekKeyringEntryInput],
-    signed_epoch_ids: &BTreeSet<String>,
+    signed_epoch_ids: &StringSet,
 ) -> Result<(), SyncError> {
-    let mut entry_ids = BTreeSet::new();
+    let mut entry_ids = StringSet::new();
     for (idx, entry) in entries.iter().enumerate() {
         let ep = u32::try_from(idx + 1).map_err(|_| {
             SyncError::Keying(KeyingRefusal::verification(
@@ -136,9 +136,9 @@ pub fn verify_container_kek_keyring_entries_for_seal(
 /// Returns [`SyncError::Keying`] (`ObjectMismatch`) or [`SyncError::ContainerKeyringOverrideStale`].
 pub fn assert_override_matches_signed_lineage(
     entries: &[ContainerKekKeyringEntryInput],
-    signed_epoch_ids: &BTreeSet<String>,
+    signed_epoch_ids: &StringSet,
 ) -> Result<(), SyncError> {
-    let entry_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let entry_ids: StringSet = tearleads_core::canonical::StringSet::from_iter(
         entries
             .iter()
             .map(|entry| entry.container_key_epoch_id.clone()),
@@ -242,7 +242,7 @@ fn encode_validated_kek_entries(
 
     let mut seen_material: Vec<[u8; 32]> = Vec::with_capacity(1 + entries.len());
     seen_material.push(sha256_bytes(successor_kek));
-    let mut seen_epoch_ids: BTreeSet<String> = BTreeSet::new();
+    let mut seen_epoch_ids: StringSet = StringSet::new();
     let _ = seen_epoch_ids.insert(successor_epoch_id.to_owned());
 
     for (idx, entry) in entries.iter().enumerate() {

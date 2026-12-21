@@ -1,8 +1,6 @@
 //! Durable history reconstruction and republish planning for
 //! [`super::remote_reset::clear_remote_sync_state`].
 
-use std::collections::BTreeSet;
-
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
@@ -131,7 +129,7 @@ pub(super) fn load_record_history_blobs<S: StoragePort + ?Sized>(
 
 fn load_attachment_rows_for_locals<S: StoragePort + ?Sized>(
     tx: &mut S,
-    doc_local_ids: &BTreeSet<String>,
+    doc_local_ids: &StringSet,
 ) -> Result<Vec<StoredAttachmentRow>, SyncError> {
     if doc_local_ids.is_empty() {
         return Ok(Vec::new());
@@ -184,7 +182,7 @@ pub(super) fn build_reset_plans<S: StoragePort + ?Sized>(
     document_rows: &[ResetDocumentRow],
 ) -> Result<ResetPlans, SyncError> {
     let mut seen_scopes: StringMap<StringSet> = StringMap::new();
-    let mut doc_local_ids = BTreeSet::new();
+    let mut doc_local_ids = StringSet::new();
     let mut document_updates = Vec::new();
     let mut live_attachments_by_local: StringMap<
         StringMap<crate::crdt::document_shape::DocumentAttachment>,
@@ -313,7 +311,7 @@ pub(super) fn queue_republish_work<S, R>(
     snapshot: &RemoteSyncStateSnapshot,
     plans: &ResetPlans,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
-    existing_container_ids: Option<&BTreeSet<String>>,
+    existing_container_ids: Option<&StringSet>,
     effective_doc_targets: Option<&StringMap<String>>,
     now_iso: &str,
 ) -> Result<usize, SyncError>
@@ -428,7 +426,7 @@ fn queue_container_create_intents<S, R>(
     input: &RemoteResetInput,
     snapshot: &RemoteSyncStateSnapshot,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
-    existing_container_ids: Option<&BTreeSet<String>>,
+    existing_container_ids: Option<&StringSet>,
     now_iso: &str,
 ) -> Result<usize, SyncError>
 where

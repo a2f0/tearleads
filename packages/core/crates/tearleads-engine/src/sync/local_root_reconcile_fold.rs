@@ -1,7 +1,8 @@
 //! Atomic SQLite local-container folding and verified root/system container
 //! reconciliation entry points for [`super::local_root_reconcile`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
@@ -43,8 +44,8 @@ fn collect_local_descendant_ids(
     }
     let mut direct_children = Vec::new();
     let mut all_local_descendants = Vec::new();
-    let mut visited: BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set([root_id.to_owned()]);
+    let mut visited: StringSet =
+        tearleads_core::canonical::StringSet::from_iter([root_id.to_owned()]);
     let mut queue = VecDeque::from([root_id]);
     while let Some(cur) = queue.pop_front() {
         let Some(kids) = children_by_parent.get(cur) else {

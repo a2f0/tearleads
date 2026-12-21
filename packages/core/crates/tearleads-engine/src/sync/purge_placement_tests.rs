@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks};
@@ -34,7 +33,7 @@ const TRASH: &str = "trash";
 #[test]
 fn a_folder_that_was_taken_out_keeps_a_document_that_is_also_in_the_selection() {
     let ids = ["restored", "doomed", TRASH];
-    let all: BTreeSet<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+    let all: StringSet = ids.iter().map(|id| (*id).to_owned()).collect();
     let parent = Some("root".to_owned());
     let selected = ExpectedPurgePlacement::resumed(TRASH.to_owned(), parent, None, all.clone());
     let links = selected

@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use crate::repo_containers_tests::open_migrated_db as open_db;
+use tearleads_client::ports::StringSet;
 use tearleads_client::repos::verified_manifests::{
     KEK_LEVEL_OBJECT_KIND, VerifiedAccessManifestBundle, delete_manifest_bundles_for_organization,
     drop_held_manifest_bundles_matching_digest, drop_manifest_bundles_by_hashes,
@@ -57,7 +56,7 @@ fn verified_manifest_bundles_touch_first_kek_supersede_lru_and_cas_drop() {
     let m3 = sample_manifest("mh-3", "document", "doc-3", 2, "dig-3");
     write_verified_manifest_bundles_with_cap(&mut db, &[m3], "2026-04-01T00:00:04Z", 2).unwrap();
     let recent =
-        list_recent_org_manifest_bundles(&mut db, "org-1", &BTreeSet::new(), 10, 0).unwrap();
+        list_recent_org_manifest_bundles(&mut db, "org-1", &StringSet::new(), 10, 0).unwrap();
     assert_eq!(recent.len(), 2);
     assert_eq!(recent[0].manifest_hash, "mh-3");
     assert_eq!(recent[1].manifest_hash, "mh-1");
@@ -74,7 +73,7 @@ fn verified_manifest_bundles_touch_first_kek_supersede_lru_and_cas_drop() {
     assert_eq!(keks[0].manifest_hash, "kek-a");
 
     // Large exclude_hashes (>400 entries) uses paginated Rust filtering safely under SQLite bind cap.
-    let mut big_excludes: BTreeSet<String> = (0..450).map(|i| format!("excl-{i}")).collect();
+    let mut big_excludes: StringSet = (0..450).map(|i| format!("excl-{i}")).collect();
     big_excludes.insert("mh-3".to_owned());
     let filtered =
         list_recent_org_manifest_bundles(&mut db, "org-1", &big_excludes, 10, 0).unwrap();

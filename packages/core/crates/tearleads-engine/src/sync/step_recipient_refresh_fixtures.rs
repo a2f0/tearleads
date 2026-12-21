@@ -2,12 +2,11 @@
 //! device asks for a rekey.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -370,7 +369,7 @@ pub(super) fn repair_document_while(
         answer(&serde_json::from_slice(&request.body).unwrap())
     });
     let mut step = RepairDocumentAncestorsStep::new(document_id, document.clone());
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let result = run_step_machine_blocking(
         lane,
         storage,
@@ -451,7 +450,7 @@ pub(super) fn read_folders(
         .iter()
         .map(|it| it["containerId"].as_str().unwrap().to_owned());
     let mut step = FetchVerifiedProjectionStep::container_batch(ids.next().unwrap(), ids.collect());
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     run_step_machine_blocking(
         lane,
         db,

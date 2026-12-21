@@ -4,7 +4,7 @@
 //! [`tearleads_core::keying::principal::policy::verify_principal_policy`],
 //! and monotonic anti-rollback checkpointing in `principal_policy_checkpoints`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyCheckpoint, PrincipalPolicyPin};
 use tearleads_core::hash::sha256_bytes;
@@ -256,22 +256,22 @@ fn build_policy_bundle_artifacts(
         signers
             .iter()
             .map(|s| {
-                json!({
-                    "userId": s.user_id,
-                    "signingKeyFingerprint": s.signing_key_fingerprint,
-                })
+                crate::json_obj! {
+                                    "userId": &s.user_id,
+                                    "signingKeyFingerprint": &s.signing_key_fingerprint,
+                }
             })
             .collect(),
     );
     let exp_ref_json = expected_reference.map_or(Value::Null, |r| {
-        json!({
-            "principalType": r.principal_type,
-            "principalId": r.principal_id,
-            "version": r.version,
-            "keyEpoch": r.key_epoch,
-            "keyFingerprint": r.key_fingerprint,
-            "stateHash": r.state_hash,
-        })
+        crate::json_obj! {
+                    "principalType": &r.principal_type,
+                    "principalId": &r.principal_id,
+                    "version": r.version,
+                    "keyEpoch": r.key_epoch,
+                    "keyFingerprint": &r.key_fingerprint,
+                    "stateHash": &r.state_hash,
+        }
     });
     let cp_json = match &existing_cp.pin {
         PrincipalPolicyPin::OwnerOnly => Value::Null,
@@ -279,12 +279,12 @@ fn build_policy_bundle_artifacts(
             version,
             state_hash,
             ..
-        } => json!({
-            "principalType": existing_cp.principal_type,
-            "principalId": existing_cp.principal_id,
-            "version": version,
-            "stateHash": state_hash,
-        }),
+        } => crate::json_obj! {
+                    "principalType": &existing_cp.principal_type,
+                    "principalId": &existing_cp.principal_id,
+                    "version": version,
+                    "stateHash": state_hash,
+        },
     };
     Ok(PolicyBundleArtifacts {
         prev: artifact_from_json(resp.get("previousStates").unwrap_or(&Value::Null))?,

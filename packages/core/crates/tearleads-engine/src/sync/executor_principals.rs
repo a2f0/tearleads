@@ -2,11 +2,9 @@
 //! and caller group ML-KEM-1024 unwrap keys from live container/document
 //! writer projections (`GET /principals/group/{id}/policy`).
 
-use std::collections::BTreeSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
-use tearleads_core::canonical::StringMap;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
@@ -171,7 +169,8 @@ pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let stored_policy = if !staged.checkpoints.is_empty() || !staged.policy_signers.is_empty() {
-        let policy_vouched = VouchedUsers::signers_of_retained_policies(&staged, &BTreeSet::new())?;
+        let policy_vouched =
+            VouchedUsers::signers_of_retained_policies(&staged, &StringSet::new())?;
         run_sync_savepoint(storage, "commit_group_policies", |tx| {
             persist_warmed_group_policies(tx, &mut staged, &policy_vouched, now_iso)
         })?
@@ -424,14 +423,14 @@ fn head_json_from_policy_state(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SyncError::protocol("authority state missing keyFingerprint"))?;
-    let head = json!({
-        "principalType": "group",
-        "principalId": expected_principal_id,
-        "version": version,
-        "keyEpoch": key_epoch,
-        "stateHash": state_hash,
-        "keyFingerprint": key_fp,
-    });
+    let head = crate::json_obj! {
+            "principalType": "group",
+            "principalId": expected_principal_id,
+            "version": version,
+            "keyEpoch": key_epoch,
+            "stateHash": state_hash,
+            "keyFingerprint": key_fp,
+    };
     let key = format!(
         "{version}:{key_epoch}:{}:{state_hash}{key_fp}",
         state_hash.len()
@@ -458,17 +457,17 @@ pub(super) fn build_external_authority_json(
             if let (Some(st), Some(proj)) = (entry.get("state"), entry.get("projection")) {
                 let (head, key) = head_json_from_policy_state(st, expected_principal_id)?;
                 if seen.insert(key) {
-                    states.push(json!({ "head": head, "projection": proj }));
+                    states.push(crate::json_obj! { "head": head, "projection": proj });
                 }
             }
         }
     }
     let (current_head, cur_key) = head_json_from_policy_state(cur_state, expected_principal_id)?;
     if seen.insert(cur_key) {
-        states.push(json!({ "head": current_head.clone(), "projection": cur_proj }));
+        states.push(crate::json_obj! { "head": current_head.clone(), "projection": cur_proj });
     }
-    Ok(json!({
-        "currentHead": current_head,
-        "states": states,
-    }))
+    Ok(crate::json_obj! {
+            "currentHead": current_head,
+            "states": states,
+    })
 }

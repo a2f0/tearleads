@@ -1,7 +1,7 @@
 //! Step-driven Auth / Device / 2FA / Sessions remote workflow executor
 //! (`remoteAuthWorkflow`) over dynamic port trait objects.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_engine::auth::register::{RegisterUserInput, RegisterUserOutcome, register_user};
 use tearleads_engine::auth::sessions::{list_active_sessions, revoke_session};
 use tearleads_engine::auth::two_factor::{
@@ -118,22 +118,22 @@ fn execute_register<H: EngineHostCallbacks>(
         RegisterUserOutcome::Registered(id) => {
             scratch.primed_bootstrap = Some((id.user_id.clone(), id.primed));
             (
-                json!({
-                    "outcome": "registered",
-                    "userId": id.user_id,
-                    "organizationId": id.organization_id,
-                    "rootContainerId": id.root_container_id,
-                    "rootBundleDigest": id.root_bundle_digest,
-                    "rootMetadataDocumentId": id.root_metadata_document_id,
-                    "organizationMetadataContainerId": id.organization_metadata_container_id,
-                    "rosterProfileContainerId": id.roster_profile_container_id,
-                    "deviceId": id.device_keys.device_id,
-                    "deviceChainStateHash": id.device_chain_state_hash,
-                    "loginChallenge": id.login_challenge,
-                    "commitLsn": id.commit_lsn,
-                    "commitLsnMode": id.commit_lsn_mode,
-                    "committedUpdateIds": id.committed_update_ids,
-                }),
+                tearleads_engine::json_obj! {
+                                    "outcome": "registered",
+                                    "userId": id.user_id,
+                                    "organizationId": id.organization_id,
+                                    "rootContainerId": id.root_container_id,
+                                    "rootBundleDigest": id.root_bundle_digest,
+                                    "rootMetadataDocumentId": id.root_metadata_document_id,
+                                    "organizationMetadataContainerId": id.organization_metadata_container_id,
+                                    "rosterProfileContainerId": id.roster_profile_container_id,
+                                    "deviceId": id.device_keys.device_id,
+                                    "deviceChainStateHash": id.device_chain_state_hash,
+                                    "loginChallenge": id.login_challenge,
+                                    "commitLsn": id.commit_lsn,
+                                    "commitLsnMode": id.commit_lsn_mode,
+                                    "committedUpdateIds": id.committed_update_ids,
+                },
                 vec!["runtime", "explorer", "org-manager", "system-monitor"],
             )
         }
@@ -141,18 +141,18 @@ fn execute_register<H: EngineHostCallbacks>(
             accepted_version,
             message,
         } => (
-            json!({
-                "outcome": "legal_terms_outdated",
-                "acceptedVersion": accepted_version,
-                "message": message,
-            }),
+            tearleads_engine::json_obj! {
+                            "outcome": "legal_terms_outdated",
+                            "acceptedVersion": accepted_version,
+                            "message": message,
+            },
             Vec::new(),
         ),
         RegisterUserOutcome::DuplicateSigningKey { message } => (
-            json!({
-                "outcome": "duplicate_signing_key",
-                "message": message,
-            }),
+            tearleads_engine::json_obj! {
+                            "outcome": "duplicate_signing_key",
+                            "message": message,
+            },
             Vec::new(),
         ),
     };
@@ -180,11 +180,11 @@ fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
                 root_signing_secret_key,
             )?;
             Ok((
-                json!({
-                    "otpauthUri": setup.otpauth_uri.as_str(),
-                    "secret": setup.secret.as_str(),
-                    "setupChallenge": setup.setup_challenge,
-                }),
+                tearleads_engine::json_obj! {
+                                    "otpauthUri": setup.otpauth_uri.as_str(),
+                                    "secret": setup.secret.as_str(),
+                                    "setupChallenge": setup.setup_challenge,
+                },
                 Vec::new(),
             ))
         }
@@ -206,11 +206,11 @@ fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
             )?;
             let codes: Vec<&str> = res.recovery_codes.iter().map(|c| c.as_str()).collect();
             Ok((
-                json!({
-                    "enabled": res.enabled,
-                    "recoveryCodes": codes,
-                    "deviceToken": res.device_token.as_deref().map(String::as_str),
-                }),
+                tearleads_engine::json_obj! {
+                                    "enabled": res.enabled,
+                                    "recoveryCodes": codes,
+                                    "deviceToken": res.device_token.as_deref().map(String::as_str),
+                },
                 vec!["runtime", "system-monitor"],
             ))
         }
@@ -224,34 +224,22 @@ fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
         AuthWorkflowSpec::TwoFactorRegenerateRecoveryCodes { code, method } => {
             let res = regenerate_two_factor_recovery_codes(client, code, *method)?;
             let codes: Vec<&str> = res.recovery_codes.iter().map(|c| c.as_str()).collect();
-            Ok((json!({ "recoveryCodes": codes }), Vec::new()))
+            Ok((
+                tearleads_engine::json_obj! { "recoveryCodes": codes },
+                Vec::new(),
+            ))
         }
         AuthWorkflowSpec::ListSessions => {
             let sessions = list_active_sessions(client)?;
-            let items: Vec<Value> = sessions
-                .into_iter()
-                .map(|s| {
-                    json!({
-                        "id": s.id,
-                        "createdAt": s.created_at,
-                        "lastActiveAt": s.last_active_at,
-                        "deviceId": s.device_id,
-                        "ipAddresses": s.ip_addresses,
-                        "lastActiveIp": s.last_active_ip,
-                        "isCurrent": s.is_current,
-                        "signingKeyFingerprint": s.signing_key_fingerprint,
-                    })
-                })
-                .collect();
-            Ok((json!({ "sessions": items }), Vec::new()))
+            Ok((encode_active_sessions(sessions), Vec::new()))
         }
         AuthWorkflowSpec::RevokeSession { session_id } => {
             let revoked = revoke_session(client, session_id)?;
             Ok((
-                json!({
+                tearleads_engine::json_obj! {
                     "sessionId": session_id,
                     "revoked": revoked,
-                }),
+                },
                 if revoked {
                     vec!["runtime", "system-monitor"]
                 } else {
@@ -265,11 +253,32 @@ fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
     }
 }
 
+fn encode_active_sessions(
+    sessions: Vec<tearleads_engine::auth::sessions::UserSessionSummary>,
+) -> Value {
+    let items: Vec<Value> = sessions
+        .into_iter()
+        .map(|s| {
+            tearleads_engine::json_obj! {
+                "id": s.id,
+                "createdAt": s.created_at,
+                "lastActiveAt": s.last_active_at,
+                "deviceId": s.device_id,
+                "ipAddresses": s.ip_addresses,
+                "lastActiveIp": s.last_active_ip,
+                "isCurrent": s.is_current,
+                "signingKeyFingerprint": s.signing_key_fingerprint,
+            }
+        })
+        .collect();
+    tearleads_engine::json_obj! { "sessions": items }
+}
+
 fn encode_two_factor_status(st: &TwoFactorStatus) -> Value {
-    json!({
-        "enabled": st.enabled,
-        "recoveryCodesRemaining": st.recovery_codes_remaining,
-        "requiredByOrganizationIds": st.required_by_organization_ids,
-        "sessionVerified": st.session_verified,
-    })
+    tearleads_engine::json_obj! {
+            "enabled": st.enabled,
+            "recoveryCodesRemaining": st.recovery_codes_remaining,
+            "requiredByOrganizationIds": &st.required_by_organization_ids,
+            "sessionVerified": st.session_verified,
+    }
 }

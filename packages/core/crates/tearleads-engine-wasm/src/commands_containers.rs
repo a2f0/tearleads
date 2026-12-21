@@ -1,8 +1,6 @@
 //! Container upsert for `tearleads-engine-wasm`, and the read and search commands
 //! that its tests share.
 
-use std::collections::BTreeSet;
-
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
@@ -17,6 +15,7 @@ use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_client::repos::search::{
     delete_container_search_entry, upsert_container_search_entry,
 };
+use tearleads_core::canonical::StringSet;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
@@ -112,12 +111,12 @@ pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
 /// The folders that the page may show, see [`without_refused_roots`].
 pub(crate) fn shown_container_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
-) -> Result<BTreeSet<String>, (&'static str, String)> {
+) -> Result<StringSet, (&'static str, String)> {
     let all = list_all_containers(storage)
         .and_then(|all| without_refused_roots(storage, all))
         .map_err(crate::cmd_errors::repo_err)?;
     let ids = all.into_iter().map(|it| it.id);
-    Ok(tearleads_core::canonical::collect_btree_set(ids))
+    Ok(tearleads_core::canonical::StringSet::from_iter(ids))
 }
 
 #[cfg(test)]

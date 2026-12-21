@@ -2,11 +2,9 @@
 //! keyrings, and DEK predecessor bridges matching
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, PortError};
-use tearleads_core::canonical::CanonicalJson;
+use tearleads_core::canonical::{CanonicalJson, StringSet};
 use tearleads_core::envelope::content_key::unwrap_content_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -163,7 +161,7 @@ pub fn open_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
     let mut entries = Vec::with_capacity(raw_entries.len());
     let mut seen_key_hashes: Vec<[u8; 32]> = Vec::with_capacity(1 + raw_entries.len());
     seen_key_hashes.push(sha256_bytes(successor_dek));
-    let mut seen_commitments: BTreeSet<String> = BTreeSet::new();
+    let mut seen_commitments: StringSet = StringSet::new();
     seen_commitments.insert(content_key_commitment.to_owned());
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let dek = Zeroizing::new(*raw.secret);

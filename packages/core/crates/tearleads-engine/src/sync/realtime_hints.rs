@@ -1,7 +1,7 @@
 //! Server hint routing and container-interest ack/declaration helpers for
 //! [`super::realtime::RealtimeController`].
 
-use std::collections::BTreeSet;
+use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{WebSocketFrame, WebSocketPort};
 use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState};
@@ -136,7 +136,7 @@ pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut Real
         } => {
             if let Some(set) = effects
                 .sync_document_containers
-                .get_or_insert_with(&document_id, BTreeSet::new)
+                .get_or_insert_with(&document_id, StringSet::new)
             {
                 set.extend(container_ids);
             }

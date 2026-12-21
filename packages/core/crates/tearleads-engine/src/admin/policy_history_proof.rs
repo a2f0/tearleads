@@ -1,7 +1,7 @@
 //! Merkle inclusion-proof resolution and entry verification against persisted
 //! `principal_history_entries` and `principal_history_nodes`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::principal_history::{
     get_principal_history_prefix, read_principal_history_entries,
@@ -68,16 +68,16 @@ pub fn load_verified_principal_history_entry<S: StoragePort + ?Sized>(
     let entry_json: Value = serde_json::from_str(&row.entry_json)
         .map_err(|e| SyncError::Protocol(format!("corrupt stored history entry JSON: {e}")))?;
     let audit_hex: Vec<String> = audit_path.iter().map(|d| hex_lower(d)).collect();
-    let item = json!({
+    let item = crate::json_obj! {
         "reference": reference.to_json(),
-        "entry": entry_json,
-        "proof": {
+        "entry": &entry_json,
+        "proof": crate::json_obj! {
             "version": 1,
             "treeSize": tree_size,
             "leafIndex": reference.version.saturating_sub(1),
             "auditPath": audit_hex,
-        }
-    });
+        },
+    };
     let item_art = artifact_from_json(&item)?;
     let hi = u32::try_from(tree_size >> 32)
         .map_err(|_| SyncError::protocol("principal history tree_size high bits overflow u32"))?;
@@ -139,8 +139,8 @@ fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(
     version: u64,
 ) -> Result<(Digest, Vec<Digest>), SyncError> {
     let root_art = artifact_from_json(&Value::String(root_hash.to_owned()))?;
-    let size_art = artifact_from_json(&json!(tree_size))?;
-    let ver_art = artifact_from_json(&json!(version))?;
+    let size_art = artifact_from_json(&serde_json::Value::from(tree_size))?;
+    let ver_art = artifact_from_json(&serde_json::Value::from(version))?;
 
     let first = read_artifacts(
         [
@@ -185,11 +185,11 @@ fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(
                     } else {
                         node.left_hash.clone()
                     });
-                    node_values.push(json!({
-                        "hash": node.hash,
-                        "leftHash": node.left_hash,
-                        "rightHash": node.right_hash,
-                    }));
+                    node_values.push(crate::json_obj! {
+                                            "hash": &node.hash,
+                                            "leftHash": &node.left_hash,
+                                            "rightHash": &node.right_hash,
+                    });
                 } else {
                     node_values.push(Value::Null);
                 }

@@ -131,7 +131,7 @@ impl SimDevice {
             peer_id,
             attachment_intents: BTreeMap::new(),
             removed_slot_states: BTreeMap::new(),
-            rejected_served_bindings: BTreeSet::new(),
+            rejected_served_bindings: tearleads_core::canonical::StringSet::new(),
             document_syncs_run: 0,
             attachment_syncs_run: 0,
             rekey_retries_run: 0,
@@ -188,8 +188,10 @@ impl SimDevice {
                 .device_paused_orgs
                 .insert(self.device_id.clone(), paused.clone());
         }
-        self.engine
-            .load_organization_pauses(paused, tearleads_core::canonical::StringMap::new());
+        self.engine.load_organization_pauses(
+            paused.into_iter().collect(),
+            tearleads_core::canonical::StringMap::new(),
+        );
     }
 
     /// Marks pause storage unreadable (fail-closed) and updates audit tracking.

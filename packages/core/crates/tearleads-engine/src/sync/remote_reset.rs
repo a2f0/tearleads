@@ -1,11 +1,9 @@
 //! Atomic local SQLite remote-sync reset and purged personal-organization
 //! replacement rebind (`clear_remote_sync_state`), porting `remoteReset.ts`.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::record_superseded_container_binding;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::remote_reset_clear::clear_derived_remote_tables;
 use super::remote_reset_plans::{
@@ -163,7 +161,7 @@ fn reset_document_server_identity<S, R>(
     snapshot: &RemoteSyncStateSnapshot,
     target_org_id: &str,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
-    existing_container_ids: Option<&BTreeSet<String>>,
+    existing_container_ids: Option<&StringSet>,
     merged_doc_targets: Option<&StringMap<String>>,
     now_iso: &str,
 ) -> Result<StringMap<MergedContainerMetadataProjection>, SyncError>
@@ -294,7 +292,7 @@ fn reset_container_server_identity<S: StoragePort + ?Sized>(
     input: &RemoteResetInput,
     snapshot: &RemoteSyncStateSnapshot,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
-    existing_container_ids: Option<&BTreeSet<String>>,
+    existing_container_ids: Option<&StringSet>,
     merged_meta: &StringMap<MergedContainerMetadataProjection>,
     now_iso: &str,
 ) -> Result<(), SyncError> {

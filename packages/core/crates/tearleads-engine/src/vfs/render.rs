@@ -1,7 +1,8 @@
 //! Document rendering, attachment entry naming, collision disambiguation, and
 //! POSIX attribute projection helpers for [`crate::vfs`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::StoragePort;
@@ -87,7 +88,7 @@ where
         let key = base_name(item).to_ascii_lowercase();
         *counts.entry(key).or_insert(0) += 1;
     }
-    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut used: StringSet = StringSet::new();
     let mut result = Vec::with_capacity(items.len());
     for item in items {
         let base = base_name(&item);

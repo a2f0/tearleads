@@ -1,9 +1,8 @@
 //! Repositories for `containers`, `container_hydration_tombstones`,
 //! `verified_session_roots`, and `superseded_container_bindings`.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlRow, SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::checkpoints::list_access_manifest_checkpoints_of_object;
 use super::container_organization::get_listed_container_organization;
@@ -13,9 +12,7 @@ pub use super::containers_removal::{
     list_unsynced_container_move_sources, quarantine_containers_discovery,
     quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
 };
-use super::{
-    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
-};
+use super::{RepoError, exec_sql, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint};
 
 /// Materialized local container row from `containers`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,21 +46,23 @@ pub struct ContainerRecord {
 }
 
 fn decode_container(row: &SqlRow) -> Result<ContainerRecord, RepoError> {
-    Ok(ContainerRecord {
-        id: req_text(row, "containers", "id")?,
-        organization_id: req_text(row, "containers", "organization_id")?,
-        parent_id: opt_text(row, "containers", "parent_id")?,
-        metadata_document_id: opt_text(row, "containers", "metadata_document_id")?,
-        system_slot: opt_text(row, "containers", "system_slot")?,
-        display_name: opt_text(row, "containers", "display_name")?,
-        icon: opt_text(row, "containers", "icon")?,
-        effective_access_level: req_text(row, "containers", "effective_access_level")?,
-        root_lane_member: req_bool(row, "containers", "root_lane_member")?,
-        local_created_at: req_text(row, "containers", "local_created_at")?,
-        local_updated_at: req_text(row, "containers", "local_updated_at")?,
-        server_created_at: opt_text(row, "containers", "server_created_at")?,
-        server_updated_at: opt_text(row, "containers", "server_updated_at")?,
-    })
+    let mut r = super::RowReader::new(row, "containers");
+    let rec = ContainerRecord {
+        id: r.req_text("id"),
+        organization_id: r.req_text("organization_id"),
+        parent_id: r.opt_text("parent_id"),
+        metadata_document_id: r.opt_text("metadata_document_id"),
+        system_slot: r.opt_text("system_slot"),
+        display_name: r.opt_text("display_name"),
+        icon: r.opt_text("icon"),
+        effective_access_level: r.req_text("effective_access_level"),
+        root_lane_member: r.req_bool("root_lane_member"),
+        local_created_at: r.req_text("local_created_at"),
+        local_updated_at: r.req_text("local_updated_at"),
+        server_created_at: r.opt_text("server_created_at"),
+        server_updated_at: r.opt_text("server_updated_at"),
+    };
+    r.finish(rec)
 }
 
 const SELECT_CONTAINER_COLS: &str = "id, organization_id, parent_id, metadata_document_id, \
@@ -197,9 +196,9 @@ pub fn list_child_containers<S: StoragePort + ?Sized>(
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn list_synced_containers_below<S: StoragePort + ?Sized>(
     storage: &mut S,
-    ids: &BTreeSet<String>,
+    ids: &StringSet,
 ) -> Result<Vec<String>, RepoError> {
-    let mut below = BTreeSet::new();
+    let mut below = StringSet::new();
     for id in ids {
         let res = exec_sql(
             storage,

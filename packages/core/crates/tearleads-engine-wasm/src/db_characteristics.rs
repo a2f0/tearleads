@@ -2,9 +2,8 @@
 //! (`getDatabaseCharacteristics`) and Protobuf (`GetDatabaseCharacteristics`)
 //! handlers.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_core::canonical::StringSet;
 
 use crate::commands_queries::sql_u64;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -53,7 +52,7 @@ pub(crate) fn collect_database_characteristics<H: EngineHostCallbacks>(
         })
         .map_err(crate::cmd_errors::repo_err)?;
 
-    let mut shadow_names = BTreeSet::new();
+    let mut shadow_names = StringSet::new();
     let mut regular_names = Vec::with_capacity(catalog.rows.len());
     for row in &catalog.rows {
         let Some(SqlValue::Text(name)) = row.columns.get("name") else {

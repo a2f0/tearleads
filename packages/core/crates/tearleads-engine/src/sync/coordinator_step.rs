@@ -1,8 +1,6 @@
 //! Step-driven lifecycle, client-construction, refusal, and lane-parking
 //! helpers for [`super::coordinator::SyncEngine`].
 
-use std::collections::BTreeSet;
-
 use crate::blobs::BlobStorePort;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketFrame,
@@ -12,6 +10,7 @@ use tearleads_client::repos::documents::{
     find_document_by_server_id, list_document_container_links,
 };
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::coordinator::{SyncEngine, SyncEngineDeps};
@@ -139,7 +138,7 @@ impl SyncEngine {
 
     /// Removes any queued or parked `ContainerParent`/`ContainerDocuments` lanes
     /// targeting any container ID in `deleted_ids`.
-    pub fn drop_container_lanes(&mut self, deleted_ids: &BTreeSet<String>) {
+    pub fn drop_container_lanes(&mut self, deleted_ids: &StringSet) {
         self.scheduler.cancel_container_lanes(deleted_ids);
         self.forget_cancelled_lane_failures();
         self.pause_gate.retain_parked(|_, kind| match kind {
@@ -186,7 +185,7 @@ impl SyncEngine {
         if let Some(blocked) = self.pause_gate_fast_path() {
             return Ok(blocked);
         }
-        let mut linked = tearleads_core::canonical::collect_btree_set(
+        let mut linked = tearleads_core::canonical::StringSet::from_iter(
             list_document_container_links(storage, local_id)?,
         );
         if document_id != local_id {

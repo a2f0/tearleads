@@ -280,7 +280,7 @@ fn remove_attachments_no_commit(doc: &LoroDoc, slot_ids: &[String]) -> Result<bo
     if slot_ids.is_empty() {
         return Ok(false);
     }
-    let existing = tearleads_core::canonical::collect_btree_set(
+    let existing = tearleads_core::canonical::StringSet::from_iter(
         list_document_attachments(doc)
             .into_iter()
             .map(|a| a.slot_id),

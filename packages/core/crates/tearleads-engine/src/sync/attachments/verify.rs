@@ -2,7 +2,7 @@
 //! target projections, and signed blob `WriteHeader`s (`attachmentBindingVerification.ts`
 //! + `blobWriteHeaderVerification.ts` + `blobWriteAuthorizationAnchor.ts`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::document::access::{AttachmentEventInput, verify_attachment_event};
 use tearleads_core::keying::document::header::{WriteHeaderInput, verify_write_header};
@@ -50,18 +50,18 @@ impl VerifiedBlobKekProjection {
     /// object expected by `tearleads_core::keying::document::header::verify_write_header`.
     #[must_use]
     pub fn to_evidence_json(&self) -> Value {
-        json!({
-            "blobId": self.blob_id,
-            "organizationId": self.organization_id,
-            "activeBindings": self.active_binding_ids.len(),
-            "activeBindingIds": self.active_binding_ids,
-            "documentManifestHashes": self.document_manifest_hashes,
-            "linkedContainerManifestHashes": self.linked_container_manifest_hashes,
-            "linkedContainerKeyEpochIds": self.linked_container_key_epoch_ids,
-            "targets": self.targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
-            "blobKeyTargetHash": self.blob_key_target_hash,
-            "blobAccessManifestHash": self.blob_access_manifest_hash,
-        })
+        crate::json_obj! {
+                    "blobId": &self.blob_id,
+                    "organizationId": &self.organization_id,
+                    "activeBindings": self.active_binding_ids.len(),
+                    "activeBindingIds": &self.active_binding_ids,
+                    "documentManifestHashes": &self.document_manifest_hashes,
+                    "linkedContainerManifestHashes": &self.linked_container_manifest_hashes,
+                    "linkedContainerKeyEpochIds": &self.linked_container_key_epoch_ids,
+                    "targets": self.targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
+                    "blobKeyTargetHash": &self.blob_key_target_hash,
+                    "blobAccessManifestHash": &self.blob_access_manifest_hash,
+        }
     }
 }
 
@@ -108,16 +108,16 @@ pub fn verify_blob_kek_targets_projection(
         ));
     }
     assert_target_sets_match(&targets, &linked_cm, &linked_ke)?;
-    let manifest_json = json!({
+    let manifest_json = crate::json_obj! {
         "version": 1,
         "blobId": blob_id,
         "organizationId": organization_id,
-        "activeBindingIds": active_binding_ids,
-        "documentManifestHashes": document_manifest_hashes,
-        "linkedContainerManifestHashes": linked_cm,
-        "linkedContainerKeyEpochIds": linked_ke,
+        "activeBindingIds": &active_binding_ids,
+        "documentManifestHashes": &document_manifest_hashes,
+        "linkedContainerManifestHashes": &linked_cm,
+        "linkedContainerKeyEpochIds": &linked_ke,
         "blobKeyTargetHash": claimed_target_hash,
-    });
+    };
     if compute_blob_access_manifest_hash(&manifest_json)? != claimed_manifest_hash {
         return Err(SyncError::crypto(
             "blobKekTargets blobAccessManifestHash mismatch",
@@ -173,18 +173,18 @@ fn assert_target_sets_match(
     linked_cm: &[String],
     linked_ke: &[String],
 ) -> Result<(), SyncError> {
-    let expected_cm: std::collections::BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(
+    let expected_cm: tearleads_core::canonical::StringSet =
+        tearleads_core::canonical::StringSet::from_iter(
             targets.iter().map(|t| t.container_manifest_hash.clone()),
         );
-    let actual_cm: std::collections::BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(linked_cm.iter().cloned());
-    let expected_ke: std::collections::BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(
+    let actual_cm: tearleads_core::canonical::StringSet =
+        tearleads_core::canonical::StringSet::from_iter(linked_cm.iter().cloned());
+    let expected_ke: tearleads_core::canonical::StringSet =
+        tearleads_core::canonical::StringSet::from_iter(
             targets.iter().map(|t| t.container_key_epoch_id.clone()),
         );
-    let actual_ke: std::collections::BTreeSet<String> =
-        tearleads_core::canonical::collect_btree_set(linked_ke.iter().cloned());
+    let actual_ke: tearleads_core::canonical::StringSet =
+        tearleads_core::canonical::StringSet::from_iter(linked_ke.iter().cloned());
     if expected_cm != actual_cm || expected_ke != actual_ke {
         return Err(SyncError::crypto(
             "blobKekTargets container manifest/KEK sets are inconsistent",
@@ -283,18 +283,18 @@ fn verify_signed_attachment_bind_event(
     let doc_manifest = doc_auth_json
         .get("documentManifest")
         .ok_or_else(|| SyncError::crypto("missing verified documentManifest"))?;
-    let evi_json = json!({
-        "kind": "attachment.bind",
-        "documentManifest": doc_manifest,
-        "historical": input.document_authorization.historical,
-        "expected": {
-            "bindingId": input.binding_id,
-            "blobId": input.blob_id,
-            "documentId": input.document_id,
-            "documentManifestHash": input.document_manifest_hash,
-            "previousBindingId": input.previous_binding_id,
-        },
-    });
+    let evi_json = crate::json_obj! {
+            "kind": "attachment.bind",
+            "documentManifest": doc_manifest,
+            "historical": input.document_authorization.historical,
+            "expected": crate::json_obj! {
+                "bindingId": input.binding_id,
+                "blobId": input.blob_id,
+                "documentId": input.document_id,
+                "documentManifestHash": input.document_manifest_hash,
+                "previousBindingId": input.previous_binding_id,
+    },
+    };
     let (event_art, body_art, evi_art, paths_art, undef_art) = (
         artifact_from_json(event)?,
         artifact_from_json(body)?,
@@ -371,20 +371,20 @@ fn verify_signed_blob_write_header(
         None,
     )?;
     assert_write_header_deps_anchored(&doc_auth_json, input.write_header, &anchored_targets)?;
-    let blob_auth_json = json!({
-        "blobKekTargets": write_targets.to_evidence_json(),
-    });
-    let evi_json = json!({
-        "expectedAccessManifestHash": write_targets.blob_access_manifest_hash,
-        "expectedTargetHash": write_targets.blob_key_target_hash,
-        "expectedObject": {
-            "objectKind": "blob",
-            "objectId": input.blob_id,
-            "organizationId": input.organization_id,
-        },
-        "historical": input.document_authorization.historical,
-        "blobAuthorization": blob_auth_json,
-    });
+    let blob_auth_json = crate::json_obj! {
+            "blobKekTargets": write_targets.to_evidence_json(),
+    };
+    let evi_json = crate::json_obj! {
+            "expectedAccessManifestHash": &write_targets.blob_access_manifest_hash,
+            "expectedTargetHash": &write_targets.blob_key_target_hash,
+            "expectedObject": crate::json_obj! {
+                "objectKind": "blob",
+                "objectId": input.blob_id,
+                "organizationId": input.organization_id,
+    },
+            "historical": input.document_authorization.historical,
+            "blobAuthorization": blob_auth_json,
+    };
     let (hdr_art, evi_art, paths_art, undef_art) = (
         artifact_from_json(input.write_header)?,
         artifact_from_json(&evi_json)?,

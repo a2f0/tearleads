@@ -1,7 +1,7 @@
 //! ML-DSA-87 signing for `attachment.bind`, `attachment.detach`, and blob
 //! `WriteHeader`s matching `packages/client-sdk/src/data/blobs/attachments/events.ts`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::parse_canonical_json;
 use tearleads_core::hash::sha256_bytes;
@@ -84,15 +84,15 @@ pub fn sign_blob_attachment_bind_event<R: RngPort + ?Sized>(
     input: &AttachmentEventSignInput<'_>,
     expected_binding_id: Option<&str>,
 ) -> Result<SignedAttachmentAccessEvent, SyncError> {
-    let body_json = json!({
-        "eventType": "attachment.bind",
-        "bindingId": input.binding_id,
-        "blobId": input.blob_id,
-        "documentId": input.document_id,
-        "slotId": input.slot_id,
-        "expectedBindingId": expected_binding_id,
-        "documentManifestHash": input.document_manifest_hash,
-    });
+    let body_json = crate::json_obj! {
+            "eventType": "attachment.bind",
+            "bindingId": input.binding_id,
+            "blobId": input.blob_id,
+            "documentId": input.document_id,
+            "slotId": input.slot_id,
+            "expectedBindingId": expected_binding_id,
+            "documentManifestHash": input.document_manifest_hash,
+    };
     sign_attachment_event_with_body(rng, signer, input, "attachment.bind", body_json)
 }
 
@@ -105,14 +105,14 @@ pub fn sign_blob_attachment_detach_event<R: RngPort + ?Sized>(
     signer: &AttachmentEventSigner<'_>,
     input: &AttachmentEventSignInput<'_>,
 ) -> Result<SignedAttachmentAccessEvent, SyncError> {
-    let body_json = json!({
-        "eventType": "attachment.detach",
-        "bindingId": input.binding_id,
-        "blobId": input.blob_id,
-        "documentId": input.document_id,
-        "slotId": input.slot_id,
-        "documentManifestHash": input.document_manifest_hash,
-    });
+    let body_json = crate::json_obj! {
+            "eventType": "attachment.detach",
+            "bindingId": input.binding_id,
+            "blobId": input.blob_id,
+            "documentId": input.document_id,
+            "slotId": input.slot_id,
+            "documentManifestHash": input.document_manifest_hash,
+    };
     sign_attachment_event_with_body(rng, signer, input, "attachment.detach", body_json)
 }
 
@@ -135,21 +135,21 @@ fn sign_attachment_event_with_body<R: RngPort + ?Sized>(
     tearleads_core::canonical::sort_stable(&mut deps);
     deps.dedup();
     let signer_fp = hex_lower(&sha256_bytes(signer.signer_public_key));
-    let unsigned_json = json!({
-        "version": 1,
-        "eventId": input.event_id,
-        "eventType": event_type,
-        "objectKind": "blob",
-        "objectId": input.blob_id,
-        "organizationId": input.organization_id,
-        "previousManifestHash": Value::Null,
-        "dependencyManifestHashes": deps,
-        "bodyHash": body_hash,
-        "signerUserId": signer.signer_user_id,
-        "signerDeviceId": signer.signer_device_id,
-        "signerKeyFingerprint": signer_fp,
-        "signedAt": input.signed_at,
-    });
+    let unsigned_json = crate::json_obj! {
+            "version": 1,
+            "eventId": input.event_id,
+            "eventType": event_type,
+            "objectKind": "blob",
+            "objectId": input.blob_id,
+            "organizationId": input.organization_id,
+            "previousManifestHash": Value::Null,
+            "dependencyManifestHashes": deps,
+            "bodyHash": body_hash,
+            "signerUserId": signer.signer_user_id,
+            "signerDeviceId": signer.signer_device_id,
+            "signerKeyFingerprint": signer_fp,
+            "signedAt": input.signed_at,
+    };
     let unsigned_art = artifact_from_json(&unsigned_json)?;
     let signing_bytes = read_artifact(Some(&unsigned_art), "unsignedAccessEvent", |val| {
         let unsigned = UnsignedAccessEvent::normalize(val)?;

@@ -2,8 +2,6 @@
 //! (`idsOnly: true` with full-listing fallback) and local container/document
 //! effective-access reconciliation.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_access::{
     RootAccessReconcileOutcome, normalize_effective_access_level,
@@ -14,7 +12,7 @@ use tearleads_client::repos::containers::{
     has_unsynced_container_structural_intent,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::containers::container_roles::is_listed_role_known;
@@ -79,7 +77,7 @@ pub const ROOT_MEMBERSHIP_FULL_LANE_ID: &str = "root:membership-full";
 pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
     storage: &mut S,
     item: &ContainerParentIdItemWire,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     attempted_fenced_generations: &StringMap<i64>,
 ) -> Result<bool, RepoError> {
     if paused_org_ids.contains(&item.organization_id) {
@@ -186,7 +184,7 @@ pub struct RootMembershipSweep {
     /// Live root IDs observed across `idsOnly`, fallback, and paired delta
     /// pages; intentionally retained across `start_fallback()` so later delta
     /// pages never quarantine a directly granted child observed before fallback.
-    preserved_live_ids: BTreeSet<String>,
+    preserved_live_ids: StringSet,
     phase: RootMembershipSweepPhase,
     pages_fetched: usize,
 }
@@ -242,7 +240,7 @@ impl RootMembershipSweep {
         &mut self,
         storage: &mut S,
         items: &[ContainerParentIdItemWire],
-        paused_org_ids: &BTreeSet<String>,
+        paused_org_ids: &StringSet,
         attempted_fenced_generations: &StringMap<i64>,
     ) -> Result<bool, SyncError> {
         validate_root_ids_page_items(items)?;
@@ -327,7 +325,7 @@ impl RootMembershipSweep {
     pub fn finish_and_reconcile<S: StoragePort + ?Sized>(
         self,
         storage: &mut S,
-        paused_org_ids: &BTreeSet<String>,
+        paused_org_ids: &StringSet,
         revalidation_revision: &str,
         now_iso: &str,
     ) -> Result<Option<RootSweepReconcileOutcome>, RepoError> {

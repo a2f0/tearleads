@@ -1,9 +1,8 @@
 //! Container-grant target expansion and ancestor-first sorting for group
 //! policy rematerialization batches.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::mutations::ancestor_projection;
 
@@ -18,8 +17,8 @@ pub(crate) fn expand_and_sort_grant_targets<'a>(
     target: &GrantBatchTarget<'a>,
     state: &mut RematBatchState,
 ) -> Result<Vec<(usize, String, GrantTargetOp<'a>)>, SyncError> {
-    let mut rotating: BTreeSet<String> = state.rotated_container_ids.clone();
-    let mut scheduled: BTreeSet<String> = BTreeSet::new();
+    let mut rotating: StringSet = state.rotated_container_ids.clone();
+    let mut scheduled: StringSet = StringSet::new();
     let mut targets: Vec<(usize, String, GrantTargetOp<'a>)> =
         Vec::with_capacity(target.grants.len());
     for g in target.grants {

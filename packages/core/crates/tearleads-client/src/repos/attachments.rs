@@ -4,8 +4,8 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{
-    RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_bool, req_i64,
-    req_text, run_in_savepoint,
+    RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_i64, req_text,
+    run_in_savepoint,
 };
 
 /// Multipart stage parameters attached to a staged pending attachment upload
@@ -216,18 +216,20 @@ pub fn list_pending_attachments<S: StoragePort + ?Sized>(
     res.rows
         .iter()
         .map(|row| {
-            Ok(PendingAttachmentRecord {
-                local_id: req_text(row, "document_pending_attachments", "local_id")?,
-                slot_id: req_text(row, "document_pending_attachments", "slot_id")?,
-                name: req_text(row, "document_pending_attachments", "name")?,
-                mime_type: opt_text(row, "document_pending_attachments", "mime_type")?,
-                storage_key: req_text(row, "document_pending_attachments", "storage_key")?,
-                byte_length: req_i64(row, "document_pending_attachments", "byte_length")?,
-                content_sha256: req_text(row, "document_pending_attachments", "content_sha256")?,
-                created_at: req_text(row, "document_pending_attachments", "created_at")?,
-                requeued: req_bool(row, "document_pending_attachments", "requeued")?,
-                upload: decode_staged_upload(row)?,
-            })
+            let mut r = super::RowReader::new(row, "document_pending_attachments");
+            let rec = PendingAttachmentRecord {
+                local_id: r.req_text("local_id"),
+                slot_id: r.req_text("slot_id"),
+                name: r.req_text("name"),
+                mime_type: r.opt_text("mime_type"),
+                storage_key: r.req_text("storage_key"),
+                byte_length: r.req_i64("byte_length"),
+                content_sha256: r.req_text("content_sha256"),
+                created_at: r.req_text("created_at"),
+                requeued: r.req_bool("requeued"),
+                upload: r.take_or(|| decode_staged_upload(row), None),
+            };
+            r.finish(rec)
         })
         .collect()
 }

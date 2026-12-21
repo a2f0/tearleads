@@ -1,14 +1,13 @@
 //! SQLite snapshot export, device-local table filtering, and atomic SQLite
 //! schema/data replacement during `.tbu` v19 backup restore.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::backup::table::{
     BackupIndex, BackupRow, BackupSqlValue, BackupTable, is_security_anchor_table_name,
     merge_security_anchor_indexes,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
 use tearleads_client::schema::{ensure_all_client_tables, run_local_repairs};
+use tearleads_core::canonical::StringSet;
 
 use super::EngineBackupError;
 pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_security_anchors};
@@ -168,7 +167,7 @@ fn list_user_indexes<S: StoragePort + ?Sized>(
 }
 
 fn filter_regular_tables(all: &[UserTableDef]) -> Vec<UserTableDef> {
-    let mut shadows = BTreeSet::new();
+    let mut shadows = StringSet::new();
     for table in all {
         if is_virtual_table_sql(&table.sql) {
             let lower = table.name.to_ascii_lowercase();
@@ -253,7 +252,7 @@ pub fn read_backup_database<S: StoragePort + ?Sized>(
 ) -> Result<BackupDatabaseSnapshot, EngineBackupError> {
     let all_tables = list_user_tables(storage)?;
     let regular = filter_regular_tables(&all_tables);
-    let regular_lower = tearleads_core::canonical::collect_btree_set(
+    let regular_lower = tearleads_core::canonical::StringSet::from_iter(
         regular.iter().map(|t| t.name.to_ascii_lowercase()),
     );
     let indexes: Vec<BackupIndex> = list_user_indexes(storage)?
@@ -407,7 +406,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
             .collect();
         let current_regular = filter_regular_tables(&all_current);
         let current_names: Vec<String> = current_regular.iter().map(|t| t.name.clone()).collect();
-        let current_lower = tearleads_core::canonical::collect_btree_set(
+        let current_lower = tearleads_core::canonical::StringSet::from_iter(
             current_regular.iter().map(|t| t.name.to_ascii_lowercase()),
         );
         let mut current_anchors = Vec::new();

@@ -8,7 +8,7 @@ use crate::sync::SyncError;
 const INVALID_JSON: &str = "invalid JSON response body";
 
 pub(in crate::sync) fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {
-    serde_json::from_slice(body)
+    crate::json_build::parse_json_slice(body)
         .map_err(|err| SyncError::Protocol(format!("{INVALID_JSON}: {err}")))
 }
 

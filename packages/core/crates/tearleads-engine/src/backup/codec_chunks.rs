@@ -1,7 +1,7 @@
 //! Chunk framing and JSON serialization helpers for
 //! [`super::codec`].
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tearleads_client::backup::header::{
     BACKUP_HEADER_SIZE, BACKUP_IV_BYTES, build_backup_chunk_aad, derive_backup_chunk_iv,
     encode_backup_chunk_header,
@@ -140,37 +140,37 @@ pub(super) fn write_manifest_and_schema<C: BulkCryptoPort + ?Sized, W: BackupByt
     tables: &[BackupTable],
     indexes: &[BackupIndex],
 ) -> Result<(), EngineBackupError> {
-    let manifest_json = json!({
-        "createdAt": manifest.created_at,
-        "format": manifest.format,
-        "missingBlobStorageKeys": manifest.missing_blob_storage_keys,
-        "source": {
-            "databaseId": manifest.source.database_id,
-            "signingFingerprint": manifest.source.signing_fingerprint,
-            "userAgent": manifest.source.user_agent,
-        },
-        "summary": {
-            "blobBytes": manifest.summary.blob_bytes,
-            "blobCount": manifest.summary.blob_count,
-            "missingBlobCount": manifest.summary.missing_blob_count,
-            "rowCount": manifest.summary.row_count,
-            "tableCount": manifest.summary.table_count,
-        },
-        "version": manifest.version,
-    });
+    let manifest_json = crate::json_obj! {
+            "createdAt": &manifest.created_at,
+            "format": &manifest.format,
+            "missingBlobStorageKeys": &manifest.missing_blob_storage_keys,
+            "source": crate::json_obj! {
+                "databaseId": &manifest.source.database_id,
+                "signingFingerprint": &manifest.source.signing_fingerprint,
+                "userAgent": &manifest.source.user_agent,
+    },
+            "summary": crate::json_obj! {
+                "blobBytes": manifest.summary.blob_bytes,
+                "blobCount": manifest.summary.blob_count,
+                "missingBlobCount": manifest.summary.missing_blob_count,
+                "rowCount": manifest.summary.row_count,
+                "tableCount": manifest.summary.table_count,
+    },
+            "version": manifest.version,
+    };
     enc.write_json_chunk(BACKUP_CHUNK_MANIFEST, &manifest_json)?;
 
     let schema_tables: Vec<Value> = tables
         .iter()
-        .map(|t| json!({ "columns": t.columns, "name": t.name, "sql": t.sql }))
+        .map(|t| crate::json_obj! { "columns": &t.columns, "name": &t.name, "sql": &t.sql })
         .collect();
     let schema_indexes: Vec<Value> = indexes
         .iter()
-        .map(|i| json!({ "name": i.name, "sql": i.sql, "tableName": i.table_name }))
+        .map(|i| crate::json_obj! { "name": &i.name, "sql": &i.sql, "tableName": &i.table_name })
         .collect();
     enc.write_json_chunk(
         BACKUP_CHUNK_SCHEMA,
-        &json!({ "indexes": schema_indexes, "tables": schema_tables }),
+        &crate::json_obj! { "indexes": schema_indexes, "tables": schema_tables },
     )
 }
 
@@ -199,7 +199,7 @@ pub(super) fn write_table_row_chunks<C: BulkCryptoPort + ?Sized, W: BackupByteSi
             if !batch.is_empty() && estimated + row_bytes > BACKUP_TARGET_TABLE_ROWS_CHUNK_BYTES {
                 enc.write_json_chunk(
                     BACKUP_CHUNK_TABLE_ROWS,
-                    &json!({ "rows": batch, "tableName": table.name }),
+                    &crate::json_obj! { "rows": batch, "tableName": &table.name },
                 )?;
                 batch = Vec::new();
                 estimated = 64 + table.name.len();
@@ -210,7 +210,7 @@ pub(super) fn write_table_row_chunks<C: BulkCryptoPort + ?Sized, W: BackupByteSi
         if !batch.is_empty() {
             enc.write_json_chunk(
                 BACKUP_CHUNK_TABLE_ROWS,
-                &json!({ "rows": batch, "tableName": table.name }),
+                &crate::json_obj! { "rows": batch, "tableName": &table.name },
             )?;
         }
     }
@@ -252,13 +252,13 @@ pub(super) fn write_single_blob_part_chunks<
                 "Backup blob source returned fewer bytes than expected.".to_owned(),
             )));
         }
-        let part_header = serde_json::to_vec(&json!({
-            "byteLength": byte_length,
-            "partByteLength": part_bytes.len(),
-            "partIndex": part_index,
-            "storageKey": storage_key,
-            "totalParts": total_parts,
-        }))
+        let part_header = serde_json::to_vec(&crate::json_obj! {
+                    "byteLength": byte_length,
+                    "partByteLength": part_bytes.len(),
+                    "partIndex": part_index,
+                    "storageKey": storage_key,
+                    "totalParts": total_parts,
+        })
         .map_err(|e| EngineBackupError::InvalidArchive(e.to_string()))?;
         let header_len = u32::try_from(part_header.len()).map_err(|_| {
             EngineBackupError::InvalidArchive("Blob part header too large.".to_owned())

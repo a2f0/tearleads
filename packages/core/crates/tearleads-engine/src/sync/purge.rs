@@ -5,7 +5,7 @@
 //! Aligned with `formal/tla/backup-restore/TerminalAnchors.tla`
 //! (`PurgePinsNeverChange`, `CheckpointsNeverRegress`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::calendar::delete_document_calendar;
@@ -414,16 +414,16 @@ fn verify_purge_proof_cryptography(
     })??;
 
     // 2. Verify purge body, single-container link set, path contiguity, and admin authority.
-    let evidence = json!({
-        "event": { "eventHash": purge_event_hash, "event": extracted.raw_event },
-        "documentManifest": {
+    let evidence = crate::json_obj! {
+        "event": crate::json_obj! { "eventHash": &purge_event_hash, "event": extracted.raw_event },
+        "documentManifest": crate::json_obj! {
             "manifestHash": extracted.doc_manifest_hash,
             "state": extracted.doc_state,
         },
         "authorizingContainerPath": verified_authorizing_container_path,
         "expectedDocumentId": expected_document_id,
         "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
-    });
+    };
     let purge_evidence_art = artifact_from_json(&evidence)?;
     read_artifacts(
         [

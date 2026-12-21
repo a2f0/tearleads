@@ -1,11 +1,9 @@
 //! The containers a group commit has to rewrite: which grants they come from,
 //! and every group policy and key their new key wraps are built with.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::{StringMap, collect_btree_set};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::group_commit::{GroupCommitChange, GroupCommitInput};
 use super::group_commit_directory::add_directory_groups;
@@ -45,7 +43,7 @@ pub struct GrantedContainers {
     pub revoked_container_id: Option<String>,
     /// The containers that the commit leaves out if they were deleted: those that a
     /// group could open before it, except the one it is about.
-    pub may_be_deleted: BTreeSet<String>,
+    pub may_be_deleted: StringSet,
     /// The committed group as it stands before the commit. The server applies the
     /// enrolment first, so its containers still name this head.
     pub group_before_commit: GroupPrincipalPolicyRef,
@@ -136,7 +134,7 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
     }
     let current = std::iter::once(group).chain(enrolled);
     let granted = current.flat_map(|successor| &successor.current.snapshot.grants);
-    let mut may_be_deleted = collect_btree_set(granted.map(|grant| grant.container_id.clone()));
+    let mut may_be_deleted = StringSet::from_iter(granted.map(|grant| grant.container_id.clone()));
     if let GroupCommitChange::SetGrant(PrincipalGrantEntry { container_id, .. })
     | GroupCommitChange::RevokeGrant { container_id } = change
     {

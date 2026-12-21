@@ -6,8 +6,6 @@
 //! woken moves from fresh moves, moves put aside with backoff, and cancelled
 //! moves.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -21,6 +19,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     LocalSyncNoticeRecord, WOKEN_REFUSED_MOVE_HOLD_KIND, list_local_intents_by_lane_status_bounded,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::containers_wire::ContainerSummaryWire;
@@ -416,7 +415,7 @@ pub(super) fn wake_if_listed_elsewhere<S: StoragePort + ?Sized>(
 fn may_move_folder<S: StoragePort + ?Sized>(
     tx: &mut S,
     intent: &LocalIntentRecord,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
 ) -> Result<bool, RepoError> {
     let mut level = |id: &str| -> Result<Option<&'static str>, RepoError> {
         Ok(get_container(tx, id)?
@@ -430,7 +429,7 @@ fn may_move_folder<S: StoragePort + ?Sized>(
 /// The parked moves that this device's levels do not allow at present.
 pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
     tx: &mut S,
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
     let mut waiting = Vec::new();
     for intent in list_parked_refused_folder_moves(tx)? {
@@ -447,7 +446,7 @@ pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
 pub(super) fn wake_for_restored_access<S: StoragePort + ?Sized>(
     tx: &mut S,
     waiting: &[LocalIntentRecord],
-    paused_org_ids: &BTreeSet<String>,
+    paused_org_ids: &StringSet,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     let mut woken = false;

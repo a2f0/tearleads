@@ -1,11 +1,9 @@
 //! Verified policy snapshots: parsed from a verified history, or read back from
 //! the local cache to author the next policy on top of.
 
-use std::collections::BTreeSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
-use tearleads_core::canonical::StringMap;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use zeroize::Zeroizing;
 
@@ -67,7 +65,7 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
         .as_ref()
         .and_then(|bundle| bundle.get("currentState"))
         .ok_or_else(|| SyncError::protocol("cached policy is missing its state"))?;
-    if compute_authored_policy_head(&json!({ "state": state }))? != snapshot.head {
+    if compute_authored_policy_head(&crate::json_obj! { "state": state })? != snapshot.head {
         return Err(SyncError::protocol(
             "cached policy state does not match its hash",
         ));
@@ -192,7 +190,7 @@ pub(super) fn build_group_policy_ref(
     next: Option<NextGroupPolicy<'_>>,
 ) -> GroupPrincipalPolicyRef {
     let mut historical_heads = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let bundle = summary.current_bundle.as_ref();
     let named = extract_member_identities(bundle.and_then(|it| it.get("currentProjection")));
     let (head, enc_pk, member_user_ids, member_identities) = if let Some(next) = next {

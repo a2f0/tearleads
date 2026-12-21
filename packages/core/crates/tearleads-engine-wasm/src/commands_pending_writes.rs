@@ -1,8 +1,6 @@
 //! Pending local writes inspection (`listPendingWrites`), orphaned document
 //! counting, and sync notice dismissal (`dismissLocalSyncNotice`).
 
-use std::collections::BTreeSet;
-
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
@@ -13,6 +11,7 @@ use tearleads_client::repos::intents::delete_local_sync_notice;
 use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
@@ -388,7 +387,7 @@ fn name_writes_behind<H: EngineHostCallbacks>(
         return Ok(());
     }
     let reason = || Some(code.as_str().to_owned());
-    let mut failed = BTreeSet::new();
+    let mut failed = StringSet::new();
     for row in updates {
         let holds = if row.app_kind == CONTAINER_METADATA_APP_KIND {
             refused.hold_folder_name(&row.local_id)

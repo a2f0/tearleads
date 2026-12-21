@@ -1,8 +1,7 @@
 //! Query helpers for `verified_access_manifest_bundles`.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlRow, SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::verified_manifests::{
     KEK_LEVEL_OBJECT_KIND, VerifiedAccessManifestBundle, VerifiedKekLevelHeader,
@@ -98,7 +97,7 @@ pub fn list_org_kek_level_headers<S: StoragePort + ?Sized>(
 pub fn list_recent_org_manifest_bundles<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
-    exclude_hashes: &BTreeSet<String>,
+    exclude_hashes: &StringSet,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<VerifiedAccessManifestBundle>, RepoError> {
@@ -163,7 +162,7 @@ pub fn list_recent_org_manifest_bundles<S: StoragePort + ?Sized>(
 fn list_recent_org_manifest_bundles_large_exclude<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
-    exclude_hashes: &BTreeSet<String>,
+    exclude_hashes: &StringSet,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<VerifiedAccessManifestBundle>, RepoError> {

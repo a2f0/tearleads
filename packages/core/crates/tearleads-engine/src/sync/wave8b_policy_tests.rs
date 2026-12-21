@@ -10,13 +10,12 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
 };
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -227,7 +226,7 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
     )
     .unwrap();
     let mut held = HeldProjectionCitations::default();
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
     let mut step_cached = GroupPolicyWarmupStep::for_projection(&deps, &cached.citing_folder());
     let SyncStepProgress::Done(staged) = step_cached.step(&mut deps, None, &mut warmed).unwrap()
@@ -331,7 +330,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     server.register_policy("organization", "org-1", &[&organization]);
     let org_bundle = &server.policies["/principals/organization/org-1/policy"];
     let mut held = HeldProjectionCitations::default();
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
     let mut step = GroupPolicyWarmupStep::for_projection(&deps, &custom.citing_folder());
 

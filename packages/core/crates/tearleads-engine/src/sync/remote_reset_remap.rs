@@ -2,14 +2,12 @@
 //! archived canonical self-contact `local_id` remapping for
 //! [`super::remote_reset::clear_remote_sync_state`].
 
-use std::collections::BTreeSet;
-
 use loro::{LoroDoc, LoroValue};
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::delete_document_calendar;
 use tearleads_client::repos::documents::delete_contact_projection;
 use tearleads_client::repos::search::delete_document_search_entry;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::document_write::random_uuid_v4;
@@ -39,8 +37,8 @@ pub(super) fn find_existing_replacement_container_ids<S: StoragePort + ?Sized>(
     tx: &mut S,
     replacement_organization_id: &str,
     target_ids: &[String],
-) -> Result<BTreeSet<String>, SyncError> {
-    let mut existing = BTreeSet::new();
+) -> Result<StringSet, SyncError> {
+    let mut existing = StringSet::new();
     for chunk in target_ids.chunks(200) {
         if chunk.is_empty() {
             continue;
@@ -155,7 +153,7 @@ fn read_merged_container_metadata(doc: &LoroDoc) -> MergedContainerMetadataProje
 pub(super) fn reset_metadata_rows_with_replacement<S, R>(
     tx: &mut S,
     rng: &mut R,
-    existing_replacement_container_ids: Option<&BTreeSet<String>>,
+    existing_replacement_container_ids: Option<&StringSet>,
     local_ids: &[String],
     replacement_container_ids: &StringMap<String>,
     now_iso: &str,
@@ -277,7 +275,7 @@ where
 {
     let mut merged_targets = StringMap::new();
     let derived_ids: Vec<String> =
-        tearleads_core::canonical::collect_btree_set(document_recovery_ids.values().cloned())
+        tearleads_core::canonical::StringSet::from_iter(document_recovery_ids.values().cloned())
             .into_iter()
             .collect();
     if derived_ids.is_empty() {

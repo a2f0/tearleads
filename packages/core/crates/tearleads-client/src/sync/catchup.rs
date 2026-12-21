@@ -25,8 +25,7 @@
 //! | non-idle       | turnTaken(same w)                                  | idle                                           |
 //! | any            | stopped                                            | idle                                           |
 
-use std::collections::BTreeSet;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 pub use super::catchup_phase::{
     CatchUpPhase, CatchUpPhaseEvent, listed_entry_matches_catch_up_guard, transition_catch_up_phase,
@@ -53,7 +52,7 @@ pub struct CatchUpListings {
     /// Number of acknowledgements served by this wait.
     pub acknowledgements: u64,
     /// Containers cleanly listed since the latest acknowledgement.
-    pub listed_since_container_ids: BTreeSet<String>,
+    pub listed_since_container_ids: StringSet,
     /// Per-container invalidation counter incremented on `PendingDiscovery`.
     pub pending_generations: StringMap<u64>,
 }
@@ -64,7 +63,7 @@ pub struct CatchUpPending {
     /// Shared listing-vouching bookkeeping.
     pub listings: CatchUpListings,
     /// Containers exempted from deferral (opened by user or already owed).
-    pub listed_now_container_ids: BTreeSet<String>,
+    pub listed_now_container_ids: StringSet,
 }
 
 /// Event driving [`transition_catch_up`].
@@ -222,10 +221,10 @@ fn apply_catch_up_phase(state: &CatchUpState, next_phase: CatchUpPhase) -> (Catc
                     listings: CatchUpListings {
                         wait_id,
                         acknowledgements,
-                        listed_since_container_ids: BTreeSet::new(),
+                        listed_since_container_ids: StringSet::new(),
                         pending_generations: StringMap::new(),
                     },
-                    listed_now_container_ids: BTreeSet::new(),
+                    listed_now_container_ids: StringSet::new(),
                 }),
                 true,
             ),

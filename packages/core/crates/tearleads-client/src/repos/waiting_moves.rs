@@ -4,9 +4,8 @@
 //! place, under keys that the members of that place hold. What is sent meanwhile
 //! can be read by them, also if it was written after the move.
 
-use std::collections::BTreeSet;
-
 use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::intents::CANCELLED_HOLD_KIND;
 use super::{RepoError, exec_sql, req_text};
@@ -85,9 +84,9 @@ impl OutgoingWrites {
 /// the user takes them back. Moves that are still tried are not among them.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RefusedFolderMoves {
-    moved: BTreeSet<String>,
-    below: BTreeSet<String>,
-    documents: BTreeSet<String>,
+    moved: StringSet,
+    below: StringSet,
+    documents: StringSet,
 }
 
 impl RefusedFolderMoves {
@@ -179,7 +178,7 @@ const REFUSED: &str =
 #[cfg(not(feature = "billing"))]
 const REFUSED: &str = "failure_code IS NOT NULL OR sync_status IN ('denied', 'unavailable')";
 
-fn ids<S: StoragePort + ?Sized>(storage: &mut S, sql: &str) -> Result<BTreeSet<String>, RepoError> {
+fn ids<S: StoragePort + ?Sized>(storage: &mut S, sql: &str) -> Result<StringSet, RepoError> {
     let found = exec_sql(storage, sql, Vec::new())?;
     let rows = found.rows.iter();
     rows.map(|row| req_text(row, "local_intents", "id"))

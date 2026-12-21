@@ -13,8 +13,6 @@
     clippy::too_many_lines
 )]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::checkpoints::{
@@ -22,6 +20,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -127,7 +126,7 @@ fn run_projection_step(
     );
     let mut rng = TestRng(0xA5);
     let mut held = HeldProjectionCitations::default();
-    let mut warmed = BTreeSet::new();
+    let mut warmed = StringSet::new();
     let mut step = FetchVerifiedProjectionStep::document(DOC_ID);
     let mut deps = sec_deps(&mut exec, &mut conn, None, &mut rng, &mut held);
     let req = step.step(&mut deps, None, &mut warmed).unwrap();

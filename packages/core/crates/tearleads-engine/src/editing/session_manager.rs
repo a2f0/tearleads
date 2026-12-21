@@ -268,20 +268,20 @@ impl DocumentSessionManager {
         collect_removed_attachment_slots(req.edit, &mut removed_slots);
         let previously_live_removed: Vec<String> =
             if !removed_slots.is_empty() && session.document_id().is_some() {
-                let pending_slot_ids = tearleads_core::canonical::collect_btree_set(
+                let pending_slot_ids = tearleads_core::canonical::StringSet::from_iter(
                     list_pending_attachments(storage, req.local_id)
                         .unwrap_or_default()
                         .into_iter()
                         .map(|p| p.slot_id),
                 );
-                let live_before = tearleads_core::canonical::collect_btree_set(
+                let live_before = tearleads_core::canonical::StringSet::from_iter(
                     list_document_attachments(&session.doc)
                         .into_iter()
                         .map(|s| s.slot_id),
                 );
                 removed_slots
                     .iter()
-                    .filter(|s| live_before.contains(*s) && !pending_slot_ids.contains(*s))
+                    .filter(|s| live_before.contains(s) && !pending_slot_ids.contains(s))
                     .cloned()
                     .collect()
             } else {

@@ -10,9 +10,7 @@
 //! rows on `Loaded`) or `ResumeOwed { nonce }` (cleared only when an expected
 //! nonce matches).
 
-use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 /// State of reading a scope's persisted organization sync pauses from storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +99,7 @@ pub enum OrganizationSyncPauseEvent {
     /// Loaded authoritative rows from storage (`paused` wins over stale `resume_resets`).
     Loaded {
         /// Currently paused organization IDs.
-        paused: BTreeSet<String>,
+        paused: StringSet,
         /// Organization IDs with persisted resume-reset nonces.
         resume_resets: StringMap<String>,
     },
@@ -200,7 +198,7 @@ mod tests {
 
     #[test]
     fn pause_map_keeps_paused_and_resume_owed_disjoint_and_checks_nonces() {
-        let mut paused = BTreeSet::new();
+        let mut paused = StringSet::new();
         paused.insert("org-a".to_owned());
         let mut resets = StringMap::new();
         resets.insert("org-a".to_owned(), "stale-nonce".to_owned());

@@ -342,7 +342,7 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
             resp.status
         )));
     }
-    let parsed_body = serde_json::from_slice::<Value>(&resp.body).ok();
+    let parsed_body = crate::json_build::parse_json_slice(&resp.body).ok();
     let code = parsed_body
         .as_ref()
         .and_then(|v| v.get("code"))

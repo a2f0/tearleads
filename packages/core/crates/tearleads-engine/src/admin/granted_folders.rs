@@ -9,14 +9,12 @@
 //! left out keeps the old key of the group: should it come back, it gets a new one
 //! before this device seals anything for it (`sync::folder_group_keys`).
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_synced_containers_below;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
@@ -50,7 +48,7 @@ pub fn query_folders_to_rewrite<S, H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
-    may_be_deleted: &BTreeSet<String>,
+    may_be_deleted: &StringSet,
 ) -> Result<Vec<(String, Value)>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -62,7 +60,7 @@ where
     }
     let batch = query_container_writer_projections(client, ids, false, held)?;
     let mut served = Vec::with_capacity(batch.results.len());
-    let mut deleted = BTreeSet::new();
+    let mut deleted = StringSet::new();
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
@@ -104,11 +102,11 @@ where
 
 /// Nothing has verified `projection`. That does no harm: all it can do here is stop
 /// the change.
-fn assert_not_inside(projection: &Value, deleted: &BTreeSet<String>) -> Result<(), SyncError> {
+fn assert_not_inside(projection: &Value, deleted: &StringSet) -> Result<(), SyncError> {
     let path = projection.get("path").and_then(Value::as_array);
     for level in path.into_iter().flatten() {
         let id = level.pointer("/state/containerId").and_then(Value::as_str);
-        if let Some(id) = id.filter(|id| deleted.contains(*id)) {
+        if let Some(id) = id.filter(|id| deleted.contains(id)) {
             return Err(SyncError::Protocol(format!(
                 "the server says that folder {id} was deleted, but still has a folder in it"
             )));

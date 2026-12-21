@@ -1,9 +1,7 @@
 //! The organization directory a group commit builds on, read from the cache.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::group_commit::GroupCommitInput;
 use super::policy_history_directory::directory_in;
@@ -43,9 +41,9 @@ pub struct DirectoryGroups {
     /// Each group's policy, by its ID.
     pub policies: StringMap<GroupPrincipalPolicyRef>,
     /// Everyone who is in the Admins group or once was.
-    pub administrators: BTreeSet<String>,
+    pub administrators: StringSet,
     /// The containers that the Admins group's policy lists.
-    pub admins_containers: BTreeSet<String>,
+    pub admins_containers: StringSet,
 }
 
 /// Reads every group in an organization's directory. The keys that
@@ -63,7 +61,7 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
     let (_, descriptor) = load_descriptor(storage, organization_id, state_hash)?;
     let mut policies = StringMap::new();
     add_directory_groups(storage, &descriptor, &mut policies, caller_keys)?;
-    let mut administrators = BTreeSet::new();
+    let mut administrators = StringSet::new();
     if let Some(admins) = policies.get(&descriptor.admin_group_id) {
         administrators.extend(admins.member_user_ids.iter().cloned());
         for head in &admins.historical_heads {
@@ -78,7 +76,7 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
         member_group_id: descriptor.member_group_id,
         policies,
         administrators,
-        admins_containers: tearleads_core::canonical::collect_btree_set(
+        admins_containers: tearleads_core::canonical::StringSet::from_iter(
             listed.map(|grant| grant.container_id),
         ),
     })

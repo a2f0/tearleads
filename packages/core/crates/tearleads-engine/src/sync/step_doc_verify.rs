@@ -1,11 +1,11 @@
 //! Read-only raw signed-history verification machine delegating pull/DEK/peer-warmup
 //! orchestration to [`super::step_doc_pull::DrainPullPagesStep`].
 
-use std::collections::BTreeSet;
 use std::fmt;
+use tearleads_core::canonical::StringSet;
 
 use loro::LoroDoc;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 
 use crate::crdt::{encode_base64, export_full_history_snapshot};
@@ -153,7 +153,7 @@ pub struct VerifyDocumentHistoryStepMachine {
     app_kind: String,
     local_id: String,
     document_id: String,
-    warmed_users: BTreeSet<String>,
+    warmed_users: StringSet,
     phase: VerifyPhase,
 }
 
@@ -182,7 +182,7 @@ impl VerifyDocumentHistoryStepMachine {
                 document_id.clone(),
             ))),
             document_id,
-            warmed_users: BTreeSet::new(),
+            warmed_users: StringSet::new(),
         }
     }
 
@@ -225,12 +225,12 @@ impl VerifyDocumentHistoryStepMachine {
                         SyncStepProgress::Done(_) => {
                             let scratch = sub.take_verify_scratch().unwrap_or_default();
                             if scratch.served_update_count == 0 {
-                                return Ok(SyncStepProgress::Done(json!({
-                                    "status": "unavailable",
-                                    "reason": "not_synced",
-                                    "servedUpdateCount": 0,
-                                    "voidUpdateCount": scratch.void_update_count,
-                                })));
+                                return Ok(SyncStepProgress::Done(crate::json_obj! {
+                                                                    "status": "unavailable",
+                                                                    "reason": "not_synced",
+                                                                    "servedUpdateCount": 0,
+                                                                    "voidUpdateCount": scratch.void_update_count,
+                                }));
                             }
                             let recon = reconstruct_document_from_storage(
                                 deps.storage,
@@ -245,16 +245,16 @@ impl VerifyDocumentHistoryStepMachine {
                                 .local_frontiers
                                 .iter()
                                 .map(|entry| {
-                                    json!({
+                                    crate::json_obj! {
                                         "peerId": entry.peer_id.to_string(),
                                         "counter": entry.counter,
-                                    })
+}
                                 })
                                 .collect();
                             let encoded_ranges: Vec<Value> = ranges
                                 .into_iter()
                                 .map(|r| {
-                                    json!({
+                                    crate::json_obj! {
                                         "authorityKind": r.authority_kind,
                                         "createdAt": r.created_at,
                                         "endCounter": r.end_counter,
@@ -264,29 +264,29 @@ impl VerifyDocumentHistoryStepMachine {
                                         "updateId": r.update_id,
                                         "writerKeyFingerprint": r.writer_key_fingerprint,
                                         "writerUserId": r.writer_user_id,
-                                    })
+}
                                 })
                                 .collect();
                             if comparison.matches {
-                                return Ok(SyncStepProgress::Done(json!({
-                                    "status": "verified",
-                                    "localVersion": local_version,
-                                    "ranges": encoded_ranges,
-                                    "serverAhead": comparison.server_ahead,
-                                    "servedUpdateCount": scratch.served_update_count,
-                                    "voidUpdateCount": scratch.void_update_count,
-                                })));
+                                return Ok(SyncStepProgress::Done(crate::json_obj! {
+                                                                    "status": "verified",
+                                                                    "localVersion": local_version,
+                                                                    "ranges": encoded_ranges,
+                                                                    "serverAhead": comparison.server_ahead,
+                                                                    "servedUpdateCount": scratch.served_update_count,
+                                                                    "voidUpdateCount": scratch.void_update_count,
+                                }));
                             }
                             let signed_snap = export_full_history_snapshot(&scratch.signed)?;
-                            return Ok(SyncStepProgress::Done(json!({
-                                "status": "mismatch",
-                                "localVersion": local_version,
-                                "ranges": encoded_ranges,
-                                "serverAhead": comparison.server_ahead,
-                                "servedUpdateCount": scratch.served_update_count,
-                                "voidUpdateCount": scratch.void_update_count,
-                                "signedSnapshotBase64": encode_base64(&signed_snap),
-                            })));
+                            return Ok(SyncStepProgress::Done(crate::json_obj! {
+                                                            "status": "mismatch",
+                                                            "localVersion": local_version,
+                                                            "ranges": encoded_ranges,
+                                                            "serverAhead": comparison.server_ahead,
+                                                            "servedUpdateCount": scratch.served_update_count,
+                                                            "voidUpdateCount": scratch.void_update_count,
+                                                            "signedSnapshotBase64": encode_base64(&signed_snap),
+                            }));
                         }
                     }
                 }

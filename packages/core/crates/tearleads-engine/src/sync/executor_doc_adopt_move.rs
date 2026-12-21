@@ -4,7 +4,7 @@
 //! (pure birth-manifest classification and link-delta planning live in
 //! [`super::adopt_decisions`]).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
@@ -168,7 +168,7 @@ pub(super) fn build_primed_doc_projection_from_create(
     let policy_evidence = ctr_proj
         .get("policyEvidence")
         .cloned()
-        .unwrap_or_else(|| json!({}));
+        .unwrap_or_else(|| crate::json_obj! {});
     let mut ckb = plan.request.get("contentKeyBundle")?.clone();
     if let Some(obj) = ckb.as_object_mut() {
         obj.insert(
@@ -180,22 +180,22 @@ pub(super) fn build_primed_doc_projection_from_create(
     if let Some(obj) = auth_entry.as_object_mut() {
         obj.remove("policyEvidence");
     }
-    Some(json!({
-        "documentId": plan.document_id, "organizationId": target.org_id,
-        "documentManifest": completed_manifest, "documentManifestHistory": [],
-        "documentContainerManifestHistory": [], "documentManifestContainerPaths": [ctr_path],
-        "authorizingContainerPaths": [auth_entry], "linkedContainerPublicPaths": [],
-        "contentKeyBundle": ckb, "policyEvidence": policy_evidence,
-        "documentKekTargets": {
-            "documentId": plan.document_id, "documentKeyTargetHash": plan.target_hash,
-            "linkSetManifestHash": plan.manifest_hash, "linkedContainerKeyEpochIds": [target.ctr_ke_id],
-            "linkedContainerManifestHashes": [target.ctr_mh],
-            "targets": [{
-                "containerId": container_id, "containerManifestHash": target.ctr_mh,
-                "containerKeyEpochId": target.ctr_ke_id, "containerKeyEpoch": target.ctr_ke,
-            }],
-        },
-    }))
+    Some(crate::json_obj! {
+            "documentId": &plan.document_id, "organizationId": &target.org_id,
+            "documentManifest": completed_manifest, "documentManifestHistory": crate::json_arr![],
+            "documentContainerManifestHistory": crate::json_arr![], "documentManifestContainerPaths": crate::json_arr![ctr_path],
+            "authorizingContainerPaths": crate::json_arr![auth_entry], "linkedContainerPublicPaths": crate::json_arr![],
+            "contentKeyBundle": ckb, "policyEvidence": policy_evidence,
+            "documentKekTargets": crate::json_obj! {
+                "documentId": &plan.document_id, "documentKeyTargetHash": &plan.target_hash,
+                "linkSetManifestHash": &plan.manifest_hash, "linkedContainerKeyEpochIds": crate::json_arr![&target.ctr_ke_id],
+                "linkedContainerManifestHashes": crate::json_arr![&target.ctr_mh],
+                "targets": crate::json_arr![crate::json_obj! {
+                    "containerId": container_id, "containerManifestHash": &target.ctr_mh,
+                    "containerKeyEpochId": &target.ctr_ke_id, "containerKeyEpoch": target.ctr_ke,
+    }],
+    },
+    })
 }
 
 pub(super) fn extract_adopted_manifest_meta(

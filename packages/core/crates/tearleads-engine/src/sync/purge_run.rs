@@ -1,7 +1,6 @@
 //! One run of a confirmed deletion, and what this device showed during it.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use tearleads_client::ports::StoragePort;
@@ -9,6 +8,7 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, get_document_projection, list_document_container_links,
 };
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::mutations::{collect_subtree_containers_leaf_first, local_container_content};
@@ -28,9 +28,9 @@ use super::purge_selection::PurgeSelection;
 pub struct PurgeRun {
     selection: PurgeSelection,
     places: RefCell<Vec<(usize, Arc<ExpectedPurgePlacement>)>>,
-    documents: RefCell<BTreeMap<(usize, String), Option<ShownDocument>>>,
-    sent: RefCell<BTreeMap<(usize, String), Option<bool>>>,
-    deletable: RefCell<BTreeMap<(usize, String), Option<bool>>>,
+    documents: RefCell<StringMap<Option<ShownDocument>>>,
+    sent: RefCell<StringMap<Option<bool>>>,
+    deletable: RefCell<StringMap<Option<bool>>>,
 }
 
 /// Where this device shows a document of the selection.
@@ -52,11 +52,11 @@ pub(super) struct ShownDocument {
 /// What `known` holds for this number of requests and this item, or what `read`
 /// finds now, which is remembered from then on.
 fn remembered<V: Clone>(
-    known: &RefCell<BTreeMap<(usize, String), V>>,
+    known: &RefCell<StringMap<V>>,
     (requests, item): (usize, &str),
     read: impl FnOnce() -> Result<V, SyncError>,
 ) -> Result<V, SyncError> {
-    let key = (requests, item.to_owned());
+    let key = format!("{requests}:{item}");
     if let Some(value) = known.borrow().get(&key) {
         return Ok(value.clone());
     }
@@ -72,9 +72,9 @@ impl PurgeRun {
         Self {
             selection,
             places: RefCell::new(Vec::new()),
-            documents: RefCell::new(BTreeMap::new()),
-            sent: RefCell::new(BTreeMap::new()),
-            deletable: RefCell::new(BTreeMap::new()),
+            documents: RefCell::new(StringMap::new()),
+            sent: RefCell::new(StringMap::new()),
+            deletable: RefCell::new(StringMap::new()),
         }
     }
 
@@ -177,7 +177,7 @@ impl PurgeRun {
         let PurgeSelection {
             root_id, expected, ..
         } = &self.selection;
-        let mut folders = BTreeSet::new();
+        let mut folders = StringSet::new();
         let root = get_container(storage, root_id)?;
         // A folder around the selected one can have been restored as well.
         if root.is_some_and(|root| root.parent_id.as_deref() == expected.root_parent_id())
@@ -186,7 +186,7 @@ impl PurgeRun {
             let (_, shown) = collect_subtree_containers_leaf_first(storage, root_id, false)?;
             let mut shown: Vec<String> = shown.into_iter().map(|folder| folder.id).collect();
             shown.retain(|id| expected.folders().contains(id));
-            folders = tearleads_core::canonical::collect_btree_set(shown);
+            folders = tearleads_core::canonical::StringSet::from_iter(shown);
         }
         Ok(expected.narrowed_to(folders))
     }

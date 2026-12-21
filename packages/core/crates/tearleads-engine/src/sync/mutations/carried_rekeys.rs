@@ -1,7 +1,8 @@
 //! Carried descendant rekey planning and `409 container_descendant_rekeys_required`
 //! submission (`carriedDescendantRekeys.ts` and `mutationSubmit.ts` parity).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -195,7 +196,7 @@ where
 pub(in crate::sync) fn validate_descendant_ids(
     required_ids: &[String],
 ) -> Result<Vec<String>, SyncError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = StringSet::new();
     let mut unique = Vec::with_capacity(required_ids.len());
     for id in required_ids {
         if id.is_empty() {

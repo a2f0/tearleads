@@ -2,11 +2,9 @@
 //! target resolution, container KEK + keyring history collection, prior DEK
 //! history recovery (`dek-log` fallback), and authorizing path ref builders.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
-use tearleads_core::canonical::{StringMap, compare_canonical_strings};
+use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 use zeroize::Zeroizing;
 
 use super::SyncError;
@@ -37,7 +35,7 @@ pub(super) fn resolve_verified_wrap_targets(
     doc_state: &Value,
     kek_targets: &Value,
 ) -> Result<Vec<VerifiedDocWrapTarget>, SyncError> {
-    let linked_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+    let linked_ids: StringSet = tearleads_core::canonical::StringSet::from_iter(
         doc_state
             .get("linkedContainerIds")
             .and_then(Value::as_array)
@@ -54,7 +52,7 @@ pub(super) fn resolve_verified_wrap_targets(
         .filter(|a| !a.is_empty())
         .ok_or_else(|| SyncError::protocol("documentKekTargets missing targets"))?;
     let mut out = Vec::with_capacity(server_targets.len());
-    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+    let mut seen_ids: StringSet = StringSet::new();
     for st in server_targets {
         let cid = req_field(st, "containerId", "documentKekTargets.target")?;
         if !linked_ids.contains(cid) {
@@ -114,12 +112,12 @@ pub(super) fn verified_targets(doc_projection: &Value) -> Result<Vec<Value>, Syn
                 "missing verified container head for linked {folder}"
             ))
         })?;
-        targets.push(json!({
-            "containerId": folder,
-            "containerManifestHash": manifest_hash,
-            "containerKeyEpochId": key_epoch_id,
-            "containerKeyEpoch": key_epoch,
-        }));
+        targets.push(crate::json_obj! {
+                    "containerId": folder,
+                    "containerManifestHash": manifest_hash,
+                    "containerKeyEpochId": key_epoch_id,
+                    "containerKeyEpoch": key_epoch,
+        });
     }
     Ok(targets)
 }

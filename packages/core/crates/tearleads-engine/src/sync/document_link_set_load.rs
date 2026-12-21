@@ -1,12 +1,10 @@
 //! Loads the document and the folder of a link or unlink and resolves its
 //! authorizing paths and next wrap targets.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 
 use super::SyncError;
 use super::document_link_set::DocumentLinkSetOp;
@@ -56,7 +54,7 @@ pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, Sync
             .and_then(Value::as_str)
             .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
         let mh = req_field(bundle, "manifestHash", "path bundle")?;
-        refs.push(json!({ "containerId": cid, "manifestHash": mh }));
+        refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
     }
     Ok(refs)
 }
@@ -71,7 +69,7 @@ pub(super) fn authorizing_path_refs_for_link_set(
         .and_then(Value::as_array)
         .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
     let mut all_refs = Vec::new();
-    let mut flat_hashes = BTreeSet::new();
+    let mut flat_hashes = StringSet::new();
     for auth in paths {
         let refs = container_path_refs(auth)?;
         let leaf_cid = refs

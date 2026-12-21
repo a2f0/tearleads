@@ -1,8 +1,6 @@
 //! Atomic SQLite checkpoint, device-enrollment, principal-policy, container,
 //! and document persistence after `POST /auth/register` succeeds.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
@@ -26,6 +24,7 @@ use tearleads_client::repos::principal_policy::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::device_enrollment::{RootKeyMaterial, build_enrollment_row, self_pin_root_identity};
@@ -62,7 +61,7 @@ pub(super) struct RegistrationPersistInput<'a> {
     pub(super) policies: &'a [&'a BuiltPrincipalPolicy],
     pub(super) containers: &'a [SeededContainerPersistence<'a>],
     pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
-    pub(super) committed_update_ids: &'a BTreeSet<String>,
+    pub(super) committed_update_ids: &'a StringSet,
     pub(super) commit_lsn: Option<&'a str>,
     pub(super) now_iso: &'a str,
 }
@@ -74,7 +73,7 @@ pub(super) struct OrgBootstrapPersistInput<'a> {
     pub(super) policies: &'a [&'a BuiltPrincipalPolicy],
     pub(super) containers: &'a [SeededContainerPersistence<'a>],
     pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
-    pub(super) committed_update_ids: &'a BTreeSet<String>,
+    pub(super) committed_update_ids: &'a StringSet,
     pub(super) commit_lsn: Option<&'a str>,
     pub(super) now_iso: &'a str,
     pub(super) adopt_local_tree: bool,
@@ -420,7 +419,7 @@ fn persist_seeded_doc_row<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
     doc: &BuiltSeededDocument,
-    committed_update_ids: &BTreeSet<String>,
+    committed_update_ids: &StringSet,
     commit_lsn: Option<&str>,
     now_iso: &str,
 ) -> Result<(), SyncError> {

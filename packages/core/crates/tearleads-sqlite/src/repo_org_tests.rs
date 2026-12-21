@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
+use tearleads_client::ports::StringSet;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
@@ -230,7 +229,7 @@ fn org_provisioning_pauses_and_data_usage_snapshots() {
         delete_org_provisioning_attempt(&mut db, "org-old", "user-1", Some("org-new")).unwrap()
     );
 
-    let paused: BTreeSet<String> = ["org-a".to_owned(), "org-b".to_owned()].into();
+    let paused: StringSet = ["org-a".to_owned(), "org-b".to_owned()].into();
     write_org_sync_pause_change(
         &mut db,
         &paused,
