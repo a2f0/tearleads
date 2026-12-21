@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "./apiSurface";
 import { loadCodebaseLinesHistory } from "./codebaseLines";
@@ -245,7 +247,10 @@ describe("reviews summary loader and static view", () => {
     if (summary.schemaVersion !== 2) throw new Error("expected v2 fixture");
     const row = summary.runRows[0] ?? [];
     const withRow = (replacement: unknown) =>
-      parseReviewsSummary({ ...summary, runRows: [replacement] });
+      parseReviewsSummary({
+        ...summary,
+        runRows: [replacement, ...summary.runRows.slice(1)],
+      });
     const rowWith = (index: number, value: unknown) =>
       row.map((item, i) => (i === index ? value : item));
     expect(() => withRow(row.slice(0, 8))).toThrow(/Expected 9 elements/);
@@ -264,7 +269,14 @@ describe("reviews summary loader and static view", () => {
     expect(() => withRow(rowWith(6, -5))).toThrow(/durationMs/);
     expect(() => withRow(rowWith(7, "someone"))).toThrow(/Invalid requestedBy/);
     expect(() => withRow(rowWith(8, "huge"))).toThrow(/Invalid diffBucket/);
-    expect(withRow(rowWith(6, null)).schemaVersion).toBe(2);
+    expect(
+      parseReviewsSummary({
+        ...summary,
+        runRows: summary.runRows.map((item, i) =>
+          i === 0 ? rowWith(6, null) : item,
+        ),
+      }).schemaVersion,
+    ).toBe(2);
 
     expect(() =>
       parseReviewsSummary({
@@ -272,6 +284,21 @@ describe("reviews summary loader and static view", () => {
         byRepository: [{ ...summary.byRepository[0], repo: "a2f0/private" }],
       }),
     ).toThrow(/not listed in repositories/);
+    expect(() =>
+      parseReviewsSummary({
+        ...summary,
+        byRepository: [summary.byRepository[0], summary.byRepository[0]],
+      }),
+    ).toThrow(/Duplicate repo in byRepository/);
+    expect(() =>
+      parseReviewsSummary({
+        ...summary,
+        repositories: [...summary.repositories, "a2f0/tearleads"],
+      }),
+    ).toThrow(/Duplicate repo in repositories/);
+    expect(() =>
+      parseReviewsSummary({ ...summary, runRows: summary.runRows.slice(1) }),
+    ).toThrow(/runRows has 14 rows but totals.runs is 15/);
     expect(() =>
       parseReviewsSummary({
         ...summary,
@@ -368,5 +395,35 @@ describe("reviews summary loader and static view", () => {
     expect(v1Html).not.toContain('id="reviews-filters"');
     expect(v1Html).not.toContain('id="reviews-data"');
     expect(v1Html).not.toContain('id="reviews-caller-matrix"');
+  });
+
+  test("validateReviewsSummary.ts accepts v1 and v2 fixtures and rejects a broken v2 summary", async () => {
+    const script = resolve(
+      srcDir,
+      "..",
+      "scripts",
+      "validateReviewsSummary.ts",
+    );
+    const run = (path: string) =>
+      Bun.spawnSync([process.execPath, script, path], { stderr: "pipe" });
+    expect(run(fixturePath).exitCode).toBe(0);
+    expect(run(fixtureV2Path).exitCode).toBe(0);
+    const summary = await loadReviewsSummary(fixtureV2Path);
+    if (summary.schemaVersion !== 2) throw new Error("expected v2 fixture");
+    const brokenPath = resolve(
+      mkdtempSync(join(tmpdir(), "reviews-v2-")),
+      "summary.json",
+    );
+    await Bun.write(
+      brokenPath,
+      JSON.stringify({
+        ...summary,
+        runRows: [summary.runRows[0]?.slice(0, 8)],
+      }),
+    );
+    const broken = run(brokenPath);
+    expect(broken.exitCode).toBe(1);
+    expect(broken.stderr.toString()).toContain("Expected 9 elements");
+    rmSync(dirname(brokenPath), { recursive: true, force: true });
   });
 });

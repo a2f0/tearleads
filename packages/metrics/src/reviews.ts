@@ -333,6 +333,12 @@ function parseV2(root: Record<string, unknown>): ReviewsSummary {
   const totalsObj = expectExactObject(totals, TOTALS_KEYS_V2, "totals");
   const { usage: totalsUsage } = totalsObj;
   const sections = parseReviewsV2Sections(root, shared.repositories);
+  const parsedTotals = parseTotalsObject(totalsObj);
+  if (sections.runRows.length !== parsedTotals.runs) {
+    throw new Error(
+      `runRows has ${sections.runRows.length} rows but totals.runs is ${parsedTotals.runs}`,
+    );
+  }
   return {
     schemaVersion: 2,
     generatedAt: shared.generatedAt,
@@ -340,7 +346,7 @@ function parseV2(root: Record<string, unknown>): ReviewsSummary {
     repositories: shared.repositories,
     agentToolVersionCoverage: shared.agentToolVersionCoverage,
     totals: {
-      ...parseTotalsObject(totalsObj),
+      ...parsedTotals,
       usage: parseUsage(totalsUsage, "totals.usage"),
     },
     groups: expectArray(groups, "groups").map((item, idx) => {

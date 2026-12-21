@@ -2,6 +2,7 @@
  * Small HTML building blocks shared by the Agent Reviews tab renderers.
  */
 
+import { formatReviewDuration } from "./reviewsExplorer";
 import { escapeHtml, formatNumber } from "./web";
 
 export function formatRate(numerator: number, denominator: number): string {
@@ -10,15 +11,9 @@ export function formatRate(numerator: number, denominator: number): string {
   return `${formatNumber(numerator)}/${formatNumber(denominator)} (${pct}%)`;
 }
 
+/** Run durations: the explorer's formatter, so the page has one copy. */
 export function formatDuration(ms: number | null): string {
-  if (ms === null || !Number.isFinite(ms)) return "—";
-  if (ms < 1_000) return `${Math.round(ms)} ms`;
-  const totalSec = Math.round(ms / 100) / 10;
-  if (totalSec < 60) return `${totalSec.toFixed(1)} s`;
-  const roundedSec = Math.round(totalSec);
-  const mins = Math.floor(roundedSec / 60);
-  const secs = roundedSec % 60;
-  return `${mins}m${String(secs).padStart(2, "0")}s`;
+  return formatReviewDuration(ms);
 }
 
 export function tableRow(cells: readonly string[]): string {

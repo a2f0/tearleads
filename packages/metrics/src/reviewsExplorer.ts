@@ -156,7 +156,9 @@ export function reviewerEffortTallies(
   const groups = new Map<string, ReviewsExplorerRow[]>();
   for (const row of rows) {
     const key = `${row[2]} · ${row[3]}`;
-    groups.set(key, [...(groups.get(key) ?? []), row]);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
   return [...groups.entries()]
     .map(([key, group]) => ({ key, tally: tallyReviewRunRows(group) }))

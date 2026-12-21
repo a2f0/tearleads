@@ -258,6 +258,20 @@ function parseRepositoryRow(
   };
 }
 
+function parseByRepository(
+  raw: unknown,
+  allowedRepos: ReadonlySet<string>,
+): RepositoryBreakdown[] {
+  const rows = expectArray(raw, "byRepository").map((item, idx) =>
+    parseRepositoryRow(item, idx, allowedRepos),
+  );
+  const repos = new Set(rows.map((row) => row.repo));
+  if (repos.size !== rows.length) {
+    throw new Error("Duplicate repo in byRepository");
+  }
+  return rows;
+}
+
 function parseRunRow(
   raw: unknown,
   index: number,
@@ -306,6 +320,9 @@ export function parseReviewsV2Sections(
   repositories: readonly string[],
 ): ReviewsV2Sections {
   const allowedRepos = new Set(repositories);
+  if (allowedRepos.size !== repositories.length) {
+    throw new Error("Duplicate repo in repositories");
+  }
   const {
     callerReviewerMatrix,
     byDiffSize,
@@ -319,9 +336,7 @@ export function parseReviewsV2Sections(
     byDiffSize: parseByDiffSize(byDiffSize),
     retryStats: parseRetryStats(retryStats),
     turnaround: parseTurnaround(turnaround),
-    byRepository: expectArray(byRepository, "byRepository").map((item, idx) =>
-      parseRepositoryRow(item, idx, allowedRepos),
-    ),
+    byRepository: parseByRepository(byRepository, allowedRepos),
     runRows: expectArray(runRows, "runRows").map((item, idx) =>
       parseRunRow(item, idx, repositories.length),
     ),

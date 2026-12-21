@@ -79,7 +79,7 @@ function select(field: string, label: string, options: string[]): string {
 function repoOptions(repositories: readonly string[]): string[] {
   const home = repositories.indexOf(HOME_REPO);
   const homeOptions =
-    home >= 0
+    home >= 0 && repositories.length > 1
       ? [
           option(String(home), HOME_REPO),
           option(`except:${home}`, `All public repos except ${HOME_REPO}`),
