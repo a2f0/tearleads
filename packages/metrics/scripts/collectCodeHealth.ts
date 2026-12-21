@@ -24,11 +24,13 @@ import { fileURLToPath } from "node:url";
 import {
   formatCodeHealthHistory,
   loadCodeHealthHistory,
+  parseCodeHealthHistory,
 } from "../src/codeHealth";
 import {
   type CollectCodeHealthOptions,
   parseCollectCodeHealthArgs,
   planCodeHealthDays,
+  resolveSeriesCadence,
   selectSampleTargets,
 } from "../src/codeHealthSampled";
 import {
@@ -194,17 +196,78 @@ async function readRecorded(): Promise<CodeHealthHistory | null> {
   return existsSync(outputPath) ? loadCodeHealthHistory(outputPath) : null;
 }
 
-/** Atomically writes the formatted history so an interrupted run never corrupts it. */
+/**
+ * Validates against the closed schema and writes atomically so an interrupted
+ * run or invalid label never corrupts the committed data file.
+ */
 async function saveHistory(history: CodeHealthHistory): Promise<void> {
+  const formatted = formatCodeHealthHistory(history);
+  parseCodeHealthHistory(formatted);
   await mkdir(dirname(outputPath), { recursive: true });
   const tempPath = `${outputPath}.${process.pid}.tmp`;
   try {
-    await writeFile(tempPath, formatCodeHealthHistory(history), "utf8");
+    await writeFile(tempPath, formatted, "utf8");
     await rename(tempPath, outputPath);
   } catch (error) {
     rmSync(tempPath, { force: true });
     throw error;
   }
+}
+
+function sameHistoryContent(
+  left: CodeHealthHistory | null,
+  right: CodeHealthHistory,
+): boolean {
+  if (!left) return false;
+  return (
+    formatCodeHealthHistory({ ...left, generatedAt: right.generatedAt }) ===
+    formatCodeHealthHistory(right)
+  );
+}
+
+function collectDailyReadings(
+  targets: readonly DayCommitTarget[],
+  recorded: CodeHealthHistory | null,
+  full: boolean,
+  ref: string,
+): { readonly days: CodeHealthDay[]; readonly measured: number } {
+  const { keep, pending } = planCodeHealthDays(
+    targets,
+    full ? [] : (recorded?.days ?? []),
+  );
+  console.log(
+    `Code health: ${targets.length} commit days on ${ref} (${pending.length} to measure).`,
+  );
+  const measuredDays = pending.map((target) => measureDay(target));
+  const days = [...keep, ...measuredDays].sort((a, b) =>
+    a.date.localeCompare(b.date),
+  );
+  return { days, measured: pending.length };
+}
+
+function resolveSampling(
+  options: CollectCodeHealthOptions,
+  recorded: CodeHealthHistory | null,
+) {
+  const activeAnalysis = resolveSeriesCadence(
+    options.analysis,
+    recorded?.sampling.analysis,
+    "weekly",
+  );
+  const activeFootprint = resolveSeriesCadence(
+    options.footprint,
+    recorded?.sampling.footprint,
+    "monthly",
+  );
+  return {
+    activeAnalysis,
+    activeFootprint,
+    sampling: {
+      days: "daily" as const,
+      analysis: activeAnalysis ?? recorded?.sampling.analysis ?? "weekly",
+      footprint: activeFootprint ?? recorded?.sampling.footprint ?? "monthly",
+    },
+  };
 }
 
 export async function collectCodeHealth(
@@ -215,38 +278,33 @@ export async function collectCodeHealth(
   // `--full` remeasures every measured series; a skipped series keeps its samples.
   const reuse = <T>(entries: readonly T[] | undefined): readonly T[] =>
     options.full ? [] : (entries ?? []);
-  const { keep, pending } = planCodeHealthDays(targets, reuse(recorded?.days));
-  console.log(
-    `Code health: ${targets.length} commit days on ${options.ref} (${pending.length} to measure).`,
+  const { days, measured } = collectDailyReadings(
+    targets,
+    recorded,
+    options.full,
+    options.ref,
   );
-  const measuredDays = pending.map((target) => measureDay(target));
-  const days = [...keep, ...measuredDays].sort((a, b) =>
-    a.date.localeCompare(b.date),
+  const { activeAnalysis, activeFootprint, sampling } = resolveSampling(
+    options,
+    recorded,
   );
-  const analysisCadence =
-    options.analysis ?? recorded?.sampling.analysis ?? "weekly";
-  const footprintCadence =
-    options.footprint ?? recorded?.sampling.footprint ?? "monthly";
-  let analysis: readonly AnalysisSample[] = options.analysis
-    ? reuse(recorded?.analysis)
-    : [...(recorded?.analysis ?? [])];
-  let footprint: readonly FootprintSample[] = options.footprint
-    ? reuse(recorded?.footprint)
-    : [...(recorded?.footprint ?? [])];
+  let analysis: readonly AnalysisSample[] = [...(recorded?.analysis ?? [])];
+  let footprint: readonly FootprintSample[] = [...(recorded?.footprint ?? [])];
+  let lastSaved: CodeHealthHistory | null = recorded;
 
-  const checkpoint = async (): Promise<void> => {
-    await saveHistory({
+  const checkpoint = async (): Promise<boolean> => {
+    const next: CodeHealthHistory = {
       schemaVersion: CODE_HEALTH_SCHEMA_VERSION,
       generatedAt: new Date().toISOString(),
-      sampling: {
-        days: "daily",
-        analysis: analysisCadence,
-        footprint: footprintCadence,
-      },
+      sampling,
       days,
       analysis,
       footprint,
-    });
+    };
+    if (sameHistoryContent(lastSaved, next)) return false;
+    await saveHistory(next);
+    lastSaved = next;
+    return true;
   };
 
   const runSeries = async <T extends { readonly revision: string }>(
@@ -257,28 +315,28 @@ export async function collectCodeHealth(
     update: (samples: readonly T[]) => void,
   ): Promise<void> => {
     if (!cadence) return;
-    update(
-      await collectSamples({
-        repoRoot,
-        label,
-        wanted: selectSampleTargets(targets, cadence),
-        recorded: reuse(existing),
-        measure,
-        onSample: async (samples) => {
-          update(samples);
-          await checkpoint();
-        },
-      }),
-    );
+    const samples = await collectSamples({
+      repoRoot,
+      label,
+      wanted: selectSampleTargets(targets, cadence),
+      recorded: reuse(existing),
+      measure,
+      // Under `--full`, keep the recorded series on disk until replacements finish.
+      onSample: options.full
+        ? undefined
+        : async (partial) => {
+            update(partial);
+            await checkpoint();
+          },
+    });
+    update(samples);
+    await checkpoint();
   };
 
-  if (pending.length > 0 || !recorded) {
-    await checkpoint();
-  }
-
+  if (!options.full && (measured > 0 || !recorded)) await checkpoint();
   await runSeries(
     "Code health analysis",
-    options.analysis,
+    activeAnalysis,
     recorded?.analysis,
     measureAnalysis,
     (samples) => {
@@ -287,7 +345,7 @@ export async function collectCodeHealth(
   );
   await runSeries(
     "Client footprint",
-    options.footprint,
+    activeFootprint,
     recorded?.footprint,
     measureFootprint,
     (samples) => {
@@ -295,9 +353,11 @@ export async function collectCodeHealth(
     },
   );
 
-  await checkpoint();
+  const wrote = (await checkpoint()) || lastSaved !== recorded;
   console.log(
-    `Wrote ${days.length} days, ${analysis.length} analysis and ${footprint.length} footprint samples to ${outputPath}.`,
+    wrote
+      ? `Wrote ${days.length} days, ${analysis.length} analysis and ${footprint.length} footprint samples to ${outputPath}.`
+      : `No changes (${days.length} days, ${analysis.length} analysis and ${footprint.length} footprint samples).`,
   );
 }
 

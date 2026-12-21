@@ -79,6 +79,18 @@ export function planSamples<T extends { readonly revision: string }>(
   };
 }
 
+/** Merges freshly measured samples over cached samples in `wanted` order. */
+export function mergeSampleSeries<T extends { readonly revision: string }>(
+  wanted: readonly DayCommitTarget[],
+  cached: ReadonlyMap<string, T>,
+  measured: ReadonlyMap<string, T>,
+): T[] {
+  return wanted.flatMap((target) => {
+    const sample = measured.get(target.revision) ?? cached.get(target.revision);
+    return sample ? [sample] : [];
+  });
+}
+
 function objectOf(value: unknown): Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? { ...value }
@@ -272,11 +284,24 @@ export function readToolPins(miseToml: string): {
   return { bun: pins.get("bun") ?? null, rust: pins.get("rust") ?? null };
 }
 
+/** `"recorded"` keeps the data file's cadence (or its default on a first run). */
+export type CadenceChoice = SampleCadence | "recorded" | null;
+
 export interface CollectCodeHealthOptions {
   readonly full: boolean;
   readonly ref: string;
-  readonly analysis: SampleCadence | null;
-  readonly footprint: SampleCadence | null;
+  readonly analysis: CadenceChoice;
+  readonly footprint: CadenceChoice;
+}
+
+/** Resolves a CLI cadence choice against the file's recorded cadence and default. */
+export function resolveSeriesCadence(
+  choice: CadenceChoice,
+  recorded: SampleCadence | undefined,
+  fallback: SampleCadence,
+): SampleCadence | null {
+  if (choice === null) return null;
+  return choice === "recorded" ? (recorded ?? fallback) : choice;
 }
 
 function parseCadenceArg(
@@ -298,16 +323,17 @@ function parseRefArg(value: string | undefined, flag: string): string {
  * `--full` remeasures every day and every sampled series this run collects;
  * `--ref <rev>` walks `<rev>`'s first-parent history instead of `HEAD`;
  * `--analysis <cadence>` and `--footprint <cadence>` choose sample cadences
- * (weekly analysis and monthly footprint by default); `--no-analysis` and
- * `--no-footprint` skip a series for this run, keeping its recorded samples.
+ * (inheriting the recorded file's cadence, or weekly analysis and monthly
+ * footprint on a first run); `--no-analysis` and `--no-footprint` skip a
+ * series for this run, keeping its recorded samples.
  */
 export function parseCollectCodeHealthArgs(
   args: readonly string[],
 ): CollectCodeHealthOptions {
   let full = false;
   let ref = "HEAD";
-  let analysis: SampleCadence | null = "weekly";
-  let footprint: SampleCadence | null = "monthly";
+  let analysis: CadenceChoice = "recorded";
+  let footprint: CadenceChoice = "recorded";
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--full") full = true;

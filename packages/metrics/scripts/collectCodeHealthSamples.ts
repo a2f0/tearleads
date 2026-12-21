@@ -16,6 +16,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  mergeSampleSeries,
   planSamples,
   readToolPins,
   sumByteSizes,
@@ -265,12 +266,21 @@ function globSizes(root: string, pattern: string): ByteSize[] {
     .map((path) => byteSize(join(root, path)));
 }
 
+const STALE_BUILD_DIRS = [
+  ["packages", "core", "pkg"],
+  ["packages", "app-web", "dist"],
+  ["packages", "client-sdk", "dist"],
+  ["packages", "sqlite-instance", "dist"],
+  ["packages", "app", "dist"],
+] as const;
+
 export function measureFootprint(checkout: SampleCheckout): FootprintSample {
   const { worktreeDir, target, runtime } = checkout;
   const coreDir = join(worktreeDir, "packages", "core");
   const webDist = join(worktreeDir, "packages", "app-web", "dist");
-  rmSync(join(coreDir, "pkg"), { recursive: true, force: true });
-  rmSync(webDist, { recursive: true, force: true });
+  for (const segments of STALE_BUILD_DIRS) {
+    rmSync(join(worktreeDir, ...segments), { recursive: true, force: true });
+  }
   const installed = attempt("install", target, checkout.install) !== null;
   const buildScript = (name: string) => () => {
     const script = join(coreDir, "scripts", name);
@@ -293,6 +303,12 @@ export function measureFootprint(checkout: SampleCheckout): FootprintSample {
       ),
     ) !== null;
   const sqliteFromDist = webBuilt ? globSizes(webDist, "**/sqlite3.wasm") : [];
+  const sqliteFromModules = installed
+    ? globSizes(
+        join(worktreeDir, "node_modules"),
+        "**/@sqlite.org/sqlite-wasm/**/sqlite3.wasm",
+      )
+    : [];
   return {
     date: target.date,
     revision: target.revision,
@@ -302,13 +318,7 @@ export function measureFootprint(checkout: SampleCheckout): FootprintSample {
     engineWasm: engineBuilt
       ? sizeOf(join(coreDir, "pkg", "engine", "tearleads_engine_wasm.wasm"))
       : null,
-    sqliteWasm:
-      sqliteFromDist[0] ??
-      globSizes(
-        join(worktreeDir, "node_modules"),
-        "**/@sqlite.org/sqlite-wasm/**/sqlite3.wasm",
-      )[0] ??
-      null,
+    sqliteWasm: sqliteFromDist[0] ?? sqliteFromModules[0] ?? null,
     webJs: webBuilt ? sumByteSizes(globSizes(webDist, "**/*.js")) : null,
     webCss: webBuilt ? sumByteSizes(globSizes(webDist, "**/*.css")) : null,
   };
@@ -320,7 +330,7 @@ export interface SampleSeries<T extends { readonly revision: string }> {
   readonly wanted: readonly DayCommitTarget[];
   readonly recorded: readonly T[];
   readonly measure: (checkout: SampleCheckout) => T;
-  readonly onSample?: (samples: readonly T[]) => Promise<void>;
+  readonly onSample?: ((samples: readonly T[]) => Promise<void>) | undefined;
 }
 
 export async function collectSamples<T extends { readonly revision: string }>(
@@ -331,12 +341,7 @@ export async function collectSamples<T extends { readonly revision: string }>(
     `${series.label}: ${series.wanted.length} samples (${pending.length} to measure).`,
   );
   const measured = new Map<string, T>();
-  const merge = (): T[] =>
-    series.wanted.flatMap((target) => {
-      const sample =
-        measured.get(target.revision) ?? cached.get(target.revision);
-      return sample ? [sample] : [];
-    });
+  const merge = (): T[] => mergeSampleSeries(series.wanted, cached, measured);
   if (pending.length > 0) {
     await withScratchWorktree(
       series.repoRoot,

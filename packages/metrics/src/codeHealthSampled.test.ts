@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { codeHealthDay, codeHealthHistory } from "./codeHealth.testFixtures";
 import {
   isoWeekStart,
+  mergeSampleSeries,
   parseCollectCodeHealthArgs,
   planCodeHealthDays,
   planSamples,
   readToolPins,
+  resolveSeriesCadence,
   selectSampleTargets,
   sumByteSizes,
   summarizeDependencyReport,
@@ -63,13 +65,36 @@ describe("sample selection", () => {
     ]);
   });
 
-  test("reuses samples by commit", () => {
-    const { cached, pending } = planSamples(
-      [target("2026-12-06", "a"), target("2026-12-13", "b")],
-      [{ revision: rev("a") }, { revision: rev("c") }],
-    );
+  test("reuses samples by commit and merges measured over cached in target order", () => {
+    const wanted = [target("2026-12-06", "a"), target("2026-12-13", "b")];
+    const { cached, pending } = planSamples(wanted, [
+      { revision: rev("a"), value: 1 },
+      { revision: rev("c"), value: 9 },
+    ]);
     expect([...cached.keys()]).toEqual([rev("a"), rev("c")]);
     expect(pending.map((t) => t.date)).toEqual(["2026-12-13"]);
+    const measured = new Map([
+      [rev("b"), { revision: rev("b"), value: 2 }],
+      [rev("a"), { revision: rev("a"), value: 10 }],
+    ]);
+    expect(mergeSampleSeries(wanted, cached, measured)).toEqual([
+      { revision: rev("a"), value: 10 },
+      { revision: rev("b"), value: 2 },
+    ]);
+    expect(mergeSampleSeries(wanted, cached, new Map())).toEqual([
+      { revision: rev("a"), value: 1 },
+    ]);
+  });
+
+  test("resolves CLI cadence choices against the recorded cadence and fallback", () => {
+    expect(resolveSeriesCadence("recorded", "weekly", "monthly")).toBe(
+      "weekly",
+    );
+    expect(resolveSeriesCadence("recorded", undefined, "monthly")).toBe(
+      "monthly",
+    );
+    expect(resolveSeriesCadence("monthly", "weekly", "weekly")).toBe("monthly");
+    expect(resolveSeriesCadence(null, "weekly", "monthly")).toBeNull();
   });
 });
 
@@ -185,8 +210,8 @@ describe("sampled report summaries", () => {
     expect(parseCollectCodeHealthArgs([])).toEqual({
       full: false,
       ref: "HEAD",
-      analysis: "weekly",
-      footprint: "monthly",
+      analysis: "recorded",
+      footprint: "recorded",
     });
     expect(
       parseCollectCodeHealthArgs([
@@ -244,7 +269,7 @@ describe("code health view", () => {
           date: "2026-12-21",
           revision: rev("c"),
           coreWasm: { raw: 2048, gzip: 1024 },
-          engineWasm: null,
+          engineWasm: { raw: 5_000_000, gzip: 2_350_185 },
           sqliteWasm: null,
           webJs: null,
           webCss: null,
@@ -260,6 +285,7 @@ describe("code health view", () => {
     expect(html).toContain("<code>client-sdk</code> 4");
     expect(html).toContain('id="health-footprint"');
     expect(html).toContain(">1.0 KB<");
+    expect(html).toContain(">2.24 MB<");
     expect(html).toContain("— / 3");
     expect(codeHealthSummary(history)).toBe(
       "6 tests and 2 Postgres tables as of Dec 21, 2026",

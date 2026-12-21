@@ -98,9 +98,15 @@ export function renderDependencyTable(
   );
 }
 
+function formatGzipBytes(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+    : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
 function sizeCell(size: ByteSize | null): string {
   if (!size) return `<td class="num">—</td>`;
-  return `<td class="num" title="${escapeHtml(`${formatNumber(size.raw)} bytes raw`)}">${escapeHtml(`${(size.gzip / 1024).toFixed(1)} KB`)}</td>`;
+  return `<td class="num" title="${escapeHtml(`${formatNumber(size.raw)} bytes raw`)}">${escapeHtml(formatGzipBytes(size.gzip))}</td>`;
 }
 
 export function renderFootprintTable(
