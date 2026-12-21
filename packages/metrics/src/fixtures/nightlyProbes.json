@@ -1,0 +1,302 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-21T12:00:00.000Z",
+  "repo": "a2f0/tearleads",
+  "hardware": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpuModel": "Apple M2 Pro"
+  },
+  "runs": [
+    {
+      "date": "2026-12-19",
+      "recordedAt": "2026-12-19T08:00:00.000Z",
+      "revision": "1111111111111111111111111111111111111111",
+      "status": "ok",
+      "wasmSize": {
+        "status": "ok",
+        "crypto": {
+          "rawBytes": 1240000,
+          "gzipBytes": 420000,
+          "topCrates": [
+            { "crate": "tearleads_proto::v1", "bytes": 107000 },
+            { "crate": "core", "bytes": 100000 },
+            { "crate": "alloc", "bytes": 95000 }
+          ]
+        },
+        "engine": {
+          "rawBytes": 7038000,
+          "gzipBytes": 2385000,
+          "topCrates": [
+            { "crate": "tearleads_engine", "bytes": 1820000 },
+            { "crate": "loro_internal", "bytes": 785000 },
+            { "crate": "tearleads_engine_wasm", "bytes": 558000 }
+          ]
+        }
+      },
+      "engineWorker": {
+        "status": "ok",
+        "bundleGzipBytes": 3000000,
+        "browsers": [
+          {
+            "browser": "chromium",
+            "coldOpenMigrateMs": 160,
+            "warmFtsMs": 0.8,
+            "warmCrdtMs": 0.16,
+            "warmPkMs": 0.08,
+            "writeTxMs": 15.0,
+            "wasmMemoryBytes": 10289152,
+            "jsHeapBytes": 4005972
+          },
+          {
+            "browser": "firefox",
+            "coldOpenMigrateMs": 220,
+            "warmFtsMs": 1.1,
+            "warmCrdtMs": 0.22,
+            "warmPkMs": 0.11,
+            "writeTxMs": 18.5,
+            "wasmMemoryBytes": 10289152,
+            "jsHeapBytes": null
+          },
+          {
+            "browser": "webkit",
+            "coldOpenMigrateMs": 190,
+            "warmFtsMs": 0.95,
+            "warmCrdtMs": 0.19,
+            "warmPkMs": 0.09,
+            "writeTxMs": 16.2,
+            "wasmMemoryBytes": 10289152,
+            "jsHeapBytes": null
+          }
+        ]
+      },
+      "liveSites": {
+        "status": "ok",
+        "sites": [
+          {
+            "url": "https://tearleads.com",
+            "readyMedianMs": 620,
+            "readyMinMs": 580,
+            "readyMaxMs": 690,
+            "requests": 14,
+            "transferredBytes": 310000,
+            "networkDoneMs": 605,
+            "runs": 5
+          },
+          {
+            "url": "https://app.tearleads.com",
+            "readyMedianMs": 1750,
+            "readyMinMs": 1620,
+            "readyMaxMs": 1910,
+            "requests": 5,
+            "transferredBytes": 2200000,
+            "networkDoneMs": 1690,
+            "runs": 5
+          }
+        ]
+      },
+      "inventory": {
+        "status": "ok",
+        "postgresTables": 58,
+        "postgresIndexes": 180,
+        "sqliteTables": 0,
+        "openApiOperations": 104,
+        "canaryBudgetsPassing": true,
+        "canaryBudgetViolations": 0
+      },
+      "canaries": {
+        "status": "ok",
+        "passedPhases": 12,
+        "failedPhases": 0,
+        "totalRequests": 140,
+        "totalRequestBytes": 42000,
+        "totalResponseBytes": 185000,
+        "totalStatements": 320,
+        "totalWallMs": 18500
+      }
+    },
+    {
+      "date": "2026-12-20",
+      "recordedAt": "2026-12-20T08:00:00.000Z",
+      "revision": "2222222222222222222222222222222222222222",
+      "status": "partial",
+      "wasmSize": {
+        "status": "ok",
+        "crypto": {
+          "rawBytes": 1242000,
+          "gzipBytes": 421000,
+          "topCrates": [
+            { "crate": "tearleads_proto::v1", "bytes": 107200 },
+            { "crate": "core", "bytes": 100200 },
+            { "crate": "alloc", "bytes": 95200 }
+          ]
+        },
+        "engine": {
+          "rawBytes": 7040000,
+          "gzipBytes": 2386000,
+          "topCrates": [
+            { "crate": "tearleads_engine", "bytes": 1821000 },
+            { "crate": "loro_internal", "bytes": 785500 },
+            { "crate": "tearleads_engine_wasm", "bytes": 558200 }
+          ]
+        }
+      },
+      "engineWorker": {
+        "status": "skipped",
+        "bundleGzipBytes": null,
+        "browsers": []
+      },
+      "liveSites": {
+        "status": "ok",
+        "sites": [
+          {
+            "url": "https://tearleads.com",
+            "readyMedianMs": 635,
+            "readyMinMs": 600,
+            "readyMaxMs": 700,
+            "requests": 14,
+            "transferredBytes": 312000,
+            "networkDoneMs": 620,
+            "runs": 5
+          },
+          {
+            "url": "https://app.tearleads.com",
+            "readyMedianMs": 1790,
+            "readyMinMs": 1680,
+            "readyMaxMs": 1950,
+            "requests": 5,
+            "transferredBytes": 2210000,
+            "networkDoneMs": 1710,
+            "runs": 5
+          }
+        ]
+      },
+      "inventory": {
+        "status": "ok",
+        "postgresTables": 58,
+        "postgresIndexes": 180,
+        "sqliteTables": 0,
+        "openApiOperations": 104,
+        "canaryBudgetsPassing": null,
+        "canaryBudgetViolations": null
+      },
+      "canaries": {
+        "status": "failed",
+        "passedPhases": null,
+        "failedPhases": null,
+        "totalRequests": null,
+        "totalRequestBytes": null,
+        "totalResponseBytes": null,
+        "totalStatements": null,
+        "totalWallMs": null
+      }
+    },
+    {
+      "date": "2026-12-21",
+      "recordedAt": "2026-12-21T08:00:00.000Z",
+      "revision": "3333333333333333333333333333333333333333",
+      "status": "ok",
+      "wasmSize": {
+        "status": "ok",
+        "crypto": {
+          "rawBytes": 1241000,
+          "gzipBytes": 420500,
+          "topCrates": [
+            { "crate": "tearleads_proto::v1", "bytes": 107100 },
+            { "crate": "core", "bytes": 100100 },
+            { "crate": "alloc", "bytes": 95100 }
+          ]
+        },
+        "engine": {
+          "rawBytes": 7039000,
+          "gzipBytes": 2385500,
+          "topCrates": [
+            { "crate": "tearleads_engine", "bytes": 1820500 },
+            { "crate": "loro_internal", "bytes": 785000 },
+            { "crate": "tearleads_engine_wasm", "bytes": 558100 }
+          ]
+        }
+      },
+      "engineWorker": {
+        "status": "ok",
+        "bundleGzipBytes": 3001000,
+        "browsers": [
+          {
+            "browser": "chromium",
+            "coldOpenMigrateMs": 162,
+            "warmFtsMs": 0.82,
+            "warmCrdtMs": 0.16,
+            "warmPkMs": 0.08,
+            "writeTxMs": 15.2,
+            "wasmMemoryBytes": 10289152,
+            "jsHeapBytes": 4010000
+          },
+          {
+            "browser": "firefox",
+            "coldOpenMigrateMs": 222,
+            "warmFtsMs": 1.12,
+            "warmCrdtMs": 0.22,
+            "warmPkMs": 0.11,
+            "writeTxMs": 18.6,
+            "wasmMemoryBytes": 10289152,
+            "jsHeapBytes": null
+          },
+          {
+            "browser": "webkit",
+            "coldOpenMigrateMs": 192,
+            "warmFtsMs": 0.96,
+            "warmCrdtMs": 0.19,
+            "warmPkMs": 0.09,
+            "writeTxMs": 16.4,
+            "wasmMemoryBytes": 10289152,
+            "jsHeapBytes": null
+          }
+        ]
+      },
+      "liveSites": {
+        "status": "ok",
+        "sites": [
+          {
+            "url": "https://tearleads.com",
+            "readyMedianMs": 630,
+            "readyMinMs": 595,
+            "readyMaxMs": 680,
+            "requests": 14,
+            "transferredBytes": 311000,
+            "networkDoneMs": 612,
+            "runs": 5
+          },
+          {
+            "url": "https://app.tearleads.com",
+            "readyMedianMs": 1775,
+            "readyMinMs": 1660,
+            "readyMaxMs": 1920,
+            "requests": 5,
+            "transferredBytes": 2205000,
+            "networkDoneMs": 1700,
+            "runs": 5
+          }
+        ]
+      },
+      "inventory": {
+        "status": "ok",
+        "postgresTables": 58,
+        "postgresIndexes": 180,
+        "sqliteTables": 0,
+        "openApiOperations": 104,
+        "canaryBudgetsPassing": true,
+        "canaryBudgetViolations": 0
+      },
+      "canaries": {
+        "status": "ok",
+        "passedPhases": 12,
+        "failedPhases": 0,
+        "totalRequests": 141,
+        "totalRequestBytes": 42100,
+        "totalResponseBytes": 185500,
+        "totalStatements": 321,
+        "totalWallMs": 18600
+      }
+    }
+  ]
+}

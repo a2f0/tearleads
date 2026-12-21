@@ -128,6 +128,7 @@
     "metrics:api": "bun run --cwd packages/metrics api",
     "metrics:formal": "bun run --cwd packages/metrics formal",
     "metrics:lines": "bun run --cwd packages/metrics lines",
+    "metrics:nightly-probes": "bun run --cwd packages/metrics nightly-probes",
     "perf:seed": "bun run --cwd packages/performance seed",
     "perf:provision": "bun run --cwd packages/performance provision",
     "test:knip:production": "bun scripts/testing/testKnipProduction.ts",

@@ -11,6 +11,7 @@ import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
 import { loadFormalVerificationHistory } from "./formalVerification";
+import { loadNightlyProbes } from "./nightlyProbes";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { loadRustCoreBenchmarks } from "./rustCore";
 import { renderSite } from "./site";
@@ -32,21 +33,21 @@ const codebaseLinesPath = resolve(srcDir, "..", "data", "codebaseLines.json");
 const apiSurfacePath = resolve(srcDir, "..", "data", "apiSurface.json");
 const formalPath = resolve(srcDir, "..", "data", "formalVerification.json");
 
+async function loadBaseSiteInputs() {
+  const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
+    loadEpochLedger(resultsDir),
+    loadCodebaseLinesHistory(codebaseLinesPath),
+    loadApiSurfaceHistory(apiSurfacePath),
+    loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+  ]);
+  return { epochs, codebase, apiSurface, rustCore };
+}
+
 describe("renderSite", () => {
   test("renders production metadata, sitemap, and cache headers without noindex", async () => {
-    const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
-      loadEpochLedger(resultsDir),
-      loadCodebaseLinesHistory(codebaseLinesPath),
-      loadApiSurfaceHistory(apiSurfacePath),
-      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-    ]);
-    const files = renderSite({
-      epochs,
-      codebase,
-      apiSurface,
-      rustCore,
-      environment: "production",
-    });
+    const base = await loadBaseSiteInputs();
+    const { epochs, apiSurface } = base;
+    const files = renderSite({ ...base, environment: "production" });
 
     const html = files.get("index.html") ?? "";
     expect(html).toContain(
@@ -101,17 +102,8 @@ describe("renderSite", () => {
   });
 
   test("renders staging with noindex meta, X-Robots-Tag header, and no canonical or sitemap", async () => {
-    const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
-      loadEpochLedger(resultsDir),
-      loadCodebaseLinesHistory(codebaseLinesPath),
-      loadApiSurfaceHistory(apiSurfacePath),
-      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-    ]);
     const files = renderSite({
-      epochs,
-      codebase,
-      apiSurface,
-      rustCore,
+      ...(await loadBaseSiteInputs()),
       environment: "staging",
     });
 
@@ -129,14 +121,10 @@ describe("renderSite", () => {
   });
 
   test("renders the Formal Verification tab from the committed history", async () => {
-    const [epochs, codebase, apiSurface, rustCore, formal] = await Promise.all([
-      loadEpochLedger(resultsDir),
-      loadCodebaseLinesHistory(codebaseLinesPath),
-      loadApiSurfaceHistory(apiSurfacePath),
-      loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+    const [input, formal] = await Promise.all([
+      loadBaseSiteInputs(),
       loadFormalVerificationHistory(formalPath),
     ]);
-    const input = { epochs, codebase, apiSurface, rustCore };
     const html =
       renderSite({ ...input, formal, environment: "production" }).get(
         "index.html",
@@ -243,25 +231,30 @@ describe("renderSite", () => {
     expect(html).not.toContain("generated/data JSON");
   });
 
-  test("renders the engine-worker panels inside the Rust / WASM Core tab", async () => {
-    const [epochs, codebase, apiSurface, rustCore, engineWorker] =
-      await Promise.all([
-        loadEpochLedger(resultsDir),
-        loadCodebaseLinesHistory(codebaseLinesPath),
-        loadApiSurfaceHistory(apiSurfacePath),
-        loadRustCoreBenchmarks(rustCoreBenchmarksPath),
-        loadEngineWorkerLedger(
-          resolve(resultsDir, "engine-worker", "benchmarks.json"),
-        ),
-      ]);
-    const input = { epochs, codebase, apiSurface, rustCore };
+  test("renders the engine-worker panels and optional nightly-probes watch cleanly", async () => {
+    const [input, engineWorker, nightlyProbes] = await Promise.all([
+      loadBaseSiteInputs(),
+      loadEngineWorkerLedger(
+        resolve(resultsDir, "engine-worker", "benchmarks.json"),
+      ),
+      loadNightlyProbes(resolve(srcDir, "fixtures/nightlyProbes.json")),
+    ]);
     const html =
-      renderSite({ ...input, engineWorker, environment: "production" }).get(
-        "index.html",
-      ) ?? "";
+      renderSite({
+        ...input,
+        engineWorker,
+        nightlyProbes,
+        environment: "production",
+      }).get("index.html") ?? "";
+    const epochsStart = html.indexOf('class="section-epochs"');
     const coreStart = html.indexOf('class="section-core"');
     const coreEnd = html.indexOf('id="core-history"');
+    const nightlyAt = html.indexOf('id="nightly-probes"');
     expect(coreStart).toBeGreaterThan(-1);
+    expect(nightlyAt).toBeGreaterThan(epochsStart);
+    expect(nightlyAt).toBeLessThan(coreStart);
+    expect(html).toContain('id="nightly-probes-alerts"');
+    expect(html).toContain("Automated Nightly Watch · Fixed Hardware");
     expect(html.indexOf('id="core-engine-worker"')).toBeGreaterThan(coreEnd);
     expect(html).toContain('id="core-engine-stack"');
     expect(html).toContain('id="core-wasm-crates"');
@@ -273,5 +266,6 @@ describe("renderSite", () => {
       renderSite({ ...input, environment: "production" }).get("index.html") ??
       "";
     expect(without).not.toContain('id="core-engine-worker"');
+    expect(without).not.toContain('id="nightly-probes"');
   });
 });

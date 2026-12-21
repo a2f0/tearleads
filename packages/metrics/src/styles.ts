@@ -69,7 +69,14 @@ ${scopeRules(scopes)}
 .badge{font-family:${FONT_MONO};font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .badge-good{background:var(--accent-soft);color:var(--accent)}
 .badge-bad{background:var(--danger-soft);color:var(--danger)}
+.badge-warn{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
 .badge-neutral{background:var(--surface-muted);color:var(--ink-2)}
+.np-panel{border-left:3px solid var(--accent)}
+.np-head-badges{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.np-alerts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;align-items:center}
+.np-subpanel{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.np-subpanel h4{margin:0 0 6px;font-size:13.5px;font-weight:650}
+.np-subpanel h5{margin:0;font-size:12.5px;font-weight:650}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
 .panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .panel-head h3{margin:0;font-size:15px;font-weight:650}

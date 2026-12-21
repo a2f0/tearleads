@@ -23,6 +23,8 @@ import {
   formalTabLabel,
   renderFormalVerificationView,
 } from "./formalVerificationView";
+import type { NightlyProbesHistory } from "./nightlyProbesTypes";
+import { nightlyProbesSubtitleClause } from "./nightlyProbesView";
 import type { ReviewsSummary } from "./reviewsTypes";
 import {
   renderReviewsView,
@@ -65,6 +67,7 @@ export interface RenderSiteInput {
   readonly formal?: FormalVerificationHistory | undefined;
   readonly rustCore: RustCoreBenchmarkLedger;
   readonly engineWorker?: EngineWorkerLedger | undefined;
+  readonly nightlyProbes?: NightlyProbesHistory | undefined;
   readonly ciTimings?: CiTimingsSummary | undefined;
   readonly delivery?: DeliverySummary | undefined;
   readonly reviews?: ReviewsSummary | undefined;
@@ -150,6 +153,7 @@ function buildSiteSubtitle(input: RenderSiteInput): string {
       ? `${formatNumber(latestApiDay.endpoints)} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
       : "",
     input.formal ? formalSubtitleClause(input.formal) : "",
+    input.nightlyProbes ? nightlyProbesSubtitleClause(input.nightlyProbes) : "",
     input.ciTimings || input.delivery
       ? ciDeliverySubtitleClause(input.ciTimings, input.delivery)
       : "",
@@ -191,6 +195,7 @@ function buildOptionalTabs(input: RenderSiteInput): {
     });
   }
   const notes = [
+    input.nightlyProbes ? "nightly hardware probes" : "",
     input.ciTimings ? "CI timings" : "",
     input.delivery ? "delivery" : "",
     input.reviews ? "nightly review" : "",
@@ -217,7 +222,7 @@ function buildOptionalTabs(input: RenderSiteInput): {
 }
 
 function renderIndexPage(input: RenderSiteInput): string {
-  const epochsRendered = renderEpochsView(input.epochs);
+  const epochsRendered = renderEpochsView(input.epochs, input.nightlyProbes);
   const codebaseHtml = renderCodebaseView(input.codebase);
   const styles = renderStyles(epochsRendered.scopes);
   const subtitle = buildSiteSubtitle(input);
@@ -306,6 +311,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     ...(input.formal ? [input.formal.generatedAt] : []),
     input.rustCore.updatedAt,
     ...(input.engineWorker ? [input.engineWorker.updatedAt] : []),
+    ...(input.nightlyProbes ? [input.nightlyProbes.generatedAt] : []),
     ...(input.ciTimings ? [input.ciTimings.generatedAt] : []),
     ...(input.delivery ? [input.delivery.generatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),

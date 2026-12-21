@@ -11,6 +11,7 @@
     "dev": "bun scripts/buildSite.ts --serve",
     "formal": "bun scripts/collectFormalMetrics.ts",
     "lines": "bun scripts/collectLines.ts",
+    "nightly-probes": "bun scripts/collectNightlyProbes.ts",
     "test": "bun test src scripts",
     "deploy:assets": "wrangler deploy",
     "destroy:assets": "wrangler delete"

@@ -260,7 +260,7 @@ export function createExternalJsonLoader<
 }
 
 /** Reject an external summary whose `generatedAt` is in the future or older than `maxAgeHours`. */
-export function assertGeneratedAtFresh(
+function assertGeneratedAtFresh(
   generatedAt: string,
   maxAgeHours: number,
   options: { readonly label: string; readonly envName: string },

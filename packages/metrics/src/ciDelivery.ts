@@ -1,10 +1,8 @@
 /**
  * Closed-schema loader and validator for the external Delivery summary
- * (`DELIVERY_SUMMARY_PATH`) and placeholder preflight check for
- * `NIGHTLY_PROBES_PATH`, plus named re-exports of the CI timings loaders.
+ * (`DELIVERY_SUMMARY_PATH`), plus named re-exports of the CI timings loaders.
  */
 
-import { readFile } from "node:fs/promises";
 import {
   DELIVERY_DAY_KEYS,
   DELIVERY_ROOT_KEYS,
@@ -32,7 +30,6 @@ import {
   parseCiTimingsSummary,
 } from "./ciTimings";
 import {
-  assertGeneratedAtFresh,
   createExternalJsonLoader,
   expectArray,
   expectExactObject,
@@ -40,7 +37,6 @@ import {
   expectNonNegInt,
   expectNullableCalendarDate,
   expectNullableNonNegInt,
-  isRecord,
   parseAscendingSeries,
 } from "./reviewsFields";
 
@@ -249,41 +245,6 @@ const deliveryLoader = createExternalJsonLoader(parseDeliverySummary, {
 export const assertDeliverySummaryFresh = deliveryLoader.assertFresh;
 export const loadDeliverySummary = deliveryLoader.load;
 export const loadOptionalDeliverySummary = deliveryLoader.loadOptional;
-
-/**
- * Placeholder preflight validator for `NIGHTLY_PROBES_PATH` until Wave 3.2
- * ships its closed schema: verifies valid JSON object and checks `generatedAt`
- * ISO format and freshness when present.
- */
-export async function loadOptionalNightlyProbesPlaceholder(
-  filePath: string | undefined,
-  maxAgeHoursRaw?: string,
-  nowMs?: number,
-): Promise<Record<string, unknown> | undefined> {
-  const trimmed = filePath?.trim();
-  if (!trimmed) return undefined;
-  const parsed: unknown = JSON.parse(await readFile(trimmed, "utf8"));
-  if (!isRecord(parsed)) {
-    throw new Error("Nightly probes summary root must be an object");
-  }
-  if (Object.hasOwn(parsed, "generatedAt")) {
-    const { generatedAt: rawGeneratedAt } = parsed;
-    const generatedAt = expectIso(rawGeneratedAt, "nightly-probes.generatedAt");
-    const maxTrimmed = maxAgeHoursRaw?.trim();
-    if (maxTrimmed) {
-      assertGeneratedAtFresh(
-        generatedAt,
-        Number(maxTrimmed),
-        {
-          label: "Nightly probes summary",
-          envName: "NIGHTLY_PROBES_MAX_AGE_HOURS",
-        },
-        nowMs,
-      );
-    }
-  }
-  return parsed;
-}
 
 export {
   assertCiTimingsFresh,

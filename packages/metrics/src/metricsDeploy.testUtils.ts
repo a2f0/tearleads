@@ -19,6 +19,7 @@ export const METRICS_FEED_FIXTURES = {
   reviews: await loadFixture("reviewsSummary.json"),
   ci: await loadFixture("ciTimings.json"),
   delivery: await loadFixture("deliverySummary.json"),
+  nightlyProbes: await loadFixture("nightlyProbes.json"),
 } as const;
 
 export const METRICS_PREFLIGHT_PATHS = [
@@ -30,6 +31,9 @@ export const METRICS_PREFLIGHT_PATHS = [
   "packages/metrics/src/ciDelivery.ts",
   "packages/metrics/src/ciDeliveryTypes.ts",
   "packages/metrics/src/ciTimings.ts",
+  "packages/metrics/src/nightlyProbes.ts",
+  "packages/metrics/src/nightlyProbesRegressions.ts",
+  "packages/metrics/src/nightlyProbesTypes.ts",
   "packages/metrics/src/reviews.ts",
   "packages/metrics/src/reviewsFields.ts",
   "packages/metrics/src/reviewsTypes.ts",
