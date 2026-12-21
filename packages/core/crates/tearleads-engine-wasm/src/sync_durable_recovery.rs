@@ -14,6 +14,7 @@ use tearleads_client::repos::documents::{
     DocumentSyncFailure, find_document_by_server_id, get_document, list_document_container_links,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
+use tearleads_client::repos::refuted_container_roles::list_parents_seeking_refuted_roles;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
 };
@@ -69,6 +70,9 @@ impl WasmSyncRuntime {
         self.enqueue_owed_document_reads(storage, &app_kind);
         self.enqueue_unhydrated_attachments(storage, &app_kind);
         self.enqueue_uncrawled_containers(storage);
+        for parent_id in list_parents_seeking_refuted_roles(storage).unwrap_or_default() {
+            self.engine.request_container_crawl(Some(parent_id));
+        }
     }
 
     /// Requests a passive document sync (e.g. opening a document in Explorer)

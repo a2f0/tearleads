@@ -9,6 +9,7 @@ const SYNC_REFUSAL_LABELS: Readonly<Record<SyncRefusalCode, string>> = {
   container_cycle: "Moving this folder would create a cycle",
   destination_deleted: "Move destination unavailable",
   folder_move_refused: "Waiting for a folder that could not be moved",
+  folder_role_refuted: "Folder is not the system folder it was listed as",
   foreign_container_create: "Cannot create folder in shared space",
   foreign_document_create: "Document identity belongs elsewhere",
   incoming_update_quarantined: "Incoming update quarantined",

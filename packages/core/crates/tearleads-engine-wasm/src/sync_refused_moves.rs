@@ -147,7 +147,7 @@ impl WasmSyncRuntime {
         if still_active {
             let _ = self.record_refused_move_retry(intent, host.now_ms());
         }
-        self.finish_intent_replay_lane(host, op, ReplayFollowup::Normal);
+        self.finish_intent_replay_lane(host, op, ReplayFollowup::Normal, effects);
         true
     }
 

@@ -2,8 +2,9 @@
 //! folders, and the signed heads that confirm or refute them.
 
 use super::container_access::CONTAINER_METADATA_APP_KIND;
-use super::containers::ContainerRecord;
+use super::containers::{ContainerRecord, get_container};
 use super::documents::get_document;
+use super::refuted_container_roles::{is_slot_seeking_signed_owner, record_refuted_listed_role};
 use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
 use crate::ports::{SqlValue, StoragePort};
 
@@ -193,7 +194,8 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
 }
 
 /// Takes a folder's role and name document from its verified signed head, and
-/// removes what a listing claimed.
+/// removes what a listing claimed. Returns the role that the head took away
+/// from a folder that this device had believed to be a system folder.
 ///
 /// A folder can be renamed before its head was read. The row of its name then
 /// has the listed document, and everything from the signed one would be refused.
@@ -209,7 +211,7 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
 pub fn confirm_container_identity<S: StoragePort + ?Sized>(
     storage: &mut S,
     signed: &SignedContainerIdentity<'_>,
-) -> Result<(), RepoError> {
+) -> Result<Option<String>, RepoError> {
     run_in_savepoint(storage, "confirm_container_identity", |tx| {
         store_signed_identity(tx, signed)
     })
@@ -218,7 +220,14 @@ pub fn confirm_container_identity<S: StoragePort + ?Sized>(
 fn store_signed_identity<S: StoragePort + ?Sized>(
     storage: &mut S,
     signed: &SignedContainerIdentity<'_>,
-) -> Result<(), RepoError> {
+) -> Result<Option<String>, RepoError> {
+    let held = get_container(storage, signed.container_id)?;
+    let held_org_id = held.as_ref().map(|h| h.organization_id.as_str());
+    let believed = held
+        .as_ref()
+        .filter(|held| held.server_created_at.is_some())
+        .and_then(|held| held.system_slot.clone());
+    let claimed = find_container_role_claim(storage, signed.container_id)?;
     let _ = exec_sql(
         storage,
         r#"UPDATE "containers" SET metadata_document_id = ?4, system_slot = signed.slot
@@ -251,5 +260,25 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
             SqlValue::Text(signed.metadata_document_id.to_owned()),
         ],
     )?;
-    save_container_role_claim(storage, signed.container_id, None)
+    save_container_role_claim(storage, signed.container_id, None)?;
+    let stored_slot =
+        get_container(storage, signed.container_id)?.and_then(|held| held.system_slot);
+    if believed.is_none() {
+        let is_false_for_org = |slot: &str| {
+            signed.system_slot != Some(slot) || held_org_id != Some(signed.organization_id)
+        };
+        let seeking_org = held_org_id.unwrap_or(signed.organization_id);
+        if let Some(ref slot) = claimed
+            && stored_slot.as_deref() != Some(slot.as_str())
+            && is_false_for_org(slot)
+            && is_slot_seeking_signed_owner(storage, seeking_org, signed.container_id, slot)?
+        {
+            record_refuted_listed_role(storage, signed.container_id, slot)?;
+        }
+        return Ok(None);
+    }
+    if stored_slot == believed {
+        return Ok(None);
+    }
+    Ok(believed)
 }

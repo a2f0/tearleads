@@ -24,6 +24,7 @@ use super::super::refused_moves::{
     fetch_superseded_source_projection, is_moved_since, is_woken, park_or_defer_missing_local,
     park_unsendable, revert_structural_move_refusal, set_status, structural_move_refusal_code,
 };
+use super::super::refuted_roles::ensure_destination_role_unchanged;
 use super::plan_helpers::read_projection_leaf;
 use super::wire_types::{
     CODE_CONTAINER_MUTATION_STATE_STALE, is_forbidden_error, park_or_propagate_intent_http_error,
@@ -154,6 +155,8 @@ where
         return Ok((source, dest, true));
     }
     // Fetching only one of them can show that the other has changed too.
+    let chosen_by = get_container(ports.storage, &intent.target_container_id)?
+        .and_then(|held| held.system_slot);
     let (source, dest) = fetch_and_verify_container_projections_pair(
         ports.exec,
         ports.storage,
@@ -162,6 +165,11 @@ where
         &intent.subject_id,
         &intent.target_container_id,
         now_iso,
+    )?;
+    ensure_destination_role_unchanged(
+        ports.storage,
+        &intent.target_container_id,
+        chosen_by.as_deref(),
     )?;
     Ok((source, dest, false))
 }

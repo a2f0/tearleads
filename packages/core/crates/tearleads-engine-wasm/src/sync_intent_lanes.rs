@@ -1,12 +1,13 @@
 //! Tape-driven local-intent replay lane (`container.create`, `container.move`,
 //! `document.placement`) for [`super::sync_runtime::WasmSyncRuntime`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -33,7 +34,7 @@ use crate::sync_intent_select::{
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
-use crate::sync_state::DriverEvent;
+use crate::sync_state::{DriverEvent, IntentReplayWaitState};
 use crate::sync_step_lanes::push_refusal_effect;
 
 pub(crate) const INTENT_REPLAY_SLICES: [&str; 6] = [
@@ -63,11 +64,11 @@ impl WasmSyncRuntime {
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_none() {
-            self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::WaitingCredentials;
+            self.intent_replay_wait = IntentReplayWaitState::WaitingCredentials;
             self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
-        self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
+        self.intent_replay_wait = IntentReplayWaitState::Idle;
 
         let now_iso = format_epoch_ms_iso(now_ms);
         self.release_abandoned_births(host, now_ms, effects)
@@ -80,8 +81,7 @@ impl WasmSyncRuntime {
                 parent_id,
                 cooldown_retry_at,
             } => {
-                self.intent_replay_wait =
-                    crate::sync_state::IntentReplayWaitState::WaitingParentListing;
+                self.intent_replay_wait = IntentReplayWaitState::WaitingParentListing;
                 self.engine.request_container_crawl(Some(parent_id));
                 self.engine.settle_lane(&admitted.key, admitted.token);
                 if let Some(retry_at_ms) = cooldown_retry_at {
@@ -234,7 +234,7 @@ impl WasmSyncRuntime {
                     let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
                     let now_ms = host.now_ms();
                     if self.put_off_listed_root(&op.work, &err, now_ms) {
-                        self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal);
+                        self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal, effects);
                     } else {
                         self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
                     }
@@ -275,7 +275,7 @@ impl WasmSyncRuntime {
             if let ReplayWorkItem::Intent(ref intent) = op.work {
                 let _ = self.record_adoption_retry_backoff(&intent.subject_id, host.now_ms());
             }
-            self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused);
+            self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused, effects);
             return;
         }
         if let ReplayWorkItem::Intent(ref intent) = op.work {
@@ -318,13 +318,12 @@ impl WasmSyncRuntime {
         }
         if matches!(
             payload.get("outcome").and_then(Value::as_str),
-            Some("parked" | "settled" | "superseded" | "create_conflict")
+            Some("parked" | "settled" | "superseded" | "create_conflict" | "create_held")
         ) {
             self.enqueue_owed_document_lanes(host);
         }
         if let Some(slot_parent) = payload.get("slotTakenParentId").and_then(Value::as_str) {
-            self.intent_replay_wait =
-                crate::sync_state::IntentReplayWaitState::WaitingParentListing;
+            self.intent_replay_wait = IntentReplayWaitState::WaitingParentListing;
             self.engine
                 .request_container_crawl(Some(slot_parent.to_owned()));
         }
@@ -351,7 +350,7 @@ impl WasmSyncRuntime {
         } else {
             ReplayFollowup::Normal
         };
-        self.finish_intent_replay_lane(host, op, followup);
+        self.finish_intent_replay_lane(host, op, followup, effects);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -377,7 +376,7 @@ impl WasmSyncRuntime {
         let Some(mut scratch_exec) = self.executor.clone() else {
             let outcome = RemoteStepOutcome::Finished {
                 ok: false,
-                payload: json!({ "error": "sync credentials cleared while replaying intent" }),
+                payload: json_obj! { "error": "sync credentials cleared while replaying intent" },
                 invalidate_slices: Vec::new(),
             };
             return (outcome, None);
@@ -399,7 +398,7 @@ impl WasmSyncRuntime {
                 Err(err) => {
                     return RemoteStepOutcome::Finished {
                         ok: false,
-                        payload: json!({ "error": err.to_string() }),
+                        payload: json_obj! { "error": err.to_string() },
                         invalidate_slices: Vec::new(),
                     };
                 }
@@ -409,7 +408,7 @@ impl WasmSyncRuntime {
             {
                 return RemoteStepOutcome::Finished {
                     ok: false,
-                    payload: json!({ "error": err.to_string() }),
+                    payload: json_obj! { "error": err.to_string() },
                     invalidate_slices: Vec::new(),
                 };
             }
@@ -447,7 +446,7 @@ impl WasmSyncRuntime {
                         replay_err = Some(err);
                         RemoteStepOutcome::Finished {
                             ok: false,
-                            payload: json!({ "error": msg }),
+                            payload: json_obj! { "error": msg },
                             invalidate_slices: Vec::new(),
                         }
                     }

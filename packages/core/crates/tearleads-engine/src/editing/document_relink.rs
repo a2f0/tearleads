@@ -11,7 +11,8 @@ use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE, set_document_sync_failure,
+    DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE, REFUTED_FOLDER_ROLE_REFUSAL_CODE,
+    set_document_sync_failure,
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::LocalIntentLane;
@@ -338,7 +339,7 @@ fn clear_foreign_create_failure_on_move<S: StoragePort + ?Sized>(
         && matches!(
             doc_row.sync_failure,
             DocumentSyncFailure::Failed { code: Some(ref c), .. }
-                if c == FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
+                if c == FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE || c == REFUTED_FOLDER_ROLE_REFUSAL_CODE
         )
     {
         let _ = set_document_sync_failure(

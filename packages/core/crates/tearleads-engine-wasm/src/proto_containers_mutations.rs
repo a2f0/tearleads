@@ -137,7 +137,7 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
         },
     )
     .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    if res.intent_enqueued {
+    if res.intent_enqueued || res.released_documents {
         auto_enqueue_local_intents(ctx.state);
     }
     if res.metadata_updated {
@@ -149,7 +149,9 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
     }
     let created = res.action == EnsureSystemContainerAction::Created;
     let promoted = res.action == EnsureSystemContainerAction::Promoted;
-    if created || promoted || res.intent_enqueued || res.metadata_updated {
+    if res.released_documents {
+        ctx.state.bump_slices(DELETE_PURGE_SLICES);
+    } else if created || promoted || res.intent_enqueued || res.metadata_updated {
         ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     }
     Ok(EnsureSystemContainerResponse {

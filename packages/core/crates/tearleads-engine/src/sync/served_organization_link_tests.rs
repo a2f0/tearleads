@@ -35,7 +35,7 @@ use crate::sync_container_query_helpers::{
 };
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
-    signer_keys_for, status_resp,
+    make_system_folder_plan, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng, raw_resp, seed_container};
@@ -354,4 +354,30 @@ fn a_link_goes_through_once_write_access_was_given() {
         .prime_verified_container_projection(TARGET.to_owned(), before);
     assert!(case.link().unwrap());
     assert_eq!(case.sent.len(), 1);
+}
+
+/// If loading the document projection verifies `TARGET` as an ancestor and
+/// refutes its stored system role, linking into `TARGET` must still abort.
+#[test]
+fn a_link_aborts_when_document_projection_refutes_target_role_first() {
+    let mut world = World::new();
+    let target_plan = make_root_plan(&mut TestRng(61), HOME, TARGET, &world.alice);
+    let child_plan = make_system_folder_plan(
+        &mut TestRng(62),
+        &target_plan,
+        FOLDER,
+        "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
+        &world.alice,
+    );
+    seed_container(&mut world.db, TARGET, HOME, None, true);
+    let mut target = get_container(&mut world.db, TARGET).unwrap().unwrap();
+    target.system_slot = Some("sys_v1_false_trash".to_owned());
+    upsert_container(&mut world.db, &target).unwrap();
+    let mut case = Link::new(target_plan.writer_projection);
+    case.world = world;
+    case.exec = case.world.lane();
+    case.document = document_in(&case.world.alice, &child_plan.writer_projection);
+    let err = case.link().unwrap_err();
+    assert!(matches!(err, SyncError::FolderRoleRefuted), "{err}");
+    assert_eq!(case.sent.len(), 0);
 }

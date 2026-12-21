@@ -174,12 +174,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
             .iter()
             .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
             .collect();
-        remember_container_organizations(tx, &id_rows)?;
-        let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
+        delete_container_rows_and_roles(tx, &id_rows, false)?;
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,
@@ -206,6 +201,26 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
             updated_document_count,
         })
     })
+}
+
+fn delete_container_rows_and_roles<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    id_rows: &[Vec<SqlValue>],
+    clear_refuted_roles: bool,
+) -> Result<(), RepoError> {
+    remember_container_organizations(tx, id_rows)?;
+    let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, id_rows)?;
+    let _ = tx.exec_many(
+        r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
+        id_rows,
+    )?;
+    if clear_refuted_roles {
+        let _ = tx.exec_many(
+            r#"DELETE FROM "refuted_container_roles" WHERE container_id = ?1"#,
+            id_rows,
+        )?;
+    }
+    Ok(())
 }
 
 /// Atomically deletes containers alongside their container-lane `local_intents`
@@ -239,12 +254,7 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
                WHERE lane IN ('container.create', 'container.move') AND subject_id = ?1"#,
             &id_rows,
         )?;
-        remember_container_organizations(tx, &id_rows)?;
-        let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
+        delete_container_rows_and_roles(tx, &id_rows, true)?;
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,

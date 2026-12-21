@@ -41,7 +41,7 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 27-code sync refusal taxonomy shared across SDK, persistence, and UI.
+/// Closed 28-code sync refusal taxonomy shared across SDK, persistence, and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncRefusalCode {
     /// Waiting for parent container listing.
@@ -94,6 +94,8 @@ pub enum SyncRefusalCode {
     ForeignContainerCreate,
     /// Foreign document create conflict.
     ForeignDocumentCreate,
+    /// Folder lost the system role it was chosen by.
+    FolderRoleRefuted,
     /// Attachment upload failed.
     AttachmentUploadFailed,
     /// Uncoded HTTP 404 from remote server.
@@ -132,6 +134,7 @@ impl SyncRefusalCode {
             "incoming_update_quarantined" => Some(Self::IncomingUpdateQuarantined),
             "foreign_container_create" => Some(Self::ForeignContainerCreate),
             "foreign_document_create" => Some(Self::ForeignDocumentCreate),
+            "folder_role_refuted" => Some(Self::FolderRoleRefuted),
             "attachment_upload_failed" => Some(Self::AttachmentUploadFailed),
             "remote_not_found_uncoded" => Some(Self::RemoteNotFoundUncoded),
             "server_rejected" => Some(Self::ServerRejected),
@@ -168,6 +171,7 @@ impl SyncRefusalCode {
             Self::IncomingUpdateQuarantined => "incoming_update_quarantined",
             Self::ForeignContainerCreate => "foreign_container_create",
             Self::ForeignDocumentCreate => "foreign_document_create",
+            Self::FolderRoleRefuted => "folder_role_refuted",
             Self::AttachmentUploadFailed => "attachment_upload_failed",
             Self::RemoteNotFoundUncoded => "remote_not_found_uncoded",
             Self::ServerRejected => "server_rejected",
@@ -203,6 +207,7 @@ impl SyncRefusalCode {
             | Self::IncomingUpdateQuarantined
             | Self::ForeignContainerCreate
             | Self::ForeignDocumentCreate
+            | Self::FolderRoleRefuted
             | Self::AttachmentUploadFailed
             | Self::RemoteNotFoundUncoded
             | Self::ServerRejected => SyncAttentionCategory::SyncProblem,

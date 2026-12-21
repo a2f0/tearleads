@@ -32,7 +32,6 @@ use super::document_write::{
     DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
-use super::executor_trust::fetch_and_verify_container_projection;
 use super::folder_key_currency::new_document::{
     FolderForNewDocument, VerifiedTargetContainer, target_for_new_document,
 };
@@ -45,6 +44,7 @@ use super::projections_citations::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
+use super::refuted_roles::fetch_and_verify_destination;
 
 pub(super) struct SignedDocumentCreatePlan {
     pub(super) document_id: String,
@@ -79,14 +79,8 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let ctr_proj = fetch_and_verify_container_projection(
-        exec,
-        storage,
-        client,
-        held_citations,
-        container_id,
-        now_iso,
-    )?;
+    let ctr_proj =
+        fetch_and_verify_destination(exec, storage, client, held_citations, container_id, now_iso)?;
     let FolderForNewDocument {
         effective_access,
         target,

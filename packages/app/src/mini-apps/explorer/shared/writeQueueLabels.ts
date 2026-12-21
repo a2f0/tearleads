@@ -102,6 +102,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
     "The target folder was deleted on the server.",
   writeQueueRefusalFolderMoveRefused:
     "This is inside a folder that could not be moved. Cancel that move in Outgoing to sync these changes.",
+  writeQueueRefusalFolderRoleRefuted:
+    "The folder turned out not to be your system folder, so nothing was sent there.",
   writeQueueRefusalForeignContainerCreate:
     "This folder's remote identity belongs to another account.",
   writeQueueRefusalForeignDocumentCreate:

@@ -41,6 +41,7 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
   container_cycle: EXPLORER_LABELS.writeQueueEntryReasonContainerCycle,
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
   folder_move_refused: EXPLORER_LABELS.writeQueueRefusalFolderMoveRefused,
+  folder_role_refuted: EXPLORER_LABELS.writeQueueRefusalFolderRoleRefuted,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,
   foreign_document_create:
@@ -264,6 +265,23 @@ function resolveForeignCreateBanner(
   };
 }
 
+function buildSyncProblemActions(
+  input: DocumentAttentionInput,
+  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
+): ReadonlyArray<DocumentBannerActionId> {
+  const code = input.syncState.refusalCode;
+  const canRetry = code === null || !NON_RETRYABLE_REFUSALS.has(code);
+  return [
+    ...(canRetry ? (["retry-sync"] as const) : []),
+    ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
+    ...saveCopyActions,
+    ...(input.hasDiscardableLocalEdits
+      ? (["discard-local-edits"] as const)
+      : []),
+    "inspect-outgoing",
+  ];
+}
+
 function resolveMoveOrProblemBanner(
   input: DocumentAttentionInput,
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
@@ -285,15 +303,7 @@ function resolveMoveOrProblemBanner(
   }
   if (status === "error" || category === "sync-problem") {
     return {
-      actions: [
-        "retry-sync",
-        ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
-        ...saveCopyActions,
-        ...(input.hasDiscardableLocalEdits
-          ? (["discard-local-edits"] as const)
-          : []),
-        "inspect-outgoing",
-      ],
+      actions: buildSyncProblemActions(input, saveCopyActions),
       description: reason ?? lastError ?? "Changes could not sync.",
       readOnly: false,
       title: "Sync problem",
@@ -383,6 +393,7 @@ export interface WriteQueueEntryCapabilities {
 }
 
 const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
+  "folder_role_refuted",
   "foreign_container_create",
   "foreign_document_create",
   "remotely_purged",

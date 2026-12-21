@@ -48,7 +48,7 @@ table is checked where it is read or written. A file reaches a table by:
 
 - naming it, directly or through any of those;
 - reading it off a schema module namespace or schema catalog (the canonical
-  82-table client SQLite catalog now lives in Rust under
+  83-table client SQLite catalog now lives in Rust under
   [`tearleads-client/src/schema/mod.rs`](../../../../packages/core/crates/tearleads-client/src/schema/mod.rs)),
   or Drizzle's `db.query`, including an alias or a destructured key of
   `db.query`;

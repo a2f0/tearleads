@@ -5,9 +5,9 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
-    clear_document_create_targets, delete_document_local_records, find_document_by_server_id,
-    get_document, get_document_projection, list_document_container_links,
-    set_document_sync_failure,
+    REFUTED_FOLDER_ROLE_REFUSAL_CODE, clear_document_create_targets, delete_document_local_records,
+    find_document_by_server_id, get_document, get_document_projection,
+    list_document_container_links, set_document_sync_failure,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
@@ -50,6 +50,13 @@ pub(super) fn is_foreign_document_create_failure(failure: &DocumentSyncFailure) 
     matches!(
         failure,
         DocumentSyncFailure::Failed { code: Some(c), .. } if c == FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
+    )
+}
+
+pub(super) fn is_refuted_folder_role_failure(failure: &DocumentSyncFailure) -> bool {
+    matches!(
+        failure,
+        DocumentSyncFailure::Failed { code: Some(c), .. } if c == REFUTED_FOLDER_ROLE_REFUSAL_CODE
     )
 }
 

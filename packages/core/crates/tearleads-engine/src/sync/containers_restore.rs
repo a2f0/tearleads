@@ -186,8 +186,8 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
             std::slice::from_ref(verified),
             &mut buf,
         )?;
-        if !verified.metadata_document_id.is_empty() {
-            confirm_container_identity(
+        if !verified.metadata_document_id.is_empty()
+            && let Some(lost_slot) = confirm_container_identity(
                 tx,
                 &SignedContainerIdentity {
                     container_id: &verified.id,
@@ -196,6 +196,13 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
                     metadata_document_id: &verified.metadata_document_id,
                     system_slot: verified.system_slot.as_deref(),
                 },
+            )?
+        {
+            crate::sync::refuted_roles::withdraw_work_for_lost_role(
+                tx,
+                &verified.id,
+                &lost_slot,
+                now_iso,
             )?;
         }
         show_stored_name(tx, &owed.container_id, now_iso)?;

@@ -376,6 +376,7 @@ impl DocumentSyncStepMachine {
                 held,
                 &self.local_id,
                 &self.document_id,
+                deps.env.now_iso,
             )?;
         }
         if let Some(proj) = held {

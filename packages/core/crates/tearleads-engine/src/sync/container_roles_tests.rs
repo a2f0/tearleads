@@ -128,6 +128,10 @@ pub(super) fn read_name(db: &mut NativeSqliteConnection, document_id: &str) {
     let _ = upsert_document(db, &name).unwrap();
 }
 
+fn confirm_root(db: &mut NativeSqliteConnection, slot: Option<&str>) {
+    confirm_signed_container(db, &signed_state("root", slot), NOW).unwrap();
+}
+
 #[test]
 fn a_listed_role_is_a_claim_until_the_signed_head_confirms_it() {
     let mut db = open_db();
@@ -139,7 +143,7 @@ fn a_listed_role_is_a_claim_until_the_signed_head_confirms_it() {
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0].system_slot, TRASH);
 
-    confirm_signed_container(&mut db, &signed_state("root", Some(TRASH))).unwrap();
+    confirm_root(&mut db, Some(TRASH));
     assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
     assert_eq!(claim(&mut db), None);
 }
@@ -148,7 +152,7 @@ fn a_listed_role_is_a_claim_until_the_signed_head_confirms_it() {
 fn a_signed_head_refutes_a_listed_role() {
     let mut db = open_db();
     let _ = list(&mut db, Some(TRASH), "meta-signed");
-    confirm_signed_container(&mut db, &signed_state("root", None)).unwrap();
+    confirm_root(&mut db, None);
     assert_eq!(folder(&mut db).system_slot, None);
     assert_eq!(claim(&mut db), None);
 
@@ -170,7 +174,7 @@ fn a_signed_head_replaces_a_role_that_an_older_version_took_from_a_listing() {
     held.system_slot = Some(TRASH.to_owned());
     upsert_container(&mut db, &held).unwrap();
 
-    confirm_signed_container(&mut db, &signed_state("root", None)).unwrap();
+    confirm_root(&mut db, None);
     let held = folder(&mut db);
     assert_eq!(held.system_slot, None);
     assert_eq!(held.metadata_document_id.as_deref(), Some("meta-signed"));
@@ -189,7 +193,7 @@ fn a_corrected_folder_keeps_no_key_of_the_listed_document() {
         };
         let write = r#"UPDATE "documents" SET content_key_bundle = '{"contentKeyEpoch":1}'"#;
         let _ = db.exec(&store(write)).unwrap();
-        confirm_signed_container(&mut db, &signed_state("root", None)).unwrap();
+        confirm_root(&mut db, None);
         let read = r#"SELECT document_id FROM "documents" WHERE content_key_bundle IS NOT NULL"#;
         let kept = db.exec(&store(read)).unwrap().rows.len();
         assert_eq!(kept, usize::from(is_kept), "{read_from}");
@@ -217,7 +221,7 @@ fn a_role_claimed_in_another_folder_holds_no_folder_up() {
 fn a_listing_neither_takes_nor_changes_a_role_that_is_held() {
     let mut db = open_db();
     let _ = list(&mut db, Some(TRASH), "meta-signed");
-    confirm_signed_container(&mut db, &signed_state("root", Some(TRASH))).unwrap();
+    confirm_root(&mut db, Some(TRASH));
     for slot in [None, Some(CONTACTS)] {
         let _ = list(&mut db, slot, "meta-signed");
         assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
@@ -231,7 +235,7 @@ fn a_listing_moves_an_ordinary_folder_but_no_system_folder() {
         let mut db = open_db();
         seed_container(&mut db, "shared", "org-1", Some("root"), true);
         let _ = list(&mut db, slot, "meta-signed");
-        confirm_signed_container(&mut db, &signed_state("root", slot)).unwrap();
+        confirm_root(&mut db, slot);
         let _ = list_under(&mut db, "shared", listed(slot, "meta-signed"));
         let held = folder(&mut db);
         assert_eq!(held.parent_id.as_deref(), Some(parent));
@@ -299,7 +303,7 @@ fn a_listed_folder_with_the_id_of_a_local_system_folder_is_unproven() {
         assert_eq!(asked, [("folder".to_owned(), "meta-signed".to_owned())]);
         assert_eq!(folder(&mut db).system_slot, None);
         assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
-        confirm_signed_container(&mut db, &signed_state("root", Some(TRASH))).unwrap();
+        confirm_root(&mut db, Some(TRASH));
         assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
     }
 }

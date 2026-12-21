@@ -153,6 +153,30 @@ const CONTAINER_ROLE_CLAIMS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Roles that this device believed a folder to have until its signed head said
+/// otherwise, or listed roles already checked and found absent on that folder.
+/// Believed rows (`is_believed = 1`) name the role that the unsent documents
+/// held in that folder wait for.
+///
+/// Columns:
+/// - `container_id`: Folder that lost or lacked the role.
+/// - `system_slot`: Slot it was taken for or listed as.
+/// - `is_believed`: `1` when this device held that role on the folder; `0` for
+///   a listed-only decoy already checked and refuted.
+const REFUTED_CONTAINER_ROLES: TableDefinition = TableDefinition {
+    name: "refuted_container_roles",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "refuted_container_roles" (
+  "container_id" TEXT NOT NULL,
+  "system_slot" TEXT NOT NULL,
+  "is_believed" INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY ("container_id", "system_slot")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 /// Materialized local container tree.
 ///
 /// Container rows describe the tree and its encrypted metadata document;
@@ -340,6 +364,7 @@ pub(super) const TABLES: &[TableDefinition] = &[
     CONTAINER_METADATA_REVALIDATIONS,
     CONTAINER_RESTORATIONS,
     CONTAINER_ROLE_CLAIMS,
+    REFUTED_CONTAINER_ROLES,
     CONTAINERS,
     DORMANT_CONTAINER_METADATA,
     DORMANT_METADATA_SWEEP_REQUESTS,

@@ -41,6 +41,13 @@ Part of the [protocol specification](../protocol-specification.md)
   client **MUST** read the signed one and **MUST NOT** show the other's text as
   the folder's name. Only the binding of folder and document is signed: a rename
   is an update inside that document and needs no new manifest.
+
+  If a verified manifest takes away a role that the client had stored, the
+  client **MUST NOT** encrypt or send anything that was queued for the folder
+  because of that role. A queued move is undone and shown with the code
+  `folder_role_refuted`. A document that the server has not seen is held with
+  the same code, stays visible, and moves to the folder that has the role once
+  the client holds one.
 - **`TLP-03-R14` (One folder per system role):** A system folder's slot is a
   keyed derivation, and an account's installs do not all hold the same key: a
   first launch keys the Contacts slot with the root signing key, and every

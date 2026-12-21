@@ -183,7 +183,7 @@ pub(super) fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
             },
             links,
         )?;
-        confirm_signed_container(storage, state)?;
+        confirm_signed_container(storage, state, now_iso)?;
     }
     Ok(())
 }

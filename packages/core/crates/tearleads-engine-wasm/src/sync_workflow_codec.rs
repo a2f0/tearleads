@@ -1,9 +1,12 @@
 //! JSON encoders for step-driven sync workflow results and sync runtime status.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use tearleads_client::execution::HostEffect;
 #[cfg(test)]
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::attachments::BlobAttachmentSummaryWire;
 #[cfg(test)]
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
@@ -23,51 +26,51 @@ pub(crate) fn encode_pull_response(resp: &DocumentSyncResponseWire) -> Value {
         .updates
         .iter()
         .map(|u| {
-            json!({
-                "id": u.id,
-                "documentId": u.document_id,
+            json_obj! {
+                "id": &u.id,
+                "documentId": &u.document_id,
                 "accessEpoch": u.access_epoch,
-                "authorFingerprint": u.author_fingerprint,
-                "createdAt": u.created_at,
-                "dependencyVersionVector": u.dependency_version_vector,
-                "partialStartVersionVector": u.partial_start_version_vector,
-                "partialEndVersionVector": u.partial_end_version_vector,
-                "plaintextHash": u.plaintext_hash,
-                "encryptedData": u.encrypted_data,
-                "writeHeader": u.write_header,
-            })
+                "authorFingerprint": &u.author_fingerprint,
+                "createdAt": &u.created_at,
+                "dependencyVersionVector": &u.dependency_version_vector,
+                "partialStartVersionVector": &u.partial_start_version_vector,
+                "partialEndVersionVector": &u.partial_end_version_vector,
+                "plaintextHash": &u.plaintext_hash,
+                "encryptedData": &u.encrypted_data,
+                "writeHeader": &u.write_header,
+            }
         })
         .collect();
-    json!({
-        "documentId": resp.document_id,
-        "acceptedOutgoingUpdateIds": resp.accepted_outgoing_update_ids,
-        "commitLsn": resp.commit_lsn,
+    json_obj! {
+        "documentId": &resp.document_id,
+        "acceptedOutgoingUpdateIds": &resp.accepted_outgoing_update_ids,
+        "commitLsn": &resp.commit_lsn,
         "commitLsnTracked": resp.commit_lsn_tracked,
-        "contentKeyBundles": resp.content_key_bundles,
-        "pullPage": {
+        "contentKeyBundles": &resp.content_key_bundles,
+        "pullPage": json_obj! {
             "hasMore": resp.pull_page.has_more,
-            "nextCursor": resp.pull_page.next_cursor,
+            "nextCursor": &resp.pull_page.next_cursor,
             "throughUpdateCount": resp.pull_page.through_update_count,
-            "throughUpdateId": resp.pull_page.through_update_id,
+            "throughUpdateId": &resp.pull_page.through_update_id,
         },
         "updates": updates,
-    })
+    }
 }
 
 pub(crate) fn encode_attachment_summary(att: &BlobAttachmentSummaryWire) -> Value {
-    json!({
-        "bindingId": att.binding_id,
-        "blobId": att.blob_id,
-        "slotId": att.slot_id,
-        "previousBindingId": att.previous_binding_id,
-        "documentManifestHash": att.document_manifest_hash,
-        "bindingEvent": att.binding_event,
-        "writeHeader": att.write_header,
-        "blobKekTargets": att.blob_kek_targets,
-        "writeAuthorization": att.write_authorization,
-        "contentKeyBundle": att.content_key_bundle,
+    json_obj! {
+        "bindingId": &att.binding_id,
+        "blobId": &att.blob_id,
+        "slotId": &att.slot_id,
+        "previousBindingId": &att.previous_binding_id,
+        "documentManifestHash": &att.document_manifest_hash,
+        "bindingEvent": &att.binding_event,
+        "writeHeader": &att.write_header,
+        "blobKekTargets": &att.blob_kek_targets,
+        "writeAuthorization": &att.write_authorization,
+        "contentKeyBundle": &att.content_key_bundle,
         "contentKeyEpoch": att.content_key_epoch,
-    })
+    }
 }
 
 pub(crate) fn encode_projection_item(item: DecodedContainerProjectionItem) -> Value {
@@ -77,29 +80,29 @@ pub(crate) fn encode_projection_item(item: DecodedContainerProjectionItem) -> Va
             projection,
             metadata_document,
             metadata_document_failure,
-        } => json!({
+        } => json_obj! {
             "kind": "projection",
             "containerId": container_id,
             "projection": projection,
             "metadataDocument": metadata_document,
-            "metadataDocumentFailure": metadata_document_failure.map(|f| json!({
+            "metadataDocumentFailure": metadata_document_failure.map(|f| json_obj! {
                 "status": f.status,
                 "code": f.code,
                 "error": f.error,
-            })),
-        }),
+            }),
+        },
         DecodedContainerProjectionItem::Failure {
             container_id,
             failure,
-        } => json!({
+        } => json_obj! {
             "kind": "failure",
             "containerId": container_id,
-            "failure": {
+            "failure": json_obj! {
                 "status": failure.status,
                 "code": failure.code,
                 "error": failure.error,
             },
-        }),
+        },
     }
 }
 
@@ -247,12 +250,12 @@ impl WasmSyncRuntime {
             });
             return None;
         }
-        Some(json!({
+        Some(json_obj! {
             "kind": "containerProjectionsQuery",
             "requestId": op.workflow_request_id,
             "ok": false,
             "error": "principal history preparation retry failed to capture HTTP request",
-        }))
+        })
     }
 
     /// Answers the query from the cache, unless one of the containers is not
@@ -271,32 +274,30 @@ impl WasmSyncRuntime {
             let Some(proj) = exec.cached_container_projection(&mut storage, cid)? else {
                 return Ok(None);
             };
-            results.push(json!({
+            results.push(json_obj! {
                 "kind": "projection",
                 "containerId": cid,
                 "projection": proj,
                 "metadataDocument": Value::Null,
                 "metadataDocumentFailure": Value::Null,
-            }));
+            });
         }
         let request_id = self.driver.alloc_request_id();
-        Ok(Some(json!({
+        Ok(Some(json_obj! {
             "kind": "containerProjectionsQuery",
             "requestId": request_id,
             "ok": true,
             "results": results,
-        })))
+        }))
     }
 
-    pub(crate) fn request_container_document_crawl_recovery<H: crate::EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        cid: String,
+    fn clear_container_recoverable_doc_failures<H: crate::EngineHostCallbacks>(
+        storage: &mut crate::host_bridge::HostStoragePort<'_, H>,
+        app_kind: &str,
+        cid: &str,
     ) {
-        let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        let app_kind = self.engine.config().app_kind.clone();
         let _ = tearleads_client::ports::StoragePort::exec(
-            &mut storage,
+            storage,
             &tearleads_client::ports::SqlQuery {
                 sql: r#"UPDATE "documents"
                         SET sync_failure_code = NULL,
@@ -307,7 +308,7 @@ impl WasmSyncRuntime {
                           AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
                           AND (
                             sync_failure_code IS NULL
-                            OR sync_failure_code NOT IN (?3, ?4)
+                            OR sync_failure_code NOT IN (?3, ?4, ?5)
                           )
                           AND EXISTS (
                             SELECT 1 FROM "document_projection" p
@@ -315,8 +316,8 @@ impl WasmSyncRuntime {
                           )"#
                 .to_owned(),
                 bindings: vec![
-                    tearleads_client::ports::SqlValue::Text(app_kind.clone()),
-                    tearleads_client::ports::SqlValue::Text(cid.clone()),
+                    tearleads_client::ports::SqlValue::Text(app_kind.to_owned()),
+                    tearleads_client::ports::SqlValue::Text(cid.to_owned()),
                     tearleads_client::ports::SqlValue::Text(
                         tearleads_client::repos::documents::FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
                             .to_owned(),
@@ -324,9 +325,23 @@ impl WasmSyncRuntime {
                     tearleads_client::ports::SqlValue::Text(
                         tearleads_client::repos::documents::REMOTELY_PURGED_REFUSAL_CODE.to_owned(),
                     ),
+                    tearleads_client::ports::SqlValue::Text(
+                        tearleads_client::repos::documents::REFUTED_FOLDER_ROLE_REFUSAL_CODE
+                            .to_owned(),
+                    ),
                 ],
             },
         );
+    }
+
+    pub(crate) fn request_container_document_crawl_recovery<H: crate::EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        cid: String,
+    ) {
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let app_kind = self.engine.config().app_kind.clone();
+        Self::clear_container_recoverable_doc_failures(&mut storage, &app_kind, &cid);
         if let Ok(Some(ctr)) =
             tearleads_client::repos::containers::get_container(&mut storage, &cid)
             && let Some(meta_id) = ctr.metadata_document_id.filter(|s| !s.is_empty())

@@ -126,6 +126,8 @@ pub struct EnsureSystemContainerResult {
     pub intent_enqueued: bool,
     /// `true` if an existing container's metadata CRDT document was modified.
     pub metadata_updated: bool,
+    /// `true` if documents that waited for this role moved here and can be sent.
+    pub released_documents: bool,
 }
 
 struct InitialContainerMetaRows {
@@ -384,13 +386,8 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized, R: RngPort + ?Siz
     Ok(updated)
 }
 
-/// Idempotently finds, creates, or promotes a system container for
-/// `(organization_id, parent_id, system_slot)`, preferring remote-backed folders
-/// over local-only copies (`#3946`).
-///
-/// # Errors
-/// Returns [`EditingError`] on invalid slot/parent/org or SQLite error.
-pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+/// The folder itself, for [`super::ensure_system_container`].
+pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
     input: &EnsureSystemContainerInput<'_>,
@@ -437,6 +434,7 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             action: EnsureSystemContainerAction::Created,
             intent_enqueued: created.intent_enqueued,
             metadata_updated: false,
+            released_documents: false,
         });
     };
 
@@ -469,5 +467,6 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         action,
         intent_enqueued,
         metadata_updated,
+        released_documents: false,
     })
 }

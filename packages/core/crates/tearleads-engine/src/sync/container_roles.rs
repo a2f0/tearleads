@@ -10,15 +10,17 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
     is_container_identity_proven, save_container_role_claim,
 };
 use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_owner;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
+use crate::sync::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::step_projection::ProjectionTarget;
 
 /// A listed folder as far as this device may believe it.
@@ -89,9 +91,19 @@ pub(in crate::sync) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
         item.to_mut().system_slot.clone_from(&held.system_slot);
     }
     // A signed head gives a role only where it puts the folder, so a listing
-    // that shows it elsewhere is a reason to read that head again.
-    let is_open =
-        !is_proven || is_elsewhere || find_container_role_claim(tx, &listed.id)?.is_some();
+    // that shows it elsewhere is a reason to read that head again. The same
+    // holds when another folder in this organization just lost the listed role
+    // and no folder holds it yet (for an install upgraded with swapped roles).
+    let is_seeking = match listed.system_slot.as_deref() {
+        Some(slot) if held.system_slot.is_none() => {
+            is_slot_seeking_signed_owner(tx, &held.organization_id, &held.id, slot)?
+        }
+        _ => false,
+    };
+    let is_open = !is_proven
+        || is_elsewhere
+        || is_seeking
+        || find_container_role_claim(tx, &listed.id)?.is_some();
     let claim = listed
         .system_slot
         .as_deref()
@@ -112,9 +124,15 @@ pub(in crate::sync) fn is_listed_role_known<S: StoragePort + ?Sized>(
     held: &ContainerRecord,
     listed_slot: Option<&str>,
 ) -> Result<bool, RepoError> {
+    let is_seeking = match listed_slot {
+        Some(slot) if held.system_slot.is_none() => {
+            is_slot_seeking_signed_owner(storage, &held.organization_id, &held.id, slot)?
+        }
+        _ => false,
+    };
     Ok(listed_slot.is_none()
         || held.system_slot.is_some()
-        || is_container_identity_proven(storage, held)?
+        || (!is_seeking && is_container_identity_proven(storage, held)?)
         || find_container_role_claim(storage, &held.id)?.as_deref() == listed_slot)
 }
 
@@ -223,6 +241,7 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     held: Option<Value>,
     container_id: &str,
     document_id: &str,
+    now_iso: &str,
 ) -> Result<Option<Value>, RepoError> {
     let Some(projection) = held else {
         return Ok(None);
@@ -230,14 +249,16 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     let Some(state) = signed_head_naming(&projection, container_id, document_id) else {
         return Ok(None);
     };
-    confirm_signed_container(storage, state)?;
+    confirm_signed_container(storage, state, now_iso)?;
     Ok(Some(projection))
 }
 
 /// Takes a folder's role and name document from the state of a verified bundle.
+/// If that takes a role away, so is the unsent work that relied on it.
 pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     state: &Value,
+    now_iso: &str,
 ) -> Result<(), RepoError> {
     let text = |field: &str| state.get(field).and_then(Value::as_str);
     let (Some(container_id), Some(organization_id), Some(metadata_document_id)) = (
@@ -247,16 +268,22 @@ pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     ) else {
         return Ok(());
     };
-    confirm_container_identity(
-        storage,
-        &SignedContainerIdentity {
-            container_id,
-            organization_id,
-            parent_id: text("parentContainerId"),
-            metadata_document_id,
-            system_slot: text("systemSlot"),
-        },
-    )
+    run_in_savepoint(storage, "confirm_signed_container", |tx| {
+        let lost_role = confirm_container_identity(
+            tx,
+            &SignedContainerIdentity {
+                container_id,
+                organization_id,
+                parent_id: text("parentContainerId"),
+                metadata_document_id,
+                system_slot: text("systemSlot"),
+            },
+        )?;
+        match lost_role {
+            Some(slot) => withdraw_work_for_lost_role(tx, container_id, &slot, now_iso),
+            None => Ok(()),
+        }
+    })
 }
 
 #[cfg(test)]

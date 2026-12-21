@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
@@ -12,11 +13,34 @@ use super::document_link_set::DocumentLinkSetOp;
 use super::document_stale_heal_support::{
     VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
 };
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
+use super::refuted_roles::{ensure_destination_role_unchanged, fetch_and_verify_destination};
 use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
+
+pub(super) fn read_link_target_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    op: DocumentLinkSetOp,
+    target_container_id: &str,
+) -> Result<Option<String>, SyncError> {
+    Ok((op == DocumentLinkSetOp::Link)
+        .then(|| get_container(storage, target_container_id))
+        .transpose()?
+        .flatten()
+        .and_then(|held| held.system_slot))
+}
+
+pub(super) fn evict_link_set_projections(
+    exec: &mut DefaultSyncLaneExecutor,
+    document_id: &str,
+    target_container_id: &str,
+) {
+    exec.remove_verified_doc_projection(document_id);
+    exec.remove_verified_container_projection(target_container_id);
+}
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
     let path = projection
@@ -97,6 +121,8 @@ pub(super) fn resolve_next_link_targets(
 pub(super) fn load_target_container_projection<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target_container_id: &str,
+    op: DocumentLinkSetOp,
+    chosen_role: Option<&str>,
     use_cache: bool,
     now_iso: &str,
 ) -> Result<Value, SyncError>
@@ -107,21 +133,35 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if use_cache
+    let proj = if use_cache
         && let Some(cached) = ports
             .exec
             .cached_container_projection(ports.storage, target_container_id)?
     {
-        return Ok(cached.clone());
-    }
-    fetch_and_verify_container_projection(
-        ports.exec,
-        ports.storage,
-        ports.client,
-        ports.held,
-        target_container_id,
-        now_iso,
-    )
+        cached.clone()
+    } else {
+        match op {
+            DocumentLinkSetOp::Link => fetch_and_verify_destination(
+                ports.exec,
+                ports.storage,
+                ports.client,
+                ports.held,
+                target_container_id,
+                now_iso,
+            )?,
+            // Taking a document out of a folder is right, whatever its role is.
+            DocumentLinkSetOp::Unlink => fetch_and_verify_container_projection(
+                ports.exec,
+                ports.storage,
+                ports.client,
+                ports.held,
+                target_container_id,
+                now_iso,
+            )?,
+        }
+    };
+    ensure_destination_role_unchanged(ports.storage, target_container_id, chosen_role)?;
+    Ok(proj)
 }
 
 /// The document with the keys of its folders current, rekeying them if needed,

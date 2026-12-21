@@ -129,23 +129,43 @@ impl WasmSyncRuntime {
                 payload,
                 invalidate_slices,
             } => {
-                push_invalidation_effect(effects, &invalidate_slices);
-                if invalidate_slices.contains(&"org-manager") {
-                    self.plan_leave_request_checks(host);
-                }
-                Some(self.sensitive_workflow_results.finalize_result(
-                    || self.driver.alloc_request_id(),
-                    RemoteResultMeta {
-                        kind,
-                        operation,
-                        workflow_id: Some(st.workflow_id),
-                        claim_token_digest: st.claim_token_digest,
-                    },
-                    ok,
-                    payload,
-                ))
+                Some(self.finish_tape_workflow(host, &st, ok, payload, &invalidate_slices, effects))
             }
         }
+    }
+
+    fn finish_tape_workflow<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        st: &TapeWorkflowOpState,
+        ok: bool,
+        payload: Value,
+        invalidate_slices: &[&'static str],
+        effects: &mut Vec<HostEffect>,
+    ) -> Value {
+        push_invalidation_effect(effects, invalidate_slices);
+        if invalidate_slices.contains(&"org-manager") {
+            self.plan_leave_request_checks(host);
+        }
+        if ok
+            && matches!(
+                st.run.spec,
+                RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_)
+            )
+        {
+            self.settle_refuted_role_followups(host, host.now_ms(), effects);
+        }
+        self.sensitive_workflow_results.finalize_result(
+            || self.driver.alloc_request_id(),
+            RemoteResultMeta {
+                kind: st.run.spec.workflow_kind(),
+                operation: st.run.spec.operation_name(),
+                workflow_id: Some(st.workflow_id),
+                claim_token_digest: st.claim_token_digest,
+            },
+            ok,
+            payload,
+        )
     }
 
     pub(crate) fn run_tape_step<H: EngineHostCallbacks>(

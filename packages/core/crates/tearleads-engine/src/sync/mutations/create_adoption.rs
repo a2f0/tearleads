@@ -17,9 +17,9 @@ use tearleads_client::repos::intents::{
 use super::super::SyncError;
 use super::super::document_stale_heal_support::req_field;
 use super::super::executor::DefaultSyncLaneExecutor;
-use super::super::executor_trust::fetch_and_verify_container_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
+use super::super::refuted_roles::fetch_and_verify_destination;
 use super::super::step_projection_checkpoints::container_projection_is_current;
 #[cfg(test)]
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
@@ -148,7 +148,7 @@ where
     {
         return Ok((cached.clone(), true));
     }
-    let proj = fetch_and_verify_container_projection(
+    let proj = fetch_and_verify_destination(
         ports.exec,
         ports.storage,
         ports.client,
