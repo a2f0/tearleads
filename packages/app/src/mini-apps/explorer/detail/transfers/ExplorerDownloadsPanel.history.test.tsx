@@ -350,14 +350,15 @@ test("Clear completed downloads removes finished rows via engine clearDownloadHi
 
   // A failed engine clear leaves completed rows intact instead of lying.
   clearHistoryError = new Error("engine busy");
-  fireEvent.click(clearButton);
-  await waitFor(() =>
-    expect(
-      mockEngine.dispatched.filter(
-        (cmd) => cmd.method === "clearDownloadHistory",
-      ),
-    ).toHaveLength(1),
-  );
+  await act(async () => {
+    fireEvent.click(clearButton);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(
+    mockEngine.dispatched.filter(
+      (cmd) => cmd.method === "clearDownloadHistory",
+    ),
+  ).toHaveLength(1);
   expectRow(view, "Alpha", { percent: "100", status: "Complete" });
   expect(clearButton.disabled).toBe(false);
 
