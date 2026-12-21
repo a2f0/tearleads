@@ -298,6 +298,7 @@ impl AttachmentSyncStepMachine {
         }
     }
 
+    #[inline(never)]
     fn step_detach_removed<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,

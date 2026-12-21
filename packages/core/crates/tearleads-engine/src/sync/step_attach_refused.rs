@@ -213,6 +213,7 @@ impl AttachmentSyncStepMachine {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn advance_after_kek_hydration<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -286,6 +287,7 @@ impl AttachmentSyncStepMachine {
         self.settle_write_access_check(deps, AttachWriteAccess::Lost, None, folders, doc_projection)
     }
 
+    #[inline(never)]
     pub(super) fn step_check_write_access<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -388,6 +390,7 @@ impl AttachmentSyncStepMachine {
         }
     }
 
+    #[inline(never)]
     fn settle_write_access_check<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,

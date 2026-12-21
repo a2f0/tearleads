@@ -71,6 +71,7 @@ pub(super) fn is_unread_group_error(err: &SyncError) -> bool {
     }
 }
 
+#[inline(never)]
 fn all_linked_folders_served(doc_proj: &Value) -> bool {
     let Some(linked) = doc_proj
         .pointer("/documentManifest/state/linkedContainerIds")
@@ -91,6 +92,7 @@ fn all_linked_folders_served(doc_proj: &Value) -> bool {
     })
 }
 
+#[inline(never)]
 pub(super) fn may_write(
     exec: &DefaultSyncLaneExecutor,
     doc_proj: &Value,
@@ -104,6 +106,7 @@ pub(super) fn may_write(
 /// least one linked container head is omitted (the signature of a read-only
 /// multi-linked projection after a group-membership revocation before folder
 /// rekey), so callers refresh write groups instead of aborting on missing heads.
+#[inline(never)]
 pub(super) fn may_write_with_complete_links(
     exec: &DefaultSyncLaneExecutor,
     doc_proj: &Value,
@@ -123,6 +126,7 @@ pub(super) fn may_write_with_complete_links(
 /// an incomplete multi-linked projection, and no direct user/owner grant covers
 /// the author, refreshes all write-granting groups so a membership revocation
 /// before folder rekey is detected.
+#[inline(never)]
 pub(super) fn write_groups_to_refresh(
     exec: &DefaultSyncLaneExecutor,
     doc_proj: &Value,

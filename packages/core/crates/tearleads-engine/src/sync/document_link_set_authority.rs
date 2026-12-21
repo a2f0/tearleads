@@ -131,9 +131,10 @@ fn assert_may_write(
     assert_may_write_with(exec, folder, organization_id, &policies)
 }
 
-fn may_write_with_policies<'v>(
+#[inline(never)]
+fn may_write_with_policies(
     exec: &DefaultSyncLaneExecutor,
-    folders: impl Iterator<Item = &'v Value>,
+    folders: &mut dyn Iterator<Item = &Value>,
     organization_id: &str,
     policies: &[GroupPrincipalPolicyRef],
 ) -> Result<bool, SyncError> {
@@ -153,11 +154,11 @@ fn may_write_with_policies<'v>(
 /// Returns [`SyncError::Keying`] for a folder of another organization.
 pub(super) fn may_write_to_one_of<'v>(
     exec: &DefaultSyncLaneExecutor,
-    folders: impl Iterator<Item = &'v Value>,
+    mut folders: impl Iterator<Item = &'v Value>,
     organization_id: &str,
 ) -> Result<bool, SyncError> {
     let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
-    may_write_with_policies(exec, folders, organization_id, &policies)
+    may_write_with_policies(exec, &mut folders, organization_id, &policies)
 }
 
 /// Whether a direct user/owner grant (ignoring group memberships) gives the
@@ -167,15 +168,16 @@ pub(super) fn may_write_to_one_of<'v>(
 /// Returns [`SyncError::Keying`] for a folder of another organization.
 pub(super) fn may_write_directly_to_one_of<'v>(
     exec: &DefaultSyncLaneExecutor,
-    folders: impl Iterator<Item = &'v Value>,
+    mut folders: impl Iterator<Item = &'v Value>,
     organization_id: &str,
 ) -> Result<bool, SyncError> {
-    may_write_with_policies(exec, folders, organization_id, &[])
+    may_write_with_policies(exec, &mut folders, organization_id, &[])
 }
 
-fn collect_write_groups<'v>(
+#[inline(never)]
+fn collect_write_groups(
     exec: &DefaultSyncLaneExecutor,
-    folders: impl Iterator<Item = &'v Value>,
+    folders: &mut dyn Iterator<Item = &Value>,
     organization_id: &str,
     skip_with_author: bool,
 ) -> OutdatedRecipients {
@@ -213,10 +215,10 @@ fn collect_write_groups<'v>(
 /// device last read them, or were never read. The author may have joined one since.
 pub(super) fn groups_without_author<'v>(
     exec: &DefaultSyncLaneExecutor,
-    folders: impl Iterator<Item = &'v Value>,
+    mut folders: impl Iterator<Item = &'v Value>,
     organization_id: &str,
 ) -> OutdatedRecipients {
-    collect_write_groups(exec, folders, organization_id, true)
+    collect_write_groups(exec, &mut folders, organization_id, true)
 }
 
 /// All groups granting write/admin access on these `folders`, including groups
@@ -224,10 +226,10 @@ pub(super) fn groups_without_author<'v>(
 /// membership may have been revoked before the folder manifest was re-signed).
 pub(super) fn write_groups_for_refusal<'v>(
     exec: &DefaultSyncLaneExecutor,
-    folders: impl Iterator<Item = &'v Value>,
+    mut folders: impl Iterator<Item = &'v Value>,
     organization_id: &str,
 ) -> OutdatedRecipients {
-    collect_write_groups(exec, folders, organization_id, false)
+    collect_write_groups(exec, &mut folders, organization_id, false)
 }
 
 /// The group `id` as the folder state in `bundle` cites it.
