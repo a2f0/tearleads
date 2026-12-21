@@ -15,16 +15,20 @@ use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
-use super::document_link_set_authority::{groups_without_author, may_write_to_one_of};
+use super::document_link_set_authority::{
+    groups_without_author, may_write_directly_to_one_of, may_write_to_one_of,
+    write_groups_for_refusal,
+};
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::wire_types::is_forbidden_error;
+use super::step_attach_detach::has_outgoing_detach;
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFinishAction};
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::linked_folder_paths;
-use super::step_recipient_refresh::RecipientRefreshStep;
+use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_targets::RepairStepError;
 
@@ -76,6 +80,35 @@ pub(super) fn may_write(
     may_write_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)
 }
 
+/// Returns write-granting groups that must be refreshed before settling write
+/// access on `doc_proj`. When verifying a server 403 (`verifying_refusal`) and
+/// no direct user/owner grant covers the author, refreshes all write-granting
+/// groups so a membership revocation before folder rekey is detected.
+pub(super) fn write_groups_to_refresh(
+    exec: &DefaultSyncLaneExecutor,
+    doc_proj: &Value,
+    verifying_refusal: bool,
+) -> Result<OutdatedRecipients, SyncError> {
+    let organization_id = extract_doc_org_id(doc_proj)?;
+    if may_write(exec, doc_proj)? {
+        if !verifying_refusal
+            || may_write_directly_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)?
+        {
+            return Ok(OutdatedRecipients::default());
+        }
+        return Ok(write_groups_for_refusal(
+            exec,
+            linked_folder_paths(doc_proj),
+            &organization_id,
+        ));
+    }
+    Ok(groups_without_author(
+        exec,
+        linked_folder_paths(doc_proj),
+        &organization_id,
+    ))
+}
+
 pub(super) const WRITE_ACCESS_DENIED_MESSAGE: &str =
     "The edits on this device were not sent. Their user may only read the document.";
 
@@ -90,6 +123,23 @@ pub(super) fn has_pending_attachments<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     Ok(!list_pending_attachments(storage, local_id)?.is_empty())
+}
+
+/// Whether `(app_kind, local_id, document_id)` has pending attachment upload or
+/// removed-slot detach work waiting.
+pub(super) fn has_pending_attachment_work<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) -> Result<bool, SyncError> {
+    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+        return Ok(false);
+    }
+    Ok(
+        !list_pending_attachments(deps.storage, local_id)?.is_empty()
+            || has_outgoing_detach(deps, app_kind, local_id, document_id)?,
+    )
 }
 
 /// Whether `(app_kind, local_id)` is a non-metadata document marked
@@ -120,21 +170,26 @@ impl DocumentSyncStepMachine {
     }
 
     /// Whether an attachment-only note (`queued.is_empty()`) with pending
-    /// uploads needs a fresh document/group write-access check before deciding
-    /// whether to store or clear `write_access_denied`.
-    pub(super) fn must_check_attachment_write_access<S: StoragePort + ?Sized>(
+    /// uploads or removed-slot detaches needs a fresh document/group
+    /// write-access check before deciding whether to store or clear
+    /// `write_access_denied`.
+    pub(super) fn must_check_attachment_write_access<P: StepPorts>(
         &mut self,
-        storage: &mut S,
-        exec: &DefaultSyncLaneExecutor,
+        deps: &mut StepRuntimeDeps<'_, P>,
         doc_proj: &Value,
     ) -> Result<bool, SyncError> {
         if self.budget.write_access_checked
-            || !has_pending_attachments(storage, &self.app_kind, &self.local_id)?
-            || self.waits_for_move(storage)?
+            || !has_pending_attachment_work(
+                deps,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+            )?
+            || self.waits_for_move(deps.storage)?
         {
             return Ok(false);
         }
-        self.must_check_write_access(exec, doc_proj)
+        self.must_check_write_access(deps.exec, doc_proj)
     }
 
     /// What a request that sends something came to, or `None` if the server refused
@@ -218,21 +273,21 @@ impl DocumentSyncStepMachine {
                             // Read-only projections intentionally omit `linkedContainerPublicPaths`
                             // for unshared co-linked folders (`writerProjection.ts`), so write
                             // access is decided from all served verified paths and their groups.
-                            let is_allowed = may_write(deps.exec, &doc_proj)?;
-                            let groups = groups_without_author(
+                            let groups = write_groups_to_refresh(
                                 deps.exec,
-                                linked_folder_paths(&doc_proj),
-                                &extract_doc_org_id(&doc_proj)?,
-                            );
+                                &doc_proj,
+                                check.refusal.is_some(),
+                            )?;
+                            let is_allowed = may_write(deps.exec, &doc_proj)?;
                             self.doc_projection = Some(doc_proj);
-                            if is_allowed {
-                                WriteAccess::Held
-                            } else if groups.is_empty() {
-                                WriteAccess::Lost
-                            } else {
+                            if !groups.is_empty() {
                                 let read = RecipientRefreshStep::new(groups);
                                 check.evidence = EvidenceRead::Groups(Box::new(read));
                                 continue;
+                            } else if is_allowed {
+                                WriteAccess::Held
+                            } else {
+                                WriteAccess::Lost
                             }
                         }
                         Err(err) if is_authoritative_doc_not_found(&err) => {
@@ -296,7 +351,10 @@ impl DocumentSyncStepMachine {
         if self.budget.pushed_edit {
             return Ok(true);
         }
-        if has_refused_pending_attachments(deps.storage, &self.app_kind, &self.local_id)? {
+        if get_document(deps.storage, &self.app_kind, &self.local_id)?
+            .is_some_and(|doc| doc.sync_failure.is_write_access_denied())
+            && has_pending_attachment_work(deps, &self.app_kind, &self.local_id, &self.document_id)?
+        {
             return Ok(self.outgoing == OutgoingWrites::Send && may_write(deps.exec, proj)?);
         }
         Ok(true)

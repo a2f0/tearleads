@@ -101,9 +101,9 @@ async function waitsBecause(device: Device, documentId: string) {
 
 // Each text is an edit of the one before, so both people's words are still there
 // when the two edits meet.
-test.each(["single-folder", "multi-linked"] as const)(
+test.each(["single-folder", "multi-linked", "group-membership"] as const)(
   "a refused edit keeps no newer text away and is sent once its writer may write again (%s)",
-  async (layout) => {
+  async (mode) => {
     const scene = await World.create();
     world = scene;
     const alice = await scene.register("alice");
@@ -111,7 +111,7 @@ test.each(["single-folder", "multi-linked"] as const)(
     await scene.addToOrganization(alice, bob);
     const folder = await scene.createFolder(alice, scene.root(alice), "Shared");
     const document = await scene.createDocument(alice, folder, "draft");
-    if (layout === "multi-linked") {
+    if (mode === "multi-linked") {
       // A private co-linked folder that read-only projections intentionally omit
       // from `linkedContainerPublicPaths`.
       const privateFolder = await scene.createFolder(
@@ -124,6 +124,11 @@ test.each(["single-folder", "multi-linked"] as const)(
     const editors = await scene.createGroup(alice, "Editors");
     await scene.addToGroup(alice, editors, bob);
     await scene.shareWithGroup(alice, folder, editors, "write");
+    if (mode === "group-membership") {
+      const readers = await scene.createGroup(alice, "Readers");
+      await scene.addToGroup(alice, readers, bob);
+      await scene.shareWithGroup(alice, folder, readers, "read");
+    }
     await scene.editDocument(bob, document, "start");
     const device = bob.devices[0];
     if (!device) throw new Error("Expected Bob's device");
@@ -133,9 +138,19 @@ test.each(["single-folder", "multi-linked"] as const)(
     device.setOnline(false);
     bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
     await bobStore.setText("start, Bob was here");
-    await scene.shareWithGroup(alice, folder, editors, "read");
+    if (mode === "group-membership") {
+      await scene.removeFromGroup(alice, editors, bob);
+    } else {
+      await scene.shareWithGroup(alice, folder, editors, "read");
+    }
     device.setOnline(true);
     bobStore.updateRuntime(device.sdk.documents.workflowRuntime(folder.id));
+    await until(
+      async () =>
+        (await waitsBecause(device, document.documentId)) ===
+        "write_access_denied",
+      "Bob stores write_access_denied after reconnect",
+    );
     await observeAccess(device, folder.id, document.documentId, "read");
 
     // The second text must arrive on a device that has already stored the refusal.
@@ -154,7 +169,11 @@ test.each(["single-folder", "multi-linked"] as const)(
       );
     }
 
-    await scene.shareWithGroup(alice, folder, editors, "write");
+    if (mode === "group-membership") {
+      await scene.addToGroup(alice, editors, bob);
+    } else {
+      await scene.shareWithGroup(alice, folder, editors, "write");
+    }
     // Live online restoration must wake the held edit from parent-lane access
     // propagation without requiring a manual container document discovery call.
     const hers = alice.devices[0];

@@ -35,7 +35,7 @@ use crate::sync_container_test_helpers::{
 pub(super) const LOCAL: &str = "local-doc";
 const EDIT_ID: &str = "11111111-2222-4333-8444-5555555555c0";
 
-fn policies_served(org: &mut Organization) -> StringMap<Value> {
+pub(super) fn policies_served(org: &mut Organization) -> StringMap<Value> {
     let policies = [("organization", ORG), ("group", ADMINS)];
     StringMap::from(policies.map(|(kind, id)| (id.to_owned(), org.served(kind, id))))
 }

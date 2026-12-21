@@ -435,8 +435,15 @@ impl SyncEngine {
                     ) && rec.document_id.as_deref() == Some(document_id)
                 });
         if recovered
-            && !tearleads_client::repos::attachments::list_pending_attachments(storage, local_id)?
+            && (!tearleads_client::repos::attachments::list_pending_attachments(storage, local_id)?
                 .is_empty()
+                || !tearleads_client::repos::document_runtime::restore_attachment_slots(
+                    storage,
+                    app_kind,
+                    local_id,
+                    document_id,
+                )?
+                .is_empty())
         {
             self.request_attachment_sync(local_id.to_owned(), document_id.to_owned());
         }

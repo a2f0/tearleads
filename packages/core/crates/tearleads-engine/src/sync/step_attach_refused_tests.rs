@@ -44,9 +44,9 @@ use super::step_http::run_step_machine_blocking_with_blobs;
 use super::step_repair_stale_tests::lane_of;
 use super::tail_settlement::reconstruct_document_from_storage;
 
-const CLOCK: FixedClock = FixedClock(1_775_044_800_000);
+pub(super) const CLOCK: FixedClock = FixedClock(1_775_044_800_000);
 
-fn replace_loro_slots(
+pub(super) fn replace_loro_slots(
     storage: &mut NativeSqliteConnection,
     local_id: &str,
     slots: &[(&str, &[u8])],
@@ -86,7 +86,7 @@ fn replace_loro_slots(
     append_history_updates(storage, &[row]).unwrap();
 }
 
-fn seed_unfailed_pending_attachment(
+pub(super) fn seed_unfailed_pending_attachment(
     storage: &mut NativeSqliteConnection,
     blobs: &mut MemoryBlobStore,
     local_id: &str,
@@ -346,6 +346,26 @@ fn read_only_live_recorded_slots_do_not_trigger_group_refresh() {
         }],
     )
     .unwrap();
+    // A read-only DocumentSync pass must preserve `write_access_denied` while a
+    // removed attachment slot still needs detach reconciliation.
+    let (doc_res, _, _) = run_attachment_group_pass(
+        &mut lane,
+        &mut w.org.storage,
+        &w.note,
+        &w.before,
+        GroupReply::Current,
+        false,
+    );
+    doc_res.unwrap();
+    assert!(
+        get_document(&mut w.org.storage, "documents", LOCAL)
+            .unwrap()
+            .unwrap()
+            .sync_failure
+            .is_write_access_denied()
+    );
+
+    // AttachmentSync must also refresh the write-group policy and propagate its 503.
     let (res, group_reads, _) = run_attachment_group_pass(
         &mut lane,
         &mut w.org.storage,

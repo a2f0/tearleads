@@ -355,6 +355,8 @@ mod step_recipient_refresh_signer_tests;
 mod step_recipient_refresh_tests;
 #[cfg(test)]
 mod step_recipient_refresh_user_tests;
+#[cfg(test)]
+mod step_refused_group_removal_tests;
 mod step_repair;
 mod step_repair_carried;
 #[cfg(test)]

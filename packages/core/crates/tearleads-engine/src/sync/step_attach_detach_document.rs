@@ -50,16 +50,16 @@ pub(super) fn read_document<P: StepPorts>(
 /// missing from the live Loro document and still needs detach reconciliation.
 pub(in crate::sync) fn has_outgoing_detach<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
     local_id: &str,
     document_id: &str,
 ) -> Result<bool, SyncError> {
-    let app_kind = deps.exec.default_app_kind().to_owned();
-    let persisted_slots = restore_attachment_slots(deps.storage, &app_kind, local_id, document_id)?;
+    let persisted_slots = restore_attachment_slots(deps.storage, app_kind, local_id, document_id)?;
     let has_in_memory = deps.exec.has_removed_slot_states(document_id);
     if !has_in_memory && persisted_slots.is_empty() {
         return Ok(false);
     }
-    let document = read_document(deps, &app_kind, local_id, document_id)?;
+    let document = read_document(deps, app_kind, local_id, document_id)?;
     if persisted_slots
         .iter()
         .any(|slot_id| !document.live_slot_ids.contains(slot_id))

@@ -15,20 +15,17 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
-use crate::editing::DOCUMENTS_APP_KIND;
-
 use super::SyncError;
-use super::document_link_set_authority::groups_without_author;
-use super::document_stale_heal_seal::extract_doc_org_id;
 use super::executor_keys::build_attachment_access_material;
 use super::mutations::wire_types::is_forbidden_error;
 use super::step_attach::{AttachPhase, AttachmentSyncStepMachine, FolderKeys};
 use super::step_attach_detach::has_outgoing_detach;
 use super::step_attach_upload::UploadPendingAttachmentsStep;
-use super::step_doc_refused::{WRITE_ACCESS_DENIED_MESSAGE, is_unread_group_error, may_write};
+use super::step_doc_refused::{
+    WRITE_ACCESS_DENIED_MESSAGE, is_unread_group_error, may_write, write_groups_to_refresh,
+};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::linked_folder_paths;
 use super::step_recipient_refresh::RecipientRefreshStep;
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_targets::{RepairStepError, needs_repair};
@@ -75,10 +72,11 @@ impl WriteCheckState {
 
 fn record_attach_write_access_denied<S: StoragePort + ?Sized>(
     storage: &mut S,
+    app_kind: &str,
     local_id: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    if get_document(storage, DOCUMENTS_APP_KIND, local_id)?
+    if get_document(storage, app_kind, local_id)?
         .is_some_and(|note| matches!(note.sync_failure, DocumentSyncFailure::None))
     {
         let refused = DocumentSyncFailure::Failed {
@@ -86,23 +84,23 @@ fn record_attach_write_access_denied<S: StoragePort + ?Sized>(
             message: WRITE_ACCESS_DENIED_MESSAGE.to_owned(),
             attempted_at: now_iso.to_owned(),
         };
-        let _ =
-            set_document_sync_failure(storage, DOCUMENTS_APP_KIND, local_id, &refused, now_iso)?;
+        let _ = set_document_sync_failure(storage, app_kind, local_id, &refused, now_iso)?;
     }
     Ok(())
 }
 
 fn forget_lost_attach_access<S: StoragePort + ?Sized>(
     storage: &mut S,
+    app_kind: &str,
     local_id: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    if get_document(storage, DOCUMENTS_APP_KIND, local_id)?
+    if get_document(storage, app_kind, local_id)?
         .is_some_and(|note| note.sync_failure.is_write_access_denied())
     {
         let _ = set_document_sync_failure(
             storage,
-            DOCUMENTS_APP_KIND,
+            app_kind,
             local_id,
             &DocumentSyncFailure::None,
             now_iso,
@@ -174,11 +172,30 @@ impl AttachmentSyncStepMachine {
                 uploads,
             );
         }
-        if let Some(refusal) = self.write_check.take_verifying_refusal() {
-            forget_lost_attach_access(deps.storage, &self.local_id, deps.env.now_iso)?;
-            self.outgoing = OutgoingWrites::ReadOnly;
-            self.phase = self.hydrate_missing(doc_projection, Some(refusal));
-            return Ok(());
+        if matches!(self.write_check, WriteCheckState::VerifyingRefusal(_)) {
+            if group_check == GroupCheck::Unchecked {
+                let groups = write_groups_to_refresh(deps.exec, &doc_projection, true)?;
+                if !groups.is_empty() {
+                    self.phase = AttachPhase::RefreshWriteGroups {
+                        doc_projection,
+                        folders,
+                        sub: Box::new(RecipientRefreshStep::new(groups)),
+                    };
+                    return Ok(());
+                }
+            }
+            if let Some(refusal) = self.write_check.take_verifying_refusal() {
+                let app_kind = deps.exec.default_app_kind().to_owned();
+                forget_lost_attach_access(
+                    deps.storage,
+                    &app_kind,
+                    &self.local_id,
+                    deps.env.now_iso,
+                )?;
+                self.outgoing = OutgoingWrites::ReadOnly;
+                self.phase = self.hydrate_missing(doc_projection, Some(refusal));
+                return Ok(());
+            }
         }
         // While a move holds the files back, nothing needs a new key.
         if uploads
@@ -215,7 +232,9 @@ impl AttachmentSyncStepMachine {
         group_check: GroupCheck,
         uploads: bool,
     ) -> Result<(), SyncError> {
-        let has_outgoing = uploads || has_outgoing_detach(deps, &self.local_id, &self.document_id)?;
+        let app_kind = deps.exec.default_app_kind().to_owned();
+        let has_outgoing =
+            uploads || has_outgoing_detach(deps, &app_kind, &self.local_id, &self.document_id)?;
         let verifying_refusal = matches!(self.write_check, WriteCheckState::VerifyingRefusal(_));
         if !has_outgoing && !verifying_refusal {
             self.outgoing = OutgoingWrites::ReadOnly;
@@ -239,9 +258,7 @@ impl AttachmentSyncStepMachine {
             return Ok(());
         }
         if group_check == GroupCheck::Unchecked {
-            let org_id = extract_doc_org_id(&doc_projection)?;
-            let groups =
-                groups_without_author(deps.exec, linked_folder_paths(&doc_projection), &org_id);
+            let groups = write_groups_to_refresh(deps.exec, &doc_projection, verifying_refusal)?;
             if !groups.is_empty() {
                 self.phase = AttachPhase::RefreshWriteGroups {
                     doc_projection,
@@ -252,7 +269,12 @@ impl AttachmentSyncStepMachine {
             }
         }
         let _ = self.write_check.take_verifying_refusal();
-        record_attach_write_access_denied(deps.storage, &self.local_id, deps.env.now_iso)?;
+        record_attach_write_access_denied(
+            deps.storage,
+            &app_kind,
+            &self.local_id,
+            deps.env.now_iso,
+        )?;
         self.outgoing = OutgoingWrites::ReadOnly;
         self.phase = self.hydrate_missing(doc_projection, None);
         Ok(())

@@ -107,19 +107,43 @@ pub(super) fn assert_link_set_author_access(
     ))
 }
 
+fn assert_may_write_with(
+    exec: &DefaultSyncLaneExecutor,
+    folder: &Value,
+    organization_id: &str,
+    policies: &[GroupPrincipalPolicyRef],
+) -> Result<(), SyncError> {
+    assert_author_access_on_projection(
+        folder,
+        &exec.author().signer_user_id,
+        organization_id,
+        ContainerAccessLevel::Write,
+        policies,
+    )
+}
+
 fn assert_may_write(
     exec: &DefaultSyncLaneExecutor,
     folder: &Value,
     organization_id: &str,
 ) -> Result<(), SyncError> {
     let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
-    assert_author_access_on_projection(
-        folder,
-        &exec.author().signer_user_id,
-        organization_id,
-        ContainerAccessLevel::Write,
-        &policies,
-    )
+    assert_may_write_with(exec, folder, organization_id, &policies)
+}
+
+fn may_write_with_policies<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+    policies: &[GroupPrincipalPolicyRef],
+) -> Result<bool, SyncError> {
+    for folder in folders {
+        match assert_may_write_with(exec, folder, organization_id, policies) {
+            Err(SyncError::ContainerAuthorAccess(_)) => {}
+            decided => return decided.map(|()| true),
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the author may write to one of these verified `folders`. A group whose
@@ -132,21 +156,28 @@ pub(super) fn may_write_to_one_of<'v>(
     folders: impl Iterator<Item = &'v Value>,
     organization_id: &str,
 ) -> Result<bool, SyncError> {
-    for folder in folders {
-        match assert_may_write(exec, folder, organization_id) {
-            Err(SyncError::ContainerAuthorAccess(_)) => {}
-            decided => return decided.map(|()| true),
-        }
-    }
-    Ok(false)
+    let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
+    may_write_with_policies(exec, folders, organization_id, &policies)
 }
 
-/// The groups that may write to these `folders`, but do not have the author as this
-/// device last read them, or were never read. The author may have joined one since.
-pub(super) fn groups_without_author<'v>(
+/// Whether a direct user/owner grant (ignoring group memberships) gives the
+/// author write/admin access on at least one of these verified `folders`.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] for a folder of another organization.
+pub(super) fn may_write_directly_to_one_of<'v>(
     exec: &DefaultSyncLaneExecutor,
     folders: impl Iterator<Item = &'v Value>,
     organization_id: &str,
+) -> Result<bool, SyncError> {
+    may_write_with_policies(exec, folders, organization_id, &[])
+}
+
+fn collect_write_groups<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+    skip_with_author: bool,
 ) -> OutdatedRecipients {
     let author = &exec.author().signer_user_id;
     let mut outdated = OutdatedRecipients::default();
@@ -163,7 +194,9 @@ pub(super) fn groups_without_author<'v>(
                 continue;
             };
             let group = match exec.group_policies().get(id) {
-                Some(held) if held.member_user_ids.contains(author) => continue,
+                Some(held) if skip_with_author && held.member_user_ids.contains(author) => {
+                    continue;
+                }
                 Some(held) => Some(held_group(held, organization_id)),
                 None => cited_group(bundle, id),
             };
@@ -174,6 +207,27 @@ pub(super) fn groups_without_author<'v>(
         }
     }
     outdated
+}
+
+/// The groups that may write to these `folders`, but do not have the author as this
+/// device last read them, or were never read. The author may have joined one since.
+pub(super) fn groups_without_author<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+) -> OutdatedRecipients {
+    collect_write_groups(exec, folders, organization_id, true)
+}
+
+/// All groups granting write/admin access on these `folders`, including groups
+/// whose cached policy still lists the author (used to verify a server 403 when
+/// membership may have been revoked before the folder manifest was re-signed).
+pub(super) fn write_groups_for_refusal<'v>(
+    exec: &DefaultSyncLaneExecutor,
+    folders: impl Iterator<Item = &'v Value>,
+    organization_id: &str,
+) -> OutdatedRecipients {
+    collect_write_groups(exec, folders, organization_id, false)
 }
 
 /// The group `id` as the folder state in `bundle` cites it.

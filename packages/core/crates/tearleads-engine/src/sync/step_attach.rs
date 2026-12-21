@@ -8,7 +8,6 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, set_document_sync_failure,
@@ -25,13 +24,12 @@ use super::step_attach_hydrate_download::HydrateDownloadLimits;
 pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
 use super::step_attach_refused::{GroupCheck, ProjectionOrigin, WriteCheckState};
 use super::step_attach_upload::UploadPendingAttachmentsStep;
-use super::step_doc_refused::has_refused_pending_attachments;
+use super::step_doc_refused::{has_pending_attachment_work, has_refused_pending_attachments};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::RecipientRefreshStep;
 use super::step_repair::RepairDocumentAncestorsStep;
-use crate::editing::DOCUMENTS_APP_KIND;
 
 pub(super) enum AttachPhase {
     Init,
@@ -193,8 +191,9 @@ impl AttachmentSyncStepMachine {
         }
         // Refused notes with waiting uploads always fetch a fresh verified
         // projection so restored access is never masked by a cached read-only copy.
+        let app_kind = deps.exec.default_app_kind().to_owned();
         let use_cache = self.outgoing == OutgoingWrites::ReadOnly
-            || !has_refused_pending_attachments(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?;
+            || !has_refused_pending_attachments(deps.storage, &app_kind, &self.local_id)?;
         if use_cache
             && let Some(proj) = deps
                 .exec
@@ -217,8 +216,9 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
         origin: ProjectionOrigin,
     ) -> Result<(), SyncError> {
+        let app_kind = deps.exec.default_app_kind().to_owned();
         let held = HeldNote {
-            app_kind: DOCUMENTS_APP_KIND,
+            app_kind: &app_kind,
             local_id: &self.local_id,
             document_id: &self.document_id,
         };
@@ -251,15 +251,16 @@ impl AttachmentSyncStepMachine {
         downloads: Vec<HydratedAttachmentDownload>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         self.completed_downloads.extend(downloads);
+        let app_kind = deps.exec.default_app_kind().to_owned();
         if self.outgoing == OutgoingWrites::Send
-            && list_pending_attachments(deps.storage, &self.local_id)?.is_empty()
-            && !has_queued_history_updates(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
-            && get_document(deps.storage, DOCUMENTS_APP_KIND, &self.local_id)?
+            && !has_pending_attachment_work(deps, &app_kind, &self.local_id, &self.document_id)?
+            && !has_queued_history_updates(deps.storage, &app_kind, &self.local_id)?
+            && get_document(deps.storage, &app_kind, &self.local_id)?
                 .is_some_and(|note| note.sync_failure.is_write_access_denied())
         {
             let _ = set_document_sync_failure(
                 deps.storage,
-                DOCUMENTS_APP_KIND,
+                &app_kind,
                 &self.local_id,
                 &DocumentSyncFailure::None,
                 deps.env.now_iso,
