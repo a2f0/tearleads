@@ -320,7 +320,7 @@ export function readFailedDocumentLanesFromDb(
        FROM "documents"
       WHERE "app_kind" = 'documents'
         AND "sync_failure_message" IS NOT NULL
-        AND ("sync_failure_code" IS NULL OR "sync_failure_code" NOT IN ('write_access_denied', 'foreign_document_create', 'folder_role_refuted', 'document_remotely_purged', 'payload_too_large'))
+        AND ("sync_failure_code" IS NULL OR "sync_failure_code" NOT IN ('write_access_denied', 'foreign_document_create', 'folder_place_changed', 'folder_role_refuted', 'document_remotely_purged', 'payload_too_large'))
       ORDER BY "local_id"`,
   );
   const lanes: { key: string; lastError: string | null }[] = [];

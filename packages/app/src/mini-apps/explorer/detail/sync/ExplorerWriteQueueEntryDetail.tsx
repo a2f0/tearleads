@@ -2,6 +2,7 @@ import type {
   DomainSyncSnapshot,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
+import type { ReactNode } from "react";
 import { MiniAppInfoSection } from "../../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppKeyValueList,
@@ -14,6 +15,7 @@ import {
   type WriteQueueEntryDetailActions,
 } from "./ExplorerWriteQueueRowActions";
 import {
+  formatHeldPlacePath,
   getBlockedReasonLabel,
   getObjectTypeLabel,
   getOperationLabel,
@@ -87,13 +89,14 @@ function getWriteQueueEntryBlockedReasons(
   item: PendingWriteQueueItem,
 ): string[] {
   const reasons = new Set<string>();
-  for (const operation of item.operations) {
-    if (operation.refusalCode !== null) {
-      const label = getBlockedReasonLabel(operation.refusalCode);
-      if (label !== null) {
-        reasons.add(label);
-      }
-    }
+  const codes = [
+    item.primaryRefusalCode,
+    ...item.operations.map((operation) => operation.refusalCode),
+  ];
+  for (const code of codes) {
+    if (code === null) continue;
+    const label = getBlockedReasonLabel(code);
+    if (label !== null) reasons.add(label);
   }
   return Array.from(reasons);
 }
@@ -160,72 +163,102 @@ function ExplorerWriteQueueEntryReasonSection(params: {
   );
 }
 
+function buildGeneralEntryRows(params: {
+  containerNamesById: ReadonlyMap<string, string>;
+  item: PendingWriteQueueItem;
+  organizationNamesById: ReadonlyMap<string, string>;
+}): ReadonlyArray<{
+  readonly label: string;
+  readonly title?: string | null | undefined;
+  readonly value: ReactNode;
+}> {
+  const { containerNamesById, item, organizationNamesById } = params;
+  const organizationLabel = item.organizationId
+    ? (organizationNamesById.get(item.organizationId) ?? item.organizationId)
+    : "-";
+  const containerLabel = item.containerId
+    ? (containerNamesById.get(item.containerId) ?? item.containerId)
+    : "-";
+  const verifiedPath = formatHeldPlacePath(item.heldPlace, containerNamesById);
+  return [
+    {
+      label: EXPLORER_LABELS.writeQueueEntryNameRow,
+      value: getWriteQueueItemName(item),
+    },
+    {
+      label: EXPLORER_LABELS.writeQueueEntryTypeRow,
+      value: getEntryTypeLabel(item),
+    },
+    {
+      label: EXPLORER_LABELS.writeQueueEntryStatusRow,
+      value: (
+        <span
+          className={`explorer-write-queue-status explorer-write-queue-status--${item.status}`}
+        >
+          {getStatusLabel(item.status)}
+        </span>
+      ),
+    },
+    {
+      label: EXPLORER_LABELS.writeQueueEntryOrganizationRow,
+      title: item.organizationId,
+      value: organizationLabel,
+    },
+    {
+      label: EXPLORER_LABELS.writeQueueEntryContainerRow,
+      title: item.containerId,
+      value: containerLabel,
+    },
+    ...(verifiedPath.length > 0
+      ? [
+          {
+            label: EXPLORER_LABELS.writeQueueEntryVerifiedPathRow,
+            title: item.heldPlace?.heldPath,
+            value: verifiedPath,
+          },
+        ]
+      : []),
+    {
+      label: EXPLORER_LABELS.writeQueueEntryLocalIdRow,
+      title: item.localId,
+      value: <code>{item.localId}</code>,
+    },
+    {
+      label: EXPLORER_LABELS.writeQueueEntryRemoteIdRow,
+      title: item.remoteId,
+      value: item.remoteId ? <code>{item.remoteId}</code> : "-",
+    },
+    {
+      label: EXPLORER_LABELS.writeQueueEntryCreatedRow,
+      title: item.createdAt,
+      value: formatEntryDateTime(item.createdAt),
+    },
+    {
+      label: EXPLORER_LABELS.writeQueueEntryUpdatedRow,
+      title: item.updatedAt,
+      value: formatEntryDateTime(item.updatedAt),
+    },
+  ];
+}
+
 function ExplorerWriteQueueEntryGeneralSection(params: {
   containerNamesById: ReadonlyMap<string, string>;
   item: PendingWriteQueueItem;
   organizationNamesById: ReadonlyMap<string, string>;
 }) {
-  const { item } = params;
-  const organizationLabel = item.organizationId
-    ? (params.organizationNamesById.get(item.organizationId) ??
-      item.organizationId)
-    : "-";
-  const containerLabel = item.containerId
-    ? (params.containerNamesById.get(item.containerId) ?? item.containerId)
-    : "-";
-
+  const rows = buildGeneralEntryRows(params);
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.writeQueueEntryGeneralHeading}>
       <MiniAppKeyValueList>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.writeQueueEntryNameRow}>
-          {getWriteQueueItemName(item)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.writeQueueEntryTypeRow}>
-          {getEntryTypeLabel(item)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.writeQueueEntryStatusRow}>
-          <span
-            className={`explorer-write-queue-status explorer-write-queue-status--${item.status}`}
+        {rows.map((row) => (
+          <MiniAppKeyValueRow
+            key={row.label}
+            label={row.label}
+            title={row.title}
           >
-            {getStatusLabel(item.status)}
-          </span>
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.writeQueueEntryOrganizationRow}
-          title={item.organizationId}
-        >
-          {organizationLabel}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.writeQueueEntryContainerRow}
-          title={item.containerId}
-        >
-          {containerLabel}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.writeQueueEntryLocalIdRow}
-          title={item.localId}
-        >
-          <code>{item.localId}</code>
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.writeQueueEntryRemoteIdRow}
-          title={item.remoteId}
-        >
-          {item.remoteId ? <code>{item.remoteId}</code> : "-"}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.writeQueueEntryCreatedRow}
-          title={item.createdAt}
-        >
-          {formatEntryDateTime(item.createdAt)}
-        </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow
-          label={EXPLORER_LABELS.writeQueueEntryUpdatedRow}
-          title={item.updatedAt}
-        >
-          {formatEntryDateTime(item.updatedAt)}
-        </MiniAppKeyValueRow>
+            {row.value}
+          </MiniAppKeyValueRow>
+        ))}
       </MiniAppKeyValueList>
     </MiniAppInfoSection>
   );

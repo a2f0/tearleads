@@ -3,6 +3,7 @@ import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
 import { type MouseEvent, useCallback, useState } from "react";
 import {
   ArrowsClockwiseIcon,
+  CheckCircleIcon,
   ClipboardIcon,
   CloudArrowDownIcon,
   InfoIcon,
@@ -31,11 +32,88 @@ import { getWriteQueueEntryClipboardText } from "./writeQueueEntryClipboardText"
 // write-queue entry detail — a diagnostics view that surfaces why the change is
 // still queued. Kept separate from the row's primary tap (which opens the
 // object) so inspecting a stuck write never navigates away to the document.
+interface RowMenuEntry {
+  readonly icon: typeof InfoIcon;
+  readonly key: string;
+  readonly label: string;
+  readonly onSelect: () => void;
+}
+
+function buildRowMenuEntries(params: {
+  onCancelMove?: (() => void) | null | undefined;
+  onConfirmHeldPlace?: (() => void) | null | undefined;
+  onCopy: () => void;
+  onDiscard: (() => void) | null;
+  onDiscardBlockedFolder?: (() => void) | null | undefined;
+  onDiscardLocalCopy?: (() => void) | null | undefined;
+  onOpenEntryInfo: () => void;
+  onRetry: (() => void) | null;
+}): ReadonlyArray<RowMenuEntry> {
+  const defs: ReadonlyArray<
+    readonly [typeof InfoIcon, string, string, (() => void) | null | undefined]
+  > = [
+    [
+      InfoIcon,
+      "info",
+      EXPLORER_LABELS.writeQueueEntryInfoAction,
+      params.onOpenEntryInfo,
+    ],
+    [
+      ArrowsClockwiseIcon,
+      "retry",
+      EXPLORER_LABELS.writeQueueRetryAction,
+      params.onRetry,
+    ],
+    [
+      CheckCircleIcon,
+      "confirm-held-place",
+      EXPLORER_LABELS.writeQueueConfirmPlaceAction,
+      params.onConfirmHeldPlace,
+    ],
+    [
+      ProhibitIcon,
+      "cancel-move",
+      EXPLORER_LABELS.writeQueueCancelMoveAction,
+      params.onCancelMove,
+    ],
+    [
+      ClipboardIcon,
+      "copy",
+      EXPLORER_LABELS.writeQueueCopyAction,
+      params.onCopy,
+    ],
+    [
+      CloudArrowDownIcon,
+      "discard",
+      EXPLORER_LABELS.writeQueueDiscardAction,
+      params.onDiscard,
+    ],
+    [
+      TrashIcon,
+      "discard-local-copy",
+      EXPLORER_LABELS.writeQueueDiscardLocalCopyAction,
+      params.onDiscardLocalCopy,
+    ],
+    [
+      TrashIcon,
+      "discard-blocked-folder",
+      EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction,
+      params.onDiscardBlockedFolder,
+    ],
+  ];
+  const entries: RowMenuEntry[] = [];
+  for (const [icon, key, label, onSelect] of defs) {
+    if (onSelect) entries.push({ icon, key, label, onSelect });
+  }
+  return entries;
+}
+
 // Copy puts the entry's ids, status, and errors on the clipboard for a bug
 // report.
 export function WriteQueueRowActionsCell(params: {
   entryName: string;
   onCancelMove?: (() => void) | null | undefined;
+  onConfirmHeldPlace?: (() => void) | null | undefined;
   onCopy: () => void;
   onDiscard: (() => void) | null;
   onDiscardBlockedFolder?: (() => void) | null | undefined;
@@ -60,6 +138,7 @@ export function WriteQueueRowActionsCell(params: {
   // Name the entry in the trigger so a screen reader reading a column of
   // otherwise-identical kebabs can tell which row's actions each one opens.
   const label = `${EXPLORER_LABELS.writeQueueRowActionsLabel}: ${params.entryName}`;
+  const entries = menuPosition ? buildRowMenuEntries(params) : [];
 
   return (
     <MiniAppTableCell className="mini-app-row-actions-cell">
@@ -74,72 +153,17 @@ export function WriteQueueRowActionsCell(params: {
       />
       {menuPosition ? (
         <Menu direction="down" onClose={closeMenu} position={menuPosition}>
-          <MenuItem
-            icon={InfoIcon}
-            label={EXPLORER_LABELS.writeQueueEntryInfoAction}
-            onClick={() => {
-              closeMenu();
-              params.onOpenEntryInfo();
-            }}
-          />
-          {params.onRetry ? (
+          {entries.map((entry) => (
             <MenuItem
-              icon={ArrowsClockwiseIcon}
-              label={EXPLORER_LABELS.writeQueueRetryAction}
+              icon={entry.icon}
+              key={entry.key}
+              label={entry.label}
               onClick={() => {
                 closeMenu();
-                params.onRetry?.();
+                entry.onSelect();
               }}
             />
-          ) : null}
-          {params.onCancelMove ? (
-            <MenuItem
-              icon={ProhibitIcon}
-              label={EXPLORER_LABELS.writeQueueCancelMoveAction}
-              onClick={() => {
-                closeMenu();
-                params.onCancelMove?.();
-              }}
-            />
-          ) : null}
-          <MenuItem
-            icon={ClipboardIcon}
-            label={EXPLORER_LABELS.writeQueueCopyAction}
-            onClick={() => {
-              closeMenu();
-              params.onCopy();
-            }}
-          />
-          {params.onDiscard ? (
-            <MenuItem
-              icon={CloudArrowDownIcon}
-              label={EXPLORER_LABELS.writeQueueDiscardAction}
-              onClick={() => {
-                closeMenu();
-                params.onDiscard?.();
-              }}
-            />
-          ) : null}
-          {params.onDiscardLocalCopy ? (
-            <MenuItem
-              icon={TrashIcon}
-              label={EXPLORER_LABELS.writeQueueDiscardLocalCopyAction}
-              onClick={() => {
-                closeMenu();
-                params.onDiscardLocalCopy?.();
-              }}
-            />
-          ) : null}
-          {params.onDiscardBlockedFolder ? (
-            <MenuItem
-              icon={TrashIcon}
-              label={EXPLORER_LABELS.writeQueueDiscardBlockedFolderAction}
-              onClick={() => {
-                closeMenu();
-                params.onDiscardBlockedFolder?.();
-              }}
-            />
-          ) : null}
+          ))}
         </Menu>
       ) : null}
     </MiniAppTableCell>
@@ -149,6 +173,9 @@ export function WriteQueueRowActionsCell(params: {
 export interface WriteQueueEntryDetailActions {
   readonly cancelMove?: ((item: PendingWriteQueueItem) => void) | undefined;
   readonly canDiscardRecoveryObjects?: boolean | undefined;
+  readonly confirmHeldPlace?:
+    | ((item: PendingWriteQueueItem) => void)
+    | undefined;
   readonly openBilling?: (() => void) | undefined;
   readonly openContainerInfoRoute?: ((containerId: string) => void) | undefined;
   readonly openCopyDocumentModal?: ((localId: string) => void) | undefined;
@@ -251,6 +278,15 @@ function buildDiscardEntryActions(
   return list;
 }
 
+function maybeEntryAction(
+  enabled: boolean,
+  id: string,
+  label: string,
+  onClick: (() => void) | undefined,
+): EntryActionDescriptor | null {
+  return enabled && onClick ? { id, label, onClick } : null;
+}
+
 function buildNonDestructiveEntryActions(params: {
   actions: WriteQueueEntryDetailActions;
   caps: WriteQueueEntryCapabilities;
@@ -258,52 +294,56 @@ function buildNonDestructiveEntryActions(params: {
   item: PendingWriteQueueItem;
 }): ReadonlyArray<EntryActionDescriptor> {
   const { actions, caps, containerNamesById, item } = params;
-  const list: EntryActionDescriptor[] = [];
-  if (caps.canRetry && actions.retryPendingWrites) {
-    list.push({
-      id: "retry",
-      label: EXPLORER_LABELS.writeQueueRetryAction,
-      onClick: () => actions.retryPendingWrites?.(item),
-    });
-  }
-  const openAction = resolveEntryOpenAction({
-    actions,
-    containerNamesById,
-    item,
-  });
-  if (openAction) list.push(openAction);
-  if (caps.canEnableTwoFactor && actions.openTwoFactor) {
-    list.push({
-      id: "2fa",
-      label: EXPLORER_LABELS.writeQueueEnableTwoFactorAction,
-      onClick: actions.openTwoFactor,
-    });
-  }
-  if (caps.canOpenBilling && actions.openBilling) {
-    list.push({
-      id: "billing",
-      label: EXPLORER_LABELS.writeQueueOpenBillingAction,
-      onClick: actions.openBilling,
-    });
-  }
-  if (
-    (caps.canCancelDocumentMove || caps.canCancelContainerMove) &&
-    actions.cancelMove
-  ) {
-    list.push({
-      id: "cancel-move",
-      label: EXPLORER_LABELS.writeQueueCancelMoveAction,
-      onClick: () => actions.cancelMove?.(item),
-    });
-  }
-  if (caps.canSaveCopy && actions.openCopyDocumentModal) {
-    list.push({
-      id: "save-copy",
-      label: EXPLORER_LABELS.writeQueueSaveCopyAction,
-      onClick: () => actions.openCopyDocumentModal?.(item.localId),
-    });
-  }
-  return list;
+  const canCancelMove =
+    caps.canCancelDocumentMove || caps.canCancelContainerMove;
+  const candidates: ReadonlyArray<EntryActionDescriptor | null> = [
+    maybeEntryAction(
+      caps.canConfirmHeldPlace,
+      "confirm-held-place",
+      EXPLORER_LABELS.writeQueueConfirmPlaceAction,
+      actions.confirmHeldPlace
+        ? () => actions.confirmHeldPlace?.(item)
+        : undefined,
+    ),
+    maybeEntryAction(
+      caps.canRetry,
+      "retry",
+      EXPLORER_LABELS.writeQueueRetryAction,
+      actions.retryPendingWrites
+        ? () => actions.retryPendingWrites?.(item)
+        : undefined,
+    ),
+    resolveEntryOpenAction({ actions, containerNamesById, item }),
+    maybeEntryAction(
+      caps.canEnableTwoFactor,
+      "2fa",
+      EXPLORER_LABELS.writeQueueEnableTwoFactorAction,
+      actions.openTwoFactor,
+    ),
+    maybeEntryAction(
+      caps.canOpenBilling,
+      "billing",
+      EXPLORER_LABELS.writeQueueOpenBillingAction,
+      actions.openBilling,
+    ),
+    maybeEntryAction(
+      canCancelMove,
+      "cancel-move",
+      EXPLORER_LABELS.writeQueueCancelMoveAction,
+      actions.cancelMove ? () => actions.cancelMove?.(item) : undefined,
+    ),
+    maybeEntryAction(
+      caps.canSaveCopy,
+      "save-copy",
+      EXPLORER_LABELS.writeQueueSaveCopyAction,
+      actions.openCopyDocumentModal
+        ? () => actions.openCopyDocumentModal?.(item.localId)
+        : undefined,
+    ),
+  ];
+  return candidates.filter(
+    (entry): entry is EntryActionDescriptor => entry !== null,
+  );
 }
 
 export function ExplorerWriteQueueEntryActionsSection(params: {

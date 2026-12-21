@@ -5,6 +5,7 @@
 //! as soon as an earlier build is served again.
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
+use crate::repos::typed_places::keep_places_of_all_unsent_work;
 use crate::repos::watermarks::FULL_RESCAN_REVALIDATION_PREFIX;
 
 use super::ensure_all_client_tables;
@@ -31,6 +32,11 @@ const MANIFEST_EPOCHS: &str = "manifest_epochs_1";
 /// again, it passes over folders again, and the build after it has to repeat this
 /// repair under a new name.
 const HIDDEN_FOLDERS: &str = "hidden_folders_1";
+
+/// The repair that gives the unsent work of earlier builds a place. They kept none, and work
+/// without one would wait wherever somebody else reads. The first start of this build is the
+/// earliest time to note where the device shows it.
+const TYPED_PLACES: &str = "typed_places_1";
 
 /// Records above the manifest epoch that this device verified last, which are the
 /// only ones that can have had a listing passed over. No listing looks older than
@@ -77,9 +83,12 @@ type Repair<S> = fn(&mut S) -> Result<(), SchemaError>;
 /// The app must open without them, so a failure is undone, noted in
 /// `local_repairs`, and tried again the next time.
 pub fn run_local_repairs<S: StoragePort + ?Sized>(storage: &mut S, now_ms: i64) {
-    let repairs: [(&str, Repair<S>); 2] = [
+    let repairs: [(&str, Repair<S>); 3] = [
         (MANIFEST_EPOCHS, correct_manifest_epochs),
         (HIDDEN_FOLDERS, list_hidden_folders_again),
+        (TYPED_PLACES, |tx| {
+            keep_places_of_all_unsent_work(tx).map_err(|err| SchemaError::Refused(err.to_string()))
+        }),
     ];
     for (name, correct) in repairs {
         if let Err(err) = repair_once(storage, name, now_ms, correct) {

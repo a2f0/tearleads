@@ -22,6 +22,7 @@ use tearleads_client::repos::intent_ops::{
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::local_sync_notices::keep_names_of_deleted_folders;
+use tearleads_client::repos::typed_places::recheck_places_in;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     request_document_lane_revalidations, save_container_sync_watermark,
@@ -43,13 +44,7 @@ use super::containers_wire::{
 use super::listing_reads::owe_listed_metadata_read;
 use super::refused_moves;
 
-/// Returns `true` when `frontier` matches or semantically covers
-/// `through_version` (matching TS `cursorCovers` / `satisfiesVersionVector`).
-///
-/// Exact string equality avoids decoding on matching strings and keeps
-/// synthetic unit fixtures working; when `loro::VersionVector`'s `FxHashMap`
-/// iteration order encodes equivalent frontiers to different base64 strings,
-/// semantic Loro version-vector coverage is decisive.
+/// Returns `true` when `frontier` matches or semantically covers `through_version`.
 pub(super) fn frontier_covers_through_version(
     frontier: &str,
     through_version: Option<&str>,
@@ -60,10 +55,8 @@ pub(super) fn frontier_covers_through_version(
     let Some(through) = through_version.filter(|v| !v.is_empty()) else {
         return false;
     };
-    if through == frontier {
-        return true;
-    }
-    crate::crdt::satisfies_version_vector(Some(frontier), through).unwrap_or(false)
+    through == frontier
+        || crate::crdt::satisfies_version_vector(Some(frontier), through).unwrap_or(false)
 }
 
 pub(super) struct ParentLanePageApplyOptions<'a> {
@@ -146,6 +139,7 @@ impl ParentLanePageBuffer {
     }
 }
 
+/// Returns whether work waited for a place in this folder, so that it is tried again.
 fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
@@ -153,7 +147,7 @@ fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
     existing: Option<&ContainerRecord>,
     has_pending_structural: bool,
     has_unsynced_create: bool,
-) -> Result<(), RepoError> {
+) -> Result<bool, RepoError> {
     let is_root_lane = opts.expected_parent_id.is_none();
     let mut record = build_hydrated_container_record(item, existing, is_root_lane, opts.now_iso);
     if has_pending_structural && let Some(prev) = existing {
@@ -170,7 +164,11 @@ fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
             .effective_access_level
             .clone_from(&prev.effective_access_level);
     }
-    upsert_container(tx, &record)
+    let changed = existing.is_some_and(|prev| {
+        prev.parent_id != item.parent_id || prev.server_updated_at != record.server_updated_at
+    });
+    upsert_container(tx, &record)?;
+    Ok(changed && recheck_places_in(tx, &item.id)?)
 }
 
 fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
@@ -249,7 +247,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             || access_or_parent_changed
             || root_member_gained
         {
-            upsert_hydrated_container_in_tx(
+            buf.woken_creates |= upsert_hydrated_container_in_tx(
                 tx,
                 opts,
                 item,

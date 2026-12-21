@@ -65,6 +65,8 @@ function extractPayloadDirtyHints(
       };
     case "localSyncNoticeDismissed":
       return { dismissed: payload.result.dismissed };
+    case "heldPlaceConfirmed":
+      return { confirmed: payload.result.confirmed };
     case "downloadHistoryCleared":
       return { cleared: payload.cleared };
     case "documentContentRestored":

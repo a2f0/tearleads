@@ -21,6 +21,7 @@ use tearleads_client::repos::intents::{
     LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::typed_places::choose_shown_folders;
 use tearleads_core::canonical::collect_btree_set;
 
 use crate::sync::document_write::random_uuid_v4;
@@ -156,6 +157,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
         };
         let is_parked = !is_replayable_placement_intent(&prev);
         if is_parked && classify_parked_placement_state(&prev) == ParkedPlacementState::Reconciled {
+            choose_shown_folders(tx, &result.local_id)?;
             result.changed = delete_local_intent_by_lane_subject(
                 tx,
                 LocalIntentLane::DocumentPlacement,

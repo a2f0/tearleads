@@ -15,9 +15,11 @@ use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
+use tearleads_proto::engine::v1::PendingHeldPlace;
 
 #[cfg(test)]
 use crate::commands::{opt_limit, req_str};
+use crate::commands_held_places::name_held_places;
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
@@ -59,6 +61,7 @@ pub(crate) struct PendingWritesCoreResult {
     pub(crate) retained_recovery_folder_count: usize,
     pub(crate) retained_recovery_folder_ids: Vec<String>,
     pub(crate) total_count: usize,
+    pub(crate) held_places: Vec<PendingHeldPlace>,
 }
 
 fn count_sql_rows<H: EngineHostCallbacks>(
@@ -131,6 +134,12 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     let mut pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
     let mut local_intents =
         list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
+    let held_places = name_held_places(
+        &mut storage,
+        &mut queued_updates,
+        &mut pending_attachments,
+        &mut local_intents,
+    )?;
     name_refused_folder_moves(
         &mut storage,
         &mut queued_updates,
@@ -166,6 +175,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         retained_recovery_folder_count,
         retained_recovery_folder_ids,
         total_count,
+        held_places,
     })
 }
 
@@ -254,6 +264,7 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
         "retainedRecoveryFolderCount": res.retained_recovery_folder_count,
         "retainedRecoveryFolderIds": res.retained_recovery_folder_ids,
         "totalCount": res.total_count,
+        "heldPlaces": crate::commands_held_places::held_places_json(res.held_places),
     }))
 }
 
@@ -461,15 +472,10 @@ fn query_recovery_folder_ids<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     lim_i64: i64,
 ) -> Result<Vec<String>, (&'static str, String)> {
+    let sql = r#"SELECT d.container_id FROM "dormant_container_metadata" d WHERE d.container_id <> '' AND NOT EXISTS (SELECT 1 FROM "containers" c WHERE c.id = d.container_id) ORDER BY d.container_id ASC LIMIT ?1"#;
     let recovery_res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT d.container_id
-                    FROM "dormant_container_metadata" d
-                    WHERE d.container_id <> ''
-                      AND NOT EXISTS (SELECT 1 FROM "containers" c WHERE c.id = d.container_id)
-                    ORDER BY d.container_id ASC
-                    LIMIT ?1"#
-                .to_owned(),
+            sql: sql.to_owned(),
             bindings: vec![SqlValue::Integer(lim_i64)],
         })
         .map_err(crate::cmd_errors::repo_err)?;
@@ -488,11 +494,7 @@ pub(crate) fn cmd_dismiss_local_sync_notice<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let id = req_str(params, "id")?;
-    let mut storage = HostStoragePort::new(host);
-    let dismissed =
-        delete_local_sync_notice(&mut storage, id).map_err(crate::cmd_errors::repo_err)?;
-    Ok(json!({
-        "id": id,
-        "dismissed": dismissed,
-    }))
+    let dismissed = delete_local_sync_notice(&mut HostStoragePort::new(host), id)
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(json!({ "id": id, "dismissed": dismissed }))
 }

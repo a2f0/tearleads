@@ -87,13 +87,13 @@ impl DocumentSyncStepMachine {
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
         if queued.is_empty() {
             let proj = self.current_projection()?.clone();
-            if self.must_check_attachment_write_access(deps.storage, deps.exec, &proj)? {
+            if self.must_check_attachment_write_access(deps, &proj)? {
                 return Ok(None);
             }
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }
-        if self.waits_for_move(deps.storage)? {
+        if self.edits_wait(deps)? {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }

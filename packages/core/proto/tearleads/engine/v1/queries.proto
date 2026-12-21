@@ -26,6 +26,7 @@ service EngineQueryService {
   rpc ListDownloadHistory(ListDownloadHistoryRequest) returns (ListDownloadHistoryResponse);
   rpc ClearDownloadHistory(ClearDownloadHistoryRequest) returns (ClearDownloadHistoryResponse);
   rpc DismissLocalSyncNotice(DismissLocalSyncNoticeRequest) returns (DismissLocalSyncNoticeResponse);
+  rpc ConfirmHeldPlace(ConfirmHeldPlaceRequest) returns (ConfirmHeldPlaceResponse);
 }
 
 // Preserves the distinction between an omitted list filter and an explicit empty list.
@@ -371,6 +372,20 @@ message PendingAttachmentUploadItem {
   optional string sync_failure_code = 11;
 }
 
+// Unsent document or folder-name work waiting for the user to confirm a
+// verified signed folder path that differs from where it was written.
+message PendingHeldPlace {
+  string app_kind = 1;
+  string local_id = 2;
+  // Exact held_path token stored in document_typed_places; echoed back to
+  // ConfirmHeldPlace so a newer change cannot be confirmed silently.
+  string held_path = 3;
+  // Signed folder IDs along the verified path, outermost (root) first.
+  repeated string container_ids = 4;
+  // Local display names matching container_ids (empty when unlisted locally).
+  repeated string container_names = 5 [(tearleads.core.v1.zeroize) = true];
+}
+
 message ListPendingWritesResponse {
   repeated PendingQueuedUpdateItem queued_updates = 1;
   repeated PendingAttachmentUploadItem pending_attachments = 2;
@@ -380,6 +395,7 @@ message ListPendingWritesResponse {
   uint64 retained_recovery_folder_count = 6;
   repeated string retained_recovery_folder_ids = 7;
   uint64 total_count = 8;
+  repeated PendingHeldPlace held_places = 9;
 }
 
 message ListPendingDownloadsRequest {}
@@ -464,4 +480,14 @@ message DismissLocalSyncNoticeRequest {
 message DismissLocalSyncNoticeResponse {
   string id = 1;
   bool dismissed = 2;
+}
+
+message ConfirmHeldPlaceRequest {
+  string app_kind = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string local_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string held_path = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ConfirmHeldPlaceResponse {
+  bool confirmed = 1;
 }

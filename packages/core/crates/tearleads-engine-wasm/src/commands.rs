@@ -37,6 +37,7 @@ use crate::{
         cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
     },
     commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document},
+    commands_held_places::cmd_confirm_held_place,
     commands_org::{
         cmd_get_device_enrollment, cmd_list_local_intents, cmd_list_local_sync_notices,
         cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
@@ -210,6 +211,7 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
         "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
         "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
+        "confirmHeldPlace" => cmd_confirm_held_place(host, state, params),
         other => return dispatch_host_param_method(host, other, params),
     };
     Some(outcome)

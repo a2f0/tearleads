@@ -188,10 +188,10 @@ impl DocumentSyncStepMachine {
         self.pulled_multiple_pages
     }
 
-    /// Whether this pass left edits unsent because of a waiting move.
+    /// Whether this pass left edits behind that wait for a move or for the user.
     #[must_use]
-    pub fn is_held_by_move(&self) -> bool {
-        self.outgoing == OutgoingWrites::HeldByMove
+    pub const fn is_held(&self) -> bool {
+        self.outgoing.is_held()
     }
 
     /// Returns the document's `app_kind` (`"documents"` or `"container-metadata"`).

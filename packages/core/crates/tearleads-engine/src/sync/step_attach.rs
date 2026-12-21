@@ -115,10 +115,10 @@ impl AttachmentSyncStepMachine {
         }
     }
 
-    /// Whether this pass left attachments alone because of a waiting move.
+    /// Whether this pass left files behind that wait for a move or for the user.
     #[must_use]
-    pub fn is_held_by_move(&self) -> bool {
-        self.outgoing == OutgoingWrites::HeldByMove
+    pub const fn is_held(&self) -> bool {
+        self.outgoing.is_held()
     }
 
     /// Drains first-time attachment downloads persisted during hydration in this pass.

@@ -9,7 +9,9 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
-use super::document_link_set::DocumentLinkSetOp;
+use super::document_link_set::{DocumentLinkSetOp, DocumentLinkSetOutcome};
+use super::document_link_set_bundle::ParsedDocLinkState;
+use super::document_link_set_helpers::persist_link_set_local_ack;
 use super::document_stale_heal_support::{
     VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
 };
@@ -17,6 +19,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
+use super::manifest_epoch::ManifestEpoch;
 use super::refuted_roles::{ensure_destination_role_unchanged, fetch_and_verify_destination};
 use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
@@ -204,4 +207,51 @@ where
         .exec
         .insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
     Ok((doc_proj, from_cache))
+}
+
+pub(super) fn unchanged_link_set(
+    document_id: &str,
+    parsed: &ParsedDocLinkState<'_>,
+) -> DocumentLinkSetOutcome {
+    DocumentLinkSetOutcome {
+        document_id: document_id.to_owned(),
+        linked_container_ids: parsed.current_linked.clone(),
+        manifest_hash: parsed.prev_manifest_hash.to_owned(),
+        content_key_epoch: parsed.current_ck_epoch,
+        mutated: false,
+    }
+}
+
+pub(super) fn check_idempotent_link_set<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+    target_container_id: &str,
+    op: DocumentLinkSetOp,
+    parsed: &ParsedDocLinkState<'_>,
+    now_iso: &str,
+) -> Result<Option<DocumentLinkSetOutcome>, SyncError> {
+    let already_linked = parsed
+        .current_linked
+        .iter()
+        .any(|c| c == target_container_id);
+    match op {
+        DocumentLinkSetOp::Link if already_linked => {}
+        DocumentLinkSetOp::Unlink if !already_linked => {}
+        DocumentLinkSetOp::Unlink if parsed.current_linked.len() <= 1 => {
+            return Err(SyncError::Protocol(format!(
+                "cannot unlink last remaining container {target_container_id} from document {document_id}"
+            )));
+        }
+        _ => return Ok(None),
+    }
+    persist_link_set_local_ack(
+        storage,
+        "documents",
+        document_id,
+        &parsed.current_linked,
+        parsed.prev_manifest_hash,
+        ManifestEpoch::of_state(parsed.doc_state)?,
+        now_iso,
+    )?;
+    Ok(Some(unchanged_link_set(document_id, parsed)))
 }

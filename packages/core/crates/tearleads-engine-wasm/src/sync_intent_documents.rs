@@ -26,6 +26,8 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
             r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id AND u.update_id IS NOT NULL) "#,
             r#"OR NOT EXISTS (SELECT 1 FROM "document_history_updates" u "#,
             r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id)) "#,
+            r#"AND NOT EXISTS (SELECT 1 FROM "document_typed_places" t WHERE t.app_kind = d.app_kind "#,
+            r#"AND t.local_id = d.local_id AND t.held_path IS NOT NULL) "#,
             r#"ORDER BY d.updated_at ASC, d.local_id ASC LIMIT 256"#,
         )
         .to_owned(),

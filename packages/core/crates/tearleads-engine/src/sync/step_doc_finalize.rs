@@ -1,7 +1,7 @@
 //! Stale-heal DEK log settlement, projection refresh transitions, and final
 //! post-sync tail compaction for [`super::step_doc::DocumentSyncStepMachine`].
 
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
@@ -15,6 +15,7 @@ use super::executor_doc_purge::{
 };
 use super::listing_reads::settle_listed_document_read;
 use super::peer_rebase::PeerRefusalKind;
+use super::signed_places::outgoing_for_place;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
@@ -28,18 +29,29 @@ use super::step_repair::RepairDocumentAncestorsStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 impl DocumentSyncStepMachine {
-    /// Whether queued edits have to wait for a move of the note or of a folder above it.
-    pub(super) fn waits_for_move<S: StoragePort + ?Sized>(
+    /// Whether queued edits have to wait: for a move of the note or of a folder above it, or
+    /// until the user agrees with the signed place that they would go to.
+    pub(super) fn edits_wait<P: StepPorts>(
         &mut self,
-        storage: &mut S,
+        deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<bool, SyncError> {
         let local_id = self.local_id.as_str();
-        self.outgoing = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            self.outgoing.after_container_moves(storage, local_id)?
+        let outgoing = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            self.outgoing
+                .after_container_moves(deps.storage, local_id)?
         } else {
             self.outgoing
-                .after_document_moves(storage, local_id, &self.document_id)?
+                .after_document_moves(deps.storage, local_id, &self.document_id)?
         };
+        let projection = self.current_projection()?;
+        self.outgoing = outgoing_for_place(
+            outgoing,
+            deps.exec,
+            deps.storage,
+            &self.app_kind,
+            local_id,
+            projection,
+        )?;
         Ok(self.outgoing != OutgoingWrites::Send)
     }
 

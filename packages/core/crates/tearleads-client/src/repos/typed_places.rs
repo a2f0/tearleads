@@ -1,0 +1,360 @@
+//! Where unsent work was written, and whether it may go to where the folder is signed.
+//!
+//! Nothing signs a folder listing, so the server can show a folder in another place than its
+//! signed one. What a user writes belongs to the place that the device showed then. It goes to
+//! another place only if nobody can read it there who could not read it in the old one.
+//!
+//! People and groups count as the signed heads name them, on every folder of a path. A group
+//! that the old path does not name is somebody new: its members are not looked up. A folder of
+//! the old path whose head was never verified here names nobody, so in doubt the work waits.
+
+use crate::ports::{SqlQuery, SqlValue, StoragePort};
+
+use super::{RepoError, exec_sql, opt_text_bind};
+
+const DOCUMENTS: &str = "documents";
+
+const SHOWN_FOLDERS: &str = "SELECT k,l,l FROM w WHERE k='container-metadata' UNION SELECT w.k,w.l,p.container_id FROM w JOIN document_projection p ON p.local_id=w.l WHERE w.k='documents' UNION SELECT w.k,w.l,x.container_id FROM w JOIN documents d ON d.app_kind=w.k AND d.local_id=w.l JOIN document_container_projection x ON x.document_id IN (d.local_id,d.document_id) WHERE w.k='documents'";
+
+const SHOWN_PLACES_CTE: &str = "a(k,l,o,i,p,d) AS (SELECT k,l,i,i,i||'/',1 FROM own WHERE i<>'' UNION ALL SELECT a.k,a.l,a.o,c.parent_id,a.p||coalesce(c.parent_id,'')||'/',a.d+1 FROM a JOIN containers c ON c.id=a.i WHERE a.d<64) SELECT ";
+
+const SHOWN_PLACES_TAIL: &str =
+    " FROM a WHERE NOT EXISTS(SELECT 1 FROM containers c WHERE c.id=a.i)";
+
+/// Unsent work filtered by `?1`: empty string selects every row, otherwise only `local_id = ?1`.
+const UNSENT_BY_P1: &str = "SELECT k,l FROM (SELECT app_kind k,local_id l FROM document_history_updates WHERE update_id IS NOT NULL UNION ALL SELECT 'documents',local_id FROM document_pending_attachments WHERE local_id<>'' UNION ALL SELECT 'documents',local_id FROM local_intents WHERE lane='document.placement' AND sync_status<>'synced' UNION ALL SELECT app_kind,local_id FROM documents WHERE document_id IS NULL) WHERE ?1='' OR l=?1";
+
+const DEL_TYPED_PARTS: &[&str] = &[
+    "DELETE FROM document_typed_places WHERE app_kind=?2 AND local_id=?1 AND NOT EXISTS(SELECT 1 FROM (",
+    UNSENT_BY_P1,
+    ") u WHERE u.k=?2)",
+];
+
+const CHOOSE_FOLDERS_PARTS: &[&str] = &[
+    "INSERT INTO document_typed_places(app_kind,local_id,container_id,path) WITH RECURSIVE w(k,l) AS (SELECT ?1,?2),s(k,l,i) AS (",
+    SHOWN_FOLDERS,
+    "),own(k,l,i) AS (SELECT ?1,?2,value FROM json_each(?3) EXCEPT SELECT * FROM s),",
+    SHOWN_PLACES_CTE,
+    "k,l,o,p",
+    SHOWN_PLACES_TAIL,
+    " ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET path=excluded.path,held_path=NULL",
+];
+
+const CHOOSE_FOLDER_PLACE_PARTS: &[&str] = &[
+    "UPDATE document_typed_places SET held_path=NULL,path=substr(path,1,instr('/'||path,'/'||?1||'/')-1)||coalesce((WITH RECURSIVE own(k,l,i) AS (SELECT '','',?1),",
+    SHOWN_PLACES_CTE,
+    "p",
+    SHOWN_PLACES_TAIL,
+    "),substr(path,instr('/'||path,'/'||?1||'/'))) WHERE instr('/'||path,'/'||?1||'/')>0",
+];
+
+fn exec_parts<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    parts: &[&str],
+    bindings: Vec<SqlValue>,
+) -> Result<(), RepoError> {
+    let mut sql = String::with_capacity(parts.iter().map(|p| p.len()).sum());
+    for part in parts {
+        sql.push_str(part);
+    }
+    let _ = storage.exec(&SqlQuery { sql, bindings })?;
+    Ok(())
+}
+
+fn document(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
+    vec![
+        SqlValue::Text(app_kind.to_owned()),
+        SqlValue::Text(local_id.to_owned()),
+    ]
+}
+
+#[inline]
+fn with_arg(mut bindings: Vec<SqlValue>, arg: &str) -> Vec<SqlValue> {
+    bindings.push(SqlValue::Text(arg.to_owned()));
+    bindings
+}
+
+fn keep_shown_places<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    work_sql: &str,
+    bindings: Vec<SqlValue>,
+) -> Result<(), RepoError> {
+    exec_parts(
+        storage,
+        &[
+            "INSERT INTO document_typed_places(app_kind,local_id,container_id,path) WITH RECURSIVE w(k,l) AS (SELECT * FROM (",
+            work_sql,
+            ") EXCEPT SELECT app_kind,local_id FROM document_typed_places),own(k,l,i) AS (",
+            SHOWN_FOLDERS,
+            "),",
+            SHOWN_PLACES_CTE,
+            "k,l,o,p",
+            SHOWN_PLACES_TAIL,
+        ],
+        bindings,
+    )
+}
+
+/// Appends `value` with JSON string escaping (without surrounding quotes).
+#[inline(never)]
+pub fn push_json_escaped(out: &mut String, value: &str) {
+    let hex = |n: u8| if n < 10 { b'0' + n } else { b'a' + n - 10 };
+    let mut start = 0;
+    for (i, &b) in value.as_bytes().iter().enumerate() {
+        if b == b'"' || b == b'\\' || b < 0x20 {
+            if let Some(chunk) = value.get(start..i) {
+                out.push_str(chunk);
+            }
+            if b < 0x20 {
+                let esc = [b'\\', b'u', b'0', b'0', hex(b >> 4), hex(b & 0xf)];
+                out.push_str(std::str::from_utf8(&esc).unwrap_or(""));
+            } else {
+                out.push('\\');
+                out.push(b as char);
+            }
+            start = i + 1;
+        }
+    }
+    if let Some(tail) = value.get(start..) {
+        out.push_str(tail);
+    }
+}
+
+fn encode_json_string_array(values: &[&str]) -> String {
+    let mut out = String::from("[");
+    for (idx, value) in values.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        push_json_escaped(&mut out, value);
+        out.push('"');
+    }
+    out.push(']');
+    out
+}
+
+/// Keeps the place and the readers of a folder from its newest verified head. `readers` is a
+/// JSON array of `<subject type>:<subject id>`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn save_signed_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    parent_id: Option<&str>,
+    readers: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        "INSERT INTO container_signed_places(id,parent_id,readers) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,readers=excluded.readers WHERE parent_id IS NOT excluded.parent_id OR readers<>excluded.readers",
+        vec![
+            SqlValue::Text(container_id.to_owned()),
+            opt_text_bind(parent_id),
+            SqlValue::Text(readers.to_owned()),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Keeps the place of a document whose next work is about to be stored.
+///
+/// The first place counts for as long as anything waits: typing on does not say that the user
+/// agrees with another one.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+#[inline(never)]
+pub fn keep_typed_places<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    exec_parts(storage, DEL_TYPED_PARTS, document(local_id, app_kind))?;
+    keep_shown_places(storage, "SELECT ?1,?2", document(app_kind, local_id))
+}
+
+fn keep_unsent_places<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    keep_shown_places(
+        storage,
+        UNSENT_BY_P1,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )
+}
+
+/// Keeps the place of a new note, whose work is stored before its folder is.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn keep_place_of_new_note<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    keep_unsent_places(storage, local_id)
+}
+
+/// Keeps the places that are shown now for the unsent work that an earlier version stored.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn keep_places_of_all_unsent_work<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), RepoError> {
+    keep_unsent_places(storage, "")
+}
+
+/// The user is about to put a note into the folders `linked`. With that they choose the places
+/// where they see those that are new. The other folders keep the place that they had.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn choose_folders<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    linked: &[&str],
+) -> Result<(), RepoError> {
+    keep_typed_places(storage, DOCUMENTS, local_id)?;
+    let mut bindings = document(DOCUMENTS, local_id);
+    bindings.push(SqlValue::Text(encode_json_string_array(linked)));
+    exec_parts(storage, CHOOSE_FOLDERS_PARTS, bindings.clone())?;
+    let _ = exec_sql(
+        storage,
+        "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND container_id NOT IN (SELECT value FROM json_each(?3))",
+        bindings,
+    )?;
+    Ok(())
+}
+
+/// The user agrees with every folder in which a note is shown now.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn choose_shown_folders<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    forget_typed_places(storage, DOCUMENTS, local_id)?;
+    keep_typed_places(storage, DOCUMENTS, local_id)
+}
+
+/// The user has moved a folder. With it they have chosen a new place for what was written in
+/// it, but not for a folder between the two that is shown elsewhere by now.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn choose_folder_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<(), RepoError> {
+    exec_parts(
+        storage,
+        CHOOSE_FOLDER_PLACE_PARTS,
+        vec![SqlValue::Text(container_id.to_owned())],
+    )
+}
+
+/// Forgets the places of a document that is removed or starts anew.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+#[inline(never)]
+pub fn forget_typed_places<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2",
+        document(app_kind, local_id),
+    )?;
+    Ok(())
+}
+
+/// Whether the unsent work of a document has to wait, because somebody new could read it in
+/// one of the folders that it would go to.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn waits_for_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    signed: &str,
+    author_user_id: &str,
+) -> Result<bool, RepoError> {
+    let _ = exec_sql(
+        storage,
+        "UPDATE document_typed_places SET held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path IS NOT NULL",
+        document(app_kind, local_id),
+    )?;
+    let mut bindings = document(app_kind, local_id);
+    bindings.push(SqlValue::Text(signed.to_owned()));
+    bindings.push(SqlValue::Text(["user:", author_user_id].concat()));
+    let held = exec_sql(
+        storage,
+        "INSERT INTO document_typed_places(app_kind,local_id,container_id,path,held_path) WITH kept(p) AS (SELECT path FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>''),known(r) AS (SELECT r.value FROM kept k JOIN json_each('[\"'||replace(k.p,'/','\",\"')||'\"]') f JOIN container_signed_places s ON s.id=f.value AND instr('/'||k.p,'/'||s.id||'/'||coalesce(s.parent_id,'')||'/')>0 JOIN json_each(s.readers) r) SELECT ?1,?2,p.value->>0,'',p.value->>1 FROM json_each(?3) p WHERE EXISTS(SELECT 1 FROM kept) AND NOT EXISTS(SELECT 1 FROM kept WHERE instr(p.value->>1,p)=1) AND EXISTS(SELECT 1 FROM json_each(p.value->2) r WHERE r.value<>?4 AND r.value NOT IN (SELECT r FROM known)) ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET held_path=excluded.held_path",
+        bindings,
+    )?;
+    Ok(held.rows_affected > 0)
+}
+
+/// The listing has changed a folder: what waits for a place in it is checked again. Returns
+/// whether anything waited for one.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn recheck_places_in<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<bool, RepoError> {
+    let waited = exec_sql(
+        storage,
+        "UPDATE document_typed_places SET held_path=NULL WHERE instr('/'||held_path,'/'||?1||'/')>0",
+        vec![SqlValue::Text(container_id.to_owned())],
+    )?;
+    Ok(waited.rows_affected > 0)
+}
+
+const HAS_HELD_PLACE_SQL: &str = "SELECT 1 FROM document_typed_places t WHERE t.app_kind=?1 AND t.held_path IS NOT NULL AND (t.local_id=?2 OR (?2='' AND t.local_id IN (SELECT local_id FROM documents WHERE app_kind=?1 AND document_id=?3))) LIMIT 1";
+const CONFIRM_HELD_PLACE_SQL: &str = "UPDATE document_typed_places SET path=held_path,held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path=?3";
+
+/// Whether the unsent work of `(app_kind, local_id)` (or by server `server_doc_id` when
+/// `local_id` is empty) currently waits on a held signed place.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+#[inline(never)]
+pub fn has_held_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    server_doc_id: &str,
+) -> Result<bool, RepoError> {
+    let bindings = with_arg(document(app_kind, local_id), server_doc_id);
+    Ok(!exec_sql(storage, HAS_HELD_PLACE_SQL, bindings)?
+        .rows
+        .is_empty())
+}
+
+/// The user lets the work of a document go to the signed place `held_path`, which they were
+/// shown. Returns `false` if it waits for another one by now.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn confirm_held_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    held_path: &str,
+) -> Result<bool, RepoError> {
+    let updated = exec_sql(
+        storage,
+        CONFIRM_HELD_PLACE_SQL,
+        with_arg(document(app_kind, local_id), held_path),
+    )?;
+    Ok(updated.rows_affected > 0)
+}

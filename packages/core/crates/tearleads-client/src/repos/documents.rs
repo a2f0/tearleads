@@ -369,6 +369,7 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_peer_preemptions" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_loro_isolation" WHERE app_kind = ?1 AND local_id = ?2"#,
             r#"DELETE FROM "document_loro_windows" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_typed_places" WHERE app_kind = ?1 AND local_id = ?2"#,
         ] {
             let _ = exec_sql(tx, sql, scoped.clone())?;
         }

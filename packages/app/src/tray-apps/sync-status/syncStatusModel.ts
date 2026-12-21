@@ -110,6 +110,8 @@ export interface PendingWriteQueueSummary {
    * sync does not send.
    */
   readonly blockedCount: number;
+  /** Queue items waiting for confirmation of a changed folder location. */
+  readonly heldPlaceCount?: number | undefined;
   /** Queue items blocked waiting for two-factor authentication. */
   readonly twoFactorRequiredCount: number;
   /** The organizations the queued items belong to, each once. */
@@ -144,6 +146,7 @@ export function summarizePendingWrites(
     count: countPendingWrites(items),
     failedCount: failedItems.length,
     firstError,
+    heldPlaceCount: items.filter((item) => item.heldPlace !== undefined).length,
     organizationIds: [...organizationIds],
     twoFactorRequiredCount: items.filter(itemRequiresTwoFactor).length,
   };

@@ -149,6 +149,7 @@ where
             LocalDocumentPromoteOutcome::AlreadyAssigned {
                 document_id: None, ..
             } => json_obj! { "outcome": "skipped" },
+            LocalDocumentPromoteOutcome::Held => json_obj! { "outcome": "parked" },
             LocalDocumentPromoteOutcome::AccessDenied { .. } => {
                 json_obj! { "outcome": "access_denied" }
             }

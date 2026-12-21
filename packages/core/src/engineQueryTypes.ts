@@ -246,6 +246,24 @@ export interface EnginePendingAttachmentUploadItem {
   readonly syncFailureCode: string | null;
 }
 
+export interface EnginePendingHeldPlace {
+  readonly appKind: string;
+  readonly localId: string;
+  readonly heldPath: string;
+  readonly containerIds: ReadonlyArray<string>;
+  readonly containerNames: ReadonlyArray<string>;
+}
+
+export interface EngineConfirmHeldPlaceInput {
+  readonly appKind: string;
+  readonly localId: string;
+  readonly heldPath: string;
+}
+
+export interface EngineConfirmHeldPlaceResult {
+  readonly confirmed: boolean;
+}
+
 export interface EnginePendingWritesResult {
   readonly queuedUpdates: ReadonlyArray<EnginePendingQueuedUpdateItem>;
   readonly pendingAttachments: ReadonlyArray<EnginePendingAttachmentUploadItem>;
@@ -255,6 +273,7 @@ export interface EnginePendingWritesResult {
   readonly retainedRecoveryFolderCount: number;
   readonly retainedRecoveryFolderIds: ReadonlyArray<string>;
   readonly totalCount: number;
+  readonly heldPlaces: ReadonlyArray<EnginePendingHeldPlace>;
 }
 
 export interface EngineDismissLocalSyncNoticeResult {
@@ -366,6 +385,9 @@ export interface EngineQueryMethods {
   listPendingWrites(options?: {
     readonly limit?: number;
   }): EnginePendingWritesResult;
+  confirmHeldPlace(
+    input: EngineConfirmHeldPlaceInput,
+  ): EngineConfirmHeldPlaceResult;
   dismissLocalSyncNotice(id: string): EngineDismissLocalSyncNoticeResult;
   getBlobThumbnail(storageKey: string): EngineBlobThumbnailRecord | null;
   recordBlobThumbnail(

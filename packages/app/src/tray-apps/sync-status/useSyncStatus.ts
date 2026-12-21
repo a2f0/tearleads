@@ -39,6 +39,8 @@ export interface SyncStatusResult {
   readonly pendingWriteCount: number;
   /** Blocked write-queue items (amber holds). */
   readonly blockedWriteCount?: number | undefined;
+  /** Write-queue items waiting for confirmation of a changed folder location. */
+  readonly heldPlaceCount?: number | undefined;
   /** Terminally failed write-queue items (red errors). */
   readonly failedWriteCount?: number | undefined;
   /** Write-queue items waiting for two-factor authentication. */
@@ -238,38 +240,33 @@ export function useSyncStatus(): SyncStatusResult {
     unsavedDocuments: useUnsavedDocuments(),
     writesPaused,
   });
-  const queueReadFailed = queue.readError !== null;
   const billingBlock = selectBillingBlock(
     billingNeedsAttention,
     otherOrganizationBillingBlocked,
   );
-
   return useMemo(
     () => ({
-      status,
-      title,
-      pendingWriteCount: queue.count,
+      billingBlock,
       blockedWriteCount: queue.blockedCount,
       failedWriteCount: queue.failedCount,
-      twoFactorRequiredCount: queue.twoFactorRequiredCount,
+      heldPlaceCount: queue.heldPlaceCount,
+      lanes,
+      pausedOrganizationCount,
+      pendingWriteCount: queue.count,
+      queueReadFailed: queue.readError !== null,
+      reconnecting,
       recoveryItemCount,
       recoveryNoticeCount,
-      queueReadFailed,
-      lanes,
-      billingBlock,
-      pausedOrganizationCount,
-      reconnecting,
+      status,
+      title,
+      twoFactorRequiredCount: queue.twoFactorRequiredCount,
       unavailableReason,
     }),
     [
       billingBlock,
       lanes,
       pausedOrganizationCount,
-      queue.blockedCount,
-      queue.count,
-      queue.failedCount,
-      queue.twoFactorRequiredCount,
-      queueReadFailed,
+      queue,
       reconnecting,
       recoveryItemCount,
       recoveryNoticeCount,

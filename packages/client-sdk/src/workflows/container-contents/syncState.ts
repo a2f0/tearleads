@@ -3,6 +3,7 @@ import {
   type SyncAttentionCategory,
   type SyncRefusalCode,
 } from "../../data/sync/syncAttention";
+import type { PendingHeldPlace } from "./pendingWrites/pendingWritesTypes";
 
 export type ContainerDocumentObjectSyncStatus =
   | "synced"
@@ -13,6 +14,11 @@ export type ContainerDocumentObjectSyncStatus =
 
 export interface ContainerDocumentObjectSyncState {
   category: SyncAttentionCategory | null;
+  /**
+   * Unsent edits or attachments are held because the folder's verified signed
+   * path changed from where the user wrote them.
+   */
+  heldPlace?: PendingHeldPlace | undefined;
   /**
    * The server refused the document's own move. Its edits and attachments stay on
    * this device until the user cancels that move or moves the document again.

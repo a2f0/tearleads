@@ -39,6 +39,8 @@ export interface DirtySliceSaveHints {
   readonly abandoned?: boolean | undefined;
   /** For `dismissLocalSyncNotice`: whether a notice row was dismissed. */
   readonly dismissed?: boolean | undefined;
+  /** For `confirmHeldPlace`: whether a held place matched and was cleared. */
+  readonly confirmed?: boolean | undefined;
   /** For `clearDownloadHistory`: whether any completed downloads were cleared. */
   readonly cleared?: boolean | undefined;
 }
@@ -230,6 +232,10 @@ const CONDITIONAL_DIRTY_SLICES: Readonly<
   clearDownloadHistory: {
     flag: "cleared",
     slices: ["sync-queues"],
+  },
+  confirmHeldPlace: {
+    flag: "confirmed",
+    slices: ["explorer", "document-session", "sync-queues", "system-monitor"],
   },
   discardBlockedContainerCreate: {
     flag: "discarded",

@@ -36,6 +36,17 @@ export interface PendingWriteQueueOperation {
 }
 
 /**
+ * Verified signed folder path that holds unsent work until the user confirms
+ * sending to it. `containerIds` and `containerNames` are ordered outermost
+ * folder first, matching the verified signed path `heldPath`.
+ */
+export interface PendingHeldPlace {
+  readonly containerIds: ReadonlyArray<string>;
+  readonly containerNames: ReadonlyArray<string>;
+  readonly heldPath: string;
+}
+
+/**
  * Identity-wide pending work grouped by its logical container, document, or
  * otherwise unknown document namespace. Serialized Loro updates, storage keys,
  * encryption material, and attachment upload identities are intentionally not
@@ -45,6 +56,11 @@ export interface PendingWriteQueueItem {
   readonly category: SyncAttentionCategory | null;
   readonly containerId: string | null;
   readonly createdAt: string | null;
+  /**
+   * Present when unsent work is waiting for user confirmation because its
+   * folder's verified signed path changed from where the user typed.
+   */
+  readonly heldPlace?: PendingHeldPlace | undefined;
   readonly localId: string;
   readonly name: string | null;
   /** Present only for an unrecognized `documents.app_kind` namespace. */

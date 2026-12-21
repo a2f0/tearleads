@@ -214,6 +214,10 @@ fn delete_container_rows_and_roles<S: StoragePort + ?Sized>(
         r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
         id_rows,
     )?;
+    let _ = tx.exec_many(
+        r#"DELETE FROM "container_signed_places" WHERE id = ?1"#,
+        id_rows,
+    )?;
     if clear_refuted_roles {
         let _ = tx.exec_many(
             r#"DELETE FROM "refuted_container_roles" WHERE container_id = ?1"#,

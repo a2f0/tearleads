@@ -207,6 +207,7 @@ test("pending writes, recovery summary, favorites projection, security incidents
         return {
           kind: "pendingWrites",
           result: {
+            heldPlaces: [],
             localIntents: [],
             orphanedDocumentCount: 2,
             orphanedDocumentIds: ["doc-orphan-1", "doc-orphan-2"],

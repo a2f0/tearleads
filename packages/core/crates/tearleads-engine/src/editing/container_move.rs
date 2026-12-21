@@ -17,6 +17,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::typed_places::choose_folder_place;
 
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -111,6 +112,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
 ) -> Result<bool, EditingError> {
     Ok(run_in_savepoint(storage, "move_container", |tx| {
         set_container_parent(tx, spec.container_id, spec.target_parent_id, spec.now_iso)?;
+        choose_folder_place(tx, spec.container_id)?;
         if spec.is_local_only {
             if let Some(mut create_intent) =
                 get_local_intent(tx, LocalIntentLane::ContainerCreate, spec.container_id)?

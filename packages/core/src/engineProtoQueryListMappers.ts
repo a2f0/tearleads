@@ -81,6 +81,13 @@ export function mapPendingWritesResponse(
   res: ListPendingWritesResponse,
 ): EnginePendingWritesResult {
   return {
+    heldPlaces: res.heldPlaces.map((h) => ({
+      appKind: h.appKind,
+      containerIds: [...h.containerIds],
+      containerNames: [...h.containerNames],
+      heldPath: h.heldPath,
+      localId: h.localId,
+    })),
     localIntents: res.localIntents.map(mapLocalIntent),
     orphanedDocumentCount: Number(res.orphanedDocumentCount),
     orphanedDocumentIds: [...res.orphanedDocumentIds],

@@ -1,5 +1,6 @@
 import type {
   ContainerNode,
+  PendingHeldPlace,
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
   SyncRefusalCode,
@@ -102,6 +103,36 @@ export function getMoveReturnPath(
 ): string {
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
   return formatContainerPath(nodesById, returnContainerId);
+}
+
+/**
+ * Formats the verified signed folder path for a held-place confirmation prompt.
+ * Falls back to local folder names or an explicit unlisted-folder label when
+ * an ancestor is not present in the local folder listing.
+ */
+export function formatHeldPlacePath(
+  heldPlace: PendingHeldPlace | null | undefined,
+  containerNamesById: ReadonlyMap<string, string>,
+): string {
+  if (!heldPlace || heldPlace.containerIds.length === 0) return "";
+  return heldPlace.containerIds
+    .map((id, index) => {
+      const fromEngine = heldPlace.containerNames[index]?.trim() ?? "";
+      if (fromEngine.length > 0) return fromEngine;
+      const fromTree = containerNamesById.get(id)?.trim() ?? "";
+      if (fromTree.length > 0) return fromTree;
+      return `Unlisted folder (${id})`;
+    })
+    .join(" / ");
+}
+
+export function formatHeldPlacePathFromNodes(
+  heldPlace: PendingHeldPlace | null | undefined,
+  nodes: ReadonlyArray<ContainerNode>,
+): string {
+  if (!heldPlace || heldPlace.containerIds.length === 0) return "";
+  const namesById = new Map(nodes.map((node) => [node.id, node.name]));
+  return formatHeldPlacePath(heldPlace, namesById);
 }
 
 /** Human-readable reason for a typed refusal or hold on a queued operation. */

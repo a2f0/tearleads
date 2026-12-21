@@ -17,6 +17,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "queryCalendarDetailed",
   "listCalendarSources",
   "listPendingWrites",
+  "confirmHeldPlace",
   "dismissLocalSyncNotice",
   "getBlobThumbnail",
   "recordBlobThumbnail",
@@ -124,6 +125,22 @@ function isValidScopeFields(obj: Record<string, unknown>): boolean {
     isOptStr(prop(obj, "organizationId")) &&
     isOptStr(prop(obj, "currentOrganizationId")) &&
     isOptStringList(prop(obj, "visibleSystemSlots"))
+  );
+}
+
+const VALID_HELD_PLACE_APP_KINDS = new Set<string>([
+  "documents",
+  "container-metadata",
+]);
+
+function isValidConfirmHeldPlaceInput(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  const appKind = prop(value, "appKind");
+  return (
+    typeof appKind === "string" &&
+    VALID_HELD_PLACE_APP_KINDS.has(appKind) &&
+    isNonEmptyString(prop(value, "localId")) &&
+    isNonEmptyString(prop(value, "heldPath"))
   );
 }
 
@@ -280,6 +297,10 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     },
   ],
   ["listPendingWrites", (obj) => isOptPosInt(prop(obj, "limit"))],
+  [
+    "confirmHeldPlace",
+    (obj) => isValidConfirmHeldPlaceInput(prop(obj, "input")),
+  ],
   ["dismissLocalSyncNotice", (obj) => isNonEmptyString(prop(obj, "noticeId"))],
   ["getBlobThumbnail", (obj) => isNonEmptyString(prop(obj, "storageKey"))],
   [

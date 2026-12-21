@@ -1,0 +1,254 @@
+//! Pending-writes annotation and explicit user confirmation for unsent work
+//! held because its folder's verified signed place changed (`document_typed_places`).
+
+#[cfg(test)]
+use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+};
+use tearleads_client::repos::typed_places::confirm_held_place;
+use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
+use tearleads_proto::engine::v1::{
+    ConfirmHeldPlaceRequest, ConfirmHeldPlaceResponse, PendingHeldPlace,
+};
+use tearleads_viewmodels::slice::SliceId;
+
+#[cfg(test)]
+use crate::commands::req_str;
+use crate::commands_pending_writes::{PendingAttachmentRow, QueuedUpdateRow};
+use crate::commands_queries::{sql_str, sql_u64};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::proto_dispatch::{EngineProtoError, require_non_empty};
+use crate::session_state::WasmEngineState;
+
+const CONFIRM_PLACE_SLICES: &[SliceId] = &[
+    SliceId::Explorer,
+    SliceId::DocumentSession,
+    SliceId::SyncQueues,
+    SliceId::SystemMonitor,
+];
+
+fn query_opt_text<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    sql: &str,
+    arg: &str,
+) -> Result<Option<String>, (&'static str, String)> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: vec![SqlValue::Text(arg.to_owned())],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(res.rows.first().and_then(|row| sql_str(row, "v")))
+}
+
+/// Annotates queued updates, pending attachments, and placement intents whose
+/// unsent work is waiting on a verified signed folder path, and returns each
+/// active held place with resolved local folder names (outermost first).
+pub(crate) fn name_held_places<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    updates: &mut [QueuedUpdateRow],
+    attachments: &mut [PendingAttachmentRow],
+    intents: &mut [LocalIntentRecord],
+) -> Result<Vec<PendingHeldPlace>, (&'static str, String)> {
+    let found = storage
+        .exec(&SqlQuery {
+            sql: "SELECT t.app_kind,t.local_id,t.held_path,EXISTS(SELECT 1 FROM documents d WHERE d.app_kind=t.app_kind AND d.local_id=t.local_id AND d.document_id IS NULL) lo FROM document_typed_places t WHERE t.held_path IS NOT NULL AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
+            bindings: Vec::new(),
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    if found.rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let code = SyncRefusalCode::FolderPlaceChanged.as_str();
+    let mut infos = Vec::new();
+    for row in &found.rows {
+        let (Some(app_kind), Some(local_id), Some(held_path)) = (
+            sql_str(row, "app_kind"),
+            sql_str(row, "local_id"),
+            sql_str(row, "held_path"),
+        ) else {
+            continue;
+        };
+        let mut active = sql_u64(row, "lo") != 0;
+        for u in updates.iter_mut() {
+            if u.app_kind == app_kind && u.local_id == local_id {
+                active = true;
+                if u.sync_failure_code.is_none() && u.sync_failure_message.is_none() {
+                    u.sync_failure_code = Some(code.to_owned());
+                }
+            }
+        }
+        if app_kind == DOCUMENTS_APP_KIND {
+            for a in attachments.iter_mut() {
+                if a.local_id == local_id {
+                    active = true;
+                    if a.sync_failure_code.is_none() && !a.document_has_sync_failure {
+                        a.sync_failure_code = Some(code.to_owned());
+                    }
+                }
+            }
+            for intent in intents.iter_mut() {
+                if intent.lane != LocalIntentLane::DocumentPlacement {
+                    continue;
+                }
+                let matches = if let Some(ref lid) = intent.local_id {
+                    lid == &local_id
+                } else {
+                    query_opt_text(
+                        storage,
+                        "SELECT local_id v FROM documents WHERE app_kind='documents' AND document_id=?1 LIMIT 1",
+                        &intent.subject_id,
+                    )?
+                    .as_deref()
+                        == Some(local_id.as_str())
+                };
+                if matches {
+                    active = true;
+                    if matches!(
+                        intent.sync_status,
+                        LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Blocked
+                    ) && intent.failure_code.is_none()
+                        && intent.hold == LocalIntentHold::None
+                    {
+                        intent.failure_code = Some(code.to_owned());
+                    }
+                }
+            }
+        }
+        if !active {
+            continue;
+        }
+        let container_ids: Vec<String> = held_path
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .rev()
+            .map(str::to_owned)
+            .collect();
+        let mut container_names = Vec::with_capacity(container_ids.len());
+        for cid in &container_ids {
+            container_names.push(
+                query_opt_text(
+                    storage,
+                    "SELECT display_name v FROM containers WHERE id=?1 LIMIT 1",
+                    cid,
+                )?
+                .unwrap_or_default(),
+            );
+        }
+        infos.push(PendingHeldPlace {
+            app_kind,
+            local_id,
+            held_path,
+            container_ids,
+            container_names,
+        });
+    }
+    Ok(infos)
+}
+
+/// Confirms the verified signed place `held_path` that the user was shown for
+/// `(app_kind, local_id)`, clears the hold if it still matches, and wakes the
+/// corresponding sync lanes so held work can leave immediately.
+pub(crate) fn confirm_held_place_core<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    app_kind: &str,
+    local_id: &str,
+    held_path: &str,
+) -> Result<bool, (&'static str, String)> {
+    if !matches!(app_kind, DOCUMENTS_APP_KIND | CONTAINER_METADATA_APP_KIND) {
+        return Err(("invalid_params", "unsupported appKind".to_owned()));
+    }
+    let mut storage = HostStoragePort::new(host);
+    if !confirm_held_place(&mut storage, app_kind, local_id, held_path)
+        .map_err(crate::cmd_errors::repo_err)?
+    {
+        return Ok(false);
+    }
+    if let Some(ref mut sync) = state.sync {
+        sync.resume_writes_after_moves(host);
+        sync.engine.scheduler_mut().clear_backoff("struct:intents");
+        sync.request_local_intents_replay();
+        let wake = storage
+            .exec(&SqlQuery {
+                sql: "SELECT COALESCE((SELECT document_id FROM documents WHERE app_kind=?1 AND local_id=?2),CASE WHEN ?1='container-metadata' THEN (SELECT metadata_document_id FROM containers WHERE id=?2) END) d,EXISTS(SELECT 1 FROM document_history_updates WHERE app_kind=?1 AND local_id=?2 AND update_id IS NOT NULL) h,EXISTS(SELECT 1 FROM document_pending_attachments WHERE local_id=?2) a".to_owned(),
+                bindings: vec![
+                    SqlValue::Text(app_kind.to_owned()),
+                    SqlValue::Text(local_id.to_owned()),
+                ],
+            })
+            .map_err(crate::cmd_errors::repo_err)?;
+        if let Some(row) = wake.rows.first()
+            && let Some(document_id) = sql_str(row, "d")
+        {
+            if app_kind == CONTAINER_METADATA_APP_KIND {
+                sync.request_metadata_document_sync(local_id.to_owned(), document_id);
+            } else {
+                if sql_u64(row, "h") != 0 {
+                    sync.request_document_sync(local_id.to_owned(), document_id.clone());
+                }
+                if sql_u64(row, "a") != 0 {
+                    sync.engine
+                        .scheduler_mut()
+                        .clear_backoff(&["blob:", &document_id].concat());
+                    sync.request_attachment_sync(local_id.to_owned(), document_id);
+                }
+            }
+        }
+    }
+    state.bump_slices(CONFIRM_PLACE_SLICES);
+    Ok(true)
+}
+
+pub(crate) fn confirm_held_place_proto<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    req: &ConfirmHeldPlaceRequest,
+) -> Result<ConfirmHeldPlaceResponse, EngineProtoError> {
+    let confirmed = confirm_held_place_core(
+        host,
+        state,
+        require_non_empty(&req.app_kind, "appKind")?,
+        require_non_empty(&req.local_id, "localId")?,
+        require_non_empty(&req.held_path, "heldPath")?,
+    )
+    .map_err(EngineProtoError::from_cmd_err)?;
+    Ok(ConfirmHeldPlaceResponse { confirmed })
+}
+
+#[cfg(test)]
+#[inline(never)]
+pub(crate) fn held_places_json(items: Vec<PendingHeldPlace>) -> Vec<Value> {
+    items
+        .into_iter()
+        .map(|h| {
+            json!({
+                "appKind": h.app_kind,
+                "localId": h.local_id,
+                "heldPath": h.held_path,
+                "containerIds": h.container_ids,
+                "containerNames": h.container_names,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[inline(never)]
+pub(crate) fn cmd_confirm_held_place<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let confirmed = confirm_held_place_core(
+        host,
+        state,
+        req_str(params, "appKind")?,
+        req_str(params, "localId")?,
+        req_str(params, "heldPath")?,
+    )?;
+    Ok(json!({ "confirmed": confirmed }))
+}

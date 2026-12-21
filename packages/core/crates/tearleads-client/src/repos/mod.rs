@@ -96,6 +96,8 @@ pub mod refused_roots;
 pub mod refuted_container_roles;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
+/// Where unsent work was written, and verified signed folder places.
+pub mod typed_places;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.
 pub mod verdicts;
 mod verdicts_types;

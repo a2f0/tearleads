@@ -10,6 +10,7 @@ import {
   resolveSyncStatus,
   summarizePendingWrites,
 } from "./syncStatusModel";
+import { describeSyncStatusDetails } from "./syncStatusPopoverModel";
 
 function op(count: number): PendingWriteQueueOperation {
   return {
@@ -211,6 +212,7 @@ test("summarizePendingWrites counts failed items and captures the first error", 
     count: 6,
     failedCount: 2,
     firstError: "Write access denied by the server (403)",
+    heldPlaceCount: 0,
     organizationIds: [],
     twoFactorRequiredCount: 0,
   });
@@ -297,4 +299,39 @@ test("describeSyncStatus names a sync pause as why changes are waiting", () => {
   expect(describeSyncStatus({ ...pending, ...paused, online: false })).toBe(
     "2 changes not yet synced (offline)",
   );
+});
+
+test("summarizePendingWrites and sync popover surface folder_place_changed holds", () => {
+  const heldItem = item({
+    ...op(1),
+    category: "sync-problem",
+    refusalCode: "folder_place_changed",
+    status: "blocked",
+  });
+  const summary = summarizePendingWrites([
+    {
+      ...heldItem,
+      category: "sync-problem",
+      heldPlace: {
+        containerIds: ["shared-id", "plans-id"],
+        containerNames: ["Shared Space", "Plans"],
+        heldPath: "plans-id/shared-id//",
+      },
+      primaryRefusalCode: "folder_place_changed",
+      status: "blocked",
+    },
+  ]);
+  expect(summary.heldPlaceCount).toBe(1);
+  const details = describeSyncStatusDetails({
+    blockedWriteCount: summary.blockedCount,
+    downloads: { failed: 0, firstError: null, pending: 0, status: "read" },
+    failedWriteCount: summary.failedCount,
+    heldPlaceCount: summary.heldPlaceCount,
+    lanes: { failed: 0, firstError: null, running: 0 },
+    pausedOrganizationCount: 0,
+    pendingWriteCount: summary.count,
+    unavailableReason: null,
+    uploadingFileCount: 0,
+  });
+  expect(details).toContain("1 change waiting to confirm folder location");
 });

@@ -7,6 +7,9 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueCancelMoveAction: "Cancel move",
   writeQueueCancelMoveFailedStatus:
     "Could not cancel the queued move. Its state may have changed; try again.",
+  writeQueueConfirmPlaceAction: "Send to new location",
+  writeQueueConfirmPlaceFailedStatus:
+    "Could not confirm the new folder location. Its verified path may have changed; inspect it and try again.",
   writeQueueContainerType: "Folder",
   writeQueueCopyAction: "Copy",
   writeQueueCopyDiagnosticsAction: "Copy diagnostics",
@@ -67,6 +70,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueEntryStatusRow: "Status",
   writeQueueEntryTypeRow: "Type",
   writeQueueEntryUpdatedRow: "Last Updated",
+  writeQueueEntryVerifiedPathRow: "Verified Folder Path",
   writeQueueErrorStatus: "Error",
   writeQueueFailedToLoad: "Couldn't load pending writes.",
   writeQueueInspectOutgoingAction: "Inspect in Outgoing",
@@ -102,6 +106,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
     "The target folder was deleted on the server.",
   writeQueueRefusalFolderMoveRefused:
     "This is inside a folder that could not be moved. Cancel that move in Outgoing to sync these changes.",
+  writeQueueRefusalFolderPlaceChanged:
+    "This folder's verified location changed from where you typed. Review the verified path and confirm before sending.",
   writeQueueRefusalFolderRoleRefuted:
     "The folder turned out not to be your system folder, so nothing was sent there.",
   writeQueueRefusalForeignContainerCreate:
@@ -154,6 +160,15 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueWriteCountOther: "writes",
 } as const;
 
+function keepWaitingQuestion(title: string, body: string) {
+  return {
+    body,
+    // "Cancel" beside "Cancel move" would not say which of the two it is.
+    dismiss: "Keep waiting",
+    title,
+  };
+}
+
 /**
  * The question before a move is cancelled. The name of a shared folder is the
  * warning that what waited can be read there. An empty path is not known.
@@ -162,10 +177,22 @@ export function getCancelMoveQuestion(returnPath: string) {
   const place = returnPath
     ? `It is then in "${returnPath}" again.`
     : "It then stays in the folder where the server has it.";
-  return {
-    body: `${place} Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.`,
-    // "Cancel" beside "Cancel move" would not say which of the two it is.
-    dismiss: "Keep waiting",
-    title: "Cancel this move?",
-  };
+  return keepWaitingQuestion(
+    "Cancel this move?",
+    `${place} Changes that waited for the move are sent there, and everyone with access to that folder can read them. To send them somewhere else, move it to another folder instead.`,
+  );
+}
+
+/**
+ * The question before sending held work to a folder whose signed location
+ * differs from where the user typed.
+ */
+export function getConfirmPlaceQuestion(verifiedPath: string) {
+  const place = verifiedPath
+    ? `Its verified folder location is "${verifiedPath}".`
+    : "Its verified folder location differs from where you typed.";
+  return keepWaitingQuestion(
+    "Send to new folder location?",
+    `${place} Confirming sends your waiting changes there, and everyone with access to that folder can read them. To keep them private, move the item to another folder or discard local changes instead.`,
+  );
 }

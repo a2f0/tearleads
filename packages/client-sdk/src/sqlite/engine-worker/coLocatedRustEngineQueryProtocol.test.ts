@@ -109,6 +109,15 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
       },
       { id: 11, limit: 100, method: "listPendingWrites" },
       { id: 12, method: "dismissLocalSyncNotice", noticeId: "notice-1" },
+      {
+        id: 120,
+        input: {
+          appKind: "documents",
+          heldPath: "ctr-plans/ctr-shared//",
+          localId: "doc-1",
+        },
+        method: "confirmHeldPlace",
+      },
       { id: 13, method: "getBlobThumbnail", storageKey: "blob-1" },
       {
         id: 14,
@@ -258,6 +267,24 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
       },
       { id: 103, method: "dismissLocalSyncNotice", noticeId: "" },
       {
+        id: 121,
+        input: {
+          appKind: "other",
+          heldPath: "ctr-plans/ctr-shared//",
+          localId: "doc-1",
+        },
+        method: "confirmHeldPlace",
+      },
+      {
+        id: 122,
+        input: {
+          appKind: "documents",
+          heldPath: "",
+          localId: "doc-1",
+        },
+        method: "confirmHeldPlace",
+      },
+      {
         id: 117,
         input: {
           identityTrustDomain: "https://api.example",
@@ -363,6 +390,43 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         {
           kind: "localSyncNoticeDismissed",
           result: { dismissed: false, id: "n-1" },
+        },
+      ),
+    ).toEqual([]);
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          input: {
+            appKind: "documents",
+            heldPath: "ctr-plans/ctr-shared//",
+            localId: "doc-1",
+          },
+          method: "confirmHeldPlace",
+        },
+        {
+          kind: "heldPlaceConfirmed",
+          result: { confirmed: true },
+        },
+      ),
+    ).toEqual([
+      "explorer",
+      "document-session",
+      "sync-queues",
+      "system-monitor",
+    ]);
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          input: {
+            appKind: "documents",
+            heldPath: "ctr-plans/ctr-shared//",
+            localId: "doc-1",
+          },
+          method: "confirmHeldPlace",
+        },
+        {
+          kind: "heldPlaceConfirmed",
+          result: { confirmed: false },
         },
       ),
     ).toEqual([]);

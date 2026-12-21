@@ -13,6 +13,7 @@ pub use super::history_types::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
     SettledTailOrigin,
 };
+use super::typed_places::keep_typed_places;
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, run_in_savepoint,
 };
@@ -109,6 +110,11 @@ pub fn append_history_updates<S: StoragePort + ?Sized>(
     }
     let batch = encode_history_batch(updates)?;
     run_in_savepoint(storage, "append_doc_updates", |tx| {
+        for update in updates {
+            if !matches!(update.state, HistoryUpdateState::SettledTail { .. }) {
+                keep_typed_places(tx, &update.app_kind, &update.local_id)?;
+            }
+        }
         let _ = tx.exec_many(
             r#"INSERT INTO "document_history_updates" (
                  id, app_kind, local_id, update_data, origin, created_at,

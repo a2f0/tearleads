@@ -2,6 +2,7 @@
 //! [`super::remote_reset::clear_remote_sync_state`].
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::typed_places::{forget_typed_places, keep_places_of_all_unsent_work};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::remote_reset_plans::{
@@ -11,6 +12,7 @@ use super::remote_reset_scope::{
     CONTAINER_ID_LANES, CONTAINER_PARENT_LANE, PARENT_LANE_PREFIX, ROOT_LANE_ID,
     RemoteSyncStateSnapshot, ResetDocumentRow, col_text,
 };
+use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use crate::sync::SyncError;
 
 pub(super) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
@@ -139,6 +141,7 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 bindings: vec![SqlValue::Text(cid.clone())],
             })?;
         }
+        forget_typed_places(tx, CONTAINER_METADATA_APP_KIND, cid)?;
     }
     for did in &snapshot.old_document_ids {
         tx.exec(&SqlQuery {
@@ -148,6 +151,7 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
         })?;
     }
     for lid in &snapshot.document_local_ids {
+        forget_typed_places(tx, DOCUMENTS_APP_KIND, lid)?;
         tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "document_intent_link_targets"
                     WHERE "intent_id" IN (
@@ -281,7 +285,8 @@ where
             .to_owned(),
         bindings: vec![SqlValue::Text(local_id.to_owned())],
     })?;
-    queue_document_content(tx, rng, &plans, None, None, now_iso)
+    queue_document_content(tx, rng, &plans, None, None, now_iso)?;
+    Ok(keep_places_of_all_unsent_work(tx)?)
 }
 
 fn clear_sync_cursors<S: StoragePort + ?Sized>(

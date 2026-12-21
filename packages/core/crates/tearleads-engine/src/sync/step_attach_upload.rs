@@ -20,6 +20,7 @@ use super::attachments::{
 };
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
+use super::signed_places::outgoing_for_place;
 use super::step_attach_bind::{
     BindPostOutcome, settle_adopt_bindings_response, settle_bind_post_response,
     verify_grant_and_build_put, verify_part_put_etag,
@@ -48,6 +49,26 @@ pub(super) enum UploadPendingOutcome {
     /// access; hand the refreshed projection back to `AttachmentSync` before
     /// constructing write wrap targets.
     AccessLost(Value),
+}
+
+/// Whether the files of a document may be sent under `projection`.
+#[inline(never)]
+pub(super) fn outgoing_attachments<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    local_id: &str,
+    document_id: &str,
+    projection: &Value,
+) -> Result<OutgoingWrites, SyncError> {
+    let outgoing =
+        OutgoingWrites::Send.after_document_moves(deps.storage, local_id, document_id)?;
+    outgoing_for_place(
+        outgoing,
+        deps.exec,
+        deps.storage,
+        deps.exec.default_app_kind(),
+        local_id,
+        projection,
+    )
 }
 
 pub(super) enum UploadPhase {
@@ -223,10 +244,11 @@ impl UploadPendingAttachmentsStep {
             return Ok(Some(self.finished(OutgoingWrites::Send)));
         }
         // Asked in every round, since each reads the list of files again.
-        let outgoing = OutgoingWrites::Send.after_document_moves(
-            deps.storage,
+        let outgoing = outgoing_attachments(
+            deps,
             &self.local_id,
             &self.document_id,
+            &self.doc_projection,
         )?;
         if outgoing != OutgoingWrites::Send {
             return Ok(Some(self.finished(outgoing)));

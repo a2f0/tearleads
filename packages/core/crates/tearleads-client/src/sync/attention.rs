@@ -41,7 +41,7 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 28-code sync refusal taxonomy shared across SDK, persistence, and UI.
+/// Closed 29-code sync refusal taxonomy shared across SDK, persistence, and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncRefusalCode {
     /// Waiting for parent container listing.
@@ -96,6 +96,8 @@ pub enum SyncRefusalCode {
     ForeignDocumentCreate,
     /// Folder lost the system role it was chosen by.
     FolderRoleRefuted,
+    /// Folder's verified signed path differs from where unsent work was written.
+    FolderPlaceChanged,
     /// Attachment upload failed.
     AttachmentUploadFailed,
     /// Uncoded HTTP 404 from remote server.
@@ -135,6 +137,7 @@ impl SyncRefusalCode {
             "foreign_container_create" => Some(Self::ForeignContainerCreate),
             "foreign_document_create" => Some(Self::ForeignDocumentCreate),
             "folder_role_refuted" => Some(Self::FolderRoleRefuted),
+            "folder_place_changed" => Some(Self::FolderPlaceChanged),
             "attachment_upload_failed" => Some(Self::AttachmentUploadFailed),
             "remote_not_found_uncoded" => Some(Self::RemoteNotFoundUncoded),
             "server_rejected" => Some(Self::ServerRejected),
@@ -172,6 +175,7 @@ impl SyncRefusalCode {
             Self::ForeignContainerCreate => "foreign_container_create",
             Self::ForeignDocumentCreate => "foreign_document_create",
             Self::FolderRoleRefuted => "folder_role_refuted",
+            Self::FolderPlaceChanged => "folder_place_changed",
             Self::AttachmentUploadFailed => "attachment_upload_failed",
             Self::RemoteNotFoundUncoded => "remote_not_found_uncoded",
             Self::ServerRejected => "server_rejected",
@@ -208,6 +212,7 @@ impl SyncRefusalCode {
             | Self::ForeignContainerCreate
             | Self::ForeignDocumentCreate
             | Self::FolderRoleRefuted
+            | Self::FolderPlaceChanged
             | Self::AttachmentUploadFailed
             | Self::RemoteNotFoundUncoded
             | Self::ServerRejected => SyncAttentionCategory::SyncProblem,
@@ -358,6 +363,18 @@ mod tests {
         assert_eq!(
             SyncRefusalCode::ForeignDocumentCreate.category(),
             SyncAttentionCategory::SyncProblem
+        );
+        assert_eq!(
+            (
+                SyncRefusalCode::parse("folder_place_changed"),
+                SyncRefusalCode::FolderPlaceChanged.as_str(),
+                SyncRefusalCode::FolderPlaceChanged.category(),
+            ),
+            (
+                Some(SyncRefusalCode::FolderPlaceChanged),
+                "folder_place_changed",
+                SyncAttentionCategory::SyncProblem,
+            )
         );
         assert_eq!(
             classify_sync_submit_refusal(Some(404), None, "not found"),

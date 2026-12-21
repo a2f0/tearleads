@@ -277,6 +277,7 @@ describe("resolveWriteQueueEntryCapabilities", () => {
     expect(caps).toEqual({
       canCancelContainerMove: false,
       canCancelDocumentMove: false,
+      canConfirmHeldPlace: false,
       canDiscardBlockedContainerCreate: false,
       canDiscardLocalCopy: true,
       canDiscardLocalEdits: false,
@@ -483,16 +484,13 @@ describe("labels and local sync notices", () => {
       title: "Folder move reverted",
       tone: "warning",
     });
-
     expect(getDocumentSyncStatusLabel("blocked")).toBe(
       EXPLORER_LABELS.writeQueueBlockedStatus,
     );
     expect(getDocumentAttentionActionLabel("enable-2fa")).toBe(
       EXPLORER_LABELS.writeQueueEnableTwoFactorAction,
     );
-    expect(
-      getSyncRefusalReasonLabel("server_rejected" satisfies SyncRefusalCode),
-    ).toBeNull();
+    expect(getSyncRefusalReasonLabel("server_rejected")).toBeNull();
     expect(getSyncRefusalReasonLabel("request_too_large")).toBe(
       EXPLORER_LABELS.writeQueueRefusalRequestTooLarge,
     );

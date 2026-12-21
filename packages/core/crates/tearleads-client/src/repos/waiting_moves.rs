@@ -20,6 +20,8 @@ pub enum OutgoingWrites {
     ReadOnly,
     /// A move of the note or folder, or of a folder above it, is not settled.
     HeldByMove,
+    /// Somebody could read it who could not where it was written (`typed_places`).
+    HeldByPlace,
 }
 
 impl OutgoingWrites {
@@ -74,6 +76,12 @@ impl OutgoingWrites {
             storage,
             container_id,
         )?))
+    }
+
+    /// Whether the pass left writes behind that can go out later.
+    #[must_use]
+    pub const fn is_held(self) -> bool {
+        matches!(self, Self::HeldByMove | Self::HeldByPlace)
     }
 
     const fn unless(waits: bool) -> Self {

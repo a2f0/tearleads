@@ -32,6 +32,7 @@ import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoQueryMethodKey =
   | "clearDownloadHistory"
+  | "confirmHeldPlace"
   | "digestDocumentFolders"
   | "digestDocuments"
   | "dismissLocalSyncNotice"
@@ -148,20 +149,111 @@ function createAsyncDocumentDigestMethods(
   };
 }
 
+function createPendingQueueProtoMethods(
+  clients: EngineProtoClients,
+): Pick<
+  SyncQueryProtoMethods,
+  | "clearDownloadHistory"
+  | "confirmHeldPlace"
+  | "dismissLocalSyncNotice"
+  | "listDownloadHistory"
+  | "listPendingDownloads"
+  | "listPendingWrites"
+> {
+  return {
+    clearDownloadHistory() {
+      const res = clients.queries.clearDownloadHistory({});
+      return { cleared: res.cleared };
+    },
+    confirmHeldPlace(input) {
+      const res = clients.queries.confirmHeldPlace({
+        appKind: input.appKind,
+        heldPath: input.heldPath,
+        localId: input.localId,
+      });
+      return { confirmed: res.confirmed };
+    },
+    dismissLocalSyncNotice(id) {
+      const res = clients.queries.dismissLocalSyncNotice({ id });
+      return { dismissed: res.dismissed, id: res.id };
+    },
+    listDownloadHistory() {
+      return clients.queries
+        .listDownloadHistory({})
+        .items.map(mapCompletedDownloadItem);
+    },
+    listPendingDownloads() {
+      return clients.queries
+        .listPendingDownloads({})
+        .items.map(mapPendingDownloadItem);
+    },
+    listPendingWrites(options) {
+      return mapPendingWritesResponse(
+        clients.queries.listPendingWrites(
+          options?.limit !== undefined
+            ? { limit: toOptionalUint32(options.limit, "limit") }
+            : {},
+        ),
+      );
+    },
+  };
+}
+
+function createAsyncPendingQueueProtoMethods(
+  clients: AsyncEngineProtoClients,
+): Pick<
+  AsyncQueryProtoMethods,
+  | "clearDownloadHistory"
+  | "confirmHeldPlace"
+  | "dismissLocalSyncNotice"
+  | "listDownloadHistory"
+  | "listPendingDownloads"
+  | "listPendingWrites"
+> {
+  return {
+    async clearDownloadHistory() {
+      const res = await clients.queries.clearDownloadHistory({});
+      return { cleared: res.cleared };
+    },
+    async confirmHeldPlace(input) {
+      const res = await clients.queries.confirmHeldPlace({
+        appKind: input.appKind,
+        heldPath: input.heldPath,
+        localId: input.localId,
+      });
+      return { confirmed: res.confirmed };
+    },
+    async dismissLocalSyncNotice(id) {
+      const res = await clients.queries.dismissLocalSyncNotice({ id });
+      return { dismissed: res.dismissed, id: res.id };
+    },
+    async listDownloadHistory() {
+      const res = await clients.queries.listDownloadHistory({});
+      return res.items.map(mapCompletedDownloadItem);
+    },
+    async listPendingDownloads() {
+      const res = await clients.queries.listPendingDownloads({});
+      return res.items.map(mapPendingDownloadItem);
+    },
+    async listPendingWrites(options) {
+      return mapPendingWritesResponse(
+        await clients.queries.listPendingWrites(
+          options?.limit !== undefined
+            ? { limit: toOptionalUint32(options.limit, "limit") }
+            : {},
+        ),
+      );
+    },
+  };
+}
+
 export function createQueryProtoMethods(
   clients: EngineProtoClients,
 ): SyncQueryProtoMethods {
   return {
     ...createDocumentDigestMethods(clients),
     ...createDocumentSummaryMethods(clients),
-    clearDownloadHistory() {
-      const res = clients.queries.clearDownloadHistory({});
-      return { cleared: res.cleared };
-    },
-    dismissLocalSyncNotice(id) {
-      const res = clients.queries.dismissLocalSyncNotice({ id });
-      return { dismissed: res.dismissed, id: res.id };
-    },
+    ...createPendingQueueProtoMethods(clients),
     listAllDocuments(options) {
       return mapListAllDocumentsResponse(
         clients.queries.listAllDocuments(buildListAllDocumentsRequest(options)),
@@ -190,25 +282,6 @@ export function createQueryProtoMethods(
             : {}),
         })
         .contacts.map(mapContactSummary);
-    },
-    listDownloadHistory() {
-      return clients.queries
-        .listDownloadHistory({})
-        .items.map(mapCompletedDownloadItem);
-    },
-    listPendingDownloads() {
-      return clients.queries
-        .listPendingDownloads({})
-        .items.map(mapPendingDownloadItem);
-    },
-    listPendingWrites(options) {
-      return mapPendingWritesResponse(
-        clients.queries.listPendingWrites(
-          options?.limit !== undefined
-            ? { limit: toOptionalUint32(options.limit, "limit") }
-            : {},
-        ),
-      );
     },
     queryCalendar(startDate, endDate) {
       return clients.queries
@@ -245,14 +318,7 @@ export function createAsyncQueryProtoMethods(
   return {
     ...createAsyncDocumentDigestMethods(clients),
     ...createAsyncDocumentSummaryMethods(clients),
-    async clearDownloadHistory() {
-      const res = await clients.queries.clearDownloadHistory({});
-      return { cleared: res.cleared };
-    },
-    async dismissLocalSyncNotice(id) {
-      const res = await clients.queries.dismissLocalSyncNotice({ id });
-      return { dismissed: res.dismissed, id: res.id };
-    },
+    ...createAsyncPendingQueueProtoMethods(clients),
     async listAllDocuments(options) {
       return mapListAllDocumentsResponse(
         await clients.queries.listAllDocuments(
@@ -281,23 +347,6 @@ export function createAsyncQueryProtoMethods(
           : {}),
       });
       return res.contacts.map(mapContactSummary);
-    },
-    async listDownloadHistory() {
-      const res = await clients.queries.listDownloadHistory({});
-      return res.items.map(mapCompletedDownloadItem);
-    },
-    async listPendingDownloads() {
-      const res = await clients.queries.listPendingDownloads({});
-      return res.items.map(mapPendingDownloadItem);
-    },
-    async listPendingWrites(options) {
-      return mapPendingWritesResponse(
-        await clients.queries.listPendingWrites(
-          options?.limit !== undefined
-            ? { limit: toOptionalUint32(options.limit, "limit") }
-            : {},
-        ),
-      );
     },
     async queryCalendar(startDate, endDate) {
       const res = await clients.queries.queryCalendar({ endDate, startDate });

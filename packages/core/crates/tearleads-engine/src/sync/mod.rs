@@ -275,6 +275,7 @@ mod served_organization_server;
 mod served_organization_tests;
 /// The root of an organization, as this install has verified it.
 pub mod session_root;
+mod signed_places;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;

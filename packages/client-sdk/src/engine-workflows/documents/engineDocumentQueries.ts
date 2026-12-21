@@ -2,36 +2,27 @@ import type { EngineFindDocumentSummaryOptions } from "@tearleads/core/engine-wa
 import type { ContainerDocumentQueries } from "../../client";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
-import {
-  classifySyncRefusalCode,
-  type LocalSyncNotice,
-} from "../../data/sync/syncAttention";
+import type { LocalSyncNotice } from "../../data/sync/syncAttention";
 import type { EngineClient } from "../../engine";
 import type {
   RecoveryOrganizationQueryInput,
   RecoverySummary,
 } from "../../workflows/container-contents/documentQueries/types";
 import {
-  type ContainerDocumentObjectSyncState,
-  createContainerDocumentObjectSyncState,
-  syncedContainerDocumentObjectSyncState,
-} from "../../workflows/container-contents/syncState";
-import {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
 } from "./engineContainerItemWindow";
 import {
-  findRefusedDocumentMove,
-  leadingRefusalCode,
   mapEngineDocumentSummary,
   mapEngineLocalSyncNotice,
   mapEnginePendingDownload,
   mapEnginePendingWrites,
   mapEngineRecoveryFolder,
-  parseSyncRefusalCode,
-  type RefusedDocumentMove,
-  returnContainerIdOfMove,
 } from "./engineDocumentQueryMappers";
+import {
+  confirmEngineHeldPlace,
+  loadEngineDocumentSyncState,
+} from "./engineDocumentSyncState";
 
 const EMPTY_STRING_LIST: ReadonlyArray<string> = [];
 const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
@@ -230,84 +221,6 @@ export async function loadEngineRecoverySummary(
   };
 }
 
-async function loadRefusedMoveState(
-  client: EngineClient,
-  localId: string,
-  refused: RefusedDocumentMove | null,
-): Promise<Pick<ContainerDocumentObjectSyncState, "refusedMove">> {
-  if (!refused) return {};
-  const shown = await loadEngineDocumentSummary(client, localId);
-  const returnContainerId = returnContainerIdOfMove(
-    refused.intent,
-    shown?.containerId ?? null,
-  );
-  return { refusedMove: { returnContainerId } };
-}
-
-async function loadEngineDocumentSyncState(
-  client: EngineClient,
-  localId: string,
-) {
-  const pending = await client.dispatch({ method: "listPendingWrites" });
-  if (pending.kind !== "pendingWrites") {
-    return syncedContainerDocumentObjectSyncState;
-  }
-  const update = pending.result.queuedUpdates.find(
-    (entry) => entry.localId === localId,
-  );
-  const attachments = pending.result.pendingAttachments.filter(
-    (entry) => entry.localId === localId,
-  );
-  const refused = findRefusedDocumentMove(pending.result.localIntents, localId);
-  if (!update && attachments.length === 0 && refused === null) {
-    if (pending.result.orphanedDocumentIds.includes(localId)) {
-      const readError = await client
-        .dispatch({ localId, method: "readDocument" })
-        .then(
-          () => null,
-          (error: unknown) =>
-            error instanceof Error ? error.message : String(error),
-        );
-      if (readError?.includes("document_remotely_purged")) {
-        return {
-          category: classifySyncRefusalCode("remotely_purged"),
-          lastError: "Document was terminally purged on the server",
-          pendingAttachmentBytes: 0,
-          pendingAttachmentCount: 0,
-          pendingUpdateCount: 0,
-          refusalCode: "remotely_purged" as const,
-          status: "blocked" as const,
-        };
-      }
-    }
-    // Nothing is queued while an import holds its document back for the file.
-    const summary = await loadEngineDocumentSummary(client, localId);
-    return createContainerDocumentObjectSyncState({
-      localOnly: summary !== null && !summary.documentId,
-    });
-  }
-  const refusalCode = leadingRefusalCode(
-    parseSyncRefusalCode(
-      update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
-    ),
-    refused?.code ?? null,
-  );
-  return {
-    category:
-      refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,
-    lastError: update?.syncFailureMessage ?? refused?.intent.lastError ?? null,
-    pendingAttachmentBytes: attachments.reduce(
-      (sum, att) => sum + att.byteLength,
-      0,
-    ),
-    pendingAttachmentCount: attachments.length,
-    pendingUpdateCount: update?.updateCount ?? 0,
-    refusalCode,
-    ...(await loadRefusedMoveState(client, localId, refused)),
-    status: refusalCode !== null ? ("blocked" as const) : ("pending" as const),
-  };
-}
-
 /**
  * Syncs now, and has the engine send the item's refused folder move once more.
  * Refused moves of other items stay parked.
@@ -325,6 +238,7 @@ function createEngineRecoveryQueryMethods(
   client: EngineClient,
 ): Pick<
   ContainerDocumentQueries,
+  | "confirmHeldPlace"
   | "discardRecoveryFolder"
   | "dismissLocalSyncNotice"
   | "getRecoverySummary"
@@ -337,6 +251,7 @@ function createEngineRecoveryQueryMethods(
   | "retryPendingWriteItem"
 > {
   return {
+    confirmHeldPlace: (input) => confirmEngineHeldPlace(client, input),
     async discardRecoveryFolder(input) {
       const response = await client.dispatch({
         containerId: input.containerId,
@@ -447,7 +362,7 @@ export function createEngineDocumentQueries(
     loadDocumentSummary: (localId, options) =>
       loadEngineDocumentSummary(client, localId, options),
     loadDocumentSyncState: (localId) =>
-      loadEngineDocumentSyncState(client, localId),
+      loadEngineDocumentSyncState(client, localId, loadEngineDocumentSummary),
     async loadOrphanedDocumentSummary(input) {
       const pending = await client.dispatch({ method: "listPendingWrites" });
       if (

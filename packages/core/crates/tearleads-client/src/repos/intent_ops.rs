@@ -377,8 +377,9 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
             input.previous_parent_id,
             input.now_iso,
         )?;
-        if let Some(notice) = input.notice {
-            record_local_sync_notice(tx, notice)?;
+        match input.notice {
+            Some(notice) => record_local_sync_notice(tx, notice)?,
+            None => super::typed_places::choose_folder_place(tx, input.container_id)?,
         }
         Ok(true)
     })

@@ -32,6 +32,7 @@ import {
   DocumentAttentionBannerView,
   type ExplorerDocumentBannerControls,
 } from "../recovery/ExplorerDocumentAttentionBanner";
+import { formatHeldPlacePathFromNodes } from "../sync/writeQueueItems";
 import {
   ExplorerDocumentHeader,
   type ExplorerDocumentMenuOpener,
@@ -190,6 +191,7 @@ function buildDocumentAttentionBanner(params: {
   bannerControls?: ExplorerDocumentBannerControls | undefined;
   inTrash: boolean;
   isDetachedOrganization: boolean;
+  nodes: ReadonlyArray<ContainerNode>;
   selectedDocument: DocumentSummary;
   syncState: ContainerDocumentObjectSyncState;
 }): DocumentAttentionBanner | null {
@@ -204,13 +206,19 @@ function buildDocumentAttentionBanner(params: {
     selectedDocument.containerId !== null &&
     !hasPendingMove &&
     (syncState.pendingUpdateCount > 0 || syncState.pendingAttachmentCount > 0);
+  const heldPlacePath = formatHeldPlacePathFromNodes(
+    syncState.heldPlace,
+    params.nodes,
+  );
   return resolveDocumentAttentionBanner({
     canMove: bannerControls?.canMove ?? false,
     canSaveCopy: bannerControls?.canSaveCopy ?? false,
     hasDiscardableLocalEdits,
     hasPendingMove,
+    ...(heldPlacePath.length > 0 ? { heldPlacePath } : {}),
     inTrash: params.inTrash,
     isDetachedOrganization: params.isDetachedOrganization,
+    isLocalOnly: selectedDocument.documentId === null,
     isOrphaned: selectedDocument.containerId === null,
     syncState,
   });
@@ -287,54 +295,75 @@ function ExplorerDocumentBody(params: {
   );
 }
 
-export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
-  const selectedDocumentKind = getDocumentSummaryKind(params.selectedDocument);
+function useExplorerDocumentDetailModel(params: ExplorerDocumentDetailProps) {
+  const { selectedDocument } = params;
+  const selectedDocumentKind = getDocumentSummaryKind(selectedDocument);
   const selectedDocumentTitle = getViewerRelativeContactDocumentLabel({
     currentSigningFingerprint: params.currentSigningFingerprint,
     currentSelfContactLocalId: params.currentSelfContactLocalId,
     currentUserId: params.currentUserId,
     documentKind: selectedDocumentKind,
-    fallbackLabel: params.selectedDocument.title,
-    localId: params.selectedDocument.id,
+    fallbackLabel: selectedDocument.title,
+    localId: selectedDocument.id,
   });
-  const selectedDocumentContainer = params.selectedDocument.containerId
-    ? params.nodes.find(
-        (node) => node.id === params.selectedDocument.containerId,
-      )
+  const selectedDocumentContainer = selectedDocument.containerId
+    ? params.nodes.find((n) => n.id === selectedDocument.containerId)
     : null;
   const { loaded: syncStateLoaded, syncState: selectedDocumentSyncState } =
     useSelectedDocumentSyncState({
       documentListRevision: params.documentListRevision,
       documentQueries: params.documentQueries,
       logError: params.logError,
-      selectedDocument: params.selectedDocument,
+      selectedDocument,
     });
   const isDetachedOrganization = useIsDetachedOrphanedDocument({
     accessibleOrganizationIds: params.accessibleOrganizationIds,
     currentOrganizationId: params.currentOrganizationId,
     documentListRevision: params.documentListRevision,
     documentQueries: params.documentQueries,
-    selectedDocument: params.selectedDocument,
+    selectedDocument,
   });
   const banner = buildDocumentAttentionBanner({
     bannerControls: params.bannerControls,
     inTrash: params.inTrash ?? false,
     isDetachedOrganization,
-    selectedDocument: params.selectedDocument,
+    nodes: params.nodes,
+    selectedDocument,
     syncState: selectedDocumentSyncState,
   });
   const effectiveReadOnly = params.readOnly || (banner?.readOnly ?? false);
   const editStateReady =
-    syncStateLoaded || params.selectedDocument.documentId === null;
+    syncStateLoaded || selectedDocument.documentId === null;
   const effectiveInitialEditing =
     !effectiveReadOnly && params.initialEditing && editStateReady;
-  const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
   useConsumeInitialDocumentEditing({
     initialEditing: params.initialEditing,
-    localId: params.selectedDocument.id,
+    localId: selectedDocument.id,
     onInitialEditingConsumed: params.onInitialEditingConsumed,
     ready: editStateReady,
   });
+  return {
+    banner,
+    effectiveInitialEditing,
+    effectiveReadOnly,
+    selectedDocumentContainer,
+    selectedDocumentKind,
+    selectedDocumentSyncState,
+    selectedDocumentTitle,
+  };
+}
+
+export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
+  const {
+    banner,
+    effectiveInitialEditing,
+    effectiveReadOnly,
+    selectedDocumentContainer,
+    selectedDocumentKind,
+    selectedDocumentSyncState,
+    selectedDocumentTitle,
+  } = useExplorerDocumentDetailModel(params);
+  const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
 
   return (
     <MiniAppPanel
@@ -366,6 +395,7 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
         controls={params.bannerControls}
         documentId={params.selectedDocument.id}
         documentName={selectedDocumentTitle}
+        heldPlace={selectedDocumentSyncState.heldPlace}
         nodes={params.nodes}
         refusedMove={selectedDocumentSyncState.refusedMove}
       />

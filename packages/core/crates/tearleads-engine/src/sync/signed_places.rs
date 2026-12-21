@@ -1,0 +1,223 @@
+//! Holds work back that would go to a folder whose signed place has readers that the place
+//! did not have where the user wrote it. The rule is in `repos::typed_places`.
+
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::typed_places::{push_json_escaped, waits_for_place};
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
+
+use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
+use super::folder_key_currency::new_document::{FolderForNewDocument, target_for_new_document};
+use super::http::SyncHttpClient;
+use super::projections_citations::HeldProjectionCitations;
+use super::refuted_roles::fetch_and_verify_destination;
+use super::step_recipient_refresh::MutationPorts;
+use crate::editing::DOCUMENTS_APP_KIND as DOCUMENTS;
+
+fn list<'v>(value: &'v Value, name: &str) -> &'v [Value] {
+    value
+        .get(name)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Appends every reader granted on `state` as quoted `"<type>:<id>"` JSON entries into `out`.
+#[inline(never)]
+pub(super) fn push_readers_json(out: &mut String, state: &Value, mut first: bool) -> bool {
+    for grant in list(state, "directGrants") {
+        let (Some(kind), Some(id)) = (
+            grant.get("subjectType").and_then(Value::as_str),
+            grant.get("subjectId").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push('"');
+        push_json_escaped(out, kind);
+        out.push(':');
+        push_json_escaped(out, id);
+        out.push('"');
+    }
+    first
+}
+
+/// Encodes the signed readers of `state` as a JSON array of `"<type>:<id>"`.
+pub(super) fn encode_readers_json(state: &Value) -> String {
+    let mut out = String::from("[");
+    let _ = push_readers_json(&mut out, state, true);
+    out.push(']');
+    out
+}
+
+/// Whether the work of a document has to wait, because `projection` encrypts it for somebody
+/// new. `projection` is the verified one that the work is encrypted with, of the document or
+/// of the folder that it is put into.
+#[inline(never)]
+pub(super) fn waits_for_signed_place<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    let mut places = String::from("[");
+    let mut path = String::new();
+    let mut readers = String::new();
+    let mut first_place = true;
+    for folder in list(projection, "authorizingContainerPaths")
+        .iter()
+        .chain(std::iter::once(projection))
+    {
+        let levels = list(folder, "path");
+        if levels.is_empty() {
+            continue;
+        }
+        path.clear();
+        readers.clear();
+        let mut folder_id = None;
+        let mut first_reader = true;
+        // The path is signed from the root down, and kept from the folder up.
+        for level in levels.iter().rev() {
+            let state = level.get("state");
+            let id = state
+                .and_then(|s| s.get("containerId"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| SyncError::protocol("folder path names no folder"))?;
+            folder_id.get_or_insert(id);
+            path.push_str(id);
+            path.push('/');
+            if let Some(st) = state {
+                first_reader = push_readers_json(&mut readers, st, first_reader);
+            }
+        }
+        if let Some(id) = folder_id {
+            path.push('/');
+            if !first_place {
+                places.push(',');
+            }
+            first_place = false;
+            places.push_str("[\"");
+            push_json_escaped(&mut places, id);
+            places.push_str("\",\"");
+            push_json_escaped(&mut places, &path);
+            places.push_str("\",[");
+            places.push_str(&readers);
+            places.push_str("]]");
+        }
+    }
+    places.push(']');
+    let author = &exec.author().signer_user_id;
+    Ok(waits_for_place(
+        storage, app_kind, local_id, &places, author,
+    )?)
+}
+
+/// What a pass may send of a document once no move holds it back.
+pub(super) fn outgoing_for_place<S: StoragePort + ?Sized>(
+    outgoing: OutgoingWrites,
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    projection: &Value,
+) -> Result<OutgoingWrites, SyncError> {
+    if outgoing == OutgoingWrites::Send
+        && waits_for_signed_place(exec, storage, app_kind, local_id, projection)?
+    {
+        return Ok(OutgoingWrites::HeldByPlace);
+    }
+    Ok(outgoing)
+}
+
+/// The folder that a new note is created in, and whether it was read earlier. `None` if the
+/// note has to wait. A folder read earlier can be out of date, so only a new read lets it wait.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn folder_for_new_note<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    (app_kind, local_id): (&str, &str),
+    container_id: &str,
+    may_use_cache: bool,
+    now_iso: &str,
+) -> Result<Option<(FolderForNewDocument, bool)>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut cached = None;
+    if may_use_cache {
+        cached = exec
+            .cached_container_projection(storage, container_id)?
+            .cloned();
+    }
+    if let Some(folder) = &cached
+        && waits_for_signed_place(exec, storage, app_kind, local_id, folder)?
+    {
+        cached = None;
+    }
+    let is_cached = cached.is_some();
+    let projection = if let Some(folder) = cached {
+        folder
+    } else {
+        let served =
+            fetch_and_verify_destination(exec, storage, client, held, container_id, now_iso)?;
+        if waits_for_signed_place(exec, storage, app_kind, local_id, &served)? {
+            return Ok(None);
+        }
+        served
+    };
+    let folder = target_for_new_document(exec, storage, client, rng, held, projection, now_iso)?;
+    // Renewing an outdated key reads the folder again, and the note is encrypted for that.
+    let waits = waits_for_signed_place(exec, storage, app_kind, local_id, &folder.projection)?;
+    Ok((!waits).then_some((folder, is_cached)))
+}
+
+impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    /// The folder that a document is put into, with current keys.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::HeldByPlace`] if the document has to wait.
+    pub(super) fn folder_for_moved_note(
+        &mut self,
+        document_id: &str,
+        projection: Value,
+        now_iso: &str,
+    ) -> Result<Value, SyncError> {
+        self.assert_place_is_known(document_id, &projection)?;
+        let folder = self.folder_for_wrapping(projection, now_iso)?;
+        // Renewing an outdated key reads the folder again.
+        self.assert_place_is_known(document_id, &folder)?;
+        Ok(folder)
+    }
+
+    fn assert_place_is_known(
+        &mut self,
+        document_id: &str,
+        folder: &Value,
+    ) -> Result<(), SyncError> {
+        let Some(note) = find_document_by_server_id(self.storage, DOCUMENTS, document_id)? else {
+            return Ok(());
+        };
+        if waits_for_signed_place(self.exec, self.storage, DOCUMENTS, &note.local_id, folder)? {
+            return Err(SyncError::HeldByPlace);
+        }
+        Ok(())
+    }
+}

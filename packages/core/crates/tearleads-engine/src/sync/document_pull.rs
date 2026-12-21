@@ -27,7 +27,7 @@ use crate::crdt::{
     decode_base64, encode_base64, encode_version_vector, export_full_history_snapshot,
     get_import_blob_metadata, satisfies_version_vector, version_vectors_equal,
 };
-use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
 
 pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use super::document_pull_judge::{
@@ -464,7 +464,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
             },
         )?;
         if let Some(proj_meta) = input.projection_metadata {
-            let _ = materialize_document_projections(tx, &judged.scratch, proj_meta)?;
+            let _ = materialize_pulled_document_projections(tx, &judged.scratch, proj_meta)?;
         }
         Ok(true)
     })?;

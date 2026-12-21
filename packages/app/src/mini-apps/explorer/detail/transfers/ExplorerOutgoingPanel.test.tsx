@@ -191,6 +191,7 @@ const ignored = async () => true;
 const RECOVERY_ACTIONS = {
   cancelContainerMove: ignored,
   cancelDocumentMove: ignored,
+  confirmHeldPlace: ignored,
   copyDocument: async () => null,
   discardBlockedContainerCreate: ignored,
   discardDocumentEdits: ignored,

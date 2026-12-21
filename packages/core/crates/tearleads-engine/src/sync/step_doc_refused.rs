@@ -200,19 +200,18 @@ impl DocumentSyncStepMachine {
     /// Whether an attachment-only note (`queued.is_empty()`) with pending
     /// uploads needs a fresh document/group write-access check before deciding
     /// whether to store or clear `write_access_denied`.
-    pub(super) fn must_check_attachment_write_access<S: StoragePort + ?Sized>(
+    pub(super) fn must_check_attachment_write_access<P: StepPorts>(
         &mut self,
-        storage: &mut S,
-        exec: &DefaultSyncLaneExecutor,
+        deps: &mut StepRuntimeDeps<'_, P>,
         doc_proj: &Value,
     ) -> Result<bool, SyncError> {
         if self.budget.write_access_checked
-            || !has_pending_attachments(storage, &self.app_kind, &self.local_id)?
-            || self.waits_for_move(storage)?
+            || !has_pending_attachments(deps.storage, &self.app_kind, &self.local_id)?
+            || self.edits_wait(deps)?
         {
             return Ok(false);
         }
-        self.must_check_write_access(exec, doc_proj)
+        self.must_check_write_access(deps.exec, doc_proj)
     }
 
     /// What a request that sends something came to, or `None` if the server refused

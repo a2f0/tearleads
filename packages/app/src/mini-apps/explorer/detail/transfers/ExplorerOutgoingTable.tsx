@@ -85,6 +85,7 @@ export interface OutgoingRowActions {
   billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   cancelMove?: ((item: PendingWriteQueueItem) => void) | undefined;
   canDiscardRecoveryObjects?: boolean | undefined;
+  confirmHeldPlace?: ((item: PendingWriteQueueItem) => void) | undefined;
   containerNamesById: ReadonlyMap<string, string>;
   openContainerInfoRoute: (containerId: string) => void;
   openDocument: (localId: string, containerId: string) => void;
@@ -186,6 +187,11 @@ function WriteActionsCell(params: {
         (caps.canCancelDocumentMove || caps.canCancelContainerMove) &&
         actions.cancelMove
           ? () => actions.cancelMove?.(write)
+          : null
+      }
+      onConfirmHeldPlace={
+        caps.canConfirmHeldPlace && actions.confirmHeldPlace
+          ? () => actions.confirmHeldPlace?.(write)
           : null
       }
       onCopy={() =>
