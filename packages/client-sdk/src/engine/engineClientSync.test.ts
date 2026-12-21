@@ -370,4 +370,12 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
       }),
     ).toBe(false);
   });
+
+  test("syncNow protocol validator accepts the item to retry and rejects an empty one", () => {
+    const accepts = (retryItemId: unknown) =>
+      isCoLocatedRustEngineRequest({ id: 1, method: "syncNow", retryItemId });
+    expect(accepts("folder-1")).toBe(true);
+    expect(accepts("")).toBe(false);
+    expect(accepts(123)).toBe(false);
+  });
 });

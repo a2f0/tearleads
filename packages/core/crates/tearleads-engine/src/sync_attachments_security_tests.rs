@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
@@ -439,7 +439,10 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
     // 1. Organization change across refresh MUST fail closed with SyncError::Crypto.
     let mut http_org = ScriptedHttp::new(vec![json_resp(200, &list_json), json_resp(409, &stale)]);
     let mut client_org = authed_client(&mut http_org, &clock);
-    let mut states_org = BTreeMap::from([("slot-err".to_owned(), RemovedSlotDetachState::Seen)]);
+    let mut states_org = tearleads_core::canonical::StringMap::from([(
+        "slot-err".to_owned(),
+        RemovedSlotDetachState::Seen,
+    )]);
     let mut wrong_org_access = fx.access(&"2".repeat(64), &"c".repeat(64));
     wrong_org_access.organization_id = "org-hijacked".to_owned();
     let err_org = reconcile_removed_attachment_slots(
@@ -470,7 +473,10 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
         json_resp(409, &stale),
     ]);
     let mut client_ex = authed_client(&mut http_ex, &clock);
-    let mut states_ex = BTreeMap::from([("slot-err".to_owned(), RemovedSlotDetachState::Seen)]);
+    let mut states_ex = tearleads_core::canonical::StringMap::from([(
+        "slot-err".to_owned(),
+        RemovedSlotDetachState::Seen,
+    )]);
     let next_acc = fx.access(&"3".repeat(64), &"d".repeat(64));
     let err_ex = reconcile_removed_attachment_slots(
         &mut client_ex,

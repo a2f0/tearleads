@@ -335,9 +335,9 @@ pub fn encode_organization_authority_descriptor(
     tearleads_core::canonical::sort_stable_by(&mut sorted, |a, b| {
         compare_canonical_strings(&a.principal_id, &b.principal_id)
     });
-    let mut seen = BTreeSet::new();
+    let mut seen = tearleads_core::canonical::StringSet::new();
     for h in &sorted {
-        if h.principal_type != "group" || !seen.insert(h.principal_id.as_str()) {
+        if h.principal_type != "group" || !seen.insert_str(h.principal_id.as_str()) {
             return Err(SyncError::protocol(
                 "organization authority descriptor has invalid or duplicate group heads",
             ));

@@ -89,7 +89,7 @@ impl Check {
             key_fingerprint: key.key_fingerprint.clone(),
             encapsulation_public_key_b64: encode_canonical_base64(&key.public_key),
             member_user_ids: vec![key.user_id.clone()],
-            member_identities: std::collections::BTreeMap::new(),
+            member_identities: tearleads_core::canonical::StringMap::new(),
             historical_heads: Vec::new(),
         };
         let root = build_shared_container_fixture(

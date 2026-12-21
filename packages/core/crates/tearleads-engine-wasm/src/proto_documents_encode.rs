@@ -1,7 +1,9 @@
 //! Shared Protobuf encoders and request field decoders for
 //! `EngineDocumentService` and `EngineDocumentSessionService`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+
+use tearleads_core::canonical::StringMap;
 
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRow, RawFieldValue};
@@ -144,7 +146,7 @@ pub(crate) fn encode_row_data(row: DocumentRow) -> DocumentRowData {
 
 pub(crate) fn encode_attachment_info(
     att: DocumentAttachment,
-    storage_keys: Option<&BTreeMap<String, String>>,
+    storage_keys: Option<&StringMap<String>>,
 ) -> DocumentAttachmentInfo {
     let storage_key = storage_keys.and_then(|map| map.get(&att.slot_id).cloned());
     DocumentAttachmentInfo {
@@ -179,7 +181,7 @@ const fn map_write_access(access: DocumentSessionWriteAccess) -> ProtoWriteAcces
 
 pub(crate) fn encode_session_snapshot_proto(
     snap: DocumentSessionSnapshot,
-    storage_keys: &BTreeMap<String, String>,
+    storage_keys: &StringMap<String>,
     created: Option<bool>,
     persisted: Option<bool>,
 ) -> ProtoDocumentSessionSnapshot {

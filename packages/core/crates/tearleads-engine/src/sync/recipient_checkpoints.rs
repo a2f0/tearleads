@@ -1,7 +1,6 @@
 //! The newest state this device has verified of each user, group and
 //! organization, compared right before a key is wrapped for one.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde_json::Value;
@@ -13,7 +12,7 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::identity_pins::{
     VerifiedUserIdentity, list_user_device_chain_heads, list_verified_user_identities,
 };
-use tearleads_core::canonical::{StringMap, collect_btree_map};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -104,7 +103,7 @@ impl RecipientCheckpoints {
     /// member.
     pub(crate) fn of_groups<S: StoragePort + ?Sized>(
         storage: &mut S,
-        ids: &BTreeSet<&str>,
+        ids: &tearleads_core::canonical::StringSet,
     ) -> Result<Self, SyncError> {
         let mut loaded = Self::empty(Identities::NotLoaded);
         for id in ids {
@@ -345,13 +344,13 @@ impl RecipientCheckpoints {
 }
 
 /// What a policy's signed `projection` names as each member's identity, by user ID.
-pub(crate) fn extract_member_identities(projection: Option<&Value>) -> BTreeMap<String, String> {
+pub(crate) fn extract_member_identities(projection: Option<&Value>) -> StringMap<String> {
     let members = projection.and_then(Value::as_array).into_iter().flatten();
     let named = members.filter_map(|member| {
         let text = |field: &str| member.get(field)?.as_str().map(str::to_owned);
         Some((text("userId")?, text("identityBundleFingerprint")?))
     });
-    collect_btree_map(named)
+    StringMap::from_pairs(named)
 }
 
 /// The refusal of a user whose keys differ from the ones their signed entry names.

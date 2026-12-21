@@ -64,10 +64,10 @@ fn encode_value(value: BackupSqlValue) -> BackupSqlValueMessage {
 }
 
 fn decode_row(msg: BackupSqlRowMessage) -> Result<BackupRow, ClientError> {
-    let mut seen = std::collections::HashSet::with_capacity(msg.fields.len());
+    let mut seen = tearleads_core::canonical::StringSet::new();
     let mut fields = Vec::with_capacity(msg.fields.len());
     for field in msg.fields {
-        if !seen.insert(field.column.clone()) {
+        if !seen.insert_str(&field.column) {
             return Err(ClientError::InvalidArgument(format!(
                 "Backup row contains duplicate column {}",
                 field.column

@@ -1,7 +1,7 @@
 //! Document mutation, record construction, and attachment-projection parsing
 //! helpers for `tearleads-engine-wasm`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 #[cfg(test)]
@@ -119,7 +119,7 @@ pub(crate) fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, Strin
 pub(crate) struct SaveDocumentMutations<'a> {
     pub(crate) text: Option<&'a str>,
     pub(crate) fields: Option<&'a tearleads_core::canonical::StringMap<Option<String>>>,
-    pub(crate) rows: &'a [(String, BTreeMap<String, String>)],
+    pub(crate) rows: &'a [(String, StringMap<String>)],
     pub(crate) attachments: &'a [DocumentAttachment],
     pub(crate) user_id: &'a str,
 }
@@ -157,7 +157,7 @@ pub(crate) fn apply_document_mutations_core(
 pub(crate) struct ParsedJsonSaveMutations {
     pub(crate) text: Option<String>,
     pub(crate) fields: Option<tearleads_core::canonical::StringMap<Option<String>>>,
-    pub(crate) rows: Vec<(String, BTreeMap<String, String>)>,
+    pub(crate) rows: Vec<(String, StringMap<String>)>,
     pub(crate) attachments: Vec<DocumentAttachment>,
     pub(crate) attachments_meta: Vec<AttachmentBlobProjectionRecord>,
 }
@@ -201,7 +201,7 @@ pub(crate) fn parse_json_save_mutations(
                     "row missing 'fields' object",
                 ));
             };
-            let mut cells = BTreeMap::new();
+            let mut cells = StringMap::new();
             for (k, v) in cells_obj {
                 let Some(s) = v.as_str() else {
                     return Err((
@@ -399,7 +399,12 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     let rows: Vec<Value> = out
         .rows
         .into_iter()
-        .map(|r| json!({ "id": r.id, "fields": r.fields }))
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "fields": Value::Object(r.fields.into_iter().map(|(k, v)| (k, Value::String(v))).collect()),
+            })
+        })
         .collect();
     let attachments: Vec<Value> = out
         .attachments

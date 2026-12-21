@@ -1,7 +1,7 @@
 //! Container KEK rematerialization, journaled compound policy submission, and
 //! ack persistence for [`super::personal_org_rotation`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -83,7 +83,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut all_groups = BTreeMap::new();
+    let mut all_groups = StringMap::new();
     let _ = all_groups.insert(
         target_summary.head.principal_id.clone(),
         target_summary.clone(),

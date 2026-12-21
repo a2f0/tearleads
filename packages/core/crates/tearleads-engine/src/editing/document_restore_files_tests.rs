@@ -3,8 +3,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
@@ -84,7 +82,7 @@ fn restore_old_file(
             local_id: "loc-1",
             source: RestoreDocumentSource::Explicit(RestoreDocumentPayload {
                 text: String::new(),
-                structured_fields: BTreeMap::new(),
+                structured_fields: tearleads_core::canonical::StringMap::new(),
                 rows: Vec::new(),
                 icon: None,
                 // An entry from the history can name another length.

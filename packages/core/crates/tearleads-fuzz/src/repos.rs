@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
+use tearleads_client::ports::StringMap;
 
 use tearleads_client::backup::anchors_terminal::validate_security_incident_identity;
 use tearleads_client::backup::table::{BackupRow, BackupSqlValue};
@@ -26,7 +26,7 @@ fn fuzz_security_incident_id_always_validates_against_backup_anchor_checker() {
             Vec<(String, String)>,
         )>()
         .for_each(|(domain, code, op, kind, obj_id, org_id, raw_ev)| {
-            let mut ev_map = BTreeMap::new();
+            let mut ev_map = StringMap::new();
             for (k, v) in raw_ev.iter().take(8) {
                 if !k.is_empty() {
                     ev_map.insert(k.clone(), v.clone());

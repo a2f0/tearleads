@@ -55,9 +55,9 @@ pub(super) fn select_kept_devices<'a>(
     let active: Vec<&UserDeviceEntry> = previous
         .map(|p| p.head_state.devices.iter().collect())
         .unwrap_or_default();
-    let mut removed = BTreeSet::new();
+    let mut removed = tearleads_core::canonical::StringSet::new();
     for &id in remove_ids {
-        if !removed.insert(id) || !active.iter().any(|d| d.device_id == id) {
+        if !removed.insert_str(id) || !active.iter().any(|d| d.device_id == id) {
             return Err(SyncError::protocol(
                 "remove_device_ids must name distinct active devices in the chain head",
             ));

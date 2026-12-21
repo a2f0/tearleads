@@ -99,7 +99,7 @@ fn roster_member_names(data_dir: &std::path::Path, seed_phrase: &str) -> Vec<Opt
     .expect("open persistent store");
     let db = store.db_mut();
     let organizations = load_org_profile_document_ids(db).expect("load organizations");
-    let (organization_id, _) = organizations.first_key_value().expect("personal org");
+    let (organization_id, _) = organizations.iter().next().expect("personal org");
     let users = load_org_directory_users(db, organization_id).expect("load roster");
     let names = users
         .iter()

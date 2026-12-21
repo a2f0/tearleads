@@ -147,6 +147,8 @@ export type CoLocatedRustEngineRequest =
       readonly parentId?: string;
       readonly containerId?: string;
       readonly resetBackoff?: boolean;
+      /** The queued item to retry: sends its refused folder move once more. */
+      readonly retryItemId?: string;
     }
   | { readonly id: number; readonly method: "syncStatus" }
   | {

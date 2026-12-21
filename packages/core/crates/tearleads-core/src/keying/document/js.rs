@@ -6,7 +6,7 @@
 
 use core::cmp::Ordering;
 
-use std::collections::BTreeSet;
+use crate::canonical::StringSet;
 
 use crate::keying::reader::SortKey;
 use crate::keying::{JsArray, JsString, JsType, JsValue};
@@ -140,7 +140,7 @@ pub(super) fn is_nullable_string(value: JsValue<'_>, text: Option<JsString<'_>>)
 /// `===`.
 #[derive(Debug, Clone, Default)]
 pub struct ValueSet<'t> {
-    texts: BTreeSet<SortKey>,
+    texts: StringSet,
     others: Vec<JsValue<'t>>,
 }
 
@@ -167,7 +167,7 @@ impl<'t> ValueSet<'t> {
             };
             match (text, value) {
                 (Some(text), _) => {
-                    self.texts.insert(SortKey::from(text));
+                    let _ = self.texts.insert(SortKey::from(text).to_set_key());
                 }
                 (None, Held::Value(value)) if !self.has(value) => self.others.push(value),
                 _ => {}
@@ -178,7 +178,7 @@ impl<'t> ValueSet<'t> {
     /// Whether the set holds the string `text`.
     #[must_use]
     pub fn has_text(&self, text: JsString<'_>) -> bool {
-        self.texts.contains(&SortKey::from(text))
+        self.texts.contains(&SortKey::from(text).to_set_key())
     }
 
     /// Whether the set holds `value`.

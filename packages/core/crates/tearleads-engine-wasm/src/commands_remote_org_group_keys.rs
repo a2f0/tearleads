@@ -1,8 +1,6 @@
 //! Group policies and group secret keys, opened from the verified policy cache
 //! for the live executor and for container mutations.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
@@ -78,7 +76,7 @@ pub(crate) fn open_missing_group_keys<S: StoragePort + ?Sized>(
         .flatten()
         .filter_map(|level| level.get("wraps")?.as_array())
         .flatten();
-    let missing: BTreeSet<&str> = wraps
+    let missing: tearleads_core::canonical::StringSet = wraps
         .filter_map(|wrap| {
             let text = |field: &str| wrap.get(field).and_then(Value::as_str);
             let epoch_id = text("recipientKeyEpochId")?;
@@ -89,15 +87,15 @@ pub(crate) fn open_missing_group_keys<S: StoragePort + ?Sized>(
         .collect();
     for group_id in missing {
         // A group the caller cannot open is no obstacle: another grant may do.
-        let held = get_current_principal_policy_bundle(storage, "group", group_id);
+        let held = get_current_principal_policy_bundle(storage, "group", &group_id);
         if let Ok(Some(held)) = held
-            && let Ok(summary) = load_cached_group_policy(storage, group_id, &held.state_hash)
+            && let Ok(summary) = load_cached_group_policy(storage, &group_id, &held.state_hash)
             && let Ok(true) = organization_names(storage, organization_id, &summary.head)
         {
             for (epoch_id, secret) in opened_group_keys(&summary, keys) {
                 let _ = keys.group_secret_keys_by_epoch_id.insert(epoch_id, secret);
             }
-            let _ = policies.insert(group_id.to_owned(), group_policy_ref(&summary));
+            let _ = policies.insert(group_id, group_policy_ref(&summary));
         }
     }
     policies

@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::json;
 use tearleads_client::ports::{
@@ -117,7 +117,7 @@ fn new_test_engine(paused: &[&str]) -> SyncEngine {
         })
         .unwrap();
     let paused_set = paused.iter().map(|s| (*s).to_owned()).collect();
-    engine.load_organization_pauses(paused_set, BTreeMap::new());
+    engine.load_organization_pauses(paused_set, tearleads_core::canonical::StringMap::new());
     engine
 }
 
@@ -181,7 +181,7 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
     );
 
     // Unpausing PAUSED_ORG replays the parked lane and checks PAUSED_ORG.
-    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    engine.load_organization_pauses(BTreeSet::new(), tearleads_core::canonical::StringMap::new());
     let report2 = engine.step(&mut deps, &mut exec, NOW).unwrap();
     assert_eq!(report2.lane_succeeded, Some(true));
     assert!(

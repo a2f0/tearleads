@@ -1,7 +1,7 @@
 //! SQLite queries and mutations for container projection nodes (`metadata_ready`),
 //! `require_hydrated` Explorer document summaries, and `set_container_primary_document`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
@@ -112,7 +112,8 @@ pub struct LocalProjectionSnapshot {
     /// Materialized container tree nodes.
     pub containers: Vec<ProjectionContainerNode>,
     /// Cached per-container document summaries.
-    pub document_summaries_by_container_id: BTreeMap<String, Vec<ProjectionDocumentSummary>>,
+    pub document_summaries_by_container_id:
+        tearleads_core::canonical::StringMap<Vec<ProjectionDocumentSummary>>,
     /// Merged linked container IDs per server `document_id`.
     pub linked_container_ids_by_document_id: tearleads_core::canonical::StringMap<Vec<String>>,
 }

@@ -109,3 +109,26 @@ test("a document that nothing has queued is synced only if the server has it", a
     "synced",
   );
 });
+
+test("retrying a queued item names that item to the engine", async () => {
+  const dispatched: EngineClientCommand[] = [];
+  const client = {
+    dispatch(command: EngineClientCommand) {
+      dispatched.push(command);
+      return Promise.reject(new Error("offline"));
+    },
+  } as unknown as EngineClient;
+  const queries = createEngineDocumentQueries(
+    client,
+    {} as ContainerDocumentQueries,
+  );
+
+  // A failed dispatch is not the caller's problem: the next sync covers it.
+  await queries.retryPendingWriteItem({
+    localId: "folder-1",
+    namespace: null,
+    objectKind: "container",
+  });
+
+  expect(dispatched).toEqual([{ method: "syncNow", retryItemId: "folder-1" }]);
+});

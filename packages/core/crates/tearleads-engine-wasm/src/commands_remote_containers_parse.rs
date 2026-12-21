@@ -224,7 +224,7 @@ pub(crate) fn parse_group_policy_ref(
                 state_hash: req_str(h, "stateHash")?.to_owned(),
                 key_fingerprint: req_str(h, "keyFingerprint")?.to_owned(),
                 member_user_ids: parse_string_vec(h, "memberUserIds")?,
-                member_identities: std::collections::BTreeMap::new(),
+                member_identities: tearleads_core::canonical::StringMap::new(),
             });
         }
     }
@@ -236,7 +236,7 @@ pub(crate) fn parse_group_policy_ref(
         key_fingerprint: req_str(item, "keyFingerprint")?.to_owned(),
         encapsulation_public_key_b64: req_str(item, "encapsulationPublicKeyBase64")?.to_owned(),
         member_user_ids: parse_string_vec(item, "memberUserIds")?,
-        member_identities: std::collections::BTreeMap::new(),
+        member_identities: tearleads_core::canonical::StringMap::new(),
         historical_heads,
     })
 }

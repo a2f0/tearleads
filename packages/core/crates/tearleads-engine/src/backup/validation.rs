@@ -47,7 +47,7 @@ fn validate_projection_array(val: &JsonValue) -> bool {
     let Some(arr) = val.as_array() else {
         return false;
     };
-    let mut seen_users = BTreeSet::new();
+    let mut seen_users = tearleads_core::canonical::StringSet::new();
     for item in arr {
         let Some(obj) = item.as_object() else {
             return false;
@@ -73,7 +73,7 @@ fn validate_projection_array(val: &JsonValue) -> bool {
         if !is_lowercase_sha256_hex(fp) {
             return false;
         }
-        if !seen_users.insert(user_id) {
+        if !seen_users.insert_str(user_id) {
             return false;
         }
     }

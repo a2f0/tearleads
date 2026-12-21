@@ -1,7 +1,9 @@
 //! Continuity folder/group projections, prepared attachment intents,
 //! deterministic `continuitySeedTag`, and collaborative addition diffs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
@@ -112,9 +114,7 @@ pub fn continuity_folders(
 /// # Errors
 /// Returns [`SeedError::InvalidSpec`] if any group member lacks a named contact.
 pub fn continuity_groups(spec: &SeedSpec) -> Result<Vec<ContinuityGroup>, SeedError> {
-    let contacts = tearleads_core::canonical::collect_btree_map(
-        spec.contacts.iter().map(|c| (c.id.as_str(), &c.fields)),
-    );
+    let contacts = StringMap::from_pairs(spec.contacts.iter().map(|c| (c.id.clone(), &c.fields)));
     let mut out = Vec::with_capacity(spec.groups.len());
     for group in &spec.groups {
         let mut members = Vec::with_capacity(group.members.len());
@@ -324,8 +324,8 @@ fn contains_line_sequence(existing: &[&str], needle: &[&str]) -> bool {
 /// so overwritten fields are not reverted on reruns (`pendingFileAddition`).
 #[must_use]
 pub fn pending_file_addition(
-    current_fields: &BTreeMap<String, String>,
-    current_rows: &[BTreeMap<String, String>],
+    current_fields: &StringMap<String>,
+    current_rows: &[StringMap<String>],
     addition: &SeedFileAddition,
     later: &[SeedFileAddition],
 ) -> Option<PendingFileAddition> {

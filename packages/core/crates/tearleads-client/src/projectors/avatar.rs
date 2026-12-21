@@ -3,7 +3,7 @@
 //! `findDocumentAvatar` and `findAvatarCrop` in
 //! `packages/app-domain/src/document-types/shared/documentPhotos.ts`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 /// The projected field naming the gallery photo a document chose.
 const AVATAR_PHOTO_FIELD: &str = "avatarPhotoSlotId";
@@ -60,7 +60,7 @@ fn is_image(attachment: &AvatarAttachment<'_>) -> bool {
 #[must_use]
 pub fn resolve_avatar_slot_id(
     document_kind: &str,
-    structured_fields: &BTreeMap<String, String>,
+    structured_fields: &StringMap<String>,
     attachments: &[AvatarAttachment<'_>],
 ) -> Option<String> {
     let gallery = avatar_gallery_slot(document_kind)?;
@@ -108,8 +108,8 @@ mod tests {
         }
     }
 
-    fn chosen(slot_id: &str) -> BTreeMap<String, String> {
-        BTreeMap::from([(AVATAR_PHOTO_FIELD.to_owned(), slot_id.to_owned())])
+    fn chosen(slot_id: &str) -> StringMap<String> {
+        StringMap::from([(AVATAR_PHOTO_FIELD.to_owned(), slot_id.to_owned())])
     }
 
     const PHOTO_SLOT: &str = "contact-photos:1";
@@ -174,7 +174,7 @@ mod tests {
             );
         }
         assert_eq!(
-            resolve_avatar_slot_id("contact", &BTreeMap::new(), &attachments),
+            resolve_avatar_slot_id("contact", &StringMap::new(), &attachments),
             None
         );
         assert_eq!(

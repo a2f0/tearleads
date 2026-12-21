@@ -2,10 +2,9 @@
 //! (`idsOnly: true` with full-listing fallback) and local container/document
 //! effective-access reconciliation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::{
     RootAccessReconcileOutcome, normalize_effective_access_level,
     reconcile_root_membership_and_effective_access,
@@ -14,10 +13,23 @@ use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
     has_unsynced_container_structural_intent,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::containers::container_roles::is_listed_role_known;
 use super::containers_types::ContainerParentIdItemWire;
+use super::refused_moves;
+
+/// Result of reconciling a completed root-membership sweep, including whether
+/// any parked refused folder move was woken by restored effective access.
+#[derive(Debug, Default)]
+pub struct RootSweepReconcileOutcome {
+    /// Underlying root-membership and effective-access reconciliation summary.
+    pub access: RootAccessReconcileOutcome,
+    /// `true` when restored effective access woke at least one refused folder move.
+    pub woken_folder_moves: bool,
+}
 
 /// Closed execution mode for one container parent lane in `step_container_parent_lanes_batch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -68,7 +80,7 @@ pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
     storage: &mut S,
     item: &ContainerParentIdItemWire,
     paused_org_ids: &BTreeSet<String>,
-    attempted_fenced_generations: &BTreeMap<String, i64>,
+    attempted_fenced_generations: &StringMap<i64>,
 ) -> Result<bool, RepoError> {
     if paused_org_ids.contains(&item.organization_id) {
         return Ok(false);
@@ -170,7 +182,7 @@ pub const fn transition_root_membership_sweep(
 /// across paginated `idsPage` or full root-lane pages.
 #[derive(Debug, Clone, Default)]
 pub struct RootMembershipSweep {
-    observed_access_by_id: BTreeMap<String, String>,
+    observed_access_by_id: StringMap<String>,
     /// Live root IDs observed across `idsOnly`, fallback, and paired delta
     /// pages; intentionally retained across `start_fallback()` so later delta
     /// pages never quarantine a directly granted child observed before fallback.
@@ -231,7 +243,7 @@ impl RootMembershipSweep {
         storage: &mut S,
         items: &[ContainerParentIdItemWire],
         paused_org_ids: &BTreeSet<String>,
-        attempted_fenced_generations: &BTreeMap<String, i64>,
+        attempted_fenced_generations: &StringMap<i64>,
     ) -> Result<bool, SyncError> {
         validate_root_ids_page_items(items)?;
         for item in items {
@@ -318,17 +330,25 @@ impl RootMembershipSweep {
         paused_org_ids: &BTreeSet<String>,
         revalidation_revision: &str,
         now_iso: &str,
-    ) -> Result<Option<RootAccessReconcileOutcome>, RepoError> {
+    ) -> Result<Option<RootSweepReconcileOutcome>, RepoError> {
         if !self.is_completed() {
             return Ok(None);
         }
-        reconcile_root_membership_and_effective_access(
-            storage,
-            &self.observed_access_by_id,
-            paused_org_ids,
-            revalidation_revision,
-            now_iso,
-        )
-        .map(Some)
+        run_in_savepoint(storage, "reconcile_root_membership_and_wakes", |tx| {
+            let waiting = refused_moves::list_moves_without_access(tx, paused_org_ids)?;
+            let access = reconcile_root_membership_and_effective_access(
+                tx,
+                &self.observed_access_by_id,
+                paused_org_ids,
+                revalidation_revision,
+                now_iso,
+            )?;
+            let woken_folder_moves =
+                refused_moves::wake_for_restored_access(tx, &waiting, paused_org_ids, now_iso)?;
+            Ok(Some(RootSweepReconcileOutcome {
+                access,
+                woken_folder_moves,
+            }))
+        })
     }
 }

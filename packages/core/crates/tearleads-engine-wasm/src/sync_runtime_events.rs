@@ -234,6 +234,7 @@ impl WasmSyncRuntime {
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
         self.session_renewal = SessionRenewal::default();
+        self.launch_move_wake = crate::sync_runtime::LaunchMoveWakeState::Pending;
         self.initiator_pairings.clear();
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();

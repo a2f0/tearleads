@@ -292,7 +292,7 @@ pub(super) fn handle_transition_org_sync_pause_map(
     let event = match OrgSyncPauseMapEventKind::try_from(request.event_kind) {
         Ok(OrgSyncPauseMapEventKind::Loaded) => OrganizationSyncPauseEvent::Loaded {
             paused: tearleads_core::canonical::collect_btree_set(request.paused_organization_ids),
-            resume_resets: tearleads_core::canonical::collect_btree_map(
+            resume_resets: tearleads_core::canonical::StringMap::from_pairs(
                 request
                     .resume_nonces
                     .into_iter()
@@ -308,7 +308,7 @@ pub(super) fn handle_transition_org_sync_pause_map(
                 .collect(),
         },
         Ok(OrgSyncPauseMapEventKind::Cleared) => OrganizationSyncPauseEvent::Cleared {
-            expected_resets: tearleads_core::canonical::collect_btree_map(
+            expected_resets: tearleads_core::canonical::StringMap::from_pairs(
                 request
                     .resume_nonces
                     .into_iter()

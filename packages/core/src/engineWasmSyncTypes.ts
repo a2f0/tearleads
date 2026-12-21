@@ -341,6 +341,8 @@ export interface EngineWasmSyncMethods {
      * explicit user retry. Ignored on targeted crawls.
      */
     readonly resetBackoff?: boolean;
+    /** The item whose refused folder move is sent once more. */
+    readonly retryItemId?: string;
   }): EngineWasmSyncStatus;
   /**
    * Requests a root parent-lane refresh and tracks settlement via

@@ -1,7 +1,7 @@
 //! Device enrollment, field updates, removal, and key-epoch rotation
 //! operations of `remoteAuthWorkflow`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -14,6 +14,7 @@ use tearleads_engine::auth::device_management::{
     rotate_user_device_key_epoch, update_user_device_field,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::step_self_keys::install_user_key_epochs_into_executor;
 use zeroize::Zeroizing;
@@ -71,27 +72,27 @@ fn resolve_actor_borrow<'a>(
 /// (`descriptor`), `null` when the field was cleared.
 pub(crate) fn field_update_json(outcome: UpdateUserDeviceFieldOutcome) -> Value {
     match outcome.update {
-        DeviceFieldUpdate::Label(label) => json!({
+        DeviceFieldUpdate::Label(label) => json_obj! {
             "deviceId": outcome.device_id,
             "label": label,
             "version": outcome.version,
             "stateHash": outcome.state_hash,
-        }),
-        DeviceFieldUpdate::Descriptor(descriptor) => json!({
+        },
+        DeviceFieldUpdate::Descriptor(descriptor) => json_obj! {
             "deviceId": outcome.device_id,
             "descriptor": descriptor_json(descriptor.as_ref()),
             "version": outcome.version,
             "stateHash": outcome.state_hash,
-        }),
+        },
     }
 }
 
 pub(crate) fn descriptor_json(descriptor: Option<&UserDeviceDescriptor>) -> Value {
     descriptor.map_or(Value::Null, |d| {
-        json!({
+        json_obj! {
             "platform": d.platform.as_str(),
-            "os": d.os,
-        })
+            "os": &d.os,
+        }
     })
 }
 
@@ -130,18 +131,18 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
                         &chain_state_hash,
                         &key_epoch_secrets,
                     )?;
-                    json!({
+                    json_obj! {
                         "outcome": "enrolled",
                         "deviceId": enrollment.device_id,
                         "chainVersion": chain_version,
                         "chainStateHash": chain_state_hash,
                         "keyEpochCount": key_epoch_secrets.len(),
-                    })
+                    }
                 }
-                DeviceEnrollmentOutcome::Removed { enrollment } => json!({
+                DeviceEnrollmentOutcome::Removed { enrollment } => json_obj! {
                     "outcome": "removed",
                     "deviceId": enrollment.device_id,
-                }),
+                },
             };
             Ok((data, vec!["runtime", "system-monitor"]))
         }
@@ -235,14 +236,14 @@ pub(crate) fn execute_device_remove_or_rotate<H: EngineHostCallbacks>(
                 )?;
             }
             Ok((
-                json!({
+                json_obj! {
                     "removedDeviceId": res.removed_device_id,
                     "version": res.version,
                     "keyEpoch": res.key_epoch,
                     "stateHash": res.state_hash,
                     "removedCurrentDevice": res.removed_current_device,
                     "keyEpochCount": res.key_epoch_secrets.len(),
-                }),
+                },
                 vec!["runtime", "system-monitor"],
             ))
         }
@@ -276,12 +277,12 @@ pub(crate) fn execute_device_remove_or_rotate<H: EngineHostCallbacks>(
                 &res.key_epoch_secrets,
             )?;
             Ok((
-                json!({
+                json_obj! {
                     "version": res.version,
                     "keyEpoch": res.key_epoch,
                     "stateHash": res.state_hash,
                     "keyEpochCount": res.key_epoch_secrets.len(),
-                }),
+                },
                 vec!["runtime", "system-monitor"],
             ))
         }

@@ -2,9 +2,8 @@
 //! identity derivation matching `backup::anchors_terminal`.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
-use tearleads_core::canonical::{CanonicalJson, CanonicalObject};
+use tearleads_core::canonical::{CanonicalJson, CanonicalObject, StringMap};
 
 pub use crate::backup::anchors_terminal::derive_security_incident_id;
 use crate::ports::{SqlValue, StoragePort};
@@ -35,7 +34,7 @@ pub struct SecurityIncidentWrite {
     /// Optional organization id.
     pub organization_id: Option<String>,
     /// Evidence hash entries (`key -> value`, keys must be non-empty).
-    pub evidence_hashes: BTreeMap<String, String>,
+    pub evidence_hashes: StringMap<String>,
     /// Earliest ISO-8601 detection timestamp.
     pub detected_at: String,
     /// Latest ISO-8601 detection timestamp.
@@ -81,7 +80,7 @@ pub struct SecurityIncidentRecord {
 /// # Errors
 /// Returns [`RepoError::InvalidInput`] if any key is empty.
 pub fn serialize_canonical_evidence_hashes(
-    evidence_hashes: &BTreeMap<String, String>,
+    evidence_hashes: &StringMap<String>,
 ) -> Result<String, RepoError> {
     let mut entries = Vec::with_capacity(evidence_hashes.len());
     for (k, v) in evidence_hashes {
@@ -277,7 +276,7 @@ mod tests {
     /// and an astral-plane emoji.
     #[test]
     fn derive_security_incident_id_matches_typescript_ground_truth_vector() {
-        let mut evidence = BTreeMap::new();
+        let mut evidence = StringMap::new();
         evidence.insert("10".to_owned(), "ten".to_owned());
         evidence.insert("2".to_owned(), "two".to_owned());
         evidence.insert(

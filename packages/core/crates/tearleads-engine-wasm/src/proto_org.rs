@@ -1,6 +1,8 @@
 //! Stateful Protobuf handler implementation for `EngineOrgService`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+
+use tearleads_core::canonical::StringMap;
 
 use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
 use tearleads_client::repos::incidents::list_security_incidents;
@@ -264,8 +266,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         let last_detected_at =
             validate_opt_non_empty(request.last_detected_at.as_deref(), "lastDetectedAt")?
                 .map(str::to_owned);
-        let evidence_hashes: BTreeMap<String, String> =
-            tearleads_core::canonical::collect_btree_map(request.evidence_hashes);
+        let evidence_hashes: StringMap<String> = StringMap::from_pairs(request.evidence_hashes);
         let occurrence_count = request.occurrence_count.unwrap_or(1);
         let persisted = record_security_incident_core(
             self.host,

@@ -2,7 +2,7 @@
 //! incident recording/listing, and device enrollment query commands for
 //! `tearleads-engine-wasm`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ pub(crate) struct RecordSecurityIncidentCoreInput {
     pub(crate) object_id: Option<String>,
     pub(crate) organization_id: Option<String>,
     pub(crate) trust_domain: Option<String>,
-    pub(crate) evidence_hashes: BTreeMap<String, String>,
+    pub(crate) evidence_hashes: StringMap<String>,
     pub(crate) detected_at: Option<String>,
     pub(crate) last_detected_at: Option<String>,
     pub(crate) occurrence_count: i64,
@@ -61,7 +61,12 @@ pub(crate) fn cmd_list_org_sync_pauses<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     let paused_ids: Vec<&str> = pauses.paused.iter().map(String::as_str).collect();
-    Ok(json!({ "pausedOrganizationIds": paused_ids, "resumeResets": pauses.resume_resets }))
+    let resume_resets: serde_json::Map<String, Value> = pauses
+        .resume_resets
+        .into_iter()
+        .map(|(k, v)| (k, Value::String(v)))
+        .collect();
+    Ok(json!({ "pausedOrganizationIds": paused_ids, "resumeResets": resume_resets }))
 }
 
 pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
@@ -90,7 +95,7 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
             if !was_paused {
                 newly_paused.push(org_id.to_owned());
             }
-            current.resume_resets = tearleads_core::canonical::collect_btree_map(
+            current.resume_resets = StringMap::from_pairs(
                 current
                     .resume_resets
                     .into_iter()
@@ -280,7 +285,7 @@ pub(crate) fn cmd_record_security_incident<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let mut evidence_hashes = BTreeMap::new();
+    let mut evidence_hashes = StringMap::new();
     if let Some(raw_hashes) = params.get("evidenceHashes")
         && !raw_hashes.is_null()
     {

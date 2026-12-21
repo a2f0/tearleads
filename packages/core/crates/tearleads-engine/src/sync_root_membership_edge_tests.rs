@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
@@ -358,10 +358,10 @@ fn unclearable_access_revoked_fence_skips_repeat_fallback_on_next_warm_crawl() {
             }
         }]
     });
-    let mut fenced_cache = BTreeMap::new();
+    let mut fenced_cache = tearleads_core::canonical::StringMap::new();
     let run_cached = |db: &mut tearleads_sqlite::NativeSqliteConnection,
                       http: &mut ScriptedHttp,
-                      cache: &mut BTreeMap<String, i64>,
+                      cache: &mut tearleads_core::canonical::StringMap<i64>,
                       rev: &str,
                       ts: &str| {
         let mut client = authed_client(http, &clock);

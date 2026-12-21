@@ -328,7 +328,7 @@ fn vfs_renders_env_file_rows_safely_and_filters_invalid_keys()
         ("r3", "BAD\nKEY", "injected"),
         ("r4", "1BAD", "starts-with-digit"),
     ] {
-        let mut cells = BTreeMap::new();
+        let mut cells = tearleads_client::ports::StringMap::new();
         cells.insert("key".to_owned(), key.to_owned());
         cells.insert("value".to_owned(), val.to_owned());
         upsert_document_row(&doc, row_id, &cells, &attr)?;

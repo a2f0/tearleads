@@ -154,6 +154,63 @@ fn collect_local_crawl_ancestors<S: StoragePort + ?Sized>(
     Ok(ancestors)
 }
 
+/// Abandons `intent` and reparents its folder under the verified parent in
+/// `projection`. When the local tree cannot accept that parent yet (missing
+/// parent or local hierarchy conflict), parks `intent` under `CANCELLED_HOLD_KIND`
+/// so writes stay held and returns `ParentCrawlNeeded` for the locally held
+/// ancestors in `projection["path"]` (or root when none are held).
+pub(super) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    projection: &Value,
+    settled_outcome: ContainerMoveReplayOutcome,
+    now_iso: &str,
+) -> Result<ContainerMoveReplayOutcome, SyncError> {
+    if let Some(parent_id) = read_projection_leaf(projection)?.parent_id {
+        let shown = AbandonContainerMoveInput {
+            container_id: &intent.subject_id,
+            expected_id: Some(&intent.id),
+            expected_updated_at: Some(&intent.updated_at),
+            previous_parent_id: parent_id,
+            notice: None,
+            now_iso,
+        };
+        match abandon_container_move_intent_cas(storage, &shown) {
+            Ok(_) => return Ok(settled_outcome),
+            Err(RepoError::InvalidInput(why)) => {
+                let code =
+                    classify_reparent_block_code(storage, &intent.subject_id, parent_id, &why)?;
+                let _ = park_cancelled_container_move_for_parent_cas(
+                    storage,
+                    &ParkCancelledMoveForParentCas {
+                        subject_id: &intent.subject_id,
+                        expected_id: &intent.id,
+                        expected_updated_at: &intent.updated_at,
+                        server_parent_id: parent_id,
+                        failure_code: code,
+                        last_error: &why,
+                        now_iso,
+                    },
+                )?;
+                let parent_container_ids =
+                    collect_local_crawl_ancestors(storage, projection, &intent.subject_id)?;
+                return Ok(ContainerMoveReplayOutcome::ParentCrawlNeeded {
+                    parent_container_ids,
+                });
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    let _ = delete_local_intent_cas(
+        storage,
+        LocalIntentLane::ContainerMove,
+        &intent.subject_id,
+        &intent.id,
+        &intent.updated_at,
+    )?;
+    Ok(settled_outcome)
+}
+
 /// Reads the signed path of a folder whose move was cancelled, and shows the
 /// folder under the parent that it has there. If the local tree cannot accept
 /// that parent yet (missing parent or local hierarchy conflict), keeps the
@@ -182,51 +239,11 @@ where
         now_iso,
     )?;
     ports.exec.clear_prefetched_doc_caches();
-    if let Some(parent_id) = read_projection_leaf(&projection)?.parent_id {
-        let shown = AbandonContainerMoveInput {
-            container_id: &intent.subject_id,
-            expected_id: Some(&intent.id),
-            expected_updated_at: Some(&intent.updated_at),
-            previous_parent_id: parent_id,
-            notice: None,
-            now_iso,
-        };
-        match abandon_container_move_intent_cas(ports.storage, &shown) {
-            Ok(_) => return Ok(ContainerMoveReplayOutcome::Settled),
-            Err(RepoError::InvalidInput(why)) => {
-                let code = classify_reparent_block_code(
-                    ports.storage,
-                    &intent.subject_id,
-                    parent_id,
-                    &why,
-                )?;
-                let _ = park_cancelled_container_move_for_parent_cas(
-                    ports.storage,
-                    &ParkCancelledMoveForParentCas {
-                        subject_id: &intent.subject_id,
-                        expected_id: &intent.id,
-                        expected_updated_at: &intent.updated_at,
-                        server_parent_id: parent_id,
-                        failure_code: code,
-                        last_error: &why,
-                        now_iso,
-                    },
-                )?;
-                let parent_container_ids =
-                    collect_local_crawl_ancestors(ports.storage, &projection, &intent.subject_id)?;
-                return Ok(ContainerMoveReplayOutcome::ParentCrawlNeeded {
-                    parent_container_ids,
-                });
-            }
-            Err(other) => return Err(other.into()),
-        }
-    }
-    let _ = delete_local_intent_cas(
+    abandon_or_park_for_verified_parent(
         ports.storage,
-        LocalIntentLane::ContainerMove,
-        &intent.subject_id,
-        &intent.id,
-        &intent.updated_at,
-    )?;
-    Ok(ContainerMoveReplayOutcome::Settled)
+        intent,
+        &projection,
+        ContainerMoveReplayOutcome::Settled,
+        now_iso,
+    )
 }

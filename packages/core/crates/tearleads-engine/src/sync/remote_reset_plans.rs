@@ -1,11 +1,12 @@
 //! Durable history reconstruction and republish planning for
 //! [`super::remote_reset::clear_remote_sync_state`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use super::document_write::random_uuid_v4;
@@ -135,7 +136,7 @@ fn load_attachment_rows_for_locals<S: StoragePort + ?Sized>(
     if doc_local_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut by_key: BTreeMap<(String, String), StoredAttachmentRow> = BTreeMap::new();
+    let mut by_key: StringMap<StringMap<StoredAttachmentRow>> = StringMap::new();
     for sql in [
         r#"SELECT "local_id", "slot_id", "storage_key", "mime_type", "byte_length" FROM "document_attachment_blob_projection""#,
         r#"SELECT "local_id", "slot_id", "storage_key", "mime_type", "byte_length" FROM "document_pending_attachments""#,
@@ -157,35 +158,43 @@ fn load_attachment_rows_for_locals<S: StoragePort + ?Sized>(
             }
             let mime_type = col_text(row, "mime_type");
             let byte_length = col_i64(row, "byte_length").unwrap_or(0);
-            let _ = by_key.insert(
-                (local_id.clone(), slot_id.clone()),
-                StoredAttachmentRow {
-                    local_id,
-                    slot_id,
-                    storage_key,
-                    mime_type,
-                    byte_length,
-                },
-            );
+            if let Some(slots) = by_key.get_or_insert_default(&local_id) {
+                let _ = slots.insert(
+                    slot_id.clone(),
+                    StoredAttachmentRow {
+                        local_id,
+                        slot_id,
+                        storage_key,
+                        mime_type,
+                        byte_length,
+                    },
+                );
+            }
         }
     }
-    Ok(by_key.into_values().collect())
+    let mut out = Vec::new();
+    for slots in by_key.into_values_vec() {
+        out.extend(slots.into_values_vec());
+    }
+    Ok(out)
 }
 
 pub(super) fn build_reset_plans<S: StoragePort + ?Sized>(
     tx: &mut S,
     document_rows: &[ResetDocumentRow],
 ) -> Result<ResetPlans, SyncError> {
-    let mut seen_scopes = BTreeSet::new();
+    let mut seen_scopes: StringMap<StringSet> = StringMap::new();
     let mut doc_local_ids = BTreeSet::new();
     let mut document_updates = Vec::new();
-    let mut live_attachments_by_local: BTreeMap<
-        String,
-        BTreeMap<String, crate::crdt::document_shape::DocumentAttachment>,
-    > = BTreeMap::new();
+    let mut live_attachments_by_local: StringMap<
+        StringMap<crate::crdt::document_shape::DocumentAttachment>,
+    > = StringMap::new();
 
     for row in document_rows {
-        if !seen_scopes.insert((row.app_kind.clone(), row.local_id.clone())) {
+        if !seen_scopes
+            .get_or_insert_default(&row.app_kind)
+            .is_some_and(|ids| ids.insert_str(&row.local_id))
+        {
             continue;
         }
         if row.app_kind == DOCUMENTS_APP_KIND {
@@ -212,7 +221,7 @@ pub(super) fn build_reset_plans<S: StoragePort + ?Sized>(
             }
         }
         if row.app_kind == DOCUMENTS_APP_KIND {
-            let mut slot_map = BTreeMap::new();
+            let mut slot_map = StringMap::new();
             for att in list_document_attachments(&doc) {
                 let _ = slot_map.insert(att.slot_id.clone(), att);
             }
@@ -251,7 +260,7 @@ pub(super) fn build_purge_replacement_id_maps(
     document_rows: &[ResetDocumentRow],
     replacement: &RemoteResetReplacement,
 ) -> Result<PurgeReplacementIdMaps, SyncError> {
-    let mut mapped_containers = BTreeMap::new();
+    let mut mapped_containers = StringMap::new();
     for cid in container_ids {
         let derived = derive_purge_replacement_id(
             PurgeReplacementDomain::Container,
@@ -262,8 +271,8 @@ pub(super) fn build_purge_replacement_id_maps(
         .map_err(|e| SyncError::Crypto(e.to_string()))?;
         let _ = mapped_containers.insert(cid.clone(), derived);
     }
-    let mut document_recovery_ids = BTreeMap::new();
-    let mut document_local_id_remaps = BTreeMap::new();
+    let mut document_recovery_ids = StringMap::new();
+    let mut document_local_id_remaps = StringMap::new();
     for row in document_rows {
         if row.app_kind != DOCUMENTS_APP_KIND {
             continue;
@@ -305,7 +314,7 @@ pub(super) fn queue_republish_work<S, R>(
     plans: &ResetPlans,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
     existing_container_ids: Option<&BTreeSet<String>>,
-    effective_doc_targets: Option<&BTreeMap<String, String>>,
+    effective_doc_targets: Option<&StringMap<String>>,
     now_iso: &str,
 ) -> Result<usize, SyncError>
 where
@@ -337,7 +346,7 @@ pub(super) fn queue_document_content<S, R>(
     rng: &mut R,
     plans: &ResetPlans,
     replacement_ids: Option<&PurgeReplacementIdMaps>,
-    effective_doc_targets: Option<&BTreeMap<String, String>>,
+    effective_doc_targets: Option<&StringMap<String>>,
     now_iso: &str,
 ) -> Result<(), SyncError>
 where

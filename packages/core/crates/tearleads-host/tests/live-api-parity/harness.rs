@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code, unreachable_pub)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -115,7 +115,7 @@ impl LiveClient {
             user_id: user.user_id.clone(),
             device_id: device.device_id.clone(),
         });
-        engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+        engine.load_organization_pauses(BTreeSet::new(), tearleads_client::ports::StringMap::new());
 
         {
             let (db, blobs) = store.split_mut();

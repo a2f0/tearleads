@@ -2,7 +2,7 @@
 //! pipelines uniting [`super::codec`], [`super::decoder`], [`super::database`],
 //! [`crate::blobs::BlobStorePort`], and `tearleads_client::repos::incidents`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, RngPort, SqlQuery, StoragePort};
@@ -264,7 +264,7 @@ fn record_purge_conflict_incident<S: StoragePort + ?Sized>(
     trust_domain: Option<&str>,
     now_iso: &str,
 ) -> IncidentRecordingOutcome {
-    let mut evidence = BTreeMap::new();
+    let mut evidence = tearleads_core::canonical::StringMap::new();
     evidence.insert(
         "current_document_manifest_hash".to_owned(),
         conflict.current_document_manifest_hash.clone(),

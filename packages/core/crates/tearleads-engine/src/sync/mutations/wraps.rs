@@ -1,10 +1,10 @@
 //! Container KEK recipient wrap builders, KEK path unwrapping, author path
 //! access enforcement, and signed-lineage history collection.
 
-use std::collections::BTreeMap;
 use std::fmt;
+use tearleads_core::canonical::StringMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
@@ -44,13 +44,13 @@ pub fn build_container_parent_wrap<R: RngPort + ?Sized>(
     let parent_pk = decode_canonical_base64(parent_public_key_b64)
         .ok_or_else(|| SyncError::crypto("invalid base64 parent container public key"))?;
     let wrapped = wrap_container_kek_for_recipient(rng, &parent_pk, container_kek)?;
-    let target = json!({
+    let target = crate::json_obj! {
         "recipientKind": "container",
         "recipientId": parent_container_id,
         "recipientKeyEpochId": parent_key_epoch_id,
         "recipientKeyFingerprint": parent_key_epoch_hash,
-    });
-    let wrap = json!({
+    };
+    let wrap = crate::json_obj! {
         "containerKeyEpochId": container_key_epoch_id,
         "recipientKind": "container",
         "recipientId": parent_container_id,
@@ -59,7 +59,7 @@ pub fn build_container_parent_wrap<R: RngPort + ?Sized>(
         "kemCipherText": wrapped.kem_ciphertext_b64,
         "wrappedKey": wrapped.wrapped_key_b64,
         "wrapManifestHash": manifest_hash,
-    });
+    };
     Ok((wrap, target))
 }
 
@@ -86,29 +86,29 @@ pub fn build_container_user_wrap<R: RngPort + ?Sized>(
         target.user_key_epoch,
         &target.user_device_state_hash,
     );
-    let user_recipient_key = json!({
-        "userId": target.user_id,
-        "userDeviceStateHash": target.user_device_state_hash,
+    let user_recipient_key = crate::json_obj! {
+        "userId": &target.user_id,
+        "userDeviceStateHash": &target.user_device_state_hash,
         "userKeyEpoch": target.user_key_epoch,
-        "recipientKeyEpochId": recipient_key_epoch_id,
-        "recipientKeyFingerprint": wrapped.key_fingerprint,
-    });
-    let recipient_target = json!({
+        "recipientKeyEpochId": &recipient_key_epoch_id,
+        "recipientKeyFingerprint": &wrapped.key_fingerprint,
+    };
+    let recipient_target = crate::json_obj! {
         "recipientKind": "user",
-        "recipientId": target.user_id,
-        "recipientKeyEpochId": recipient_key_epoch_id,
-        "recipientKeyFingerprint": wrapped.key_fingerprint,
-    });
-    let wrap = json!({
+        "recipientId": &target.user_id,
+        "recipientKeyEpochId": &recipient_key_epoch_id,
+        "recipientKeyFingerprint": &wrapped.key_fingerprint,
+    };
+    let wrap = crate::json_obj! {
         "containerKeyEpochId": container_key_epoch_id,
         "recipientKind": "user",
-        "recipientId": target.user_id,
+        "recipientId": &target.user_id,
         "recipientKeyEpochId": recipient_key_epoch_id,
         "recipientKeyFingerprint": wrapped.key_fingerprint,
         "kemCipherText": wrapped.kem_ciphertext_b64,
         "wrappedKey": wrapped.wrapped_key_b64,
         "wrapManifestHash": manifest_hash,
-    });
+    };
     Ok((wrap, user_recipient_key, recipient_target))
 }
 
@@ -138,22 +138,22 @@ pub fn build_container_group_wrap<R: RngPort + ?Sized>(
         policy.key_epoch,
         &policy.state_hash,
     );
-    let recipient_target = json!({
+    let recipient_target = crate::json_obj! {
         "recipientKind": "group",
-        "recipientId": policy.principal_id,
-        "recipientKeyEpochId": recipient_key_epoch_id,
-        "recipientKeyFingerprint": policy.key_fingerprint,
-    });
-    let wrap = json!({
+        "recipientId": &policy.principal_id,
+        "recipientKeyEpochId": &recipient_key_epoch_id,
+        "recipientKeyFingerprint": &policy.key_fingerprint,
+    };
+    let wrap = crate::json_obj! {
         "containerKeyEpochId": container_key_epoch_id,
         "recipientKind": "group",
-        "recipientId": policy.principal_id,
+        "recipientId": &policy.principal_id,
         "recipientKeyEpochId": recipient_key_epoch_id,
-        "recipientKeyFingerprint": policy.key_fingerprint,
+        "recipientKeyFingerprint": &policy.key_fingerprint,
         "kemCipherText": wrapped.kem_ciphertext_b64,
         "wrappedKey": wrapped.wrapped_key_b64,
         "wrapManifestHash": manifest_hash,
-    });
+    };
     Ok((wrap, recipient_target))
 }
 
@@ -241,7 +241,7 @@ pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
         .filter(|arr| arr.len() == keks.len())
         .ok_or_else(|| SyncError::protocol("projection path length must match containerKeks"))?;
     let mut unwrapped = known_keks.clone();
-    let mut by_epoch_container: BTreeMap<String, String> = BTreeMap::new();
+    let mut by_epoch_container: StringMap<String> = StringMap::new();
 
     for (bundle, level) in path.iter().zip(keks.iter()) {
         let container_id = level
@@ -326,7 +326,7 @@ fn collect_level_keyring_history<C: BulkCryptoPort + ?Sized>(
     key_epoch: u32,
     current_kek: &[u8; 32],
     unwrapped: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    by_epoch_container: &mut BTreeMap<String, String>,
+    by_epoch_container: &mut StringMap<String>,
 ) -> Result<(), SyncError> {
     let Some(kr) = level.get("keyring").filter(|v| !v.is_null()) else {
         return Ok(());
@@ -400,7 +400,7 @@ fn try_unwrap_level_wraps(
     expected_epoch_id: &str,
     caller_keys: &CallerUnwrapKeys,
     unwrapped: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    by_epoch_container: &BTreeMap<String, String>,
+    by_epoch_container: &StringMap<String>,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
     let Some(wraps) = level.get("wraps").and_then(Value::as_array) else {
         return Ok(None);

@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::{
@@ -91,7 +90,7 @@ pub(super) fn self_signed_v1_group(
         key_fingerprint: built.head.key_fingerprint,
         encapsulation_public_key_b64: enc_pk_b64,
         member_user_ids: vec![uid.to_owned()],
-        member_identities: BTreeMap::from([(uid.to_owned(), fp)]),
+        member_identities: tearleads_core::canonical::StringMap::from([(uid.to_owned(), fp)]),
         historical_heads: Vec::new(),
     };
     (policy, bundle)

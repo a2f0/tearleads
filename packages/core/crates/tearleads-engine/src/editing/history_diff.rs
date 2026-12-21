@@ -1,7 +1,9 @@
 //! Pure comparison between adjacent document history snapshots
 //! (`documentHistoryChange.ts`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::{DocumentAttachment, DocumentRow};
 use crate::projectors::DocumentFieldValidationIssue;
@@ -20,7 +22,7 @@ pub struct DocumentHistoryView {
     /// Plain body text from `LoroText("text")`.
     pub text: String,
     /// Normalized structured fields from the projector.
-    pub structured_fields: BTreeMap<String, String>,
+    pub structured_fields: StringMap<String>,
     /// Ordered rows from `LoroList("rows")`.
     pub rows: Vec<DocumentRow>,
     /// Ordered attachments from `LoroMap("content")`.
@@ -155,10 +157,7 @@ fn compare_text_change(before: &str, after: &str) -> Option<DocumentHistoryTextC
     })
 }
 
-fn changed_keys(
-    before: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
-) -> Vec<String> {
+fn changed_keys(before: &StringMap<String>, after: &StringMap<String>) -> Vec<String> {
     let mut keys = BTreeSet::new();
     for key in before.keys().chain(after.keys()) {
         if before.get(key) != after.get(key) {

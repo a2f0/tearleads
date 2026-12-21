@@ -18,7 +18,9 @@
 //! document-lane watermark is cleared and an owed `document_lane_revalidations`
 //! row is recorded inside the same savepoint.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -84,7 +86,7 @@ fn find_index(index: &[(&str, usize)], id: &str) -> Option<usize> {
 struct DeriveContext<'a> {
     containers: &'a [ContainerRecord],
     index: &'a [(&'a str, usize)],
-    observed: &'a BTreeMap<String, String>,
+    observed: &'a StringMap<String>,
     paused_org_ids: &'a BTreeSet<String>,
     move_sources: &'a [(String, Option<String>)],
 }
@@ -164,7 +166,7 @@ fn resolve_derived_level(
 /// Returns [`RepoError`] on SQLite storage or row-decoding failure.
 pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
     storage: &mut S,
-    observed_access_by_id: &BTreeMap<String, String>,
+    observed_access_by_id: &StringMap<String>,
     paused_org_ids: &BTreeSet<String>,
     revalidation_revision: &str,
     now_iso: &str,

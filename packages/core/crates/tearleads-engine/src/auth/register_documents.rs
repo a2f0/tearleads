@@ -2,7 +2,7 @@
 //! `POST /auth/register` (`provisioningBootstrapBuilders.ts`, `initialSync.ts`).
 
 use loro::CommitOptions;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::envelope::content_key::wrap_content_key;
@@ -29,6 +29,7 @@ use crate::sync::crypto_records::{
 };
 use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_write_header};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
+use crate::{json_arr, json_obj};
 
 const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aad";
 const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
@@ -109,12 +110,12 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
     rng.fill_bytes(&mut *dek)?;
     let content_key_commitment = derive_document_content_key_commitment(document_id, 1, &dek)?;
 
-    let body_json = json!({
+    let body_json = json_obj! {
         "eventType": "document.link",
-        "containerId": target_container.container_id,
-        "containerManifestHash": target_container.manifest_hash,
-        "blobRewraps": [],
-    });
+        "containerId": &target_container.container_id,
+        "containerManifestHash": &target_container.manifest_hash,
+        "blobRewraps": json_arr![],
+    };
     let path_refs: Vec<Value> = target_path_containers
         .iter()
         .map(|c| c.manifest_ref_json())
@@ -136,15 +137,15 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
         &body_json,
     )?;
 
-    let link_state_json = json!({
+    let link_state_json = json_obj! {
         "version": 1,
         "documentId": document_id,
         "organizationId": ctx.organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
-        "eventHash": event_hash,
-        "linkedContainerIds": [target_container.container_id],
-    });
+        "eventHash": &event_hash,
+        "linkedContainerIds": json_arr![&target_container.container_id],
+    };
     let link_art = artifact_from_json(&link_state_json)?;
     let manifest_hash = read_artifact(Some(&link_art), "documentLinkSetManifestState", |v| {
         let derived = DocumentLinkSetManifestState::normalize(v)?.derive()?;
@@ -163,16 +164,16 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
         &dep_hashes,
         &content_key_commitment,
     )?;
-    let content_key_bundle = json!({
-        "linkSetManifestHash": manifest_hash,
+    let content_key_bundle = json_obj! {
+        "linkSetManifestHash": &manifest_hash,
         "contentKeyEpoch": 1,
         "contentKeyCommitment": content_key_commitment,
-        "targetHash": target_hash,
-        "targets": [target_envelope],
+        "targetHash": &target_hash,
+        "targets": json_arr![target_envelope],
         "predecessorBridge": Value::Null,
         "sealedKeyring": Value::Null,
         "signedBundle": signed_bundle,
-    });
+    };
 
     let (update_id, outgoing_update) = build_signed_seed_update(
         crypto,
@@ -185,14 +186,14 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
         &dek,
         initial_update,
     )?;
-    let initial_sync_json = json!({ "outgoingUpdates": [outgoing_update] });
-    let base_create_json = json!({
+    let initial_sync_json = json_obj! { "outgoingUpdates": json_arr![outgoing_update] };
+    let base_create_json = json_obj! {
         "event": event_json,
         "body": body_json,
-        "expectedManifestHash": manifest_hash,
+        "expectedManifestHash": &manifest_hash,
         "targetContainerPathRefs": path_refs,
         "contentKeyBundle": content_key_bundle,
-    });
+    };
     let mut provisioned_map = base_create_json
         .as_object()
         .cloned()
@@ -252,23 +253,23 @@ fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
     let mut enc_seed = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *enc_seed)?;
     let wrapped = wrap_content_key(&wrap_pair.public_key, &*enc_seed, dek, &aad)?;
-    let target_envelope = json!({
-        "containerId": target_container.container_id,
-        "containerManifestHash": target_container.manifest_hash,
-        "containerKeyEpochId": target_container.container_key_epoch_id,
+    let target_envelope = json_obj! {
+        "containerId": &target_container.container_id,
+        "containerManifestHash": &target_container.manifest_hash,
+        "containerKeyEpochId": &target_container.container_key_epoch_id,
         "containerKeyEpoch": 1,
         "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
-        "wrappingMetadata": {
+        "wrappingMetadata": json_obj! {
             "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
             "suite": DOCUMENT_CONTENT_KEY_WRAP_SUITE,
         },
-    });
-    let target_hash_input = json!([{
-        "containerId": target_container.container_id,
-        "containerManifestHash": target_container.manifest_hash,
-        "containerKeyEpochId": target_container.container_key_epoch_id,
+    };
+    let target_hash_input = json_arr![json_obj! {
+        "containerId": &target_container.container_id,
+        "containerManifestHash": &target_container.manifest_hash,
+        "containerKeyEpochId": &target_container.container_key_epoch_id,
         "containerKeyEpoch": 1,
-    }]);
+    }];
     let target_hash = hex_lower(&read_artifact(
         Some(&artifact_from_json(&target_hash_input)?),
         "documentTargets",
@@ -323,15 +324,15 @@ fn build_signed_seed_update<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         },
         ctx.signer_signing_secret_key,
     )?;
-    let outgoing_update = json!({
-        "id": update_id,
+    let outgoing_update = json_obj! {
+        "id": &update_id,
         "encryptedData": encrypted.encrypted_data,
         "partialStartVersionVector": blob_meta.partial_start_version_vector,
         "partialEndVersionVector": blob_meta.partial_end_version_vector,
         "dependencyVersionVector": blob_meta.dependency_version_vector,
         "plaintextHash": encrypted.plaintext_hash,
         "writeHeader": write_header.header_json,
-    });
+    };
     Ok((update_id, outgoing_update))
 }
 
@@ -345,7 +346,7 @@ fn build_signed_content_key_bundle<R: RngPort + ?Sized>(
     authorizing_hashes: &[String],
     content_key_commitment: &str,
 ) -> Result<Value, SyncError> {
-    let unsigned = json!({
+    let unsigned = json_obj! {
         "version": 1,
         "documentId": document_id,
         "organizationId": ctx.organization_id,
@@ -360,7 +361,7 @@ fn build_signed_content_key_bundle<R: RngPort + ?Sized>(
         "signerDeviceId": ctx.signer_device_id,
         "signerKeyFingerprint": ctx.signer_key_fingerprint,
         "signedAt": ctx.signed_at,
-    });
+    };
     let art = artifact_from_json(&unsigned)?;
     let signing_bytes = read_artifact(Some(&art), "unsignedContentKeyBundle", |v| {
         DocumentContentKeyBundle::normalize_unsigned(v)?.signing_bytes()

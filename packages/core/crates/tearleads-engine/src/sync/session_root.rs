@@ -6,8 +6,6 @@
 //! (`SystemDestination.tla::RefuseRootSwap`). This module is the one place that
 //! decides which signature an organization's root needs.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
@@ -301,7 +299,7 @@ pub fn record_refused_root<S: StoragePort + ?Sized>(
             object_kind: "container".to_owned(),
             object_id: Some(root_id.to_owned()),
             organization_id: Some(organization_id.to_owned()),
-            evidence_hashes: BTreeMap::new(),
+            evidence_hashes: StringMap::new(),
             detected_at: now_iso.to_owned(),
             last_detected_at: now_iso.to_owned(),
             occurrence_count: 1,

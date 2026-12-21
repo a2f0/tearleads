@@ -1,7 +1,7 @@
 //! Document CRUD, Loro CRDT mutation, 26-projector materialization, FTS5
 //! search, and calendar query command handlers for `tearleads-engine-wasm`.
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 #[cfg(test)]
@@ -179,7 +179,7 @@ pub(crate) struct SaveDocumentCoreInput<'a> {
     pub(crate) effective_access_level: Option<&'a str>,
     pub(crate) text: Option<&'a str>,
     pub(crate) fields: Option<&'a tearleads_core::canonical::StringMap<Option<String>>>,
-    pub(crate) rows: &'a [(String, BTreeMap<String, String>)],
+    pub(crate) rows: &'a [(String, StringMap<String>)],
     pub(crate) attachments: &'a [DocumentAttachment],
     pub(crate) attachments_meta: &'a [AttachmentBlobProjectionRecord],
     pub(crate) encryption: Option<(&'a [u8], &'a str)>,

@@ -251,7 +251,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
         }
         let mut vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;
         if has_staged {
-            let group_refs: BTreeSet<(String, String)> = signatures
+            let group_refs: Vec<(String, String)> = signatures
                 .iter()
                 .flat_map(Signatures::group_refs)
                 .map(|(org, pid)| (org.to_owned(), pid.to_owned()))

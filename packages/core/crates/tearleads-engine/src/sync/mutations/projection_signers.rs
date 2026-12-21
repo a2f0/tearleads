@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_core::canonical::{StringMap, collect_btree_set};
+use tearleads_core::canonical::StringMap;
 
 use super::super::{SyncError, WriterKeyMap};
 use super::ack_verify::req_str;
@@ -137,10 +137,12 @@ impl Signatures {
     }
 
     /// The IDs of everybody who signed.
-    pub(in crate::sync) fn signers(&self) -> BTreeSet<&str> {
+    pub(in crate::sync) fn signers(&self) -> tearleads_core::canonical::StringSet {
         let folders = self.folders.iter();
         let of_folders = folders.map(|(_, state)| state.signer_user_id.as_str());
-        collect_btree_set(of_folders.chain(self.writers.iter().map(String::as_str)))
+        of_folders
+            .chain(self.writers.iter().map(String::as_str))
+            .collect()
     }
 
     /// What the folder states that somebody else signed say of `user_id`.
@@ -210,9 +212,9 @@ pub(in crate::sync) fn collect_document_cited_folder_hashes<'s>(
     {
         hashes.extend(cited);
     }
-    let mut doc_seen = BTreeSet::new();
+    let mut doc_seen = tearleads_core::canonical::StringSet::new();
     let mut next_doc = document.get("documentManifest").and_then(hash_of);
-    while let Some(mh) = next_doc.filter(|mh| doc_seen.insert(*mh)) {
+    while let Some(mh) = next_doc.filter(|mh| doc_seen.insert_str(mh)) {
         let Some(&doc_state) = docs.get(mh) else {
             break;
         };
@@ -254,10 +256,10 @@ pub(in crate::sync) fn named_in_verified_document<'s>(
         .filter_map(hash_of)
         .collect();
     stack.extend(collect_document_cited_folder_hashes(document, &docs));
-    let mut visited = BTreeSet::new();
+    let mut visited = tearleads_core::canonical::StringSet::new();
     let mut named = Vec::new();
     while let Some(mh) = stack.pop() {
-        if !visited.insert(mh) {
+        if !visited.insert_str(mh) {
             continue;
         }
         let Some(&bundle) = ctrs.get(mh) else {
@@ -360,8 +362,8 @@ fn mark_later_folders(projection: &Value, memo: &VerificationMemo, used: &mut BT
 
 /// Whether `hash` is in `used`, or came after a state in `used`.
 fn came_after(hash: &str, memo: &VerificationMemo, used: &BTreeSet<String>) -> bool {
-    let (mut at, mut seen) = (Some(hash), BTreeSet::new());
-    while let Some(hash) = at.filter(|hash| seen.insert(*hash)) {
+    let (mut at, mut seen) = (Some(hash), tearleads_core::canonical::StringSet::new());
+    while let Some(hash) = at.filter(|hash| seen.insert_str(hash)) {
         if used.contains(hash) {
             return true;
         }
