@@ -15,7 +15,6 @@ import {
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
 } from "@tearleads/client-sdk/engine-workflows";
-import { syncLiveEngineCredentials } from "./engineDeviceSyncControl";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
 export function createEngineTwoFactorFacade(
@@ -61,8 +60,6 @@ export function createEngineTwoFactorFacade(
         sessionVerified: true,
       };
       emit();
-      await syncLiveEngineCredentials(engine, shell, origin);
-      await engine.dispatch({ method: "syncNow" }).catch(() => undefined);
       return recoveryCodes;
     },
     async regenerateRecoveryCodes(answer) {
