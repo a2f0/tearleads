@@ -116,19 +116,17 @@ function getWriteQueueItemError(item: PendingWriteQueueItem): string | null {
   );
 }
 
-/** The first error or typed hold reason explaining why an entry is waiting. */
+/** The first typed refusal reason or error explaining why an entry is waiting. */
 export function getWriteQueueItemDetail(
   item: PendingWriteQueueItem,
 ): string | null {
-  const error = getWriteQueueItemError(item);
-  if (error !== null) return error;
   for (const operation of item.operations) {
     if (operation.refusalCode !== null) {
       const label = getBlockedReasonLabel(operation.refusalCode);
       if (label !== null) return label;
     }
   }
-  return null;
+  return getWriteQueueItemError(item);
 }
 
 /** Every queued write the entries hold, across their operations. */

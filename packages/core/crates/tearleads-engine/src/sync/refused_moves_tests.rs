@@ -300,3 +300,67 @@ fn refused_move_transition_table_covers_every_state_and_event() {
         );
     }
 }
+
+#[test]
+fn structural_limits_classify_park_and_never_wake() {
+    use crate::sync::coordinator_types::classify_sync_error;
+    use crate::sync::mutations::wire_types::{
+        CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP,
+        classify_parkable_intent_http_error,
+    };
+    use crate::sync::refused_moves::wake_refused_folder_moves;
+    use tearleads_client::sync::attention::SyncRefusalCode;
+
+    assert_eq!(
+        classify_sync_error(&SyncError::ContainerPathTooDeep),
+        Some(SyncRefusalCode::PathTooDeep)
+    );
+    assert_eq!(
+        classify_sync_error(&SyncError::ContainerCarriedRekeyLimit),
+        Some(SyncRefusalCode::CarriedRekeyLimitReached)
+    );
+    for (err, expected) in [
+        (SyncError::ContainerPathTooDeep, "path_too_deep"),
+        (
+            SyncError::ContainerCarriedRekeyLimit,
+            "carried_rekey_limit_reached",
+        ),
+        (
+            SyncError::HttpStatus {
+                status: 409,
+                code: Some(CODE_CONTAINER_PATH_TOO_DEEP.to_owned()),
+                message: "deep".to_owned(),
+                retry_after_ms: None,
+                body: None,
+            },
+            "path_too_deep",
+        ),
+        (
+            SyncError::HttpStatus {
+                status: 409,
+                code: Some(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED.to_owned()),
+                message: "too many".to_owned(),
+                retry_after_ms: None,
+                body: None,
+            },
+            "carried_rekey_limit_reached",
+        ),
+    ] {
+        assert_eq!(
+            classify_parkable_intent_http_error(&err, "write_access_denied"),
+            Some((LocalIntentSyncStatus::Blocked, expected)),
+            "{err}"
+        );
+    }
+
+    for code in ["path_too_deep", "carried_rekey_limit_reached"] {
+        let mut world = World::new();
+        seed_moved_child(&mut world, "ctr-root", "ctr-dest", 82);
+        let _ = park_move(&mut world, LocalIntentSyncStatus::Denied, code, "limit");
+        assert!(!wake_refused_folder_moves(&mut world.db, Some("ctr-child"), NOW).unwrap());
+        assert!(!wake_refused_folder_moves(&mut world.db, None, NOW).unwrap());
+        let still = move_intent(&mut world);
+        assert_eq!(still.sync_status, LocalIntentSyncStatus::Denied);
+        assert_eq!(still.failure_code.as_deref(), Some(code));
+    }
+}

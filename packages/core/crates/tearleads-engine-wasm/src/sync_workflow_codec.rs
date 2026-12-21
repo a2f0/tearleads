@@ -308,7 +308,9 @@ impl WasmSyncRuntime {
                           AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
                           AND (
                             sync_failure_code IS NULL
-                            OR sync_failure_code NOT IN (?3, ?4, ?5)
+                            OR sync_failure_code NOT IN (
+                              ?3, ?4, ?5, 'path_too_deep', 'carried_rekey_limit_reached'
+                            )
                           )
                           AND EXISTS (
                             SELECT 1 FROM "document_projection" p

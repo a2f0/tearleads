@@ -97,7 +97,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueRefusalBillingPaused:
     "Sync is paused until this organization's billing is active.",
   writeQueueRefusalCarriedRekeyLimitReached:
-    "This move carries too many items to rekey in one step.",
+    "This folder reached its limit for folders that contain shared folders. Cancel the move, or move this folder to the top level instead.",
   writeQueueRefusalDestinationDeleted:
     "The target folder was deleted on the server.",
   writeQueueRefusalFolderMoveRefused:
