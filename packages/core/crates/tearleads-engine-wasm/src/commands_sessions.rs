@@ -269,8 +269,10 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
                     &live_slot_ids,
                 )
             });
+        let attachment_touched = state
+            .editing_sessions
+            .take_staged_attachment_edits(local_id);
         if has_durable_work {
-            let attachment_touched = state.staged_attachment_edits.remove(local_id);
             auto_enqueue_document_sync(
                 state,
                 &mut storage,
@@ -338,15 +340,18 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
         && (did_session_persist(pre_state.as_ref(), &snapshot)
             || !input.attachment_projections.is_empty());
     if !overtaken && edit_att && input.commit_mode != DocumentSessionCommitMode::Immediate {
-        let _ = state
-            .staged_attachment_edits
-            .insert(input.local_id.to_owned());
+        state
+            .editing_sessions
+            .mark_staged_attachment_edits(input.local_id);
     }
     if !overtaken
         && input.commit_mode == DocumentSessionCommitMode::Immediate
         && (persisted || (!snapshot.defer_initial_update && snapshot.document_id.is_none()))
     {
-        let attachment_touched = edit_att | state.staged_attachment_edits.remove(input.local_id);
+        let attachment_touched = edit_att
+            | state
+                .editing_sessions
+                .take_staged_attachment_edits(input.local_id);
         let live_slot_ids: Vec<String> = snapshot
             .attachments
             .iter()
@@ -417,7 +422,6 @@ pub(crate) fn close_document_session_core(
         ));
     }
     let closed = state.editing_sessions.close_session(local_id);
-    let _ = state.staged_attachment_edits.remove(local_id);
     Ok(CloseSessionCoreOutput {
         closed,
         discarded_unsaved_edits: had_unsaved,

@@ -461,13 +461,15 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
     let _ = h.call("clearRemoteSyncState", &json!({ "organizationId": ORG_ID }));
     h.assert_pending(&[], &[]);
 
-    // Going offline and back online before HTTP settles must NOT resurrect the cancelled op.
+    // Going offline and back online before HTTP settles must NOT resurrect the cancelled op
+    // and clears any prior lane error on the cancelled lane.
     let _ = h.set_online(false);
     let back = h.set_online(true);
     assert_eq!(
         json_pairs(&back, "pendingDocumentSyncs"),
         Vec::<(String, String)>::new()
     );
+    assert!(back["lastLaneErrors"].as_object().unwrap().is_empty());
     h.assert_pending(&[], &[]);
     if let Some(ws_req) = back["pendingHttpRequestId"].as_u64() {
         let _ = h.fail_http(ws_req, "ws ticket skipped");

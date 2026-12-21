@@ -112,12 +112,15 @@ impl SyncEngine {
         }
     }
 
-    /// Lists `(local_id, document_id)` pairs for every tracked `DocumentSync`
-    /// and `AttachmentSync` lane (running, queued, backed off, delayed, or
-    /// parked behind an organization pause), excluding synthetic empty-`local_id`
-    /// deletion-check lanes.
+    /// Lists `(is_metadata, local_or_container_id, document_id)` tuples for
+    /// tracked `DocumentSync`, `AttachmentSync`, and optionally
+    /// `MetadataDocumentSync` lanes (running, queued, backed off, delayed, or
+    /// parked), excluding synthetic empty-`local_id` deletion-check lanes.
     #[must_use]
-    pub fn tracked_document_lane_pairs(&self) -> Vec<(String, String)> {
+    pub fn tracked_document_lane_pairs(
+        &self,
+        include_metadata: bool,
+    ) -> Vec<(bool, String, String)> {
         let mut out = Vec::new();
         let mut push = |kind: &SyncLaneKind| match kind {
             SyncLaneKind::DocumentSync {
@@ -128,9 +131,18 @@ impl SyncEngine {
                 local_id,
                 document_id,
             } if !local_id.is_empty() => {
-                let pair = (local_id.clone(), document_id.clone());
-                if !out.contains(&pair) {
-                    out.push(pair);
+                let entry = (false, local_id.clone(), document_id.clone());
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
+            }
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            } if include_metadata && !container_id.is_empty() => {
+                let entry = (true, container_id.clone(), document_id.clone());
+                if !out.contains(&entry) {
+                    out.push(entry);
                 }
             }
             _ => {}

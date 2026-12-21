@@ -71,6 +71,70 @@ fn resolve_replacement_core<H: EngineHostCallbacks>(
 }
 
 /// Core pure-local `clearRemoteSyncState` shared by Protobuf and JSON handlers.
+fn drop_reset_sync_lanes<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    sync: &mut crate::sync_runtime::WasmSyncRuntime,
+) {
+    let app_kind = sync.engine.config().app_kind.clone();
+    let meta_kind = tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+    let mut tracked: Vec<(String, String, String)> = sync
+        .engine
+        .tracked_document_lane_pairs(true)
+        .into_iter()
+        .map(|(is_meta, lid, did)| {
+            (
+                if is_meta {
+                    meta_kind.to_owned()
+                } else {
+                    app_kind.clone()
+                },
+                lid,
+                did,
+            )
+        })
+        .collect();
+    for (op_kind, lid, did) in sync.driver.in_flight_live_document_ops() {
+        let lookup_kind = if op_kind.is_empty() {
+            app_kind.clone()
+        } else {
+            op_kind.to_owned()
+        };
+        let entry = (lookup_kind, lid.to_owned(), did.to_owned());
+        if !tracked.contains(&entry) {
+            tracked.push(entry);
+        }
+    }
+    let mut reset_meta_cids = tearleads_core::canonical::StringSet::new();
+    for (lookup_kind, lid, did) in tracked {
+        let is_metadata = lookup_kind == meta_kind;
+        let reset_in_storage = if is_metadata {
+            tearleads_client::repos::containers::get_container(storage, &lid).is_ok_and(|ctr| {
+                ctr.is_none_or(|c| c.metadata_document_id.as_deref() != Some(did.as_str()))
+            })
+        } else {
+            tearleads_client::repos::documents::get_document(storage, &lookup_kind, &lid).is_ok_and(
+                |doc| doc.is_none_or(|doc| doc.document_id.as_deref() != Some(did.as_str())),
+            )
+        };
+        let drop_lane = reset_in_storage
+            && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
+                storage, &did,
+            )
+            .is_ok_and(|orgs| orgs.is_empty());
+        if drop_lane {
+            if is_metadata {
+                let _ = reset_meta_cids.insert(lid.clone());
+            } else {
+                sync.engine.drop_document_lanes(&lid, Some(&did));
+            }
+            sync.driver.cancel_inflight_document_op(&lid, Some(&did));
+        }
+    }
+    if !reset_meta_cids.is_empty() {
+        sync.engine.drop_container_lanes(&reset_meta_cids);
+    }
+}
+
 pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -102,51 +166,7 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         sync.pending_document_syncs.clear();
         sync.pending_metadata_syncs.clear();
         sync.pending_attachment_syncs.clear();
-        let app_kind = sync.engine.config().app_kind.clone();
-        let mut tracked: Vec<(String, String, String)> = sync
-            .engine
-            .tracked_document_lane_pairs()
-            .into_iter()
-            .map(|(lid, did)| (app_kind.clone(), lid, did))
-            .collect();
-        for (op_kind, lid, did) in sync.driver.in_flight_live_document_ops() {
-            let lookup_kind = if op_kind.is_empty() {
-                app_kind.clone()
-            } else {
-                op_kind.to_owned()
-            };
-            let entry = (lookup_kind, lid.to_owned(), did.to_owned());
-            if !tracked.contains(&entry) {
-                tracked.push(entry);
-            }
-        }
-        for (lookup_kind, lid, did) in tracked {
-            let is_metadata = lookup_kind == tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-            let reset_in_storage = if is_metadata {
-                tearleads_client::repos::containers::get_container(&mut storage, &lid).is_ok_and(
-                    |ctr| {
-                        ctr.is_none_or(|c| c.metadata_document_id.as_deref() != Some(did.as_str()))
-                    },
-                )
-            } else {
-                tearleads_client::repos::documents::get_document(&mut storage, &lookup_kind, &lid)
-                    .is_ok_and(|doc| {
-                        doc.is_none_or(|doc| doc.document_id.as_deref() != Some(did.as_str()))
-                    })
-            };
-            let drop_lane = reset_in_storage
-                && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
-                    &mut storage,
-                    &did,
-                )
-                .is_ok_and(|orgs| orgs.is_empty());
-            if drop_lane {
-                if !is_metadata {
-                    sync.engine.drop_document_lanes(&lid, Some(&did));
-                }
-                sync.driver.cancel_inflight_document_op(&lid, Some(&did));
-            }
-        }
+        drop_reset_sync_lanes(&mut storage, sync);
         sync.held_by_moves.clear();
         let _ = sync.pending_org_read_model_syncs.remove(organization_id);
         let _ = sync.pending_leave_request_checks.remove(organization_id);

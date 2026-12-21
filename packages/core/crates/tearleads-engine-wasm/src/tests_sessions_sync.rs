@@ -267,3 +267,160 @@ fn wasm_open_session_preserves_move_and_noop_flush_does_not_mark_persisted()
     assert!(session.is_some_and(DocumentSession::unsaved_local_edits));
     Ok(())
 }
+
+fn seed_session_for_attachment_backoff(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+) -> Result<(), String> {
+    let _ = call_ok(
+        host,
+        state,
+        "installBlobKey",
+        &json!({
+            "blobKeyBase64": crate::tests::test_blob_key_b64(),
+            "blobNamespace": "ns-session-att",
+        }),
+    )?;
+    let _ = call_ok(
+        host,
+        state,
+        "upsertContainer",
+        &json!({
+            "id": crate::tests_live_sync::CTR_ID,
+            "organizationId": crate::tests_live_sync::ORG_ID,
+        }),
+    )?;
+    let _ = call_ok(
+        host,
+        state,
+        "saveDocument",
+        &json!({
+            "localId": "loc-att",
+            "containerId": crate::tests_live_sync::CTR_ID,
+            "documentId": crate::tests_live_sync::DOC_ID,
+            "runtimePeerSeed": "seed-att",
+            "text": "v0",
+        }),
+    )?;
+    let _ = call_ok(
+        host,
+        state,
+        "openDocumentSession",
+        &json!({
+            "localId": "loc-att",
+            "containerId": crate::tests_live_sync::CTR_ID,
+            "documentId": crate::tests_live_sync::DOC_ID,
+            "runtimePeerSeed": "seed-att",
+        }),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn staged_attachment_flush_clears_blob_backoff_and_close_discards_flag() -> Result<(), String> {
+    let (host, mut state, _actor) = crate::tests_live_sync::setup_authed_engine(true);
+    seed_session_for_attachment_backoff(&host, &mut state)?;
+    let doc_id = crate::tests_live_sync::DOC_ID;
+    let put_blob_in_backoff = |st: &mut WasmEngineState| -> Result<(), String> {
+        let _ = call_ok(
+            &host,
+            st,
+            "syncRequestAttachmentSync",
+            &json!({ "localId": "loc-att", "documentId": doc_id }),
+        )?;
+        let mut s = call_ok(&host, st, "syncStep", &json!({}))?;
+        while let Some(req) = s["pendingHttpRequestId"].as_u64() {
+            s = call_ok(
+                &host,
+                st,
+                "syncDeliverHttpError",
+                &json!({ "requestId": req, "message": "blob fail" }),
+            )?;
+        }
+        Ok(())
+    };
+    let att_count = |st: &mut WasmEngineState| -> Result<usize, String> {
+        Ok(
+            call_ok(&host, st, "syncStatus", &json!({}))?["pendingAttachmentSyncs"]
+                .as_array()
+                .map_or(0, Vec::len),
+        )
+    };
+
+    // Plain-text immediate edit must NOT clear blob backoff.
+    put_blob_in_backoff(&mut state)?;
+    assert_eq!(att_count(&mut state)?, 0);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({ "localId": "loc-att", "edit": { "kind": "setText", "text": "v1" } }),
+    )?;
+    assert_eq!(att_count(&mut state)?, 0);
+
+    // StageOnly attachment edit followed by Flush clears blob backoff.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": "loc-att",
+            "commitMode": "stageOnly",
+            "edit": {
+                "kind": "addAttachments",
+                "attachments": [{
+                    "slotId": "slot-1",
+                    "name": "a.bin",
+                    "mimeType": "application/octet-stream",
+                    "byteLength": 4,
+                    "contentSha256": "a".repeat(64),
+                }],
+            },
+        }),
+    )?;
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({ "localId": "loc-att", "action": "flush" }),
+    )?;
+    assert_eq!(att_count(&mut state)?, 1);
+
+    // Closing a session with a discarded staged attachment edit drops the flag.
+    put_blob_in_backoff(&mut state)?;
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": "loc-att",
+            "commitMode": "stageOnly",
+            "edit": { "kind": "removeAttachments", "slotIds": ["slot-1"] },
+        }),
+    )?;
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "closeDocumentSession",
+        &json!({ "localId": "loc-att", "discardUnsaved": true }),
+    )?;
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "openDocumentSession",
+        &json!({
+            "localId": "loc-att",
+            "containerId": crate::tests_live_sync::CTR_ID,
+            "documentId": doc_id,
+            "runtimePeerSeed": "seed-att",
+        }),
+    )?;
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({ "localId": "loc-att", "edit": { "kind": "setText", "text": "v2" } }),
+    )?;
+    assert_eq!(att_count(&mut state)?, 0);
+    Ok(())
+}

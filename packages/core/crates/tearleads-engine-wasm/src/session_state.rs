@@ -198,7 +198,6 @@ pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
     pub(crate) sync: Option<WasmSyncRuntime>,
     pub(crate) editing_sessions: DocumentSessionManager,
-    pub(crate) staged_attachment_edits: tearleads_core::canonical::StringSet,
     pub(crate) backup_sessions: BackupStreamSessionStore,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
     pub(crate) slice_badge_counts: SliceBadgeCountCache,
@@ -261,7 +260,6 @@ impl WasmEngineState {
         self.blob_encryption = None;
         self.sync = None;
         self.editing_sessions.clear();
-        self.staged_attachment_edits.clear();
         self.backup_sessions.clear_metadata_only();
         self.slice_badge_counts.clear();
         self.primary_doc_cache.clear();

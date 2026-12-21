@@ -220,7 +220,12 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
         .unwrap_or(0)
         > 0
     {
-        let mut candidates = rt.engine.tracked_document_lane_pairs();
+        let mut candidates: Vec<(String, String)> = rt
+            .engine
+            .tracked_document_lane_pairs(false)
+            .into_iter()
+            .map(|(_, lid, did)| (lid, did))
+            .collect();
         for (lid, did) in rt
             .pending_document_syncs
             .values()
