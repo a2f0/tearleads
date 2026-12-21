@@ -77,11 +77,19 @@ fn seed_typed_places_with_bundles<S: tearleads_client::ports::StoragePort + ?Siz
     if !existing.rows.is_empty() {
         return;
     }
-    let paths = projection
+    let auth_paths = projection
         .get("authorizingContainerPaths")
         .and_then(serde_json::Value::as_array)
         .map_or(&[][..], Vec::as_slice);
-    for folder in paths.iter().chain(std::iter::once(projection)) {
+    let pub_paths = projection
+        .get("linkedContainerPublicPaths")
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    for folder in auth_paths
+        .iter()
+        .chain(pub_paths.iter())
+        .chain(std::iter::once(projection))
+    {
         let Some(levels) = folder.get("path").and_then(serde_json::Value::as_array) else {
             continue;
         };

@@ -338,6 +338,7 @@ fn try_break_adoption_cycle_edge<S: StoragePort + ?Sized>(
                 expected_updated_at: Some(&mv.updated_at),
                 previous_parent_id: prev_parent,
                 notice: Some(&notice),
+                user_chose_place: false,
                 now_iso,
             },
         ) {

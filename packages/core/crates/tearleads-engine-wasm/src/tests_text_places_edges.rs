@@ -304,3 +304,47 @@ fn listing_rejects_parent_id_containing_slash_or_quote() {
         "poisoned container must not be stored"
     );
 }
+
+#[test]
+fn cancelled_synced_folder_move_settled_under_shared_still_holds_queued_text() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, PLANS_ID);
+    upsert_synced_ctr(&host, &mut state, SHARED_ID, None, "Shared", None);
+    type_in_plans(&host, &mut state);
+
+    // Move PLANS locally to SHARED, then cancel the move back to ROOT before sync.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "moveContainer",
+        &json!({ "containerId": PLANS_ID, "targetParentId": SHARED_ID }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "cancelContainerMove",
+        &json!({ "containerId": PLANS_ID }),
+    );
+
+    // Server settles the cancelled move showing PLANS verified under SHARED. That server-supplied
+    // parent must NOT advance `document_typed_places`, so the queued text still holds!
+    server.serve(&host, &mut state);
+    assert_eq!(
+        server.sent_to("/sync"),
+        0,
+        "text must not leak after settling cancelled move to SHARED"
+    );
+    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    let held_path = format!("{PLANS_ID}/{SHARED_ID}//");
+    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path, "{pending}");
+
+    // Explicit confirmation lets the held edit leave.
+    assert!(confirm::confirm_place(
+        &host,
+        &mut state,
+        "documents",
+        LOCAL_ID,
+        &held_path
+    ));
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 1);
+}

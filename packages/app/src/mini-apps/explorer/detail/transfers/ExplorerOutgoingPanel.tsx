@@ -49,6 +49,10 @@ import {
 } from "../sync/writeQueueItems";
 import { ExplorerOutgoingTable } from "./ExplorerOutgoingTable";
 import {
+  type ActiveOutgoingConfirmDialogState,
+  getOutgoingConfirmDialogMode,
+} from "./outgoingConfirmDialogMachine";
+import {
   deriveOutgoingRows,
   getCompletedOutgoingUploadIds,
   type OutgoingRow,
@@ -264,21 +268,50 @@ function buildOutgoingEntryViewActions(
   };
 }
 
+function OutgoingConfirmModal(params: {
+  dialog: ActiveOutgoingConfirmDialogState;
+  nodes: ReadonlyArray<ContainerNode>;
+  onCancel: () => void;
+  onConfirm: (dialog: ActiveOutgoingConfirmDialogState) => void;
+}) {
+  const { dialog, nodes, onCancel, onConfirm } = params;
+  return (
+    <WriteQueueConfirmDialog
+      mode={getOutgoingConfirmDialogMode(dialog)}
+      name={getWriteQueueItemName(dialog.item)}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(dialog)}
+      returnPath={getMoveReturnPath(
+        nodes,
+        dialog.item.operations.find(({ kind }) => kind === "move")
+          ?.returnContainerId,
+      )}
+      verifiedPath={formatHeldPlacePathFromNodes(dialog.item.heldPlace, nodes)}
+    />
+  );
+}
+
 /** The Outgoing tab's content, from what its panel read. */
 export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
-  const [confirmRequest, setConfirmRequest] = useOutgoingConfirmRequest(
+  const [confirmDialog, dispatchConfirm] = useOutgoingConfirmRequest(
     params.writes,
   );
   const executeConfirmed = useOutgoingConfirmExecution(params);
   const requestCancelMove = useCallback(
     (item: PendingWriteQueueItem) =>
-      setConfirmRequest({ item, mode: "cancel-move" }),
-    [setConfirmRequest],
+      dispatchConfirm({ item, type: "open-cancel-move" }),
+    [dispatchConfirm],
   );
   const requestConfirmHeldPlace = useCallback(
-    (item: PendingWriteQueueItem) =>
-      setConfirmRequest({ item, mode: "confirm-place" }),
-    [setConfirmRequest],
+    (item: PendingWriteQueueItem) => {
+      if (!item.heldPlace) return;
+      dispatchConfirm({
+        heldPath: item.heldPlace.heldPath,
+        item,
+        type: "open-confirm-place",
+      });
+    },
+    [dispatchConfirm],
   );
   const onCancelMove = params.recoveryActions ? requestCancelMove : undefined;
   const onConfirmHeldPlace = params.recoveryActions
@@ -288,8 +321,8 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
     (
       item: PendingWriteQueueItem,
       mode: WriteQueueDiscardMode = "local-edits",
-    ) => setConfirmRequest({ item, mode }),
-    [setConfirmRequest],
+    ) => dispatchConfirm({ item, mode, type: "open-discard" }),
+    [dispatchConfirm],
   );
   const entryActions = buildOutgoingEntryViewActions(params, {
     onCancelMove,
@@ -322,23 +355,13 @@ export function ExplorerOutgoingView(params: ExplorerOutgoingViewProps) {
           snapshot={params.snapshot}
         />
       )}
-      {confirmRequest ? (
-        <WriteQueueConfirmDialog
-          mode={confirmRequest.mode}
-          name={getWriteQueueItemName(confirmRequest.item)}
-          returnPath={getMoveReturnPath(
-            params.nodes,
-            confirmRequest.item.operations.find(({ kind }) => kind === "move")
-              ?.returnContainerId,
-          )}
-          verifiedPath={formatHeldPlacePathFromNodes(
-            confirmRequest.item.heldPlace,
-            params.nodes,
-          )}
-          onCancel={() => setConfirmRequest(null)}
-          onConfirm={() => {
-            const current = confirmRequest;
-            setConfirmRequest(null);
+      {confirmDialog.status !== "idle" ? (
+        <OutgoingConfirmModal
+          dialog={confirmDialog}
+          nodes={params.nodes}
+          onCancel={() => dispatchConfirm({ type: "close" })}
+          onConfirm={(current) => {
+            dispatchConfirm({ type: "close" });
             executeConfirmed(current);
           }}
         />

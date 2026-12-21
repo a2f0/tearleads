@@ -10,7 +10,7 @@ use crate::tests_live_sync::USER_ID;
 use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
 use crate::tests_proto_dispatch::ProtoHarness;
 
-fn confirm_place(
+pub(super) fn confirm_place(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     app_kind: &str,

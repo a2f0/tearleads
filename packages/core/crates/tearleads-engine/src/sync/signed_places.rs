@@ -54,6 +54,52 @@ pub(super) fn encode_readers_json(state: &Value) -> String {
     out
 }
 
+fn push_signed_folder_place(
+    places: &mut String,
+    path: &mut String,
+    readers: &mut String,
+    first_place: &mut bool,
+    folder: &Value,
+) -> Result<(), SyncError> {
+    let levels = list(folder, "path");
+    if levels.is_empty() {
+        return Ok(());
+    }
+    path.clear();
+    readers.clear();
+    let mut folder_id = None;
+    let mut first_reader = true;
+    // The path is signed from the root down, and kept from the folder up.
+    for level in levels.iter().rev() {
+        let state = level.get("state");
+        let id = state
+            .and_then(|s| s.get("containerId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| SyncError::protocol("folder path names no folder"))?;
+        folder_id.get_or_insert(id);
+        path.push_str(id);
+        path.push('/');
+        if let Some(st) = state {
+            first_reader = push_readers_json(readers, st, first_reader);
+        }
+    }
+    if let Some(id) = folder_id {
+        path.push('/');
+        if !*first_place {
+            places.push(',');
+        }
+        *first_place = false;
+        places.push_str("[\"");
+        push_json_escaped(places, id);
+        places.push_str("\",\"");
+        push_json_escaped(places, path);
+        places.push_str("\",[");
+        places.push_str(readers);
+        places.push_str("]]");
+    }
+    Ok(())
+}
+
 /// Whether the work of a document has to wait, because `projection` encrypts it for somebody
 /// new. `projection` is the verified one that the work is encrypted with, of the document or
 /// of the folder that it is put into.
@@ -69,47 +115,24 @@ pub(super) fn waits_for_signed_place<S: StoragePort + ?Sized>(
     let mut path = String::new();
     let mut readers = String::new();
     let mut first_place = true;
-    for folder in list(projection, "authorizingContainerPaths")
-        .iter()
-        .chain(std::iter::once(projection))
-    {
-        let levels = list(folder, "path");
-        if levels.is_empty() {
-            continue;
-        }
-        path.clear();
-        readers.clear();
-        let mut folder_id = None;
-        let mut first_reader = true;
-        // The path is signed from the root down, and kept from the folder up.
-        for level in levels.iter().rev() {
-            let state = level.get("state");
-            let id = state
-                .and_then(|s| s.get("containerId"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| SyncError::protocol("folder path names no folder"))?;
-            folder_id.get_or_insert(id);
-            path.push_str(id);
-            path.push('/');
-            if let Some(st) = state {
-                first_reader = push_readers_json(&mut readers, st, first_reader);
-            }
-        }
-        if let Some(id) = folder_id {
-            path.push('/');
-            if !first_place {
-                places.push(',');
-            }
-            first_place = false;
-            places.push_str("[\"");
-            push_json_escaped(&mut places, id);
-            places.push_str("\",\"");
-            push_json_escaped(&mut places, &path);
-            places.push_str("\",[");
-            places.push_str(&readers);
-            places.push_str("]]");
+    for list_name in ["authorizingContainerPaths", "linkedContainerPublicPaths"] {
+        for folder in list(projection, list_name) {
+            push_signed_folder_place(
+                &mut places,
+                &mut path,
+                &mut readers,
+                &mut first_place,
+                folder,
+            )?;
         }
     }
+    push_signed_folder_place(
+        &mut places,
+        &mut path,
+        &mut readers,
+        &mut first_place,
+        projection,
+    )?;
     places.push(']');
     let author = &exec.author().signer_user_id;
     Ok(waits_for_place(

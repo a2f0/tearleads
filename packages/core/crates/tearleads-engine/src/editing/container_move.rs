@@ -277,6 +277,7 @@ fn cancel_synced_container_move<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             if !is_asked_already && let Some(ref source) = cancelled.source_container_id {
                 validate_container_reparent(tx, &container.id, source)?;
                 set_container_parent(tx, &container.id, source, now_iso)?;
+                choose_folder_place(tx, &container.id)?;
                 retarget_unsynced_container_create_in_tx(tx, &container.id, source, now_iso)?;
                 restored_parent_id = Some(source.clone());
                 cancelled.target_container_id.clone_from(source);
@@ -330,6 +331,7 @@ pub fn cancel_container_move<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             expected_updated_at: Some(&intent.updated_at),
             previous_parent_id: prev_parent,
             notice: None,
+            user_chose_place: true,
             now_iso,
         },
     )?;

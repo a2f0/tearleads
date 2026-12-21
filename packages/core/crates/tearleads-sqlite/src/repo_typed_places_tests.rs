@@ -6,9 +6,14 @@ use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::intent_ops::{
+    AbandonContainerMoveInput, abandon_container_move_intent_cas, new_container_move_intent,
+};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, upsert_local_intent};
 use tearleads_client::repos::typed_places::{
     choose_folder_place, choose_folders, clear_held_place, confirm_held_place, forget_typed_places,
-    has_held_place, keep_typed_places, save_signed_place, waits_for_place,
+    has_held_place, keep_places_of_all_unsent_work, keep_typed_places, save_signed_place,
+    waits_for_place,
 };
 
 use crate::NativeSqliteConnection;
@@ -234,4 +239,99 @@ fn choose_folders_choose_folder_place_and_partial_confirm_behave_accurately() {
     .unwrap();
     choose_folder_place(&mut conn, "f1").unwrap();
     assert!(waits_for_place(&mut conn, DOCS, "note-multi", &moved_sub, "alice").unwrap());
+}
+
+#[test]
+fn abandon_container_move_advances_typed_places_only_when_user_chose_place() {
+    for user_chose_place in [false, true] {
+        let mut conn = open_migrated_db();
+        add_folders(
+            &mut conn,
+            &[("root", None), ("shared", None), ("plans", Some("root"))],
+        );
+        insert_doc_in(&mut conn, "note-abandon", &["plans"]);
+        keep_typed_places(&mut conn, DOCS, "note-abandon").unwrap();
+
+        let mv = new_container_move_intent(
+            "mv-1".to_owned(),
+            "plans",
+            "shared",
+            "root".to_owned(),
+            false,
+            NOW.to_owned(),
+            NOW,
+        );
+        upsert_local_intent(&mut conn, &mv).unwrap();
+
+        let abandoned = abandon_container_move_intent_cas(
+            &mut conn,
+            &AbandonContainerMoveInput {
+                container_id: "plans",
+                expected_id: Some("mv-1"),
+                expected_updated_at: Some(NOW),
+                previous_parent_id: "shared",
+                notice: None,
+                user_chose_place,
+                now_iso: NOW,
+            },
+        )
+        .unwrap();
+        assert!(abandoned);
+
+        let signed_shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
+        assert_eq!(
+            waits_for_place(&mut conn, DOCS, "note-abandon", &signed_shared, "alice").unwrap(),
+            !user_chose_place,
+            "user_chose_place={user_chose_place}"
+        );
+    }
+}
+
+#[test]
+fn legacy_placement_intent_without_local_id_is_tracked_as_unsent_work() {
+    let mut conn = open_migrated_db();
+    add_folders(
+        &mut conn,
+        &[("root", None), ("shared", None), ("plans", Some("root"))],
+    );
+    insert_doc_in(&mut conn, "note-legacy", &["plans"]);
+    conn.exec(&SqlQuery {
+        sql: r#"UPDATE "documents" SET document_id = 'srv-note-legacy' WHERE local_id = 'note-legacy'"#.to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &LocalIntentRecord {
+            lane: LocalIntentLane::DocumentPlacement,
+            intent_type: "document.move".to_owned(),
+            local_id: None,
+            ..new_container_move_intent(
+                "intent-legacy".to_owned(),
+                "srv-note-legacy",
+                "plans",
+                "root".to_owned(),
+                false,
+                NOW.to_owned(),
+                NOW,
+            )
+        },
+    )
+    .unwrap();
+
+    // `keep_places_of_all_unsent_work` must capture the legacy intent via `subject_id` -> `local_id`.
+    keep_places_of_all_unsent_work(&mut conn).unwrap();
+    let signed_priv = signed_entry("plans", "plans/root//", &["user:alice", "user:bob"]);
+    assert!(!waits_for_place(&mut conn, DOCS, "note-legacy", &signed_priv, "alice").unwrap());
+
+    // Even if `plans` is now listed under `shared`, `keep_typed_places` (`DEL_TYPED_PARTS`)
+    // must preserve the original `plans/root//` because the legacy placement intent is still unsent!
+    upsert_container(
+        &mut conn,
+        &sample_container("plans", Some("shared"), "admin", false),
+    )
+    .unwrap();
+    keep_typed_places(&mut conn, DOCS, "note-legacy").unwrap();
+    let signed_shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
+    assert!(waits_for_place(&mut conn, DOCS, "note-legacy", &signed_shared, "alice").unwrap());
 }
