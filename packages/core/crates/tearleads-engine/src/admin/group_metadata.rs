@@ -12,6 +12,7 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use zeroize::Zeroizing;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history_directory::GroupRole;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::sync::SyncError;
 use crate::sync::mutations::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
@@ -49,7 +50,7 @@ impl std::fmt::Debug for GroupMetadataKey<'_> {
 /// What a group's signed payload says about its name.
 enum GroupMetadata<'a> {
     /// A built-in group, named by its role.
-    Builtin(&'static str),
+    Builtin(GroupRole, &'static str),
     /// A custom group, whose name only holders of the container key read.
     Sealed(SealedGroupName<'a>),
 }
@@ -228,6 +229,27 @@ fn decode_payload(payload: &str) -> Result<Value, SyncError> {
         .ok_or_else(invalid)
 }
 
+fn builtin_role(obj: &Map<String, Value>) -> Option<(GroupRole, &'static str)> {
+    if obj.get("format").and_then(Value::as_str) != Some(GROUP_METADATA_FORMAT) || obj.len() != 2 {
+        return None;
+    }
+    match obj.get("role").and_then(Value::as_str) {
+        Some("admins") => Some((GroupRole::Admins, "Admins")),
+        Some("members") => Some((GroupRole::Members, "Members")),
+        _ => None,
+    }
+}
+
+/// Whether `summary`'s signed payload is a well-formed built-in role marker.
+#[must_use]
+pub fn is_builtin_group_metadata(summary: &VerifiedPrincipalHistorySummary) -> bool {
+    parse_snapshot_from_summary(summary)
+        .and_then(|snapshot| decode_payload(&snapshot.payload_ciphertext))
+        .ok()
+        .and_then(|payload| builtin_role(payload.as_object()?))
+        .is_some()
+}
+
 /// Reads what `payload` says about the name of `group_id`.
 fn read_group_metadata<'a>(
     payload: &'a Value,
@@ -238,16 +260,11 @@ fn read_group_metadata<'a>(
         .as_object()
         .filter(|obj| obj.get("format").and_then(Value::as_str) == Some(GROUP_METADATA_FORMAT))
         .ok_or_else(invalid)?;
-    let builtin = match obj.get("role").and_then(Value::as_str) {
-        Some("admins") => Some("Admins"),
-        Some("members") => Some("Members"),
-        _ => None,
-    };
-    if obj.len() != if builtin.is_some() { 2 } else { 7 } {
-        return Err(invalid());
+    if let Some((role, name)) = builtin_role(obj) {
+        return Ok(GroupMetadata::Builtin(role, name));
     }
-    if let Some(name) = builtin {
-        return Ok(GroupMetadata::Builtin(name));
+    if obj.len() != 7 || obj.contains_key("role") {
+        return Err(invalid());
     }
     let bytes =
         |field| decode_canonical_base64(read_non_empty_field(obj, field)?).ok_or_else(invalid);
@@ -314,7 +331,7 @@ where
     let payload = decode_payload(payload)?;
     match read_group_metadata(&payload, key.organization_id, group_id)? {
         GroupMetadata::Sealed(sealed) => open_sealed_name(crypto, key, group_id, &sealed),
-        GroupMetadata::Builtin(_) => Err(scope_mismatch()),
+        GroupMetadata::Builtin(_, _) => Err(scope_mismatch()),
     }
 }
 
@@ -368,16 +385,20 @@ where
 }
 
 /// The name in a verified group policy. A custom group's is sealed under one of
-/// the keys that `open_container` returns; a built-in group needs none.
+/// the keys that `open_container` returns; a built-in group needs none, and is
+/// accepted only when `expected_role` matches the verified role from the
+/// organization's policy.
 ///
 /// # Errors
 /// Returns [`SyncError::ContainerKekTargetUnreachable`] if `open_container` has
 /// not the key that it is sealed under, and another [`SyncError`] if the payload was
-/// sealed for another organization or group, or holds no valid name.
+/// sealed for another organization or group, disagrees with `expected_role`, or
+/// holds no valid name.
 pub fn open_group_name<C, K>(
     crypto: &C,
     summary: &VerifiedPrincipalHistorySummary,
     organization_id: &str,
+    expected_role: GroupRole,
     open_container: K,
 ) -> Result<String, SyncError>
 where
@@ -387,9 +408,15 @@ where
     let snapshot = parse_snapshot_from_summary(summary)?;
     let payload = decode_payload(&snapshot.payload_ciphertext)?;
     let group_id = &snapshot.head.principal_id;
-    let sealed = match read_group_metadata(&payload, organization_id, group_id)? {
-        GroupMetadata::Builtin(name) => return Ok(name.to_owned()),
-        GroupMetadata::Sealed(sealed) => sealed,
+    let sealed = match (
+        expected_role,
+        read_group_metadata(&payload, organization_id, group_id)?,
+    ) {
+        (expected, GroupMetadata::Builtin(claimed, name)) if expected == claimed => {
+            return Ok(name.to_owned());
+        }
+        (GroupRole::Custom, GroupMetadata::Sealed(sealed)) => sealed,
+        _ => return Err(scope_mismatch()),
     };
     let keks = open_container()?;
     let key = GroupMetadataKey {

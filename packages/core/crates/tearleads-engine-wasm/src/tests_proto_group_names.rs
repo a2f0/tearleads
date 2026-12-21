@@ -2,11 +2,13 @@
 
 use std::collections::HashMap;
 
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::admin::group_metadata::{GroupMetadataKey, encrypt_group_metadata};
 use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, PrincipalSigner, build_initial_group_policy,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
+    build_initial_organization_policy,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -27,6 +29,10 @@ use crate::tests_remote_org_groups::{ORG_ID, cache_policy};
 use crate::tests_remote_org_mutations::gen_keys;
 
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
+const ADMIN_ID: &str = "33333333-3333-4333-8333-333333333333";
+const MEMBER_ID: &str = "44444444-4444-4444-8444-444444444444";
+const CUSTOM_MEMBERS_ID: &str = "55555555-5555-4555-8555-555555555555";
+const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
 impl KekFixture {
     fn by_user(&self) -> SyncCallerUnwrapKeys {
@@ -50,39 +56,26 @@ impl KekFixture {
     }
 }
 
+struct CachedOrg {
+    org: Option<(serde_json::Value, String)>,
+    hashes: HashMap<String, String>,
+}
+
 /// Caches a group policy that carries `payload_ciphertext`, as verifying its
 /// history does, and returns its state hash.
 fn cache_group(h: &ProtoHarness, payload_ciphertext: &str) -> TestRes<String> {
-    let alice = gen_keys(0x56);
-    let (member, target) = alice.group_member("alice", "admin");
-    alice.verify_as(&h.host, "alice");
-    let policy = build_initial_group_policy(
-        &mut HostRng::new(&h.host),
-        &PrincipalSigner {
-            user_id: "alice",
-            device_id: "root",
-            signing_public_key: &alice.verify_key,
-            signing_secret_key: &alice.sign_key,
-            checkpoints: RecipientCheckpoints::load_with_identities(&mut HostStoragePort::new(
-                &h.host,
-            ))?,
-        },
-        &InitialGroupPolicyInput {
-            group_id: GROUP_ID,
-            payload_ciphertext,
-            initial_projection: &[member],
-            initial_member_targets: &[target],
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: "2026-04-01T12:00:00.000Z",
-        },
-    )?;
-    cache_policy(&h.host, &policy.request_json);
-    Ok(policy.head.state_hash)
+    let cached = cache_org_with_groups(h, &[(GROUP_ID, payload_ciphertext)], false)?;
+    Ok(cached.hashes[GROUP_ID].clone())
 }
 
-/// "Family", sealed with `key` as the container key of the epoch `epoch_id`.
-fn seal_name(h: &ProtoHarness, fx: &KekFixture, epoch_id: &str, key: &[u8]) -> TestRes<String> {
+fn seal_group_name_for(
+    h: &ProtoHarness,
+    fx: &KekFixture,
+    group_id: &str,
+    epoch_id: &str,
+    key: &[u8],
+    name: &str,
+) -> TestRes<String> {
     assert_eq!(fx.kek.len(), key.len());
     Ok(encrypt_group_metadata(
         &PureRustBulkCrypto,
@@ -93,9 +86,43 @@ fn seal_name(h: &ProtoHarness, fx: &KekFixture, epoch_id: &str, key: &[u8]) -> T
             container_key_epoch_id: epoch_id,
             key_material: key.try_into()?,
         },
-        GROUP_ID,
-        "Family",
+        group_id,
+        name,
     )?)
+}
+
+/// "Family", sealed with `key` as the container key of the epoch `epoch_id`.
+fn seal_name(h: &ProtoHarness, fx: &KekFixture, epoch_id: &str, key: &[u8]) -> TestRes<String> {
+    seal_group_name_for(h, fx, GROUP_ID, epoch_id, key, "Family")
+}
+
+fn name_request(
+    group_id: &str,
+    state_hash: &str,
+    projection_json: Option<String>,
+    caller_keys: Option<SyncCallerUnwrapKeys>,
+) -> OpenGroupNameRequest {
+    OpenGroupNameRequest {
+        organization_id: ORG_ID.to_owned(),
+        group_id: group_id.to_owned(),
+        state_hash: state_hash.to_owned(),
+        projection_json,
+        caller_keys,
+    }
+}
+
+fn pin_org_policy(h: &ProtoHarness, org_json: &serde_json::Value, org_hash: &str) -> TestRes<()> {
+    cache_policy(&h.host, org_json);
+    let _ = advance_principal_policy_checkpoint(
+        &mut HostStoragePort::new(&h.host),
+        "organization",
+        ORG_ID,
+        ORG_ID,
+        1,
+        org_hash,
+        NOW_ISO,
+    )?;
+    Ok(())
 }
 
 /// The page keeps "unreadable" for good, so a key that may still come must not
@@ -221,19 +248,158 @@ fn a_group_name_opens_from_the_policy_the_engine_verified() -> TestRes<()> {
     Ok(())
 }
 
-#[test]
-fn a_builtin_group_name_needs_no_key() -> TestRes<()> {
-    let mut h = ProtoHarness::open_migrated()?;
-    let payload = encode_canonical_base64(br#"{"format":"group-metadata-v1","role":"members"}"#);
-    let request = OpenGroupNameRequest {
-        organization_id: ORG_ID.to_owned(),
-        group_id: GROUP_ID.to_owned(),
-        state_hash: cache_group(&h, &payload)?,
-        // The page sends the container along when it reads every group's name.
-        projection_json: Some("{}".to_owned()),
-        caller_keys: None,
+/// Caches a verified organization directory and its groups, pinning the
+/// organization checkpoint when `pin_org` is true.
+fn cache_org_with_groups(
+    h: &ProtoHarness,
+    groups: &[(&str, &str)],
+    pin_org: bool,
+) -> TestRes<CachedOrg> {
+    let alice = gen_keys(0x57);
+    let (member, target) = alice.group_member("alice", "admin");
+    alice.verify_as(&h.host, "alice");
+    let checkpoints =
+        RecipientCheckpoints::load_with_identities(&mut HostStoragePort::new(&h.host))?;
+    let signer = PrincipalSigner {
+        user_id: "alice",
+        device_id: "root",
+        signing_public_key: &alice.verify_key,
+        signing_secret_key: &alice.sign_key,
+        checkpoints,
     };
-    let opened: OpenGroupNameResponse = h.call(&sync_rpc("OpenGroupName"), &request)?;
+    let mut heads = Vec::with_capacity(groups.len());
+    let mut hashes = HashMap::with_capacity(groups.len());
+    for &(group_id, payload_ciphertext) in groups {
+        let built = build_initial_group_policy(
+            &mut HostRng::new(&h.host),
+            &signer,
+            &InitialGroupPolicyInput {
+                group_id,
+                payload_ciphertext,
+                initial_projection: std::slice::from_ref(&member),
+                initial_member_targets: std::slice::from_ref(&target),
+                initial_grants: &[],
+                external_authority: None,
+                signed_at: NOW_ISO,
+            },
+        )?;
+        cache_policy(&h.host, &built.request_json);
+        let _ = hashes.insert(group_id.to_owned(), built.head.state_hash.clone());
+        heads.push(built.head);
+    }
+    if !(hashes.contains_key(ADMIN_ID) && hashes.contains_key(MEMBER_ID)) {
+        return Ok(CachedOrg { org: None, hashes });
+    }
+    let org = build_initial_organization_policy(
+        &mut HostRng::new(&h.host),
+        &signer,
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: ADMIN_ID,
+            member_group_id: MEMBER_ID,
+            group_heads: &heads,
+            founder_projection: &member,
+            founder_target: &target,
+            signed_at: NOW_ISO,
+        },
+    )?;
+    if pin_org {
+        pin_org_policy(h, &org.request_json, &org.head.state_hash)?;
+    }
+    Ok(CachedOrg {
+        org: Some((org.request_json, org.head.state_hash)),
+        hashes,
+    })
+}
+
+#[test]
+fn a_builtin_group_name_requires_matching_verified_org_role() -> TestRes<()> {
+    let admins_payload =
+        encode_canonical_base64(br#"{"format":"group-metadata-v1","role":"admins"}"#);
+    let members_payload =
+        encode_canonical_base64(br#"{"format":"group-metadata-v1","role":"members"}"#);
+    let rpc = sync_rpc("OpenGroupName");
+    let empty_proj = Some("{}".to_owned());
+
+    // Without a verified organization directory, a built-in role marker is
+    // refused transiently so it can succeed once the organization policy loads.
+    let mut unpinned = ProtoHarness::open_migrated()?;
+    let unpinned_org = cache_org_with_groups(
+        &unpinned,
+        &[(ADMIN_ID, &admins_payload), (MEMBER_ID, &members_payload)],
+        false,
+    )?;
+    let (org_json, org_hash) = unpinned_org.org.ok_or("missing organization policy")?;
+    let member_req = name_request(
+        MEMBER_ID,
+        &unpinned_org.hashes[MEMBER_ID],
+        empty_proj.clone(),
+        None,
+    );
+    let waiting = unpinned.expect_err_message(&rpc, &member_req, ErrorCode::Internal)?;
+    assert!(waiting.contains("missing or stale"), "{waiting}");
+    assert!(!waiting.contains("[group_name_unreadable]"), "{waiting}");
+
+    // Once the organization policy is cached and pinned, the same request opens.
+    pin_org_policy(&unpinned, &org_json, &org_hash)?;
+    let opened: OpenGroupNameResponse = unpinned.call(&rpc, &member_req)?;
     assert_eq!(opened.name, "Members");
+
+    // With the verified organization directory cached and pinned, real built-in
+    // groups open without any container key, while custom groups and role
+    // mismatches are refused permanently.
+    let mut h = ProtoHarness::open_migrated()?;
+    let hashes = cache_org_with_groups(
+        &h,
+        &[
+            (ADMIN_ID, &admins_payload),
+            (MEMBER_ID, &members_payload),
+            (GROUP_ID, &admins_payload),
+            (CUSTOM_MEMBERS_ID, &members_payload),
+        ],
+        true,
+    )?
+    .hashes;
+    for (group_id, expected_name) in [(ADMIN_ID, "Admins"), (MEMBER_ID, "Members")] {
+        let req = name_request(group_id, &hashes[group_id], empty_proj.clone(), None);
+        let opened: OpenGroupNameResponse = h.call(&rpc, &req)?;
+        assert_eq!(opened.name, expected_name);
+    }
+
+    for spoofed_id in [GROUP_ID, CUSTOM_MEMBERS_ID] {
+        let req = name_request(spoofed_id, &hashes[spoofed_id], empty_proj.clone(), None);
+        let message = h.expect_err_message(&rpc, &req, ErrorCode::Internal)?;
+        assert!(message.contains("scope does not match"), "{message}");
+        assert!(message.contains("[group_name_unreadable]"), "{message}");
+    }
+
+    // Swapped built-in roles and sealed payloads on built-in groups are refused.
+    let mut swapped = ProtoHarness::open_migrated()?;
+    init_sync(&mut swapped)?;
+    let fx = build_kek_fixture(&swapped.host)?;
+    let sealed_admin =
+        seal_group_name_for(&swapped, &fx, ADMIN_ID, &fx.epoch_id, &fx.kek, "Admins")?;
+    for (admin_payload, member_payload, target_id) in [
+        (members_payload.as_str(), members_payload.as_str(), ADMIN_ID),
+        (admins_payload.as_str(), admins_payload.as_str(), MEMBER_ID),
+        (sealed_admin.as_str(), members_payload.as_str(), ADMIN_ID),
+    ] {
+        let mut case_h = ProtoHarness::open_migrated()?;
+        let case_hashes = cache_org_with_groups(
+            &case_h,
+            &[(ADMIN_ID, admin_payload), (MEMBER_ID, member_payload)],
+            true,
+        )?
+        .hashes;
+        let req = name_request(
+            target_id,
+            &case_hashes[target_id],
+            Some(fx.projection.to_string()),
+            Some(fx.by_user()),
+        );
+        let message = case_h.expect_err_message(&rpc, &req, ErrorCode::Internal)?;
+        assert!(message.contains("scope does not match"), "{message}");
+        assert!(message.contains("[group_name_unreadable]"), "{message}");
+    }
     Ok(())
 }
