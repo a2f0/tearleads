@@ -241,6 +241,8 @@ mod realtime_interest;
 pub mod recipient_checkpoints;
 #[cfg(test)]
 mod refused_extras_tests;
+#[cfg(test)]
+mod refused_moves_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;
@@ -386,6 +388,8 @@ use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 pub use self::error::SyncError;
 mod primitives;
+/// Refused folder moves: what wakes them, and what makes them out of date.
+pub mod refused_moves;
 mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub(crate) use self::executor_authz::{

@@ -319,9 +319,11 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         LocalIntentSyncStatus::Pending,
         MAX_INTENT_SCAN,
     )? {
-        if let Some(ctr) = get_container(&mut storage, &intent.subject_id)?
-            && (engine.is_organization_sync_blocked(&ctr.organization_id)
-                || ctr.server_created_at.is_none())
+        if engine.is_container_org_blocked(&mut storage, &intent.subject_id)?
+            || get_container(&mut storage, &intent.subject_id)?
+                .is_some_and(|ctr| ctr.server_created_at.is_none())
+            || get_container(&mut storage, &intent.target_container_id)?
+                .is_some_and(|dst| engine.is_organization_sync_blocked(&dst.organization_id))
         {
             continue;
         }

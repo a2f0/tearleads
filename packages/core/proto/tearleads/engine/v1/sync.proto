@@ -141,6 +141,9 @@ message SyncRequestCrawlRequest {
   // all lane, WebSocket, and due session-renewal backoffs for an explicit user
   // retry. Ignored when parent_id or container_id is set.
   bool reset_backoff = 3;
+  // The queued item the user asked to retry: sends its refused folder move once
+  // more. Every other refused move stays parked.
+  optional string retry_item_id = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message SyncRequestCrawlResponse {
