@@ -2,11 +2,16 @@
  * Renders the Checkpoint Inspector: one pane per checkpoint, rendered at build
  * time and switched by the client script, each showing the scorecard metrics
  * that moved since the previous checkpoint, the formatted notes, and the
- * top API route and client SQLite hotspots.
+ * wire-waste fields, and the top API route and client SQLite hotspots.
  */
 
 import { renderNotesHtml, summarizeSql } from "./checkpointText";
 import { METRIC_SPECS, type MetricSpec } from "./epochDescriptors";
+import {
+  formatRankShift,
+  renderWireWasteChanges,
+  stepRankShift,
+} from "./epochHotspots";
 import {
   computeCheckpointDelta,
   type EpochCheckpoint,
@@ -159,13 +164,26 @@ function renderHotspotBars(
   return `<div class="hotspot-col"><h4>${escapeHtml(title)}</h4>${rows}</div>`;
 }
 
-function renderHotspots(cp: EpochCheckpoint): string {
+function routeDetail(
+  prev: EpochCheckpoint | undefined,
+  cp: EpochCheckpoint,
+  route: EpochCheckpoint["topApiRoutes"][number],
+): string {
+  const shift = stepRankShift(prev, cp, route.route);
+  const shiftText = shift ? ` · rank ${formatRankShift(shift)}` : "";
+  return `${formatNumber(route.statements)} stmts · ${formatNumber(route.requests)} reqs · ${formatNumber(route.lockHoldStatements)} lock-hold${shiftText}`;
+}
+
+function renderHotspots(
+  prev: EpochCheckpoint | undefined,
+  cp: EpochCheckpoint,
+): string {
   const apiBars = renderHotspotBars(
     "Top API routes (SQL statements)",
     cp.topApiRoutes.map((r) => ({
       label: r.route,
       value: r.statements,
-      detail: `${formatNumber(r.statements)} stmts · ${formatNumber(r.requests)} reqs`,
+      detail: routeDetail(prev, cp, r),
     })),
   );
   const sqlBars = renderHotspotBars(
@@ -214,7 +232,8 @@ function renderPane(
     `</div>`,
     `<section class="insp-section"><h4>What changed</h4>${renderChanges(prev, cp)}</section>`,
     `<section class="insp-section"><h4>Notes</h4><div class="insp-notes">${notes}</div></section>`,
-    renderHotspots(cp),
+    renderWireWasteChanges(prev, cp),
+    renderHotspots(prev, cp),
     `</div>`,
   ].join("\n");
 }

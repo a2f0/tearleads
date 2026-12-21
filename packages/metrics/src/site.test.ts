@@ -61,6 +61,14 @@ describe("renderSite", () => {
       epochs.checkpoints.length,
     );
     expect(html).toContain('id="codebase-data"');
+    expect(html).toContain('id="cb-languages-over-time"');
+    expect(html).toContain('id="cb-chart-languages"');
+    expect(html.match(/<h3>Wire waste breakdown<\/h3>/g)).toHaveLength(
+      epochs.epochs.length + 1,
+    );
+    expect(html.match(/<h3>Top API DB hotspots over time<\/h3>/g)).toHaveLength(
+      epochs.epochs.length + 1,
+    );
     expect(html).toContain('id="cb-cleanup-passes"');
     expect(html).toContain("https://github.com/a2f0/tearleads/pull/2080");
     const latestApiDay = apiSurface.days.at(-1);
@@ -183,8 +191,10 @@ describe("renderSite", () => {
       cleanupPasses: [],
     });
     const keys = html.match(/<ul class="cb-key">.*?<\/ul>/g) ?? [];
-    expect(keys).toHaveLength(2);
-    const [linesKey, filesKey] = keys;
+    expect(keys).toHaveLength(3);
+    const [linesKey, filesKey, languagesKey] = keys;
+    expect(languagesKey).toContain('fill="#3178c6"');
+    expect(languagesKey).toContain("TypeScript 100.0%");
     expect(linesKey).toMatch(
       /stroke="var\(--accent\)"[^>]*\/><\/svg>Source code</,
     );
