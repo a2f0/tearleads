@@ -22,8 +22,7 @@ use super::step_http::run_step_machine_blocking;
 use super::step_machine_repair_tests::seed_queued_doc;
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, group_of, policy_answer};
 use super::step_repair_stale_tests::lane_of;
-use crate::admin::group_commit::GroupCommitChange;
-use crate::admin_group_commit_fixtures::{ADMINS, ORG, Organization, SIGNED_AT, TEAM};
+use crate::admin_group_commit_fixtures::{ADMINS, ORG, Organization, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{encode_document_query_response, share_container_to};
 use crate::sync_container_test_helpers::{
@@ -34,7 +33,7 @@ const LOCAL: &str = "local-doc";
 const EDIT_ID: &str = "11111111-2222-4333-8444-5555555555c0";
 
 fn policies_served(org: &mut Organization) -> StringMap<Value> {
-    let policies = [("organization", ORG), ("group", ADMINS), ("group", TEAM)];
+    let policies = [("organization", ORG), ("group", ADMINS)];
     StringMap::from(policies.map(|(kind, id)| (id.to_owned(), org.served(kind, id))))
 }
 
@@ -59,21 +58,17 @@ struct Outcome {
     incidents: usize,
 }
 
-/// The team is without Bob, unless he `joins` it after his device has read it.
+/// The group is without Bob, unless he `joins` it after his device has read it.
+/// Adding Bob to `ADMINS` wraps the existing group key epoch without re-signing
+/// the folder.
 fn world(joins: bool) -> World {
     let (mut org, mut elsewhere) = (Organization::new(), Organization::new());
-    let create = GroupCommitChange::Create {
-        payload_ciphertext: "sealed-name".to_owned(),
-    };
-    let commit = org.author("create", TEAM, &create).unwrap();
-    org.apply(&commit);
-    elsewhere.apply(&commit);
     if joins {
         let addition = elsewhere.bob.addition();
-        let commit = elsewhere.author("add-bob", TEAM, &addition).unwrap();
+        let commit = elsewhere.author("add-bob", ADMINS, &addition).unwrap();
         elsewhere.apply(&commit);
     }
-    let team = group_of(&mut org, TEAM);
+    let admins = group_of(&mut org, ADMINS);
     let (before, now) = (policies_served(&mut org), policies_served(&mut elsewhere));
 
     let (alice, bob) = (org.alice.actor(), org.bob.actor());
@@ -82,7 +77,7 @@ fn world(joins: bool) -> World {
         access_level: "read",
     };
     let by_group = ContainerShareRecipient::Group {
-        policy: &team,
+        policy: &admins,
         access_level: "write",
     };
     let folder = Folder::new(&alice, &by_name, "ctr-team").current;
@@ -159,7 +154,7 @@ fn sync_of_bob(joins: bool, reply: GroupReply, after_403: bool) -> Outcome {
             if reads < 2 {
                 return policy_answer(&before, request).unwrap();
             }
-            group_reads += usize::from(request.url.contains(TEAM));
+            group_reads += usize::from(request.url.contains(ADMINS));
             return match reply {
                 GroupReply::Status(status) => status_resp(status, &json!({ "error": "no" })),
                 GroupReply::TwoFactor => status_resp(
@@ -170,7 +165,7 @@ fn sync_of_bob(joins: bool, reply: GroupReply, after_403: bool) -> Outcome {
                 GroupReply::Current => policy_answer(&now, request).unwrap(),
                 GroupReply::Forged => {
                     let resp = policy_answer(&now, request).unwrap();
-                    if request.url.contains(TEAM) {
+                    if request.url.contains(ADMINS) {
                         forge_policy_response(resp)
                     } else {
                         resp
@@ -319,5 +314,5 @@ fn a_group_that_was_never_read_is_asked_for() {
         .iter()
         .map(|group| group.head.principal_id.as_str())
         .collect();
-    assert_eq!(ids, [TEAM]);
+    assert_eq!(ids, [ADMINS]);
 }

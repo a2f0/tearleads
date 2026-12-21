@@ -15,8 +15,9 @@ use super::step_repair::{
     CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use super::step_repair_carried::{
-    decode_descendant_batch_response, is_possible_write_refusal, people_of_descendants, rekey_error,
+    decode_descendant_batch_response, people_of_descendants, rekey_error,
 };
+use super::step_repair_targets::is_possible_write_refusal;
 
 impl RepairDocumentAncestorsStep {
     pub(super) fn step_post_rekey_phase<P: StepPorts>(

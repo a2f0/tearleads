@@ -16,7 +16,6 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
-use super::step_repair_carried::is_possible_write_refusal;
 
 /// Whether the folders of a document need a repair before anything is sealed for them.
 pub(super) fn needs_repair<P: StepPorts>(
@@ -31,7 +30,96 @@ pub(super) fn needs_repair<P: StepPorts>(
     }
 }
 
+fn bundle_grants_direct_write(bundle: &Value, author: &str) -> bool {
+    bundle
+        .pointer("/state/directGrants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|grant| {
+            let field = |name| grant.get(name).and_then(Value::as_str);
+            matches!(field("accessLevel"), Some("write" | "admin"))
+                && field("subjectType") == Some("user")
+                && field("subjectId") == Some(author)
+        })
+}
+
+/// Whether the author holds a direct write/admin grant anywhere on the verified
+/// path of `proj`. Group grants are excluded because cached policies may be stale.
+pub(super) fn has_direct_write_grant(
+    exec: &super::executor::DefaultSyncLaneExecutor,
+    proj: &Value,
+) -> bool {
+    let author = exec.author().signer_user_id.as_str();
+    proj.get("path")
+        .and_then(Value::as_array)
+        .is_some_and(|path| path.iter().any(|b| bundle_grants_direct_write(b, author)))
+}
+
+/// Whether the author holds a direct write/admin grant on `target_proj`
+/// strictly below `stale_level_id`. When true, an access refusal on `stale_level_id`
+/// cannot mean the author lost write access to the document's own folder.
+///
+/// Group grants are intentionally excluded because group removal does not change
+/// the folder manifest, so cached group policies may be stale.
+pub(super) fn has_write_grant_below(
+    exec: &super::executor::DefaultSyncLaneExecutor,
+    target_proj: &Value,
+    stale_level_id: &str,
+) -> bool {
+    let Some(path) = target_proj.get("path").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(pos) = path.iter().position(|bundle| {
+        bundle.pointer("/state/containerId").and_then(Value::as_str) == Some(stale_level_id)
+    }) else {
+        return false;
+    };
+    let author = exec.author().signer_user_id.as_str();
+    path.get(pos + 1..)
+        .is_some_and(|below| below.iter().any(|b| bundle_grants_direct_write(b, author)))
+}
+
+/// Whether `err` from fetching an ancestor `stale_level_id` could mean the author
+/// lost write access to the document itself.
+pub(super) fn is_possible_ancestor_fetch_refusal(
+    exec: &super::executor::DefaultSyncLaneExecutor,
+    target_proj: &Value,
+    err: &SyncError,
+) -> bool {
+    (is_forbidden_error(err) || matches!(err, SyncError::ContainerAuthorAccess(_)))
+        && !has_direct_write_grant(exec, target_proj)
+}
+
+/// Whether `err` is an access refusal on `stale_level_id` that could mean the
+/// author lost write access to the document itself.
+pub(super) fn is_possible_write_refusal(
+    exec: &super::executor::DefaultSyncLaneExecutor,
+    target_proj: &Value,
+    stale_level_id: &str,
+    err: &SyncError,
+) -> bool {
+    (is_forbidden_error(err) || matches!(err, SyncError::ContainerAuthorAccess(_)))
+        && !has_write_grant_below(exec, target_proj, stale_level_id)
+}
+
 impl RepairDocumentAncestorsStep {
+    pub(super) fn note_inaccessible_rekey_error(
+        &mut self,
+        exec: &super::executor::DefaultSyncLaneExecutor,
+        target_proj: &Value,
+        stale_proj: &Value,
+        stale_level_id: &str,
+        err: &SyncError,
+    ) {
+        if matches!(err, SyncError::ContainerKekRepairInaccessible { .. })
+            && !has_direct_write_grant(exec, stale_proj)
+            && !has_write_grant_below(exec, target_proj, stale_level_id)
+        {
+            self.may_be_write_refusal = true;
+        }
+    }
+
     fn fail_inaccessible_fetch(&mut self, container_id: String, write_refusal: bool) -> SyncError {
         if write_refusal {
             self.may_be_write_refusal = true;
@@ -193,7 +281,7 @@ impl RepairDocumentAncestorsStep {
             }
             Err(err) if is_fetch_inaccessible_error(&err) => {
                 let write_refusal =
-                    is_possible_write_refusal(deps.exec, &target.projection, &stale_level_id, &err);
+                    is_possible_ancestor_fetch_refusal(deps.exec, &target.projection, &err);
                 Err(self.fail_inaccessible_fetch(stale_level_id, write_refusal))
             }
             Err(err) => Err(err),
