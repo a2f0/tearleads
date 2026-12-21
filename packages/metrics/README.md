@@ -74,6 +74,17 @@ lines against the previous commit day), largest first; each bar is as tall as
 its lines against the largest day's and shows its date and split on hover or
 focus. The build and the filters draw it with the same
 [`largestDaysChart`](src/pageLogic.ts) in `src/pageLogic.ts`.
+A Languages over time chart ([`src/languageMix.ts`](src/languageMix.ts))
+stacks each day's share of code lines for TypeScript (with TSX), Rust, TLA+,
+Lean, SQL, Shell, and Other across the whole repository. `tokei` has no TLA+
+definition, so `.tla` specs are not counted yet and the chart says so.
+
+Each Performance Epochs scope also tables the wire-waste fields under
+`canaries.redundantBytes` (echoed, redelivered, and re-downloaded upload
+bytes, manifest citations, WebSocket hints) and the top API DB routes across
+checkpoints with their rank shift; the checkpoint inspector lists the same
+fields against the previous checkpoint
+([`src/epochHotspots.ts`](src/epochHotspots.ts)).
 
 ## Commands
 
