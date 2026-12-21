@@ -33,6 +33,7 @@ mod commands_document_purge;
 mod commands_document_summaries;
 mod commands_documents;
 mod commands_enrolled_signer;
+mod commands_leave_request_check;
 mod commands_org;
 mod commands_org_read_model;
 mod commands_params;

@@ -80,6 +80,8 @@ pub(crate) struct WasmSyncRuntime {
     /// Already-demanded organizations needing background read-model reconciliation after WS hints
     /// (`Some(cursor)` skips if already applied locally; `None` forces reconciliation on revoke).
     pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
+    /// Organizations whose directory holds a leave request that is due for a check.
+    pub(crate) pending_leave_request_checks: BTreeSet<String>,
     /// Whether network connectivity is enabled for background sync & WebSocket connections.
     pub(crate) online: bool,
     /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
@@ -125,6 +127,7 @@ impl WasmSyncRuntime {
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
+            pending_leave_request_checks: BTreeSet::new(),
             online: true,
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
@@ -181,6 +184,7 @@ impl WasmSyncRuntime {
             self.claimed_role_ids.clear();
             self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
+            self.pending_leave_request_checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
             self.engine

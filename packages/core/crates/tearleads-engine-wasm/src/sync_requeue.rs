@@ -201,16 +201,21 @@ impl WasmSyncRuntime {
             PendingHttpOp::RemoteWorkflow(op) => {
                 if self.session_renewal.in_flight_workflow_id() == Some(op.workflow_id()) {
                     self.session_renewal.apply(SessionEvent::Interrupted);
-                } else if let RemoteWorkflowOpState::OrgReadModel(st) = *op {
-                    if !st.background {
-                        return Some(PendingHttpOp::RemoteWorkflow(Box::new(
-                            RemoteWorkflowOpState::OrgReadModel(st),
-                        )));
-                    }
-                    self.pending_org_read_model_syncs
-                        .insert(st.organization_id, None);
                 } else {
-                    return Some(PendingHttpOp::RemoteWorkflow(op));
+                    match *op {
+                        RemoteWorkflowOpState::OrgReadModel(st) if st.background => {
+                            self.pending_org_read_model_syncs
+                                .insert(st.organization_id, None);
+                        }
+                        RemoteWorkflowOpState::LeaveRequestCheck(st) => {
+                            let _ = self
+                                .pending_leave_request_checks
+                                .insert(st.into_organization_id());
+                        }
+                        waiting => {
+                            return Some(PendingHttpOp::RemoteWorkflow(Box::new(waiting)));
+                        }
+                    }
                 }
             }
             waiting => return Some(waiting),

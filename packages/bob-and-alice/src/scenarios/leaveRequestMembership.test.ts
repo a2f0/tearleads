@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { expectNoSecurityIncidents } from "../harness/expectations";
-import type { ObservedRequest } from "../harness/transport";
 import { type User, World } from "../harness/world";
 
 let world: World | null = null;
@@ -23,9 +22,19 @@ async function directoryOf(admin: User) {
   return directory;
 }
 
+/**
+ * The request Alice's app shows. The device checks a request after it read the
+ * directory, so this waits for that work and then asks for the stored directory.
+ */
 async function shownLeaveRequest(admin: User, member: User) {
-  const { directory } = await directoryOf(admin);
-  const user = directory.users.find(
+  await directoryOf(admin);
+  return storedLeaveRequest(device(admin), member);
+}
+
+async function storedLeaveRequest(actor: Device, member: User) {
+  await actor.idle();
+  const stored = await actor.sdk.organizations.loadLocalDirectoryAndGroups();
+  const user = stored?.directory.users.find(
     (candidate) => candidate.userId === member.userId,
   );
   if (!user) throw new Error(`${member.name} is not in the directory`);
@@ -55,31 +64,50 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readModelOf(organizationId: string) {
-  return (request: ObservedRequest) =>
-    request.method === "GET" &&
-    request.path.endsWith(`/organizations/${organizationId}/read-model`);
-}
-
 function field(value: unknown, key: string): unknown {
   return isRecord(value) ? Reflect.get(value, key) : undefined;
 }
 
-/** The read model with `request` served as `userId`'s pending request. */
-function servingLeaveRequest(body: unknown, userId: string, request: unknown) {
-  const directory = field(field(body, "lanes"), "directory");
-  const users = field(directory, "users");
-  if (!isRecord(directory) || !Array.isArray(users)) return body;
-  Reflect.set(
-    directory,
-    "users",
-    users.map((user: unknown) =>
-      isRecord(user) && field(user, "userId") === userId
-        ? { ...user, leaveRequest: request }
-        : user,
-    ),
+/**
+ * Serves `request` as `member`'s open request in every directory from now on. A
+ * directory comes with a read, and also with the answer to a change. The result
+ * says how many it changed so far.
+ */
+function serveLeaveRequest(actor: Device, member: User, request: unknown) {
+  let served = 0;
+  actor.transport.rewriteResponses(
+    () => true,
+    (body) => {
+      for (const model of [body, field(body, "readModel")]) {
+        const users = field(field(field(model, "lanes"), "directory"), "users");
+        for (const user of Array.isArray(users) ? users : []) {
+          if (field(user, "userId") !== member.userId) continue;
+          Reflect.set(user, "leaveRequest", request);
+          served += 1;
+        }
+      }
+      return body;
+    },
   );
-  return body;
+  return () => served;
+}
+
+async function setupOrg() {
+  const current = await World.create();
+  world = current;
+  const alice = await current.register("alice");
+  const bob = await current.register("bob");
+  const carol = await current.register("carol");
+  for (const member of [bob, carol]) {
+    await current.addToOrganization(alice, member);
+  }
+  return {
+    alice,
+    bob,
+    carol,
+    current,
+    organizationId: device(alice).organizationId,
+  };
 }
 
 // Bob asks to leave Alice's organization. Carol's removal rotates the Members
@@ -89,14 +117,7 @@ function servingLeaveRequest(body: unknown, userId: string, request: unknown) {
 // that serves Bob's request again cannot make it look current: the history
 // Alice verifies shows his removal after the head it cites.
 test("a leave request outlives other removals but not its own membership", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  for (const member of [bob, carol]) {
-    await world.addToOrganization(alice, member);
-  }
-  const organizationId = device(alice).organizationId;
+  const { alice, bob, carol, current, organizationId } = await setupOrg();
 
   await askToLeave(bob, organizationId);
   const filed = await shownLeaveRequest(alice, bob);
@@ -106,21 +127,84 @@ test("a leave request outlives other removals but not its own membership", async
   expect(await shownLeaveRequest(alice, bob)).toEqual(filed);
 
   await removeFromMembers(alice, bob);
-  let replaying = true;
-  device(alice).transport.rewriteResponses(
-    readModelOf(organizationId),
-    (body) => (replaying ? servingLeaveRequest(body, bob.userId, filed) : body),
-  );
-  await world.addToOrganization(alice, bob);
-  expect(await shownLeaveRequest(alice, bob)).toBeNull();
+  await current.addToOrganization(alice, bob);
+  const replayedTo = await current.newDevice(alice);
+  const replayed = serveLeaveRequest(replayedTo, bob, filed);
+  await replayedTo.sdk.organizations.loadDirectoryAndGroups();
+  expect(await storedLeaveRequest(replayedTo, bob)).toBeNull();
+  expect(replayed()).toBeGreaterThan(0);
 
   // Once Bob asks again, his new request cites his current membership.
-  replaying = false;
   await askToLeave(bob, organizationId);
   const renewed = await shownLeaveRequest(alice, bob);
   expect(renewed).not.toBeNull();
   expect(renewed?.membersHead.version).toBeGreaterThan(
     filed.membersHead.version,
   );
+  expectNoSecurityIncidents(current);
+}, 300_000);
+
+// The server makes up a request in Bob's name: one that nobody signed, or one
+// that Carol signed for herself. It cites the current Members head, so only the
+// signature gives it away. Bob still shows in the directory, and his own request
+// still arrives afterwards.
+for (const by of ["nobody", "Carol"] as const) {
+  test(`a leave request that ${by} signed in Bob's name is not shown`, async () => {
+    const { alice, bob, carol, current, organizationId } = await setupOrg();
+    await askToLeave(carol, organizationId);
+    const signed = await shownLeaveRequest(alice, carol);
+    if (!signed) throw new Error("Alice does not see Carol's request");
+    const forged =
+      by === "Carol"
+        ? { ...signed, userId: bob.userId }
+        : {
+            ...signed,
+            signature: Buffer.alloc(
+              Buffer.from(signed.signature, "base64").length,
+              7,
+            ).toString("base64"),
+            userId: bob.userId,
+          };
+
+    const reader = await current.newDevice(alice);
+    const served = serveLeaveRequest(reader, bob, forged);
+    await reader.sdk.organizations.loadDirectoryAndGroups();
+    expect(await storedLeaveRequest(reader, bob)).toBeNull();
+    expect(served()).toBeGreaterThan(0);
+    expect(await storedLeaveRequest(reader, carol)).toEqual(signed);
+
+    await askToLeave(bob, organizationId);
+    expect(await shownLeaveRequest(alice, bob)).not.toBeNull();
+    expectNoSecurityIncidents(current);
+  }, 300_000);
+}
+
+// The check needs more than the directory. While the server cannot serve Bob's
+// devices, his honest request is not shown, and no result is stored. It appears
+// once the server answers again.
+test("a leave request that could not be checked is checked again", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  await askToLeave(bob, device(alice).organizationId);
+
+  const reader = await world.newDevice(alice);
+  let isDown = true;
+  let refused = 0;
+  reader.transport.overrideResponses(
+    ({ path }) => isDown && path.endsWith(`/auth/device-states/${bob.userId}`),
+    () => {
+      refused += 1;
+      return new Response("Down", { status: 503 });
+    },
+  );
+  await reader.sdk.organizations.loadDirectoryAndGroups();
+  expect(await storedLeaveRequest(reader, bob)).toBeNull();
+  expect(refused).toBeGreaterThan(0);
+
+  isDown = false;
+  await reader.sdk.organizations.loadDirectoryAndGroups();
+  expect(await storedLeaveRequest(reader, bob)).not.toBeNull();
   expectNoSecurityIncidents(world);
 }, 300_000);

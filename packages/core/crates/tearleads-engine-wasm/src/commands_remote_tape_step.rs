@@ -130,6 +130,9 @@ impl WasmSyncRuntime {
                 invalidate_slices,
             } => {
                 push_invalidation_effect(effects, &invalidate_slices);
+                if invalidate_slices.contains(&"org-manager") {
+                    self.plan_leave_request_checks(host);
+                }
                 Some(self.sensitive_workflow_results.finalize_result(
                     || self.driver.alloc_request_id(),
                     RemoteResultMeta {

@@ -80,6 +80,7 @@ impl WasmSyncRuntime {
         if idle(self) {
             self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
         }
+        self.start_pending_leave_request_checks(host, now_ms, effects);
     }
 
     /// Starts the next hinted read-model pass, leaving an organization that a
@@ -114,6 +115,7 @@ impl WasmSyncRuntime {
             .as_deref()
                 == Some(cursor)
             {
+                self.plan_leave_request_checks(host);
                 continue;
             }
             self.try_start_background_org_read_model_sync(host, org_id, now_ms, effects);

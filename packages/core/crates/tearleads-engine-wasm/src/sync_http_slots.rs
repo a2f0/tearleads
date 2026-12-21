@@ -41,7 +41,7 @@ impl RemoteWorkflowOpState {
     /// [`crate::remote_tape::TapeSlot`] instead.
     fn foreground_policy(&self) -> Option<WorkflowExecutionPolicy> {
         match self {
-            Self::Tape(_) => None,
+            Self::Tape(_) | Self::LeaveRequestCheck(_) => None,
             Self::Answered(st) => Some(st.workflow.policy),
             Self::VerifiedRead(st) => Some(st.workflow.policy),
             Self::OrgReadModel(st) => {

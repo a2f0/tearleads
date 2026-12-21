@@ -386,6 +386,10 @@ impl WasmSyncRuntime {
             RemoteWorkflowOpState::Answered(st) => {
                 self.deliver_answered_workflow(host, *st, response, effects)
             }
+            RemoteWorkflowOpState::LeaveRequestCheck(st) => {
+                self.deliver_leave_request_check(host, *st, response, effects);
+                None
+            }
             RemoteWorkflowOpState::RecoverDetachedAttachments(st) => self
                 .deliver_recover_detached_attachments(
                     host,

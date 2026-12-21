@@ -245,14 +245,17 @@ where
     )
 }
 
-fn find_projection_member<'a>(projection: &'a Value, user_id: &str) -> Option<&'a Value> {
+pub(super) fn find_projection_member<'a>(
+    projection: &'a Value,
+    user_id: &str,
+) -> Option<&'a Value> {
     projection
         .as_array()?
         .iter()
         .find(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
 }
 
-fn assert_identity_commitment(
+pub(super) fn assert_identity_commitment(
     api_origin: &str,
     member: &Value,
     pin: &TrustedUserIdentityPin,

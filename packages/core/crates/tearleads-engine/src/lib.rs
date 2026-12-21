@@ -57,6 +57,10 @@ mod admin_key_look_facts_tests;
 #[cfg(test)]
 mod admin_key_look_schedule_tests;
 #[cfg(test)]
+mod admin_leave_request_check_fixtures;
+#[cfg(test)]
+mod admin_leave_request_check_tests;
+#[cfg(test)]
 mod admin_member_identity_tests;
 #[cfg(test)]
 mod admin_org_create_tests;

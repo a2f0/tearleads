@@ -309,6 +309,7 @@ export function useOrgManagerModel() {
     tearleads,
   });
   useOrgManagerDetailRefreshEffects({
+    directory: activeDirectory,
     readModelCursor,
     refreshSelectedGroupContainers,
     refreshSelectedGroupDetails,

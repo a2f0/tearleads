@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
+use super::leave_request_checks::CURRENT_CHECK_SQL;
 pub use super::org_read_model_apply::{
     apply_org_read_model_response, load_org_read_model_requester,
 };
@@ -120,7 +121,8 @@ pub fn load_org_profile_document_ids<S: StoragePort + ?Sized>(
 }
 
 /// Loads `organization_read_model_directory_users` for `organization_id`,
-/// ordered by `sort_order ASC, user_id ASC`.
+/// ordered by `sort_order ASC, user_id ASC`. A leave request is returned only
+/// while a check says that the member signed it during their current membership.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -130,13 +132,17 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
 ) -> Result<Vec<OrgDirectoryUserRow>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT organization_id, user_id, sort_order, signing_key_fingerprint,
-                  encapsulation_key_fingerprint, is_personal_organization_owner,
-                  created_at, status, profile_document_id, joined_at, updated_at,
-                  disabled_at, disabled_by_user_id, leave_request, two_factor_required
-           FROM "organization_read_model_directory_users"
-           WHERE organization_id = ?1
-           ORDER BY sort_order ASC, user_id ASC"#,
+        &format!(
+            r#"SELECT u.organization_id, u.user_id, u.sort_order, u.signing_key_fingerprint,
+                  u.encapsulation_key_fingerprint, u.is_personal_organization_owner,
+                  u.created_at, u.status, u.profile_document_id, u.joined_at, u.updated_at,
+                  u.disabled_at, u.disabled_by_user_id, u.two_factor_required,
+                  CASE WHEN EXISTS ({CURRENT_CHECK_SQL} AND c.genuine = 1)
+                       THEN u.leave_request END AS leave_request
+               FROM "organization_read_model_directory_users" u
+               WHERE u.organization_id = ?1
+               ORDER BY u.sort_order ASC, u.user_id ASC"#
+        ),
         vec![SqlValue::Text(organization_id.to_owned())],
     )?;
     let table = "organization_read_model_directory_users";
@@ -407,6 +413,7 @@ pub fn purge_org_read_model_projection<S: StoragePort + ?Sized>(
             r#"DELETE FROM "organization_read_model_container_grants" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_group_members" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_directory_users" WHERE organization_id = ?1"#,
+            r#"DELETE FROM "organization_leave_request_checks" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_groups" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_requesters" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_state" WHERE organization_id = ?1"#,

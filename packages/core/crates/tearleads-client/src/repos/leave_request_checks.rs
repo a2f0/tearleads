@@ -1,0 +1,139 @@
+//! Repository for `organization_leave_request_checks`: which pending leave
+//! requests this device verified, and against what.
+
+use super::{RepoError, exec_sql, opt_i64_bind, req_text};
+use crate::ports::{SqlValue, StoragePort};
+
+/// Holds while a check `c` of the directory user `u` still counts: same request,
+/// same Members head, and no newer device chain of the member is known.
+pub(super) const CURRENT_CHECK_SQL: &str = r#"
+  SELECT 1 FROM "organization_leave_request_checks" c
+  JOIN "organization_read_model_state" s ON s.organization_id = c.organization_id
+  WHERE c.organization_id = u.organization_id
+    AND c.user_id = u.user_id
+    AND c.request = u.leave_request
+    AND c.members_state_hash = s.member_group_state_hash
+    AND NOT EXISTS (
+      SELECT 1 FROM "user_device_chain_checkpoints" k
+      WHERE k.identity_trust_domain = c.identity_trust_domain
+        AND k.user_id = c.user_id
+        AND k.version > c.device_chain_version)"#;
+
+/// A leave request as the directory holds it, not checked yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UncheckedLeaveRequest {
+    /// Member whose directory entry carries the request.
+    pub user_id: String,
+    /// The request as JSON, exactly as the directory stores it.
+    pub request: String,
+}
+
+/// Outcome of checking one leave request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaveRequestCheck<'a> {
+    /// Organization the directory belongs to.
+    pub organization_id: &'a str,
+    /// Member whose directory entry carries the request.
+    pub user_id: &'a str,
+    /// The request as JSON, exactly as the directory stores it.
+    pub request: &'a str,
+    /// Verified Members head it was judged against.
+    pub members_state_hash: &'a str,
+    /// Identity trust domain of the device chain.
+    pub identity_trust_domain: &'a str,
+    /// Version of the member's verified device chain it was judged against, or
+    /// `None` when the root key signed it.
+    pub device_chain_version: Option<i64>,
+    /// Whether the member signed it during their current membership.
+    pub genuine: bool,
+}
+
+/// Lists the leave requests of an organization that have no current check.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_unchecked_leave_requests<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+) -> Result<Vec<UncheckedLeaveRequest>, RepoError> {
+    let res = exec_sql(
+        storage,
+        &format!(
+            r#"SELECT u.user_id, u.leave_request
+               FROM "organization_read_model_directory_users" u
+               WHERE u.organization_id = ?1 AND u.leave_request IS NOT NULL
+                 AND NOT EXISTS ({CURRENT_CHECK_SQL})
+               ORDER BY u.user_id ASC"#
+        ),
+        vec![SqlValue::Text(organization_id.to_owned())],
+    )?;
+    let table = "organization_read_model_directory_users";
+    res.rows
+        .iter()
+        .map(|row| {
+            Ok(UncheckedLeaveRequest {
+                user_id: req_text(row, table, "user_id")?,
+                request: req_text(row, table, "leave_request")?,
+            })
+        })
+        .collect()
+}
+
+/// Lists the organizations whose directory holds a leave request without a
+/// current check.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_organizations_with_unchecked_leave_requests<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        &format!(
+            r#"SELECT DISTINCT u.organization_id
+               FROM "organization_read_model_directory_users" u
+               WHERE u.leave_request IS NOT NULL AND NOT EXISTS ({CURRENT_CHECK_SQL})
+               ORDER BY u.organization_id ASC"#
+        ),
+        Vec::new(),
+    )?;
+    let table = "organization_read_model_directory_users";
+    res.rows
+        .iter()
+        .map(|row| req_text(row, table, "organization_id"))
+        .collect()
+}
+
+/// Remembers the outcome of a check. A later one for the same member replaces it.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn save_leave_request_check<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    check: &LeaveRequestCheck<'_>,
+) -> Result<(), RepoError> {
+    let text = |value: &str| SqlValue::Text(value.to_owned());
+    let _ = exec_sql(
+        storage,
+        r#"INSERT INTO "organization_leave_request_checks"
+             (organization_id, user_id, request, members_state_hash,
+              identity_trust_domain, device_chain_version, genuine)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+           ON CONFLICT (organization_id, user_id) DO UPDATE SET
+             request = excluded.request,
+             members_state_hash = excluded.members_state_hash,
+             identity_trust_domain = excluded.identity_trust_domain,
+             device_chain_version = excluded.device_chain_version,
+             genuine = excluded.genuine"#,
+        vec![
+            text(check.organization_id),
+            text(check.user_id),
+            text(check.request),
+            text(check.members_state_hash),
+            text(check.identity_trust_domain),
+            opt_i64_bind(check.device_chain_version),
+            SqlValue::Integer(i64::from(check.genuine)),
+        ],
+    )?;
+    Ok(())
+}
