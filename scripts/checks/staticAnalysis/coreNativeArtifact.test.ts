@@ -31,8 +31,25 @@ test("the core artifact is uploaded only with the native library the app suite l
   );
   expect(steps[upload]?.with?.path).toBe("packages/core/pkg");
 
-  // The app suite's preload stops the run when the library is missing, so no
-  // engine test falls back to another engine or fails one file at a time.
+  // The app suite's preload stops the run when the library is missing or
+  // older than its Rust/Protobuf/ABI sources, so no engine test falls back to
+  // another engine, fails one file at a time, or silently tests stale code.
   const preload = await Bun.file(`${root}/packages/app/happydom.ts`).text();
   expect(preload).toContain("assertNativeCoreLibraryBuilt();");
+  expect(preload).toContain("assertNativeCoreLibraryFresh(");
+
+  // Scenario suites (bob-and-alice, chaos-monkey) and client-sdk also wire
+  // native library freshness guards through their Bun test preloads.
+  for (const pkg of ["bob-and-alice", "chaos-monkey"] as const) {
+    const bunfig = await Bun.file(`${root}/packages/${pkg}/bunfig.toml`).text();
+    expect(bunfig).toContain('preload = ["./test/preload.ts"]');
+    const pkgPreload = await Bun.file(
+      `${root}/packages/${pkg}/test/preload.ts`,
+    ).text();
+    expect(pkgPreload).toContain("assertScenarioPreloadArtifactsFresh(");
+  }
+  const sdkPreload = await Bun.file(
+    `${root}/packages/client-sdk/test/preload.ts`,
+  ).text();
+  expect(sdkPreload).toContain("assertNativeCoreLibraryFresh(");
 });

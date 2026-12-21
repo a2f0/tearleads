@@ -231,10 +231,14 @@ for irreversible purge refusal, preserved newer local state and storage limits.
 ```sh
 bun run --cwd packages/core build
 bun run --filter='@tearleads/client-sdk' build
-bun test packages/bob-and-alice/src
+bun run --cwd packages/bob-and-alice test
 ```
 
 The engine loads from `packages/core/pkg`, so rebuild `@tearleads/core`
-after a Rust edit. The SDK resolves from `packages/client-sdk/dist`, so
-rebuild it after an SDK edit. `bun run check:package @tearleads/bob-and-alice`
-builds both for you.
+after a Rust edit (`bun run --cwd packages/core build:native` for native-only
+changes). The SDK resolves from `packages/client-sdk/dist`, so rebuild it after
+an SDK edit. The package's test preload ([`test/preload.ts`](test/preload.ts))
+refuses to start when either artifact is missing or older than its source, and
+omits `TEARLEADS_TEST_FAST_SIGNATURES` so scenarios always sign with real
+ML-DSA-87 keys. `bun run check:package @tearleads/bob-and-alice` builds both
+for you.

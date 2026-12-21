@@ -138,11 +138,11 @@ const baseConfig = {
     },
     "packages/bob-and-alice": {
       entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
+      project: ["src/**/*.ts", "test/**/*.ts"],
     },
     "packages/chaos-monkey": {
       entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
+      project: ["src/**/*.ts", "test/**/*.ts"],
     },
     "packages/client-sdk": {
       // Package exports point at dist, so list the source facades that feed the
