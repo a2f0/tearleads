@@ -270,13 +270,14 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
                 )
             });
         if has_durable_work {
+            let attachment_touched = state.staged_attachment_edits.remove(local_id);
             auto_enqueue_document_sync(
                 state,
                 &mut storage,
                 local_id,
                 snapshot.document_id.as_deref(),
                 &live_slot_ids,
-                false,
+                attachment_touched,
             );
         }
     }
@@ -336,10 +337,16 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
         && input.commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snapshot)
             || !input.attachment_projections.is_empty());
+    if !overtaken && edit_att && input.commit_mode != DocumentSessionCommitMode::Immediate {
+        let _ = state
+            .staged_attachment_edits
+            .insert(input.local_id.to_owned());
+    }
     if !overtaken
         && input.commit_mode == DocumentSessionCommitMode::Immediate
         && (persisted || (!snapshot.defer_initial_update && snapshot.document_id.is_none()))
     {
+        let attachment_touched = edit_att | state.staged_attachment_edits.remove(input.local_id);
         let live_slot_ids: Vec<String> = snapshot
             .attachments
             .iter()
@@ -351,7 +358,7 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
             input.local_id,
             snapshot.document_id.as_deref(),
             &live_slot_ids,
-            edit_att,
+            attachment_touched,
         );
     }
     let storage_keys = load_attachment_storage_keys(
@@ -410,6 +417,7 @@ pub(crate) fn close_document_session_core(
         ));
     }
     let closed = state.editing_sessions.close_session(local_id);
+    let _ = state.staged_attachment_edits.remove(local_id);
     Ok(CloseSessionCoreOutput {
         closed,
         discarded_unsaved_edits: had_unsaved,

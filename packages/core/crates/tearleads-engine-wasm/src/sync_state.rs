@@ -305,6 +305,25 @@ impl WasmSyncDriverState {
         })
     }
 
+    /// Active non-cancelled live document/metadata/attachment HTTP operations
+    /// with their actual `app_kind` (`""` for attachment ops).
+    #[must_use]
+    pub(crate) fn in_flight_live_document_ops(&self) -> Vec<(&str, &str, &str)> {
+        self.ops()
+            .filter_map(|op| match op {
+                PendingHttpOp::DocumentSync(doc) if !doc.cancelled => Some((
+                    doc.machine.app_kind(),
+                    doc.local_id.as_str(),
+                    doc.document_id.as_str(),
+                )),
+                PendingHttpOp::AttachmentSync(att) if !att.cancelled => {
+                    Some(("", att.local_id.as_str(), att.document_id.as_str()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     #[must_use]
     pub(crate) const fn ws_state(&self) -> WebSocketState {
         self.ws_state
@@ -407,8 +426,10 @@ impl WasmSyncDriverState {
         local_id: &str,
         server_doc_id: Option<&str>,
     ) {
-        let matches =
-            |doc_id: &str| doc_id == local_id || server_doc_id.is_some_and(|sid| doc_id == sid);
+        let matches = |doc_id: &str| {
+            (!local_id.is_empty() && doc_id == local_id)
+                || server_doc_id.is_some_and(|sid| doc_id == sid)
+        };
         for flight in &mut self.http_ops {
             match &mut flight.op {
                 PendingHttpOp::DocumentSync(doc_op)

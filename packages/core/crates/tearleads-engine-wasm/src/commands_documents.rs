@@ -400,10 +400,10 @@ pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
     };
     let app_kind = sync.engine.config().app_kind.clone();
     sync.request_document_sync(local_id.to_owned(), doc_id.to_owned());
-    if attachment_touched
-        || has_durable_attachment_work(storage, &app_kind, local_id, doc_id, live_slot_ids)
-    {
+    if attachment_touched {
         sync.request_attachment_sync_immediately(local_id.to_owned(), doc_id.to_owned());
+    } else if has_durable_attachment_work(storage, &app_kind, local_id, doc_id, live_slot_ids) {
+        sync.request_attachment_sync(local_id.to_owned(), doc_id.to_owned());
     }
 }
 

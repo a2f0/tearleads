@@ -450,7 +450,6 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
     h.seed("loc-reset-2", DOC_ID_2);
     let _ = h.req_doc("loc-reset", DOC_ID);
     let req_id = h.step()["pendingHttpRequestId"].as_u64().unwrap();
-    // Queue a trailing request on the running lane plus a second queued doc & attachment.
     let _ = h.req_doc("loc-reset", DOC_ID);
     let _ = h.req_doc("loc-reset-2", DOC_ID_2);
     let _ = h.req_att("loc-reset-2", DOC_ID_2);
@@ -462,8 +461,37 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
     let _ = h.call("clearRemoteSyncState", &json!({ "organizationId": ORG_ID }));
     h.assert_pending(&[], &[]);
 
-    // Late settlement of the cancelled in-flight op must not resurrect the reset lane.
-    let settled = h.fail_http(req_id, "late after reset");
-    assert!(settled["pendingHttpRequestId"].is_null());
+    // Going offline and back online before HTTP settles must NOT resurrect the cancelled op.
+    let _ = h.set_online(false);
+    let back = h.set_online(true);
+    assert_eq!(
+        json_pairs(&back, "pendingDocumentSyncs"),
+        Vec::<(String, String)>::new()
+    );
     h.assert_pending(&[], &[]);
+    if let Some(ws_req) = back["pendingHttpRequestId"].as_u64() {
+        let _ = h.fail_http(ws_req, "ws ticket skipped");
+    }
+    let _ = h.fail_http(req_id, "late after reset");
+    h.assert_pending(&[], &[]);
+
+    // Multi-org: an unrelated org's in-flight unhydrated MetadataDocumentSync
+    // is preserved across clearRemoteSyncState on ORG_ID.
+    let _ = h.call(
+        "upsertContainer",
+        &json!({
+            "id": "ctr-other",
+            "organizationId": "org-other",
+            "metadataDocumentId": DOC_ID_3,
+        }),
+    );
+    h.state
+        .sync
+        .as_mut()
+        .unwrap()
+        .request_metadata_document_sync("ctr-other".to_owned(), DOC_ID_3.to_owned());
+    let _ = h.step();
+    h.assert_pending(&[("ctr-other", DOC_ID_3)], &[]);
+    let _ = h.call("clearRemoteSyncState", &json!({ "organizationId": ORG_ID }));
+    h.assert_pending(&[("ctr-other", DOC_ID_3)], &[]);
 }

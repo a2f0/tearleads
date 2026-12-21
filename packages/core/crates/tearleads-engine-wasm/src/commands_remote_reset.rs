@@ -103,32 +103,47 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         sync.pending_metadata_syncs.clear();
         sync.pending_attachment_syncs.clear();
         let app_kind = sync.engine.config().app_kind.clone();
-        let mut tracked = sync.engine.tracked_document_lane_pairs();
-        for active in [
-            sync.driver.in_flight_document_sync(),
-            sync.driver.in_flight_attachment_sync(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let pair = (active.0.to_owned(), active.1.to_owned());
-            if !tracked.contains(&pair) {
-                tracked.push(pair);
+        let mut tracked: Vec<(String, String, String)> = sync
+            .engine
+            .tracked_document_lane_pairs()
+            .into_iter()
+            .map(|(lid, did)| (app_kind.clone(), lid, did))
+            .collect();
+        for (op_kind, lid, did) in sync.driver.in_flight_live_document_ops() {
+            let lookup_kind = if op_kind.is_empty() {
+                app_kind.clone()
+            } else {
+                op_kind.to_owned()
+            };
+            let entry = (lookup_kind, lid.to_owned(), did.to_owned());
+            if !tracked.contains(&entry) {
+                tracked.push(entry);
             }
         }
-        for (lid, did) in tracked {
-            let drop_lane =
-                tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
-                    .ok()
-                    .flatten()
-                    .is_none_or(|doc| doc.document_id.as_deref() != Some(did.as_str()))
-                    && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
-                        &mut storage,
-                        &did,
-                    )
-                    .is_ok_and(|orgs| orgs.is_empty());
+        for (lookup_kind, lid, did) in tracked {
+            let is_metadata = lookup_kind == tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+            let reset_in_storage = if is_metadata {
+                tearleads_client::repos::containers::get_container(&mut storage, &lid).is_ok_and(
+                    |ctr| {
+                        ctr.is_none_or(|c| c.metadata_document_id.as_deref() != Some(did.as_str()))
+                    },
+                )
+            } else {
+                tearleads_client::repos::documents::get_document(&mut storage, &lookup_kind, &lid)
+                    .is_ok_and(|doc| {
+                        doc.is_none_or(|doc| doc.document_id.as_deref() != Some(did.as_str()))
+                    })
+            };
+            let drop_lane = reset_in_storage
+                && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
+                    &mut storage,
+                    &did,
+                )
+                .is_ok_and(|orgs| orgs.is_empty());
             if drop_lane {
-                sync.engine.drop_document_lanes(&lid, Some(&did));
+                if !is_metadata {
+                    sync.engine.drop_document_lanes(&lid, Some(&did));
+                }
                 sync.driver.cancel_inflight_document_op(&lid, Some(&did));
             }
         }

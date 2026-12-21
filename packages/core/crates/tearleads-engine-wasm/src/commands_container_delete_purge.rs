@@ -238,22 +238,20 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
                 &mut storage,
                 &did,
             )
-            .ok()
-            .flatten()
-            .is_some()
+            .is_ok_and(|cp| cp.is_some())
                 && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
                     &mut storage,
                     &did,
                 )
                 .is_ok_and(|orgs| orgs.is_empty())
                 && tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
-                    .ok()
-                    .flatten()
-                    .is_none_or(|doc| {
-                        matches!(
-                            doc.sync_failure,
-                            tearleads_client::repos::documents::DocumentSyncFailure::RemotelyPurged { .. }
-                        )
+                    .is_ok_and(|doc| {
+                        doc.is_none_or(|doc| {
+                            matches!(
+                                doc.sync_failure,
+                                tearleads_client::repos::documents::DocumentSyncFailure::RemotelyPurged { .. }
+                            )
+                        })
                     });
             if purged {
                 drop_purged_document_sync_entries(rt, Some(&lid), &did);
