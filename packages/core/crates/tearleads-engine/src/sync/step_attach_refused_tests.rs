@@ -169,30 +169,37 @@ fn run_note_attach(
     }
 }
 
-/// When a Loro update naming an attachment slot synced before downgrade (leaving
-/// `queued_history_updates` empty and `sync_failure == None`), `AttachmentSync`
-/// must verify read-only access, persist `write_access_denied`, skip uploads,
-/// and still hydrate remote attachments.
-#[test]
-fn attachment_only_downgrade_with_no_prior_failure_hydrates_and_records_refusal() {
+fn unfailed_attachment_note(own: &[u8], remote: &[u8]) -> (Note, Value, Value, MemoryBlobStore) {
     let mut note = Note::new();
     let write_folder = note.share(&note.folder.created.clone(), "write");
     let read_folder = note.share(&write_folder, "read");
+    let write_proj = note.at(&write_folder);
     let read_proj = note.at(&read_folder);
     let mut blobs = MemoryBlobStore::new();
     let local_id = note.device.local_id;
     replace_loro_slots(
         &mut note.device.storage,
         local_id,
-        &[("slot-own", b"own"), ("slot-remote", b"remote")],
+        &[("slot-own", own), ("slot-remote", remote)],
     );
     seed_unfailed_pending_attachment(
         &mut note.device.storage,
         &mut blobs,
         local_id,
         "slot-own",
-        b"own",
+        own,
     );
+    (note, write_proj, read_proj, blobs)
+}
+
+/// When a Loro update naming an attachment slot synced before downgrade (leaving
+/// `queued_history_updates` empty and `sync_failure == None`), `AttachmentSync`
+/// must verify read-only access, persist `write_access_denied`, skip uploads,
+/// and still hydrate remote attachments.
+#[test]
+fn attachment_only_downgrade_with_no_prior_failure_hydrates_and_records_refusal() {
+    let (mut note, _write_proj, read_proj, mut blobs) = unfailed_attachment_note(b"own", b"remote");
+    let local_id = note.device.local_id;
     assert_eq!(note.stored_reason(), None);
 
     let out = run_note_attach(&mut note, &mut blobs, &[&read_proj], false);
@@ -222,31 +229,12 @@ fn attachment_only_downgrade_with_no_prior_failure_hydrates_and_records_refusal(
 #[test]
 fn attachment_upload_403_verifies_fresh_projection_before_recording_refusal() {
     for downgraded in [true, false] {
-        let mut note = Note::new();
-        let write_folder = note.share(&note.folder.created.clone(), "write");
-        let write_proj = note.at(&write_folder);
-        let next_proj = if downgraded {
-            let read_folder = note.share(&write_folder, "read");
-            note.at(&read_folder)
-        } else {
-            write_proj.clone()
-        };
-        let mut blobs = MemoryBlobStore::new();
+        let (mut note, write_proj, read_proj, mut blobs) =
+            unfailed_attachment_note(b"own-bytes", b"remote-bytes");
+        let next_proj = if downgraded { &read_proj } else { &write_proj };
         let local_id = note.device.local_id;
-        replace_loro_slots(
-            &mut note.device.storage,
-            local_id,
-            &[("slot-own", b"own-bytes"), ("slot-remote", b"remote-bytes")],
-        );
-        seed_unfailed_pending_attachment(
-            &mut note.device.storage,
-            &mut blobs,
-            local_id,
-            "slot-own",
-            b"own-bytes",
-        );
 
-        let out = run_note_attach(&mut note, &mut blobs, &[&write_proj, &next_proj], true);
+        let out = run_note_attach(&mut note, &mut blobs, &[&write_proj, next_proj], true);
         assert_eq!(out.init_posts, 1, "downgraded={downgraded}");
         assert_eq!(out.proj_reads, 2, "downgraded={downgraded}");
         assert!(
