@@ -9,48 +9,44 @@ import { readFile } from "node:fs/promises";
 
 export const FORMAL_VERIFICATION_SCHEMA_VERSION = 1 as const;
 
-export interface TlaSurface {
-  /** `.tla` modules under `formal/`. */
-  readonly specs: number;
-  /** Non-blank lines across those modules. */
-  readonly lines: number;
-  /** Entries in `protocol-models.txt`, the models `check:protocol-models` runs. */
-  readonly registeredModels: number;
-  /** Entries in `protocol-negative-control-durations.txt`. */
-  readonly negativeControls: number;
-  /** Sum of recorded TLC seconds in `protocol-model-durations.txt`. */
-  readonly modelCheckSeconds: number;
-  /** Sum of recorded TLC seconds in `protocol-negative-control-durations.txt`. */
-  readonly negativeControlSeconds: number;
-  /** Rows of `| Model action | Production … |` abstraction-map tables. */
-  readonly abstractionMapRows: number;
-}
+/**
+ * Per-layer counts. TLA+: `.tla` modules under `formal/` and their non-blank
+ * lines, `protocol-models.txt` entries, negative controls and the TLC seconds
+ * recorded in the two `protocol-*-durations.txt` ledgers, and abstraction-map
+ * table rows. Lean: `.lean` files and non-blank lines, `theorem` and `lemma`
+ * declarations, vector fixtures and their cases. Rust: `#[kani::proof]`
+ * harnesses, `bolero::check!()` targets, `.hex` corpus files and seeds.
+ */
+const TLA_KEYS = [
+  "specs",
+  "lines",
+  "registeredModels",
+  "negativeControls",
+  "modelCheckSeconds",
+  "negativeControlSeconds",
+  "abstractionMapRows",
+] as const;
+const LEAN_KEYS = [
+  "files",
+  "lines",
+  "theorems",
+  "lemmas",
+  "vectorFiles",
+  "vectorCases",
+] as const;
+const RUST_KEYS = [
+  "kaniProofs",
+  "boleroTargets",
+  "seedFiles",
+  "seedCases",
+] as const;
+const DAY_KEYS = ["date", "revision", "tla", "lean", "rust"] as const;
+const ROOT_KEYS = ["schemaVersion", "generatedAt", "days"] as const;
 
-export interface LeanSurface {
-  /** `.lean` files under `formal/` (Lake build output excluded). */
-  readonly files: number;
-  /** Non-blank lines across those files. */
-  readonly lines: number;
-  /** `theorem` declarations (including `private` and `protected`). */
-  readonly theorems: number;
-  /** `lemma` declarations. */
-  readonly lemmas: number;
-  /** Committed proof-vector fixtures (`formal/**\/vectors/*.json`). */
-  readonly vectorFiles: number;
-  /** Cases across every top-level array in those fixtures. */
-  readonly vectorCases: number;
-}
-
-export interface RustFormalSurface {
-  /** `#[kani::proof]` harnesses under `packages/core/crates/`. */
-  readonly kaniProofs: number;
-  /** `bolero::check!()` fuzz targets under `packages/core/crates/`. */
-  readonly boleroTargets: number;
-  /** Committed `.hex` seed corpus files. */
-  readonly seedFiles: number;
-  /** Seeds across those files (non-blank, non-comment lines). */
-  readonly seedCases: number;
-}
+type Counts<K extends string> = { readonly [P in K]: number };
+export type TlaSurface = Counts<(typeof TLA_KEYS)[number]>;
+export type LeanSurface = Counts<(typeof LEAN_KEYS)[number]>;
+export type RustFormalSurface = Counts<(typeof RUST_KEYS)[number]>;
 
 export interface FormalSurface {
   readonly tla: TlaSurface;
@@ -68,32 +64,6 @@ export interface FormalVerificationHistory {
   readonly generatedAt: string;
   readonly days: readonly FormalVerificationDay[];
 }
-
-const TLA_KEYS: readonly (keyof TlaSurface)[] = [
-  "specs",
-  "lines",
-  "registeredModels",
-  "negativeControls",
-  "modelCheckSeconds",
-  "negativeControlSeconds",
-  "abstractionMapRows",
-];
-const LEAN_KEYS: readonly (keyof LeanSurface)[] = [
-  "files",
-  "lines",
-  "theorems",
-  "lemmas",
-  "vectorFiles",
-  "vectorCases",
-];
-const RUST_KEYS: readonly (keyof RustFormalSurface)[] = [
-  "kaniProofs",
-  "boleroTargets",
-  "seedFiles",
-  "seedCases",
-];
-const DAY_KEYS = ["date", "revision", "tla", "lean", "rust"] as const;
-const ROOT_KEYS = ["schemaVersion", "generatedAt", "days"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -115,56 +85,29 @@ function requireExactKeys(
   return value;
 }
 
-function requireCount(value: unknown, path: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`Expected non-negative integer at ${path}`);
-  }
-  return value;
+function isCount(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Reads `keys` from an object that holds exactly those count keys. */
-function countReader<K extends string>(
+function hasCounts<K extends string>(
+  record: Record<string, unknown>,
+  keys: readonly K[],
+): record is Record<string, unknown> & Counts<K> {
+  return keys.every((key) => isCount(record[key]));
+}
+
+/** An object holding exactly `keys`, each a non-negative integer. */
+function parseCounts<K extends string>(
   value: unknown,
   keys: readonly K[],
   path: string,
-): (key: K) => number {
+): Counts<K> {
   const record = requireExactKeys(value, keys, path);
-  return (key) => requireCount(record[key], `${path}.${key}`);
-}
-
-function parseTla(value: unknown, path: string): TlaSurface {
-  const count = countReader(value, TLA_KEYS, path);
-  return {
-    specs: count("specs"),
-    lines: count("lines"),
-    registeredModels: count("registeredModels"),
-    negativeControls: count("negativeControls"),
-    modelCheckSeconds: count("modelCheckSeconds"),
-    negativeControlSeconds: count("negativeControlSeconds"),
-    abstractionMapRows: count("abstractionMapRows"),
-  };
-}
-
-function parseLean(value: unknown, path: string): LeanSurface {
-  const count = countReader(value, LEAN_KEYS, path);
-  return {
-    files: count("files"),
-    lines: count("lines"),
-    theorems: count("theorems"),
-    lemmas: count("lemmas"),
-    vectorFiles: count("vectorFiles"),
-    vectorCases: count("vectorCases"),
-  };
-}
-
-function parseRust(value: unknown, path: string): RustFormalSurface {
-  const count = countReader(value, RUST_KEYS, path);
-  return {
-    kaniProofs: count("kaniProofs"),
-    boleroTargets: count("boleroTargets"),
-    seedFiles: count("seedFiles"),
-    seedCases: count("seedCases"),
-  };
+  if (!hasCounts(record, keys)) {
+    const bad = keys.find((key) => !isCount(record[key]));
+    throw new Error(`Expected non-negative integer at ${path}.${bad}`);
+  }
+  return record;
 }
 
 function parseDay(value: unknown, index: number): FormalVerificationDay {
@@ -183,9 +126,9 @@ function parseDay(value: unknown, index: number): FormalVerificationDay {
   return {
     date,
     revision,
-    tla: parseTla(tla, `${path}.tla`),
-    lean: parseLean(lean, `${path}.lean`),
-    rust: parseRust(rust, `${path}.rust`),
+    tla: parseCounts(tla, TLA_KEYS, `${path}.tla`),
+    lean: parseCounts(lean, LEAN_KEYS, `${path}.lean`),
+    rust: parseCounts(rust, RUST_KEYS, `${path}.rust`),
   };
 }
 

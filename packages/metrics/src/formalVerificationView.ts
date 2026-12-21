@@ -63,34 +63,37 @@ function formatSeconds(seconds: number): string {
 
 function renderKpis(latest: FormalVerificationDay): string {
   const { tla, lean, rust } = latest;
-  return [
-    `<div class="kpi-grid">`,
-    kpiCard({
-      dim: "TLA+",
-      label: "Registered TLC models",
-      value: formatNumber(tla.registeredModels),
-      sub: `${formatNumber(tla.specs)} modules · ${formatNumber(tla.negativeControls)} negative controls`,
-    }),
-    kpiCard({
-      dim: "Lean 4",
-      label: "Machine-checked theorems",
-      value: formatNumber(lean.theorems + lean.lemmas),
-      sub: `${formatNumber(lean.files)} files · ${formatNumber(lean.vectorCases)} proof vector cases`,
-    }),
-    kpiCard({
-      dim: "Rust",
-      label: "Kani proof harnesses",
-      value: formatNumber(rust.kaniProofs),
-      sub: `${formatNumber(rust.boleroTargets)} Bolero targets · ${formatNumber(rust.seedCases)} corpus seeds`,
-    }),
-    kpiCard({
-      dim: "TLC budget",
-      label: "Recorded model-check time",
-      value: formatSeconds(tla.modelCheckSeconds),
-      sub: `plus ${formatSeconds(tla.negativeControlSeconds)} of negative controls`,
-    }),
-    `</div>`,
-  ].join("\n");
+  const n = formatNumber;
+  const cards: readonly [string, string, string, string][] = [
+    [
+      "TLA+",
+      "Registered TLC models",
+      n(tla.registeredModels),
+      `${n(tla.specs)} modules · ${n(tla.negativeControls)} negative controls`,
+    ],
+    [
+      "Lean 4",
+      "Machine-checked theorems",
+      n(lean.theorems + lean.lemmas),
+      `${n(lean.files)} files · ${n(lean.vectorCases)} proof vector cases`,
+    ],
+    [
+      "Rust",
+      "Kani proof harnesses",
+      n(rust.kaniProofs),
+      `${n(rust.boleroTargets)} Bolero targets · ${n(rust.seedCases)} corpus seeds`,
+    ],
+    [
+      "TLC budget",
+      "Recorded model-check time",
+      formatSeconds(tla.modelCheckSeconds),
+      `plus ${formatSeconds(tla.negativeControlSeconds)} of negative controls`,
+    ],
+  ];
+  const html = cards.map(([dim, label, value, sub]) =>
+    kpiCard({ dim, label, value, sub }),
+  );
+  return [`<div class="kpi-grid">`, ...html, `</div>`].join("\n");
 }
 
 function surfaceTip(day: FormalVerificationDay): string {
@@ -124,6 +127,15 @@ function renderSurfaceHitPoints(
     .join("");
 }
 
+function axisText(
+  x: number,
+  y: number,
+  anchor: "start" | "end",
+  text: string,
+): string {
+  return `<text x="${x}" y="${y}" text-anchor="${anchor}" class="svg-axis">${escapeHtml(text)}</text>`;
+}
+
 function renderSurfaceChart(days: readonly FormalVerificationDay[]): string {
   const maxValue =
     Math.max(
@@ -146,14 +158,15 @@ function renderSurfaceChart(days: readonly FormalVerificationDay[]): string {
   const first = days[0]?.date ?? "";
   const last = days.at(-1)?.date ?? "";
   const baseY = (CHART_HEIGHT - PAD_BOTTOM).toFixed(1);
+  const right = CHART_WIDTH - PAD_X;
   return [
     `<svg class="cb-svg" id="formal-chart-surface" viewBox="0 0 ${CHART_WIDTH} ${CHART_HEIGHT}" role="img" aria-label="Formal verification surface over time">`,
     `<line x1="${PAD_X}" y1="${baseY}" x2="${CHART_WIDTH - PAD_X}" y2="${baseY}" stroke="var(--line)" />`,
     paths,
     `<g>${renderSurfaceHitPoints(days, maxValue)}</g>`,
-    `<text x="${PAD_X}" y="${CHART_HEIGHT - 6}" class="svg-axis">${escapeHtml(formatIsoDate(first))}</text>`,
-    `<text x="${CHART_WIDTH - PAD_X}" y="${CHART_HEIGHT - 6}" text-anchor="end" class="svg-axis">${escapeHtml(formatIsoDate(last))}</text>`,
-    `<text x="${CHART_WIDTH - PAD_X}" y="${PAD_TOP - 4}" text-anchor="end" class="svg-axis">${escapeHtml(formatNumber(Math.round(maxValue)))}</text>`,
+    axisText(PAD_X, CHART_HEIGHT - 6, "start", formatIsoDate(first)),
+    axisText(right, CHART_HEIGHT - 6, "end", formatIsoDate(last)),
+    axisText(right, PAD_TOP - 4, "end", formatNumber(Math.round(maxValue))),
     "</svg>",
   ].join("");
 }
@@ -182,100 +195,51 @@ function renderBudgetChart(days: readonly FormalVerificationDay[]): string {
   return `<section class="panel"><div class="panel-head"><div><h3>TLC runtime budget</h3><p class="muted">Seconds recorded for each registered model and negative control in <code>formal/tla/protocol-*-durations.txt</code>, summed per commit day.</p></div>${renderCodebaseSeriesKey(labels)}</div>${chart}</section>`;
 }
 
-interface InventoryRow {
-  readonly layer: string;
-  readonly measure: string;
-  readonly value: number;
-  readonly source: string;
-}
+/** `[layer, measure, count, source]` rows of the latest inventory. */
+type InventoryRow = readonly [string, string, number, string];
 
-function inventoryRows(day: FormalVerificationDay): InventoryRow[] {
+function inventoryRows(day: FormalVerificationDay): readonly InventoryRow[] {
   const { tla, lean, rust } = day;
-  const tlaSource = "formal/tla/";
-  const leanSource = "formal/lean/";
-  const rustSource = "packages/core/crates/tearleads-fuzz/";
+  const tlaDir = "formal/tla/";
+  const leanDir = "formal/lean/";
+  const crates = "packages/core/crates/";
   return [
-    { layer: "TLA+", measure: "Modules", value: tla.specs, source: tlaSource },
-    {
-      layer: "TLA+",
-      measure: "Non-blank lines",
-      value: tla.lines,
-      source: tlaSource,
-    },
-    {
-      layer: "TLA+",
-      measure: "Registered models",
-      value: tla.registeredModels,
-      source: "protocol-models.txt",
-    },
-    {
-      layer: "TLA+",
-      measure: "Negative controls",
-      value: tla.negativeControls,
-      source: "protocol-negative-control-durations.txt",
-    },
-    {
-      layer: "TLA+",
-      measure: "Abstraction-map rows",
-      value: tla.abstractionMapRows,
-      source: tlaSource,
-    },
-    {
-      layer: "Lean 4",
-      measure: "Files",
-      value: lean.files,
-      source: leanSource,
-    },
-    {
-      layer: "Lean 4",
-      measure: "Non-blank lines",
-      value: lean.lines,
-      source: leanSource,
-    },
-    {
-      layer: "Lean 4",
-      measure: "Theorems",
-      value: lean.theorems,
-      source: leanSource,
-    },
-    {
-      layer: "Lean 4",
-      measure: "Lemmas",
-      value: lean.lemmas,
-      source: leanSource,
-    },
-    {
-      layer: "Lean 4",
-      measure: "Proof vector cases",
-      value: lean.vectorCases,
-      source: `${leanSource}vectors/ (${lean.vectorFiles} files)`,
-    },
-    {
-      layer: "Rust",
-      measure: "Kani proof harnesses",
-      value: rust.kaniProofs,
-      source: rustSource,
-    },
-    {
-      layer: "Rust",
-      measure: "Bolero fuzz targets",
-      value: rust.boleroTargets,
-      source: rustSource,
-    },
-    {
-      layer: "Rust",
-      measure: "Seed corpus seeds",
-      value: rust.seedCases,
-      source: `${rustSource}seeds/ (${rust.seedFiles} files)`,
-    },
+    ["TLA+", "Modules", tla.specs, tlaDir],
+    ["TLA+", "Non-blank lines", tla.lines, tlaDir],
+    ["TLA+", "Registered models", tla.registeredModels, "protocol-models.txt"],
+    [
+      "TLA+",
+      "Negative controls",
+      tla.negativeControls,
+      "protocol-negative-control-durations.txt",
+    ],
+    ["TLA+", "Abstraction-map rows", tla.abstractionMapRows, tlaDir],
+    ["Lean 4", "Files", lean.files, leanDir],
+    ["Lean 4", "Non-blank lines", lean.lines, leanDir],
+    ["Lean 4", "Theorems", lean.theorems, leanDir],
+    ["Lean 4", "Lemmas", lean.lemmas, leanDir],
+    [
+      "Lean 4",
+      "Proof vector cases",
+      lean.vectorCases,
+      `${leanDir}vectors/ (${lean.vectorFiles} files)`,
+    ],
+    ["Rust", "Kani proof harnesses", rust.kaniProofs, crates],
+    ["Rust", "Bolero fuzz targets", rust.boleroTargets, crates],
+    [
+      "Rust",
+      "Seed corpus seeds",
+      rust.seedCases,
+      `${crates} (${rust.seedFiles} .hex files)`,
+    ],
   ];
 }
 
 function renderInventory(day: FormalVerificationDay): string {
   const rows = inventoryRows(day)
     .map(
-      (row) =>
-        `<tr><td>${escapeHtml(row.layer)}</td><td>${escapeHtml(row.measure)}</td><td class="num">${escapeHtml(formatNumber(row.value))}</td><td><code>${escapeHtml(row.source)}</code></td></tr>`,
+      ([layer, measure, value, source]) =>
+        `<tr><td>${escapeHtml(layer)}</td><td>${escapeHtml(measure)}</td><td class="num">${escapeHtml(formatNumber(value))}</td><td><code>${escapeHtml(source)}</code></td></tr>`,
     )
     .join("\n");
   return `<section class="panel" id="formal-inventory"><div class="panel-head"><div><h3>Layer inventory</h3><p class="muted">Latest commit day, <a href="${GITHUB_REPO_URL}/commit/${escapeHtml(day.revision)}">${escapeHtml(formatIsoDate(day.date))}</a>.</p></div></div><div class="scroll-box"><table class="data-table"><thead><tr><th>Layer</th><th>Measure</th><th class="num">Count</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;

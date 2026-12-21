@@ -136,80 +136,82 @@ function registryFile(
   return "";
 }
 
+/** Files under `root` with `extension`. */
+function filesIn(
+  files: readonly FormalSourceFile[],
+  root: string,
+  extension: string,
+): FormalSourceFile[] {
+  return files.filter(
+    (file) => file.path.startsWith(root) && file.path.endsWith(extension),
+  );
+}
+
+/** Sum of `count` over each file's content. */
+function sumOver(
+  files: readonly FormalSourceFile[],
+  count: (content: string) => number,
+): number {
+  return files.reduce((sum, file) => sum + count(file.content), 0);
+}
+
+function matching(pattern: RegExp): (content: string) => number {
+  return (content) => countMatching(content, pattern);
+}
+
 function inspectTla(
   files: readonly FormalSourceFile[],
   byPath: ReadonlyMap<string, string>,
 ): TlaSurface {
-  const specs = files.filter(
-    (file) => file.path.startsWith(FORMAL_ROOT) && file.path.endsWith(".tla"),
-  );
-  const docs = files.filter(
-    (file) => file.path.startsWith(FORMAL_ROOT) && file.path.endsWith(".md"),
-  );
+  const specs = filesIn(files, FORMAL_ROOT, ".tla");
   const models = summarizeDurations(registryFile(byPath, MODEL_DURATIONS));
   const controls = summarizeDurations(registryFile(byPath, CONTROL_DURATIONS));
   return {
     specs: specs.length,
-    lines: specs.reduce((sum, file) => sum + nonBlankLines(file.content), 0),
+    lines: sumOver(specs, nonBlankLines),
     registeredModels: entryLines(registryFile(byPath, MODELS_REGISTRY)).length,
     negativeControls: controls.entries,
     modelCheckSeconds: models.seconds,
     negativeControlSeconds: controls.seconds,
-    abstractionMapRows: docs.reduce(
-      (sum, file) => sum + countAbstractionMapRows(file.content),
-      0,
+    abstractionMapRows: sumOver(
+      filesIn(files, FORMAL_ROOT, ".md"),
+      countAbstractionMapRows,
     ),
   };
 }
 
+/** Lean source without `/- … -/` block comments and docstrings. */
+function withoutBlockComments(content: string): string {
+  return content.replace(/\/-[\s\S]*?-\//gu, "");
+}
+
+function declarations(pattern: RegExp): (content: string) => number {
+  return (content) => countMatching(withoutBlockComments(content), pattern);
+}
+
 function inspectLean(files: readonly FormalSourceFile[]): LeanSurface {
-  const sources = files.filter(
-    (file) =>
-      file.path.startsWith(FORMAL_ROOT) &&
-      file.path.endsWith(".lean") &&
-      !isLakeOutput(file.path),
+  const sources = filesIn(files, FORMAL_ROOT, ".lean").filter(
+    (file) => !isLakeOutput(file.path),
   );
   const vectors = files.filter((file) => VECTOR_PATTERN.test(file.path));
   return {
     files: sources.length,
-    lines: sources.reduce((sum, file) => sum + nonBlankLines(file.content), 0),
-    theorems: sources.reduce(
-      (sum, file) => sum + countMatching(file.content, THEOREM_PATTERN),
-      0,
-    ),
-    lemmas: sources.reduce(
-      (sum, file) => sum + countMatching(file.content, LEMMA_PATTERN),
-      0,
-    ),
+    lines: sumOver(sources, nonBlankLines),
+    theorems: sumOver(sources, declarations(THEOREM_PATTERN)),
+    lemmas: sumOver(sources, declarations(LEMMA_PATTERN)),
     vectorFiles: vectors.length,
-    vectorCases: vectors.reduce(
-      (sum, file) => sum + countVectorCases(file.content),
-      0,
-    ),
+    vectorCases: sumOver(vectors, countVectorCases),
   };
 }
 
 function inspectRust(files: readonly FormalSourceFile[]): RustFormalSurface {
-  const rust = files.filter(
-    (file) => file.path.startsWith(CRATES_ROOT) && file.path.endsWith(".rs"),
-  );
-  const seeds = files.filter(
-    (file) => file.path.startsWith(CRATES_ROOT) && file.path.endsWith(".hex"),
-  );
+  const rust = filesIn(files, CRATES_ROOT, ".rs");
+  const seeds = filesIn(files, CRATES_ROOT, ".hex");
   return {
-    kaniProofs: rust.reduce(
-      (sum, file) => sum + countMatching(file.content, KANI_PATTERN),
-      0,
-    ),
-    boleroTargets: rust.reduce(
-      (sum, file) => sum + countMatching(file.content, BOLERO_PATTERN),
-      0,
-    ),
+    kaniProofs: sumOver(rust, matching(KANI_PATTERN)),
+    boleroTargets: sumOver(rust, matching(BOLERO_PATTERN)),
     seedFiles: seeds.length,
-    seedCases: seeds.reduce(
-      (sum, file) => sum + entryLines(file.content).length,
-      0,
-    ),
+    seedCases: sumOver(seeds, (content) => entryLines(content).length),
   };
 }
 

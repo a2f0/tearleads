@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -142,8 +143,11 @@ describe("formal verification history", () => {
     ]);
   });
 
-  test("the committed backfill parses and covers every commit day from 2026-03-21", async () => {
+  test("the committed backfill parses, keeps one row per day, and covers every commit day from 2026-03-21", async () => {
     const history = await loadFormalVerificationHistory(dataPath);
+    expect(formatFormalVerificationHistory(history)).toBe(
+      await readFile(dataPath, "utf8"),
+    );
     expect(history.days[0]?.date).toBe("2026-03-21");
     const latest = history.days.at(-1);
     expect(latest?.tla.registeredModels).toBeGreaterThan(0);
@@ -196,56 +200,40 @@ describe("formal surface inspection", () => {
   });
 
   test("counts each layer and prefers the formal/tla registries", () => {
-    const surface = inspectFormalSurface([
-      {
-        path: "formal/tla/a/A.tla",
-        content: "---- MODULE A ----\n\nInit == 1\n",
-      },
-      { path: "formal/a/Old.tla", content: "x\n" },
-      {
-        path: "formal/tla/protocol-models.txt",
-        content: "# c\nA|A.cfg\nB|B.cfg\n",
-      },
-      { path: "formal/protocol-models.txt", content: "A|A.cfg\n" },
-      {
-        path: "formal/tla/protocol-model-durations.txt",
-        content: "# c\n12 A|A.cfg\n3 B|B.cfg\n",
-      },
-      {
-        path: "formal/tla/protocol-negative-control-durations.txt",
-        content: "5 neg-a\n",
-      },
-      {
-        path: "formal/tla/a/A.md",
-        content:
-          "| Model action | Production seam |\n| --- | --- |\n| `Init` | `init` |\n",
-      },
-      {
-        path: "formal/lean/T.lean",
-        content:
-          "theorem t1 : True := trivial\nprivate theorem t2 : True := trivial\n@[simp] theorem t3 : True := trivial\nlemma l1 : True := trivial\n-- theorem in comment\n",
-      },
-      {
-        path: "formal/lean/.lake/build/X.lean",
-        content: "theorem hidden : True := trivial\n",
-      },
-      { path: "formal/lean/vectors/v.json", content: '{"cases":[1,2]}' },
-      {
-        path: "packages/core/crates/tearleads-fuzz/src/k.rs",
-        content: [
-          "//! `#[kani::proof]` and bolero::check!() in docs",
-          "#[kani::proof]",
-          "fn p() {}",
-          "    bolero::check!().for_each(|_| {});",
-          '    let s = "bolero::check!() calls";',
-        ].join("\n"),
-      },
-      {
-        path: "packages/core/crates/tearleads-fuzz/seeds/s.hex",
-        content: "# target\n# empty\nempty\nabcd\n\n",
-      },
-      { path: "packages/api/src/x.tla", content: "ignored\n" },
-    ]);
+    const fixture: Record<string, string> = {
+      "formal/tla/a/A.tla": "---- MODULE A ----\n\nInit == 1\n",
+      "formal/a/Old.tla": "x\n",
+      "formal/tla/protocol-models.txt": "# c\nA|A.cfg\nB|B.cfg\n",
+      "formal/protocol-models.txt": "A|A.cfg\n",
+      "formal/tla/protocol-model-durations.txt": "# c\n12 A|A.cfg\n3 B|B.cfg\n",
+      "formal/tla/protocol-negative-control-durations.txt": "5 neg-a\n",
+      "formal/tla/a/A.md":
+        "| Model action | Production seam |\n| --- | --- |\n| `Init` | `init` |\n",
+      "formal/lean/T.lean": [
+        "theorem t1 : True := trivial",
+        "private theorem t2 : True := trivial",
+        "@[simp] theorem t3 : True := trivial",
+        "lemma l1 : True := trivial",
+        "/-- A docstring.",
+        "theorem inside a block comment -/",
+        "-- theorem in a line comment",
+      ].join("\n"),
+      "formal/lean/.lake/build/X.lean": "theorem hidden : True := trivial\n",
+      "formal/lean/vectors/v.json": '{"cases":[1,2]}',
+      "packages/core/crates/tearleads-fuzz/src/k.rs": [
+        "//! `#[kani::proof]` and bolero::check!() in docs",
+        "#[kani::proof]",
+        "fn p() {}",
+        "    bolero::check!().for_each(|_| {});",
+        '    let s = "bolero::check!() calls";',
+      ].join("\n"),
+      "packages/core/crates/tearleads-fuzz/seeds/s.hex":
+        "# target\n# empty\nempty\nabcd\n\n",
+      "packages/api/src/x.tla": "ignored\n",
+    };
+    const surface = inspectFormalSurface(
+      Object.entries(fixture).map(([path, content]) => ({ path, content })),
+    );
     expect(surface).toEqual({
       tla: {
         specs: 2,
@@ -258,7 +246,7 @@ describe("formal surface inspection", () => {
       },
       lean: {
         files: 1,
-        lines: 5,
+        lines: 7,
         theorems: 3,
         lemmas: 1,
         vectorFiles: 1,
