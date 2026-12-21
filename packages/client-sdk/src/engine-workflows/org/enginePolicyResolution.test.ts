@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import type { EngineClient } from "../../engine";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
+import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import * as remoteWorkflow from "../engineRemoteWorkflow";
 import { resolveEngineOrganizationMembersHead } from "./engineOrgMembersHead";
@@ -200,12 +201,10 @@ test("loadOrgAndAdminsBundles verifies policies without pre-importing directory 
   expect(env.targetCache.size).toBe(0);
 });
 
-test("resolveEngineOrganizationMembersHead verifies org history without pre-importing directory users", async () => {
-  const orgOps: CapturedOrgOp[] = [];
-  const authOps: Array<Record<string, unknown>> = [];
+function stubOrgPolicyAndDescriptor(onOrgOp: (op: CapturedOrgOp) => void) {
   spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
     async (_client, input) => {
-      orgOps.push(input as CapturedOrgOp);
+      onOrgOp(input as CapturedOrgOp);
       return {
         currentBundle: makeBundle("organization", ORG_ID, STATE_HASH_ORG),
         externalAuthority: { currentHead: {}, states: [] },
@@ -220,12 +219,6 @@ test("resolveEngineOrganizationMembersHead verifies org history without pre-impo
           version: 1,
         },
       };
-    },
-  );
-  spyOn(remoteWorkflow, "runEngineRemoteAuthWorkflow").mockImplementation(
-    async (_client, input) => {
-      authOps.push(input as Record<string, unknown>);
-      return {};
     },
   );
   spyOn(policyMetadata, "parseEngineOrgAuthorityDescriptor").mockReturnValue({
@@ -244,27 +237,21 @@ test("resolveEngineOrganizationMembersHead verifies org history without pre-impo
     organizationId: ORG_ID,
     version: 2,
   });
+}
 
-  const tearleads = {
-    identity: { signingFingerprint: "fp-alice", signingKeyPair: null },
-    runtime: {
-      input: () => ({
-        crypto: {
-          signingFingerprint: "fp-alice",
-          signingKeyPair: { signingPublicKey: new Uint8Array([1, 2, 3]) },
-        },
-      }),
-    },
-  } as unknown as Tearleads;
-
-  const head = await resolveEngineOrganizationMembersHead({
+function makeMembersHeadInput(
+  client: EngineClient,
+  directoryUsers: ReadonlyArray<{
+    readonly signingKeyFingerprint: string;
+    readonly userId: string;
+  }> = [],
+) {
+  return {
     apiBaseUrl: "https://api.tearleads.test",
-    client: {} as EngineClient,
+    client,
     organizationId: ORG_ID,
     readModel: {
-      directoryUsers: [
-        { signingKeyFingerprint: "fp-invented-eve", userId: "user-eve" },
-      ],
+      directoryUsers,
       groups: [],
       state: { organizationStateHash: STATE_HASH_ORG },
     } as unknown as Parameters<
@@ -277,11 +264,167 @@ test("resolveEngineOrganizationMembersHead verifies org history without pre-impo
     } as unknown as Parameters<
       typeof resolveEngineOrganizationMembersHead
     >[0]["signer"],
-    tearleads,
+    tearleads: {
+      identity: { signingFingerprint: "fp-alice", signingKeyPair: null },
+      network: { online: true },
+      runtime: {
+        input: () => ({
+          crypto: {
+            signingFingerprint: "fp-alice",
+            signingKeyPair: { signingPublicKey: new Uint8Array([1, 2, 3]) },
+          },
+        }),
+      },
+    } as unknown as Tearleads,
     userId: "user-alice",
-  });
+  };
+}
+
+test("resolveEngineOrganizationMembersHead verifies org history without pre-importing directory users", async () => {
+  const orgOps: CapturedOrgOp[] = [];
+  const authOps: Array<Record<string, unknown>> = [];
+  stubOrgPolicyAndDescriptor((op) => orgOps.push(op));
+  spyOn(remoteWorkflow, "runEngineRemoteAuthWorkflow").mockImplementation(
+    async (_client, input) => {
+      authOps.push(input as Record<string, unknown>);
+      return {};
+    },
+  );
+
+  const client = {
+    dispatch: async () => ({
+      kind: "syncStatus",
+      status: { authenticated: false, lifecycle: "idle" },
+    }),
+    onSyncStatus: () => () => {},
+  } as unknown as EngineClient;
+
+  const head = await resolveEngineOrganizationMembersHead(
+    makeMembersHeadInput(client, [
+      { signingKeyFingerprint: "fp-invented-eve", userId: "user-eve" },
+    ]),
+  );
 
   expect(head?.stateHash).toBe(STATE_HASH_MEMBERS);
   expect(orgOps.map((op) => op.operation)).toEqual(["loadPolicyHistory"]);
   expect(authOps).toEqual([]);
+});
+
+test("resolveEngineOrganizationMembersHead waits for claimed metadata root verification before reading org policy", async () => {
+  const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
+    organizationId: ORG_ID,
+  });
+  const events: string[] = [];
+  let verified = false;
+  let listener: ((status: EngineWasmSyncStatus) => void) | null = null;
+  let statusCalls = 0;
+
+  const makeStatus = (busy: boolean): EngineWasmSyncStatus =>
+    ({
+      authenticated: true,
+      discoveryHttpInFlight: false,
+      lifecycle: "active",
+      pendingDocumentSyncs: busy ? ["meta-doc"] : [],
+      pendingHttpRequestId: busy ? 7 : null,
+      rootRefreshInProgress: false,
+      sessionStanding: "ok",
+    }) as unknown as EngineWasmSyncStatus;
+
+  const client = {
+    dispatch: mock(async (command: { readonly method: string }) => {
+      if (command.method === "syncStatus") {
+        statusCalls += 1;
+        if (statusCalls === 2) {
+          queueMicrotask(() => {
+            verified = true;
+            events.push("metadata-verified");
+            listener?.(makeStatus(false));
+          });
+        }
+        return { kind: "syncStatus", status: makeStatus(!verified) };
+      }
+      if (command.method === "listContainers") {
+        return {
+          containers: [
+            {
+              ...(verified ? {} : { claimedSystemSlot: metadataSlot }),
+              id: "meta-root-1",
+              organizationId: ORG_ID,
+              systemSlot: metadataSlot,
+            },
+          ],
+          kind: "containers",
+        };
+      }
+      throw new Error(`unexpected dispatch ${command.method}`);
+    }),
+    onSyncStatus: (cb: (status: EngineWasmSyncStatus) => void) => {
+      listener = cb;
+      return () => {
+        if (listener === cb) listener = null;
+      };
+    },
+  } as unknown as EngineClient;
+
+  stubOrgPolicyAndDescriptor((op) => events.push(`org:${op.operation}`));
+
+  const head = await resolveEngineOrganizationMembersHead(
+    makeMembersHeadInput(client),
+  );
+
+  expect(head?.stateHash).toBe(STATE_HASH_MEMBERS);
+  expect(events).toEqual(["metadata-verified", "org:loadPolicyHistory"]);
+});
+
+test("resolveEngineOrganizationMembersHead stops cleanly after one syncNow nudge when claimed metadata stays refused", async () => {
+  const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
+    organizationId: ORG_ID,
+  });
+  const methods: string[] = [];
+  const quietStatus = {
+    authenticated: true,
+    discoveryHttpInFlight: false,
+    lifecycle: "active",
+    pendingDocumentSyncs: [],
+    pendingHttpRequestId: null,
+    rootRefreshInProgress: false,
+    sessionStanding: "ok",
+  } as unknown as EngineWasmSyncStatus;
+
+  const client = {
+    dispatch: mock(async (command: { readonly method: string }) => {
+      methods.push(command.method);
+      if (command.method === "syncStatus") {
+        return { kind: "syncStatus", status: quietStatus };
+      }
+      if (command.method === "listContainers") {
+        return {
+          containers: [
+            {
+              claimedSystemSlot: metadataSlot,
+              id: "meta-root-1",
+              organizationId: ORG_ID,
+              systemSlot: metadataSlot,
+            },
+          ],
+          kind: "containers",
+        };
+      }
+      if (command.method === "syncNow") {
+        return { kind: "syncStatus", status: quietStatus };
+      }
+      throw new Error(`unexpected dispatch ${command.method}`);
+    }),
+    onSyncStatus: () => () => {},
+  } as unknown as EngineClient;
+
+  stubOrgPolicyAndDescriptor((op) => methods.push(`org:${op.operation}`));
+
+  const head = await resolveEngineOrganizationMembersHead(
+    makeMembersHeadInput(client),
+  );
+
+  expect(head?.stateHash).toBe(STATE_HASH_MEMBERS);
+  expect(methods.filter((m) => m === "syncNow")).toHaveLength(1);
+  expect(methods.at(-1)).toBe("org:loadPolicyHistory");
 });
