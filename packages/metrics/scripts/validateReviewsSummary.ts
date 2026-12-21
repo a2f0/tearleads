@@ -1,6 +1,6 @@
 /**
  * Preflight CLI that validates an external public reviews summary against the
- * closed v1 schema and enforces `REVIEWS_SUMMARY_MAX_AGE_HOURS` on
+ * closed schema (version 1 or 2) and enforces `REVIEWS_SUMMARY_MAX_AGE_HOURS` on
  * `generatedAt`. Uses only Node built-ins + local TypeScript so it can run
  * before workspace preparation or Terraform applies.
  */

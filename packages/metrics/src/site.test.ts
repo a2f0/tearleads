@@ -8,6 +8,7 @@ import {
   loadCodebaseLinesHistory,
 } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
+import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { loadRustCoreBenchmarks } from "./rustCore";
@@ -61,6 +62,14 @@ describe("renderSite", () => {
       epochs.checkpoints.length,
     );
     expect(html).toContain('id="codebase-data"');
+    expect(html).toContain('id="cb-languages-over-time"');
+    expect(html).toContain('id="cb-chart-languages"');
+    expect(html.match(/<h3>Wire waste breakdown<\/h3>/g)).toHaveLength(
+      epochs.epochs.length + 1,
+    );
+    expect(html.match(/<h3>Top API DB hotspots over time<\/h3>/g)).toHaveLength(
+      epochs.epochs.length + 1,
+    );
     expect(html).toContain('id="cb-cleanup-passes"');
     expect(html).toContain("https://github.com/a2f0/tearleads/pull/2080");
     const latestApiDay = apiSurface.days.at(-1);
@@ -183,8 +192,10 @@ describe("renderSite", () => {
       cleanupPasses: [],
     });
     const keys = html.match(/<ul class="cb-key">.*?<\/ul>/g) ?? [];
-    expect(keys).toHaveLength(2);
-    const [linesKey, filesKey] = keys;
+    expect(keys).toHaveLength(3);
+    const [linesKey, filesKey, languagesKey] = keys;
+    expect(languagesKey).toContain('fill="#3178c6"');
+    expect(languagesKey).toContain("TypeScript 100.0%");
     expect(linesKey).toMatch(
       /stroke="var\(--accent\)"[^>]*\/><\/svg>Source code</,
     );
@@ -198,5 +209,37 @@ describe("renderSite", () => {
     );
     expect(html).not.toContain("Solid green");
     expect(html).not.toContain("generated/data JSON");
+  });
+
+  test("renders the engine-worker panels inside the Rust / WASM Core tab", async () => {
+    const [epochs, codebase, apiSurface, rustCore, engineWorker] =
+      await Promise.all([
+        loadEpochLedger(resultsDir),
+        loadCodebaseLinesHistory(codebaseLinesPath),
+        loadApiSurfaceHistory(apiSurfacePath),
+        loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+        loadEngineWorkerLedger(
+          resolve(resultsDir, "engine-worker", "benchmarks.json"),
+        ),
+      ]);
+    const input = { epochs, codebase, apiSurface, rustCore };
+    const html =
+      renderSite({ ...input, engineWorker, environment: "production" }).get(
+        "index.html",
+      ) ?? "";
+    const coreStart = html.indexOf('class="section-core"');
+    const coreEnd = html.indexOf('id="core-history"');
+    expect(coreStart).toBeGreaterThan(-1);
+    expect(html.indexOf('id="core-engine-worker"')).toBeGreaterThan(coreEnd);
+    expect(html).toContain('id="core-engine-stack"');
+    expect(html).toContain('id="core-wasm-crates"');
+    expect(html.slice(coreStart, coreEnd)).toContain(
+      '<div class="kpi-label">tearleads_engine_wasm.wasm</div>',
+    );
+
+    const without =
+      renderSite({ ...input, environment: "production" }).get("index.html") ??
+      "";
+    expect(without).not.toContain('id="core-engine-worker"');
   });
 });

@@ -5,9 +5,12 @@
  */
 
 import * as pageLogic from "./pageLogic";
+import * as reviewsExplorer from "./reviewsExplorer";
+import * as reviewsExplorerState from "./reviewsExplorerState";
 
 function embeddedPureFunctions(): string {
-  return Object.values(pageLogic)
+  return [pageLogic, reviewsExplorer, reviewsExplorerState]
+    .flatMap((module) => Object.values(module))
     .filter((value) => typeof value === "function")
     .map((fn) => fn.toString())
     .join("\n");
@@ -281,6 +284,36 @@ function codebaseFilterAndHashWiring(): string {
   openHash();`;
 }
 
+/** Agent Reviews run explorer: selects drive `nextReviewsExplorer`, and each state redraws the output. */
+function reviewsExplorerWiring(): string {
+  return `
+  const rvPanel = document.getElementById("reviews-filters");
+  if (rvPanel) {
+    const rvData = JSON.parse(document.getElementById("reviews-data").textContent);
+    const rvOutput = document.getElementById("reviews-explorer-output");
+    const rvSelects = [...rvPanel.querySelectorAll("select[data-rv-filter]")];
+    const rvCount = filters => filterReviewRunRows(rvData.runRows, filters).length;
+    let rvState = { status: "static" };
+    const renderReviewsExplorer = () => {
+      rvOutput.dataset.status = rvState.status;
+      if (rvState.status === "static") return;
+      for (const sel of rvSelects) sel.value = rvState.filters[sel.dataset.rvFilter];
+      rvOutput.innerHTML = reviewsExplorerHtml(rvData.runRows, rvData.repositories, rvState.filters);
+    };
+    const dispatchReviewsExplorer = event => {
+      rvState = nextReviewsExplorer(rvState, event, rvCount);
+      renderReviewsExplorer();
+    };
+    rvPanel.addEventListener("change", event => {
+      const sel = event.target instanceof Element ? event.target.closest("select[data-rv-filter]") : null;
+      if (sel) dispatchReviewsExplorer({ type: "select", field: sel.dataset.rvFilter, value: sel.value });
+    });
+    rvPanel.querySelector("[data-rv-reset]").addEventListener("click", () => dispatchReviewsExplorer({ type: "reset" }));
+    dispatchReviewsExplorer({ type: "enable" });
+    rvPanel.hidden = false;
+  }`;
+}
+
 export function buildClientScript(): string {
-  return `(() => {\n${embeddedPureFunctions()}\n${tooltipWiring()}\n${inspectorAndDimensionWiring()}\n${codebaseFilterAndHashWiring()}\n})();`;
+  return `(() => {\n${embeddedPureFunctions()}\n${tooltipWiring()}\n${inspectorAndDimensionWiring()}\n${codebaseFilterAndHashWiring()}\n${reviewsExplorerWiring()}\n})();`;
 }

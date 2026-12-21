@@ -16,7 +16,7 @@ use crate::projectors::project_loro_document_with_rows;
 use super::error::EditingError;
 use super::session_persist::LoadedSessionParts;
 use super::session_refresh::{
-    DeltaPersistInput, persist_session_delta, refresh_session_from_storage,
+    DeltaPersistInput, DeltaPersistResult, persist_session_delta, refresh_session_from_storage,
 };
 use super::session_state::{
     DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
@@ -279,12 +279,26 @@ impl DocumentSession {
         now_iso: &str,
     ) -> Result<(Option<String>, ProjectionSliceChanges), EditingError> {
         let effective_defer = defer_remote_sync || self.lifecycle.is_deferred_birth();
+        let result = self.persist_delta_in_storage(storage, rng, effective_defer, now_iso)?;
+        let queued_update_id = result.queued_update_id.clone();
+        let slice_changes = result.slice_changes;
+        self.apply_persist_result(result, effective_defer);
+        Ok((queued_update_id, slice_changes))
+    }
+
+    fn persist_delta_in_storage<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &self,
+        storage: &mut S,
+        rng: &mut R,
+        effective_defer: bool,
+        now_iso: &str,
+    ) -> Result<DeltaPersistResult, EditingError> {
         let staged_attachments: Vec<AttachmentBlobProjectionRecord> = self
             .pending_attachment_projections
             .values()
             .cloned()
             .collect();
-        let result = persist_session_delta(
+        persist_session_delta(
             storage,
             rng,
             &DeltaPersistInput {
@@ -300,7 +314,10 @@ impl DocumentSession {
                 attachment_projections: &staged_attachments,
                 now_iso,
             },
-        )?;
+        )
+    }
+
+    fn apply_persist_result(&mut self, result: DeltaPersistResult, effective_defer: bool) {
         let cleared_unsaved = result.updated_record.is_some();
         if let Some(updated_record) = result.updated_record {
             self.record = updated_record;
@@ -319,6 +336,30 @@ impl DocumentSession {
                 cleared_unsaved,
             },
         );
-        Ok((result.queued_update_id, result.slice_changes))
+    }
+
+    pub(super) fn stage_dirty_for_purge_in_tx<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &mut self,
+        tx: &mut S,
+        rng: &mut R,
+        now_iso: &str,
+    ) -> Result<Option<DeltaPersistResult>, EditingError> {
+        if !self.unsaved_local_edits() {
+            return Ok(None);
+        }
+        if !self.refresh_from_storage(tx)? {
+            return Ok(None);
+        }
+        let result = self.persist_delta_in_storage(tx, rng, false, now_iso)?;
+        Ok(Some(result))
+    }
+
+    pub(super) fn finish_staged_purge_persist<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        result: DeltaPersistResult,
+    ) {
+        self.apply_persist_result(result, false);
+        let _ = self.refresh_from_storage(storage);
     }
 }

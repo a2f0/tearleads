@@ -37,6 +37,16 @@ organization, and passes `session.documentContainerId` to everything that
 creates documents or system folders. A renewal also leaves the user in the
 organization they work in.
 
+When a root-key sign-in or renewal fails its initial device enrollment
+transiently (for example, offline, `5xx`, or a `409 user_device_state_conflict`),
+a host calls
+[`bindEngineDeferredEnrollmentRetry`](../../../packages/client-sdk/src/engine-workflows/auth/engineEnrollmentRetry.ts)
+to retry enrollment in the same session on a bounded `[5s, 15s, 30s]` backoff
+and immediately when connectivity returns. Permanent refusals and removed
+devices are never retried, and healthy sign-ins send nothing. The app mounts it
+in `CryptoSessionProvider`, and the
+[scenarios](../../../packages/bob-and-alice/) mount the same binding.
+
 A host can call `session.captureSignIn()` before asynchronous work and check
 the returned predicate before applying its result. Passive restores pass
 `"restore"` so an explicit login takes precedence. For confirmed logout,

@@ -138,6 +138,7 @@ pub(super) fn deps_of<'a>(
         crypto: &PureRustBulkCrypto,
         rng,
         held_citations,
+        editing_sessions: None,
         env: StepHttpEnv {
             api_origin: ORIGIN,
             bearer_token: Some("tok"),

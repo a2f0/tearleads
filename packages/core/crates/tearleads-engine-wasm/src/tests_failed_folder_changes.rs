@@ -55,6 +55,7 @@ struct Device {
     note: Value,
     incoming: Option<Value>,
     refusal: u16,
+    refusal_code: Option<&'static str>,
     refuse_note_read: bool,
 }
 
@@ -85,6 +86,7 @@ impl Device {
             note: note.projection,
             incoming: Some(incoming),
             refusal: 503,
+            refusal_code: None,
             refuse_note_read: false,
             host,
             state,
@@ -139,7 +141,7 @@ impl Device {
             let edits = body["outgoingUpdates"].as_array().map_or(0, Vec::len);
             let (name, status, answer) = match path {
                 "/containers/writer-projections/query" if body.to_string().contains(ARCHIVE) => {
-                    ("move", self.refusal, json!({ "error": "no" }))
+                    ("move", self.refusal, self.refusal_body())
                 }
                 "/containers/writer-projections/query" if body.to_string().contains(CTR_ID) => {
                     let mut batch = self.folder.clone();
@@ -152,7 +154,10 @@ impl Device {
                     ("", 200, batch)
                 }
                 "/containers/writer-projections/query" if body.to_string().contains(OUTER) => {
-                    ("", 200, self.outer.clone().unwrap())
+                    match self.outer.clone() {
+                        Some(outer) => ("", 200, outer),
+                        None => ("move", self.refusal, self.refusal_body()),
+                    }
                 }
                 "/containers/writer-projections/query" => ("", 200, self.root.clone()),
                 "/documents/writer-projections/query" if self.refuse_note_read => {
@@ -167,7 +172,7 @@ impl Device {
                     let doc_id = path.split('/').nth(2).unwrap();
                     (name, 200, self.sync_answer(doc_id, &body))
                 }
-                path => (change(path), self.refusal, json!({ "error": "no" })),
+                path => (change(path), self.refusal, self.refusal_body()),
             };
             if !name.is_empty() {
                 asked.push(name);
@@ -175,6 +180,13 @@ impl Device {
             step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
         }
         asked
+    }
+
+    fn refusal_body(&self) -> Value {
+        match self.refusal_code {
+            Some(code) => json!({ "code": code, "error": "no" }),
+            None => json!({ "error": "no" }),
+        }
     }
 
     fn sync_answer(&mut self, doc_id: &str, body: &Value) -> Value {

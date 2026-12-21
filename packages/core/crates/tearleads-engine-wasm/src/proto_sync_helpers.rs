@@ -19,7 +19,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::proto_sync_status::encode_sync_status_proto;
-use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
+use crate::session_state::{SyncHostDeps, WasmEngineState};
 use crate::slice_dirty::push_host_effect_slices;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -141,7 +141,7 @@ pub(crate) fn require_sync_started(
 
 pub(crate) fn split_sync(
     state: &mut WasmEngineState,
-) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), EngineProtoError> {
+) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), EngineProtoError> {
     state
         .split_sync_mut()
         .map_err(EngineProtoError::from_cmd_err)

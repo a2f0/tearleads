@@ -103,6 +103,8 @@ export interface CrossBrowserBenchmarkReport {
     readonly platform: string;
     readonly arch: string;
     readonly cpu: string | null;
+    /** Host 1-minute load average when the run started. */
+    readonly loadAverage1m?: number;
   };
   readonly config: BenchmarkConfig;
   readonly bundleSizes: BundleSizeSummary;

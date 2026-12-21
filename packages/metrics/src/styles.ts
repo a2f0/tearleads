@@ -106,6 +106,8 @@ ${scopeRules(scopes)}
 .filter-bar span{margin-right:auto}
 .filter-bar button{padding:2px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-muted);color:var(--ink);font:inherit;cursor:pointer}
 .filter-bar button:hover{background:var(--hover)}
+.filter-selects{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--ink-2)}
+.filter-selects select{margin-left:4px;padding:2px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
 .pill-list{display:flex;flex-wrap:wrap;gap:6px}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 7px;border:1px solid var(--line);border-radius:999px;font-size:12px;cursor:pointer;user-select:none;background:var(--bg)}
 .pill:hover{background:var(--hover)}
@@ -183,6 +185,7 @@ ${scopeRules(scopes)}
 .core-bar-line{display:grid;grid-template-columns:48px 1fr 78px;align-items:center;gap:8px;margin-top:4px}
 .core-bar-tag{font-family:${FONT_MONO};font-size:11px;color:var(--ink-3)}
 .core-track{height:8px}
+.core-bar-cell{min-width:120px;width:22%}
 .core-bar-val{font-family:${FONT_MONO};font-size:11.5px;color:var(--ink-2);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .data-table{width:100%;border-collapse:collapse;font-size:12.5px}
 .data-table th,.data-table td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}

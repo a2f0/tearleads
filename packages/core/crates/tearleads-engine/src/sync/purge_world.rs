@@ -51,6 +51,9 @@ use super::step_http::{
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair_stale_tests::lane_of;
 
+pub(super) type WorldPorts =
+    ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>;
+
 /// Everything is in here. Alice made it and shared it with [`TEAM`].
 pub(super) const ROOT: &str = "ctr-root";
 /// The folders in it. The note is in the first one at the start.
@@ -398,13 +401,10 @@ impl World {
         self.asked.iter().filter(|path| path.contains(part)).count()
     }
 
-    fn run<T>(
+    pub(super) fn run<T>(
         &mut self,
         advance: impl FnMut(
-            &mut StepRuntimeDeps<
-                '_,
-                ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>,
-            >,
+            &mut StepRuntimeDeps<'_, WorldPorts>,
             Option<Result<HttpResponse, PortError>>,
         ) -> Result<SyncStepProgress<T>, SyncError>,
     ) -> Result<T, SyncError> {

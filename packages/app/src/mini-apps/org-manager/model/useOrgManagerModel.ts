@@ -361,6 +361,7 @@ export function useOrgManagerModel() {
     members: activeMembers,
     openGroupRoute,
     orgManagerActions,
+    profileDisplayNamesByUserId,
     refreshDirectoryAndGroups,
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail,

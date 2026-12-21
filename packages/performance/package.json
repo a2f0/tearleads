@@ -19,6 +19,7 @@
     "inventory": "bun src/inventory/index.ts",
     "epoch": "bun src/epoch/index.ts",
     "rust-core": "bun src/rustCore/index.ts",
+    "engine-worker:record": "bun src/engineWorker/index.ts",
     "sweep": "bun src/sweep/index.ts"
   },
   "dependencies": {

@@ -250,6 +250,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
         match step.step(&mut deps, None, &mut attempted).unwrap() {
@@ -274,6 +275,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
         match step
@@ -304,6 +306,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
         let done = step
@@ -366,6 +369,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
         match step2.step(&mut deps, None, &mut attempted2).unwrap() {
@@ -390,6 +394,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
     let req_missing = step3.step(&mut deps, None, &mut attempted3).unwrap();

@@ -308,28 +308,26 @@ impl WasmSyncRuntime {
                           AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
                           AND (
                             sync_failure_code IS NULL
-                            OR sync_failure_code NOT IN (?3, ?4, ?5)
+                            OR sync_failure_code NOT IN (?3, ?4, ?5, ?6, ?7)
                           )
                           AND EXISTS (
                             SELECT 1 FROM "document_projection" p
                             WHERE p.local_id = "documents".local_id AND p.container_id = ?2
                           )"#
                 .to_owned(),
-                bindings: vec![
-                    tearleads_client::ports::SqlValue::Text(app_kind.to_owned()),
-                    tearleads_client::ports::SqlValue::Text(cid.to_owned()),
-                    tearleads_client::ports::SqlValue::Text(
-                        tearleads_client::repos::documents::FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
-                            .to_owned(),
-                    ),
-                    tearleads_client::ports::SqlValue::Text(
-                        tearleads_client::repos::documents::REMOTELY_PURGED_REFUSAL_CODE.to_owned(),
-                    ),
-                    tearleads_client::ports::SqlValue::Text(
-                        tearleads_client::repos::documents::REFUTED_FOLDER_ROLE_REFUSAL_CODE
-                            .to_owned(),
-                    ),
-                ],
+                bindings: [
+                    app_kind,
+                    cid,
+                    tearleads_client::repos::documents::FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
+                    tearleads_client::repos::documents::REMOTELY_PURGED_REFUSAL_CODE,
+                    tearleads_client::repos::documents::REFUTED_FOLDER_ROLE_REFUSAL_CODE,
+                    tearleads_client::sync::attention::SyncRefusalCode::PathTooDeep.as_str(),
+                    tearleads_client::sync::attention::SyncRefusalCode::CarriedRekeyLimitReached
+                        .as_str(),
+                ]
+                .into_iter()
+                .map(|s| tearleads_client::ports::SqlValue::Text(s.to_owned()))
+                .collect(),
             },
         );
     }

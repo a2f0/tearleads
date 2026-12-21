@@ -451,6 +451,7 @@ mod tests {
             rng: &mut rng,
             blob_store: None,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
         machine.finalize_sync(&mut deps).unwrap();

@@ -94,12 +94,11 @@ fn start_listed_name_request(host: &NativeCallbackHost, state: &mut WasmEngineSt
         token: 0,
     };
     let mut effects = Vec::new();
-    let _ = state
-        .sync
-        .as_mut()
-        .unwrap()
+    let (sync, mut sync_deps) = state.split_sync_mut().unwrap();
+    let _ = sync
         .admit_metadata_document_sync(
             host,
+            &mut sync_deps,
             host.now_ms(),
             &lane,
             FOLDER_ID,

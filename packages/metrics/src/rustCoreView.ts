@@ -2,9 +2,15 @@
  * Renders the Rust / WASM Core view: `@tearleads/crypto` (JS) vs
  * `@tearleads/core` (Rust WASM + Protobuf FFI) latency benchmarks grouped by
  * migration slice, binary size, and which operations have migrated
- * (`packages/performance/results/rust-core/benchmarks.json`).
+ * (`packages/performance/results/rust-core/benchmarks.json`), followed by the
+ * engine-worker panels (`results/engine-worker/benchmarks.json`).
  */
 
+import type { EngineWorkerAsset, EngineWorkerLedger } from "./engineWorker";
+import {
+  latestEngineWasmAsset,
+  renderEngineWorkerSections,
+} from "./engineWorkerView";
 import type {
   RustCoreBenchmarkLedger,
   RustCoreOperationBenchmark,
@@ -176,7 +182,20 @@ function peakGainCard(compared: readonly ComparedOperation[]): string {
   });
 }
 
-function renderKpis(latest: RustCoreRunEntry): string {
+function engineWasmCard(asset: EngineWorkerAsset | null): string {
+  if (!asset) return "";
+  return kpiCard({
+    dim: "Engine WASM",
+    label: asset.label,
+    value: formatKb(asset.gzipBytes),
+    sub: `gzip · ${formatKb(asset.rawBytes)} raw · worker engine (wasm32-wasip1)`,
+  });
+}
+
+function renderKpis(
+  latest: RustCoreRunEntry,
+  engineWasm: EngineWorkerAsset | null,
+): string {
   const compared = comparedOperations(latest.operations);
   const wiredCount = migratedCount(latest.operations);
   const totalOps = latest.operations.length;
@@ -213,6 +232,7 @@ function renderKpis(latest: RustCoreRunEntry): string {
       value: formatKb(latest.wasm.gzipBytes),
       sub: `gzip · ${formatKb(latest.wasm.rawBytes)} raw${initSuffix} · opt-level=z + wasm-opt -Oz`,
     }),
+    engineWasmCard(engineWasm),
     kpiCard({
       dim: "Active wiring",
       label: "@tearleads/crypto on Rust/WASM",
@@ -378,7 +398,10 @@ function renderRunHistory(runs: readonly RustCoreRunEntry[]): string {
   ].join("\n");
 }
 
-export function renderRustCoreView(ledger: RustCoreBenchmarkLedger): string {
+export function renderRustCoreView(
+  ledger: RustCoreBenchmarkLedger,
+  engineWorker?: EngineWorkerLedger,
+): string {
   const latest = ledger.runs.at(-1);
   if (!latest) {
     return `<section class="section-core"><p class="muted">No Rust / WASM core benchmarks recorded yet.</p></section>`;
@@ -387,11 +410,15 @@ export function renderRustCoreView(ledger: RustCoreBenchmarkLedger): string {
 
   return [
     `<section class="section-core" aria-label="Rust / WASM Core benchmarks">`,
-    renderKpis(latest),
+    renderKpis(
+      latest,
+      engineWorker ? latestEngineWasmAsset(engineWorker) : null,
+    ),
     renderSliceSummary(groups),
     renderBeforeAfterBars(groups),
     renderOperationTable(latest, groups),
     renderRunHistory(ledger.runs),
+    engineWorker ? renderEngineWorkerSections(engineWorker) : "",
     `</section>`,
   ].join("\n");
 }

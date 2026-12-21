@@ -27,6 +27,12 @@ The static engineering, performance, and API surface metrics site at
   listed as not yet migrated and left out of the speedups. See the
   [Rust core benchmarks](../performance/rust-core-benchmarks.md) for the suites,
   the carried JavaScript baselines, and each flag.
+- **Engine worker benchmarks**: read at build time from
+  `packages/performance/results/engine-worker/benchmarks.json` and shown on the
+  Rust / WASM Core tab: cross-browser `/engine-worker.js` latency and memory,
+  the worker stack size per checkpoint, and per-crate size of both WASM
+  artifacts. The [ledger README](../performance/results/engine-worker/README.md)
+  describes recording a checkpoint with `bun run perf:engine-worker:record`.
 - **Codebase line counts**: read from `packages/metrics/data/codebaseLines.json`,
   which `bun run metrics:lines` updates incrementally from first-parent git
   history using `tokei`. It mirrors
@@ -66,6 +72,18 @@ The static engineering, performance, and API surface metrics site at
   `REVIEWS_SUMMARY_PATH` unset so they omit the tab cleanly. Deployment scripts
   fail closed when the summary is missing, malformed, or older than 36 hours
   (`REVIEWS_SUMMARY_MAX_AGE_HOURS`) unless `--without-reviews` is passed.
+  The reader accepts `schemaVersion` 1 and 2, each against its own exact key
+  set. A version 2 summary also renders the author harness × reviewer matrix,
+  diff-size buckets, token and cache efficiency, retries and turnaround, the
+  per-repository breakdown, and a run explorer: its repository (including
+  `a2f0/tearleads` against every public repo), reviewer, effort, and
+  live/backfill filters recount totals, daily volume, and reviewer counts in
+  the browser from the summary's embedded `runRows`, through the pure
+  [`reviewsExplorer.ts`](src/reviewsExplorer.ts) and the
+  [`reviewsExplorerState.ts`](src/reviewsExplorerState.ts) state machine.
+  `src/fixtures/reviewsSummary.json` (v1) and `reviewsSummaryV2.json` are the
+  test fixtures; point `REVIEWS_SUMMARY_PATH` at one (an absolute path)
+  before `bun run build:metrics` to preview either version locally.
 
 The Codebase Lines tab's module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar
@@ -74,6 +92,17 @@ lines against the previous commit day), largest first; each bar is as tall as
 its lines against the largest day's and shows its date and split on hover or
 focus. The build and the filters draw it with the same
 [`largestDaysChart`](src/pageLogic.ts) in `src/pageLogic.ts`.
+A Languages over time chart ([`src/languageMix.ts`](src/languageMix.ts))
+stacks each day's share of code lines for TypeScript (with TSX), Rust, TLA+,
+Lean, SQL, Shell, and Other across the whole repository. `tokei` has no TLA+
+definition, so `.tla` specs are not counted yet and the chart says so.
+
+Each Performance Epochs scope also tables the wire-waste fields under
+`canaries.redundantBytes` (echoed, redelivered, and re-downloaded upload
+bytes, manifest citations, WebSocket hints) and the top API DB routes across
+checkpoints with their rank shift; the checkpoint inspector lists the same
+fields against the previous checkpoint
+([`src/epochHotspots.ts`](src/epochHotspots.ts)).
 
 ## Commands
 

@@ -39,6 +39,7 @@ pub(super) enum RefusedMoveState {
     Fresh,
     ParkedDenied,
     ParkedMissingLocal,
+    TerminalStructuralLimit,
     WokenForRetry,
     Cancelled,
 }
@@ -51,10 +52,16 @@ pub(super) enum RefusedMoveEvent {
     ParkMissingLocal,
 }
 
+fn is_terminal_structural_limit(code: Option<&str>) -> bool {
+    matches!(code, Some("path_too_deep" | "carried_rekey_limit_reached"))
+}
+
 /// Classifies a `container.move` intent into its closed [`RefusedMoveState`].
 pub(super) fn classify_refused_move(intent: &LocalIntentRecord) -> RefusedMoveState {
     if is_cancelled(intent) {
         RefusedMoveState::Cancelled
+    } else if is_terminal_structural_limit(intent.failure_code.as_deref()) {
+        RefusedMoveState::TerminalStructuralLimit
     } else if intent.sync_status == LocalIntentSyncStatus::Pending
         && matches!(
             &intent.hold,
@@ -78,24 +85,16 @@ pub(super) const fn transition_refused_move(
     state: RefusedMoveState,
     event: RefusedMoveEvent,
 ) -> Option<RefusedMoveState> {
+    use RefusedMoveEvent as E;
+    use RefusedMoveState as S;
     match (state, event) {
-        (
-            RefusedMoveState::ParkedDenied | RefusedMoveState::ParkedMissingLocal,
-            RefusedMoveEvent::Wake,
-        ) => Some(RefusedMoveState::WokenForRetry),
-        (
-            RefusedMoveState::Fresh
-            | RefusedMoveState::ParkedDenied
-            | RefusedMoveState::ParkedMissingLocal
-            | RefusedMoveState::WokenForRetry,
-            RefusedMoveEvent::ParkDenied,
-        ) => Some(RefusedMoveState::ParkedDenied),
-        (
-            RefusedMoveState::Fresh
-            | RefusedMoveState::ParkedMissingLocal
-            | RefusedMoveState::WokenForRetry,
-            RefusedMoveEvent::ParkMissingLocal,
-        ) => Some(RefusedMoveState::ParkedMissingLocal),
+        (S::ParkedDenied | S::ParkedMissingLocal, E::Wake) => Some(S::WokenForRetry),
+        (S::Fresh | S::ParkedDenied | S::ParkedMissingLocal | S::WokenForRetry, E::ParkDenied) => {
+            Some(S::ParkedDenied)
+        }
+        (S::Fresh | S::ParkedMissingLocal | S::WokenForRetry, E::ParkMissingLocal) => {
+            Some(S::ParkedMissingLocal)
+        }
         _ => None,
     }
 }

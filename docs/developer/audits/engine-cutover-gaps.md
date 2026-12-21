@@ -48,8 +48,8 @@ afterwards. **Read** means it comes from the code alone.
 | 5 | Catching up while the live connection is down | Run | Team A (B16) |
 | 6 | Changing an organization from a paired install | Read | Team A, `fix/enrolled-device-org-signer` |
 | 7 | Sending a refused move again | Run, folder moves read | B10 |
-| 8 | Sending parked writes after two-factor is turned on | Run | B7d |
-| 9 | Trying a failed device enrolment again | Read | B7d |
+| 8 | Sending parked writes after two-factor is turned on | Run | Fixed by B7d |
+| 9 | Trying a failed device enrolment again | Run | Fixed by B7d |
 | 10 | Telling the app that billing blocks sync | Read | B11 |
 | 11 | Leaving rejected updates out of attribution | Run | B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
@@ -259,29 +259,22 @@ Only Rebuild Sync State does. That part is read.
 
 ### 8. Turning on two-factor leaves writes parked
 
-An organization can require two-factor. The server then refuses new folders and
-moves from a user without it, and the engine parks them. Before, turning
-two-factor on sent them. Now `onSessionVerified` does nothing
-(`engineRuntimeShell.ts:385`).
+**Fixed** (B7d): [`enableEngineTwoFactor`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts)
+dispatches `syncNow` (`resetBackoff: true`) to wake parked `two_factor_required`
+writes and clear lane backoff; the harness workaround is removed.
 
-In the run, a folder stayed refused after two-factor was turned on, until Retry
-or the next sign-in. Document edits are not affected, because their lane retries
-by itself. [Local keyring](../client-sdk/local-keyring.md) still promises the
-retry.
-
-**Fix:** B7d.
+Before (`5eb6eb47f`), `onSessionVerified` did nothing, so folders parked under
+two-factor enforcement stayed refused until Retry or the next sign-in.
 
 ### 9. A failed device enrolment waits for the next sign-in
 
-Before, a failed enrolment was tried again after 5, 15 and 30 seconds and when
-the network came back. Now `ensureRootLoginDeviceEnrolled`
-([`engineAuthLoginHelpers.ts:324`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts))
-runs once per sign-in or host renewal and logs a failure. Until then the install
-keeps using the root key, is missing from the device list, and cannot read what
-is sealed to a later key epoch. A server that refuses the enrolment could refuse
-the old retries too.
+**Fixed** (B7d): [`bindEngineDeferredEnrollmentRetry`](../../../packages/client-sdk/src/engine-workflows/auth/engineEnrollmentRetry.ts)
+([`engineEnrollmentRetryMachine.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineEnrollmentRetryMachine.ts))
+retries transiently failed root-key enrollments on `[5s, 15s, 30s]` backoff and
+on network return, without retrying removed devices or permanent refusals.
 
-**Fix:** B7d.
+Before (`5eb6eb47f`), `ensureRootLoginDeviceEnrolled` ran once per sign-in or
+renewal and logged a failure.
 
 ### 10. The app does not hear that billing blocks sync
 
@@ -444,7 +437,7 @@ These are the jobs it does that the app does not, or does elsewhere.
 | The harness | The app |
 | --- | --- |
 | Fills in the device's signer ([`engineDeviceSecondaryFacades.ts:167`](../../../packages/bob-and-alice/src/harness/engineDeviceSecondaryFacades.ts)) | Nothing. Entry 6 |
-| Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Nothing. Entry 8 |
+| Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Removed in B7d; [`enableEngineTwoFactor`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) wakes parked writes directly |
 | Leaves rejected updates out of attribution ([`engineDeviceAttribution.ts:37`](../../../packages/bob-and-alice/src/harness/engineDeviceAttribution.ts)) | Nothing. Entry 11 |
 | Installs the credentials again after a login, a new organization or a recovery (`engineDeviceAuthFacade.ts:52`) | [`useEngineLiveSync.ts:175`](../../../packages/app/src/providers/engine/useEngineLiveSync.ts) does |
 | Renews expired sessions ([`engineDeviceSdk.ts:108`](../../../packages/bob-and-alice/src/harness/engineDeviceSdk.ts)) | [`useEngineSessionRenewal.ts:18`](../../../packages/app/src/providers/crypto/useEngineSessionRenewal.ts) does |

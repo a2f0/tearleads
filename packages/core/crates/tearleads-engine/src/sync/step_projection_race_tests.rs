@@ -100,6 +100,7 @@ impl Fetch {
             crypto: &PureRustBulkCrypto,
             rng: &mut self.rng,
             held_citations: &mut self.held,
+            editing_sessions: None,
             env: StepHttpEnv {
                 api_origin: ORIGIN,
                 bearer_token: Some("tok-1"),
