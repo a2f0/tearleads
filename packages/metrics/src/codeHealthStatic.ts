@@ -78,7 +78,9 @@ export function summarizeDuplicationBaseline(
     lines: countOf(lines),
   }));
   entries.sort(
-    (a, b) => b.lines - a.lines || a.directory.localeCompare(b.directory),
+    (a, b) =>
+      b.lines - a.lines ||
+      (a.directory < b.directory ? -1 : a.directory > b.directory ? 1 : 0),
   );
   return {
     threshold: countOf(threshold),
@@ -213,20 +215,30 @@ const COMPOSITES = ["allOf", "oneOf", "anyOf", "prefixItems"];
 
 type Components = Readonly<Record<string, unknown>>;
 
+interface CountResult {
+  readonly count: number;
+  readonly cyclic: boolean;
+}
+
 function countParts(
   schema: Readonly<Record<string, unknown>>,
   components: Components,
   refs: ReadonlySet<string>,
-): number {
+  memo: Map<string, number>,
+): CountResult {
   const parts = [field(schema, "items"), field(schema, "additionalProperties")];
   for (const key of COMPOSITES) {
     const list = schema[key];
     if (Array.isArray(list)) parts.push(...list);
   }
-  return parts.reduce<number>(
-    (sum, part) => sum + countSchemaFields(part, components, refs),
-    0,
-  );
+  let count = 0;
+  let cyclic = false;
+  for (const part of parts) {
+    const next = countSchemaFields(part, components, refs, memo);
+    count += next.count;
+    cyclic ||= next.cyclic;
+  }
+  return { count, cyclic };
 }
 
 /** Properties in one schema; a recursive `$ref` stops at its second visit on a path. */
@@ -234,24 +246,36 @@ function countSchemaFields(
   schemaValue: unknown,
   components: Components,
   refs: ReadonlySet<string>,
-): number {
+  memo: Map<string, number>,
+): CountResult {
   const schema = asObject(schemaValue);
-  if (!schema) return 0;
+  if (!schema) return { count: 0, cyclic: false };
   const ref = field(schema, "$ref");
   if (typeof ref === "string") {
-    if (refs.has(ref)) return 0;
+    if (refs.has(ref)) return { count: 0, cyclic: true };
+    const cached = memo.get(ref);
+    if (cached !== undefined) return { count: cached, cyclic: false };
     const name = ref.replace(/^#\/components\/schemas\//u, "");
-    return countSchemaFields(
+    const next = countSchemaFields(
       components[name],
       components,
       new Set([...refs, ref]),
+      memo,
     );
+    if (!next.cyclic) memo.set(ref, next.count);
+    return next;
   }
-  const properties = Object.values(asObject(field(schema, "properties")) ?? {});
-  return properties.reduce<number>(
-    (sum, property) => sum + 1 + countSchemaFields(property, components, refs),
-    countParts(schema, components, refs),
-  );
+  const base = countParts(schema, components, refs, memo);
+  let count = base.count;
+  let cyclic = base.cyclic;
+  for (const property of Object.values(
+    asObject(field(schema, "properties")) ?? {},
+  )) {
+    const next = countSchemaFields(property, components, refs, memo);
+    count += 1 + next.count;
+    cyclic ||= next.cyclic;
+  }
+  return { count, cyclic };
 }
 
 /** Every response body schema of every operation. */
@@ -278,8 +302,10 @@ function responseSchemas(document: unknown): unknown[] {
 export function countOpenApiResponseFields(document: unknown): number {
   const components =
     asObject(field(field(document, "components"), "schemas")) ?? {};
+  const memo = new Map<string, number>();
   return responseSchemas(document).reduce<number>(
-    (sum, schema) => sum + countSchemaFields(schema, components, new Set()),
+    (sum, schema) =>
+      sum + countSchemaFields(schema, components, new Set(), memo).count,
     0,
   );
 }

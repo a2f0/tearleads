@@ -153,7 +153,9 @@ function renderFormalParts(history: FormalVerificationHistory | undefined): {
 
 function renderIndexPage(input: RenderSiteInput): string {
   const epochsRendered = renderEpochsView(input.epochs);
-  const codebaseHtml = renderCodebaseView(input.codebase, !input.codeHealth);
+  const codebaseHtml = renderCodebaseView(input.codebase, {
+    wrapSection: !input.codeHealth,
+  });
   const styles = renderStyles(epochsRendered.scopes);
   const latestEpoch = input.epochs.epochs.at(-1);
   const latestDay = input.codebase.days.at(-1);

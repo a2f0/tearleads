@@ -208,8 +208,9 @@ export function buildCodebaseClientPayload(history: CodebaseLinesHistory): {
 
 export function renderCodebaseView(
   history: CodebaseLinesHistory,
-  wrapSection = true,
+  options?: { readonly wrapSection?: boolean },
 ): string {
+  const wrapSection = options?.wrapSection ?? true;
   const dates = history.days.map((day) => day.date);
   const sourceCode = history.days.map((day) => day.source.code);
   const testCode = history.days.map((day) => day.test.code);

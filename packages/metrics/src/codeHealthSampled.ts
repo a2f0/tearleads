@@ -8,6 +8,7 @@
 import type {
   ByteSize,
   CodeHealthDay,
+  CodeHealthSampling,
   DependencyReading,
   DeslopReading,
   PackageCount,
@@ -115,7 +116,13 @@ function reportRepository(report: unknown): Readonly<Record<string, unknown>> {
   return objectOf(repo);
 }
 
-/** Counts each signal kind across files; a signal's `count` defaults to 1. */
+/**
+ * Counts each signal kind across files. `agent-tool deslop` uses `count` as
+ * the number of occurrences for `long-function`, whereas `oversized-file` and
+ * `micro-file` store the file's line count in `count` and `suppressions`
+ * stores the number of suppressions in that cluster — so only `long-function`
+ * sums `count` while the file/cluster signals count one per signal.
+ */
 function signalCounts(files: readonly unknown[]): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
   for (const file of files) {
@@ -123,7 +130,10 @@ function signalCounts(files: readonly unknown[]): ReadonlyMap<string, number> {
     for (const signal of listOf(signals)) {
       const { kind, count } = objectOf(signal);
       if (typeof kind !== "string") continue;
-      const weight = typeof count === "number" ? numberOf(count) : 1;
+      const weight =
+        kind === "long-function" && typeof count === "number"
+          ? numberOf(count)
+          : 1;
       counts.set(kind, (counts.get(kind) ?? 0) + weight);
     }
   }
@@ -196,7 +206,7 @@ function largest(
 ): PackageCount | null {
   let best: PackageCount | null = null;
   for (const [name, peers] of [...counts].sort(([a], [b]) =>
-    a.localeCompare(b),
+    a < b ? -1 : a > b ? 1 : 0,
   )) {
     if (!best || peers.size > best.count)
       best = { package: name, count: peers.size };
@@ -249,11 +259,11 @@ export function summarizeDependencyReport(
     modules: moduleList.length,
     dependencies,
     packages: packages.size,
-    subsystems,
     crossPackageEdges: edges.size,
+    violations: listOf(violations).length,
+    subsystems,
     maxFanIn: largest(fanIn),
     maxFanOut: largest(fanOut),
-    violations: listOf(violations).length,
   };
 }
 
@@ -302,6 +312,47 @@ export function resolveSeriesCadence(
 ): SampleCadence | null {
   if (choice === null) return null;
   return choice === "recorded" ? (recorded ?? fallback) : choice;
+}
+
+export interface CollectionRunPlan {
+  readonly activeAnalysis: SampleCadence | null;
+  readonly activeFootprint: SampleCadence | null;
+  readonly sampling: CodeHealthSampling;
+  readonly reuseRecorded: boolean;
+  readonly checkpointEachSample: boolean;
+}
+
+/**
+ * Pure decision table for one `collectCodeHealth` run: which cadences to run,
+ * which cadences the output records, whether cached samples are reused, and
+ * whether to checkpoint after each sample (`--full` holds previously recorded
+ * series intact on disk until replacements finish).
+ */
+export function planCollectionRun(
+  options: CollectCodeHealthOptions,
+  recordedSampling: CodeHealthSampling | undefined,
+): CollectionRunPlan {
+  const activeAnalysis = resolveSeriesCadence(
+    options.analysis,
+    recordedSampling?.analysis,
+    "weekly",
+  );
+  const activeFootprint = resolveSeriesCadence(
+    options.footprint,
+    recordedSampling?.footprint,
+    "monthly",
+  );
+  return {
+    activeAnalysis,
+    activeFootprint,
+    sampling: {
+      days: "daily",
+      analysis: activeAnalysis ?? recordedSampling?.analysis ?? "weekly",
+      footprint: activeFootprint ?? recordedSampling?.footprint ?? "monthly",
+    },
+    reuseRecorded: !options.full,
+    checkpointEachSample: !options.full,
+  };
 }
 
 function parseCadenceArg(

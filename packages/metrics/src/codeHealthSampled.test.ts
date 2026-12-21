@@ -5,6 +5,7 @@ import {
   mergeSampleSeries,
   parseCollectCodeHealthArgs,
   planCodeHealthDays,
+  planCollectionRun,
   planSamples,
   readToolPins,
   resolveSeriesCadence,
@@ -86,7 +87,7 @@ describe("sample selection", () => {
     ]);
   });
 
-  test("resolves CLI cadence choices against the recorded cadence and fallback", () => {
+  test("resolves CLI cadence choices and collection run plans", () => {
     expect(resolveSeriesCadence("recorded", "weekly", "monthly")).toBe(
       "weekly",
     );
@@ -95,6 +96,40 @@ describe("sample selection", () => {
     );
     expect(resolveSeriesCadence("monthly", "weekly", "weekly")).toBe("monthly");
     expect(resolveSeriesCadence(null, "weekly", "monthly")).toBeNull();
+    expect(
+      planCollectionRun(parseCollectCodeHealthArgs([]), undefined),
+    ).toEqual({
+      activeAnalysis: "weekly",
+      activeFootprint: "monthly",
+      sampling: { days: "daily", analysis: "weekly", footprint: "monthly" },
+      reuseRecorded: true,
+      checkpointEachSample: true,
+    });
+    expect(
+      planCollectionRun(parseCollectCodeHealthArgs([]), {
+        days: "daily",
+        analysis: "weekly",
+        footprint: "weekly",
+      }),
+    ).toEqual({
+      activeAnalysis: "weekly",
+      activeFootprint: "weekly",
+      sampling: { days: "daily", analysis: "weekly", footprint: "weekly" },
+      reuseRecorded: true,
+      checkpointEachSample: true,
+    });
+    expect(
+      planCollectionRun(
+        parseCollectCodeHealthArgs(["--full", "--no-footprint"]),
+        { days: "daily", analysis: "weekly", footprint: "weekly" },
+      ),
+    ).toEqual({
+      activeAnalysis: "weekly",
+      activeFootprint: null,
+      sampling: { days: "daily", analysis: "weekly", footprint: "weekly" },
+      reuseRecorded: false,
+      checkpointEachSample: false,
+    });
   });
 });
 
@@ -109,10 +144,15 @@ describe("sampled report summaries", () => {
             {
               signals: [
                 { kind: "long-function", count: 3 },
-                { kind: "suppressions" },
+                { kind: "suppressions", count: 4 },
               ],
             },
-            { signals: [{ kind: "oversized-file" }, { kind: "micro-file" }] },
+            {
+              signals: [
+                { kind: "oversized-file", count: 584 },
+                { kind: "micro-file", count: 34 },
+              ],
+            },
           ],
           duplicates: [{}, {}],
           parametricDuplicates: [{}],

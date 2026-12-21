@@ -33,6 +33,18 @@ describe("code health history", () => {
     expect(history.days[0]?.date).toBe("2026-03-21");
     expect(history.analysis.length).toBeGreaterThan(30);
     expect(history.footprint.length).toBeGreaterThan(5);
+    for (const sample of history.analysis) {
+      if (!sample.deslop) continue;
+      expect(sample.deslop.oversizedFiles).toBeLessThanOrEqual(
+        sample.deslop.scannedFiles,
+      );
+      expect(sample.deslop.microFiles).toBeLessThanOrEqual(
+        sample.deslop.scannedFiles,
+      );
+      expect(sample.deslop.suppressionClusters).toBeLessThanOrEqual(
+        sample.deslop.scannedFiles,
+      );
+    }
     const text = await readFile(dataPath, "utf8");
     expect(formatCodeHealthHistory(history)).toBe(text);
   });

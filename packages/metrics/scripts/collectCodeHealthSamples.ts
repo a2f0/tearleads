@@ -57,6 +57,7 @@ export interface SampleCheckout {
 function sampleRuntime(
   worktreeDir: string,
   cargoTarget: string,
+  warnedMissingBun: Set<string>,
 ): SampleRuntime {
   const miseToml = join(worktreeDir, ".mise.toml");
   const pins = readToolPins(
@@ -64,9 +65,14 @@ function sampleRuntime(
   );
   const installs = join(homedir(), ".local", "share", "mise", "installs");
   const pinnedBun = pins.bun ? join(installs, "bun", pins.bun, "bin") : "";
-  const bunDir = existsSync(join(pinnedBun, "bun"))
-    ? pinnedBun
-    : dirname(process.execPath);
+  const hasPinnedBun = pinnedBun !== "" && existsSync(join(pinnedBun, "bun"));
+  if (pins.bun && !hasPinnedBun && !warnedMissingBun.has(pins.bun)) {
+    warnedMissingBun.add(pins.bun);
+    console.log(
+      `  note: pinned bun ${pins.bun} is not installed; falling back to ${process.execPath}`,
+    );
+  }
+  const bunDir = hasPinnedBun ? pinnedBun : dirname(process.execPath);
   const { PATH, HOME, TMPDIR, BUN_INSTALL, LANG } = process.env;
   const rustInstalled =
     pins.rust !== null &&
@@ -349,10 +355,15 @@ export async function collectSamples<T extends { readonly revision: string }>(
       async (worktreeDir) => {
         const install = createInstaller(series.repoRoot, worktreeDir);
         const cargoTarget = join(dirname(worktreeDir), "cargo-target");
+        const warnedMissingBun = new Set<string>();
         for (const [index, target] of pending.entries()) {
           const started = Date.now();
           checkoutRevision(worktreeDir, target.revision);
-          const runtime = sampleRuntime(worktreeDir, cargoTarget);
+          const runtime = sampleRuntime(
+            worktreeDir,
+            cargoTarget,
+            warnedMissingBun,
+          );
           const sample = series.measure({
             repoRoot: series.repoRoot,
             worktreeDir,
