@@ -7,6 +7,7 @@
  */
 
 import { isRecord } from "./epochMetricHelpers";
+import { matchingCanaryAggregatePair } from "./epochPairPickers";
 import type { EpochCheckpoint, TopApiRoute } from "./epochs";
 import {
   escapeHtml,
@@ -88,7 +89,8 @@ export type RankShift =
   | { readonly kind: "dropped" }
   | { readonly kind: "moved"; readonly by: number }
   | { readonly kind: "steady" }
-  | { readonly kind: "transient" };
+  | { readonly kind: "transient" }
+  | { readonly kind: "baseline" };
 
 export interface RouteHistory {
   readonly route: string;
@@ -143,11 +145,14 @@ export function buildRouteHistories(
   }
   const histories = [...routes].map((route) => {
     const cells = checkpoints.map((cp) => cellFor(cp, route));
-    const shift = rankShift(
-      cells[0],
-      cells.at(-1),
-      cells.some((cell) => cell !== undefined),
-    );
+    const shift: RankShift =
+      cells.length < 2
+        ? { kind: "baseline" }
+        : rankShift(
+            cells[0],
+            cells.at(-1),
+            cells.some((cell) => cell !== undefined),
+          );
     return { route, cells, shift };
   });
   return histories.sort(
@@ -181,6 +186,8 @@ export function formatRankShift(shift: RankShift): string {
       return "came and went";
     case "steady":
       return "=";
+    case "baseline":
+      return "—";
   }
 }
 
@@ -189,16 +196,29 @@ function cpChip(cp: EpochCheckpoint): string {
 }
 
 function renderWasteBar(
+  cp: EpochCheckpoint,
   values: ReadonlyMap<string, number>,
   maxTotal: number,
 ): string {
-  const spans = WIRE_WASTE_FIELDS.filter((field) => field.stacked)
+  const stacked = WIRE_WASTE_FIELDS.filter((field) => field.stacked);
+  const total = stacked.reduce(
+    (sum, field) => sum + (values.get(field.key) ?? 0),
+    0,
+  );
+  const parts = stacked
+    .map(
+      (field) =>
+        `${field.label}: ${formatMetricValue(values.get(field.key) ?? 0, field.unit)}`,
+    )
+    .join(", ");
+  const tip = `${cp.shortName} — redundant bytes ${formatMetricValue(total, "B")} (${parts})`;
+  const spans = stacked
     .map((field) => {
       const pct = ((values.get(field.key) ?? 0) / maxTotal) * 100;
       return `<span style="display:block;height:100%;width:${pct.toFixed(2)}%;background:${field.color}"></span>`;
     })
     .join("");
-  return `<div class="bar-track">${spans}</div>`;
+  return `<div class="bar-row" style="margin:0" tabindex="0" aria-label="${escapeHtml(tip)}"><div class="bar-track">${spans}</div></div>`;
 }
 
 function renderWasteKey(): string {
@@ -237,7 +257,7 @@ export function renderWireWastePanel(
         const value = values.get(field.key);
         return `<td class="num">${value === undefined ? "—" : escapeHtml(formatMetricValue(value, field.unit))}</td>`;
       }).join("");
-      return `<tr><th scope="row">${cpChip(cp)}</th>${cells}<td class="ww-bar" style="min-width:140px">${renderWasteBar(values, maxTotal)}</td></tr>`;
+      return `<tr><th scope="row">${cpChip(cp)}</th>${cells}<td class="ww-bar" style="min-width:140px">${renderWasteBar(cp, values, maxTotal)}</td></tr>`;
     })
     .join("");
   return [
@@ -269,7 +289,8 @@ export function renderApiHotspotTrends(
         .map((cell, index) => {
           const cp = checkpoints[index];
           if (!cell || !cp) return `<td class="num muted">—</td>`;
-          return `<td class="num" title="${escapeHtml(routeCellTip(cp, history.route, cell))}">${escapeHtml(formatNumber(cell.statements))}</td>`;
+          const tip = escapeHtml(routeCellTip(cp, history.route, cell));
+          return `<td class="num" title="${tip}" aria-label="${tip}">${escapeHtml(formatNumber(cell.statements))}</td>`;
         })
         .join("");
       const last = history.cells.at(-1);
@@ -277,7 +298,7 @@ export function renderApiHotspotTrends(
     })
     .join("");
   return [
-    `<section class="panel"><div class="panel-head"><div><h3>Top API DB hotspots over time</h3><p class="muted">SQL statements per route for every route in a checkpoint's top list; hover a value for requests, lock-hold statements, and rank. Rank shift compares the first and last checkpoint in this scope (↑ climbed).</p></div></div>`,
+    `<section class="panel"><div class="panel-head"><div><h3>Top API DB hotspots over time</h3><p class="muted">SQL statements per route for every route in a checkpoint's top list; hover a value (or read its label) for requests, lock-hold statements, and rank. Rank shift compares the first and last checkpoint in this scope (↑ climbed).</p></div></div>`,
     `<div class="scroll-box"><table class="data-table api-hotspots"><thead><tr><th scope="col">Route</th><th scope="col" class="num">Rank shift</th><th scope="col" class="num">Requests (last)</th><th scope="col" class="num">Lock-hold (last)</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`,
     `</section>`,
   ].join("\n");
@@ -290,15 +311,20 @@ export function renderWireWasteChanges(
 ): string {
   const after = readWireWaste(cp);
   if (after.size === 0) return "";
-  const before =
-    prev && prev.epoch === cp.epoch ? readWireWaste(prev) : new Map();
+  const comparable = prev !== undefined && prev.epoch === cp.epoch;
   const rows = WIRE_WASTE_FIELDS.map((field) => {
+    // Like the scorecard, compare only when both checkpoints ran the same canaries.
+    const pair = comparable
+      ? matchingCanaryAggregatePair(prev.rawSnapshot, cp.rawSnapshot, field.key)
+      : undefined;
     const now = after.get(field.key);
-    const then = before.get(field.key);
+    const then = pair?.[0];
     const change =
-      now !== undefined && then !== undefined && then !== 0
-        ? formatSignedPercent(((now - then) / then) * 100)
-        : "";
+      now === undefined || then === undefined
+        ? ""
+        : formatSignedPercent(
+            then === 0 ? (now === 0 ? 0 : 100) : ((now - then) / then) * 100,
+          );
     const fmt = (value: number | undefined) =>
       value === undefined ? "—" : formatMetricValue(value, field.unit);
     return `<tr><td class="ch-metric">${escapeHtml(field.label)}</td><td class="num">${escapeHtml(fmt(then))}</td><td class="ch-arrow" aria-hidden="true">→</td><td class="num">${escapeHtml(fmt(now))}</td><td class="num">${escapeHtml(change)}</td></tr>`;

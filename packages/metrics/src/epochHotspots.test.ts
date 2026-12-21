@@ -108,6 +108,12 @@ describe("buildRouteHistories", () => {
     expect(byRoute.get("GET /c")?.shift).toEqual({ kind: "dropped" });
   });
 
+  test("treats a single-checkpoint scope as a baseline with no rank shift", () => {
+    const [history] = buildRouteHistories([last]);
+    expect(history?.shift).toEqual({ kind: "baseline" });
+    expect(formatRankShift({ kind: "baseline" })).toBe("—");
+  });
+
   test("compares step ranks only within one epoch", () => {
     expect(stepRankShift(middle, last, "POST /a")).toEqual({ kind: "new" });
     expect(stepRankShift(undefined, last, "POST /a")).toBeUndefined();
@@ -131,6 +137,9 @@ describe("wire waste", () => {
     expect(html).toContain('data-select-cp="e5/000-step"');
     expect(html).toContain("width:60.00%;background:var(--warn)");
     expect(html).toContain("width:15.00%;background:var(--warn)");
+    expect(html).toContain(
+      'aria-label="E5·000 — redundant bytes 1.0 KB (Echoed bytes: 100 B, Redelivered bytes: 300 B, Re-downloaded uploads: 600 B)"',
+    );
     expect(renderWireWastePanel([middle])).toBe("");
   });
 
@@ -140,6 +149,20 @@ describe("wire waste", () => {
     expect(html).toContain("-50.0%");
     expect(html).toContain("-75.0%");
     expect(renderWireWasteChanges(first, middle)).toBe("");
+  });
+
+  test("compares inspector fields only across matching canary sets", () => {
+    const fromZero = checkpoint(5, 4, [], { echoBytes: 0, wsHints: 4 });
+    const grown = checkpoint(5, 5, [], { echoBytes: 10, wsHints: 4 });
+    expect(renderWireWasteChanges(fromZero, grown)).toContain("+100.0%");
+    const otherSet = checkpoint(5, 6, [], {
+      canaryCount: 8,
+      echoBytes: 5,
+      wsHints: 4,
+    });
+    const changes = renderWireWasteChanges(grown, otherSet);
+    expect(changes).not.toContain("%");
+    expect(changes).toContain('<td class="num">—</td>');
   });
 });
 

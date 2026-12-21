@@ -86,9 +86,8 @@ describe("renderLanguagesOverTime", () => {
   test("names undetected languages and compares shares in a table", () => {
     const html = renderLanguagesOverTime(days);
     expect(html).toContain('id="cb-languages-over-time"');
-    expect(html).toContain(
-      "Not counted by <code>tokei</code>: TLA+, Lean, Shell.",
-    );
+    expect(html).toContain("No lines recorded for TLA+, Lean, Shell.");
+    expect(html).toContain("<code>tokei</code> has no TLA+ definition");
     expect(html).toContain('id="cb-language-shares"');
     expect(html).toContain("-10.0 pts");
     expect(html).toContain("0.0 pts");
@@ -98,5 +97,6 @@ describe("renderLanguagesOverTime", () => {
   test("renders nothing without code lines", () => {
     expect(renderLanguagesOverTime([])).toBe("");
     expect(renderLanguageMixSvg(buildLanguageMix([]))).toBe("");
+    expect(renderLanguageMixSvg(buildLanguageMix(days.slice(0, 1)))).toBe("");
   });
 });

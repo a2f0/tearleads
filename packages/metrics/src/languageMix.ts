@@ -159,7 +159,7 @@ function renderHitPoints(mix: LanguageMix): string {
 
 /** Stacked 100% area chart of each series' share of all code lines. */
 export function renderLanguageMixSvg(mix: LanguageMix): string {
-  if (mix.dates.length === 0) return "";
+  if (mix.dates.length < 2) return "";
   let lower: readonly number[] = mix.dates.map(() => 0);
   const bands = mix.series.map((item) => {
     const upper = lower.map((pct, index) => pct + (item.shares[index] ?? 0));
@@ -178,7 +178,7 @@ export function renderLanguageMixSvg(mix: LanguageMix): string {
     `<text x="${PAD_X}" y="${HEIGHT - 6}" class="svg-axis">${escapeHtml(formatIsoDate(first))}</text>`,
     `<text x="${WIDTH - PAD_X}" y="${HEIGHT - 6}" text-anchor="end" class="svg-axis">${escapeHtml(formatIsoDate(last))}</text>`,
     `<text x="${WIDTH - PAD_X}" y="${PAD_TOP - 3}" text-anchor="end" class="svg-axis">100%</text>`,
-    `<text x="${PAD_X}" y="${Number(midY) - 4}" class="svg-axis">50%</text>`,
+    `<text x="${PAD_X + 2}" y="${Number(midY) - 4}" class="svg-axis" stroke="var(--surface)" stroke-width="3" paint-order="stroke">50%</text>`,
     "</svg>",
   ].join("");
 }
@@ -222,10 +222,13 @@ export function renderLanguagesOverTime(
   if (mix.series.length === 0) return "";
   const undetected =
     mix.undetected.length > 0
-      ? ` Not counted by <code>tokei</code>: ${escapeHtml(mix.undetected.join(", "))}.`
+      ? ` No lines recorded for ${escapeHtml(mix.undetected.join(", "))}.`
       : "";
+  const tla = mix.undetected.includes("TLA+")
+    ? " <code>tokei</code> has no TLA+ definition, so <code>.tla</code> specs are not counted."
+    : "";
   return [
-    `<section class="panel" id="cb-languages-over-time"><div class="panel-head"><div><h3>Languages over time</h3><p class="muted">Share of all code lines (source + test) per commit day; TypeScript includes TSX, every other language is grouped as Other, and the module filters do not apply.${undetected}</p></div>${renderKey(mix)}</div>`,
+    `<section class="panel" id="cb-languages-over-time"><div class="panel-head"><div><h3>Languages over time</h3><p class="muted">Share of all code lines (source + test) per commit day; TypeScript includes TSX, every other language is grouped as Other, and the module filters do not apply.${undetected}${tla}</p></div>${renderKey(mix)}</div>`,
     renderLanguageMixSvg(mix),
     renderShareTable(mix),
     `</section>`,
