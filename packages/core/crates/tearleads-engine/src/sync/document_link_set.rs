@@ -392,6 +392,10 @@ where
     let mut conflicts = 0_usize;
     let mut evidence = Evidence::Cached;
     let mut attachments = LinkedAttachments::default();
+    let evict = |exec: &mut DefaultSyncLaneExecutor| {
+        exec.remove_verified_doc_projection(document_id);
+        exec.remove_verified_container_projection(target_container_id);
+    };
     let mut ports = MutationPorts {
         exec,
         storage,
@@ -430,10 +434,7 @@ where
                 let folders = [&doc_proj, &target_proj];
                 let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
                 evidence = next.ok_or(denied)?;
-                ports.exec.remove_verified_doc_projection(document_id);
-                ports
-                    .exec
-                    .remove_verified_container_projection(target_container_id);
+                evict(ports.exec);
                 continue;
             }
             access => access?,
@@ -453,7 +454,7 @@ where
             Ok(sub) => sub,
             Err(SyncError::Crypto(_) | SyncError::Keying(_)) if doc_from_cache => {
                 evidence = evidence.max(Evidence::Served);
-                ports.exec.remove_verified_doc_projection(document_id);
+                evict(ports.exec);
                 continue;
             }
             Err(err) => return Err(err),
@@ -477,10 +478,7 @@ where
             {
                 conflicts += 1;
                 evidence = evidence.max(Evidence::Served);
-                ports.exec.remove_verified_doc_projection(document_id);
-                ports
-                    .exec
-                    .remove_verified_container_projection(target_container_id);
+                evict(ports.exec);
             }
             Err(err) => return Err(err),
         }

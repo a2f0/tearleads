@@ -128,6 +128,14 @@ where
                 missing_targets.push(t);
             }
         }
+        // Per `formal/tla/document-sync/AttachmentKeyReachability.tla`
+        // (`RetainedTargetsNeedCiphertext = FALSE`, `LinkedDocumentCanUnlink`),
+        // retaining already-linked envelopes when `missing_targets` is empty
+        // (e.g. `document.unlink` with no KEK rotation) deliberately avoids
+        // downloading blob ciphertext so an unavailable blob cannot block
+        // removing a link. Any new wrap (`Link` or post-rekey target) enters
+        // `wrap_missing_blob_targets`, which runs `ProvenKeys::check` against
+        // the signed ciphertext and cross-checks `retained_key`.
         if !missing_targets.is_empty() {
             let wrapped = wrap_missing_blob_targets(
                 client,
