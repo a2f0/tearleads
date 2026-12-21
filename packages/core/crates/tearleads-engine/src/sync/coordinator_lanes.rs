@@ -166,7 +166,7 @@ pub(super) struct ScheduledLane {
 }
 
 impl ScheduledLane {
-    const fn is_running(&self) -> bool {
+    pub(super) const fn is_running(&self) -> bool {
         matches!(self.run, SyncLaneRun::Running { .. })
     }
 }
@@ -194,53 +194,53 @@ impl SyncLaneScheduler {
         }
     }
 
-    /// Removes any queued non-running document or attachment sync lanes matching
-    /// `local_id` or `server_doc_id` so a locally deleted document is not admitted
-    /// on a subsequent step.
-    pub fn cancel_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+    fn cancel_matching_lanes(&mut self, matches_kind: impl Fn(&SyncLaneKind) -> bool) {
         self.lanes.retain(|_, lane| {
-            if lane.is_running() {
+            if !matches_kind(&lane.kind) {
                 return true;
             }
-            match &lane.kind {
-                SyncLaneKind::DocumentSync {
-                    local_id: lid,
-                    document_id: did,
-                }
-                | SyncLaneKind::AttachmentSync {
-                    local_id: lid,
-                    document_id: did,
-                } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
-                SyncLaneKind::ContainerParent { .. }
-                | SyncLaneKind::ContainerDocuments { .. }
-                | SyncLaneKind::ContainerRestorations
-                | SyncLaneKind::LocalIntents
-                | SyncLaneKind::MetadataDocumentSync { .. } => true,
+            if lane.is_running() {
+                lane.request =
+                    transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Clear);
+                return true;
             }
+            false
         });
     }
 
-    /// Removes any queued non-running `ContainerParent` or `ContainerDocuments`
-    /// lanes targeting a container ID in `deleted_ids`.
+    /// Removes any queued non-running document or attachment sync lanes matching
+    /// `local_id` or `server_doc_id` and clears any trailing request on matching
+    /// running lanes so a deleted or reset document is not re-admitted on settle.
+    pub fn cancel_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+        self.cancel_matching_lanes(|kind| match kind {
+            SyncLaneKind::DocumentSync {
+                local_id: lid,
+                document_id: did,
+            }
+            | SyncLaneKind::AttachmentSync {
+                local_id: lid,
+                document_id: did,
+            } => {
+                (!local_id.is_empty() && lid == local_id)
+                    || server_doc_id.is_some_and(|sid| did == sid)
+            }
+            _ => false,
+        });
+    }
+
+    /// Removes any queued non-running `ContainerParent`, `ContainerDocuments`,
+    /// or `MetadataDocumentSync` lanes targeting a container ID in `deleted_ids`
+    /// and clears any trailing request on matching running lanes.
     pub fn cancel_container_lanes(&mut self, deleted_ids: &tearleads_core::canonical::StringSet) {
-        self.lanes.retain(|_, lane| {
-            if lane.is_running() {
-                return true;
+        self.cancel_matching_lanes(|kind| match kind {
+            SyncLaneKind::ContainerParent {
+                parent_id: Some(id),
             }
-            match &lane.kind {
-                SyncLaneKind::ContainerParent {
-                    parent_id: Some(id),
-                }
-                | SyncLaneKind::ContainerDocuments { container_id: id }
-                | SyncLaneKind::MetadataDocumentSync {
-                    container_id: id, ..
-                } => !deleted_ids.contains(id),
-                SyncLaneKind::ContainerParent { parent_id: None }
-                | SyncLaneKind::ContainerRestorations
-                | SyncLaneKind::LocalIntents
-                | SyncLaneKind::DocumentSync { .. }
-                | SyncLaneKind::AttachmentSync { .. } => true,
-            }
+            | SyncLaneKind::ContainerDocuments { container_id: id }
+            | SyncLaneKind::MetadataDocumentSync {
+                container_id: id, ..
+            } => deleted_ids.contains(id),
+            _ => false,
         });
     }
 

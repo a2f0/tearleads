@@ -329,9 +329,19 @@ impl WasmSyncRuntime {
                         held_scratch,
                     );
                 }
-                if matches!(input.spec, RemoteTapeSpec::ContainerDeletePurge(_)) {
+                if let RemoteTapeSpec::ContainerDeletePurge(spec) = input.spec {
+                    let purged_local_id = match &**spec {
+                        crate::commands_container_delete_purge::ContainerDeletePurgeSpec::PurgeDocument {
+                            local_id,
+                            ..
+                        } => Some(local_id.as_str()),
+                        _ => None,
+                    };
                     crate::commands_container_delete_purge::on_remote_container_delete_purge_committed(
-                        self, payload,
+                        host,
+                        self,
+                        purged_local_id,
+                        payload,
                     );
                 }
                 if matches!(

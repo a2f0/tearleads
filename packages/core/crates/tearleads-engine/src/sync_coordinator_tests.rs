@@ -405,3 +405,72 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         .unwrap();
     assert!(engine.held_citations().bundles.is_empty());
 }
+
+#[test]
+fn queued_document_and_attachment_syncs_filter_to_runnable_idle_lanes() {
+    let mut sched = SyncLaneScheduler::new();
+    let doc = |l: &str, d: &str| SyncLaneKind::DocumentSync {
+        local_id: l.to_owned(),
+        document_id: d.to_owned(),
+    };
+    sched.request_immediate(SyncLaneKind::ContainerParent { parent_id: None }, None);
+    sched.request_immediate(doc("loc-b", "doc-b"), None);
+    sched.request_immediate(doc("loc-a", "doc-a"), None);
+    sched.request_immediate(
+        SyncLaneKind::MetadataDocumentSync {
+            container_id: "ctr-1".to_owned(),
+            document_id: "meta-1".to_owned(),
+        },
+        None,
+    );
+    sched.request_immediate(doc("", "doc-synthetic"), None);
+    sched.request_immediate(
+        SyncLaneKind::AttachmentSync {
+            local_id: "loc-a".to_owned(),
+            document_id: "doc-a".to_owned(),
+        },
+        None,
+    );
+    sched.request_after(doc("loc-later", "doc-later"), 5_000);
+
+    assert_eq!(
+        sched.queued_document_syncs(),
+        vec![("loc-a", "doc-a"), ("loc-b", "doc-b")]
+    );
+    assert_eq!(sched.queued_attachment_syncs(), vec![("loc-a", "doc-a")]);
+
+    let parent = sched.admit_next(100).unwrap();
+    sched.settle_success(&parent.key, parent.token);
+
+    let admitted = sched.admit_next(100).unwrap();
+    let SyncLaneKind::DocumentSync {
+        local_id,
+        document_id,
+    } = &admitted.kind
+    else {
+        panic!("expected DocumentSync, got {:?}", admitted.kind);
+    };
+    let active_pair = (local_id.as_str(), document_id.as_str());
+    assert!(!sched.queued_document_syncs().contains(&active_pair));
+
+    // A trailing queued request on a running lane (e.g. re-requested across a
+    // credential swap) stays reported, while BackingOff is excluded.
+    sched.request_immediate(admitted.kind.clone(), None);
+    assert!(sched.queued_document_syncs().contains(&active_pair));
+
+    sched.settle_failure(&admitted.key, admitted.token, 100, true);
+    assert!(!sched.queued_document_syncs().contains(&active_pair));
+    sched.clear_backoff(&admitted.key);
+    assert!(sched.queued_document_syncs().contains(&active_pair));
+
+    sched.expire_timers(5_000);
+    assert!(
+        sched
+            .queued_document_syncs()
+            .contains(&("loc-later", "doc-later"))
+    );
+
+    sched.dispose();
+    assert_eq!(sched.queued_document_syncs(), Vec::<(&str, &str)>::new());
+    assert_eq!(sched.queued_attachment_syncs(), Vec::<(&str, &str)>::new());
+}

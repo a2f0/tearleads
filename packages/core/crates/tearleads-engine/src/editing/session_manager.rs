@@ -107,6 +107,21 @@ impl DocumentSessionManager {
         self.sessions.clear();
     }
 
+    /// Records that `local_id` has unflushed attachment edits so the matching
+    /// flush can clear attachment lane backoff.
+    pub fn mark_staged_attachment_edits(&mut self, local_id: &str) {
+        if let Some(session) = self.sessions.get_mut(local_id) {
+            session.staged_attachment_edits = true;
+        }
+    }
+
+    /// Consumes and returns whether `local_id` had staged attachment edits.
+    pub fn take_staged_attachment_edits(&mut self, local_id: &str) -> bool {
+        self.sessions
+            .get_mut(local_id)
+            .is_some_and(|session| std::mem::take(&mut session.staged_attachment_edits))
+    }
+
     /// Marks an open session as `relinked_elsewhere` (read-only). Returns `true`
     /// if a matching session was open.
     pub fn mark_relinked_elsewhere(&mut self, local_id: &str) -> bool {

@@ -112,6 +112,50 @@ impl SyncEngine {
         }
     }
 
+    /// Lists `(is_metadata, local_or_container_id, document_id)` tuples for
+    /// tracked `DocumentSync`, `AttachmentSync`, and optionally
+    /// `MetadataDocumentSync` lanes (running, queued, backed off, delayed, or
+    /// parked), excluding synthetic empty-`local_id` deletion-check lanes.
+    #[must_use]
+    pub fn tracked_document_lane_pairs(
+        &self,
+        include_metadata: bool,
+    ) -> Vec<(bool, String, String)> {
+        let mut out = Vec::new();
+        let mut push = |kind: &SyncLaneKind| match kind {
+            SyncLaneKind::DocumentSync {
+                local_id,
+                document_id,
+            }
+            | SyncLaneKind::AttachmentSync {
+                local_id,
+                document_id,
+            } if !local_id.is_empty() => {
+                let entry = (false, local_id.clone(), document_id.clone());
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
+            }
+            SyncLaneKind::MetadataDocumentSync {
+                container_id,
+                document_id,
+            } if include_metadata && !container_id.is_empty() => {
+                let entry = (true, container_id.clone(), document_id.clone());
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
+            }
+            _ => {}
+        };
+        for lane in self.scheduler.lanes.values() {
+            push(&lane.kind);
+        }
+        for kind in self.pause_gate.parked_lane_kinds() {
+            push(kind);
+        }
+        out
+    }
+
     /// Removes any queued or parked document/attachment sync lanes matching
     /// `local_id` or `server_doc_id` so a locally deleted document is neither
     /// admitted on the next step nor replayed when an org resumes.
@@ -127,7 +171,10 @@ impl SyncEngine {
             | SyncLaneKind::AttachmentSync {
                 local_id: lid,
                 document_id: did,
-            } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
+            } => {
+                (local_id.is_empty() || lid != local_id)
+                    && server_doc_id.is_none_or(|sid| did != sid)
+            }
             SyncLaneKind::ContainerParent { .. }
             | SyncLaneKind::ContainerDocuments { .. }
             | SyncLaneKind::ContainerRestorations

@@ -302,28 +302,70 @@ pub(crate) fn encode_workflow_result(raw: &Value) -> Option<SyncWorkflowResult> 
     })
 }
 
-fn collect_pending_syncs(
-    queued: &tearleads_core::canonical::StringMap<(String, String)>,
-    in_flight: Option<(&str, &str)>,
-) -> Vec<PendingDocumentSync> {
-    let mut out: Vec<PendingDocumentSync> = queued
-        .values()
+impl WasmSyncRuntime {
+    /// Whether queued document/attachment syncs (both pre-credentials buffer
+    /// entries and scheduler lanes) can be drained by sync pumps (active,
+    /// authenticated, online, and not stopped waiting on manual host sign-in).
+    pub(crate) fn exposes_queued_syncs(&self) -> bool {
+        self.online
+            && self.engine.lifecycle() == SyncEngineLifecycle::Active
+            && self.engine.session().is_some()
+            && !matches!(
+                self.session_renewal.standing(),
+                SessionStanding::HostSignInRequired
+            )
+    }
+
+    /// Collects `(local_id, document_id)` pairs for pending document or
+    /// attachment syncs across the pre-credentials buffer, runnable queued
+    /// scheduler lanes, and the active in-flight HTTP operation (kept last so
+    /// UI projections treat the tail entry as running).
+    pub(crate) fn collect_pending_sync_pairs(&self, attachments: bool) -> Vec<(&str, &str)> {
+        let in_flight = if attachments {
+            self.driver.in_flight_attachment_sync()
+        } else {
+            self.driver.in_flight_document_sync()
+        };
+        let mut out = Vec::new();
+        if self.exposes_queued_syncs() {
+            let (buffered, scheduled) = if attachments {
+                (
+                    &self.pending_attachment_syncs,
+                    self.engine.scheduler().queued_attachment_syncs(),
+                )
+            } else {
+                (
+                    &self.pending_document_syncs,
+                    self.engine.scheduler().queued_document_syncs(),
+                )
+            };
+            for (local_id, document_id) in buffered.values() {
+                let pair = (local_id.as_str(), document_id.as_str());
+                if Some(pair) != in_flight && !out.contains(&pair) {
+                    out.push(pair);
+                }
+            }
+            for pair in scheduled {
+                if Some(pair) != in_flight && !out.contains(&pair) {
+                    out.push(pair);
+                }
+            }
+        }
+        if let Some(active) = in_flight {
+            out.push(active);
+        }
+        out
+    }
+}
+
+fn encode_pending_syncs(pairs: Vec<(&str, &str)>) -> Vec<PendingDocumentSync> {
+    pairs
+        .into_iter()
         .map(|(local_id, document_id)| PendingDocumentSync {
-            local_id: local_id.clone(),
-            document_id: document_id.clone(),
-        })
-        .collect();
-    if let Some((local_id, document_id)) = in_flight
-        && !queued
-            .values()
-            .any(|(l, d)| l == local_id && d == document_id)
-    {
-        out.push(PendingDocumentSync {
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
-        });
-    }
-    out
+        })
+        .collect()
 }
 
 /// Encodes `WasmSyncRuntime` status, raw binary [`ClientHostEffect`] list, and
@@ -393,14 +435,8 @@ pub(crate) fn encode_sync_status_proto(
             .primary_attention_code()
             .map(|code| SyncRefusalCode::as_str(code).to_owned()),
         last_lane_errors,
-        pending_document_syncs: collect_pending_syncs(
-            &rt.pending_document_syncs,
-            rt.driver.in_flight_document_sync(),
-        ),
-        pending_attachment_syncs: collect_pending_syncs(
-            &rt.pending_attachment_syncs,
-            rt.driver.in_flight_attachment_sync(),
-        ),
+        pending_document_syncs: encode_pending_syncs(rt.collect_pending_sync_pairs(false)),
+        pending_attachment_syncs: encode_pending_syncs(rt.collect_pending_sync_pairs(true)),
         last_workflow_result: workflow_result.and_then(encode_workflow_result),
         effects: effects.iter().filter_map(encode_host_effect).collect(),
         renewed_session_workflow_id: rt.session_renewal.renewed_workflow_id(),
