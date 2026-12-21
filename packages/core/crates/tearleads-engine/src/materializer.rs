@@ -153,6 +153,23 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     doc: &LoroDoc,
     input: &DocumentMaterializationInput<'_>,
 ) -> Result<DocumentMaterializationSummary, RepoError> {
+    run_in_savepoint(storage, "materialize_local_doc", |tx| {
+        let summary = materialize_pulled_document_projections(tx, doc, input)?;
+        if input.container_id.is_some_and(|id| !id.is_empty()) {
+            tearleads_client::repos::typed_places::keep_place_of_new_note(tx, input.local_id)?;
+        }
+        Ok(summary)
+    })
+}
+
+/// Same as [`materialize_document_projections`] for remote-pull settlement,
+/// which must not fabricate a local `document_typed_places` entry from a
+/// server-supplied projection.
+pub(crate) fn materialize_pulled_document_projections<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc: &LoroDoc,
+    input: &DocumentMaterializationInput<'_>,
+) -> Result<DocumentMaterializationSummary, RepoError> {
     let rows = to_projector_rows(&list_document_rows(doc));
     let state = project_loro_document_with_projector_rows(doc, &rows);
     let attachments = list_document_attachments(doc);

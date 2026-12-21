@@ -21,7 +21,7 @@ use super::executor_keys::build_attachment_access_material;
 use super::mutations::wire_types::is_forbidden_error;
 use super::step_attach::{AttachPhase, AttachmentSyncStepMachine, FolderKeys};
 use super::step_attach_detach::DetachRemovedSlotsStep;
-use super::step_attach_upload::UploadPendingAttachmentsStep;
+use super::step_attach_upload::{UploadPendingAttachmentsStep, outgoing_attachments};
 use super::step_doc_refused::{
     WRITE_ACCESS_DENIED_MESSAGE, is_unread_group_error, may_write, may_write_with_complete_links,
     write_groups_to_refresh,
@@ -187,15 +187,12 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
     ) -> Result<(), SyncError> {
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
-        // While a move holds the files back, nothing needs a new key.
+        // While something holds the files back, nothing needs a new key.
         if uploads
             && folders == FolderKeys::AsServed
             && needs_repair(deps, &doc_projection)?
-            && self.outgoing.after_document_moves(
-                deps.storage,
-                &self.local_id,
-                &self.document_id,
-            )? == OutgoingWrites::Send
+            && outgoing_attachments(deps, &self.local_id, &self.document_id, &doc_projection)?
+                == OutgoingWrites::Send
         {
             self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
                 self.document_id.clone(),
@@ -243,12 +240,10 @@ impl AttachmentSyncStepMachine {
             );
             return Ok(());
         }
-        if self
-            .outgoing
-            .after_document_moves(deps.storage, &self.local_id, &self.document_id)?
-            != OutgoingWrites::Send
-        {
-            self.outgoing = OutgoingWrites::HeldByMove;
+        let outgoing =
+            outgoing_attachments(deps, &self.local_id, &self.document_id, &doc_projection)?;
+        if outgoing != OutgoingWrites::Send {
+            self.outgoing = outgoing;
             self.phase = self.hydrate_missing(doc_projection, None);
             return Ok(());
         }

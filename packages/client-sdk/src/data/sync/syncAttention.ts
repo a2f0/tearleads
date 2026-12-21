@@ -4,7 +4,7 @@ import { getRustSyncClient } from "../shared/rustClient";
  * Closed user-facing attention categories and typed refusal codes shared across
  * local persistence, sync write-paths, pending-write queues, document sync
  * states, and UI surfaces. Rust (`tearleads-client::sync::attention`) is the
- * single source of truth; the fixed 28-code taxonomy is cached after its first
+ * single source of truth; the fixed 29-code taxonomy is cached after its first
  * lookup per code so UI render rollups stay O(1) with zero FFI overhead.
  */
 export const SYNC_ATTENTION_CATEGORIES = [
@@ -47,6 +47,7 @@ export const SYNC_REFUSAL_CODES = [
   "incoming_update_quarantined",
   "foreign_container_create",
   "foreign_document_create",
+  "folder_place_changed",
   "folder_role_refuted",
   "attachment_upload_failed",
   "remote_not_found_uncoded",

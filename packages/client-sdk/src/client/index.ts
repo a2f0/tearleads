@@ -83,6 +83,7 @@ export type {
   MergeDocumentSummary,
   MoveDocumentToContainerInput,
   OpenContainerDocumentInput,
+  PendingHeldPlace,
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
   PurgeDocumentResult,

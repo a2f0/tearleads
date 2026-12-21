@@ -53,6 +53,7 @@ export function getWriteQueueEntryClipboardText(params: {
     `Local ID: ${item.localId}`,
     `Remote ID: ${formatValue(item.remoteId)}`,
     `Container ID: ${formatValue(item.containerId)}`,
+    ...(item.heldPlace ? [`Held Path: ${item.heldPlace.heldPath}`] : []),
     `Organization ID: ${formatValue(item.organizationId)}`,
     `Status: ${status}`,
     `Created: ${formatValue(item.createdAt)}`,

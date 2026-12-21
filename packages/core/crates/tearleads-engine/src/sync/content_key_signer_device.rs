@@ -36,6 +36,9 @@ use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
 };
+use super::step_machine_repair_tests::{
+    seed_typed_places_from_projection, seed_typed_places_from_query_response,
+};
 use super::step_projection_checkpoints::advance_document_manifest_checkpoint;
 use super::{SyncError, WriterKeyMap};
 
@@ -167,6 +170,13 @@ impl Device {
         folder: &Value,
         projection: &Value,
     ) -> Pass {
+        seed_typed_places_from_projection(&mut self.storage, self.app_kind, self.local_id, folder);
+        seed_typed_places_from_projection(
+            &mut self.storage,
+            self.app_kind,
+            self.local_id,
+            projection,
+        );
         let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
             if request.url.ends_with("/documents/writer-projections/query") {
                 encode_document_query_response(projection)
@@ -201,6 +211,12 @@ impl Device {
 
     /// Reads the document to upload what is attached to it.
     pub(super) fn attach(&mut self, projection: &Value) -> Pass {
+        seed_typed_places_from_projection(
+            &mut self.storage,
+            self.app_kind,
+            self.local_id,
+            projection,
+        );
         let answer = |_: &HttpRequest| encode_document_query_response(projection);
         let mut http = DynamicMockHttp::new(answer);
         let mut machine = AttachmentSyncStepMachine::new(self.local_id, DOC);
@@ -314,7 +330,14 @@ impl Device {
                 }
             };
             let url = request.url.as_str();
-            incoming = Some(Ok(if let Some(found) = answer(self, &request) {
+            let resp = if let Some(found) = answer(self, &request) {
+                seed_typed_places_from_query_response(
+                    &mut self.storage,
+                    self.app_kind,
+                    self.local_id,
+                    url,
+                    &found,
+                );
                 found
             } else if let Some((_, user_id)) = url.split_once("/auth/user-identity/") {
                 accounts
@@ -337,7 +360,8 @@ impl Device {
                 answer
             } else {
                 panic!("unexpected request: {url}")
-            }));
+            };
+            incoming = Some(Ok(resp));
         }
         panic!("the pass did not end");
     }

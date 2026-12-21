@@ -8,6 +8,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::local_sync_notices::forget_folder_left_out;
+use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::verified_manifests::{
     KEK_LEVEL_OBJECT_KIND, VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
@@ -18,6 +19,7 @@ use super::super::projections_citations::{
     compute_access_manifest_bundle_digest, compute_container_kek_level_digest,
     to_served_access_manifest_bundle,
 };
+use super::super::signed_places::encode_readers_json;
 use super::ack_verify::expected_targets_json;
 use super::plan_helpers::sort_container_wraps_canonically;
 use super::wire_types::{
@@ -92,6 +94,12 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
                     server_created_at: Some(ack.created_at.clone()),
                     server_updated_at: Some(ack.updated_at.clone()),
                 },
+            )?;
+            save_signed_place(
+                tx,
+                &plan.container_id,
+                plan.parent_id.as_deref(),
+                &encode_readers_json(&plan.state),
             )?;
         }
         write_verified_manifest_bundles(tx, &prepared_bundles, now_iso)?;
@@ -185,6 +193,12 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
                 server_updated_at: Some(ack.container.updated_at.clone()),
             },
         )?;
+        save_signed_place(
+            tx,
+            &container_plan.container_id,
+            container_plan.parent_id.as_deref(),
+            &encode_readers_json(&container_plan.state),
+        )?;
         write_verified_manifest_bundles(tx, &bundles, now_iso)?;
         Ok(())
     })?;
@@ -234,6 +248,12 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
             },
         )?;
         write_verified_manifest_bundles(tx, &[bundle_row], now_iso)?;
+        save_signed_place(
+            tx,
+            &plan.container_id,
+            plan.parent_id.as_deref(),
+            &encode_readers_json(&plan.state),
+        )?;
         Ok(true)
     })?;
     Ok(advanced)
@@ -336,3 +356,7 @@ fn build_verified_kek_level_row(
         verified_at: now_iso.to_owned(),
     }))
 }
+
+#[cfg(test)]
+#[path = "ack_persist_tests.rs"]
+mod tests;

@@ -39,7 +39,7 @@ use super::step_doc_refused_group_tests::{
     GroupReply, LOCAL, policies_served, run_attachment_group_pass,
 };
 use super::step_http::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
-use super::step_machine_repair_tests::seed_queued_doc;
+use super::step_machine_repair_tests::{seed_queued_doc, seed_typed_places_from_projection};
 use super::step_recipient_refresh_fixtures::{Folder, group_of, policy_answer};
 use super::step_repair_stale_tests::lane_of;
 
@@ -94,6 +94,7 @@ fn warmed_group_removal_world(via_attach: bool, removed: bool) -> GroupRemovalWo
         DOCUMENT,
         "11111111-2222-4333-8444-5555555555d0",
     );
+    seed_typed_places_from_projection(&mut org.storage, "documents", LOCAL, &note);
     let mut blobs = MemoryBlobStore::new();
     let mut lane = lane_of(&bob);
     for (identity, key) in signer_keys_for(&[&alice, &bob]) {
@@ -116,6 +117,7 @@ fn warmed_group_removal_world(via_attach: bool, removed: bool) -> GroupRemovalWo
             &[("slot-own", b"own"), ("slot-remote", b"remote")],
         );
         seed_unfailed_pending_attachment(&mut org.storage, &mut blobs, LOCAL, "slot-own", b"own");
+        seed_typed_places_from_projection(&mut org.storage, "documents", LOCAL, &note);
     }
     GroupRemovalWorld {
         org,
@@ -270,6 +272,12 @@ fn attachment_409_refresh_after_multi_linked_downgrade_records_refusal_and_hydra
             "slot-own",
             b"own",
         );
+        seed_typed_places_from_projection(
+            &mut note.device.storage,
+            "documents",
+            local_id,
+            &served_write,
+        );
         let (mut proj_reads, mut bind_posts, mut attach_lists) = (0usize, 0usize, 0usize);
         let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
             if req.url.ends_with("/documents/writer-projections/query") {
@@ -381,6 +389,7 @@ fn multi_linked_group_removal_refreshes_groups_for_doc_and_attach() {
             DOC,
             "11111111-2222-4333-8444-5555555555e1",
         );
+        seed_typed_places_from_projection(&mut w.org.storage, "documents", LOCAL, &read_proj);
         if via_attach {
             replace_loro_slots(
                 &mut w.org.storage,

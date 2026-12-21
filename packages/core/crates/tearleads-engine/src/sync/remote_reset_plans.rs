@@ -3,6 +3,7 @@
 
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::typed_places::keep_places_of_all_unsent_work;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -327,7 +328,7 @@ where
         effective_doc_targets,
         now_iso,
     )?;
-    queue_container_create_intents(
+    let queued = queue_container_create_intents(
         tx,
         rng,
         input,
@@ -335,7 +336,9 @@ where
         replacement_ids,
         existing_container_ids,
         now_iso,
-    )
+    )?;
+    keep_places_of_all_unsent_work(tx)?;
+    Ok(queued)
 }
 
 /// Queues the planned text and attachments of each document.

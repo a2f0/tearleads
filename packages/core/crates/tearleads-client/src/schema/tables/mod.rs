@@ -20,6 +20,7 @@ mod organization_read_models;
 mod organizations;
 mod principal_history;
 mod principal_policies;
+mod typed_places;
 
 use super::TableDefinition;
 
@@ -46,4 +47,5 @@ pub(in crate::schema) const TABLE_GROUPS: &[&[TableDefinition]] = &[
     organizations::TABLES,
     principal_history::TABLES,
     principal_policies::TABLES,
+    typed_places::TABLES,
 ];

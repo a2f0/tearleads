@@ -4,6 +4,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::history::has_queued_history_updates;
+use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::{container_waits_for_move, document_waits_for_move};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
@@ -49,13 +50,13 @@ impl HeldWrites {
             HeldKind::Text
         };
         op.machine
-            .is_held_by_move()
+            .is_held()
             .then(|| Self::new(kind, &op.local_id, &op.document_id))
     }
 
     pub(crate) fn of_attachments(op: &AttachmentSyncOpState) -> Option<Self> {
         op.machine
-            .is_held_by_move()
+            .is_held()
             .then(|| Self::new(HeldKind::Attachments, &op.local_id, &op.document_id))
     }
 
@@ -68,7 +69,15 @@ impl HeldWrites {
     }
 
     /// A read that fails keeps the writes back.
-    fn still_waits<H: EngineHostCallbacks>(&self, storage: &mut HostStoragePort<'_, H>) -> bool {
+    fn still_waits<H: EngineHostCallbacks>(
+        &self,
+        storage: &mut HostStoragePort<'_, H>,
+        notes: &str,
+    ) -> bool {
+        let app_kind = match self.kind {
+            HeldKind::FolderName => CONTAINER_METADATA_APP_KIND,
+            HeldKind::Text | HeldKind::Attachments => notes,
+        };
         match self.kind {
             HeldKind::FolderName => container_waits_for_move(storage, &self.local_id),
             HeldKind::Text | HeldKind::Attachments => {
@@ -76,6 +85,7 @@ impl HeldWrites {
             }
         }
         .unwrap_or(true)
+            || has_held_place(storage, app_kind, &self.local_id, "").unwrap_or(true)
     }
 
     /// The note may have been deleted meanwhile.
@@ -118,7 +128,7 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let notes = self.engine.config().app_kind.clone();
         for held in std::mem::take(&mut self.held_by_moves) {
-            if held.still_waits(&mut storage) {
+            if held.still_waits(&mut storage, &notes) {
                 self.held_by_moves.push(held);
             } else if held.is_unsent(&mut storage, &notes) {
                 let HeldWrites {

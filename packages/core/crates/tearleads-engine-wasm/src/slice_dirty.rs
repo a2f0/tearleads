@@ -244,6 +244,14 @@ pub(crate) fn dirty_slices_for_command(
         {
             vec![SliceId::SyncQueues, SliceId::SystemMonitor]
         }
+        "confirmHeldPlace" if result.get("confirmed").and_then(Value::as_bool) == Some(true) => {
+            vec![
+                SliceId::Explorer,
+                SliceId::DocumentSession,
+                SliceId::SyncQueues,
+                SliceId::SystemMonitor,
+            ]
+        }
         "clearDownloadHistory" if result.get("cleared").and_then(Value::as_bool) == Some(true) => {
             vec![SliceId::SyncQueues]
         }

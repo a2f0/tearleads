@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ClearDownloadHistoryResponse, DigestDocumentFoldersResponse, DigestDocumentsResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDocumentFinalVoidUpdateIdsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
-import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, DigestDocumentFoldersRequestSchema, DigestDocumentFoldersResponseSchema, DigestDocumentsRequestSchema, DigestDocumentsResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
+import type { ClearDownloadHistoryResponse, ConfirmHeldPlaceResponse, DigestDocumentFoldersResponse, DigestDocumentsResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDocumentFinalVoidUpdateIdsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
+import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, ConfirmHeldPlaceRequestSchema, ConfirmHeldPlaceResponseSchema, DigestDocumentFoldersRequestSchema, DigestDocumentFoldersResponseSchema, DigestDocumentsRequestSchema, DigestDocumentsResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -33,6 +33,7 @@ export interface EngineQueryServiceClient {
   readonly listDownloadHistory: (request?: MessageInitShape<typeof ListDownloadHistoryRequestSchema>) => ListDownloadHistoryResponse;
   readonly clearDownloadHistory: (request?: MessageInitShape<typeof ClearDownloadHistoryRequestSchema>) => ClearDownloadHistoryResponse;
   readonly dismissLocalSyncNotice: (request?: MessageInitShape<typeof DismissLocalSyncNoticeRequestSchema>) => DismissLocalSyncNoticeResponse;
+  readonly confirmHeldPlace: (request?: MessageInitShape<typeof ConfirmHeldPlaceRequestSchema>) => ConfirmHeldPlaceResponse;
 }
 
 export function createEngineQueryServiceClient(transport: CoreWasmTransport): EngineQueryServiceClient {
@@ -150,6 +151,12 @@ export function createEngineQueryServiceClient(transport: CoreWasmTransport): En
       assertWellFormedString("id", request?.id);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/DismissLocalSyncNotice", DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, request);
     },
+    confirmHeldPlace(request) {
+      assertWellFormedString("app kind", request?.appKind);
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("held path", request?.heldPath);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/ConfirmHeldPlace", ConfirmHeldPlaceRequestSchema, ConfirmHeldPlaceResponseSchema, request);
+    },
   };
 }
 
@@ -178,6 +185,7 @@ export interface AsyncEngineQueryServiceClient {
   readonly listDownloadHistory: (request?: MessageInitShape<typeof ListDownloadHistoryRequestSchema>) => Promise<ListDownloadHistoryResponse>;
   readonly clearDownloadHistory: (request?: MessageInitShape<typeof ClearDownloadHistoryRequestSchema>) => Promise<ClearDownloadHistoryResponse>;
   readonly dismissLocalSyncNotice: (request?: MessageInitShape<typeof DismissLocalSyncNoticeRequestSchema>) => Promise<DismissLocalSyncNoticeResponse>;
+  readonly confirmHeldPlace: (request?: MessageInitShape<typeof ConfirmHeldPlaceRequestSchema>) => Promise<ConfirmHeldPlaceResponse>;
 }
 
 export function createAsyncEngineQueryServiceClient(transport: CoreAsyncTransport): AsyncEngineQueryServiceClient {
@@ -294,6 +302,12 @@ export function createAsyncEngineQueryServiceClient(transport: CoreAsyncTranspor
     async dismissLocalSyncNotice(request) {
       assertWellFormedString("id", request?.id);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/DismissLocalSyncNotice", DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, request);
+    },
+    async confirmHeldPlace(request) {
+      assertWellFormedString("app kind", request?.appKind);
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("held path", request?.heldPath);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/ConfirmHeldPlace", ConfirmHeldPlaceRequestSchema, ConfirmHeldPlaceResponseSchema, request);
     },
   };
 }

@@ -16,11 +16,13 @@ use tearleads_client::repos::container_roles::{
 };
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_owner;
+use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
 use crate::sync::refuted_roles::withdraw_work_for_lost_role;
+use crate::sync::signed_places::encode_readers_json;
 use crate::sync::step_projection::ProjectionTarget;
 
 /// A listed folder as far as this device may believe it.
@@ -268,6 +270,7 @@ pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     ) else {
         return Ok(());
     };
+    let readers = encode_readers_json(state);
     run_in_savepoint(storage, "confirm_signed_container", |tx| {
         let lost_role = confirm_container_identity(
             tx,
@@ -279,6 +282,7 @@ pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
                 system_slot: text("systemSlot"),
             },
         )?;
+        save_signed_place(tx, container_id, text("parentContainerId"), &readers)?;
         match lost_role {
             Some(slot) => withdraw_work_for_lost_role(tx, container_id, &slot, now_iso),
             None => Ok(()),

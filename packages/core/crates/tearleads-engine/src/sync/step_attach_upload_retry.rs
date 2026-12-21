@@ -2,6 +2,7 @@
 //! [`super::step_attach_upload::UploadPendingAttachmentsStep`].
 
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
@@ -9,7 +10,9 @@ use super::attachments::MultipartStageStatusWire;
 use super::executor_keys::build_attachment_access_material;
 use super::step_attach_bind::{StageActivation, activate_stage_for_upload};
 use super::step_attach_stage::ActiveAttachmentUpload;
-use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome, UploadPhase};
+use super::step_attach_upload::{
+    UploadPendingAttachmentsStep, UploadPendingOutcome, UploadPhase, outgoing_attachments,
+};
 use super::step_doc_refused::may_write_with_complete_links;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
@@ -41,6 +44,16 @@ impl UploadPendingAttachmentsStep {
                         return Ok(Some(SyncStepProgress::Done(
                             UploadPendingOutcome::AccessLost(refreshed_proj),
                         )));
+                    }
+                    let outgoing = outgoing_attachments(
+                        deps,
+                        &self.local_id,
+                        &self.document_id,
+                        &refreshed_proj,
+                    )?;
+                    if outgoing != OutgoingWrites::Send {
+                        self.doc_projection = refreshed_proj;
+                        return Ok(Some(self.finished(outgoing)));
                     }
                     active.access =
                         build_attachment_access_material(&refreshed_proj, &self.document_id)?;

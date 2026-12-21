@@ -420,7 +420,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<bool, SyncError> {
     let parked = match &err {
-        // What the server would refuse with a 403.
+        SyncError::HeldByPlace => return Ok(false),
         SyncError::ContainerAuthorAccess(_) => {
             Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
         }

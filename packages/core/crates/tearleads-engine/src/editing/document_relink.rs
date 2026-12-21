@@ -414,7 +414,9 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let primary_changed = existing_primary != Some(primary_container_id.as_str());
     if !links_changed && !primary_changed && !input.replace_linked_containers {
         let cleared_parked = match doc_row.document_id.as_deref() {
-            Some(server_doc_id) => clear_parked_document_placement_intent(storage, server_doc_id)?,
+            Some(server_doc_id) => {
+                clear_parked_document_placement_intent(storage, &doc_row.local_id, server_doc_id)?
+            }
             None => false,
         };
         return Ok(RelinkDocumentResult {

@@ -3,6 +3,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::typed_places::keep_typed_places_for_attachment;
 use super::{
     RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_i64, req_text,
     run_in_savepoint,
@@ -87,6 +88,7 @@ pub fn upsert_pending_attachment<S: StoragePort + ?Sized>(
             u.multipart.as_ref().map(|m| m.stage_id.as_str()),
         ),
     };
+    keep_typed_places_for_attachment(storage, &record.local_id)?;
     let _ = exec_sql(
         storage,
         r#"INSERT INTO "document_pending_attachments" (
@@ -453,7 +455,7 @@ pub fn commit_bound_attachment_projection<S: StoragePort + ?Sized>(
     })
 }
 
-/// Lists all attachment blob projections belonging to `local_id` ordered by `slot_id ASC`.
+/// Lists attachment blob projections for `local_id` ordered by `slot_id ASC`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -463,10 +465,7 @@ pub fn list_attachment_blob_projections<S: StoragePort + ?Sized>(
 ) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT local_id, slot_id, blob_id, storage_key, mime_type, byte_length,
-                  content_sha256, updated_at, detached_at
-           FROM "document_attachment_blob_projection"
-           WHERE local_id = ?1 ORDER BY slot_id ASC"#,
+        r#"SELECT local_id, slot_id, blob_id, storage_key, mime_type, byte_length, content_sha256, updated_at, detached_at FROM "document_attachment_blob_projection" WHERE local_id = ?1 ORDER BY slot_id ASC"#,
         vec![SqlValue::Text(local_id.to_owned())],
     )?;
     decode_attachment_projection_rows(&res.rows)

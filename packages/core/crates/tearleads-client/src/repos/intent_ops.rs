@@ -67,6 +67,8 @@ pub struct AbandonContainerMoveInput<'a> {
     pub previous_parent_id: &'a str,
     /// Optional `local_sync_notices` record to persist atomically.
     pub notice: Option<&'a LocalSyncNoticeRecord>,
+    /// True only when the user chose `previous_parent_id`, advancing typed places.
+    pub user_chose_place: bool,
     /// ISO-8601 local update timestamp.
     pub now_iso: &'a str,
 }
@@ -380,6 +382,9 @@ pub fn abandon_container_move_intent_cas<S: StoragePort + ?Sized>(
         if let Some(notice) = input.notice {
             record_local_sync_notice(tx, notice)?;
         }
+        if input.user_chose_place {
+            super::typed_places::choose_folder_place(tx, input.container_id)?;
+        }
         Ok(true)
     })
 }
@@ -430,10 +435,8 @@ fn ensure_blocked_create_unreferenced<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Discards an uncommitted, blocked/held/errored local-only container created on
-/// this device (`server_created_at IS NULL`, `metadata_document_id IS NULL`),
-/// refusing when the container has any child containers, placed documents, or
-/// other intents targeting it.
+/// Discards an uncommitted, blocked/held/errored local-only container create,
+/// refusing when it has child folders, placed documents, or other intents.
 ///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`] on precondition refusal, or [`RepoError::Storage`].
@@ -465,14 +468,11 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
                 "cannot discard synced container '{container_id}'"
             )));
         }
-        let is_discardable_hold = matches!(
-            intent.hold,
-            LocalIntentHold::Held { ref kind, .. } if kind != "awaiting_parent_listing"
-        );
         let is_blocked_or_held = !matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
-            || is_discardable_hold
+            || matches!(intent.hold, LocalIntentHold::Held { ref kind, .. } if kind != "awaiting_parent_listing")
             || intent.failure_code.is_some()
-            || intent.last_error.is_some();
+            || intent.last_error.is_some()
+            || super::typed_places::has_held_place(tx, "container-metadata", container_id, "")?;
         if !is_blocked_or_held {
             return Err(RepoError::InvalidInput(format!(
                 "container '{container_id}' create intent is not blocked or errored"
@@ -487,6 +487,7 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
         for sql in [
             r#"DELETE FROM "document_history_updates" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "document_history_checkpoints" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
+            r#"DELETE FROM "document_typed_places" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "documents" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             delete_intents_sql,
             r#"DELETE FROM "containers" WHERE id = ?1"#,

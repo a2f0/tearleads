@@ -17,6 +17,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::typed_places::{choose_folder_place, keep_typed_places};
 
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -111,6 +112,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
 ) -> Result<bool, EditingError> {
     Ok(run_in_savepoint(storage, "move_container", |tx| {
         set_container_parent(tx, spec.container_id, spec.target_parent_id, spec.now_iso)?;
+        choose_folder_place(tx, spec.container_id)?;
         if spec.is_local_only {
             if let Some(mut create_intent) =
                 get_local_intent(tx, LocalIntentLane::ContainerCreate, spec.container_id)?
@@ -129,6 +131,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
                 create_intent.last_error = None;
                 spec.now_iso.clone_into(&mut create_intent.updated_at);
                 upsert_local_intent(tx, &create_intent)?;
+                keep_typed_places(tx, super::CONTAINER_METADATA_APP_KIND, spec.container_id)?;
                 return Ok(true);
             }
             return Ok(false);
@@ -157,6 +160,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             spec.now_iso,
         );
         upsert_local_intent(tx, &move_intent)?;
+        keep_typed_places(tx, super::CONTAINER_METADATA_APP_KIND, spec.container_id)?;
         Ok(true)
     })?)
 }
@@ -275,6 +279,7 @@ fn cancel_synced_container_move<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             if !is_asked_already && let Some(ref source) = cancelled.source_container_id {
                 validate_container_reparent(tx, &container.id, source)?;
                 set_container_parent(tx, &container.id, source, now_iso)?;
+                choose_folder_place(tx, &container.id)?;
                 retarget_unsynced_container_create_in_tx(tx, &container.id, source, now_iso)?;
                 restored_parent_id = Some(source.clone());
                 cancelled.target_container_id.clone_from(source);
@@ -328,6 +333,7 @@ pub fn cancel_container_move<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             expected_updated_at: Some(&intent.updated_at),
             previous_parent_id: prev_parent,
             notice: None,
+            user_chose_place: true,
             now_iso,
         },
     )?;

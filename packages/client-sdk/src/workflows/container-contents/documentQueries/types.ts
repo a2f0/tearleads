@@ -206,6 +206,11 @@ export interface ContainerDocumentQueries {
   ): Promise<ReadonlyMap<string, ReadonlyArray<string>>>;
   listPendingDownloads(): Promise<ReadonlyArray<PendingDownloadQueueItem>>;
   listPendingWrites(): Promise<ReadonlyArray<PendingWriteQueueItem>>;
+  confirmHeldPlace(input: {
+    readonly heldPath: string;
+    readonly localId: string;
+    readonly objectKind: PendingWriteQueueItem["objectKind"];
+  }): Promise<boolean>;
   retryPendingWriteItem(input: {
     localId: string;
     namespace: string | null;

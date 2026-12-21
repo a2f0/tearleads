@@ -200,6 +200,7 @@ export function createIdleDeviceFirstContainerContents(): DeviceFirstContainerCo
 export function createIdleContainerDocumentQueries(): ContainerDocumentQueries {
   return {
     applyContainerDocumentTombstones: RESOLVE_EMPTY_ARRAY,
+    confirmHeldPlace: RESOLVE_FALSE,
     discardRecoveryFolder: RESOLVE_FALSE,
     dismissLocalSyncNotice: RESOLVE_FALSE,
     getRecoverySummary: async () => EMPTY_RECOVERY_SUMMARY,

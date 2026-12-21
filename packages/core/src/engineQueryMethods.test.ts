@@ -100,6 +100,14 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
 
       const pending = host.listPendingWrites();
       expect(pending.queuedUpdates.length).toBeGreaterThanOrEqual(1);
+      expect(pending.heldPlaces).toEqual([]);
+      expect(
+        host.confirmHeldPlace({
+          appKind: "documents",
+          heldPath: "ctr-root-wasm//",
+          localId: "doc-wasm-1",
+        }),
+      ).toEqual({ confirmed: false });
 
       const thumb = host.recordBlobThumbnail({
         mimeType: "image/webp",
@@ -138,6 +146,13 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
         const chars = host.getDatabaseCharacteristics();
         expect(chars.tableCount).toBeGreaterThan(10);
         expect(host.dismissLocalSyncNotice("missing-id").dismissed).toBe(false);
+        expect(
+          host.confirmHeldPlace({
+            appKind: "documents",
+            heldPath: "ctr-root-nat//",
+            localId: "missing-doc",
+          }),
+        ).toEqual({ confirmed: false });
         const cal = host.queryCalendarDetailed({
           endDate: "2026-12-31",
           startDate: "2026-01-01",
@@ -168,6 +183,17 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
       dirtyEngineSlicesForMethod("dismissLocalSyncNotice", {
         dismissed: false,
       }),
+    ).toEqual([]);
+    expect(
+      dirtyEngineSlicesForMethod("confirmHeldPlace", { confirmed: true }),
+    ).toEqual([
+      "explorer",
+      "document-session",
+      "sync-queues",
+      "system-monitor",
+    ]);
+    expect(
+      dirtyEngineSlicesForMethod("confirmHeldPlace", { confirmed: false }),
     ).toEqual([]);
     expect(dirtyEngineSlicesForMethod("setIdentityAccountBinding")).toEqual([
       "runtime",

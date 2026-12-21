@@ -763,6 +763,52 @@
       ]
     },
     {
+      "name": "container_signed_places",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/typed_places.rs",
+      "description": "Place and readers of each folder, from its newest signed head that this device has verified.\nNothing signs a folder listing, so `containers.parent_id` can say something else.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "The folder."
+        },
+        {
+          "name": "parent_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Its signed parent, or null for a root."
+        },
+        {
+          "name": "readers",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "JSON array of those whom the head grants access, as `<subject type>:<subject id>`."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"container_signed_places\" (\n  \"id\" TEXT NOT NULL PRIMARY KEY,\n  \"parent_id\" TEXT,\n  \"readers\" TEXT NOT NULL\n)"
+      ]
+    },
+    {
       "name": "container_sync_watermarks",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/local_sync.rs",
@@ -3436,6 +3482,82 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"document_sync_progress\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT NOT NULL,\n  \"through_update_id\" TEXT,\n  \"through_update_count\" INTEGER,\n  \"through_version\" TEXT,\n  \"judge\" TEXT,\n  \"pull_judge\" TEXT,\n  \"pull_sent_cursor\" TEXT,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)"
+      ]
+    },
+    {
+      "name": "document_typed_places",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/typed_places.rs",
+      "description": "Where the device showed a note or folder when its first unsent work was written. Both paths\nhold folder ids from the linked folder upwards, each followed by a slash. A path that ends\nat a root has a second slash. Otherwise the last folder is one that the device has no row\nfor.",
+      "columns": [
+        {
+          "name": "app_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The document, as in `documents`."
+        },
+        {
+          "name": "local_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The document, as in `documents`."
+        },
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "A folder that holds it. A folder's own name is held by the folder."
+        },
+        {
+          "name": "path",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The place that was shown. Empty for a folder that was added elsewhere since."
+        },
+        {
+          "name": "held_path",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The signed place for which the work waits, as somebody new could read it\nthere. Null while nothing waits."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "document_typed_places_app_kind_local_id_container_id_pk",
+          "columns": [
+            "app_kind",
+            "local_id",
+            "container_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"document_typed_places\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"container_id\" TEXT NOT NULL,\n  \"path\" TEXT NOT NULL,\n  \"held_path\" TEXT,\n  PRIMARY KEY (\"app_kind\", \"local_id\", \"container_id\")\n)"
       ]
     },
     {

@@ -3,6 +3,8 @@ import type {
   EngineBlobThumbnailRecord,
   EngineBlobThumbnailStatus,
   EngineBootstrapLocalRootResult,
+  EngineConfirmHeldPlaceInput,
+  EngineConfirmHeldPlaceResult,
   EngineContactIdentityCandidate,
   EngineDatabaseCharacteristicsResult,
   EngineDigestDocumentsOptions,
@@ -105,6 +107,11 @@ export type CoLocatedRustEngineQueryRequest =
       readonly id: number;
       readonly method: "listPendingWrites";
       readonly limit?: number;
+    }
+  | {
+      readonly id: number;
+      readonly method: "confirmHeldPlace";
+      readonly input: EngineConfirmHeldPlaceInput;
     }
   | {
       readonly id: number;
@@ -243,6 +250,10 @@ export type CoLocatedRustEngineQueryResultPayload =
   | {
       readonly kind: "pendingWrites";
       readonly result: EnginePendingWritesResult;
+    }
+  | {
+      readonly kind: "heldPlaceConfirmed";
+      readonly result: EngineConfirmHeldPlaceResult;
     }
   | {
       readonly kind: "localSyncNoticeDismissed";

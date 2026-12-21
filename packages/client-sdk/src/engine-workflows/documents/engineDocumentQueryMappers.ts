@@ -2,12 +2,14 @@ import type {
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EnginePendingDownloadItem,
+  EnginePendingHeldPlace,
   EnginePendingWritesResult,
   EngineRecoveryFolderSummary,
   EngineWasmDocumentSummary,
 } from "@tearleads/core/engine-wasm";
 import type { ContainerAccessLevel } from "@tearleads/crypto";
 import type {
+  PendingHeldPlace,
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
 } from "../../client";
@@ -27,8 +29,7 @@ import type {
 export function parseSyncRefusalCode(
   value: string | null | undefined,
 ): SyncRefusalCode | null {
-  if (!value) return null;
-  return SYNC_REFUSAL_CODES.find((code) => code === value) ?? null;
+  return value ? (SYNC_REFUSAL_CODES.find((c) => c === value) ?? null) : null;
 }
 
 export function parseEngineAccessLevel(
@@ -205,6 +206,7 @@ export function findRefusedDocumentMove(
 interface MutablePendingWriteEntry {
   containerId: string | null;
   createdAt: string | null;
+  heldPlace?: PendingHeldPlace | undefined;
   localId: string;
   name: string | null;
   namespace: string | null;
@@ -214,6 +216,16 @@ interface MutablePendingWriteEntry {
   remoteId: string | null;
   status: PendingWriteQueueItem["status"];
   updatedAt: string | null;
+}
+
+export function mapEngineHeldPlace(
+  held: EnginePendingHeldPlace,
+): PendingHeldPlace {
+  return {
+    containerIds: held.containerIds,
+    containerNames: held.containerNames,
+    heldPath: held.heldPath,
+  };
 }
 
 function ensurePendingWriteEntry(
@@ -248,16 +260,40 @@ function markEntryBlocked(
   );
 }
 
+function applyQueuedUpdateFailure(
+  entry: MutablePendingWriteEntry,
+  update: EnginePendingWritesResult["queuedUpdates"][number],
+  refusalCode: SyncRefusalCode | null,
+  category: PendingWriteQueueItem["category"],
+): "blocked" | "pending" {
+  if (refusalCode === "folder_place_changed") {
+    markEntryBlocked(entry, refusalCode);
+    return "blocked";
+  }
+  if (!entry.primaryRefusalCode && refusalCode) {
+    entry.primaryRefusalCode = refusalCode;
+  }
+  const hasError =
+    (update.syncFailureMessage !== null || refusalCode !== null) &&
+    category !== "waiting";
+  if (hasError && entry.status !== "blocked") {
+    entry.status = "error";
+  }
+  return "pending";
+}
+
+function objectKindFromAppKind(
+  appKind: string,
+): PendingWriteQueueItem["objectKind"] {
+  if (appKind === "container-metadata") return "container";
+  return appKind === "documents" ? "document" : "unknown";
+}
+
 function addQueuedUpdateToPendingWrites(
   itemsByKey: Map<string, MutablePendingWriteEntry>,
   update: EnginePendingWritesResult["queuedUpdates"][number],
 ): void {
-  const objectKind: PendingWriteQueueItem["objectKind"] =
-    update.appKind === "container-metadata"
-      ? "container"
-      : update.appKind === "documents"
-        ? "document"
-        : "unknown";
+  const objectKind = objectKindFromAppKind(update.appKind);
   const entry = ensurePendingWriteEntry(
     itemsByKey,
     `${objectKind}:${update.localId}`,
@@ -275,16 +311,12 @@ function addQueuedUpdateToPendingWrites(
   const refusalCode = parseSyncRefusalCode(update.syncFailureCode);
   const category =
     refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null;
-  if (!entry.primaryRefusalCode && refusalCode) {
-    entry.primaryRefusalCode = refusalCode;
-  }
-  const hasError =
-    (update.syncFailureMessage !== null || refusalCode !== null) &&
-    category !== "waiting";
-  if (hasError && entry.status !== "blocked") {
-    entry.status = "error";
-  }
-  const opStatus = "pending" as const;
+  const opStatus = applyQueuedUpdateFailure(
+    entry,
+    update,
+    refusalCode,
+    category,
+  );
   if (
     objectKind === "document" &&
     update.documentId === null &&
@@ -334,7 +366,12 @@ function addAttachmentToPendingWrites(
     updatedAt: att.createdAt,
   });
   const refusalCode = parseSyncRefusalCode(att.syncFailureCode);
-  entry.primaryRefusalCode ??= refusalCode;
+  const isHeldByPlace = refusalCode === "folder_place_changed";
+  if (isHeldByPlace) {
+    markEntryBlocked(entry, refusalCode);
+  } else {
+    entry.primaryRefusalCode ??= refusalCode;
+  }
   entry.operations.push({
     byteLength: att.byteLength,
     category:
@@ -345,7 +382,7 @@ function addAttachmentToPendingWrites(
     lastAttemptedAt: null,
     lastError: null,
     refusalCode,
-    status: "pending",
+    status: isHeldByPlace ? "blocked" : "pending",
     targetContainerId: att.containerId,
     updatedAt: att.createdAt,
   });
@@ -404,20 +441,56 @@ function addLocalIntentToPendingWrites(
   });
 }
 
+function addHeldPlaceToPendingWrites(
+  itemsByKey: Map<string, MutablePendingWriteEntry>,
+  held: EnginePendingHeldPlace,
+): void {
+  const objectKind = objectKindFromAppKind(held.appKind);
+  const key = `${objectKind}:${held.localId}`;
+  const existing = itemsByKey.get(key);
+  const entry =
+    existing ??
+    ensurePendingWriteEntry(itemsByKey, key, {
+      containerId: held.containerIds.at(-1) ?? null,
+      createdAt: null,
+      localId: held.localId,
+      name: null,
+      namespace: objectKind === "unknown" ? held.appKind : null,
+      objectKind,
+      remoteId: null,
+      updatedAt: null,
+    });
+  entry.heldPlace = mapEngineHeldPlace(held);
+  markEntryBlocked(entry, "folder_place_changed");
+  if (!existing) {
+    entry.operations.push({
+      byteLength: 0,
+      category: classifySyncRefusalCode("folder_place_changed"),
+      count: 1,
+      createdAt: null,
+      kind: "create",
+      lastAttemptedAt: null,
+      lastError: null,
+      refusalCode: "folder_place_changed",
+      status: "blocked",
+      targetContainerId: entry.containerId,
+      updatedAt: null,
+    });
+  }
+}
+
 export function mapEnginePendingWrites(
   result: EnginePendingWritesResult,
 ): PendingWriteQueueItem[] {
-  const itemsByKey = new Map<string, MutablePendingWriteEntry>();
-  for (const update of result.queuedUpdates) {
-    addQueuedUpdateToPendingWrites(itemsByKey, update);
-  }
-  for (const att of result.pendingAttachments) {
-    addAttachmentToPendingWrites(itemsByKey, att);
-  }
-  for (const intent of result.localIntents) {
-    addLocalIntentToPendingWrites(itemsByKey, intent);
-  }
-  return Array.from(itemsByKey.values()).map((entry) => ({
+  const items = new Map<string, MutablePendingWriteEntry>();
+  for (const u of result.queuedUpdates)
+    addQueuedUpdateToPendingWrites(items, u);
+  for (const a of result.pendingAttachments)
+    addAttachmentToPendingWrites(items, a);
+  for (const i of result.localIntents) addLocalIntentToPendingWrites(items, i);
+  for (const h of result.heldPlaces ?? [])
+    addHeldPlaceToPendingWrites(items, h);
+  return Array.from(items.values()).map((entry) => ({
     ...entry,
     category: entry.primaryRefusalCode
       ? classifySyncRefusalCode(entry.primaryRefusalCode)

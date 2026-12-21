@@ -220,6 +220,7 @@ fn withdraw_container_move<S: StoragePort + ?Sized>(
                 expected_updated_at: Some(&intent.updated_at),
                 previous_parent_id: prev_parent,
                 notice: Some(&notice),
+                user_chose_place: false,
                 now_iso,
             },
         ) {

@@ -14,9 +14,11 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
 };
+use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::{
     container_takes_nothing_yet, container_waits_for_move,
 };
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
@@ -126,8 +128,9 @@ fn select_create_intent<S: StoragePort + ?Sized>(
             _ => {}
         }
         if !subject_hydrated
-            && (get_container(storage, &intent.target_container_id)?
-                .is_some_and(|p| p.server_created_at.is_none())
+            && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?
+                || get_container(storage, &intent.target_container_id)?
+                    .is_some_and(|p| p.server_created_at.is_none())
                 || container_takes_nothing_yet(storage, &intent.target_container_id)?)
         {
             continue;
@@ -168,7 +171,8 @@ fn select_move_intent<S: StoragePort + ?Sized>(
             continue;
         }
         if !tearleads_engine::editing::is_cancelled(&intent)
-            && (container_takes_nothing_yet(storage, &intent.target_container_id)?
+            && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?
+                || container_takes_nothing_yet(storage, &intent.target_container_id)?
                 || get_container(storage, &intent.target_container_id)?
                     .is_some_and(|dst| dst.server_created_at.is_none()))
         {
@@ -198,7 +202,7 @@ fn select_placement_intent<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        if is_placement_intent_blocked(storage, &intent)? {
+        if is_placement_intent_blocked(storage, &engine.config().app_kind, &intent)? {
             continue;
         }
         if let Some(intent) = runtime.unless_refused_before(intent, later) {
@@ -210,12 +214,18 @@ fn select_placement_intent<S: StoragePort + ?Sized>(
 
 fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
     storage: &mut S,
+    app_kind: &str,
     intent: &LocalIntentRecord,
 ) -> Result<bool, SyncError> {
     if tearleads_engine::editing::is_cancelled(intent) {
         return Ok(false);
     }
-    if get_container(storage, &intent.target_container_id)?
+    if has_held_place(
+        storage,
+        app_kind,
+        intent.local_id.as_deref().unwrap_or(""),
+        &intent.subject_id,
+    )? || get_container(storage, &intent.target_container_id)?
         .is_some_and(|dst| dst.server_created_at.is_none())
         || has_unsynced_container_create_intent(storage, &intent.target_container_id)?
     {

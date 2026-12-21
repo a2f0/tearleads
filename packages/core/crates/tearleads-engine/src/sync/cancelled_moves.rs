@@ -173,6 +173,7 @@ pub(super) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
             expected_updated_at: Some(&intent.updated_at),
             previous_parent_id: parent_id,
             notice: None,
+            user_chose_place: false,
             now_iso,
         };
         match abandon_container_move_intent_cas(storage, &shown) {

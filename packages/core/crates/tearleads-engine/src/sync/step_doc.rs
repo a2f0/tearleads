@@ -25,6 +25,7 @@ use super::executor_doc_adopt_move::is_superseded_doc_row;
 use super::executor_workflows::DocumentSyncPassOutcome;
 use super::false_deletions::DoubtfulDeletionState;
 use super::peer_rebase::PeerRefusalKind;
+use super::signed_places::cached_doc_place_needs_refresh;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
 use super::step_doc_push::{
@@ -188,10 +189,10 @@ impl DocumentSyncStepMachine {
         self.pulled_multiple_pages
     }
 
-    /// Whether this pass left edits unsent because of a waiting move.
+    /// Whether this pass left edits behind that wait for a move or for the user.
     #[must_use]
-    pub fn is_held_by_move(&self) -> bool {
-        self.outgoing == OutgoingWrites::HeldByMove
+    pub const fn is_held(&self) -> bool {
+        self.outgoing.is_held()
     }
 
     /// Returns the document's `app_kind` (`"documents"` or `"container-metadata"`).
@@ -379,20 +380,35 @@ impl DocumentSyncStepMachine {
                 deps.env.now_iso,
             )?;
         }
+        if let Some(ref proj) = held
+            && cached_doc_place_needs_refresh(
+                self.outgoing,
+                has_queued_local,
+                deps.exec,
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                proj,
+            )?
+        {
+            held = None;
+        }
         if let Some(proj) = held {
             self.doc_projection = Some(proj);
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
         } else {
-            let extra = std::mem::take(&mut self.extra_prefetch_doc_ids);
-            let extra_meta = std::mem::take(&mut self.extra_prefetch_meta_containers);
             let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
                 FetchVerifiedProjectionStep::container_metadata_batch(
                     self.local_id.clone(),
                     self.document_id.clone(),
-                    extra_meta,
+                    std::mem::take(&mut self.extra_prefetch_meta_containers),
                 )
             } else {
-                FetchVerifiedProjectionStep::document_batch(self.document_id.clone(), extra)
+                FetchVerifiedProjectionStep::document_batch(
+                    self.document_id.clone(),
+                    std::mem::take(&mut self.extra_prefetch_doc_ids),
+                )
             };
             self.phase = DocSyncPhase::FetchInitialProjection(Box::new(step));
         }

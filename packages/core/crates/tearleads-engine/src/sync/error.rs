@@ -151,6 +151,9 @@ pub enum SyncError {
     /// The folder's signed head takes away the role it was chosen by. Nothing was sent.
     #[error("the folder is not the system folder it was listed as")]
     FolderRoleRefuted,
+    /// The work waits until the user agrees with the signed place of the folder.
+    #[error("the folder is signed in a place that the user has not seen")]
+    HeldByPlace,
     /// Attachment blob exceeds the runtime's local hydration limit (terminal for this host).
     #[error(
         "attachment blob {blob_id} size {byte_length} exceeds hydration limit {limit_bytes} bytes"

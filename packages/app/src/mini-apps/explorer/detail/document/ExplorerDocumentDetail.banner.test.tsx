@@ -69,6 +69,12 @@ function makeControls(): {
         calls.push(`cancel-move:${id}`);
         return true;
       },
+      confirmHeldPlace: async (input) => {
+        calls.push(
+          `confirm-place:${input.objectKind}:${input.localId}:${input.heldPath}`,
+        );
+        return true;
+      },
       copyDocument: async () => null,
       discardBlockedContainerCreate: async () => true,
       discardDocumentEdits: async () => true,

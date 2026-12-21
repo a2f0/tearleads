@@ -16,6 +16,7 @@ function pendingWrites(
 ): EnginePendingWritesResult {
   return {
     ...waiting,
+    heldPlaces: [],
     localIntents: [],
     orphanedDocumentCount: 0,
     orphanedDocumentIds: [],
@@ -309,4 +310,96 @@ test("an item's own refusal is shown before the one that it waits for", async ()
     sort: { direction: "asc", key: "name" },
   });
   expect(rows.map((row) => row.syncState.refusalCode)).toEqual([own, own]);
+});
+
+test("held places surface folder_place_changed, attach verified path, and confirm via confirmHeldPlace", async () => {
+  const heldPlace = {
+    appKind: "documents",
+    containerIds: ["shared", "plans"],
+    containerNames: ["", "Plans"],
+    heldPath: "plans/shared//",
+    localId: "note",
+  };
+  const result: EnginePendingWritesResult = {
+    ...pendingWrites({
+      pendingAttachments: [],
+      queuedUpdates: [{ ...text, syncFailureCode: "folder_place_changed" }],
+    }),
+    heldPlaces: [heldPlace],
+  };
+
+  const entries = mapEnginePendingWrites(result);
+  expect(entries).toMatchObject([
+    {
+      category: "sync-problem",
+      heldPlace: {
+        containerIds: ["shared", "plans"],
+        containerNames: ["", "Plans"],
+        heldPath: "plans/shared//",
+      },
+      localId: "note",
+      operations: [
+        {
+          kind: "update",
+          refusalCode: "folder_place_changed",
+          status: "blocked",
+        },
+      ],
+      primaryRefusalCode: "folder_place_changed",
+      status: "blocked",
+    },
+  ]);
+
+  const dispatched: Array<{ readonly method: string; [key: string]: unknown }> =
+    [];
+  const client = {
+    dispatch: async (cmd: {
+      readonly method: string;
+      [key: string]: unknown;
+    }) => {
+      dispatched.push(cmd);
+      if (cmd.method === "listPendingWrites") {
+        return { kind: "pendingWrites", result };
+      }
+      if (cmd.method === "confirmHeldPlace") {
+        return { kind: "heldPlaceConfirmed", result: { confirmed: true } };
+      }
+      return { kind: "syncStatus", status: {} };
+    },
+  } as unknown as EngineClient;
+  const queries = createEngineDocumentQueries(
+    client,
+    {} as Parameters<typeof createEngineDocumentQueries>[1],
+  );
+  const syncState = await queries.loadDocumentSyncState("note");
+  expect(syncState).toMatchObject({
+    category: "sync-problem",
+    heldPlace: {
+      containerIds: ["shared", "plans"],
+      containerNames: ["", "Plans"],
+      heldPath: "plans/shared//",
+    },
+    refusalCode: "folder_place_changed",
+    status: "blocked",
+  });
+
+  expect(
+    await queries.confirmHeldPlace({
+      heldPath: "plans/shared//",
+      localId: "note",
+      objectKind: "document",
+    }),
+  ).toBe(true);
+  expect(dispatched).toContainEqual({
+    input: {
+      appKind: "documents",
+      heldPath: "plans/shared//",
+      localId: "note",
+    },
+    method: "confirmHeldPlace",
+  });
+  expect(dispatched).toContainEqual({
+    method: "syncNow",
+    resetBackoff: true,
+  });
 });

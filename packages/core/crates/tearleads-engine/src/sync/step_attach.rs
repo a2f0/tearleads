@@ -19,6 +19,7 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use super::SyncError;
 use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::mutations::wire_types::is_forbidden_error;
+use super::signed_places::cached_doc_place_needs_refresh;
 use super::step_attach_detach::{DetachRemovedSlotsStep, DetachStepOutcome};
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
@@ -115,10 +116,10 @@ impl AttachmentSyncStepMachine {
         }
     }
 
-    /// Whether this pass left attachments alone because of a waiting move.
+    /// Whether this pass left files behind that wait for a move or for the user.
     #[must_use]
-    pub fn is_held_by_move(&self) -> bool {
-        self.outgoing == OutgoingWrites::HeldByMove
+    pub const fn is_held(&self) -> bool {
+        self.outgoing.is_held()
     }
 
     /// Drains first-time attachment downloads persisted during hydration in this pass.
@@ -196,8 +197,20 @@ impl AttachmentSyncStepMachine {
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?
         {
-            self.enter_with_projection(deps, proj, true)?;
-            return Ok(None);
+            let needs_fresh = cached_doc_place_needs_refresh(
+                self.outgoing,
+                false,
+                deps.exec,
+                deps.storage,
+                &app_kind,
+                &self.local_id,
+                &self.document_id,
+                &proj,
+            )?;
+            if !needs_fresh {
+                self.enter_with_projection(deps, proj, true)?;
+                return Ok(None);
+            }
         }
         self.phase = AttachPhase::FetchInitialProjection(Box::new(
             FetchVerifiedProjectionStep::document(self.document_id.clone()),

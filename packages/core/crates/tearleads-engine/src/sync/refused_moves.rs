@@ -404,6 +404,7 @@ pub(super) fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort
                 expected_updated_at: Some(&intent.updated_at),
                 previous_parent_id: prev_parent,
                 notice: Some(&notice),
+                user_chose_place: false,
                 now_iso,
             },
         ) {

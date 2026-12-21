@@ -20,6 +20,7 @@ use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::refuted_roles::fetch_and_verify_destination;
+use super::super::signed_places::would_wait_for_signed_child_place;
 use super::super::step_projection_checkpoints::container_projection_is_current;
 #[cfg(test)]
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
@@ -132,6 +133,7 @@ fn fetch_or_prime_parent_projection<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target_container_id: &str,
     allow_cached: bool,
+    child_id: Option<&str>,
     now_iso: &str,
 ) -> Result<(Value, bool), SyncError>
 where
@@ -146,7 +148,16 @@ where
             .exec
             .cached_container_projection(ports.storage, target_container_id)?
     {
-        return Ok((cached.clone(), true));
+        let cached = cached.clone();
+        if let Some(cid) = child_id
+            && would_wait_for_signed_child_place(ports.exec, ports.storage, cid, &cached)?
+        {
+            ports
+                .exec
+                .remove_verified_container_projection(target_container_id);
+        } else {
+            return Ok((cached, true));
+        }
     }
     let proj = fetch_and_verify_destination(
         ports.exec,
@@ -180,9 +191,9 @@ where
             parent_proj.clone()
         } else {
             let id = req_field(parent_proj, "containerId", "parent projection")?;
-            fetch_or_prime_parent_projection(ports, id, false, now_iso)?.0
+            fetch_or_prime_parent_projection(ports, id, false, None, now_iso)?.0
         };
-        let parent_proj = ports.folder_for_wrapping(parent_proj, now_iso)?;
+        let parent_proj = ports.folder_for_child_place(&container.id, parent_proj, now_iso)?;
         let (ctx, known_keks) = ports
             .exec
             .split_mutation_context_with_author_mut(&author, now_iso);
@@ -288,6 +299,7 @@ where
         &mut ports,
         &intent.target_container_id,
         true,
+        Some(&container.id),
         now_iso,
     ) {
         Ok(pair) => pair,
@@ -315,12 +327,11 @@ where
             &mut ports,
             &intent.target_container_id,
             false,
+            None,
             now_iso,
         ) {
             Ok(pair) => pair,
-            Err(err) => {
-                return park_or_propagate_create_error(ports.storage, intent, err, now_iso);
-            }
+            Err(err) => return park_or_propagate_create_error(ports.storage, intent, err, now_iso),
         };
         create_res = submit_container_create(
             &mut ports,
@@ -420,6 +431,7 @@ where
                 exec, storage, client, rng, held, container, intent, now_iso,
             )
         }
+        SyncError::HeldByPlace => Ok(ContainerCreateReplayOutcome::Parked),
         other => park_or_propagate_create_error(storage, intent, other, now_iso),
     }
 }

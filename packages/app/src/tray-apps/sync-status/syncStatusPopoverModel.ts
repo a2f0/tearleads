@@ -15,6 +15,10 @@ const DETAIL_LABELS = {
   none: "none",
   blocked: ["change blocked", "changes blocked"],
   failed: ["change failed", "changes failed"],
+  heldPlace: [
+    "change waiting to confirm folder location",
+    "changes waiting to confirm folder location",
+  ],
   twoFactorRequired: "Two-factor authentication required to sync",
   recoveryItem: ["item in Recovery", "items in Recovery"],
   recoveryNotice: ["sync notice", "sync notices"],
@@ -173,6 +177,7 @@ interface SyncStatusDetailsInput {
   readonly pendingWriteCount: number;
   readonly blockedWriteCount?: number | undefined;
   readonly failedWriteCount?: number | undefined;
+  readonly heldPlaceCount?: number | undefined;
   readonly twoFactorRequiredCount?: number | undefined;
   readonly recoveryItemCount?: number | undefined;
   readonly recoveryNoticeCount?: number | undefined;
@@ -238,6 +243,9 @@ function describeWriteAndRecoveryAttention(
     input.blockedWriteCount ?? 0,
   );
   if (breakdown) lines.push(breakdown);
+  if ((input.heldPlaceCount ?? 0) > 0) {
+    lines.push(counted(input.heldPlaceCount ?? 0, DETAIL_LABELS.heldPlace));
+  }
   if ((input.twoFactorRequiredCount ?? 0) > 0) {
     lines.push(DETAIL_LABELS.twoFactorRequired);
   }

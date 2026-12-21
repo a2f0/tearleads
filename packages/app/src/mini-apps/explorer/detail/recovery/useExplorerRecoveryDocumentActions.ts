@@ -5,21 +5,24 @@ import type {
   DocumentSummary,
   DomainScope,
   EngineClient,
+  PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
 import { discardEngineDocumentLocalState } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useMemo } from "react";
 import { useAppNavigationActions } from "../../../../navigation/AppNavigationProvider";
 import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
-import {
-  EXPLORER_ORPHANED_DOCUMENTS_ID,
-  isExplorerOrphanedDocumentsId,
-} from "../../../../stores/explorer/orphanedDocuments";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../../labels";
-import { canWriteContainerNode } from "../../model/containerRules";
+import { useExplorerDocumentCopyAction } from "./useExplorerDocumentCopyAction";
 
 export interface ExplorerRecoveryActions {
   readonly cancelContainerMove: (containerId: string) => Promise<boolean>;
   readonly cancelDocumentMove: (localId: string) => Promise<boolean>;
+  readonly confirmHeldPlace: (input: {
+    readonly heldPath: string;
+    readonly localId: string;
+    readonly objectKind: PendingWriteQueueItem["objectKind"];
+  }) => Promise<boolean>;
   readonly copyDocument: (
     sourceLocalId: string,
     targetContainerId: string,
@@ -100,79 +103,6 @@ async function discardLocalDocumentByState(params: {
     engineClient,
     localId,
     summary.documentId,
-  );
-}
-
-function shouldAllowCrossOrganizationCopy(params: {
-  nodes: ReadonlyArray<ContainerNode>;
-  sourceSummary: DocumentSummary | null;
-}): boolean {
-  const { nodes, sourceSummary } = params;
-  if (!sourceSummary || sourceSummary.containerId === null) return true;
-  const sourceContainer = nodes.find(
-    (node) => node.id === sourceSummary.containerId,
-  );
-  if (!sourceContainer) return true;
-  return !nodes.some(
-    (node) =>
-      node.organizationId === sourceContainer.organizationId &&
-      !isExplorerOrphanedDocumentsId(node.id) &&
-      canWriteContainerNode(node),
-  );
-}
-
-function useDocumentCopyAction(params: ExplorerRecoveryDocumentActionsParams) {
-  const {
-    bumpDocumentListRevision,
-    documentLinks,
-    documentQueries,
-    expandNode,
-    logError,
-    mergeDocumentSummary,
-    nodes,
-    onDocumentLinksChanged,
-    selectExplorerDocument,
-  } = params;
-  return useCallback<ExplorerRecoveryActions["copyDocument"]>(
-    async (sourceLocalId, targetContainerId) => {
-      try {
-        const sourceSummary =
-          await documentQueries.loadDocumentSummary(sourceLocalId);
-        const allowCrossOrganizationCopy = shouldAllowCrossOrganizationCopy({
-          nodes,
-          sourceSummary,
-        });
-        const result = await documentLinks.copyDocumentToContainer({
-          allowCrossOrganizationCopy,
-          sourceLocalId,
-          targetContainerId,
-        });
-        if (!result) return null;
-        mergeDocumentSummary(result.summary);
-        bumpDocumentListRevision();
-        onDocumentLinksChanged([targetContainerId]);
-        expandNode(targetContainerId);
-        selectExplorerDocument(result.summary.id, targetContainerId);
-        return {
-          skippedAttachmentNames: result.skippedAttachmentNames,
-          summary: result.summary,
-        };
-      } catch (error) {
-        logError("Failed to copy explorer document", error);
-        return null;
-      }
-    },
-    [
-      bumpDocumentListRevision,
-      documentLinks,
-      documentQueries,
-      expandNode,
-      logError,
-      mergeDocumentSummary,
-      nodes,
-      onDocumentLinksChanged,
-      selectExplorerDocument,
-    ],
   );
 }
 
@@ -398,6 +328,44 @@ function useDiscardBlockedContainerCreateAction(
   );
 }
 
+function useConfirmHeldPlaceAction(
+  params: ExplorerRecoveryDocumentActionsParams,
+): ExplorerRecoveryActions["confirmHeldPlace"] {
+  const {
+    bumpDocumentListRevision,
+    documentQueries,
+    logError,
+    reportBackgroundError,
+  } = params;
+  return useCallback<ExplorerRecoveryActions["confirmHeldPlace"]>(
+    async (input) => {
+      try {
+        const confirmed = await documentQueries.confirmHeldPlace(input);
+        if (!confirmed) {
+          reportBackgroundError(
+            EXPLORER_LABELS.writeQueueConfirmPlaceFailedStatus,
+          );
+          return false;
+        }
+        bumpDocumentListRevision();
+        return true;
+      } catch (error) {
+        logError("Failed to confirm changed folder location", error);
+        reportBackgroundError(
+          EXPLORER_LABELS.writeQueueConfirmPlaceFailedStatus,
+        );
+        return false;
+      }
+    },
+    [
+      bumpDocumentListRevision,
+      documentQueries,
+      logError,
+      reportBackgroundError,
+    ],
+  );
+}
+
 export function useExplorerRecoveryDocumentActions(
   params: ExplorerRecoveryDocumentActionsParams,
 ): ExplorerRecoveryActions {
@@ -410,13 +378,14 @@ export function useExplorerRecoveryDocumentActions(
     reportBackgroundError,
     selectExplorerItem,
   } = params;
-  const copyDocument = useDocumentCopyAction(params);
+  const copyDocument = useExplorerDocumentCopyAction(params);
   const discardActions = useDocumentDiscardActions(params, engineClient);
   const moveActions = useMoveCancelActions(params, engineClient);
   const discardBlockedContainerCreate = useDiscardBlockedContainerCreateAction(
     params,
     engineClient,
   );
+  const confirmHeldPlace = useConfirmHeldPlaceAction(params);
 
   const retryDocumentSync = useCallback<
     ExplorerRecoveryActions["retryDocumentSync"]
@@ -461,6 +430,7 @@ export function useExplorerRecoveryDocumentActions(
     () => ({
       ...discardActions,
       ...moveActions,
+      confirmHeldPlace,
       copyDocument,
       discardBlockedContainerCreate,
       openBillingSettings,
@@ -469,6 +439,7 @@ export function useExplorerRecoveryDocumentActions(
       retryDocumentSync,
     }),
     [
+      confirmHeldPlace,
       copyDocument,
       discardActions,
       discardBlockedContainerCreate,

@@ -34,6 +34,7 @@ use super::step_doc_refused_fixtures::{answer_sync, carries_an_edit};
 use super::step_http::{
     ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
 };
+use super::step_machine_repair_tests::seed_typed_places_from_projection;
 use super::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, CLOCK, Team, cited_version, policy_answer, stop,
 };
@@ -166,6 +167,19 @@ impl LeftOut {
         &mut self,
         act: impl FnOnce(&mut Team, &mut dyn HttpPort) -> Result<T, SyncError>,
     ) -> Result<T, SyncError> {
+        let seed_doc = self.document.clone().or_else(|| {
+            let folders = self.folders.borrow();
+            let folder = find(&folders, &self.old["containerId"])?;
+            Some(document_in(&self.team.here.alice.actor(), &self.made, folder).1)
+        });
+        if let Some(ref doc) = seed_doc {
+            seed_typed_places_from_projection(
+                &mut self.team.here.storage,
+                "documents",
+                "local-1",
+                doc,
+            );
+        }
         let groups = self.team.served[AFTER].clone();
         let (alice, made) = (self.team.here.alice.actor(), &self.made);
         let (folders, home) = (&self.folders, &self.old["containerId"]);

@@ -16,6 +16,7 @@ use tearleads_client::repos::intents::{
     PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::typed_places::{choose_folders, choose_shown_folders};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX,
     delete_container_sync_watermark, request_document_lane_revalidations,
@@ -127,6 +128,7 @@ pub(crate) fn mark_parked_placement_reconciled_for_doc<S: StoragePort + ?Sized>(
 /// Deletes a parked `document.placement` intent when already `Reconciled`.
 pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
+    local_id: &str,
     server_doc_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "clear_parked_relink_intent", |tx| {
@@ -134,6 +136,7 @@ pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
             && !is_replayable_placement_intent(&prev)
             && classify_parked_placement_state(&prev) == ParkedPlacementState::Reconciled
         {
+            choose_shown_folders(tx, prev.local_id.as_deref().unwrap_or(local_id))?;
             return delete_local_intent_by_lane_subject(
                 tx,
                 LocalIntentLane::DocumentPlacement,
@@ -186,6 +189,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     next_link_refs: &[&str],
     now_iso: &str,
 ) -> Result<(), RepoError> {
+    choose_folders(tx, local_id, next_link_refs)?;
     let _ = tx.exec(&SqlQuery {
         sql: r#"UPDATE "document_projection"
                 SET container_id = ?2, organization_id = COALESCE(organization_id, ?3), updated_at = ?4

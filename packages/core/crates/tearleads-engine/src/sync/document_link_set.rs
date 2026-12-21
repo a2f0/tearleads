@@ -20,9 +20,9 @@ use super::document_link_set_helpers::{
     persist_link_set_local_ack, prepare_blob_rewraps, target_wrap_from_container_projection,
 };
 use super::document_link_set_load::{
-    authorizing_path_refs_for_link_set, container_path_refs, evict_link_set_projections,
-    load_current_document, load_target_container_projection, read_link_target_role,
-    resolve_next_link_targets,
+    authorizing_path_refs_for_link_set, check_idempotent_link_set, container_path_refs,
+    evict_link_set_projections, load_current_document, load_target_container_projection,
+    read_link_target_role, resolve_next_link_targets, unchanged_link_set,
 };
 use super::document_stale_heal_support::VerifiedDocWrapTarget;
 use super::document_write::random_uuid_v4;
@@ -63,53 +63,6 @@ pub struct DocumentLinkSetOutcome {
     pub content_key_epoch: u32,
     /// Whether an HTTP mutation was submitted (`false` if already idempotently satisfied).
     pub mutated: bool,
-}
-
-fn unchanged_link_set(
-    document_id: &str,
-    parsed: &ParsedDocLinkState<'_>,
-) -> DocumentLinkSetOutcome {
-    DocumentLinkSetOutcome {
-        document_id: document_id.to_owned(),
-        linked_container_ids: parsed.current_linked.clone(),
-        manifest_hash: parsed.prev_manifest_hash.to_owned(),
-        content_key_epoch: parsed.current_ck_epoch,
-        mutated: false,
-    }
-}
-
-fn check_idempotent_link_set<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    document_id: &str,
-    target_container_id: &str,
-    op: DocumentLinkSetOp,
-    parsed: &ParsedDocLinkState<'_>,
-    now_iso: &str,
-) -> Result<Option<DocumentLinkSetOutcome>, SyncError> {
-    let already_linked = parsed
-        .current_linked
-        .iter()
-        .any(|c| c == target_container_id);
-    match op {
-        DocumentLinkSetOp::Link if already_linked => {}
-        DocumentLinkSetOp::Unlink if !already_linked => {}
-        DocumentLinkSetOp::Unlink if parsed.current_linked.len() <= 1 => {
-            return Err(SyncError::Protocol(format!(
-                "cannot unlink last remaining container {target_container_id} from document {document_id}"
-            )));
-        }
-        _ => return Ok(None),
-    }
-    persist_link_set_local_ack(
-        storage,
-        "documents",
-        document_id,
-        &parsed.current_linked,
-        parsed.prev_manifest_hash,
-        ManifestEpoch::of_state(parsed.doc_state)?,
-        now_iso,
-    )?;
-    Ok(Some(unchanged_link_set(document_id, parsed)))
 }
 
 struct PreparedLinkSetSubmission {
@@ -216,10 +169,11 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let target_proj = match op {
+    let target_proj = if op == DocumentLinkSetOp::Unlink {
         // Nothing is encrypted for the folder that the document leaves.
-        DocumentLinkSetOp::Unlink => target_proj,
-        DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
+        target_proj
+    } else {
+        ports.folder_for_moved_note(document_id, target_proj, now_iso)?
     };
     // Loading or renewing `target_proj` may warm a newer group key, or the
     // server may have returned a stale linked folder after repair.
@@ -391,14 +345,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    validate_path_segment(document_id, "documentId")?;
-    validate_path_segment(target_container_id, "targetContainerId")?;
-    let change = change.into();
-    let op = change.op;
-    let path = format!("/documents/{document_id}/{}", op.route());
-    let mut conflicts = 0_usize;
-    let mut evidence = Evidence::Cached;
-    let mut attachments = LinkedAttachments::default();
     let mut ports = MutationPorts {
         exec,
         storage,
@@ -407,12 +353,44 @@ where
         rng,
         held,
     };
+    let change = change.into();
+    mutate_document_link_set_inner(
+        &mut ports,
+        document_id,
+        target_container_id,
+        &change,
+        now_iso,
+    )
+}
+
+#[inline(never)]
+fn mutate_document_link_set_inner<'w, S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    document_id: &str,
+    target_container_id: &str,
+    change: &DocumentLinkSetChange<'w, S>,
+    now_iso: &str,
+) -> Result<DocumentLinkSetOutcome, SyncError>
+where
+    S: StoragePort + ?Sized + 'w,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    validate_path_segment(document_id, "documentId")?;
+    validate_path_segment(target_container_id, "targetContainerId")?;
+    let op = change.op;
+    let path = format!("/documents/{document_id}/{}", op.route());
+    let mut conflicts = 0_usize;
+    let mut evidence = Evidence::Cached;
+    let mut attachments = LinkedAttachments::default();
     let chosen_role = read_link_target_role(ports.storage, op, target_container_id)?;
     loop {
         let may_use_cache = evidence == Evidence::Cached;
         let checked = evidence.held(ports.exec, document_id, target_container_id);
         let (doc_proj, doc_from_cache) =
-            load_current_document(&mut ports, document_id, may_use_cache, now_iso)?;
+            load_current_document(ports, document_id, may_use_cache, now_iso)?;
         ensure_destination_role_unchanged(
             ports.storage,
             target_container_id,
@@ -432,8 +410,8 @@ where
         )? {
             return Ok(idempotent);
         }
-        let target_proj = load_target_container_projection(
-            &mut ports,
+        let (target_proj, target_from_cache) = load_target_container_projection(
+            ports,
             target_container_id,
             op,
             chosen_role.as_deref(),
@@ -443,15 +421,23 @@ where
         match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
             Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
                 let folders = [&doc_proj, &target_proj];
-                let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
+                let next = checked.next(ports, folders, &parsed.org_id, now_iso)?;
                 evidence = next.ok_or(denied)?;
                 evict_link_set_projections(ports.exec, document_id, target_container_id);
                 continue;
             }
             access => access?,
         }
+        if target_from_cache
+            && op != DocumentLinkSetOp::Unlink
+            && ports.would_wait_for_moved_note(document_id, &target_proj)?
+        {
+            evidence = evidence.max(Evidence::Served);
+            evict_link_set_projections(ports.exec, document_id, target_container_id);
+            continue;
+        }
         let sub = match prepare_link_set_submission(
-            &mut ports,
+            ports,
             document_id,
             target_container_id,
             op,
@@ -463,7 +449,9 @@ where
             now_iso,
         ) {
             Ok(sub) => sub,
-            Err(SyncError::Crypto(_) | SyncError::Keying(_)) if doc_from_cache => {
+            Err(err)
+                if matches!(err, SyncError::Crypto(_) | SyncError::Keying(_)) && doc_from_cache =>
+            {
                 evidence = evidence.max(Evidence::Served);
                 evict_link_set_projections(ports.exec, document_id, target_container_id);
                 continue;
@@ -475,7 +463,7 @@ where
             return Ok(unchanged_link_set(document_id, &parsed));
         }
         if let Some(outcome) = post_and_commit_link_set(
-            &mut ports,
+            ports,
             &path,
             document_id,
             sub,

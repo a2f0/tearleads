@@ -393,6 +393,7 @@ test("orphaned documents and dormant containers route to Recovery and offer esca
         cancelledMoves.push(id);
         return true;
       },
+      confirmHeldPlace: async () => true,
       copyDocument: async () => null,
       discardBlockedContainerCreate: async (id) => {
         requestedDiscards.push([id, "blocked-folder"]);

@@ -128,6 +128,7 @@ export function SyncStatusPopoverBody({
     blockedWriteCount: sync.blockedWriteCount,
     downloads,
     failedWriteCount: sync.failedWriteCount,
+    heldPlaceCount: sync.heldPlaceCount,
     lanes: sync.lanes,
     pausedOrganizationCount: sync.pausedOrganizationCount,
     pendingWriteCount: sync.pendingWriteCount,

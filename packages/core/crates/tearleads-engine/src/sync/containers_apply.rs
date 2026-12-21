@@ -20,6 +20,7 @@ use tearleads_client::repos::intent_ops::{
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::local_sync_notices::keep_names_of_deleted_folders;
+use tearleads_client::repos::typed_places::recheck_places_in;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     request_document_lane_revalidations, save_container_sync_watermark,
@@ -42,13 +43,7 @@ use super::containers_wire::{
 use super::listing_reads::owe_listed_metadata_read;
 use super::refused_moves;
 
-/// Returns `true` when `frontier` matches or semantically covers
-/// `through_version` (matching TS `cursorCovers` / `satisfiesVersionVector`).
-///
-/// Exact string equality avoids decoding on matching strings and keeps
-/// synthetic unit fixtures working; when `loro::VersionVector`'s `FxHashMap`
-/// iteration order encodes equivalent frontiers to different base64 strings,
-/// semantic Loro version-vector coverage is decisive.
+/// Returns `true` when `frontier` matches or semantically covers `through_version`.
 pub(super) fn frontier_covers_through_version(
     frontier: &str,
     through_version: Option<&str>,
@@ -59,10 +54,8 @@ pub(super) fn frontier_covers_through_version(
     let Some(through) = through_version.filter(|v| !v.is_empty()) else {
         return false;
     };
-    if through == frontier {
-        return true;
-    }
-    crate::crdt::satisfies_version_vector(Some(frontier), through).unwrap_or(false)
+    through == frontier
+        || crate::crdt::satisfies_version_vector(Some(frontier), through).unwrap_or(false)
 }
 
 pub(super) struct ParentLanePageApplyOptions<'a> {
@@ -145,6 +138,7 @@ impl ParentLanePageBuffer {
     }
 }
 
+/// Upserts a hydrated container and returns whether held places woke.
 fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
@@ -152,24 +146,28 @@ fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
     existing: Option<&ContainerRecord>,
     has_pending_structural: bool,
     has_unsynced_create: bool,
-) -> Result<(), RepoError> {
+) -> Result<bool, RepoError> {
     let is_root_lane = opts.expected_parent_id.is_none();
     let mut record = build_hydrated_container_record(item, existing, is_root_lane, opts.now_iso);
-    if has_pending_structural && let Some(prev) = existing {
-        record.parent_id.clone_from(&prev.parent_id);
-        record.local_updated_at.clone_from(&prev.local_updated_at);
+    if let Some(prev) = existing {
+        if has_pending_structural {
+            record.parent_id.clone_from(&prev.parent_id);
+            record.local_updated_at.clone_from(&prev.local_updated_at);
+        }
+        if has_unsynced_create {
+            record.organization_id.clone_from(&prev.organization_id);
+        }
+        if opts.paused_org_ids.contains(&item.organization_id) {
+            record
+                .effective_access_level
+                .clone_from(&prev.effective_access_level);
+        }
     }
-    if has_unsynced_create && let Some(prev) = existing {
-        record.organization_id.clone_from(&prev.organization_id);
-    }
-    if opts.paused_org_ids.contains(&item.organization_id)
-        && let Some(prev) = existing
-    {
-        record
-            .effective_access_level
-            .clone_from(&prev.effective_access_level);
-    }
-    upsert_container(tx, &record)
+    let changed = existing.is_some_and(|prev| {
+        prev.parent_id != item.parent_id || prev.server_updated_at != record.server_updated_at
+    });
+    upsert_container(tx, &record)?;
+    Ok(changed && recheck_places_in(tx, &item.id)?)
 }
 
 fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
@@ -243,12 +241,11 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             changed_existing.push((item.id.clone(), prev.effective_access_level.clone()));
         }
         buf.access_changed |= access_or_parent_changed || root_member_gained;
-        if !opts.skip_watermark_write
+        let woke = (!opts.skip_watermark_write
             || !was_held_and_synced
             || access_or_parent_changed
-            || root_member_gained
-        {
-            upsert_hydrated_container_in_tx(
+            || root_member_gained)
+            && upsert_hydrated_container_in_tx(
                 tx,
                 opts,
                 item,
@@ -256,7 +253,8 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
                 has_pending_structural,
                 has_unsynced_create,
             )?;
-        }
+        buf.woken_creates |= woke;
+        buf.access_changed |= woke;
         if opts.skip_watermark_write && was_held_and_synced {
             continue;
         }

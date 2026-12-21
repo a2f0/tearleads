@@ -3,8 +3,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::attachments::list_pending_attachments;
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::typed_places::{
+    choose_shown_folders, confirm_held_place, has_held_place, save_signed_place,
+};
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::rebase_container_writer_projection;
@@ -115,7 +120,17 @@ fn with_carols_note(outdated: bool) -> (Removed, Value, Value) {
     if !outdated {
         case.world.db = device_from_before();
     }
+    save_signed_place(
+        &mut case.world.db,
+        ROOT,
+        None,
+        r#"["user:alice","user:bob"]"#,
+    )
+    .unwrap();
+    save_signed_place(&mut case.world.db, SUB, Some(ROOT), "[]").unwrap();
     case.write_note(Some(DOCUMENT), HOME);
+    replace_document_container_links(&mut case.world.db, DOCUMENT, &[HOME, SUB], NOW).unwrap();
+    choose_shown_folders(&mut case.world.db, NOTE).unwrap();
     (case, home, document)
 }
 
@@ -241,4 +256,99 @@ fn a_public_path_is_judged_by_its_signed_states() {
     let pinned = case.world.current["path"][0].clone();
     assert_eq!(pinned["state"]["containerId"], ROOT);
     judge(&later, &document(json!([pinned]))).unwrap();
+}
+
+/// An unreadable folder in `linkedContainerPublicPaths` wraps the document DEK for its readers too.
+/// If the user typed only knowing `HOME`, unsent edits and attachments must hold until confirmed.
+#[test]
+fn unsent_work_holds_for_unconfirmed_linked_container_public_path() {
+    let (mut case, home, document) = with_carols_note(false);
+    // Keep only `HOME//` (Carol does not know `SUB` in linkedContainerPublicPaths).
+    replace_document_container_links(&mut case.world.db, DOCUMENT, &[HOME], NOW).unwrap();
+    case.world
+        .db
+        .exec(&SqlQuery {
+            sql: "DELETE FROM document_typed_places WHERE container_id=?1".to_owned(),
+            bindings: vec![SqlValue::Text(SUB.to_owned())],
+        })
+        .unwrap();
+
+    let mut blobs = case.attach_file();
+    let server = Server::of(&[&home], Some(&document));
+    let edit_sent = case.run(case.lane_for(&case.world.carol), &server, sync_the_note);
+    edit_sent.result.as_ref().unwrap();
+    let pushed = edit_sent.bodies("/sync").into_iter().any(|body| {
+        body["outgoingUpdates"]
+            .as_array()
+            .is_some_and(|updates| !updates.is_empty())
+    });
+    assert!(
+        !pushed,
+        "edit must not leak to unconfirmed linkedContainerPublicPaths"
+    );
+    assert!(has_held_place(&mut case.world.db, "documents", NOTE, "").unwrap());
+
+    let file_sent = case.run(case.lane_for(&case.world.carol), &server, |l| {
+        sync_the_file(l, &mut blobs)
+    });
+    file_sent.result.as_ref().unwrap();
+    assert_eq!(
+        file_sent.bodies("/blobs/stages/multipart").len(),
+        0,
+        "attachment must not upload to unconfirmed linkedContainerPublicPaths"
+    );
+
+    // Explicit confirmation of `SUB/ROOT//` clears the hold and lets the edit send.
+    let expected_held = format!("{SUB}/{ROOT}//");
+    assert!(confirm_held_place(&mut case.world.db, "documents", NOTE, &expected_held).unwrap());
+    let confirmed_sent = case.run(case.lane_for(&case.world.carol), &server, sync_the_note);
+    confirmed_sent.result.as_ref().unwrap();
+    let pushed_after = confirmed_sent.bodies("/sync").into_iter().any(|body| {
+        body["outgoingUpdates"]
+            .as_array()
+            .is_some_and(|updates| !updates.is_empty())
+    });
+    assert!(
+        pushed_after,
+        "edit should send once linkedContainerPublicPaths is confirmed"
+    );
+}
+
+/// A `409 attachment_access_state_stale` bind refresh can return a document newly linked into an
+/// unreadable shared folder. `RefreshBindAccess` must re-check `outgoing_attachments` and hold
+/// instead of binding the pending attachment's DEK to the new readers.
+#[test]
+fn stale_bind_access_refresh_holds_when_document_gains_unconfirmed_public_path() {
+    let mut case = Removed::new();
+    let (alice, carol) = (&case.world.alice, &case.world.carol);
+    let home = &case.world.other.writer_projection;
+    let rng = &mut SplitMixRng(0xCA04);
+    let (home, _) = share_container_at(rng, home, alice, carol, "write", NOW);
+    let initial_doc = case.document_in(&home);
+    let made_in = case.made_in.clone();
+    let linked_doc = relinked(
+        &mut case,
+        initial_doc.clone(),
+        &[&home, &made_in],
+        (DocumentLinkSetOp::Link, SUB),
+    );
+    let refreshed_doc = served_to_carol(&linked_doc, &home, &made_in, &made_in);
+
+    case.world.db = device_from_before();
+    case.write_note(Some(DOCUMENT), HOME);
+    case.nothing_queued();
+    let mut blobs = case.attach_file();
+
+    let server = Server::of(&[&home], Some(&initial_doc)).changing_access_to(refreshed_doc);
+    let sent = case.run(case.lane_for(&case.world.carol), &server, |l| {
+        sync_the_file(l, &mut blobs)
+    });
+    sent.result.as_ref().unwrap();
+    assert_eq!(
+        sent.bodies("/attachment-bindings").len(),
+        1,
+        "must not re-bind attachment after 409 refresh introduces unconfirmed shared folder: {:?}",
+        sent.steps()
+    );
+    assert!(has_held_place(&mut case.world.db, "documents", NOTE, "").unwrap());
 }

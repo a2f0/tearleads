@@ -392,6 +392,9 @@ impl WasmSyncRuntime {
         document_id: String,
     ) {
         self.engine
+            .scheduler_mut()
+            .clear_backoff(&["meta:", &container_id, ":", &document_id].concat());
+        self.engine
             .request_metadata_document_sync(container_id, document_id);
     }
 

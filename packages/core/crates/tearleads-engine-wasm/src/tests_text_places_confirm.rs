@@ -1,0 +1,381 @@
+use tearleads_proto::engine::v1::{
+    ConfirmHeldPlaceRequest, ConfirmHeldPlaceResponse, ListPendingWritesRequest,
+    ListPendingWritesResponse,
+};
+
+use super::*;
+use crate::host_bridge::HostRng;
+use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
+use crate::tests_live_sync::USER_ID;
+use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
+use crate::tests_proto_dispatch::ProtoHarness;
+
+pub(super) fn confirm_place(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    app_kind: &str,
+    local_id: &str,
+    held_path: &str,
+) -> bool {
+    let res = call_ok(
+        host,
+        state,
+        "confirmHeldPlace",
+        &json!({ "appKind": app_kind, "localId": local_id, "heldPath": held_path }),
+    );
+    res["confirmed"].as_bool().unwrap()
+}
+
+fn first_held_path(host: &NativeCallbackHost, state: &mut WasmEngineState) -> (Value, String) {
+    let pending = call_ok(host, state, "listPendingWrites", &json!({}));
+    let path = pending["heldPlaces"][0]["heldPath"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (pending, path)
+}
+
+fn confirm_held_and_sync(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut Server,
+    app_kind: &str,
+    local_id: &str,
+    held_path: &str,
+) {
+    assert!(confirm_place(host, state, app_kind, local_id, held_path));
+    server.serve(host, state);
+}
+
+fn expect_held_bucket(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    bucket: &str,
+    code_field: &str,
+) -> (Value, String) {
+    let (pending, path) = first_held_path(host, state);
+    assert_eq!(
+        pending[bucket][0][code_field], "folder_place_changed",
+        "{pending}"
+    );
+    (pending, path)
+}
+
+#[test]
+fn confirming_held_place_releases_held_new_note_and_rejects_stale_path() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
+    type_a_new_note(&host, &mut state);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/documents"), 0);
+
+    let (pending, held_path) =
+        expect_held_bucket(&host, &mut state, "queuedUpdates", "syncFailureCode");
+    let held = pending["heldPlaces"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{pending}");
+    let expected_path = format!("{PLANS_ID}/{SHARED_ID}//");
+    assert_eq!(held_path, expected_path);
+    assert_eq!(held[0]["appKind"], "documents");
+    assert_eq!(held[0]["localId"], NEW_NOTE);
+    assert_eq!(held[0]["containerIds"], json!([SHARED_ID, PLANS_ID]));
+    // SHARED was never listed on this device, so its name is empty.
+    assert_eq!(held[0]["containerNames"][0], "");
+
+    // Wrong or stale path must not confirm or release the note.
+    assert!(!confirm_place(
+        &host,
+        &mut state,
+        "documents",
+        NEW_NOTE,
+        &format!("{PLANS_ID}/{ROOT_ID}//"),
+    ));
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/documents"), 0);
+
+    // Confirming the exact verified path clears the hold and sends the note.
+    confirm_held_and_sync(
+        &host,
+        &mut state,
+        &mut server,
+        "documents",
+        NEW_NOTE,
+        &expected_path,
+    );
+    let after = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    assert_eq!(after["heldPlaces"], json!([]), "{after}");
+    assert_eq!(server.sent_to("/documents"), 1);
+}
+
+#[test]
+fn confirming_held_place_releases_held_text_edit_after_restart() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, PLANS_ID);
+    type_in_plans(&host, &mut state);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 0);
+
+    // Simulate a restart where in-memory `held_by_moves` is empty.
+    drop(state);
+    let mut state = restart_authed_engine(&host, &mut server);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 0);
+
+    let (_, held_path) = first_held_path(&host, &mut state);
+    confirm_held_and_sync(
+        &host,
+        &mut state,
+        &mut server,
+        "documents",
+        LOCAL_ID,
+        &held_path,
+    );
+    assert_eq!(server.sent_to("/sync"), 1);
+}
+
+#[test]
+fn confirming_held_place_releases_held_move_and_attachment() {
+    // 1. Held move (`document.placement` intent) sends after confirmation.
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
+    move_a_plain_note(&host, &mut state);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/link"), 0);
+    let (_, held_path) = expect_held_bucket(&host, &mut state, "localIntents", "failureCode");
+    confirm_held_and_sync(
+        &host,
+        &mut state,
+        &mut server,
+        "documents",
+        LOCAL_ID,
+        &held_path,
+    );
+    assert_eq!(server.sent_to("/link"), 1);
+
+    // 2. Held attachment sends after confirmation.
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, PLANS_ID);
+    attach_a_file(&host, &mut state);
+    server.serve(&host, &mut state);
+    assert!(!server.sent.iter().any(|(url, _)| url.contains("/blobs/")));
+    let (_, held_path) =
+        expect_held_bucket(&host, &mut state, "pendingAttachments", "syncFailureCode");
+    confirm_held_and_sync(
+        &host,
+        &mut state,
+        &mut server,
+        "documents",
+        LOCAL_ID,
+        &held_path,
+    );
+    assert!(
+        server.sent.iter().any(|(url, _)| url.contains("/blobs/")),
+        "{:?}",
+        server.sent
+    );
+}
+
+#[test]
+fn proto_list_pending_writes_and_confirm_held_place_roundtrip() {
+    let mut h = ProtoHarness::open_migrated().unwrap();
+    let host = &h.host;
+    let mut storage = HostStoragePort::new(host);
+    storage
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "containers" (id, organization_id, parent_id, display_name, effective_access_level, local_created_at, local_updated_at)
+                    VALUES (?1, ?2, NULL, 'Shared Space', 'admin', ?3, ?3),
+                           (?4, ?2, ?1, 'Plans', 'admin', ?3, ?3)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(SHARED_ID.to_owned()),
+                SqlValue::Text(ORG_ID.to_owned()),
+                SqlValue::Text(SINCE.to_owned()),
+                SqlValue::Text(PLANS_ID.to_owned()),
+            ],
+        })
+        .unwrap();
+    storage
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "documents" (app_kind, local_id, document_id, access_epoch, effective_access_level, snapshot_end_version, restored_from_backup, updated_at)
+                    VALUES ('documents', ?1, NULL, 1, 'admin', '', 0, ?2)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(NEW_NOTE.to_owned()),
+                SqlValue::Text(SINCE.to_owned()),
+            ],
+        })
+        .unwrap();
+    let held_path = format!("{PLANS_ID}/{SHARED_ID}//");
+    storage
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "document_typed_places" (app_kind, local_id, container_id, path, held_path)
+                    VALUES ('documents', ?1, ?2, ?3, ?4)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(NEW_NOTE.to_owned()),
+                SqlValue::Text(PLANS_ID.to_owned()),
+                SqlValue::Text(format!("{PLANS_ID}/{ROOT_ID}//")),
+                SqlValue::Text(held_path.clone()),
+            ],
+        })
+        .unwrap();
+
+    let pending: ListPendingWritesResponse = h
+        .call(
+            "tearleads.engine.v1.EngineQueryService/ListPendingWrites",
+            &ListPendingWritesRequest { limit: Some(50) },
+        )
+        .unwrap();
+    assert_eq!(pending.held_places.len(), 1);
+    assert_eq!(pending.held_places[0].app_kind, "documents");
+    assert_eq!(pending.held_places[0].local_id, NEW_NOTE);
+    assert_eq!(pending.held_places[0].held_path, held_path);
+    assert_eq!(
+        pending.held_places[0].container_ids,
+        vec![SHARED_ID.to_owned(), PLANS_ID.to_owned()]
+    );
+    assert_eq!(
+        pending.held_places[0].container_names,
+        vec!["Shared Space".to_owned(), "Plans".to_owned()]
+    );
+
+    let wrong: ConfirmHeldPlaceResponse = h
+        .call(
+            "tearleads.engine.v1.EngineQueryService/ConfirmHeldPlace",
+            &ConfirmHeldPlaceRequest {
+                app_kind: "documents".to_owned(),
+                local_id: NEW_NOTE.to_owned(),
+                held_path: "wrong//".to_owned(),
+            },
+        )
+        .unwrap();
+    assert!(!wrong.confirmed);
+
+    let ok: ConfirmHeldPlaceResponse = h
+        .call(
+            "tearleads.engine.v1.EngineQueryService/ConfirmHeldPlace",
+            &ConfirmHeldPlaceRequest {
+                app_kind: "documents".to_owned(),
+                local_id: NEW_NOTE.to_owned(),
+                held_path,
+            },
+        )
+        .unwrap();
+    assert!(ok.confirmed);
+
+    let after: ListPendingWritesResponse = h
+        .call(
+            "tearleads.engine.v1.EngineQueryService/ListPendingWrites",
+            &ListPendingWritesRequest { limit: Some(50) },
+        )
+        .unwrap();
+    assert_eq!(after.held_places.len(), 0);
+}
+
+#[test]
+fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
+    let (host, mut state, actor, other) = setup_foreign_collision_engine();
+    let mut rng = HostRng::new(&host);
+    let root = build_container_fixture_impl(&mut rng, ORG_ID, ROOT_ID, None, None, &actor, None);
+    let shared = build_container_fixture_impl(
+        &mut rng,
+        ORG_ID,
+        SHARED_ID,
+        None,
+        None,
+        &other,
+        Some(&actor),
+    );
+    let plans = build_container_fixture_impl(
+        &mut rng,
+        ORG_ID,
+        PLANS_ID,
+        Some((SHARED_ID, &shared)),
+        None,
+        &other,
+        Some(&actor),
+    );
+    let meta_doc_id = format!("meta-{PLANS_ID}");
+    let meta_doc = build_doc_projection_for_container(
+        &mut rng,
+        ORG_ID,
+        PLANS_ID,
+        &plans,
+        Some(&shared),
+        &meta_doc_id,
+        &actor,
+    );
+    let mut plans_batch = projection_batch(ORG_ID, &[&shared, &plans]);
+    if let Some(meta_bundles) = meta_doc.projection["bundles"].as_object() {
+        let bundles = plans_batch["bundles"].as_object_mut().unwrap();
+        for (hash, bundle) in meta_bundles {
+            bundles.insert(hash.clone(), bundle.clone());
+        }
+    }
+    plans_batch["results"][0]["metadataDocument"] =
+        meta_doc.projection["results"][0]["projection"].clone();
+    let mut server = Server {
+        folders: vec![
+            (ROOT_ID, projection_batch(ORG_ID, &[&root])),
+            (PLANS_ID, plans_batch),
+        ],
+        document: meta_doc.projection,
+        sent: Vec::new(),
+        asked: Vec::new(),
+    };
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestCrawl",
+        &json!({ "parentId": ROOT_ID }),
+    );
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 0);
+
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "renameContainer",
+        &json!({
+            "containerId": PLANS_ID,
+            "name": "Private Tax Returns",
+            "userId": USER_ID,
+            "runtimePeerSeed": RUNTIME_SEED,
+        }),
+    );
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 0);
+
+    let (pending, held_path) = first_held_path(&host, &mut state);
+    let held = pending["heldPlaces"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{pending}");
+    assert_eq!(held[0]["appKind"], "container-metadata");
+    assert_eq!(held[0]["localId"], PLANS_ID);
+    assert_eq!(held_path, format!("{PLANS_ID}/{SHARED_ID}//"));
+
+    assert!(confirm_place(
+        &host,
+        &mut state,
+        "container-metadata",
+        PLANS_ID,
+        &held_path
+    ));
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/sync"), 1);
+}
+
+#[test]
+fn held_only_count_does_not_double_count_truncated_queued_updates() {
+    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
+    type_a_new_note(&host, &mut state);
+    save_diary_note(&host, &mut state, "note-second", false, PLANS_ID, None);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/documents"), 0);
+
+    // Both local-only notes have queued updates AND held_path rows. With `limit = 1`,
+    // `queuedUpdates` truncates the second note, so `totalCount` must still equal 2 (not 3).
+    let limited = call_ok(
+        &host,
+        &mut state,
+        "listPendingWrites",
+        &json!({ "limit": 1 }),
+    );
+    assert_eq!(limited["queuedUpdates"].as_array().unwrap().len(), 1);
+    assert_eq!(limited["heldPlaces"].as_array().unwrap().len(), 2);
+    assert_eq!(limited["totalCount"], 2, "{limited}");
+}

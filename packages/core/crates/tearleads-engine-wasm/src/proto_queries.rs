@@ -7,12 +7,13 @@ use tearleads_client::repos::verdicts::list_final_void_update_ids;
 use tearleads_engine::editing::list_pending_downloads;
 use tearleads_engine::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use tearleads_proto::engine::v1::{
-    ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, ContactSummary,
-    DigestDocumentFoldersRequest, DigestDocumentFoldersResponse, DigestDocumentsRequest,
-    DigestDocumentsResponse, DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse,
-    DocumentSummary, EngineQueryServiceHandler, FindDocumentSummaryRequest,
-    FindDocumentSummaryResponse, ListAllDocumentsRequest, ListAllDocumentsResponse,
-    ListCalendarSourcesRequest, ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
+    ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, ConfirmHeldPlaceRequest,
+    ConfirmHeldPlaceResponse, ContactSummary, DigestDocumentFoldersRequest,
+    DigestDocumentFoldersResponse, DigestDocumentsRequest, DigestDocumentsResponse,
+    DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse, DocumentSummary,
+    EngineQueryServiceHandler, FindDocumentSummaryRequest, FindDocumentSummaryResponse,
+    ListAllDocumentsRequest, ListAllDocumentsResponse, ListCalendarSourcesRequest,
+    ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
     ListContactIdentityCandidatesResponse, ListContactsRequest, ListContactsResponse,
     ListDocumentFinalVoidUpdateIdsRequest, ListDocumentFinalVoidUpdateIdsResponse,
     ListDownloadHistoryRequest, ListDownloadHistoryResponse, ListPendingDownloadsRequest,
@@ -31,6 +32,7 @@ use crate::commands_contacts::{
     load_contact_documents,
 };
 use crate::commands_document_digests::{digest_document_folders, digest_documents};
+use crate::commands_held_places::confirm_held_place_proto;
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
@@ -399,16 +401,16 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             retained_recovery_folder_count: usize_to_u64(res.retained_recovery_folder_count),
             retained_recovery_folder_ids: res.retained_recovery_folder_ids,
             total_count: usize_to_u64(res.total_count),
+            held_places: res.held_places,
         })
     }
 
     fn list_pending_downloads(
         &mut self,
-        _request: ListPendingDownloadsRequest,
+        _: ListPendingDownloadsRequest,
     ) -> Result<ListPendingDownloadsResponse, Self::Error> {
-        let mut storage = HostStoragePort::new(self.host);
-        let items = list_pending_downloads(&mut storage)
-            .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+        let items = list_pending_downloads(&mut HostStoragePort::new(self.host))
+            .map_err(|e| EngineProtoError::from_cmd_err(map_editing_error(&e)))?;
         Ok(ListPendingDownloadsResponse {
             items: items
                 .into_iter()
@@ -419,7 +421,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
 
     fn list_download_history(
         &mut self,
-        _request: ListDownloadHistoryRequest,
+        _: ListDownloadHistoryRequest,
     ) -> Result<ListDownloadHistoryResponse, Self::Error> {
         let items = self.state.sync.as_ref().map_or_else(Vec::new, |sync| {
             sync.download_history
@@ -432,7 +434,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
 
     fn clear_download_history(
         &mut self,
-        _request: ClearDownloadHistoryRequest,
+        _: ClearDownloadHistoryRequest,
     ) -> Result<ClearDownloadHistoryResponse, Self::Error> {
         let cleared = self
             .state
@@ -447,9 +449,9 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
 
     fn dismiss_local_sync_notice(
         &mut self,
-        request: DismissLocalSyncNoticeRequest,
+        req: DismissLocalSyncNoticeRequest,
     ) -> Result<DismissLocalSyncNoticeResponse, Self::Error> {
-        let id = require_non_empty(&request.id, "id")?;
+        let id = require_non_empty(&req.id, "id")?;
         let dismissed = self.run_repo_query(|storage| delete_local_sync_notice(storage, id))?;
         if dismissed {
             self.state
@@ -459,5 +461,12 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             id: id.to_owned(),
             dismissed,
         })
+    }
+
+    fn confirm_held_place(
+        &mut self,
+        req: ConfirmHeldPlaceRequest,
+    ) -> Result<ConfirmHeldPlaceResponse, Self::Error> {
+        confirm_held_place_proto(self.host, self.state, &req)
     }
 }

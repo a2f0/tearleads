@@ -105,8 +105,12 @@ fn folders(team: &mut Team) -> Value {
     let root = make_root_plan(&mut TestRng(8), ORG, "ctr-root", &team.alice).writer_projection;
     let mine = folder_in(&mut TestRng(9), &root, "ctr-mine", &team.alice);
     seed_container(&mut team.here.storage, "ctr-root", ORG, None, true);
-    for (id, folder) in [("ctr-team", shared.current), ("ctr-mine", mine)] {
-        seed_container(&mut team.here.storage, id, ORG, Some("ctr-root"), false);
+    seed_container(&mut team.here.storage, "ctr-team-parent", ORG, None, true);
+    for (id, parent, folder) in [
+        ("ctr-team", Some("ctr-team-parent"), shared.current),
+        ("ctr-mine", Some("ctr-root"), mine),
+    ] {
+        seed_container(&mut team.here.storage, id, ORG, parent, false);
         team.lane
             .prime_verified_container_projection(id.to_owned(), folder);
     }

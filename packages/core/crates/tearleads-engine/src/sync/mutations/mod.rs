@@ -49,6 +49,7 @@ pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
 pub mod workflows;
 mod workflows_create;
+mod workflows_move;
 /// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
 pub mod workflows_move_recite;
 /// Recipient KEK wrapping, KEK path unwrapping, and author path access verification.

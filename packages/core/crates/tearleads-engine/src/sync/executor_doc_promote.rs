@@ -39,10 +39,10 @@ use super::executor_doc_adopt_move::{
     build_primed_doc_projection_from_create, resolve_local_move_target,
 };
 use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
-use super::folder_key_currency::new_document::{FolderForNewDocument, target_for_new_document};
+use super::folder_key_currency::new_document::FolderForNewDocument;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
-use super::refuted_roles::fetch_and_verify_destination;
+use super::signed_places::folder_for_new_note;
 
 /// Outcome of promoting an existing local-only document via `POST /documents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +54,8 @@ pub enum LocalDocumentPromoteOutcome {
         /// Server document ID assigned to the document.
         document_id: String,
     },
+    /// The note waits until the user agrees with the signed place of its folder.
+    Held,
     /// Server reported `409 Conflict` for the deterministic `document_id`; crawl
     /// `container_id` to discover and adopt the remote copy.
     AlreadyExists {
@@ -172,37 +174,27 @@ fn build_promote_attempt<S, H, K, R>(
     held_citations: &mut HeldProjectionCitations,
     doc_spec: &PromoteDocTarget<'_>,
     allow_cached_projection: bool,
-) -> Result<PreparedPromoteAttempt, SyncError>
+) -> Result<Option<PreparedPromoteAttempt>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (ctr_proj, used_primed) = if allow_cached_projection
-        && let Some(cached) = exec.cached_container_projection(storage, doc_spec.container_id)?
-    {
-        (cached.clone(), true)
-    } else {
-        let fetched = fetch_and_verify_destination(
-            exec,
-            storage,
-            client,
-            held_citations,
-            doc_spec.container_id,
-            doc_spec.now_iso,
-        )?;
-        (fetched, false)
-    };
-    let folder = target_for_new_document(
+    let Some((folder, used_primed)) = folder_for_new_note(
         exec,
         storage,
         client,
         rng,
         held_citations,
-        ctr_proj,
+        (doc_spec.app_kind, doc_spec.local_id),
+        doc_spec.container_id,
+        allow_cached_projection,
         doc_spec.now_iso,
-    )?;
+    )?
+    else {
+        return Ok(None);
+    };
     let mut plan = build_document_create_plan_with_id(
         rng,
         exec.author(),
@@ -246,13 +238,13 @@ where
     }
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
-    Ok(PreparedPromoteAttempt {
+    Ok(Some(PreparedPromoteAttempt {
         folder,
         used_primed,
         plan,
         seed,
         served_str,
-    })
+    }))
 }
 
 fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
@@ -343,7 +335,7 @@ where
 
     let mut attempt = 0_u8;
     let (prepared, create_ack) = loop {
-        let prepared = build_promote_attempt(
+        let Some(prepared) = build_promote_attempt(
             exec,
             storage,
             client,
@@ -351,7 +343,10 @@ where
             held_citations,
             &doc_spec,
             attempt == 0,
-        )?;
+        )?
+        else {
+            return Ok(LocalDocumentPromoteOutcome::Held);
+        };
         record_document_create_target(storage, app_kind, local_id, container_id)?;
         match create_document_on_server(
             storage,

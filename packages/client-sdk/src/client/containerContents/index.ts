@@ -32,6 +32,7 @@ export type {
 } from "../../workflows/container-contents/info/containerInfo";
 export type { DocumentInfo } from "../../workflows/container-contents/info/documentInfoTypes";
 export type {
+  PendingHeldPlace,
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
 } from "../../workflows/container-contents/pendingWrites/pendingWritesTypes";

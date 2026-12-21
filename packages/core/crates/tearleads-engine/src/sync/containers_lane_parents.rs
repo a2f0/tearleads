@@ -3,11 +3,36 @@
 use crate::sync::SyncError;
 use crate::sync::containers_wire::{ContainerSummaryWire, ContainerTombstoneWire};
 
+#[inline(never)]
+fn validate_listed_container_id(value: &str) -> Result<(), SyncError> {
+    if value.is_empty() {
+        return Err(SyncError::protocol("container listing has invalid id"));
+    }
+    for &b in value.as_bytes() {
+        if b < 0x20 || matches!(b, b'/' | b'"' | b'\\') {
+            return Err(SyncError::protocol("container listing has invalid id"));
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::sync) fn validate_parent_lane_entries(
     expected_parent_id: Option<&str>,
     items: &[ContainerSummaryWire],
     tombstones: &[ContainerTombstoneWire],
 ) -> Result<(), SyncError> {
+    for item in items {
+        validate_listed_container_id(&item.id)?;
+        if let Some(ref pid) = item.parent_id {
+            validate_listed_container_id(pid)?;
+        }
+    }
+    for tomb in tombstones {
+        validate_listed_container_id(&tomb.container_id)?;
+        if let Some(ref pid) = tomb.parent_id {
+            validate_listed_container_id(pid)?;
+        }
+    }
     if expected_parent_id.is_none() {
         return validate_root_lane_parents(items, tombstones);
     }

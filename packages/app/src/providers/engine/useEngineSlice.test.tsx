@@ -314,7 +314,7 @@ test.if(isNativeLibraryAvailable())(
     });
 
     await waitFor(() => {
-      expect(captured.tableCount).toBe(83);
+      expect(captured.tableCount).toBe(85);
       expect(captured.containerNames).toEqual(["Rust Live Folder"]);
     });
 

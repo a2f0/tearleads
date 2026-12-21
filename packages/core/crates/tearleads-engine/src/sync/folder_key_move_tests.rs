@@ -142,3 +142,74 @@ fn a_renewed_target_above_the_folder_is_looked_at_again() {
         assert_eq!(sent.steps(), steps);
     }
 }
+
+/// If `ctx.accept_held` inside `move_container` replaces an initially-private destination
+/// projection with a newer projection readable by an unconfirmed user, move replay must hold
+/// before wrapping keys or posting `POST /containers/{id}/move`.
+#[test]
+fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
+    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+    use tearleads_client::repos::typed_places::has_held_place;
+
+    use crate::sync::mutations::workflows_move_recite::move_container_for_replay;
+    use crate::sync_container_query_helpers::share_container_at;
+    use crate::sync_container_test_helpers::SplitMixRng;
+
+    let mut case = Removed::new();
+    let home = case.world.other.writer_projection.clone();
+    let before = moving_in(&case, &home);
+    let target_old = case.stale.clone(); // SUB under ROOT (only Alice after Bob removed)
+    let (shared_root, _) = share_container_at(
+        &mut SplitMixRng(0x5A01),
+        &case.world.current,
+        &case.world.alice,
+        &case.world.carol,
+        "read",
+        NOW,
+    );
+    let target_shared = rebase_container_writer_projection(&target_old, &shared_root).unwrap();
+    // Advance SQLite checkpoints to `target_shared` so `target_old` is stale for `ctx.accept_held`.
+    seen(&mut case, &target_shared);
+
+    // Record typed place as `MOVING/ctr-home//` (only Alice, no Carol).
+    let _ = case
+        .world
+        .db
+        .exec(&SqlQuery {
+            sql: "INSERT INTO document_typed_places(app_kind,local_id,container_id,path) VALUES('container-metadata',?1,?1,?2)".to_owned(),
+            bindings: vec![
+                SqlValue::Text(MOVING.to_owned()),
+                SqlValue::Text(format!("{MOVING}/ctr-home//")),
+            ],
+        })
+        .unwrap();
+
+    // Pass `target_old` (only Alice) while SQLite already pins `target_shared` (with Carol):
+    // `ctx.accept_held` inside `move_container` refreshes `dest_projection` to `target_shared`,
+    // which must trigger `HeldByPlace` before wrapping keys or posting `POST /containers/{id}/move`.
+    let server = Server::of(&[&target_shared, &before], None);
+    let sent = case.run(case.lane(), &server, |l| {
+        let author = l.exec.author_for_organization("org-1");
+        let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
+        let _ = move_container_for_replay(
+            l.db,
+            l.client,
+            &PureRustBulkCrypto,
+            l.rng,
+            l.held,
+            &before,
+            &target_old,
+            &ctx,
+            keks,
+        )?;
+        Ok(())
+    });
+    assert!(
+        matches!(sent.result, Err(crate::sync::SyncError::HeldByPlace)),
+        "must hold after accept_held refreshes dest with unconfirmed reader: {:?} {:?}",
+        sent.steps(),
+        sent.result
+    );
+    assert_eq!(sent.bodies(MOVE).len(), 0, "{:?}", sent.steps());
+    assert!(has_held_place(&mut case.world.db, "container-metadata", MOVING, "").unwrap());
+}

@@ -179,6 +179,7 @@ export {
   type OrganizationSyncPauseResult,
   type Organizations,
   type OrganizationUserDetail,
+  type PendingHeldPlace,
   type PendingWriteQueueItem,
   type PendingWriteQueueOperation,
   type PersistedDocumentListener,
