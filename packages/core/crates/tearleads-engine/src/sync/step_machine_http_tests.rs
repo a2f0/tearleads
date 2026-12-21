@@ -214,6 +214,7 @@ fn ranged_blob_download_assembles_chunks_and_enforces_unranged_limit() {
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations: &mut held,
+            editing_sessions: None,
             env,
         };
 

@@ -133,11 +133,11 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
     ) -> Result<SyncRefreshRootLaneResponse, Self::Error> {
         let org_id = validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?
             .map(str::to_owned);
-        let (rt, blob_enc) = split_sync(self.state)?;
+        let (rt, mut sync_deps) = split_sync(self.state)?;
         let effects = rt
             .refresh_root_lane(
                 self.host,
-                blob_enc,
+                &mut sync_deps,
                 request.confirm_root_child_listing,
                 request.include_active_root_child_lane,
                 org_id.as_deref(),
@@ -282,8 +282,8 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncSetOnlineRequest,
     ) -> Result<SyncSetOnlineResponse, Self::Error> {
-        let (rt, blob_enc) = split_sync(self.state)?;
-        let (effects, workflow) = rt.set_online(self.host, blob_enc, request.online);
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let (effects, workflow) = rt.set_online(self.host, &mut sync_deps, request.online);
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
         finalize_sync_workflow_slices(self, &effects, true);
         Ok(SyncSetOnlineResponse { status })
@@ -301,8 +301,8 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
 
     fn sync_step(&mut self, _request: SyncStepRequest) -> Result<SyncStepResponse, Self::Error> {
         let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, blob_enc) = split_sync(self.state)?;
-        let effects = rt.step(self.host, blob_enc);
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let effects = rt.step(self.host, &mut sync_deps);
         let status = encode_current_status(self.state, &effects, None)?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
         Ok(SyncStepResponse { status })
@@ -314,15 +314,20 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
     ) -> Result<SyncDeliverHttpResponseResponse, Self::Error> {
         let prev_fp = self.state.sync_status_proto_fingerprint();
         let request_id = request.request_id;
-        let (rt, blob_enc) = split_sync(self.state)?;
+        let (rt, mut sync_deps) = split_sync(self.state)?;
         let max_body = if rt.driver.is_attachment_sync_request(request_id) {
             MAX_SYNC_HTTP_BLOB_BODY_BYTES
         } else {
             MAX_SYNC_HTTP_BODY_BYTES
         };
         let (effects, workflow) = match decode_http_response_proto(request, max_body) {
-            Ok(resp) => rt.deliver_http(self.host, blob_enc, request_id, Ok(resp)),
-            Err(msg) => rt.deliver_http(self.host, blob_enc, request_id, Err(PortError::Io(msg))),
+            Ok(resp) => rt.deliver_http(self.host, &mut sync_deps, request_id, Ok(resp)),
+            Err(msg) => rt.deliver_http(
+                self.host,
+                &mut sync_deps,
+                request_id,
+                Err(PortError::Io(msg)),
+            ),
         };
         let dirty_cache = rt.take_primary_doc_cache_dirty();
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
@@ -339,10 +344,10 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
     ) -> Result<SyncDeliverHttpErrorResponse, Self::Error> {
         let prev_fp = self.state.sync_status_proto_fingerprint();
         let message = require_non_empty(&request.message, "message")?.to_owned();
-        let (rt, blob_enc) = split_sync(self.state)?;
+        let (rt, mut sync_deps) = split_sync(self.state)?;
         let err = crate::cmd_errors::host_http_error(message, request.response_rejected);
         let (effects, workflow) =
-            rt.deliver_http(self.host, blob_enc, request.request_id, Err(err));
+            rt.deliver_http(self.host, &mut sync_deps, request.request_id, Err(err));
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
         Ok(SyncDeliverHttpErrorResponse { status })
@@ -353,9 +358,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         _request: SyncOnWsOpenRequest,
     ) -> Result<SyncOnWsOpenResponse, Self::Error> {
         let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, blob_enc) = split_sync(self.state)?;
+        let (rt, mut sync_deps) = split_sync(self.state)?;
         let effects = rt
-            .on_ws_open(self.host, blob_enc)
+            .on_ws_open(self.host, &mut sync_deps)
             .map_err(EngineProtoError::from_cmd_err)?;
         let status = encode_current_status(self.state, &effects, None)?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
@@ -367,9 +372,9 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         request: SyncOnWsFrameRequest,
     ) -> Result<SyncOnWsFrameResponse, Self::Error> {
         let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, blob_enc) = split_sync(self.state)?;
+        let (rt, mut sync_deps) = split_sync(self.state)?;
         let effects = rt
-            .on_ws_frame(self.host, blob_enc, &request.text)
+            .on_ws_frame(self.host, &mut sync_deps, &request.text)
             .map_err(EngineProtoError::from_cmd_err)?;
         let status = encode_current_status(self.state, &effects, None)?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
@@ -397,8 +402,8 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         request: SyncOnTimerRequest,
     ) -> Result<SyncOnTimerResponse, Self::Error> {
         let prev_fp = self.state.sync_status_proto_fingerprint();
-        let (rt, blob_enc) = split_sync(self.state)?;
-        let (effects, workflow) = rt.on_timer(self.host, blob_enc, request.timer_id);
+        let (rt, mut sync_deps) = split_sync(self.state)?;
+        let (effects, workflow) = rt.on_timer(self.host, &mut sync_deps, request.timer_id);
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
         Ok(SyncOnTimerResponse { status })

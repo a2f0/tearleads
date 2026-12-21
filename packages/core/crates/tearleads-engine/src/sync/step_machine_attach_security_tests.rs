@@ -80,6 +80,7 @@ pub(super) fn sec_deps<'a>(
         crypto: &PureRustBulkCrypto,
         rng,
         held_citations,
+        editing_sessions: None,
         env: SEC_ENV,
     }
 }

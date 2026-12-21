@@ -17,6 +17,8 @@ use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 
 use tearleads_core::keying::KeyingVerificationCode;
 
+use crate::editing::EditingError;
+
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::commit_warmed_group_policies;
@@ -334,17 +336,50 @@ impl RecoverDocumentPurgeStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         claim: PurgeClaim,
     ) -> Result<(), SyncError> {
-        let _ = claim.commit(
-            deps.storage,
-            deps.exec.signer_public_keys(),
-            deps.exec.group_policies(),
-            &self.document_id,
-            &self.app_kind,
-            deps.env.now_iso,
-            DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
-        )?;
+        let mut staged = None;
+        let rng = &mut *deps.rng;
+        let mut editing_sessions = deps.editing_sessions.as_deref_mut();
+        {
+            let mut flush = |tx: &mut P::Storage, local_id: &str| -> Result<bool, SyncError> {
+                let Some(sessions) = editing_sessions.as_deref_mut() else {
+                    return Ok(false);
+                };
+                staged = sessions
+                    .stage_dirty_for_purge_in_tx(
+                        tx,
+                        rng,
+                        &self.app_kind,
+                        local_id,
+                        deps.env.now_iso,
+                    )
+                    .map_err(editing_err_to_sync)?;
+                Ok(staged.is_some())
+            };
+            let _ = claim.commit(
+                deps.storage,
+                deps.exec.signer_public_keys(),
+                deps.exec.group_policies(),
+                &self.document_id,
+                &self.app_kind,
+                deps.env.now_iso,
+                DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty,
+                Some(&mut flush),
+            )?;
+        }
+        if let (Some(sessions), Some(pending)) = (editing_sessions, staged) {
+            sessions.commit_staged_purge_persist(deps.storage, pending);
+        }
         deps.exec.remove_verified_doc_projection(&self.document_id);
         Ok(())
+    }
+}
+
+fn editing_err_to_sync(err: EditingError) -> SyncError {
+    match err {
+        EditingError::Repo(e) => SyncError::Repo(e),
+        EditingError::Port(e) => SyncError::Port(e),
+        EditingError::Sync(e) => e,
+        other => SyncError::Protocol(other.to_string()),
     }
 }
 

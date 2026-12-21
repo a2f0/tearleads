@@ -2,22 +2,33 @@
 //! has missed in the meantime.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::HttpRequest;
-use tearleads_core::canonical::StringMap;
+use tearleads_client::ports::{HttpRequest, SqlQuery, StoragePort as _};
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, get_document, get_document_projection,
+};
+use tearleads_client::repos::history::has_queued_history_updates;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 
 use crate::admin_roster_vouching_fixtures::ORG_ID as ORG;
+use crate::editing::{
+    DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
+    DocumentSessionWriteAccess, OpenDocumentSessionOptions,
+};
+use crate::materializer::ProjectionSliceChanges;
 use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::FixedClock;
+use crate::test_support::{FixedClock, TestRng};
 
 use super::content_key_signer_fixture::DOC;
 use super::document_sync_types::WriterKeyIdentity;
 use super::purge_claim::fetch_and_commit_claim;
 use super::purge_world::{
-    ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, forge_signature,
+    ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, WorldPorts, forge_signature,
 };
-use super::{WriterKeyMap, hex_lower};
+use super::step_doc_purge::RecoverDocumentPurgeStep;
+use super::step_http::StepRuntimeDeps;
+use super::{SyncError, WriterKeyMap, hex_lower};
 
 use super::purge_world_people::{people_and_team, remove_carol};
 
@@ -258,4 +269,111 @@ fn a_full_history_proof_against_a_mid_chain_pin_is_accepted() {
     world.delete_note(&CAROL_);
     let leaf = world.folder(TRASH);
     commit_claim_with_leaf(&mut world, &leaf);
+}
+
+fn ask_for_proof_with_sessions(
+    world: &mut World,
+    app_kind: &str,
+    sessions: &mut DocumentSessionManager,
+) -> Result<(), SyncError> {
+    let mut step =
+        RecoverDocumentPurgeStep::new(app_kind.to_owned(), "loc-note".to_owned(), DOC.to_owned());
+    let mut warmed = StringSet::new();
+    world
+        .run(|d, incoming| {
+            let mut sd: StepRuntimeDeps<'_, WorldPorts> = StepRuntimeDeps {
+                exec: d.exec,
+                storage: d.storage,
+                blob_store: None,
+                crypto: d.crypto,
+                rng: d.rng,
+                held_citations: d.held_citations,
+                editing_sessions: Some(sessions),
+                env: d.env,
+            };
+            step.step(&mut sd, incoming, &mut warmed)
+        })
+        .map(drop)
+}
+
+#[test]
+fn open_dirty_session_is_rescued_into_recovery_and_rolled_back_on_savepoint_error() {
+    let mut world = World::new();
+    world.move_note(&ALICE_, TRASH);
+    world.sync_note();
+    world.delete_note(&ALICE_);
+
+    let mut mgr = DocumentSessionManager::new();
+    let mut rng = TestRng(77);
+    let mut opts = OpenDocumentSessionOptions::new("loc-note", 42, "2026-04-03T00:00:00.000Z");
+    opts.app_kind = "notes".to_owned();
+    opts.create_if_missing = false;
+    let _ = mgr.open_session(&mut world.db, &mut rng, &opts).unwrap();
+    let _ = mgr
+        .apply_edit(
+            &mut world.db,
+            &mut rng,
+            "loc-note",
+            &DocumentSessionEdit::SetText {
+                text: "Unsaved engine draft".to_owned(),
+            },
+            DocumentSessionCommitMode::StageOnly,
+            "2026-04-03T00:01:00.000Z",
+        )
+        .unwrap();
+
+    // Fail the commit_doc_purge savepoint AFTER staging the dirty delta: both
+    // SQLite AND the in-memory session must roll back cleanly.
+    let _ = world
+        .db
+        .exec(&SqlQuery {
+            sql: r#"CREATE TEMP TRIGGER fail_purge_mark
+                    BEFORE UPDATE ON "documents"
+                    WHEN NEW.sync_failure_code = 'remotely_purged'
+                    BEGIN SELECT RAISE(ABORT, 'simulated purge failure'); END"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert!(ask_for_proof_with_sessions(&mut world, "notes", &mut mgr).is_err());
+    assert!(!world.knows_deletion());
+    assert!(!has_queued_history_updates(&mut world.db, "notes", "loc-note").unwrap());
+    assert!(mgr.get("loc-note").unwrap().unsaved_local_edits());
+
+    // Clear the failure trigger and retry: unsaved draft is flushed into Recovery.
+    let _ = world
+        .db
+        .exec(&SqlQuery {
+            sql: "DROP TRIGGER temp.fail_purge_mark".to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    ask_for_proof_with_sessions(&mut world, "notes", &mut mgr).unwrap();
+    assert!(world.knows_deletion());
+    let rec = get_document(&mut world.db, "notes", "loc-note")
+        .unwrap()
+        .expect("dirty open note must remain in Recovery");
+    assert!(matches!(
+        rec.sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ));
+    assert_eq!(
+        get_document_projection(&mut world.db, "loc-note")
+            .unwrap()
+            .and_then(|p| p.container_id),
+        None
+    );
+    assert!(mgr.sync_refresh_all(&mut world.db).is_empty());
+    let session = mgr.get("loc-note").expect("session remains open read-only");
+    assert!(!session.unsaved_local_edits());
+    assert_eq!(
+        session.write_access(),
+        DocumentSessionWriteAccess::RemotelyPurged
+    );
+    assert_eq!(
+        session
+            .snapshot(None, ProjectionSliceChanges::default())
+            .text,
+        "Unsaved engine draft"
+    );
 }
