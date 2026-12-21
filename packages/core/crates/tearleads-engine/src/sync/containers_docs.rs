@@ -95,6 +95,9 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized, R: RngPort + ?Sized
                 now_iso,
                 &mut entry.outcome,
             )?;
+            if applied {
+                entry.outcome.applied_pages += 1;
+            }
             if applied && has_more {
                 match next_watermark.as_ref() {
                     None => Err(SyncError::protocol(

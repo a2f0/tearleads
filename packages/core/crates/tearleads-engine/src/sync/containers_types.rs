@@ -311,6 +311,9 @@ pub struct DocumentLaneCrawlOutcome {
     pub lane_failure: Option<ContainerLaneFailure>,
     /// Total pages consumed.
     pub pages_fetched: usize,
+    /// Pages whose mutations were applied to SQLite (strictly less than
+    /// `pages_fetched` when a page failed or was skipped due to a tombstone).
+    pub applied_pages: usize,
     /// True once any page in this crawl skipped a listing or tombstone due to a
     /// replayable `document.placement` intent, or a listing of a document that
     /// this device has yet to create; later pages keep holding the durable lane

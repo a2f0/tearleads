@@ -177,6 +177,7 @@ impl WasmSyncRuntime {
         done: &ContainerRestorationOutcome,
         effects: &mut Vec<HostEffect>,
     ) {
+        self.engine.wake_restored_container_lanes(&done.listed);
         let no_parents = StringSet::new();
         let _ = self.flush_committed_parent_lane_outcome(host, &done.listed, &no_parents, effects);
         self.settle_refuted_role_followups(host, now_ms, effects);

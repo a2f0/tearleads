@@ -16,7 +16,7 @@ use super::SyncError;
 use super::coordinator::{SyncEngine, SyncEngineDeps};
 use super::coordinator_lanes::{HELD_BIRTHS_FAILURE_KEY, SyncLaneKind, lane_key_of_failure};
 use super::coordinator_types::{
-    LaneFailure, SyncEngineLifecycle, classify_sync_error, load_interest_nodes,
+    LaneFailure, SyncEngineLifecycle, classify_sync_error, is_http_access_loss, load_interest_nodes,
 };
 use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
@@ -50,6 +50,7 @@ impl SyncEngine {
         self.pause_gate.clear_parked();
         self.lane_failures.clear();
         self.purge_hint_document_ids.clear();
+        self.restored_document_lane_ids.clear();
         self.held_citations.bundles.clear();
         self.held_citations.kek_levels.clear();
         self.tree_ready = false;
@@ -65,6 +66,7 @@ impl SyncEngine {
             LaneFailure {
                 message: err.to_string(),
                 refusal,
+                latest_is_http_access_loss: is_http_access_loss(err),
             },
         );
     }
@@ -187,20 +189,12 @@ impl SyncEngine {
     /// targeting any container ID in `deleted_ids`.
     pub fn drop_container_lanes(&mut self, deleted_ids: &StringSet) {
         self.scheduler.cancel_container_lanes(deleted_ids);
+        self.restored_document_lane_ids
+            .retain(|cid| !deleted_ids.contains(cid));
         self.forget_cancelled_lane_failures();
-        self.pause_gate.retain_parked(|_, kind| match kind {
-            SyncLaneKind::ContainerParent {
-                parent_id: Some(id),
-            }
-            | SyncLaneKind::ContainerDocuments { container_id: id }
-            | SyncLaneKind::MetadataDocumentSync {
-                container_id: id, ..
-            } => !deleted_ids.contains(id),
-            SyncLaneKind::ContainerParent { parent_id: None }
-            | SyncLaneKind::ContainerRestorations
-            | SyncLaneKind::LocalIntents
-            | SyncLaneKind::DocumentSync { .. }
-            | SyncLaneKind::AttachmentSync { .. } => true,
+        self.pause_gate.retain_parked(|_, kind| {
+            kind.target_container_id()
+                .is_none_or(|id| !deleted_ids.contains(id))
         });
     }
 
