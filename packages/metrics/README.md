@@ -113,6 +113,13 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
   `schemaVersion: 1` row per day; the reader rejects any missing, extra, or
   mistyped key. The Formal Verification tab draws each layer's growth, the
   recorded TLC runtime budget, and the latest layer inventory.
+- **Milestones**: read from `packages/metrics/data/milestones.json`
+  (`schemaVersion: 1`, closed schema validated in
+  [`src/milestones.ts`](src/milestones.ts)), combining curated architecture,
+  performance, formal verification, and quality events with derived Epoch
+  boundaries and engine-worker baseline markers. Synchronized dashed vertical
+  milestone lines and accessible hover/focus markers appear on every daily and
+  weekly time-series SVG chart whose date span includes them.
 - **External feeds (Agent Reviews, CI & Delivery, and Nightly Probes)**:
   optional static feeds generated outside Git into `matrix-artifacts` and
   preflighted before deploys by
@@ -191,6 +198,41 @@ bytes, manifest citations, WebSocket hints) and the top API DB routes across
 checkpoints with their rank shift; the checkpoint inspector lists the same
 fields against the previous checkpoint
 ([`src/epochHotspots.ts`](src/epochHotspots.ts)).
+
+## Interactive UX & Static Exports
+
+- **Executive Pulse Overview** (`#pulse-overview`): compact landing strip above
+  the tabs summarizing each loaded domain with its headline KPI, 30-day inline
+  SVG sparkline, delta badge, collector freshness timestamp, stale-collector
+  warning pill (>48h lag behind the newest build feed), and direct jump link to
+  each section.
+- **Time-Window & Moving-Average controls** (`#ts-controls`): pure explicit
+  state machine in [`src/timeSeriesLogic.ts`](src/timeSeriesLogic.ts) toggling
+  `30d`, `90d`, and `All` windows plus `Off`, `7d MA`, and `30d MA` overlays
+  across daily/weekly SVG charts (re-projecting milestone markers cleanly as
+  you zoom, and degrading to static `All` SVGs when JS is disabled).
+- **Checkpoint `Compare A -> B` selector** (`#cp-compare-controls`): pure
+  explicit state machine in
+  [`src/checkpointCompareLogic.ts`](src/checkpointCompareLogic.ts) inside the
+  Epoch Inspector comparing any two checkpoints within or across epochs
+  (defaulting to previous → selected) across scorecard metrics and wire waste.
+- **Public static JSON exports** (`/data/*.json`): fail-closed allowlisted
+  exports built by [`src/staticExports.ts`](src/staticExports.ts) with
+  `data/index.json` indexing every active dataset (`epochs.json`,
+  `codebase.json`, `code-health.json`, `api-surface.json`, `formal.json`,
+  `rust-core.json`, `engine-worker.json`, `milestones.json`, and loaded
+  external feeds `reviews.json`, `ci-timings.json`, `delivery.json`, and
+  `nightly-probes.json`). Every dataset passes closed-schema loading and
+  explicit allowlist field projection,
+  and `assertPublicExportSafe` fails closed on forbidden keys (`branch`,
+  `machineId`, `hostname`, `email`, `secret`, `token`, `rawSnapshot`, etc.) and
+  leaked local path, email, or secret token patterns.
+- **Self-hosted SVG badges** (`/badges/*.svg`): accessible flat shields-style
+  badges built by [`src/badges.ts`](src/badges.ts) for `endpoints.svg`,
+  `tla-models.svg`, `lean-theorems.svg`, `engine-wasm.svg`, `ci-p50.svg`, and
+  `review-runs.svg` (emitting `n/a` when an optional feed is absent). `_headers`
+  serves `/data/*` as `application/json; charset=utf-8` and `/badges/*` as
+  `image/svg+xml`.
 
 ## Commands
 

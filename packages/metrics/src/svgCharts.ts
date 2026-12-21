@@ -6,6 +6,7 @@
 
 import type { MetricSpec } from "./epochDescriptors";
 import { computeCheckpointDelta, type EpochCheckpoint } from "./epochs";
+import { renderMilestoneMarkersSvg, type UnifiedMilestone } from "./milestones";
 import { buildSvgAreaPath, buildSvgLinePath } from "./pageLogic";
 import {
   escapeHtml,
@@ -307,6 +308,7 @@ export function renderCodebaseDualSvg(input: {
   readonly primaryLabel: string;
   readonly secondaryLabel?: string;
   readonly unit: string;
+  readonly milestones?: readonly UnifiedMilestone[];
 }): string {
   const width = 760;
   const height = 210;
@@ -363,20 +365,28 @@ export function renderCodebaseDualSvg(input: {
     ? ` data-secondary-label="${escapeHtml(input.secondaryLabel)}"`
     : "";
 
+  const milestoneOverlay = renderMilestoneMarkersSvg(
+    input.dates,
+    input.milestones,
+    { padLeft, padTop, innerW, innerH },
+  );
+
   return [
     `<svg class="cb-svg" id="${escapeHtml(input.id)}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(input.primaryLabel)} over time" data-primary-label="${escapeHtml(input.primaryLabel)}"${secondaryAttr}>`,
     `<line x1="${padLeft}" y1="${padTop}" x2="${padLeft + innerW}" y2="${padTop}" stroke="var(--line)" stroke-opacity="0.6" />`,
     `<line x1="${padLeft}" y1="${midY}" x2="${padLeft + innerW}" y2="${midY}" stroke="var(--line)" stroke-opacity="0.45" stroke-dasharray="2 3" />`,
     `<line x1="${padLeft}" y1="${botY}" x2="${padLeft + innerW}" y2="${botY}" stroke="var(--line)" />`,
+    milestoneOverlay,
     `<path class="cb-area-primary" d="${toArea(input.primary)}" fill="var(--accent)" fill-opacity="0.12" />`,
     `<path class="cb-line-primary" d="${toLine(input.primary)}" fill="none" ${PRIMARY_STROKE} stroke-linejoin="round" />`,
     input.secondary
       ? `<path class="cb-line-secondary" d="${toLine(input.secondary)}" fill="none" ${SECONDARY_STROKE} stroke-linejoin="round" />`
       : "",
+    `<path class="cb-line-ma" d="" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="2 2" hidden />`,
     `<g class="cb-points">${hits}</g>`,
-    `<text x="${padLeft}" y="${height - 6}" class="svg-axis">${escapeHtml(firstDate)}</text>`,
-    `<text x="${(width / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle" class="svg-axis">${escapeHtml(midDate)}</text>`,
-    `<text x="${width - padRight}" y="${height - 6}" text-anchor="end" class="svg-axis">${escapeHtml(lastDate)}</text>`,
+    `<text x="${padLeft}" y="${height - 6}" class="svg-axis cb-date-first">${escapeHtml(firstDate)}</text>`,
+    `<text x="${(width / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle" class="svg-axis cb-date-mid">${escapeHtml(midDate)}</text>`,
+    `<text x="${width - padRight}" y="${height - 6}" text-anchor="end" class="svg-axis cb-date-last">${escapeHtml(lastDate)}</text>`,
     `<text class="svg-axis cb-max-label" x="${width - padRight}" y="${padTop - 4}" text-anchor="end">${escapeHtml(formatNumber(Math.round(maxValue)))} ${escapeHtml(input.unit)}</text>`,
     `<text class="svg-axis cb-mid-label" x="${padLeft}" y="${Number(midY) - 4}">${escapeHtml(formatNumber(Math.round(maxValue / 2)))} ${escapeHtml(input.unit)}</text>`,
     "</svg>",

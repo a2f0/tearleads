@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+import type { EngineClientCommandResult } from "@tearleads/client-sdk";
+import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import {
   documentInfoRefreshKey,
+  loadEngineLocalDocumentInfo,
   subscribeDocumentSyncCompletions,
 } from "./documentInfo";
 
@@ -105,4 +108,76 @@ test("document sync completion emits only on a syncing-to-idle transition", () =
   listener();
   expect(completions).toBe(1);
   unsubscribe();
+});
+
+test("loadEngineLocalDocumentInfo reports voidUpdateCount for synced docs and skips lookup for local-only docs", async () => {
+  const dispatchedMethods: string[] = [];
+  const makeClient = (documentId: string | null) =>
+    createFakeEngineClient({
+      async dispatch(command): Promise<EngineClientCommandResult> {
+        dispatchedMethods.push(command.method);
+        if (command.method === "loadDocumentSummary") {
+          return {
+            document: {
+              accessStateHash: null,
+              avatar: null,
+              containerId: "ctr-1",
+              createdAt: "2026-12-21T00:00:00.000Z",
+              documentId,
+              documentKind: "note",
+              effectiveAccessLevel: "admin",
+              icon: null,
+              localId: "loc-1",
+              organizationId: "org-1",
+              title: "Note",
+              updatedAt: "2026-12-21T00:00:00.000Z",
+            },
+            kind: "documentSummary",
+          };
+        }
+        if (command.method === "listPendingWrites") {
+          return {
+            kind: "pendingWrites",
+            result: {
+              localIntents: [],
+              orphanedDocumentCount: 0,
+              orphanedDocumentIds: [],
+              pendingAttachments: [],
+              queuedUpdates: [],
+              retainedRecoveryFolderCount: 0,
+              retainedRecoveryFolderIds: [],
+              totalCount: 0,
+            },
+          };
+        }
+        if (command.method === "listBlobInfo") {
+          return {
+            kind: "blobInfoList",
+            result: { rows: [], totalCount: 0 },
+          };
+        }
+        if (command.method === "listDocumentFinalVoidUpdateIds") {
+          return {
+            kind: "documentFinalVoidUpdateIds",
+            updateIds: ["upd-void-1", "upd-void-2"],
+          };
+        }
+        throw new Error(`unexpected command: ${command.method}`);
+      },
+    }).client;
+
+  const synced = await loadEngineLocalDocumentInfo(
+    makeClient("srv-doc-1"),
+    "loc-1",
+  );
+  expect(synced.local.voidUpdateCount).toBe(2);
+  expect(dispatchedMethods).toContain("listDocumentFinalVoidUpdateIds");
+
+  dispatchedMethods.length = 0;
+  const localOnly = await loadEngineLocalDocumentInfo(
+    makeClient(null),
+    "loc-1",
+  );
+  expect(localOnly.local.voidUpdateCount).toBe(0);
+  expect(dispatchedMethods).not.toContain("listDocumentFinalVoidUpdateIds");
 });

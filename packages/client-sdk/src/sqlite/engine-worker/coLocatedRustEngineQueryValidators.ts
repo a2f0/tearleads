@@ -13,6 +13,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "digestDocumentFolders",
   "loadDocumentSummary",
   "findDocumentSummary",
+  "listDocumentFinalVoidUpdateIds",
   "searchDocumentsDetailed",
   "queryCalendarDetailed",
   "listCalendarSources",
@@ -230,6 +231,10 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
             isOptBool(prop(opts, "requireHydrated"))))
       );
     },
+  ],
+  [
+    "listDocumentFinalVoidUpdateIds",
+    (obj) => isNonEmptyString(prop(obj, "documentId")),
   ],
   [
     "searchDocumentsDetailed",

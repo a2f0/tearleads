@@ -5,6 +5,7 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "../../engine";
+import { listEngineDocumentFinalVoidUpdateIds } from "./engineDocumentHistory";
 import { createEngineDocumentQueries } from "./engineDocumentQueries";
 
 type Intent = Extract<
@@ -131,4 +132,25 @@ test("retrying a queued item names that item to the engine", async () => {
   });
 
   expect(dispatched).toEqual([{ method: "syncNow", retryItemId: "folder-1" }]);
+});
+
+test("listEngineDocumentFinalVoidUpdateIds returns updateIds and throws on unexpected response kind", async () => {
+  const validClient = {
+    dispatch: async () => ({
+      kind: "documentFinalVoidUpdateIds",
+      updateIds: ["upd-void-1", "upd-void-2"],
+    }),
+  } as unknown as EngineClient;
+  expect(
+    await listEngineDocumentFinalVoidUpdateIds(validClient, "doc-1"),
+  ).toEqual(["upd-void-1", "upd-void-2"]);
+
+  const wrongKindClient = {
+    dispatch: async () => ({
+      kind: "ok",
+    }),
+  } as unknown as EngineClient;
+  await expect(
+    listEngineDocumentFinalVoidUpdateIds(wrongKindClient, "doc-1"),
+  ).rejects.toThrow("Unexpected engine response kind");
 });

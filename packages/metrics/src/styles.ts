@@ -5,6 +5,7 @@
  */
 
 import type { EpochScope } from "./epochsView";
+import { renderExtraStyles } from "./stylesExtras";
 import { DARK, FONT_MONO, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
 
 function scopeRules(scopes: readonly EpochScope[]): string {
@@ -207,5 +208,6 @@ ${scopeRules(scopes)}
 .tooltip{position:absolute;top:0;left:0;z-index:100;max-width:340px;padding:5px 9px;border-radius:6px;background:var(--tooltip);color:var(--tooltip-ink);font:12px/1.45 ${FONT_SANS};pointer-events:none;box-shadow:0 4px 14px rgb(0 0 0 / 24%)}
 .tooltip[hidden]{display:none}
 footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;font-size:12px;color:var(--ink-3);display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+${renderExtraStyles()}
 @media (max-width:700px){main{padding:20px 14px 44px}.change-table,.change-table tbody{display:block}.change-table thead{display:none}.change-table tr{display:grid;grid-template-columns:auto auto auto 1fr;align-items:baseline;column-gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}.change-table td,.change-table th{padding:0;border:0}.change-table .ch-metric{grid-column:1/-1;margin-bottom:2px}.change-table .num{width:auto;padding:0;text-align:left}.change-table .num:last-child{justify-self:end}.change-table .ch-group{display:block;padding:12px 0 4px}.ch-dim{min-width:0;margin-right:6px}.chart-grid{grid-template-columns:1fr}.two-col-charts{grid-template-columns:1fr}}`;
 }

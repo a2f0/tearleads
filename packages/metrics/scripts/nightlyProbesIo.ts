@@ -49,14 +49,30 @@ export async function writeAtomicJson(
   }
 }
 
-async function clearStaleLock(lockPath: string): Promise<void> {
+async function reclaimStaleLock(lockPath: string): Promise<void> {
   try {
     const info = await stat(lockPath);
-    if (Date.now() - info.mtimeMs > LOCK_STALE_MS) {
+    if (Date.now() - info.mtimeMs <= LOCK_STALE_MS) return;
+    // Move stale lock to a unique tombstone before unlinking so two waiters cannot unlink a live replacement lock.
+    const tombstone = `${lockPath}.stale.${process.pid}.${randomUUID()}`;
+    await rename(lockPath, tombstone);
+    await rm(tombstone, { force: true });
+  } catch {
+    // Lock was already released or reclaimed by another waiter.
+  }
+}
+
+async function releaseOwnedLock(
+  lockPath: string,
+  ownerToken: string,
+): Promise<void> {
+  try {
+    const current = await readFile(lockPath, "utf8");
+    if (current === ownerToken) {
       await rm(lockPath, { force: true });
     }
   } catch {
-    // Lock was already released by another writer.
+    // Lock already gone.
   }
 }
 
@@ -66,12 +82,13 @@ export async function withHistoryLock<T>(
 ): Promise<T> {
   await mkdir(dirname(outPath), { recursive: true });
   const lockPath = `${outPath}.lock`;
+  const ownerToken = `${process.pid}:${randomUUID()}\n`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   while (true) {
     try {
       const handle = await open(lockPath, "wx");
       try {
-        await handle.writeFile(`${process.pid}\n`, "utf8");
+        await handle.writeFile(ownerToken, "utf8");
       } finally {
         await handle.close();
       }
@@ -82,7 +99,7 @@ export async function withHistoryLock<T>(
           ? String(error.code)
           : "";
       if (code !== "EEXIST") throw error;
-      await clearStaleLock(lockPath);
+      await reclaimStaleLock(lockPath);
       if (Date.now() >= deadline) {
         throw new Error(
           `Timed out waiting for nightly-probes lock: ${lockPath}`,
@@ -94,6 +111,6 @@ export async function withHistoryLock<T>(
   try {
     return await fn();
   } finally {
-    await rm(lockPath, { force: true });
+    await releaseOwnedLock(lockPath, ownerToken);
   }
 }

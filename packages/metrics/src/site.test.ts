@@ -12,6 +12,7 @@ import { loadCodeHealthHistory } from "./codeHealth";
 import { loadEngineWorkerLedger } from "./engineWorker";
 import { loadEpochLedger } from "./epochs";
 import { loadFormalVerificationHistory } from "./formalVerification";
+import { loadMilestoneRegistry } from "./milestones";
 import { loadNightlyProbes } from "./nightlyProbes";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { loadRustCoreBenchmarks } from "./rustCore";
@@ -34,17 +35,19 @@ const codebaseLinesPath = resolve(srcDir, "..", "data", "codebaseLines.json");
 const codeHealthPath = resolve(srcDir, "..", "data", "codeHealth.json");
 const apiSurfacePath = resolve(srcDir, "..", "data", "apiSurface.json");
 const formalPath = resolve(srcDir, "..", "data", "formalVerification.json");
+const milestonesPath = resolve(srcDir, "..", "data", "milestones.json");
 
 async function loadSiteInputs() {
-  const [epochs, codebase, codeHealth, apiSurface, rustCore] =
+  const [epochs, codebase, codeHealth, apiSurface, rustCore, milestones] =
     await Promise.all([
       loadEpochLedger(resultsDir),
       loadCodebaseLinesHistory(codebaseLinesPath),
       loadCodeHealthHistory(codeHealthPath),
       loadApiSurfaceHistory(apiSurfacePath),
       loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+      loadMilestoneRegistry(milestonesPath),
     ]);
-  return { epochs, codebase, codeHealth, apiSurface, rustCore };
+  return { epochs, codebase, codeHealth, apiSurface, rustCore, milestones };
 }
 
 describe("renderSite", () => {
@@ -109,7 +112,55 @@ describe("renderSite", () => {
     expect(headers).toContain(
       "Cache-Control: public, no-cache, must-revalidate",
     );
+    expect(headers).toContain("! Cache-Control");
+    expect(headers).toContain("Content-Type: application/json; charset=utf-8");
+    expect(headers).toContain("Content-Type: image/svg+xml");
     expect(headers).not.toContain(STAGING_ROBOTS_HEADER);
+
+    // Every embedded time-series chart ID matches an SVG in index.html.
+    const tsPayloadMatch = html.match(
+      /<script type="application\/json" id="ts-charts-data">([\s\S]*?)<\/script>/,
+    );
+    expect(tsPayloadMatch?.[1]).toBeDefined();
+    const tsPayload = JSON.parse(tsPayloadMatch?.[1] ?? "{}");
+    expect(Object.keys(tsPayload).length).toBeGreaterThan(0);
+    for (const chartId of Object.keys(tsPayload)) {
+      expect(html).toContain(`id="${chartId}"`);
+    }
+
+    // Executive Pulse, interactive analytical controls, Compare A -> B, milestones, /data/*.json & /badges/*.svg
+    expect(html).toContain('id="pulse-overview"');
+    expect(html).toContain('data-pulse-domain="epochs"');
+    expect(html).toContain('data-pulse-domain="core"');
+    expect(html).toContain('data-pulse-domain="codebase"');
+    expect(html).toContain('data-pulse-domain="health"');
+    expect(html).toContain('data-pulse-domain="api"');
+    expect(html).toContain('id="ts-controls"');
+    expect(html).toContain('id="ts-charts-data"');
+    expect(html).toContain('id="cp-compare-controls"');
+    expect(html).toContain('id="cp-compare-data"');
+    expect(html).toContain('id="cp-compare-output"');
+    expect(html).toContain('class="ms-markers"');
+    expect(html).toContain('data-ms-date="2026-12-14"');
+    expect(html).not.toContain("fetch(");
+
+    expect(files.has("data/index.json")).toBe(true);
+    expect(files.has("data/epochs.json")).toBe(true);
+    expect(files.has("data/codebase.json")).toBe(true);
+    expect(files.has("data/code-health.json")).toBe(true);
+    expect(files.has("data/api-surface.json")).toBe(true);
+    expect(files.has("data/rust-core.json")).toBe(true);
+    expect(files.has("data/milestones.json")).toBe(true);
+    for (const badge of [
+      "badges/endpoints.svg",
+      "badges/tla-models.svg",
+      "badges/lean-theorems.svg",
+      "badges/engine-wasm.svg",
+      "badges/ci-p50.svg",
+      "badges/review-runs.svg",
+    ]) {
+      expect(files.has(badge)).toBe(true);
+    }
   });
 
   test("renders staging with noindex meta, X-Robots-Tag header, and no canonical or sitemap", async () => {
@@ -261,13 +312,13 @@ describe("renderSite", () => {
       loadNightlyProbes(resolve(srcDir, "fixtures/nightlyProbes.json")),
     ]);
     const input = { epochs, codebase, apiSurface, rustCore };
-    const html =
-      renderSite({
-        ...input,
-        engineWorker,
-        nightlyProbes,
-        environment: "production",
-      }).get("index.html") ?? "";
+    const rendered = renderSite({
+      ...input,
+      engineWorker,
+      nightlyProbes,
+      environment: "production",
+    });
+    const html = rendered.get("index.html") ?? "";
     const epochsStart = html.indexOf('class="section-epochs"');
     const coreStart = html.indexOf('class="section-core"');
     const coreEnd = html.indexOf('id="core-history"');
@@ -277,6 +328,7 @@ describe("renderSite", () => {
     expect(nightlyAt).toBeLessThan(coreStart);
     expect(html).toContain('id="nightly-probes-alerts"');
     expect(html).toContain("Automated Nightly Watch · Fixed Hardware");
+    expect(rendered.has("data/nightly-probes.json")).toBe(true);
     expect(html.indexOf('id="core-engine-worker"')).toBeGreaterThan(coreEnd);
     expect(html).toContain('id="core-engine-stack"');
     expect(html).toContain('id="core-wasm-crates"');
@@ -284,10 +336,10 @@ describe("renderSite", () => {
       '<div class="kpi-label">tearleads_engine_wasm.wasm</div>',
     );
 
-    const without =
-      renderSite({ ...input, environment: "production" }).get("index.html") ??
-      "";
+    const withoutFiles = renderSite({ ...input, environment: "production" });
+    const without = withoutFiles.get("index.html") ?? "";
     expect(without).not.toContain('id="core-engine-worker"');
     expect(without).not.toContain('id="nightly-probes"');
+    expect(withoutFiles.has("data/nightly-probes.json")).toBe(false);
   });
 });

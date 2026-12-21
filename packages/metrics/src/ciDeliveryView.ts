@@ -12,6 +12,7 @@ import type {
   DeliverySummary,
 } from "./ciDeliveryTypes";
 import { deliveryKpiCards, renderDeliveryPanels } from "./deliveryView";
+import type { UnifiedMilestone } from "./milestones";
 import {
   formatRate,
   formatRatioPct,
@@ -27,7 +28,7 @@ import {
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
 
-function pickPrimaryWorkflow(
+export function pickPrimaryWorkflow(
   ci: CiTimingsSummary,
 ): CiWorkflowSummary | undefined {
   return (
@@ -145,7 +146,7 @@ function ciKpiCards(ci: CiTimingsSummary): KpiTuple[] {
   return cards;
 }
 
-function pickTimeBuckets(wf: CiWorkflowSummary): {
+export function pickTimeBuckets(wf: CiWorkflowSummary): {
   readonly cadence: string;
   readonly entries: ReadonlyArray<{
     readonly date: string;
@@ -184,24 +185,21 @@ function renderCiChartCard(input: {
   readonly primaryLabel: string;
   readonly secondaryLabel: string;
   readonly unit: string;
+  readonly milestones?: readonly UnifiedMilestone[];
 }): string {
-  const key = renderCodebaseSeriesKey({
-    primaryLabel: input.primaryLabel,
-    secondaryLabel: input.secondaryLabel,
-  });
+  const { primaryLabel, secondaryLabel } = input;
+  const key = renderCodebaseSeriesKey({ primaryLabel, secondaryLabel });
   const svg = renderCodebaseDualSvg({
-    id: input.id,
-    dates: input.dates,
-    primary: input.primary,
-    secondary: input.secondary,
-    primaryLabel: input.primaryLabel,
-    secondaryLabel: input.secondaryLabel,
-    unit: input.unit,
+    ...input,
+    ...(input.milestones ? { milestones: input.milestones } : {}),
   });
   return `<div><div class="panel-head"><div><h4>${escapeHtml(input.heading)}</h4><p class="muted">${escapeHtml(input.sub)}</p></div>${key}</div>${svg}</div>`;
 }
 
-function renderPrimaryCiCharts(primary: CiWorkflowSummary | undefined): string {
+function renderPrimaryCiCharts(
+  primary: CiWorkflowSummary | undefined,
+  milestones?: readonly UnifiedMilestone[],
+): string {
   if (!primary) return "";
   const { cadence, entries } = pickTimeBuckets(primary);
   const timed = entries.filter((entry) => entry.stats.wallP50Ms !== null);
@@ -227,6 +225,7 @@ function renderPrimaryCiCharts(primary: CiWorkflowSummary | undefined): string {
       primaryLabel: labels[0],
       secondaryLabel: labels[1],
       unit,
+      ...(milestones ? { milestones } : {}),
     });
   const wall = card(
     `${prefix} wall clock`,
@@ -361,7 +360,10 @@ function renderTurboPanel(ci: CiTimingsSummary): string {
   );
 }
 
-function renderFlakinessPanel(ci: CiTimingsSummary): string {
+function renderFlakinessPanel(
+  ci: CiTimingsSummary,
+  milestones?: readonly UnifiedMilestone[],
+): string {
   const primary = pickPrimaryWorkflow(ci);
   const parts: string[] = [];
   if (primary) {
@@ -383,6 +385,7 @@ function renderFlakinessPanel(ci: CiTimingsSummary): string {
           primaryLabel: "Rerun rate (%)",
           secondaryLabel: "Flaky passes",
           unit: "% / runs",
+          ...(milestones ? { milestones } : {}),
         }),
       );
     }
@@ -456,6 +459,7 @@ function renderStreaksPanel(ci: CiTimingsSummary): string {
 export function renderCiDeliveryView(
   ci: CiTimingsSummary | undefined,
   delivery: DeliverySummary | undefined,
+  milestones?: readonly UnifiedMilestone[],
 ): string {
   if (!ci && !delivery) return "";
   const kpis: KpiTuple[] = [
@@ -471,7 +475,7 @@ export function renderCiDeliveryView(
         "CI wall-clock & workflow summary",
         `Tracked GitHub Actions workflows for ${ci.repo}; generated ${ci.generatedAt.slice(0, 16).replace("T", " ")} UTC.`,
         [
-          renderPrimaryCiCharts(pickPrimaryWorkflow(ci)),
+          renderPrimaryCiCharts(pickPrimaryWorkflow(ci), milestones),
           renderWorkflowsTable(ci),
         ]
           .filter(Boolean)
@@ -480,10 +484,10 @@ export function renderCiDeliveryView(
       ),
       renderCriticalPathPanel(ci),
       renderTurboPanel(ci),
-      renderFlakinessPanel(ci),
+      renderFlakinessPanel(ci, milestones),
       renderStreaksPanel(ci),
     );
   }
-  if (delivery) sections.push(renderDeliveryPanels(delivery));
+  if (delivery) sections.push(renderDeliveryPanels(delivery, milestones));
   return `<section class="section-ci" id="section-ci">${sections.filter(Boolean).join("\n")}</section>`;
 }

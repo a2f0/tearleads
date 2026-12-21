@@ -335,7 +335,7 @@ export function resolveHashRoute(
   const clean = hash.replace(/^#/u, "");
   if (!clean) return null;
   if (clean === "epochs") return { section: "epochs", checkpointKey: null };
-  if (clean === "core") return { section: "core" };
+  if (clean === "core" || clean === "rust") return { section: "core" };
   if (clean === "codebase") return { section: "codebase" };
   if (clean === "health") return { section: "health" };
   if (clean === "api") return { section: "api" };

@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ClearDownloadHistoryResponse, DigestDocumentFoldersResponse, DigestDocumentsResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
-import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, DigestDocumentFoldersRequestSchema, DigestDocumentFoldersResponseSchema, DigestDocumentsRequestSchema, DigestDocumentsResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
+import type { ClearDownloadHistoryResponse, DigestDocumentFoldersResponse, DigestDocumentsResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDocumentFinalVoidUpdateIdsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
+import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, DigestDocumentFoldersRequestSchema, DigestDocumentFoldersResponseSchema, DigestDocumentsRequestSchema, DigestDocumentsResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -22,6 +22,7 @@ export interface EngineQueryServiceClient {
   readonly digestDocumentFolders: (request?: MessageInitShape<typeof DigestDocumentFoldersRequestSchema>) => DigestDocumentFoldersResponse;
   readonly loadDocumentSummary: (request?: MessageInitShape<typeof LoadDocumentSummaryRequestSchema>) => LoadDocumentSummaryResponse;
   readonly findDocumentSummary: (request?: MessageInitShape<typeof FindDocumentSummaryRequestSchema>) => FindDocumentSummaryResponse;
+  readonly listDocumentFinalVoidUpdateIds: (request?: MessageInitShape<typeof ListDocumentFinalVoidUpdateIdsRequestSchema>) => ListDocumentFinalVoidUpdateIdsResponse;
   readonly searchDocuments: (request?: MessageInitShape<typeof SearchDocumentsRequestSchema>) => SearchDocumentsResponse;
   readonly queryCalendar: (request?: MessageInitShape<typeof QueryCalendarRequestSchema>) => QueryCalendarResponse;
   readonly listCalendarSources: (request?: MessageInitShape<typeof ListCalendarSourcesRequestSchema>) => ListCalendarSourcesResponse;
@@ -61,6 +62,10 @@ export function createEngineQueryServiceClient(transport: CoreWasmTransport): En
       assertWellFormedString("document id", request?.documentId);
       assertWellFormedString("container id", request?.containerId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/FindDocumentSummary", FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, request);
+    },
+    listDocumentFinalVoidUpdateIds(request) {
+      assertWellFormedString("document id", request?.documentId);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/ListDocumentFinalVoidUpdateIds", ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, request);
     },
     searchDocuments(request) {
       assertWellFormedString("query", request?.query);
@@ -162,6 +167,7 @@ export interface AsyncEngineQueryServiceClient {
   readonly digestDocumentFolders: (request?: MessageInitShape<typeof DigestDocumentFoldersRequestSchema>) => Promise<DigestDocumentFoldersResponse>;
   readonly loadDocumentSummary: (request?: MessageInitShape<typeof LoadDocumentSummaryRequestSchema>) => Promise<LoadDocumentSummaryResponse>;
   readonly findDocumentSummary: (request?: MessageInitShape<typeof FindDocumentSummaryRequestSchema>) => Promise<FindDocumentSummaryResponse>;
+  readonly listDocumentFinalVoidUpdateIds: (request?: MessageInitShape<typeof ListDocumentFinalVoidUpdateIdsRequestSchema>) => Promise<ListDocumentFinalVoidUpdateIdsResponse>;
   readonly searchDocuments: (request?: MessageInitShape<typeof SearchDocumentsRequestSchema>) => Promise<SearchDocumentsResponse>;
   readonly queryCalendar: (request?: MessageInitShape<typeof QueryCalendarRequestSchema>) => Promise<QueryCalendarResponse>;
   readonly listCalendarSources: (request?: MessageInitShape<typeof ListCalendarSourcesRequestSchema>) => Promise<ListCalendarSourcesResponse>;
@@ -201,6 +207,10 @@ export function createAsyncEngineQueryServiceClient(transport: CoreAsyncTranspor
       assertWellFormedString("document id", request?.documentId);
       assertWellFormedString("container id", request?.containerId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/FindDocumentSummary", FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, request);
+    },
+    async listDocumentFinalVoidUpdateIds(request) {
+      assertWellFormedString("document id", request?.documentId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/ListDocumentFinalVoidUpdateIds", ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, request);
     },
     async searchDocuments(request) {
       assertWellFormedString("query", request?.query);

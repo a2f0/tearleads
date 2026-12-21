@@ -241,11 +241,27 @@ const STEP_RULES: readonly StepRule[] = [
   ...buildSiteRules(),
 ];
 
+function findLatestInventoryBudgetRun(
+  runs: readonly NightlyProbeRun[],
+): NightlyProbeRun | undefined {
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    const candidate = runs[i];
+    if (
+      candidate &&
+      candidate.inventory.status !== "skipped" &&
+      (candidate.inventory.canaryBudgetViolations !== null ||
+        candidate.inventory.canaryBudgetsPassing !== null)
+    ) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 function collectInventoryBudgetAlert(
   runs: readonly NightlyProbeRun[],
 ): NightlyProbeRegression | null {
-  const idx = findLatestAttemptedIndex(runs, "inventory");
-  const run = idx >= 0 ? runs[idx] : undefined;
+  const run = findLatestInventoryBudgetRun(runs);
   if (!run) return null;
   const violations = run.inventory.canaryBudgetViolations;
   const hasViolations = violations !== null && violations > 0;
