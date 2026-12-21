@@ -1,4 +1,10 @@
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  type Dirent,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +21,10 @@ const IGNORED_DIRECTORY_NAMES = new Set([
   "target",
 ]);
 const IGNORED_FILE_NAMES = new Set([".DS_Store"]);
+// Matches packages/client-sdk/tsconfig.build.json exclusions so editing only a
+// workspace dependency's test files does not falsely mark its built dist stale.
+const WORKSPACE_DEP_TEST_FILE_PATTERN =
+  /\.(?:test\.tsx?|testFixtures\.ts|testUtils\.ts)$/;
 
 // Inputs under packages/core that feed packages/core/pkg/native/libtearleads_native.*.
 // target/, pkg/, and TypeScript files under src/ and scripts/ are excluded so
@@ -76,9 +86,10 @@ function isMissingPathError(error: unknown): boolean {
   return error.code === "ENOENT" || error.code === "ENOTDIR";
 }
 
-function isTruthyEnvFlag(value: string | undefined): boolean {
-  const trimmed = value?.trim();
-  return trimmed !== undefined && trimmed.length > 0 && trimmed !== "0";
+// Mirrors `[ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]` in
+// packages/core/scripts/buildNative.sh so the preload and build script agree.
+function isNonEmptyEnvVar(value: string | undefined): boolean {
+  return value !== undefined && value.length > 0;
 }
 
 function canonicalPathOrResolved(targetPath: string): string {
@@ -104,19 +115,37 @@ function walkNewestFileInDirectory(
   baseDir: string,
   dirPath: string,
   current: NewestFile | null,
+  excludeFile?: (fileName: string) => boolean,
 ): NewestFile | null {
   let newest = current;
-  const entries = readdirSync(dirPath, { withFileTypes: true });
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dirPath, { withFileTypes: true });
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return newest;
+    }
+    throw error;
+  }
   for (const entry of entries) {
     const entryPath = join(dirPath, entry.name);
     if (entry.isDirectory()) {
       if (IGNORED_DIRECTORY_NAMES.has(entry.name)) {
         continue;
       }
-      newest = walkNewestFileInDirectory(baseDir, entryPath, newest);
+      newest = walkNewestFileInDirectory(
+        baseDir,
+        entryPath,
+        newest,
+        excludeFile,
+      );
       continue;
     }
-    if (!entry.isFile() || IGNORED_FILE_NAMES.has(entry.name)) {
+    if (
+      !entry.isFile() ||
+      IGNORED_FILE_NAMES.has(entry.name) ||
+      excludeFile?.(entry.name)
+    ) {
       continue;
     }
     let stats: ReturnType<typeof statSync>;
@@ -141,6 +170,7 @@ function walkNewestFileInDirectory(
 function findNewestFileInInputs(
   baseDir: string,
   relativeInputs: readonly string[],
+  excludeFile?: (fileName: string) => boolean,
 ): NewestFile | null {
   let newest: NewestFile | null = null;
   for (const relativeInput of relativeInputs) {
@@ -155,12 +185,19 @@ function findNewestFileInInputs(
       throw error;
     }
     if (stats.isDirectory()) {
-      newest = walkNewestFileInDirectory(baseDir, fullPath, newest);
+      newest = walkNewestFileInDirectory(
+        baseDir,
+        fullPath,
+        newest,
+        excludeFile,
+      );
       continue;
     }
+    const fileName = basename(fullPath);
     if (
       stats.isFile() &&
-      !IGNORED_FILE_NAMES.has(basename(fullPath)) &&
+      !IGNORED_FILE_NAMES.has(fileName) &&
+      !excludeFile?.(fileName) &&
       (newest === null || stats.mtimeMs > newest.mtimeMs)
     ) {
       newest = {
@@ -215,7 +252,9 @@ export function checkBuiltWorkspaceDepFresh(
   suiteName = "test suite",
 ): BuiltArtifactCheckResult {
   const baseDir = resolve(dep.dir);
-  const srcNewest = findNewestFileInInputs(baseDir, ["src"]);
+  const srcNewest = findNewestFileInInputs(baseDir, ["src"], (fileName) =>
+    WORKSPACE_DEP_TEST_FILE_PATTERN.test(fileName),
+  );
   if (srcNewest === null) {
     // Unexpected layout — do not let the freshness guard itself break the run;
     // turbo/CI build before tests regardless.
@@ -303,7 +342,7 @@ export function checkNativeCoreLibraryFresh(
         };
   }
 
-  if (isTruthyEnvFlag(env[PREBUILT_CORE_WASM_ENV])) {
+  if (isNonEmptyEnvVar(env[PREBUILT_CORE_WASM_ENV])) {
     return {
       reason: `prebuilt core mode (${PREBUILT_CORE_WASM_ENV})`,
       status: "skipped",

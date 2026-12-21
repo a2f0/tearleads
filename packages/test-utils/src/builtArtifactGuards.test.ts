@@ -218,26 +218,29 @@ describe("checkNativeCoreLibraryFresh", () => {
     // Simulate CI: artifact zip extracted older mtime than downstream checkout.
     writeTimedFile(coreDir, "crates/tearleads-engine/src/lib.rs", 30);
 
-    expect(
+    // Any non-empty value matches `[ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]`
+    // in buildNative.sh; only unset or empty runs the staleness check.
+    for (const value of ["1", "0"]) {
+      expect(
+        checkNativeCoreLibraryFresh({
+          coreDir,
+          env: { TEARLEADS_CORE_USE_PREBUILT_WASM: value },
+          platform: "darwin",
+        }),
+      ).toEqual({
+        reason: "prebuilt core mode (TEARLEADS_CORE_USE_PREBUILT_WASM)",
+        status: "skipped",
+      });
+    }
+
+    expectGuardFailed(
       checkNativeCoreLibraryFresh({
         coreDir,
-        env: { TEARLEADS_CORE_USE_PREBUILT_WASM: "1" },
+        env: { TEARLEADS_CORE_USE_PREBUILT_WASM: "" },
         platform: "darwin",
       }),
-    ).toEqual({
-      reason: "prebuilt core mode (TEARLEADS_CORE_USE_PREBUILT_WASM)",
-      status: "skipped",
-    });
-
-    // Empty or "0" does not disable the staleness check.
-    for (const value of ["", "0"]) {
-      const result = checkNativeCoreLibraryFresh({
-        coreDir,
-        env: { TEARLEADS_CORE_USE_PREBUILT_WASM: value },
-        platform: "darwin",
-      });
-      expect(result.status).toBe("failed");
-    }
+      "stale",
+    );
 
     // Missing binaries still fail even under TEARLEADS_CORE_USE_PREBUILT_WASM=1.
     const missingFixture = createCoreFixture({
@@ -306,6 +309,10 @@ describe("checkBuiltWorkspaceDepFresh", () => {
 
     writeTimedFile(depDir, "dist/index.js", 20);
     writeTimedFile(depDir, "src/.DS_Store", 30);
+    writeTimedFile(depDir, "src/index.test.ts", 35);
+    writeTimedFile(depDir, "src/widget.test.tsx", 35);
+    writeTimedFile(depDir, "src/helper.testFixtures.ts", 35);
+    writeTimedFile(depDir, "src/helper.testUtils.ts", 35);
     expect(
       checkBuiltWorkspaceDepFresh(
         { dir: depDir, name: "@tearleads/client-sdk" },
