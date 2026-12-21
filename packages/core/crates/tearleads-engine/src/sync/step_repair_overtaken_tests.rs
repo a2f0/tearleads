@@ -18,11 +18,12 @@ use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
 use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
 
+use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{
-    AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_while,
+    AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_document_while,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
@@ -58,6 +59,7 @@ fn repair(
     let target = target_of(&dana);
     let folder = team.folder_shared_with(BEFORE, "ctr-team");
     let above = folder.needs_key;
+    let document = team.document_in(&above);
     let rng = &mut SplitMixRng(9);
     let mut states = vec![folder_in(rng, &folder.current, "ctr-below", &team.alice)];
     for access_level in ["read", "write"] {
@@ -126,7 +128,8 @@ fn repair(
         needs_a_key_below(body)
     };
     let storage = &mut team.here.storage;
-    let done = repair_while(&mut team.lane, storage, &above, reads, writes, meanwhile);
+    let lane = &mut team.lane;
+    let done = repair_document_while(lane, storage, document, &above, reads, writes, meanwhile);
     (asked.get(), done)
 }
 
@@ -148,6 +151,18 @@ fn a_group_may_be_overtaken_after_the_folder_below_was() {
     let (asked, done) = repair(&[0, 1, 1], &[BEFORE, AFTER], &overtaken, false);
     assert_eq!((asked, done.group_reads()), (3, 2), "{:?}", done.result);
     assert_eq!(done.cited(), [3, 4, 4]);
+}
+
+/// Another change comes with each answer. The group is read twice at most, and then the
+/// repair waits for the next pass: the server was not at fault.
+#[test]
+fn a_group_may_be_overtaken_each_time_that_it_is_read() {
+    let overtaken = [(0, GROUP), (1, GROUP), (2, Reads::Group(5))];
+    let (_, done) = repair(&[0], &[BEFORE, AFTER], &overtaken, false);
+    assert_eq!(done.group_reads(), 2, "{:?}", done.result);
+    assert_eq!(done.writes.len(), 0, "{:?}", done.result);
+    let waits = matches!(done.result, Err(SyncError::RecipientBehind(_)));
+    assert!(waits, "{:?}", done.result);
 }
 
 /// The server refuses the rekey because the group is newer. That state is overtaken

@@ -13,7 +13,8 @@ use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
 use tearleads_engine::sync::crypto_kek_wrap::{
-    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+    compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
+    compute_container_key_epoch_hash,
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
@@ -157,22 +158,60 @@ pub(crate) fn build_root_projection(
     (proj, root_kek, derived.state)
 }
 
-pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
-    let body = &req["body"];
-    let mut after = prev_state.clone();
-    for (list, added) in [
-        ("directGrants", "grant"),
-        ("referencedPrincipalHeads", "referencedPrincipalHead"),
-        ("referencedUserDeviceHeads", "referencedUserDeviceHead"),
-    ] {
-        if !body[added].is_null() {
-            after[list]
-                .as_array_mut()
-                .unwrap()
-                .push(body[added].clone());
-        }
+/// The entries `name` of a container's state after `body`. A rekey or move names all of
+/// them anew, a share puts `added` in the place of the one with the same `id`, and a
+/// removal takes one out.
+fn entries_after(body: &Value, state: &Value, name: &str, added: &str, id: &str) -> Vec<Value> {
+    if let Some(all) = body[name].as_array() {
+        return all.clone();
     }
-    build_mutation_ack(req, after)
+    let mut entries = state[name].as_array().unwrap().clone();
+    if !body[added].is_null() {
+        entries.retain(|entry| entry[id] != body[added][id]);
+        entries.push(body[added].clone());
+    }
+    if body["eventType"] == "container.revoke" {
+        entries.retain(|entry| entry[id] != body["subjectId"]);
+    }
+    entries
+}
+
+/// The state of a container after a share, rekey, removal, or move in `prev_state`.
+pub(crate) fn bundle_after(req: &Value, prev_state: &Value) -> Value {
+    let (body, event) = (&req["body"], &req["event"]);
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
+    ));
+    let next = |name, added, id| entries_after(body, prev_state, name, added, id);
+    let grants = next("directGrants", "grant", "subjectId");
+    let ph = next(
+        "referencedPrincipalHeads",
+        "referencedPrincipalHead",
+        "principalId",
+    );
+    let uh = next(
+        "referencedUserDeviceHeads",
+        "referencedUserDeviceHead",
+        "userId",
+    );
+    let epoch = prev_state["epoch"].as_u64().unwrap() + 1;
+    let derived = derive_container_manifest_from_state(&json!({
+        "version": 1, "containerId": event["objectId"], "organizationId": event["organizationId"],
+        "epoch": epoch, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
+        "parentContainerId": body.get("parentContainerId").unwrap_or(&prev_state["parentContainerId"]),
+        "parentManifestHash": body.get("parentManifestHash").unwrap_or(&prev_state["parentManifestHash"]),
+        "metadataDocumentId": prev_state["metadataDocumentId"], "systemSlot": prev_state["systemSlot"],
+        "containerKeyEpochId": body["containerKeyEpochId"],
+        "containerKeyPublicKey": body["containerKeyPublicKey"],
+        "directGrants": grants, "referencedPrincipalHeads": ph,
+        "referencedUserDeviceHeads": uh,
+    }))
+    .unwrap();
+    json!({
+        "event": { "body": body, "event": event, "eventHash": ev_hash },
+        "manifest": derived.manifest, "manifestHash": derived.manifest_hash, "state": derived.state,
+    })
 }
 
 /// What the server answers to a `POST /documents` create request.
@@ -226,35 +265,18 @@ pub(crate) fn build_doc_create_ack(req: &Value) -> Value {
     ack
 }
 
+/// The server's acknowledgement of a folder move from `prev_state`.
 pub(crate) fn build_move_ack(req: &Value, prev_state: &Value) -> Value {
-    let mut after = prev_state.clone();
-    for field in [
-        "parentContainerId",
-        "parentManifestHash",
-        "containerKeyEpochId",
-        "containerKeyPublicKey",
-        "referencedUserDeviceHeads",
-    ] {
-        after[field] = req["body"][field].clone();
-    }
-    build_mutation_ack(req, after)
+    build_share_ack(req, prev_state)
 }
 
-/// What the server answers to the change `req`, which makes `state` the folder's second one.
-fn build_mutation_ack(req: &Value, mut state: Value) -> Value {
-    let (body, event, key_epoch) = (&req["body"], &req["event"], &req["keyEpoch"]);
-    let ev_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
-    ));
-    state["epoch"] = json!(2);
-    state["previousManifestHash"] = event["previousManifestHash"].clone();
-    state["eventHash"] = json!(ev_hash);
-    let derived = derive_container_manifest_from_state(&state).unwrap();
-    let full = json!({
-        "event": { "body": body, "event": event, "eventHash": ev_hash },
-        "manifest": derived.manifest, "manifestHash": derived.manifest_hash, "state": derived.state,
-    });
+/// The server's acknowledgement of a share, rekey, removal, or move of a container in
+/// `prev_state`.
+pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
+    let (event, key_epoch, keyring) = (&req["event"], &req["keyEpoch"], &req["keyring"]);
+    let full = bundle_after(req, prev_state);
+    let keyring_hash =
+        (!keyring.is_null()).then(|| compute_container_kek_keyring_hash(keyring).unwrap());
     let targets: Vec<Value> = req["wraps"]
         .as_array()
         .unwrap()
@@ -270,13 +292,13 @@ fn build_mutation_ack(req: &Value, mut state: Value) -> Value {
     json!({
         "bundleDigest": compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap()).unwrap(),
         "containerId": event["objectId"], "organizationId": event["organizationId"],
-        "parentId": state["parentContainerId"], "systemSlot": state["systemSlot"],
-        "manifestHead": { "epoch": 2, "manifestHash": derived.manifest_hash },
-        "eventHash": ev_hash, "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
+        "parentId": full["state"]["parentContainerId"], "systemSlot": full["state"]["systemSlot"],
+        "manifestHead": { "epoch": full["state"]["epoch"], "manifestHash": full["manifestHash"] },
+        "eventHash": full["event"]["eventHash"], "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
         "containerKek": {
             "containerKeyEpoch": key_epoch["keyEpoch"], "containerKeyEpochId": key_epoch["id"],
             "keyEpochHash": compute_container_key_epoch_hash(key_epoch).unwrap(),
-            "keyringHash": body["keyringHash"],
+            "keyringHash": keyring_hash,
             "keyTargetHash": compute_container_kek_recipient_target_hash(&Value::Array(targets)).unwrap(),
             "parentContainerKeyEpochId": key_epoch["parentContainerKeyEpochId"],
         },
@@ -391,19 +413,7 @@ pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
 
 /// The container that `projection` describes, as the server answers a request for it.
 pub(crate) fn served(projection: &Value) -> Value {
-    let mut answer = encode_projection_query_body(projection);
-    let org_id = projection["organizationId"].as_str().unwrap();
-    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
-    let level = &projection["containerKeks"][0];
-    let history = level["containerManifestHistory"].as_array().unwrap();
-    let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
-    answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
-        hashes.collect();
-    for bundle in history {
-        let hash = bundle["manifestHash"].as_str().unwrap();
-        answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
-    }
-    answer
+    encode_projection_query_body(projection)
 }
 
 pub(crate) fn build_share_command_params(

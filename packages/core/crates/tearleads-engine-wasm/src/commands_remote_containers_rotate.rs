@@ -8,13 +8,16 @@ use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerRotationAck, revoke_container,
 };
 
-use crate::commands_remote_containers::{ContainerExecEnv, MUTATION_SLICES, MutationCacheUpdate};
+use crate::commands_remote_containers::{
+    ContainerExecEnv, MUTATION_SLICES, MutationCacheUpdate, path_container_ids,
+};
 use crate::commands_remote_containers_parse::ContainerMutationOp;
 use crate::host_bridge::EngineHostCallbacks;
 
 pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
     env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
     op: &ContainerMutationOp,
+    initial_kek_count: usize,
 ) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
     let ContainerMutationOp::Revoke {
         projection,
@@ -42,6 +45,11 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
         tearleads_core::canonical::collect_btree_set([rot.ack.primary.container_id.clone()]);
     for carried in &rot.ack.carried_rekeys {
         let _ = evict_container_ids.insert(carried.container_id.clone());
+    }
+    if env.known_keks.len() > initial_kek_count + 1 {
+        for anc_id in path_container_ids(projection) {
+            let _ = evict_container_ids.insert(anc_id);
+        }
     }
     let cache_update = MutationCacheUpdate {
         evict_container_ids,

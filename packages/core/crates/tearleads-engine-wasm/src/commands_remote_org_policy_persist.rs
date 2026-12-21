@@ -10,6 +10,7 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
 };
+use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, compute_authored_policy_head};
 use tearleads_engine::sync::SyncError;
 
@@ -233,5 +234,12 @@ pub(crate) fn persist_committed_policy_bundles<S: StoragePort + ?Sized>(
         }
         Ok(groups)
     });
-    stored.unwrap_or_default()
+    match stored {
+        Ok(groups) => {
+            // The commit stands, whether or not its notice can be stored.
+            let _ = record_folders_without_new_key(storage, organization_id, request, now_iso);
+            groups
+        }
+        Err(_) => Vec::new(),
+    }
 }

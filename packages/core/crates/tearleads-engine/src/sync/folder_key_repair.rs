@@ -8,7 +8,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::super::SyncError;
 use super::super::document_stale_heal_support::req_field;
-use super::super::mutations::first_stale_kek_level_id;
+use super::super::mutations::stale_levels::StaleLevels;
 use super::super::step_http::run_step_machine_blocking;
 use super::super::step_recipient_refresh::MutationPorts;
 use super::super::step_repair::RepairDocumentAncestorsStep;
@@ -33,8 +33,10 @@ where
         projection: Value,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
-        if first_stale_kek_level_id(&projection).is_none() {
-            return Ok(projection);
+        match StaleLevels::of(self.storage, &projection, self.exec.group_policies()) {
+            Ok(stale) if stale.container_ids.is_empty() => return Ok(projection),
+            Ok(_) | Err(SyncError::RecipientBehind(_)) => {}
+            Err(err) => return Err(err),
         }
         let container_id = req_field(&projection, "containerId", "folder projection")?.to_owned();
         let step = RepairDocumentAncestorsStep::of_folder(container_id.clone(), projection);

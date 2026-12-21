@@ -1,5 +1,4 @@
-//! Document creation (`POST /documents`) for
-//! [`super::executor::DefaultSyncLaneExecutor`].
+//! Document creation (`POST /documents`) for the sync executor.
 
 use loro::LoroDoc;
 use serde_json::{Value, json};
@@ -109,10 +108,9 @@ where
         None,
         now_iso,
     )?;
-    // Prepare all fallible local payloads BEFORE sending `POST /documents` so
-    // only a SQLite write error can occur after server acceptance (and even
-    // then, the server already holds epoch-1 DEK wrapped to `container_id`'s
-    // KEK, so the next container document-lane crawl recovers `document_id`).
+    // Prepare all fallible local payloads BEFORE sending `POST /documents` so only a SQLite
+    // write error can occur after server acceptance (and even then, the server already holds
+    // epoch-1 DEK wrapped to the folder's KEK, so the next crawl recovers `document_id`).
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     let staged_initial = PreparedInitialDoc::prepare(rng, initial_doc)?;

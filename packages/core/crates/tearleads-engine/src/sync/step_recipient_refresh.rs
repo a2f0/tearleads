@@ -145,20 +145,27 @@ impl OutdatedRecipients {
             return Ok(named);
         }
         let heads = body.get("principalHeads").and_then(Value::as_array);
-        for head in heads.into_iter().flatten() {
-            // A group this device never verified was not cited, so it is no
-            // reason for the refusal.
-            if let Some(head) = parse_group_head(head)
-                && let Some(known) =
-                    get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
-            {
-                named.groups.push(ReferencedGroupTarget {
-                    organization_id: known.organization_id,
-                    head,
-                });
-            }
+        for head in heads.into_iter().flatten().filter_map(parse_group_head) {
+            named.add_cited(storage, head)?;
         }
         Ok(named)
+    }
+
+    /// Adds the group that `head` is a state of. One that this device never verified was
+    /// not cited by it, and is no reason for a refusal.
+    fn add_cited<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        head: ExpectedPrincipalHead,
+    ) -> Result<(), SyncError> {
+        if let Some(known) = get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
+        {
+            self.groups.push(ReferencedGroupTarget {
+                organization_id: known.organization_id,
+                head,
+            });
+        }
+        Ok(())
     }
 
     /// Who `err` says is out of date, as far as `reads` allows another read.
@@ -192,6 +199,11 @@ impl OutdatedRecipients {
                         .collect(),
                     ..Self::default()
                 }
+            }
+            SyncError::RecipientBehind(Recipient::CitedGroup(state)) => {
+                let mut cited = Self::default();
+                cited.add_cited(storage, (**state).clone())?;
+                cited
             }
             other => Self::cited_by_refusal(storage, other)?,
         };
@@ -236,7 +248,7 @@ pub(super) fn held_group(
     }
 }
 
-fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
+pub(super) fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
     let text = |name| head.get(name).and_then(Value::as_str).map(str::to_owned);
     let number = |name| head.get(name).and_then(Value::as_u64);
     Some(ExpectedPrincipalHead {

@@ -153,6 +153,7 @@ function isValidApplySessionEditParams(params: unknown): boolean {
     (typeof commitMode === "string" && SESSION_COMMIT_MODES.has(commitMode));
   return (
     validMode &&
+    isOptStr(prop(params, "baseVersion")) &&
     isOptStr(prop(params, "userId")) &&
     isOptStr(prop(params, "blobKeyBase64")) &&
     isOptStr(prop(params, "blobNamespace"))

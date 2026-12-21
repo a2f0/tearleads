@@ -247,7 +247,30 @@ impl WasmSyncRuntime {
             executor_scratch,
             held_scratch,
         );
+        self.drop_copies_after_undone_write(&step_result, completed);
         step_result
+    }
+
+    /// Drops the held folders if the workflow failed after it may have written. The server has
+    /// newer ones then. This device verified them and forgot them again, so an older copy
+    /// would pass for the newest.
+    fn drop_copies_after_undone_write(
+        &mut self,
+        step_result: &RemoteStepOutcome,
+        completed: &[RecordedHttpStep],
+    ) {
+        let is_undone = matches!(
+            step_result,
+            RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
+        );
+        let wrote = || {
+            completed
+                .iter()
+                .any(RecordedHttpStep::server_may_have_committed)
+        };
+        if let Some(exec) = self.executor.as_mut().filter(|_| is_undone && wrote()) {
+            exec.clear_prefetched_doc_caches();
+        }
     }
 
     fn apply_tape_step_outcome<H: EngineHostCallbacks>(
@@ -263,6 +286,9 @@ impl WasmSyncRuntime {
             input.spec,
             RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
         );
+        if is_logout && matches!(step_result, RemoteStepOutcome::Finished { .. }) {
+            crate::sync_runtime_events::forget_names_on_logout(host);
+        }
         match step_result {
             RemoteStepOutcome::Finished {
                 ok: true, payload, ..

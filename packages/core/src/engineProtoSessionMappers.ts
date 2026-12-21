@@ -322,6 +322,9 @@ export function buildApplyDocumentSessionEditRequest(
         commitMode: encodeCommitMode(params.commitMode),
         edit: encodeSessionEdit(params.edit),
         ...(params.userId !== undefined ? { userId: params.userId } : {}),
+        ...(params.baseVersion !== undefined
+          ? { baseVersion: params.baseVersion }
+          : {}),
       },
     },
   };
@@ -349,6 +352,7 @@ export function mapSessionSnapshotResponse(
     hasPendingLocalWrites: snap.hasPendingLocalWrites,
     icon: snap.icon ?? null,
     localId: snap.localId,
+    ...(snap.overtaken ? { overtaken: true } : {}),
     pendingBaseVersion: snap.pendingBaseVersion,
     ...(snap.persisted !== undefined ? { persisted: snap.persisted } : {}),
     queuedUpdateId: snap.queuedUpdateId ?? null,

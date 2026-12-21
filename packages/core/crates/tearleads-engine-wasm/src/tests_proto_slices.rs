@@ -195,6 +195,7 @@ fn proto_slice_revisions_isolate_stage_only_session_edits_and_snapshots() -> Tes
                         }),
                         commit_mode: DocumentSessionCommitMode::StageOnly.into(),
                         user_id: Some("user-1".to_owned()),
+                        base_version: None,
                     },
                 ),
             ),

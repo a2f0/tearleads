@@ -106,6 +106,7 @@ fn apply_edit(engine: &NativeEngineHandle, edit: pb::document_session_edit::Edit
                     edit: Some(pb::DocumentSessionEdit { edit: Some(edit) }),
                     commit_mode: i32::from(pb::DocumentSessionCommitMode::Immediate),
                     user_id: None,
+                    base_version: None,
                 },
             ),
         ),

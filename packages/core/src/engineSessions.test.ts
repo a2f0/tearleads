@@ -219,6 +219,12 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
     ).toContain("explorer");
     expect(
       dirtyEngineSlicesForMethod("applyDocumentSessionEdit", {
+        overtaken: true,
+        persisted: false,
+      }),
+    ).toEqual([]);
+    expect(
+      dirtyEngineSlicesForMethod("applyDocumentSessionEdit", {
         persisted: false,
       }),
     ).toEqual(["document-session"]);
