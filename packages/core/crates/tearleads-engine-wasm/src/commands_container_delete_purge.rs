@@ -236,6 +236,11 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
             .ok()
             .flatten()
             .is_some()
+                && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
+                    &mut storage,
+                    &did,
+                )
+                .is_ok_and(|orgs| orgs.is_empty())
                 && tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
                     .ok()
                     .flatten()

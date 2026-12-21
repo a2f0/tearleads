@@ -7,7 +7,8 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::{
-    DocumentPurgeCheckpoint, record_document_purge_checkpoint,
+    AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
+    record_document_purge_checkpoint,
 };
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_proto::engine::v1::PendingDocumentSync;
@@ -26,6 +27,8 @@ use crate::tests_live_sync_fixtures::call_ok;
 const DOC_ID_2: &str = "33333333-4444-4555-8666-888888888888";
 const DOC_ID_3: &str = "33333333-4444-4555-8666-999999999999";
 const DOC_ID_4: &str = "33333333-4444-4555-8666-aaaaaaaaaaaa";
+const DOC_ID_5: &str = "33333333-4444-4555-8666-bbbbbbbbbbbb";
+const DOC_ID_6: &str = "33333333-4444-4555-8666-cccccccccccc";
 
 struct Harness {
     host: NativeCallbackHost,
@@ -298,6 +301,36 @@ fn pre_credentials_buffered_syncs_follow_online_gate_symmetrically() {
     h.assert_pending(&[("loc-buf", DOC_ID)], &[]);
 }
 
+fn mark_remotely_purged(
+    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
+    local_id: &str,
+    document_id: &str,
+    organization_id: &str,
+) {
+    record_document_purge_checkpoint(
+        storage,
+        &DocumentPurgeCheckpoint {
+            document_id: document_id.to_owned(),
+            organization_id: organization_id.to_owned(),
+            document_manifest_hash: "a".repeat(64),
+            purge_event_hash: "b".repeat(64),
+            updated_at: "2026-12-21T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+    set_document_sync_failure(
+        storage,
+        "documents",
+        local_id,
+        &DocumentSyncFailure::RemotelyPurged {
+            message: "purged".to_owned(),
+            attempted_at: "2026-12-21T00:00:00Z".to_owned(),
+        },
+        "2026-12-21T00:00:00Z",
+    )
+    .unwrap();
+}
+
 #[test]
 fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     let mut h = Harness::new(true);
@@ -311,7 +344,16 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
         &[("loc-1", DOC_ID)],
     );
 
-    // Single-document PurgeDocument commit drops queued doc and attachment lanes.
+    // Single-document PurgeDocument commit tears down local rows and drops queued lanes.
+    {
+        let mut storage = HostStoragePort::new(&h.host);
+        tearleads_client::repos::documents::delete_document_local_records(
+            &mut storage,
+            "documents",
+            "loc-1",
+        )
+        .unwrap();
+    }
     on_remote_container_delete_purge_committed(
         &h.host,
         h.state.sync.as_mut().unwrap(),
@@ -319,16 +361,19 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     );
     h.assert_pending(&[("loc-2", DOC_ID_2)], &[]);
 
-    // Tree purge commit drops lanes whose local row is marked RemotelyPurged
-    // (as purge_container_tree_remote leaves synced rows), including backed-off
-    // lanes (clearing their lane_failures) and parked lanes, while keeping
-    // unpurged siblings queued.
-    h.seed("loc-3", DOC_ID_3);
-    h.seed("loc-4", DOC_ID_4);
+    // Tree purge drops RemotelyPurged lanes (queued, backed off + lane error,
+    // and parked behind a paused org) while preserving unpurged siblings and
+    // unrelated contradicted-deletion check lanes.
+    for (lid, did) in [
+        ("loc-3", DOC_ID_3),
+        ("loc-4", DOC_ID_4),
+        ("loc-5", DOC_ID_5),
+        ("loc-6", DOC_ID_6),
+    ] {
+        h.seed(lid, did);
+    }
     let _ = h.req_att("loc-2", DOC_ID_2);
-    // Drive loc-4 into BackingOff with a recorded lane error.
     let _ = h.req_doc("loc-4", DOC_ID_4);
-    // Drain loc-2/loc-3 first or fail loc-4 directly by failing each until doc:DOC_ID_4 is in lastLaneErrors.
     let mut step_status = h.step();
     while let Some(req_id) = step_status["pendingHttpRequestId"].as_u64() {
         step_status = h.fail_http(req_id, "transient fail");
@@ -339,42 +384,50 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
             .unwrap()
             .contains_key(&format!("doc:{DOC_ID_4}"))
     );
-    // Re-queue loc-2 (queued) and loc-3 (unpurged sibling).
-    let _ = h.req_doc("loc-2", DOC_ID_2);
-    let _ = h.req_doc("loc-3", DOC_ID_3);
+    h.set_pause(true);
+    let _ = h.req_doc("loc-5", DOC_ID_5);
+    let _ = h.step();
+    h.set_pause(false);
+    h.assert_pending(&[("loc-5", DOC_ID_5)], &[]);
+    h.set_pause(true);
+    let _ = h.step();
+    for (lid, did) in [
+        ("loc-2", DOC_ID_2),
+        ("loc-3", DOC_ID_3),
+        ("loc-6", DOC_ID_6),
+    ] {
+        let _ = h.req_doc(lid, did);
+    }
     {
         let mut storage = HostStoragePort::new(&h.host);
-        for (lid, did) in [("loc-2", DOC_ID_2), ("loc-4", DOC_ID_4)] {
-            record_document_purge_checkpoint(
-                &mut storage,
-                &DocumentPurgeCheckpoint {
-                    document_id: did.to_owned(),
-                    organization_id: ORG_ID.to_owned(),
-                    document_manifest_hash: "a".repeat(64),
-                    purge_event_hash: "b".repeat(64),
-                    updated_at: "2026-12-21T00:00:00Z".to_owned(),
-                },
-            )
-            .unwrap();
-            set_document_sync_failure(
-                &mut storage,
-                "documents",
-                lid,
-                &DocumentSyncFailure::RemotelyPurged {
-                    message: "purged".to_owned(),
-                    attempted_at: "2026-12-21T00:00:00Z".to_owned(),
-                },
-                "2026-12-21T00:00:00Z",
-            )
-            .unwrap();
+        for (lid, did) in [
+            ("loc-2", DOC_ID_2),
+            ("loc-4", DOC_ID_4),
+            ("loc-5", DOC_ID_5),
+        ] {
+            mark_remotely_purged(&mut storage, lid, did, ORG_ID);
         }
+        advance_access_manifest_checkpoint(
+            &mut storage,
+            &AccessManifestCheckpoint {
+                object_kind: "document".to_owned(),
+                organization_id: ORG_ID.to_owned(),
+                object_id: DOC_ID_6.to_owned(),
+                epoch: 1,
+                manifest_hash: "c".repeat(64),
+                updated_at: "2026-12-21T00:00:00Z".to_owned(),
+            },
+        )
+        .unwrap();
+        mark_remotely_purged(&mut storage, "loc-6", DOC_ID_6, "org-foreign-contradicted");
     }
     on_remote_container_delete_purge_committed(
         &h.host,
         h.state.sync.as_mut().unwrap(),
-        &json!({ "mode": "remote", "purgedDocumentCount": 2, "deletedContainerIds": [] }),
+        &json!({ "mode": "remote", "purgedDocumentCount": 3, "deletedContainerIds": [] }),
     );
-    h.assert_pending(&[("loc-3", DOC_ID_3)], &[]);
+    h.set_pause(false);
+    h.assert_pending(&[("loc-3", DOC_ID_3), ("loc-6", DOC_ID_6)], &[]);
     let after = h.call("syncStatus", &json!({}));
     assert!(
         !after["lastLaneErrors"]
@@ -382,4 +435,16 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
             .unwrap()
             .contains_key(&format!("doc:{DOC_ID_4}"))
     );
+}
+
+#[test]
+fn clear_remote_sync_state_drops_stale_queued_document_lanes() {
+    let mut h = Harness::new(true);
+    h.seed("loc-reset", DOC_ID);
+    let _ = h.req_doc("loc-reset", DOC_ID);
+    let _ = h.req_att("loc-reset", DOC_ID);
+    h.assert_pending(&[("loc-reset", DOC_ID)], &[("loc-reset", DOC_ID)]);
+
+    let _ = h.call("clearRemoteSyncState", &json!({ "organizationId": ORG_ID }));
+    h.assert_pending(&[], &[]);
 }

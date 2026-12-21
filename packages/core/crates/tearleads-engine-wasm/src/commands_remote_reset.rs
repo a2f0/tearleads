@@ -102,6 +102,23 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         sync.pending_document_syncs.clear();
         sync.pending_metadata_syncs.clear();
         sync.pending_attachment_syncs.clear();
+        let app_kind = sync.engine.config().app_kind.clone();
+        for (lid, did) in sync.engine.tracked_document_lane_pairs() {
+            let drop_lane =
+                tearleads_client::repos::documents::get_document(&mut storage, &app_kind, &lid)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|doc| doc.document_id.as_deref() != Some(did.as_str()))
+                    && tearleads_engine::sync::false_deletions::doubtful_deletion_organizations(
+                        &mut storage,
+                        &did,
+                    )
+                    .is_ok_and(|orgs| orgs.is_empty());
+            if drop_lane {
+                sync.engine.drop_document_lanes(&lid, Some(&did));
+                sync.driver.cancel_inflight_document_op(&lid, Some(&did));
+            }
+        }
         sync.held_by_moves.clear();
         let _ = sync.pending_org_read_model_syncs.remove(organization_id);
         let _ = sync.pending_leave_request_checks.remove(organization_id);
