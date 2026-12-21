@@ -23,6 +23,40 @@ pub(crate) struct AttachmentPlace<'a> {
     pub(crate) extra_targets: &'a [(&'a str, &'a str, &'a str, &'a [u8])],
 }
 
+pub(crate) fn blob_kek_targets_json(
+    blob_id: &str,
+    organization_id: &str,
+    binding_id: &str,
+    doc_mh: &str,
+    targets: &[BlobContentKeyTargetRef],
+) -> (Value, String) {
+    let mut linked_mhs: Vec<_> = targets
+        .iter()
+        .map(|t| t.container_manifest_hash.as_str())
+        .collect();
+    let mut linked_kes: Vec<_> = targets
+        .iter()
+        .map(|t| t.container_key_epoch_id.as_str())
+        .collect();
+    linked_mhs.sort_unstable();
+    linked_kes.sort_unstable();
+    let target_hash = compute_blob_target_hash(targets).unwrap();
+    let mut projection = json!({
+        "blobId": blob_id,
+        "organizationId": organization_id,
+        "activeBindingIds": [binding_id],
+        "documentManifestHashes": [doc_mh],
+        "linkedContainerManifestHashes": linked_mhs,
+        "linkedContainerKeyEpochIds": linked_kes,
+        "blobKeyTargetHash": target_hash,
+    });
+    let mut manifest_input = projection.clone();
+    manifest_input["version"] = json!(1);
+    let blob_mh = compute_blob_access_manifest_hash(&manifest_input).unwrap();
+    projection["blobAccessManifestHash"] = json!(blob_mh);
+    (projection, blob_mh)
+}
+
 impl AttachmentPlace<'_> {
     fn target_refs(
         &self,
@@ -71,30 +105,12 @@ impl AttachmentPlace<'_> {
     ) -> Value {
         let organization_id = self.organization_id;
         let (targets, pks) = self.target_refs(binding_id, document_id, ctr_mh);
-        let mut linked_mhs: Vec<_> = targets
-            .iter()
-            .map(|t| t.container_manifest_hash.as_str())
-            .collect();
-        let mut linked_kes: Vec<_> = targets
-            .iter()
-            .map(|t| t.container_key_epoch_id.as_str())
-            .collect();
-        linked_mhs.sort_unstable();
-        linked_kes.sort_unstable();
-        let target_hash = compute_blob_target_hash(&targets).unwrap();
-        let mut write_authorization = json!({
-            "blobId": blob_id,
-            "organizationId": organization_id,
-            "activeBindingIds": [binding_id],
-            "documentManifestHashes": [doc_mh],
-            "linkedContainerManifestHashes": linked_mhs,
-            "linkedContainerKeyEpochIds": linked_kes,
-            "blobKeyTargetHash": target_hash,
-        });
-        let mut manifest_input = write_authorization.clone();
-        manifest_input["version"] = json!(1);
-        let blob_mh = compute_blob_access_manifest_hash(&manifest_input).unwrap();
-        write_authorization["blobAccessManifestHash"] = json!(blob_mh);
+        let (write_authorization, blob_mh) =
+            blob_kek_targets_json(blob_id, organization_id, binding_id, doc_mh, &targets);
+        let target_hash = write_authorization["blobKeyTargetHash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let wrapped =
             wrap_blob_content_key_targets(rng, blob_id, 1, content_key, &targets, &pks).unwrap();
         let bind_ev = sign_blob_attachment_bind_event(

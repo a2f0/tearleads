@@ -33,7 +33,9 @@ use crate::sync::hex_lower;
 #[path = "test_support_attachments.rs"]
 mod attachments;
 
-pub(crate) use self::attachments::{AttachmentPlace, build_signed_attachment_summary_json};
+pub(crate) use self::attachments::{
+    AttachmentPlace, blob_kek_targets_json, build_signed_attachment_summary_json,
+};
 
 pub(crate) struct FixedClock(pub(crate) u64);
 

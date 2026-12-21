@@ -2,8 +2,6 @@
 //! attachment blob rewraps, local ack persistence, and `document.placement`
 //! local-intent replay.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
@@ -17,7 +15,6 @@ use tearleads_client::repos::intent_ops::{
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
-use tearleads_core::canonical::compare_canonical_strings;
 use zeroize::Zeroizing;
 
 use crate::editing::cancelled_moves::is_cancelled;
@@ -26,13 +23,12 @@ use crate::editing::document_relink_intent::{
 };
 
 use super::SyncError;
+use super::attachments::{BlobAttachmentSummaryWire, unwrap_blob_content_key_from_targets};
 use super::cancelled_moves::{placement_needs_fresh_head, settle_cancelled_placement};
 use super::document_link_set::attachments::LinkedAttachments;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
-use super::document_link_set_blobs::wrap_blob_targets;
-use super::document_stale_heal_support::{
-    VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
-};
+use super::document_link_set_blobs::wrap_missing_blob_targets;
+use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
@@ -41,60 +37,6 @@ use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::wire_types::classify_parkable_move_error;
 use super::projections_citations::HeldProjectionCitations;
-
-pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
-    let path = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
-    let mut refs = Vec::with_capacity(path.len());
-    for bundle in path {
-        let cid = bundle
-            .get("state")
-            .and_then(|s| s.get("containerId"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
-        let mh = req_field(bundle, "manifestHash", "path bundle")?;
-        refs.push(json!({ "containerId": cid, "manifestHash": mh }));
-    }
-    Ok(refs)
-}
-
-pub(super) fn authorizing_path_refs_for_link_set(
-    doc_projection: &Value,
-    op: DocumentLinkSetOp,
-    target_container_id: &str,
-) -> Result<(Vec<Value>, Vec<String>), SyncError> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    let mut all_refs = Vec::new();
-    let mut flat_hashes = BTreeSet::new();
-    for auth in paths {
-        let refs = container_path_refs(auth)?;
-        let leaf_cid = refs
-            .last()
-            .and_then(|r| r.get("containerId"))
-            .and_then(Value::as_str);
-        if op == DocumentLinkSetOp::Unlink && leaf_cid == Some(target_container_id) {
-            continue;
-        }
-        for r in &refs {
-            if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
-                flat_hashes.insert(mh.to_owned());
-            }
-        }
-        all_refs.push(Value::Array(refs));
-    }
-    if all_refs.is_empty() {
-        return Err(SyncError::protocol(
-            "document link-set authorizing paths are missing",
-        ));
-    }
-    Ok((all_refs, flat_hashes.into_iter().collect()))
-}
 
 pub(super) fn target_wrap_from_container_projection(
     container_projection: &Value,
@@ -137,28 +79,6 @@ pub(super) fn target_wrap_from_container_projection(
     })
 }
 
-pub(super) fn resolve_next_link_targets(
-    doc_proj: &Value,
-    doc_state: &Value,
-    op: DocumentLinkSetOp,
-    target_container_id: &str,
-    target_wrap: &VerifiedDocWrapTarget,
-) -> Result<(Vec<VerifiedDocWrapTarget>, Vec<String>), SyncError> {
-    let kek_targets = doc_proj
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
-    let mut next_targets = resolve_verified_wrap_targets(doc_proj, doc_state, kek_targets)?;
-    match op {
-        DocumentLinkSetOp::Link => next_targets.push(target_wrap.clone()),
-        DocumentLinkSetOp::Unlink => next_targets.retain(|t| t.id != target_container_id),
-    }
-    tearleads_core::canonical::sort_stable_by(&mut next_targets, |a, b| {
-        compare_canonical_strings(&a.id, &b.id)
-    });
-    let next_linked_ids = next_targets.iter().map(|t| t.id.clone()).collect();
-    Ok((next_targets, next_linked_ids))
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_blob_rewraps<H, K, C, R>(
     client: &mut SyncHttpClient<'_, H, K>,
@@ -168,6 +88,7 @@ pub(super) fn prepare_blob_rewraps<H, K, C, R>(
     doc_proj: &Value,
     document_id: &str,
     organization_id: &str,
+    current_linked: &[String],
     next_targets: &[VerifiedDocWrapTarget],
     collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     attachments: &mut LinkedAttachments,
@@ -184,20 +105,47 @@ where
     let mut hydrated_history = false;
     for attachment in &*bound {
         let binding = attachment.listed();
-        let target_envelopes = wrap_blob_targets(
-            client,
-            crypto,
-            rng,
-            caller_keys,
-            doc_proj,
-            document_id,
-            organization_id,
-            attachment,
-            proven,
-            next_targets,
-            collected_keks,
-            &mut hydrated_history,
-        )?;
+        let mut target_envelopes = Vec::with_capacity(next_targets.len());
+        let mut missing_targets = Vec::new();
+        let mut retained_key: Option<Zeroizing<[u8; 32]>> = None;
+        for t in next_targets {
+            if current_linked.iter().any(|cid| cid == &t.id)
+                && let Some(retained) =
+                    find_retained_blob_target(binding, document_id, t, collected_keks)?
+            {
+                if let Some(key) = retained.unwrapped {
+                    if let Some(prev) = &retained_key
+                        && **prev != *key
+                    {
+                        return Err(SyncError::crypto(
+                            "blob content-key targets unwrap to conflicting keys",
+                        ));
+                    }
+                    retained_key = Some(key);
+                }
+                target_envelopes.push(retained.envelope);
+            } else {
+                missing_targets.push(t);
+            }
+        }
+        if !missing_targets.is_empty() {
+            let wrapped = wrap_missing_blob_targets(
+                client,
+                crypto,
+                rng,
+                caller_keys,
+                doc_proj,
+                document_id,
+                organization_id,
+                attachment,
+                proven,
+                &missing_targets,
+                retained_key.as_ref(),
+                collected_keks,
+                &mut hydrated_history,
+            )?;
+            target_envelopes.extend(wrapped);
+        }
         if let Some(entry) =
             by_blob.get_or_insert_with(&binding.blob_id, || (binding.content_key_epoch, Vec::new()))
         {
@@ -221,6 +169,81 @@ where
             })
         })
         .collect())
+}
+
+struct RetainedBlobTarget {
+    envelope: Value,
+    unwrapped: Option<Zeroizing<[u8; 32]>>,
+}
+
+fn find_retained_blob_target(
+    binding: &BlobAttachmentSummaryWire,
+    document_id: &str,
+    target: &VerifiedDocWrapTarget,
+    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Option<RetainedBlobTarget>, SyncError> {
+    let matches_target = |cand: &Value| {
+        cand.get("bindingId").and_then(Value::as_str) == Some(binding.binding_id.as_str())
+            && cand.get("documentId").and_then(Value::as_str) == Some(document_id)
+            && cand.get("containerId").and_then(Value::as_str) == Some(target.id.as_str())
+            && cand.get("containerKeyEpochId").and_then(Value::as_str)
+                == Some(target.key_epoch_id.as_str())
+    };
+    // Only retain targets committed in the verified `blobKekTargets` projection.
+    let anchored = binding
+        .blob_kek_targets
+        .get("targets")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(matches_target));
+    if !anchored {
+        return Ok(None);
+    }
+    let Some(arr) = binding
+        .content_key_bundle
+        .get("targets")
+        .and_then(Value::as_array)
+    else {
+        return Ok(None);
+    };
+    let mut matched: Option<&Value> = None;
+    for cand in arr.iter().filter(|cand| matches_target(cand)) {
+        if matched.is_some() {
+            return Err(SyncError::crypto(
+                "duplicate attachment content-key target envelope",
+            ));
+        }
+        matched = Some(cand);
+    }
+    let Some(cand) = matched else {
+        return Ok(None);
+    };
+    let unwrapped = if collected_keks.contains_key(&target.key_epoch_id) {
+        Some(unwrap_blob_content_key_from_targets(
+            &binding.blob_id,
+            binding.content_key_epoch,
+            &binding.binding_id,
+            document_id,
+            std::slice::from_ref(cand),
+            collected_keks,
+        )?)
+    } else {
+        None
+    };
+    let mut cloned = cand.clone();
+    if let Some(obj) = cloned.as_object_mut() {
+        obj.insert(
+            "containerManifestHash".to_owned(),
+            Value::String(target.manifest_hash.clone()),
+        );
+        obj.insert(
+            "containerKeyEpoch".to_owned(),
+            Value::from(target.key_epoch),
+        );
+    }
+    Ok(Some(RetainedBlobTarget {
+        envelope: cloned,
+        unwrapped,
+    }))
 }
 
 pub(super) fn carry_existing_doc_target_envelope(

@@ -16,7 +16,7 @@ use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
 use crate::sync::served_organization_link_tests::Link;
 use crate::sync::served_organization_tests::{DOCUMENT, FOLDER, HOME, World};
 use crate::sync_container_test_helpers::{make_root_plan, status_resp};
-use crate::test_support::{AttachmentPlace, TestRng};
+use crate::test_support::{AttachmentPlace, TestRng, blob_kek_targets_json};
 
 #[path = "document_link_set_blobs_signers_tests.rs"]
 mod signers;
@@ -116,15 +116,24 @@ fn refused(result: &Result<bool, SyncError>) -> bool {
     result.is_err()
 }
 
-/// The harness itself: the key of the document's own attachment goes along.
+/// The harness itself: the key of the document's own attachment goes along, and the
+/// source folder's committed envelope bytes are preserved for API immutability.
 #[test]
 fn control_a_link_takes_the_documents_own_attachment_along() {
     let (mut case, target) = case();
     let manifest = manifest_hash(&case);
     case.listed = attached_to(&mut case, DOCUMENT, &manifest);
+    let source_wrapped = case.listed[0]["contentKeyBundle"]["targets"][0]["wrappedKey"].clone();
     let result = case.link();
     assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
     assert_eq!(keys_for(&case, &target), [KEY]);
+    let sent_home = case.sent[0]["body"]["blobRewraps"][0]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["containerId"] == FOLDER)
+        .unwrap();
+    assert_eq!(sent_home["wrappedKey"], source_wrapped);
 }
 
 /// An envelope names the blob and the folder under its signature, but no document. So
@@ -141,12 +150,7 @@ fn a_link_gives_away_no_key_of_another_documents_attachment() {
     assert!(refused(&result), "{result:?}");
 }
 
-fn sealed_envelope(
-    container_id: &str,
-    folder: &ContainerCreatePlan,
-    key: &[u8; 32],
-    seed: u8,
-) -> Value {
+fn target_ref_for(container_id: &str, folder: &ContainerCreatePlan) -> BlobContentKeyTargetRef {
     let manifest_hash = folder.writer_projection["path"]
         .as_array()
         .unwrap()
@@ -155,14 +159,23 @@ fn sealed_envelope(
         .as_str()
         .unwrap()
         .to_owned();
-    let target_ref = BlobContentKeyTargetRef {
+    BlobContentKeyTargetRef {
         binding_id: BINDING.to_owned(),
         document_id: DOCUMENT.to_owned(),
         container_id: container_id.to_owned(),
         container_manifest_hash: manifest_hash,
         container_key_epoch_id: folder.container_key_epoch_id.clone(),
         container_key_epoch: 1,
-    };
+    }
+}
+
+fn sealed_envelope(
+    container_id: &str,
+    folder: &ContainerCreatePlan,
+    key: &[u8; 32],
+    seed: u8,
+) -> Value {
+    let target_ref = target_ref_for(container_id, folder);
     let keys = StringMap::from([(folder.container_key_epoch_id.clone(), public_key(folder))]);
     wrap_blob_content_key_targets(&mut TestRng(seed), BLOB, 1, key, &[target_ref], &keys)
         .unwrap()
@@ -278,19 +291,61 @@ fn a_link_never_retains_a_server_forged_destination_envelope() {
         assert_eq!(keys_for(&case, &target), [KEY]);
     }
 
-    // 3. Forged wrong key sealed to BOTH FOLDER and TARGET: previously matched all
-    //    `next_targets` via `find_retained_blob_target` and skipped `ProvenKeys::check`.
+    // 3. Forged wrong key sealed to BOTH FOLDER and TARGET, WITH TARGET also forged
+    //    into server-computed `blobKekTargets`: TARGET is not yet in `current_linked`,
+    //    so `prepare_blob_rewraps` refuses to retain it and `ProvenKeys::check` runs.
     {
         let (mut case, target) = case();
         let manifest = manifest_hash(&case);
         let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
         let forged_home = sealed_envelope(FOLDER, &case.home, &[0xEE; 32], 74);
         let forged_target = sealed_envelope(TARGET, &target, &[0xEE; 32], 73);
+        let forged_refs = [
+            target_ref_for(FOLDER, &case.home),
+            target_ref_for(TARGET, &target),
+        ];
+        let (mut forged_projection, _) =
+            blob_kek_targets_json(BLOB, HOME, BINDING, &manifest, &forged_refs);
+        forged_projection["targets"] = Value::Array(
+            forged_refs
+                .iter()
+                .map(BlobContentKeyTargetRef::to_json)
+                .collect(),
+        );
+        let orig_targets = listed[0]["blobKekTargets"]["targets"].clone();
+        listed[0]["writeAuthorization"]["targets"] = orig_targets;
+        listed[0]["blobKekTargets"] = forged_projection;
         listed[0]["contentKeyBundle"]["targets"] = Value::Array(vec![forged_home, forged_target]);
         case.listed = listed;
         let result = case.link();
         assert!(refused(&result), "{result:?}");
         assert_eq!(case.downloads, 1);
+        assert_eq!(case.sent.len(), 0);
+        assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
+    }
+}
+
+/// A duplicate or corrupt envelope for an already-linked source folder must be refused
+/// instead of being retained into `blobRewraps`.
+#[test]
+fn a_link_refuses_duplicate_or_corrupt_retained_source_envelope() {
+    for duplicate in [true, false] {
+        let (mut case, target) = case();
+        let manifest = manifest_hash(&case);
+        let mut listed = attached_to(&mut case, DOCUMENT, &manifest);
+        let mut corrupt = sealed_envelope(FOLDER, &case.home, &[0xEE; 32], 75);
+        corrupt["wrappedKey"] = json!("not-valid-base64!!!");
+        let targets = listed[0]["contentKeyBundle"]["targets"]
+            .as_array_mut()
+            .unwrap();
+        if duplicate {
+            targets.insert(0, corrupt);
+        } else {
+            targets[0] = corrupt;
+        }
+        case.listed = listed;
+        let result = case.link();
+        assert!(refused(&result), "duplicate={duplicate}: {result:?}");
         assert_eq!(case.sent.len(), 0);
         assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
     }

@@ -1,14 +1,98 @@
-//! Loads the document and the folder of a link or unlink.
+//! Loads the document and the folder of a link or unlink and resolves its
+//! authorizing paths and next wrap targets.
 
-use serde_json::Value;
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
+use super::document_link_set::DocumentLinkSetOp;
+use super::document_stale_heal_support::{
+    VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
+};
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
 use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
+
+pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
+    let path = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
+    let mut refs = Vec::with_capacity(path.len());
+    for bundle in path {
+        let cid = bundle
+            .get("state")
+            .and_then(|s| s.get("containerId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
+        let mh = req_field(bundle, "manifestHash", "path bundle")?;
+        refs.push(json!({ "containerId": cid, "manifestHash": mh }));
+    }
+    Ok(refs)
+}
+
+pub(super) fn authorizing_path_refs_for_link_set(
+    doc_projection: &Value,
+    op: DocumentLinkSetOp,
+    target_container_id: &str,
+) -> Result<(Vec<Value>, Vec<String>), SyncError> {
+    let paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
+    let mut all_refs = Vec::new();
+    let mut flat_hashes = BTreeSet::new();
+    for auth in paths {
+        let refs = container_path_refs(auth)?;
+        let leaf_cid = refs
+            .last()
+            .and_then(|r| r.get("containerId"))
+            .and_then(Value::as_str);
+        if op == DocumentLinkSetOp::Unlink && leaf_cid == Some(target_container_id) {
+            continue;
+        }
+        for r in &refs {
+            if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
+                flat_hashes.insert(mh.to_owned());
+            }
+        }
+        all_refs.push(Value::Array(refs));
+    }
+    if all_refs.is_empty() {
+        return Err(SyncError::protocol(
+            "document link-set authorizing paths are missing",
+        ));
+    }
+    Ok((all_refs, flat_hashes.into_iter().collect()))
+}
+
+pub(super) fn resolve_next_link_targets(
+    doc_proj: &Value,
+    doc_state: &Value,
+    op: DocumentLinkSetOp,
+    target_container_id: &str,
+    target_wrap: &VerifiedDocWrapTarget,
+) -> Result<(Vec<VerifiedDocWrapTarget>, Vec<String>), SyncError> {
+    let kek_targets = doc_proj
+        .get("documentKekTargets")
+        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
+    let mut next_targets = resolve_verified_wrap_targets(doc_proj, doc_state, kek_targets)?;
+    match op {
+        DocumentLinkSetOp::Link => next_targets.push(target_wrap.clone()),
+        DocumentLinkSetOp::Unlink => next_targets.retain(|t| t.id != target_container_id),
+    }
+    tearleads_core::canonical::sort_stable_by(&mut next_targets, |a, b| {
+        compare_canonical_strings(&a.id, &b.id)
+    });
+    let next_linked_ids = next_targets.iter().map(|t| t.id.clone()).collect();
+    Ok((next_targets, next_linked_ids))
+}
 
 pub(super) fn load_target_container_projection<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,

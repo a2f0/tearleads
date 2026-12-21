@@ -17,10 +17,12 @@ use super::document_link_set_bundle::{
 };
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
-    authorizing_path_refs_for_link_set, container_path_refs, persist_link_set_local_ack,
-    prepare_blob_rewraps, resolve_next_link_targets, target_wrap_from_container_projection,
+    persist_link_set_local_ack, prepare_blob_rewraps, target_wrap_from_container_projection,
 };
-use super::document_link_set_load::{load_current_document, load_target_container_projection};
+use super::document_link_set_load::{
+    authorizing_path_refs_for_link_set, container_path_refs, load_current_document,
+    load_target_container_projection, resolve_next_link_targets,
+};
 use super::document_stale_heal_support::VerifiedDocWrapTarget;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
@@ -259,6 +261,7 @@ where
         doc_proj,
         document_id,
         &parsed.org_id,
+        &parsed.current_linked,
         &next_targets,
         &mut collected_keks,
         attachments,
