@@ -1,20 +1,21 @@
 //! The document as the detach step ([`super::DetachRemovedSlotsStep`]) sees it.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
-use tearleads_client::repos::document_runtime::restore_attachment_slots;
+use serde_json::Value;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
-use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 
 use crate::crdt::document_shape::list_recorded_attachment_slot_ids;
 use crate::crdt::encode_version_vector;
 
 use crate::sync::SyncError;
+use crate::sync::attachments::AttachmentAccessMaterial;
 use crate::sync::document_pull::read_sendable_processed_cursor;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
-use super::{DetachRemovedSlotsStep, DetachWorkState};
+use super::{DetachPhase, DetachRemovedSlotsStep, DetachWorkState};
 
 /// One read of the document. The check that a slot is still removed and the
 /// version that the request carries come from the same read.
@@ -46,38 +47,51 @@ pub(super) fn read_document<P: StepPorts>(
     })
 }
 
-/// Whether `(local_id, document_id)` has any removed attachment slot that is
-/// missing from the live Loro document and still needs detach reconciliation.
-pub(in crate::sync) fn has_outgoing_detach<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-) -> Result<bool, SyncError> {
-    let persisted_slots = restore_attachment_slots(deps.storage, app_kind, local_id, document_id)?;
-    let has_in_memory = deps.exec.has_removed_slot_states(document_id);
-    if !has_in_memory && persisted_slots.is_empty() {
-        return Ok(false);
+impl fmt::Debug for DetachRemovedSlotsStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DetachRemovedSlotsStep")
+            .field("local_id", &self.local_id)
+            .field("document_id", &self.document_id)
+            .finish_non_exhaustive()
     }
-    let document = read_document(deps, app_kind, local_id, document_id)?;
-    if persisted_slots
-        .iter()
-        .any(|slot_id| !document.live_slot_ids.contains(slot_id))
-    {
-        return Ok(true);
-    }
-    if let Some(slot_states) = deps.exec.take_removed_slot_states(document_id) {
-        let any_removed = slot_states.iter().any(|(slot_id, state)| {
-            *state != RemovedSlotDetachState::None && !document.live_slot_ids.contains(slot_id)
-        });
-        deps.exec
-            .restore_removed_slot_states(document_id, slot_states);
-        return Ok(any_removed);
-    }
-    Ok(false)
 }
 
 impl DetachRemovedSlotsStep {
+    #[must_use]
+    pub(in crate::sync) fn new(
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+        access: AttachmentAccessMaterial,
+    ) -> Self {
+        Self {
+            local_id,
+            document_id,
+            doc_projection,
+            access: Some(access),
+            outgoing: OutgoingWrites::Send,
+            phase: DetachPhase::Init,
+        }
+    }
+
+    /// Read-only pruning mode for readers: reconciles missing recorded slots
+    /// against `GET /documents/{id}/attachments` to forget already-detached
+    /// remote slots without ever posting a `detach` mutation.
+    #[must_use]
+    pub(in crate::sync) fn prune_only(
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+    ) -> Self {
+        Self {
+            local_id,
+            document_id,
+            doc_projection,
+            access: None,
+            outgoing: OutgoingWrites::ReadOnly,
+            phase: DetachPhase::Init,
+        }
+    }
     /// Asked after the uploads, since the files are read again after them.
     pub(super) fn removals_wait_for_move<P: StepPorts>(
         &mut self,

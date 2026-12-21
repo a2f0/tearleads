@@ -8,9 +8,11 @@ use tearleads_client::ports::{HttpRequest, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_pending_attachments, upsert_pending_attachment,
 };
-use tearleads_client::repos::document_runtime::record_attachment_slots;
+use tearleads_client::repos::document_runtime::{
+    record_attachment_slots, restore_attachment_slots,
+};
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, set_document_sync_failure,
+    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
@@ -263,80 +265,17 @@ fn attachment_upload_403_verifies_fresh_projection_before_recording_refusal() {
     }
 }
 
-/// Live recorded attachment slots on a read-only refused note (zero pending
-/// uploads, zero removed slots) must not trigger write-group policy refreshes,
-/// whereas removing a recorded slot from Loro counts as outgoing detach work
-/// and refreshes the write group.
-#[test]
-fn read_only_live_recorded_slots_do_not_trigger_group_refresh() {
-    let mut w = world(false);
-    let (alice, bob) = (w.org.alice.actor(), w.org.bob.actor());
-    let mut lane = lane_of(&bob);
-    for (identity, key) in signer_keys_for(&[&alice, &bob]) {
-        lane.register_trusted_signer_key(identity, key).unwrap();
-    }
-    replace_loro_slots(&mut w.org.storage, LOCAL, &[("slot-live", b"live")]);
-    record_attachment_slots(
-        &mut w.org.storage,
-        "documents",
-        LOCAL,
-        DOCUMENT,
-        &["slot-live".to_owned()],
-        SIGNED_AT,
-    )
-    .unwrap();
-    // Warm verified org/group policies once so the subsequent pass only hits
-    // `/principals/{ADMINS}` if `AttachmentSync` explicitly enters `RefreshWriteGroups`.
-    let (warmup, _, _) = run_attachment_group_pass(
-        &mut lane,
-        &mut w.org.storage,
-        &w.note,
-        &w.before,
-        GroupReply::Current,
-        false,
-    );
-    warmup.unwrap();
-    let refused = DocumentSyncFailure::Failed {
-        code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
-        message: "refused".to_owned(),
-        attempted_at: SIGNED_AT.to_owned(),
-    };
-    let _ = set_document_sync_failure(&mut w.org.storage, "documents", LOCAL, &refused, SIGNED_AT)
-        .unwrap();
-
-    // All recorded slots are live in Loro: no outgoing detach work, so the
-    // unreadable (503) write-group policy is never fetched and hydration succeeds.
-    let (res, group_reads, _) = run_attachment_group_pass(
-        &mut lane,
-        &mut w.org.storage,
-        &w.note,
-        &w.before,
-        GroupReply::Status(503),
-        true,
-    );
-    res.unwrap();
-    assert_eq!(group_reads, 0);
-    assert!(
-        get_document(&mut w.org.storage, "documents", LOCAL)
-            .unwrap()
-            .unwrap()
-            .sync_failure
-            .is_write_access_denied()
-    );
-
-    // Once the recorded slot is removed from Loro, detach work exists, so
-    // AttachmentSync must refresh the write-group policy and propagate its 503.
-    let recon =
-        reconstruct_document_from_storage(&mut w.org.storage, "documents", LOCAL, 82).unwrap();
+fn append_slot_removal(storage: &mut NativeSqliteConnection, local_id: &str, slot_id: &str) {
+    let recon = reconstruct_document_from_storage(storage, "documents", local_id, 82).unwrap();
     let before = encode_version_vector(&recon.doc);
-    remove_document_attachments(&recon.doc, &["slot-live"]).unwrap();
+    remove_document_attachments(&recon.doc, &[slot_id]).unwrap();
     let delta = export_updates_since(&recon.doc, Some(&before)).unwrap();
     append_history_updates(
-        &mut w.org.storage,
+        storage,
         &[DocumentHistoryUpdate {
-            id: "hist-remove-slot-1".to_owned(),
+            id: format!("hist-remove-{slot_id}"),
             app_kind: "documents".to_owned(),
-            local_id: LOCAL.to_owned(),
+            local_id: local_id.to_owned(),
             update_data: encode_base64(&delta),
             created_at: SIGNED_AT.to_owned(),
             state: HistoryUpdateState::SettledTail {
@@ -346,9 +285,34 @@ fn read_only_live_recorded_slots_do_not_trigger_group_refresh() {
         }],
     )
     .unwrap();
-    // A read-only DocumentSync pass must preserve `write_access_denied` while a
-    // removed attachment slot still needs detach reconciliation.
-    let (doc_res, _, _) = run_attachment_group_pass(
+}
+
+/// When a remote writer removes and detaches an attachment on a read-only note
+/// (zero local edits, zero pending uploads), a reader's `DocumentSync` and
+/// `AttachmentSync` passes must prune the stale `document_recorded_attachment_slots`
+/// row via read-only `GET /attachments` without refreshing write groups, posting
+/// `detach`, or storing a false `write_access_denied` refusal.
+#[test]
+fn remote_attachment_removal_on_read_only_note_prunes_slot_without_refusal() {
+    let mut w = world(false);
+    let (alice, bob) = (w.org.alice.actor(), w.org.bob.actor());
+    let mut lane = lane_of(&bob);
+    for (identity, key) in signer_keys_for(&[&alice, &bob]) {
+        lane.register_trusted_signer_key(identity, key).unwrap();
+    }
+    replace_loro_slots(&mut w.org.storage, LOCAL, &[("slot-remote", b"remote")]);
+    record_attachment_slots(
+        &mut w.org.storage,
+        "documents",
+        LOCAL,
+        DOCUMENT,
+        &["slot-remote".to_owned()],
+        SIGNED_AT,
+    )
+    .unwrap();
+    // Warm verified org/group policies once so subsequent passes only touch
+    // `/principals/{ADMINS}` if write-group refresh is triggered.
+    let (warmup, _, _) = run_attachment_group_pass(
         &mut lane,
         &mut w.org.storage,
         &w.note,
@@ -356,17 +320,31 @@ fn read_only_live_recorded_slots_do_not_trigger_group_refresh() {
         GroupReply::Current,
         false,
     );
+    warmup.unwrap();
+    append_slot_removal(&mut w.org.storage, LOCAL, "slot-remote");
+
+    // DocumentSync must not treat the remotely removed slot as refused local work.
+    let (doc_res, doc_group_reads, _) = run_attachment_group_pass(
+        &mut lane,
+        &mut w.org.storage,
+        &w.note,
+        &w.before,
+        GroupReply::Status(503),
+        false,
+    );
     doc_res.unwrap();
-    assert!(
+    assert_eq!(doc_group_reads, 0);
+    assert_eq!(
         get_document(&mut w.org.storage, "documents", LOCAL)
             .unwrap()
             .unwrap()
-            .sync_failure
-            .is_write_access_denied()
+            .sync_failure,
+        DocumentSyncFailure::None
     );
 
-    // AttachmentSync must also refresh the write-group policy and propagate its 503.
-    let (res, group_reads, _) = run_attachment_group_pass(
+    // AttachmentSync reconciles `GET /attachments` read-only, prunes the stale
+    // recorded slot, never refreshes write groups, and leaves `sync_failure == None`.
+    let (att_res, att_group_reads, att_lists) = run_attachment_group_pass(
         &mut lane,
         &mut w.org.storage,
         &w.note,
@@ -374,9 +352,31 @@ fn read_only_live_recorded_slots_do_not_trigger_group_refresh() {
         GroupReply::Status(503),
         true,
     );
-    assert!(group_reads >= 1);
-    assert!(matches!(
-        res,
-        Err(SyncError::HttpStatus { status: 503, .. })
-    ));
+    att_res.unwrap();
+    assert_eq!(att_group_reads, 0);
+    assert_eq!(att_lists, 1);
+    assert_eq!(
+        restore_attachment_slots(&mut w.org.storage, "documents", LOCAL, DOCUMENT).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        get_document(&mut w.org.storage, "documents", LOCAL)
+            .unwrap()
+            .unwrap()
+            .sync_failure,
+        DocumentSyncFailure::None
+    );
+
+    // Subsequent AttachmentSync pass needs neither group refresh nor GET /attachments.
+    let (res2, group_reads2, lists2) = run_attachment_group_pass(
+        &mut lane,
+        &mut w.org.storage,
+        &w.note,
+        &w.before,
+        GroupReply::Status(503),
+        true,
+    );
+    res2.unwrap();
+    assert_eq!(group_reads2, 0);
+    assert_eq!(lists2, 0);
 }

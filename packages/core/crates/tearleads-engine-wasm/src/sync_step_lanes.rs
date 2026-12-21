@@ -286,29 +286,24 @@ impl WasmSyncRuntime {
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
                         self.note_held_writes(HeldWrites::of_attachments(att_op));
-                        let downloads = att_op.machine.take_completed_downloads();
-                        if !downloads.is_empty() {
-                            let mut storage = HostStoragePort::new(host);
-                            record_completed_attachment_downloads(
-                                &mut self.download_history,
-                                &mut storage,
-                                &att_op.local_id,
-                                &att_op.document_id,
-                                downloads,
-                            );
-                        }
+                        self.record_live_attachment_downloads(host, att_op);
                     }
                 }
                 LaneStartOutcome::Settled
             }
             Err(err) => {
-                if let LiveSyncOp::Document(ref mut doc_op) = op {
-                    self.unsettled_deletion_orgs
-                        .extend(doc_op.machine.take_unsettled_deletion_orgs());
-                    if doc_op.machine.checked_doubtful_deletion() {
-                        effects.push(HostEffect::InvalidateSlices {
-                            slice_keys: vec!["system-monitor".to_owned()],
-                        });
+                match op {
+                    LiveSyncOp::Document(ref mut doc_op) => {
+                        self.unsettled_deletion_orgs
+                            .extend(doc_op.machine.take_unsettled_deletion_orgs());
+                        if doc_op.machine.checked_doubtful_deletion() {
+                            effects.push(HostEffect::InvalidateSlices {
+                                slice_keys: vec!["system-monitor".to_owned()],
+                            });
+                        }
+                    }
+                    LiveSyncOp::Attachment(ref mut att_op) => {
+                        self.record_live_attachment_downloads(host, att_op);
                     }
                 }
                 if matches!(err, SyncError::Keying(_)) {
@@ -323,6 +318,24 @@ impl WasmSyncRuntime {
             self.on_container_name_synced(host, &container_id, &document_id, now_ms);
         }
         outcome
+    }
+
+    fn record_live_attachment_downloads<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        att_op: &mut AttachmentSyncOpState,
+    ) {
+        let downloads = att_op.machine.take_completed_downloads();
+        if !downloads.is_empty() {
+            let mut storage = HostStoragePort::new(host);
+            record_completed_attachment_downloads(
+                &mut self.download_history,
+                &mut storage,
+                &att_op.local_id,
+                &att_op.document_id,
+                downloads,
+            );
+        }
     }
 
     fn finish_completed_document_sync<H: EngineHostCallbacks>(

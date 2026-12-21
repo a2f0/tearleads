@@ -22,7 +22,6 @@ use super::document_link_set_authority::{
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::wire_types::is_forbidden_error;
-use super::step_attach_detach::has_outgoing_detach;
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFinishAction};
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -125,23 +124,6 @@ pub(super) fn has_pending_attachments<S: StoragePort + ?Sized>(
     Ok(!list_pending_attachments(storage, local_id)?.is_empty())
 }
 
-/// Whether `(app_kind, local_id, document_id)` has pending attachment upload or
-/// removed-slot detach work waiting.
-pub(super) fn has_pending_attachment_work<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-) -> Result<bool, SyncError> {
-    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-        return Ok(false);
-    }
-    Ok(
-        !list_pending_attachments(deps.storage, local_id)?.is_empty()
-            || has_outgoing_detach(deps, app_kind, local_id, document_id)?,
-    )
-}
-
 /// Whether `(app_kind, local_id)` is a non-metadata document marked
 /// `write_access_denied` with at least one pending attachment still waiting.
 pub(super) fn has_refused_pending_attachments<S: StoragePort + ?Sized>(
@@ -170,26 +152,21 @@ impl DocumentSyncStepMachine {
     }
 
     /// Whether an attachment-only note (`queued.is_empty()`) with pending
-    /// uploads or removed-slot detaches needs a fresh document/group
-    /// write-access check before deciding whether to store or clear
-    /// `write_access_denied`.
-    pub(super) fn must_check_attachment_write_access<P: StepPorts>(
+    /// uploads needs a fresh document/group write-access check before deciding
+    /// whether to store or clear `write_access_denied`.
+    pub(super) fn must_check_attachment_write_access<S: StoragePort + ?Sized>(
         &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
+        storage: &mut S,
+        exec: &DefaultSyncLaneExecutor,
         doc_proj: &Value,
     ) -> Result<bool, SyncError> {
         if self.budget.write_access_checked
-            || !has_pending_attachment_work(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-            )?
-            || self.waits_for_move(deps.storage)?
+            || !has_pending_attachments(storage, &self.app_kind, &self.local_id)?
+            || self.waits_for_move(storage)?
         {
             return Ok(false);
         }
-        self.must_check_write_access(deps.exec, doc_proj)
+        self.must_check_write_access(exec, doc_proj)
     }
 
     /// What a request that sends something came to, or `None` if the server refused
@@ -351,10 +328,7 @@ impl DocumentSyncStepMachine {
         if self.budget.pushed_edit {
             return Ok(true);
         }
-        if get_document(deps.storage, &self.app_kind, &self.local_id)?
-            .is_some_and(|doc| doc.sync_failure.is_write_access_denied())
-            && has_pending_attachment_work(deps, &self.app_kind, &self.local_id, &self.document_id)?
-        {
+        if has_refused_pending_attachments(deps.storage, &self.app_kind, &self.local_id)? {
             return Ok(self.outgoing == OutgoingWrites::Send && may_write(deps.exec, proj)?);
         }
         Ok(true)

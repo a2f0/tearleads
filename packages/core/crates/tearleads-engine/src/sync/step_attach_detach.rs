@@ -2,7 +2,6 @@
 //! ([`DetachRemovedSlotsStep`]) for [`super::step_attach::AttachmentSyncStepMachine`].
 
 use std::collections::{BTreeSet, VecDeque};
-use std::fmt;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
@@ -33,7 +32,6 @@ use super::{SyncError, validate_path_segment};
 #[path = "step_attach_detach_document.rs"]
 mod document;
 
-pub(super) use document::has_outgoing_detach;
 use document::read_document;
 
 struct DetachWorkState {
@@ -41,7 +39,7 @@ struct DetachWorkState {
     vv: String,
     cursor: Option<String>,
     initial_org: String,
-    access: AttachmentAccessMaterial,
+    access: Option<AttachmentAccessMaterial>,
     slot_states: StringMap<RemovedSlotDetachState>,
     sighting_writes: Vec<(String, RemovedSlotSightingWrite)>,
     active_by_slot: StringMap<BlobAttachmentSummaryWire>,
@@ -71,39 +69,14 @@ pub(super) struct DetachRemovedSlotsStep {
     local_id: String,
     document_id: String,
     doc_projection: Value,
-    access: AttachmentAccessMaterial,
-    /// Whether a move that began during the uploads holds the removals back.
+    access: Option<AttachmentAccessMaterial>,
+    /// Whether a move that began during the uploads holds the removals back,
+    /// or `ReadOnly` when only pruning already-detached slots for a reader.
     pub(super) outgoing: OutgoingWrites,
     phase: DetachPhase,
 }
 
-impl fmt::Debug for DetachRemovedSlotsStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DetachRemovedSlotsStep")
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
-
 impl DetachRemovedSlotsStep {
-    #[must_use]
-    pub(super) fn new(
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
-        access: AttachmentAccessMaterial,
-    ) -> Self {
-        Self {
-            local_id,
-            document_id,
-            doc_projection,
-            access,
-            outgoing: OutgoingWrites::Send,
-            phase: DetachPhase::Init,
-        }
-    }
-
     #[inline(never)]
     pub(super) fn step<P: StepPorts>(
         &mut self,
@@ -272,7 +245,7 @@ impl DetachRemovedSlotsStep {
                         }
                     };
                 self.doc_projection = refreshed;
-                state.access = new_access;
+                state.access = Some(new_access);
                 let slot_id = state.current.as_ref().map(|(slot_id, ..)| slot_id.clone());
                 let request = match slot_id {
                     Some(slot_id) => {
@@ -334,12 +307,18 @@ impl DetachRemovedSlotsStep {
                 let _ = slot_states.insert(slot_id, RemovedSlotDetachState::Seen);
             }
         }
-        if slot_states.is_empty() || self.removals_wait_for_move(deps)? {
+        if slot_states.is_empty()
+            || (self.outgoing != OutgoingWrites::ReadOnly && self.removals_wait_for_move(deps)?)
+        {
             deps.exec
                 .restore_removed_slot_states(&self.document_id, slot_states);
             return Ok(None);
         }
-        let initial_org = self.access.organization_id.clone();
+        let initial_org = self
+            .access
+            .as_ref()
+            .map(|a| a.organization_id.clone())
+            .unwrap_or_default();
         validate_path_segment(&self.document_id, "documentId")?;
         let req = deps.env.build_json_request(
             HttpMethod::Get,
@@ -383,6 +362,9 @@ impl DetachRemovedSlotsStep {
                 state.sighting_writes.push((slot_id, write));
                 continue;
             };
+            if self.outgoing == OutgoingWrites::ReadOnly {
+                continue;
+            }
             match self.still_removed(deps, &mut state, &slot_id) {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -435,6 +417,10 @@ impl DetachRemovedSlotsStep {
             .current
             .as_ref()
             .ok_or_else(|| SyncError::protocol("missing active detach slot"))?;
+        let access = state
+            .access
+            .as_ref()
+            .ok_or_else(|| SyncError::protocol("missing detach access material"))?;
         let event_id = random_uuid_v4(deps.rng)?;
         let author = deps.exec.author();
         let signer = AttachmentEventSigner {
@@ -448,14 +434,13 @@ impl DetachRemovedSlotsStep {
             &signer,
             &AttachmentEventSignInput {
                 event_id: &event_id,
-                organization_id: &state.access.organization_id,
+                organization_id: &access.organization_id,
                 binding_id: &binding.binding_id,
                 blob_id: &binding.blob_id,
                 document_id: &self.document_id,
                 slot_id,
-                document_manifest_hash: &state.access.document_manifest_hash,
-                authorizing_container_manifest_hashes: &state
-                    .access
+                document_manifest_hash: &access.document_manifest_hash,
+                authorizing_container_manifest_hashes: &access
                     .authorizing_container_manifest_hashes,
                 signed_at: deps.env.now_iso,
             },
@@ -465,7 +450,7 @@ impl DetachRemovedSlotsStep {
         req_map.insert("body".to_owned(), signed_ev.body_json);
         req_map.insert(
             "authorizingContainerPathRefs".to_owned(),
-            state.access.authorizing_container_path_refs.clone(),
+            access.authorizing_container_path_refs.clone(),
         );
         req_map.insert(
             "documentVersionVector".to_owned(),
