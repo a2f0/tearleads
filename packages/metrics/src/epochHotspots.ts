@@ -170,8 +170,12 @@ export function stepRankShift(
   cp: EpochCheckpoint,
   route: string,
 ): RankShift | undefined {
-  if (!prev || prev.epoch !== cp.epoch) return undefined;
-  return rankShift(cellFor(prev, route), cellFor(cp, route), false);
+  if (!prev || prev.epoch !== cp.epoch || prev.topApiRoutes.length === 0) {
+    return undefined;
+  }
+  const before = cellFor(prev, route);
+  const after = cellFor(cp, route);
+  return before || after ? rankShift(before, after, false) : undefined;
 }
 
 export function formatRankShift(shift: RankShift): string {
@@ -201,6 +205,7 @@ function renderWasteBar(
   maxTotal: number,
 ): string {
   const stacked = WIRE_WASTE_FIELDS.filter((field) => field.stacked);
+  if (!stacked.some((field) => values.has(field.key))) return "—";
   const total = stacked.reduce(
     (sum, field) => sum + (values.get(field.key) ?? 0),
     0,

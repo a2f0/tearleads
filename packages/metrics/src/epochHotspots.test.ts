@@ -119,6 +119,9 @@ describe("buildRouteHistories", () => {
     expect(stepRankShift(undefined, last, "POST /a")).toBeUndefined();
     const nextEpoch = checkpoint(6, 0, [route("POST /a", 1)]);
     expect(stepRankShift(last, nextEpoch, "POST /a")).toBeUndefined();
+    const empty = checkpoint(5, 7, []);
+    expect(stepRankShift(empty, last, "POST /a")).toBeUndefined();
+    expect(stepRankShift(first, last, "GET /zzz")).toBeUndefined();
   });
 });
 
@@ -141,6 +144,12 @@ describe("wire waste", () => {
       'aria-label="E5·000 — redundant bytes 1.0 KB (Echoed bytes: 100 B, Redelivered bytes: 300 B, Re-downloaded uploads: 600 B)"',
     );
     expect(renderWireWastePanel([middle])).toBe("");
+    const countsOnly = renderWireWastePanel([
+      checkpoint(5, 8, [], { manifestCitations: 3 }),
+    ]);
+    expect(countsOnly).toContain(
+      '<td class="ww-bar" style="min-width:140px">—</td>',
+    );
   });
 
   test("lists inspector changes against the previous checkpoint of the epoch", () => {
