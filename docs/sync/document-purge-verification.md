@@ -22,8 +22,9 @@ what this device has verified itself, and takes nothing of that from the proof
 - **Document head.** It is the pinned one, or every signed transition leads to
   it from the pin. A device without a pin needs them all, from the signed
   genesis on.
-- **Folder path.** At least one folder on it has a pin here. A head that is new
-  here is reached by the signed history in the proof.
+- **Folder path.** Its root folder has a pin here. A head that is new
+  here is reached by the signed history in the proof, and every folder on the
+  path descends from what the document's history cites.
 - **People.** The key of a person whom this device has not met is accepted only
   if a verified group or folder state commits to it. The server's directory alone
   does not count, and nobody is pinned because of it

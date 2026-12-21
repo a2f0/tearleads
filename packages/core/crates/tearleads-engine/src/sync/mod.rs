@@ -294,6 +294,8 @@ mod step_doc_purge;
 #[cfg(test)]
 mod step_doc_purge_kept_tests;
 #[cfg(test)]
+mod step_doc_purge_security_tests;
+#[cfg(test)]
 mod step_doc_purge_tests;
 mod step_doc_push;
 mod step_doc_settle;

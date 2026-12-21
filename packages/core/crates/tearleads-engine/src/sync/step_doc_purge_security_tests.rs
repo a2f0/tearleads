@@ -1,0 +1,109 @@
+//! Additional security regression tests for document purge proof verification:
+//! lineage floor enforcement, cross-org event/path rejection, tampered purge
+//! event incident preservation, and root-pin enforcement.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::json;
+use tearleads_core::keying::KeyingVerificationCode;
+
+use super::purge_world::{ALICE_, CAROL_, DAVE_, ROOT, TRASH, World};
+use super::step_doc_purge_kept_tests::{Kept, deleted_in, forget, stays};
+
+/// A revoked admin cannot delete a note by citing a stale folder state older
+/// than the container head cited by the document's own verified history.
+#[test]
+fn a_revoked_admin_cannot_delete_with_a_folder_state_older_than_the_documents_history() {
+    let mut world = World::new();
+    world.share_trash_with_dave();
+    world.trust(&DAVE_);
+    // Offline device has pinned ROOT, OLD, and TRASH@2 (where Dave is still admin).
+    world.sync_note();
+    world.read_folder(TRASH).unwrap();
+    let stale_trash_path = world.folder(TRASH)["path"].as_array().unwrap().clone();
+    world.restart();
+
+    // While offline, Alice revokes Dave from TRASH (TRASH@3) and moves the note into TRASH@3.
+    world.take_trash_from_dave();
+    world.move_note(&ALICE_, TRASH);
+
+    // Revoked Dave signs a purge citing the new document head (which cites TRASH@3)
+    // alongside the stale authorizing path [ROOT@1, TRASH@2].
+    world.delete_note_with_path(&DAVE_, &stale_trash_path);
+    stays(
+        &mut world,
+        &Kept::Refused(KeyingVerificationCode::Rollback),
+        "revoked admin citing stale folder behind document history",
+    );
+}
+
+#[test]
+fn a_purge_event_or_path_from_another_organization_is_refused_as_object_mismatch() {
+    let other_org = "99999999-2222-4333-8444-555555555555";
+    let mut mismatched_event = deleted_in(TRASH);
+    mismatched_event.restart();
+    mismatched_event.proof.as_mut().unwrap()["purgeEvent"]["event"]["organizationId"] =
+        json!(other_org);
+    stays(
+        &mut mismatched_event,
+        &Kept::Refused(KeyingVerificationCode::ObjectMismatch),
+        "purge event organization mismatch",
+    );
+
+    let mut mismatched_path = deleted_in(TRASH);
+    mismatched_path.restart();
+    mismatched_path.proof.as_mut().unwrap()["authorizingContainerPath"][1]["state"]["organizationId"] =
+        json!(other_org);
+    stays(
+        &mut mismatched_path,
+        &Kept::Refused(KeyingVerificationCode::ObjectMismatch),
+        "authorizing path folder organization mismatch",
+    );
+    assert_eq!(
+        mismatched_path.reads_of("/containers/writer-projections/query"),
+        0,
+        "{:?}",
+        mismatched_path.asked
+    );
+}
+
+#[test]
+fn a_tampered_purge_event_with_missing_dependency_is_recorded_not_deferred() {
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    // Link the note into TRASH without unlinking OLD, so the document has 2 linked folders.
+    world.link_note_into(&ALICE_, TRASH);
+    world.sync_note();
+    world.restart();
+    // A purge event for a multi-linked document fails verify_document_purge_event
+    // with MissingDependency and must record a security incident, not defer.
+    world.delete_note(&CAROL_);
+    stays(
+        &mut world,
+        &Kept::Refused(KeyingVerificationCode::MissingDependency),
+        "multi-linked purge event",
+    );
+}
+
+#[test]
+fn an_unpinned_root_on_the_path_is_never_pinned_even_if_a_descendant_is_pinned() {
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    world.move_note(&ALICE_, TRASH);
+    world.sync_note();
+    // Drop only the root checkpoint while leaving TRASH pinned.
+    forget(
+        &mut world,
+        "access_manifest_checkpoints",
+        &format!("object_kind = 'container' AND object_id = '{ROOT}'"),
+    );
+    assert_eq!(world.verified_epoch(ROOT), None);
+    assert_eq!(world.verified_epoch(TRASH), Some(1));
+    world.restart();
+    world.delete_note(&CAROL_);
+    stays(
+        &mut world,
+        &Kept::Unproven,
+        "unpinned root with pinned descendant",
+    );
+    assert_eq!(world.verified_epoch(ROOT), None);
+}

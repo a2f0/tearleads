@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use serde_json::{Value, json};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -126,4 +127,28 @@ pub(super) fn people_and_team() -> (MockRosterHttp, GroupPrincipalPolicyRef) {
         historical_heads: Vec::new(),
     };
     (people, team)
+}
+
+pub(super) fn hash_of(bundle: &Value) -> String {
+    bundle["manifestHash"].as_str().unwrap().to_owned()
+}
+
+/// Cuts the note's earlier states as the API does: down to the one that the device
+/// names, or none of them if that is the head.
+pub(super) fn served_proof(proof: &Value, query: &str, hides_history: bool) -> Value {
+    let mut served = proof.clone();
+    let known = query.strip_prefix("?documentCheckpointManifestHash=");
+    let earlier = proof["documentManifestPredecessors"].as_array().unwrap();
+    let hashes: Vec<String> = earlier.iter().map(hash_of).collect();
+    let count = match known {
+        None if hides_history => 0,
+        None => earlier.len(),
+        Some(head) if head == hash_of(&proof["documentManifest"]) => 0,
+        Some(known) => hashes
+            .iter()
+            .position(|hash| hash == known)
+            .map_or(earlier.len(), |at| at + 1),
+    };
+    served["documentManifestPredecessors"] = json!(earlier[..count]);
+    served
 }

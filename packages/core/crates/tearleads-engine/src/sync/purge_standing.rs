@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
-use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::document_stale_heal_support::req_field;
@@ -61,7 +61,7 @@ pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
     storage: &mut S,
     proof: &Value,
     document_id: &str,
-) -> Result<(PurgeStanding, BTreeSet<FalseRecord>), SyncError> {
+) -> Result<(String, PurgeStanding, BTreeSet<FalseRecord>), SyncError> {
     let head = proof
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("purge proof missing documentManifest"))?;
@@ -81,7 +81,11 @@ pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
         hold_to_known_organization(storage, &served).map_err(refused_as_contradiction)?;
     let pin = get_access_manifest_checkpoint(storage, "document", organization_id, document_id)?;
     let Some(pin) = pin else {
-        return Ok((PurgeStanding::ChangedSince(None), false_records));
+        return Ok((
+            organization_id.to_owned(),
+            PurgeStanding::ChangedSince(None),
+            false_records,
+        ));
     };
     if epoch < pin.epoch {
         return Err(contradiction(
@@ -101,7 +105,7 @@ pub(super) fn compare_with_verified<S: StoragePort + ?Sized>(
     } else {
         PurgeStanding::ChangedSince(Some(pin.manifest_hash))
     };
-    Ok((standing, false_records))
+    Ok((organization_id.to_owned(), standing, false_records))
 }
 
 fn refuse_fork(is_fork: bool) -> Result<(), SyncError> {
@@ -142,14 +146,9 @@ pub(super) fn contradiction(code: KeyingVerificationCode, what: &str) -> SyncErr
     ))
 }
 
-/// Marks the refusal of an artifact of the proof as one of the proof. One that only
-/// lacks evidence says nothing against the server.
+/// Marks the refusal of an artifact of the proof as one of the proof.
 pub(super) fn refused_as_contradiction(err: SyncError) -> SyncError {
     match err {
-        SyncError::Keying(KeyingRefusal {
-            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
-            ..
-        }) => SyncError::MissingPurgeProof,
         SyncError::Keying(mut refusal) if !refusal.message.starts_with(CONTRADICTED) => {
             refusal.message = format!("{CONTRADICTED}{}", refusal.message);
             SyncError::Keying(refusal)

@@ -29,14 +29,14 @@ use super::purge_world::{
 use super::purge_world_people::people_and_team;
 
 /// What becomes of the note.
-enum Kept {
+pub(super) enum Kept {
     /// As if the server had sent no proof: an honest person can be behind it.
     Unproven,
     /// The server contradicts what this device has verified.
     Refused(KeyingVerificationCode),
 }
 
-fn stays(world: &mut World, kept: &Kept, case: &str) {
+pub(super) fn stays(world: &mut World, kept: &Kept, case: &str) {
     let folders = [ROOT, OLD, TRASH, SUB, DEEP];
     let before = folders.map(|id| world.verified_epoch(id));
     let answer = world.ask_for_proof();
@@ -58,7 +58,7 @@ fn stays(world: &mut World, kept: &Kept, case: &str) {
 
 /// The note is in a folder in the Trash, and Carol deletes it there. The server
 /// holds the proof back.
-fn deleted_in(folder: &'static str) -> World {
+pub(super) fn deleted_in(folder: &'static str) -> World {
     let mut world = World::new();
     world.trust(&CAROL_);
     world.move_note(&ALICE_, folder);
@@ -161,7 +161,7 @@ fn a_note_without_a_verified_head_stays_if_the_proof_hides_its_changes() {
 }
 
 /// This device has lost what it had verified in `table`.
-fn forget(world: &mut World, table: &str, condition: &str) {
+pub(super) fn forget(world: &mut World, table: &str, condition: &str) {
     let query = SqlQuery {
         sql: format!("DELETE FROM \"{table}\" WHERE {condition}"),
         bindings: Vec::new(),

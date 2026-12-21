@@ -62,7 +62,7 @@ be pinned unless a verified group or container state commits to that person's ke
 | Exact local document pin or signed transitions from pin/genesis | Commit terminal purge checkpoint and delete local document row + side state in one SQLite transaction (stale generation, identity replacement, cleanup failure, or interruption rolls back both for safe retry) |
 | Missing history with no local checkpoint | Defer deletion without recording a security incident |
 | Conflicting document checkpoint, container checkpoint, organization, or committed key | Keep the document and record a security incident; snapshots **MUST NOT** advance a conflicting checkpoint |
-| No checkpoint of any container on the authorizing path, or an unknown group or signer that no verified state commits to | Defer deletion without recording a security incident |
+| No checkpoint of the root container on the authorizing path, or an unknown group or signer that no verified state commits to | Defer deletion without recording a security incident |
 | Newer checkpoint on the authorizing path (ancestors included) that changed a container's place, or under which the signer may no longer delete | Withhold deletion without incidents or retry loops (ancestry cannot order the purge signature) |
 | Newer checkpoint on the authorizing path that changed only members, keys, or names, and under which the signer may still delete, shown by one current read of the lowest such container | Commit the deletion as in the first row |
 | Lost `POST /purge` response followed by coded `404 document_not_found` | Fetch and verify the retained proof from `GET /documents/:documentId/purge` |

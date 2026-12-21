@@ -259,8 +259,8 @@ and [blob](../../../glossary/content.md#blob) bytes hydrate. A coded
 proof](../../../sync/document-purge-verification.md); the SDK verifies it before
 local destruction. Proofs include signed history for recorded document readers;
 others receive a terminal snapshot. Deletion needs the organization that this device
-knows, an exact pin or signed transitions from a pin or genesis, and at least one
-pinned folder on its path. A later container pin [fails
+knows, an exact pin or signed transitions from a pin or genesis, and a pinned
+root folder on its path. A later container pin [fails
 closed](../../../glossary/access.md#fail-closed), since its order relative to the
 purge is unsigned, unless one read of that folder shows every folder in the same
 place and the signer still an admin. Missing history without a local pin defers

@@ -2,17 +2,21 @@
 //! that this device has verified, without the writer projection that a deleted
 //! document no longer has.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::super::{SyncError, WriterKeyMap};
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
-use super::projection_replay::VerificationMemo;
+use super::projection_replay::{VerificationMemo, path_entry_json};
 use super::projection_verify::{is_missing_projection_signer, verify_container_manifest_path};
 use super::projection_verify_doc::verify_dependency_container_paths;
-use super::projection_verify_doc_chain::verify_document_manifest_chain_with_core;
+use super::projection_verify_doc_chain::{
+    assert_folders_follow_document_history, verify_document_manifest_chain_with_core,
+};
 
 /// Verifies the signed history that a deleted document's proof carries.
 ///
@@ -21,12 +25,13 @@ use super::projection_verify_doc_chain::verify_document_manifest_chain_with_core
 /// supplies already-verified predecessor bundles (for example from a later folder
 /// read) without overriding bundles served in `evidence`. If `evidence` has a
 /// `documentManifest`, that one is verified from the manifest `since` on, which this
-/// device has verified before, or from the document's first one.
+/// device has verified before, or from the document's first one, and `path` must
+/// descend from every container head cited in that document history.
 ///
 /// # Errors
 /// Returns [`SyncError::MissingPurgeProof`] if a bundle, predecessor, or signer key
-/// is missing, [`SyncError::Keying`] if a change is tampered with or unauthorized,
-/// or another [`SyncError`] if malformed.
+/// is missing, [`SyncError::Keying`] if a change is tampered with, rolled back, or
+/// unauthorized, or another [`SyncError`] if malformed.
 pub(in crate::sync) fn verify_purge_history(
     evidence: &Value,
     since: Option<&str>,
@@ -70,7 +75,7 @@ pub(in crate::sync) fn verify_purge_history(
         group_policies,
         &mut memo,
     )
-    .and_then(|_| {
+    .and_then(|verified_path| {
         let Some(head) = evidence.get("documentManifest") else {
             return Ok(());
         };
@@ -84,7 +89,7 @@ pub(in crate::sync) fn verify_purge_history(
             group_policies,
             &mut memo,
         )?;
-        verify_document_manifest_chain_with_core(
+        let (_, cited_folders) = verify_document_manifest_chain_with_core(
             head,
             req_str(state, "documentId", "documentManifest state")?,
             req_str(state, "organizationId", "documentManifest state")?,
@@ -94,8 +99,21 @@ pub(in crate::sync) fn verify_purge_history(
             group_policies,
             &mut memo,
             since,
+        )?;
+        let served_folders: BTreeMap<String, String> = verified_path
+            .iter()
+            .map(|node| (node.container_id.clone(), node.manifest_hash.clone()))
+            .collect();
+        let verified_folders: StringMap<Value> = memo
+            .iter()
+            .map(|(hash, node)| (hash.clone(), path_entry_json(node)))
+            .collect();
+        assert_folders_follow_document_history(
+            &served_folders,
+            &cited_folders,
+            &[],
+            &verified_folders,
         )
-        .map(drop)
     });
     verified.map_err(|err| match err {
         err if is_missing_purge_evidence(&err) => SyncError::MissingPurgeProof,
@@ -109,6 +127,15 @@ pub(in crate::sync) fn verify_purge_history(
 
 fn is_missing_purge_evidence(err: &SyncError) -> bool {
     if is_missing_projection_signer(err) {
+        return true;
+    }
+    if matches!(
+        err,
+        SyncError::Keying(KeyingRefusal {
+            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
+            ..
+        })
+    ) {
         return true;
     }
     matches!(

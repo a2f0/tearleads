@@ -434,7 +434,7 @@ fn warm_signers<P: StepPorts>(
     let attempted = BTreeSet::new();
     Ok(PurgeRecoveryPhase::WarmSigners {
         claim,
-        sub: Box::new(PeerChainWarmupStep::new(missing, &attempted).holding()),
+        sub: Box::new(PeerChainWarmupStep::of_all(missing, &attempted).holding()),
         attempted,
     })
 }

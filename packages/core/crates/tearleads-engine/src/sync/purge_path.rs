@@ -41,18 +41,21 @@ pub(super) struct PathStanding {
     older: Vec<usize>,
 }
 
-/// Compares `path`, root first, with the checkpoints of its folders.
+/// Compares `path`, root first, with the checkpoints of its folders, requiring
+/// every entry to belong to `expected_organization_id` and the root (`path[0]`)
+/// to have a local checkpoint so a purge proof can never pin an unverified root.
 ///
 /// # Errors
-/// Returns [`SyncError::MissingPurgeProof`] if this device knows none of them: the
-/// whole path may be made up. Returns [`SyncError::Keying`] if it has verified
-/// another state of one, or another [`SyncError`] if one is malformed.
+/// Returns [`SyncError::MissingPurgeProof`] if `path` is empty or its root is
+/// unpinned. Returns [`SyncError::Keying`] if any folder belongs to another
+/// organization or contradicts a checkpoint, or another [`SyncError`] if malformed.
 pub(super) fn compare_path<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
+    expected_organization_id: &str,
 ) -> Result<PathStanding, SyncError> {
     let mut standing = PathStanding::default();
-    let mut is_known = false;
+    let mut root_is_known = false;
     for (index, bundle) in path.iter().enumerate() {
         let state = bundle
             .get("state")
@@ -60,8 +63,16 @@ pub(super) fn compare_path<S: StoragePort + ?Sized>(
         let head = derive_container_manifest_from_state(state)?;
         let entry = json!({ "manifestHash": head.manifest_hash, "state": head.state });
         let (id, organization_id, hash, epoch) = identity_of(&entry, "containerId")?;
+        if organization_id != expected_organization_id {
+            return Err(contradiction(
+                KeyingVerificationCode::ObjectMismatch,
+                "a folder on the path belongs to another organization",
+            ));
+        }
         let pin = get_access_manifest_checkpoint(storage, "container", organization_id, id)?;
-        is_known |= pin.is_some();
+        if index == 0 {
+            root_is_known = pin.is_some();
+        }
         match pin {
             Some(pin) if pin.epoch > epoch => standing.older.push(index),
             Some(pin) if pin.manifest_hash == hash => standing.verified.push(entry.clone()),
@@ -75,7 +86,7 @@ pub(super) fn compare_path<S: StoragePort + ?Sized>(
         }
         standing.named.push(entry);
     }
-    if is_known {
+    if root_is_known {
         Ok(standing)
     } else {
         Err(SyncError::MissingPurgeProof)
@@ -248,10 +259,11 @@ pub(super) fn path_is_verified<S: StoragePort + ?Sized>(
 pub(super) fn settle_path<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
+    expected_organization_id: &str,
     grounds: &PurgeGrounds,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let standing = compare_path(storage, path)?;
+    let standing = compare_path(storage, path, expected_organization_id)?;
     if standing.has_older() {
         let Some(current_folder) = grounds.current_path.as_ref() else {
             return Err(SyncError::MissingPurgeProof);

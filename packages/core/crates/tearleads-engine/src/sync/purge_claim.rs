@@ -4,6 +4,7 @@
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
+use tearleads_core::keying::KeyingVerificationCode;
 
 use super::document_stale_heal_support::req_field;
 use super::document_sync_types::WriterKeyIdentity;
@@ -20,7 +21,7 @@ use super::purge_path::{
     PathStanding, compare_path, current_folder_for, path_of, projection_folder_history,
 };
 use super::purge_standing::{
-    PurgeGrounds, PurgeStanding, compare_with_verified, refused_as_contradiction,
+    PurgeGrounds, PurgeStanding, compare_with_verified, contradiction, refused_as_contradiction,
 };
 use super::{SyncError, WriterKeyMap};
 
@@ -52,18 +53,25 @@ impl PurgeClaim {
         proof: Value,
         document_id: &str,
     ) -> Result<Self, SyncError> {
-        let (head, _) = compare_with_verified(storage, &proof, document_id)?;
+        let (doc_org_id, head, _) = compare_with_verified(storage, &proof, document_id)?;
         let served = proof.get("authorizingContainerPath");
         let served = served
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
-        let path = compare_path(storage, served)?;
+        let path = compare_path(storage, served, &doc_org_id)?;
         let event = proof
             .pointer("/purgeEvent/event")
             .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
         let event = |field| req_field(event, field, "purge event").map(str::to_owned);
+        let organization_id = event("organizationId")?;
+        if organization_id != doc_org_id {
+            return Err(contradiction(
+                KeyingVerificationCode::ObjectMismatch,
+                "purge event organization disagrees with document",
+            ));
+        }
         Ok(Self {
-            organization_id: event("organizationId")?,
+            organization_id,
             signer_user_id: event("signerUserId")?,
             signer_device_id: event("signerDeviceId")?,
             signer_fp: event("signerKeyFingerprint")?,
@@ -202,7 +210,8 @@ where
     let mut claim =
         PurgeClaim::read(storage, proof, document_id).map_err(refused_as_contradiction)?;
     if claim.organization_id != organization_id {
-        return Err(SyncError::protocol(
+        return Err(contradiction(
+            KeyingVerificationCode::ObjectMismatch,
             "document purge proof belongs to another organization",
         ));
     }

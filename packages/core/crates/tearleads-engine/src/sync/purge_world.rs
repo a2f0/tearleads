@@ -40,8 +40,8 @@ use super::mutations::{
     sign_access_event,
 };
 use super::projections_wire::HeldProjectionCitations;
-use super::purge_world_people::people_and_team;
 pub(super) use super::purge_world_people::{ALICE_, CAROL_, DAVE_, EVE_, Person};
+use super::purge_world_people::{hash_of, people_and_team, served_proof};
 use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_doc_purge::RecoverDocumentPurgeStep;
 use super::step_http::{
@@ -236,10 +236,25 @@ impl World {
         self.note_folder = into;
     }
 
+    /// `person` links the note into another folder without removing its old link.
+    pub(super) fn link_note_into(&mut self, person: &Person, into: &'static str) {
+        let to = &self.folders[into];
+        self.note = link_document(&mut self.rng, to, &person.actor, &[7; 32], Some(&self.note));
+        self.note_folder = into;
+    }
+
     /// `person` deletes the note for good, in the folder that it is in.
     pub(super) fn delete_note(&mut self, person: &Person) {
+        let path = self.folders[self.note_folder]["path"]
+            .as_array()
+            .unwrap()
+            .clone();
+        self.delete_note_with_path(person, &path);
+    }
+
+    /// `person` signs a deletion proof citing `path` as the authorizing container path.
+    pub(super) fn delete_note_with_path(&mut self, person: &Person, path: &[Value]) {
         let head = self.note.manifest["manifestHash"].as_str().unwrap();
-        let path = self.folders[self.note_folder]["path"].as_array().unwrap();
         let path_hashes: Vec<String> = path.iter().map(hash_of).collect();
         let body = json!({
             "eventType": "document.purge", "containerId": self.note_folder,
@@ -442,28 +457,4 @@ pub(super) fn forge_signature(event: &mut Value) {
     let signature = &mut event["signature"];
     let forged = format!("AAAAAAAA{}", &signature.as_str().unwrap()[8..]);
     *signature = json!(forged);
-}
-
-fn hash_of(bundle: &Value) -> String {
-    bundle["manifestHash"].as_str().unwrap().to_owned()
-}
-
-/// Cuts the note's earlier states as the API does: down to the one that the device
-/// names, or none of them if that is the head.
-fn served_proof(proof: &Value, query: &str, hides_history: bool) -> Value {
-    let mut served = proof.clone();
-    let known = query.strip_prefix("?documentCheckpointManifestHash=");
-    let earlier = proof["documentManifestPredecessors"].as_array().unwrap();
-    let hashes: Vec<String> = earlier.iter().map(hash_of).collect();
-    let count = match known {
-        None if hides_history => 0,
-        None => earlier.len(),
-        Some(head) if head == hash_of(&proof["documentManifest"]) => 0,
-        Some(known) => hashes
-            .iter()
-            .position(|hash| hash == known)
-            .map_or(earlier.len(), |at| at + 1),
-    };
-    served["documentManifestPredecessors"] = json!(earlier[..count]);
-    served
 }
