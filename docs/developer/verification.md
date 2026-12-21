@@ -137,7 +137,8 @@ so a fix fails the pin. Run it with
 The app suite runs the Rust engine through `@tearleads/core`'s native library
 (`packages/core/pkg/native`), which `@tearleads/core#build` compiles. Its
 [preload](../../packages/app/happydom.ts) stops the run when the library is
-missing, and no helper falls back to the WASM engine, which core's
+missing or older than its Rust/Protobuf/ABI sources, and no helper falls back
+to the WASM engine, which core's
 [conformance suite](../../packages/core/src/protoConformance.test.ts) and the
 web E2E suite hold to the same behavior.
 
@@ -272,9 +273,9 @@ TEARLEADS_TEST_FAST_SIGNATURES=1 bun run check:package @tearleads/client-sdk
   [`fastSignatures.testFixtures.ts`](../../packages/crypto/src/signing/fastSignatures.testFixtures.ts)
   first; unset, it changes nothing. The API helpers that sign in a worker
   thread or a child Bun process import it themselves. ML-KEM stays real.
-- [`packages/crypto`](../../packages/crypto/) and
-  [`packages/bob-and-alice`](../../packages/bob-and-alice/) have no preload and
-  always sign for real. The crypto suite's
+- [`packages/crypto`](../../packages/crypto/) has no preload and
+  [`packages/bob-and-alice`](../../packages/bob-and-alice/)'s preload omits the
+  signature stand-in, so both always sign for real. The crypto suite's
   [control test](../../packages/crypto/src/signing/fastMlDsa87.test.ts) proves
   neither primitive accepts the other's signatures.
 - The SDK, API, and app Turbo `test` tasks declare the variable in `env`, so a

@@ -1,0 +1,374 @@
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PREBUILT_CORE_WASM_ENV = "TEARLEADS_CORE_USE_PREBUILT_WASM";
+const NATIVE_CORE_LIBRARY_PATH_ENV = "TEARLEADS_NATIVE_LIBRARY_PATH";
+const DEFAULT_REPO_PACKAGES_DIR = fileURLToPath(
+  new URL("../..", import.meta.url),
+);
+
+const IGNORED_DIRECTORY_NAMES = new Set([
+  ".git",
+  ".turbo",
+  "node_modules",
+  "target",
+]);
+const IGNORED_FILE_NAMES = new Set([".DS_Store"]);
+
+// Inputs under packages/core that feed packages/core/pkg/native/libtearleads_native.*.
+// target/, pkg/, and TypeScript files under src/ and scripts/ are excluded so
+// cargo build artifacts and TS edits do not trigger false native rebuilds.
+const NATIVE_CORE_SOURCE_INPUTS = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "native-abi.json",
+  "crates",
+  "proto",
+] as const;
+
+export interface BuiltWorkspaceDepSpec {
+  readonly dir: string;
+  readonly name: string;
+}
+
+export interface AssertBuiltWorkspaceDepsOptions {
+  readonly onFailure?: ((message: string) => never) | undefined;
+  readonly suiteName?: string | undefined;
+}
+
+export interface NativeCoreLibraryGuardOptions {
+  readonly allowMissing?: boolean | undefined;
+  readonly coreDir?: string | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly libraryPath?: string | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly suiteName?: string | undefined;
+}
+
+export interface AssertNativeCoreLibraryOptions
+  extends NativeCoreLibraryGuardOptions {
+  readonly onFailure?: ((message: string) => never) | undefined;
+}
+
+export type BuiltArtifactCheckResult =
+  | { readonly status: "fresh" }
+  | { readonly reason: string; readonly status: "skipped" }
+  | {
+      readonly message: string;
+      readonly reason: "missing" | "stale";
+      readonly status: "failed";
+    };
+
+interface NewestFile {
+  readonly mtimeMs: number;
+  readonly path: string;
+}
+
+function toPosixRelativePath(baseDir: string, fullPath: string): string {
+  return relative(baseDir, fullPath).replaceAll("\\", "/");
+}
+
+function isMissingPathError(error: unknown): boolean {
+  if (!(error instanceof Error) || !("code" in error)) {
+    return false;
+  }
+  return error.code === "ENOENT" || error.code === "ENOTDIR";
+}
+
+function isTruthyEnvFlag(value: string | undefined): boolean {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && trimmed.length > 0 && trimmed !== "0";
+}
+
+function canonicalPathOrResolved(targetPath: string): string {
+  try {
+    return realpathSync(targetPath);
+  } catch {
+    return resolve(targetPath);
+  }
+}
+
+function nativeLibraryFileNameForPlatform(platform: NodeJS.Platform): string {
+  switch (platform) {
+    case "darwin":
+      return "libtearleads_native.dylib";
+    case "win32":
+      return "tearleads_native.dll";
+    default:
+      return "libtearleads_native.so";
+  }
+}
+
+function walkNewestFileInDirectory(
+  baseDir: string,
+  dirPath: string,
+  current: NewestFile | null,
+): NewestFile | null {
+  let newest = current;
+  const entries = readdirSync(dirPath, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRECTORY_NAMES.has(entry.name)) {
+        continue;
+      }
+      newest = walkNewestFileInDirectory(baseDir, entryPath, newest);
+      continue;
+    }
+    if (!entry.isFile() || IGNORED_FILE_NAMES.has(entry.name)) {
+      continue;
+    }
+    let stats: ReturnType<typeof statSync>;
+    try {
+      stats = statSync(entryPath);
+    } catch (error) {
+      if (isMissingPathError(error)) {
+        continue;
+      }
+      throw error;
+    }
+    if (newest === null || stats.mtimeMs > newest.mtimeMs) {
+      newest = {
+        mtimeMs: stats.mtimeMs,
+        path: toPosixRelativePath(baseDir, entryPath),
+      };
+    }
+  }
+  return newest;
+}
+
+function findNewestFileInInputs(
+  baseDir: string,
+  relativeInputs: readonly string[],
+): NewestFile | null {
+  let newest: NewestFile | null = null;
+  for (const relativeInput of relativeInputs) {
+    const fullPath = join(baseDir, relativeInput);
+    let stats: ReturnType<typeof lstatSync>;
+    try {
+      stats = lstatSync(fullPath);
+    } catch (error) {
+      if (isMissingPathError(error)) {
+        continue;
+      }
+      throw error;
+    }
+    if (stats.isDirectory()) {
+      newest = walkNewestFileInDirectory(baseDir, fullPath, newest);
+      continue;
+    }
+    if (
+      stats.isFile() &&
+      !IGNORED_FILE_NAMES.has(basename(fullPath)) &&
+      (newest === null || stats.mtimeMs > newest.mtimeMs)
+    ) {
+      newest = {
+        mtimeMs: stats.mtimeMs,
+        path: toPosixRelativePath(baseDir, fullPath),
+      };
+    }
+  }
+  return newest;
+}
+
+const TURBO_MTIME_CAVEAT =
+  "`turbo run test` and `bun run build:packages` cache on content hash — after an mtime-only change (git checkout, rebase, stash pop) they can report success without rewriting outputs. Prefer the command above.";
+
+function formatGuardFailure(
+  summary: string,
+  detail: string,
+  command: string,
+  footnote: string,
+  actionHeading = "Rebuild it:",
+): string {
+  return `${summary}\n${detail}\n\n${actionHeading}\n  ${command}\n\n${footnote}`;
+}
+
+function statFileMtimeMs(filePath: string): number | null {
+  try {
+    const stats = statSync(filePath);
+    return stats.isFile() ? stats.mtimeMs : null;
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+// Bun does not stop the run when a preload throws: it reports the error once,
+// then loads the next test file — where test globals never registered, so every
+// file cascades and buries the actionable error under thousands of lines of
+// noise. Exiting is the only way to fail fast with one readable message.
+function exitWithGuardFailure(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+/**
+ * Checks whether a workspace package's built `dist/` exists and is at least as
+ * new as its `src/` files.
+ */
+export function checkBuiltWorkspaceDepFresh(
+  dep: BuiltWorkspaceDepSpec,
+  suiteName = "test suite",
+): BuiltArtifactCheckResult {
+  const baseDir = resolve(dep.dir);
+  const srcNewest = findNewestFileInInputs(baseDir, ["src"]);
+  if (srcNewest === null) {
+    // Unexpected layout — do not let the freshness guard itself break the run;
+    // turbo/CI build before tests regardless.
+    return { reason: "source directory unavailable", status: "skipped" };
+  }
+
+  const distNewest = findNewestFileInInputs(baseDir, ["dist"]);
+  const depDetail = `The ${suiteName} binds to the built dist, so tests would otherwise fail mid-run with a confusing "Export named ... not found" error.`;
+  const depCommand = `bun run --filter='${dep.name}' build`;
+  if (distNewest === null) {
+    return {
+      message: formatGuardFailure(
+        `${dep.name} dist is stale (its built output is missing).`,
+        depDetail,
+        depCommand,
+        TURBO_MTIME_CAVEAT,
+      ),
+      reason: "missing",
+      status: "failed",
+    };
+  }
+
+  if (srcNewest.mtimeMs > distNewest.mtimeMs) {
+    return {
+      message: formatGuardFailure(
+        `${dep.name} dist is stale (its source is newer than its build: ${srcNewest.path}).`,
+        depDetail,
+        depCommand,
+        TURBO_MTIME_CAVEAT,
+      ),
+      reason: "stale",
+      status: "failed",
+    };
+  }
+
+  return { status: "fresh" };
+}
+
+/**
+ * Checks whether `@tearleads/core`'s native library exists and is at least as
+ * new as the Rust/Protobuf/ABI sources under `packages/core`.
+ *
+ * When `TEARLEADS_CORE_USE_PREBUILT_WASM` is enabled (as CI's `use-core-wasm`
+ * action sets after restoring `tearleads-core-wasm`, whose zip-preserved mtimes
+ * can be older than downstream `actions/checkout` timestamps), existence is
+ * still enforced while source-mtime staleness is skipped. Custom library paths
+ * outside `packages/core/pkg/native` (for example via
+ * `TEARLEADS_NATIVE_LIBRARY_PATH`) likewise check existence without comparing
+ * against local repo source mtimes.
+ */
+export function checkNativeCoreLibraryFresh(
+  options: NativeCoreLibraryGuardOptions = {},
+): BuiltArtifactCheckResult {
+  const coreDir = resolve(
+    options.coreDir ?? join(DEFAULT_REPO_PACKAGES_DIR, "core"),
+  );
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const suiteName = options.suiteName ?? "test suite";
+  const allowMissing = options.allowMissing ?? false;
+
+  const envLibraryPath = env[NATIVE_CORE_LIBRARY_PATH_ENV]?.trim();
+  const defaultNativeDir = join(coreDir, "pkg", "native");
+  const libraryPath = resolve(
+    options.libraryPath ??
+      (envLibraryPath && envLibraryPath.length > 0
+        ? envLibraryPath
+        : join(defaultNativeDir, nativeLibraryFileNameForPlatform(platform))),
+  );
+
+  const libraryMtimeMs = statFileMtimeMs(libraryPath);
+  if (libraryMtimeMs === null) {
+    return allowMissing
+      ? { reason: "native library absent", status: "skipped" }
+      : {
+          message: formatGuardFailure(
+            `The native @tearleads/core library is missing (${libraryPath}).`,
+            `The ${suiteName} runs its engine tests on it and does not fall back to the WASM engine.`,
+            "bun run --cwd packages/core build:native",
+            "On a fresh checkout without built WASM bundles, build the full package instead:\n  bun run --filter='@tearleads/core' build",
+            "Build it:",
+          ),
+          reason: "missing",
+          status: "failed",
+        };
+  }
+
+  if (isTruthyEnvFlag(env[PREBUILT_CORE_WASM_ENV])) {
+    return {
+      reason: `prebuilt core mode (${PREBUILT_CORE_WASM_ENV})`,
+      status: "skipped",
+    };
+  }
+
+  if (
+    canonicalPathOrResolved(dirname(libraryPath)) !==
+    canonicalPathOrResolved(defaultNativeDir)
+  ) {
+    return { reason: "custom native library path", status: "skipped" };
+  }
+
+  const newestSource = findNewestFileInInputs(
+    coreDir,
+    NATIVE_CORE_SOURCE_INPUTS,
+  );
+  if (newestSource === null) {
+    return { reason: "core source inputs unavailable", status: "skipped" };
+  }
+
+  if (newestSource.mtimeMs > libraryMtimeMs) {
+    return {
+      message: formatGuardFailure(
+        `The native @tearleads/core library is stale (${libraryPath} is older than ${newestSource.path}).`,
+        `The ${suiteName} binds to packages/core/pkg/native, so an outdated library can cause false passes or failures against old Rust code.`,
+        "bun run --cwd packages/core build:native",
+        TURBO_MTIME_CAVEAT,
+      ),
+      reason: "stale",
+      status: "failed",
+    };
+  }
+
+  return { status: "fresh" };
+}
+
+/**
+ * Preload guard failing fast when any built workspace dependency's `dist/` is
+ * missing or older than its `src/`.
+ */
+export function assertBuiltWorkspaceDepsFresh(
+  deps: readonly BuiltWorkspaceDepSpec[],
+  options: AssertBuiltWorkspaceDepsOptions = {},
+): void {
+  const onFailure = options.onFailure ?? exitWithGuardFailure;
+  for (const dep of deps) {
+    const result = checkBuiltWorkspaceDepFresh(dep, options.suiteName);
+    if (result.status === "failed") {
+      onFailure(result.message);
+    }
+  }
+}
+
+/**
+ * Preload guard failing fast when the native `@tearleads/core` library is
+ * missing (unless `allowMissing: true`) or older than its Rust/Protobuf/ABI
+ * sources.
+ */
+export function assertNativeCoreLibraryFresh(
+  options: AssertNativeCoreLibraryOptions = {},
+): void {
+  const onFailure = options.onFailure ?? exitWithGuardFailure;
+  const result = checkNativeCoreLibraryFresh(options);
+  if (result.status === "failed") {
+    onFailure(result.message);
+  }
+}

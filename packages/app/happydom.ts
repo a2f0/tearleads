@@ -2,15 +2,15 @@
 // @tearleads/crypto. A no-op unless TEARLEADS_TEST_FAST_SIGNATURES=1.
 import "@tearleads/crypto/fast-signatures-test-fixtures";
 import { afterAll, afterEach } from "bun:test";
-import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { resolveNativeLibraryPath } from "@tearleads/core/native";
 import {
-  isNativeLibraryAvailable,
-  resolveNativeLibraryPath,
-} from "@tearleads/core/native";
-import { resetContainerManifestRegistry } from "@tearleads/test-utils";
+  assertBuiltWorkspaceDepsFresh as assertBuiltWorkspaceDepsFreshGuard,
+  assertNativeCoreLibraryFresh,
+  resetContainerManifestRegistry,
+} from "@tearleads/test-utils";
 import { agreeToLegalTermsForTests } from "./src/identity/legalTermsAgreement";
 import { installCompactDomInspect } from "./test/helpers/compactDomInspect";
 import {
@@ -19,57 +19,16 @@ import {
 } from "./test/helpers/testEngineVaultHooks";
 import { takeUnhandledRequests } from "./test/helpers/unhandledRequests";
 
+const REPO_PACKAGES_DIR = fileURLToPath(new URL("..", import.meta.url));
+
 // Workspace deps the app suite imports through their *built* `dist` (their
-// package exports resolve to dist, never source). Relative to this preload.
+// package exports resolve to dist, never source).
 const BUILT_WORKSPACE_DEPS = [
-  { name: "@tearleads/client-sdk", dir: "../client-sdk/" },
+  {
+    dir: join(REPO_PACKAGES_DIR, "client-sdk"),
+    name: "@tearleads/client-sdk",
+  },
 ] as const;
-
-function newestMtimeMs(dir: string): number {
-  let newest = 0;
-  for (const entry of readdirSync(dir, {
-    encoding: "utf8",
-    recursive: true,
-  })) {
-    const stats = statSync(join(dir, entry));
-    // Only files: a directory's mtime bumps on unrelated metadata churn.
-    if (stats.isFile() && stats.mtimeMs > newest) {
-      newest = stats.mtimeMs;
-    }
-  }
-  return newest;
-}
-
-function staleDepMessage(name: string, reason: string): string {
-  return [
-    `${name} dist is stale (${reason}).`,
-    "The app test suite binds to the built dist, so tests would otherwise fail",
-    'mid-run with a confusing "Export named ... not found" error.',
-    "",
-    "Rebuild it:",
-    `  bun run --filter='${name}' build`,
-    "",
-    // This guard compares mtimes; turbo keys its cache on content. An mtime-only
-    // bump (git checkout, rebase, stash pop) is a cache hit, so turbo reports
-    // success without rewriting dist and this guard keeps firing. The command
-    // above runs the package's own build script rather than going through turbo,
-    // so it always rewrites dist and always clears this.
-    "`turbo run test --filter=app` and `bun run build:packages` also rebuild,",
-    "but cache on content hash — after an mtime-only change they report success",
-    "without touching dist, and this guard keeps firing. Prefer the command above.",
-  ].join("\n");
-}
-
-// Bun does not stop the run when a preload throws: it reports the error once,
-// then loads the next test file — where GlobalRegistrator never ran, so all 265
-// files cascade with "document is not defined" and bury this message under
-// ~10k lines of noise. Exiting is the only way to fail with one readable
-// message. Nothing is registered yet (see the call site below), so there is
-// nothing to unwind.
-function failStaleDep(name: string, reason: string): never {
-  console.error(staleDepMessage(name, reason));
-  process.exit(1);
-}
 
 // turbo's `test` task depends on `^build`, so the canonical paths — `turbo run
 // test` (behind `check` and CI) and dev servers — always rebuild dist first and
@@ -79,51 +38,20 @@ function failStaleDep(name: string, reason: string): never {
 // turbo and does not, so fail fast with an actionable message instead of a
 // baffling missing-export error mid-suite.
 function assertBuiltWorkspaceDepsFresh(): void {
-  for (const dep of BUILT_WORKSPACE_DEPS) {
-    const base = fileURLToPath(new URL(dep.dir, import.meta.url));
-
-    let srcNewest: number;
-    try {
-      srcNewest = newestMtimeMs(join(base, "src"));
-    } catch {
-      // Unexpected layout — don't let the freshness guard itself break the run;
-      // turbo/CI build before tests regardless.
-      continue;
-    }
-
-    let distNewest: number;
-    try {
-      distNewest = newestMtimeMs(join(base, "dist"));
-    } catch {
-      failStaleDep(dep.name, "its built output is missing");
-    }
-
-    if (srcNewest > distNewest) {
-      failStaleDep(dep.name, "its source is newer than its build");
-    }
-  }
+  assertBuiltWorkspaceDepsFreshGuard(BUILT_WORKSPACE_DEPS, {
+    suiteName: "app test suite",
+  });
 }
 
 // The engine tests run on @tearleads/core's native library and never fall
-// back to the WASM engine, so without it they would fail one file at a time.
-// turbo's `test` task builds it (`@tearleads/core#build`); a raw `bun test`
-// on a checkout that never built core does not.
-function missingNativeCoreLibraryMessage(): string {
-  return [
-    `The native @tearleads/core library is missing (${resolveNativeLibraryPath()}).`,
-    "The app test suite runs its engine tests on it and does not fall back to",
-    "the WASM engine.",
-    "",
-    "Build it:",
-    "  bun run --filter='@tearleads/core' build",
-  ].join("\n");
-}
-
+// back to the WASM engine, so refuse to start when it is missing or older than
+// the Rust/Protobuf/ABI sources under packages/core.
 function assertNativeCoreLibraryBuilt(): void {
-  if (!isNativeLibraryAvailable()) {
-    console.error(missingNativeCoreLibraryMessage());
-    process.exit(1);
-  }
+  assertNativeCoreLibraryFresh({
+    coreDir: join(REPO_PACKAGES_DIR, "core"),
+    libraryPath: resolveNativeLibraryPath(),
+    suiteName: "app test suite",
+  });
 }
 
 assertBuiltWorkspaceDepsFresh();
