@@ -179,7 +179,7 @@ fn enroll_rename_rotate_remove_and_409_retry_end_to_end() {
         os: Some("iOS 19".to_owned()),
     };
     let second_device_id = enroll_second_device_b(&mut db_b, &mut ctx, &desc_b);
-    assert_eq!(ctx.http.put_count, 4);
+    assert_eq!(ctx.http.put_count, 3);
     assert_listed_devices_match(
         &mut db_a,
         &mut ctx,
@@ -213,25 +213,21 @@ fn enroll_genesis_device_a(
     desc_a: &UserDeviceDescriptor,
     now: &str,
 ) -> (String, Vec<u8>, Vec<u8>) {
-    let mut client = SyncHttpClient::new(ctx.origin, ctx.http, ctx.clock).unwrap();
-    client.set_session(make_session(ctx.user_id)).unwrap();
     let DeviceEnrollmentOutcome::Enrolled {
         enrollment,
         chain_version,
         chain_state_hash,
         key_epoch_secrets,
-    } = enroll_user_device(
+    } = ctx.http.seed_genesis_for_db(
         db_a,
-        &mut client,
-        &PureRustBulkCrypto,
-        ctx.rng,
+        ctx.origin,
         ctx.user_id,
         ctx.root,
+        ctx.rng,
         Some("MacBook Pro"),
         Some(desc_a),
         now,
     )
-    .unwrap()
     else {
         panic!("expected Enrolled");
     };
@@ -464,11 +460,10 @@ fn device_enrollment_fails_after_three_409_conflicts_and_checks_headroom() {
         FixedClock(1_765_000_000_000),
     );
     let root = gen_root_keys(&mut rng);
-    let mut http = StatefulDeviceChainHttp {
-        remaining_put_conflicts: 3,
-        ..StatefulDeviceChainHttp::new()
-    };
     let uid = "22222222-2222-4222-8222-222222222222";
+    let mut http = StatefulDeviceChainHttp::new();
+    let _ = http.seed_genesis(uid, &root, &mut rng, None, None, "2026-06-01T00:00:00.000Z");
+    http.remaining_put_conflicts = 3;
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
     client.set_session(make_session(uid)).unwrap();
     let err = enroll_user_device(

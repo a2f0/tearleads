@@ -103,15 +103,21 @@ test("an interrupted device enrollment adopts its pre-committed keys after resta
   expectNoExtraIncidents();
 }, 180_000);
 
-test("an interrupted seed-phrase recovery adopts its pre-committed keys and a clear 403 refusal erases them", async () => {
+async function openRegisteredSeedAccount(label: string, seedByte: number) {
   const activeWorld = await World.create();
   world = activeWorld;
-  const first = await activeWorld.openBlankDevice("seed-primary");
+  const first = await activeWorld.openBlankDevice(label);
   extraDevices.push(first);
-  const seedPhrase = await registerSeedIdentity(first.sdk, 0x57);
+  const seedPhrase = await registerSeedIdentity(first.sdk, seedByte);
   const userId = first.sdk.session.userId;
   if (!userId) throw new Error("expected registered seed userId");
   expect(await serverActiveDeviceIds(first, userId)).toHaveLength(1);
+  return { activeWorld, first, seedPhrase, userId };
+}
+
+test("an interrupted seed-phrase recovery adopts its pre-committed keys and a clear 403 refusal erases them", async () => {
+  const { activeWorld, first, seedPhrase, userId } =
+    await openRegisteredSeedAccount("seed-primary", 0x57);
 
   // 1) Server commits PUT /auth/device-state, response drops -> restart adopts
   //    the pre-committed device keys without enrolling a second device.
@@ -170,6 +176,71 @@ test("an interrupted seed-phrase recovery adopts its pre-committed keys and a cl
     refused.sdk.devices.recoverWithSeedPhrase(seedPhrase, { label: "Refused" }),
   ).rejects.toThrow();
   expect(await readLocalEnrollment(refused, userId)).toBeNull();
+  expectNoSecurityIncidents(activeWorld);
+  expectNoExtraIncidents();
+}, 180_000);
+
+test("root-key enrollment and seed-phrase recovery refuse an empty device chain from a dishonest server", async () => {
+  const { activeWorld, first, seedPhrase, userId } =
+    await openRegisteredSeedAccount("empty-chain-primary", 0x58);
+  const isDeviceStatesRead = (req: {
+    readonly method: string;
+    readonly path: string;
+  }) => req.method === "GET" && req.path === `/auth/device-states/${userId}`;
+  const openWithEmptyChain = async (label: string) => {
+    const device = await activeWorld.openBlankDevice(label);
+    extraDevices.push(device);
+    device.transport.overrideResponses(
+      isDeviceStatesRead,
+      () =>
+        new Response(JSON.stringify({ head: null, links: [] }), {
+          headers: { "content-type": "application/json" },
+          status: 200,
+        }),
+    );
+    return device;
+  };
+
+  // 1) Root-key sign-in refuses an empty chain without authoring a second v1
+  //    or arming deferred enrollment retries.
+  const rootInstall = await openWithEmptyChain("empty-chain-root");
+  await rootInstall.sdk.identity.importSeedPhrase(seedPhrase);
+  expect(await rootInstall.sdk.session.login()).toBe(true);
+  expect(rootInstall.transport.history.filter(isDeviceStatePut)).toHaveLength(
+    0,
+  );
+  expect(await readLocalEnrollment(rootInstall, userId)).toBeNull();
+
+  // A network reconnect triggers deferred enrollment immediately when armed;
+  // bounded backoff silence is covered by `engineEnrollmentRetryMachine.test.ts`.
+  const readsBeforeReconnect =
+    rootInstall.transport.history.filter(isDeviceStatesRead).length;
+  rootInstall.sdk.network.setOnline(false);
+  rootInstall.sdk.network.setOnline(true);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(rootInstall.transport.history.filter(isDeviceStatePut)).toHaveLength(
+    0,
+  );
+  expect(rootInstall.transport.history.filter(isDeviceStatesRead).length).toBe(
+    readsBeforeReconnect,
+  );
+
+  // 2) Seed-phrase recovery refuses an empty chain with a plain-English error
+  //    and writes neither a remote state nor a local enrollment row.
+  const recoveryInstall = await openWithEmptyChain("empty-chain-recovery");
+  await expect(
+    recoveryInstall.sdk.devices.recoverWithSeedPhrase(seedPhrase, {
+      label: "Recovered",
+    }),
+  ).rejects.toThrow(
+    "The server returned no device history for this account; refusing to start a new one.",
+  );
+  expect(
+    recoveryInstall.transport.history.filter(isDeviceStatePut),
+  ).toHaveLength(0);
+  expect(await readLocalEnrollment(recoveryInstall, userId)).toBeNull();
+  expect(recoveryInstall.sdk.session.isAuthenticated).toBe(false);
+  expect(await serverActiveDeviceIds(first, userId)).toHaveLength(1);
   expectNoSecurityIncidents(activeWorld);
   expectNoExtraIncidents();
 }, 180_000);

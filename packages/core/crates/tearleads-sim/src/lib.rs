@@ -31,6 +31,7 @@ mod request_log_tests;
 mod server_lane_tests;
 
 pub mod app_device;
+mod app_device_genesis;
 mod app_edits;
 mod app_host;
 mod app_network;

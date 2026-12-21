@@ -5,6 +5,10 @@
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
+    save_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::{
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
 };
 use zeroize::Zeroizing;
 
@@ -19,7 +23,10 @@ use super::device_enrollment_helpers::{
     author_enrollment_transition, finalize_committed_enrollment, prepare_pending_enrollment,
     resolve_enrollment_secrets, resolve_if_device_already_in_chain, sync_existing_enrolled_device,
 };
-use super::device_keys::UserDeviceDescriptor;
+use super::device_keys::{
+    AuthorDeviceStateInput, AuthoredDeviceSpec, AuthoredDeviceStateBundle, DeviceStateSigner,
+    GeneratedDeviceKeys, UserDeviceDescriptor, author_user_device_state, generate_user_device_keys,
+};
 pub use super::device_keys::{decode_key_epoch_secrets, encode_key_epoch_secrets};
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -152,6 +159,7 @@ where
             now_iso,
         );
     }
+    let mut snapshot = fetch_required_device_chain(storage, client, user_id, root_keys, now_iso)?;
     let (device_keys, allow_recovery_replacement) = prepare_pending_enrollment(
         storage,
         rng,
@@ -162,14 +170,9 @@ where
     )?;
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
-        let snapshot = fetch_optional_verified_device_chain(
-            storage,
-            client,
-            user_id,
-            &root_keys.signing_public_key,
-            &root_keys.recovery_public_key,
-            now_iso,
-        )?;
+        if attempt > 0 {
+            snapshot = fetch_required_device_chain(storage, client, user_id, root_keys, now_iso)?;
+        }
         if let Some(outcome) = resolve_if_device_already_in_chain(
             storage,
             client,
@@ -177,14 +180,14 @@ where
             &api_origin,
             user_id,
             &device_keys,
-            snapshot.as_ref(),
+            &snapshot,
             allow_recovery_replacement,
             now_iso,
         )? {
             return Ok(outcome);
         }
         let Some(key_epoch_secrets) =
-            resolve_enrollment_secrets(client, crypto, rng, root_keys, snapshot.as_ref(), attempt)?
+            resolve_enrollment_secrets(client, crypto, root_keys, &snapshot, attempt)?
         else {
             continue;
         };
@@ -195,7 +198,7 @@ where
             user_id,
             root_keys,
             &device_keys,
-            snapshot.as_ref(),
+            &snapshot,
             label,
             descriptor,
             &raw_secrets,
@@ -224,6 +227,174 @@ where
     Err(SyncError::protocol(
         "device enrollment exceeded maximum optimistic-concurrency conflict attempts",
     ))
+}
+
+fn fetch_required_device_chain<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    user_id: &str,
+    root_keys: &RootKeyMaterial,
+    now_iso: &str,
+) -> Result<VerifiedDeviceChainSnapshot, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    fetch_optional_verified_device_chain(
+        storage,
+        client,
+        user_id,
+        &root_keys.signing_public_key,
+        &root_keys.recovery_public_key,
+        now_iso,
+    )?
+    .ok_or(SyncError::EmptyDeviceChain)
+}
+
+/// Authored genesis (v1) device state, its freshly generated device keypair,
+/// and the initial user key epoch 1 secret.
+pub struct AuthoredGenesisDevice {
+    /// Fresh ML-DSA-87 + ML-KEM-1024 device keypair for the founding install.
+    pub device_keys: GeneratedDeviceKeys,
+    /// Initial 32-byte user key epoch 1 secret (zeroized on drop).
+    pub epoch1_secret: Zeroizing<[u8; 32]>,
+    /// Signed genesis (v1) device-state bundle ready for `POST /auth/register`.
+    pub bundle: AuthoredDeviceStateBundle,
+}
+
+impl std::fmt::Debug for AuthoredGenesisDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthoredGenesisDevice")
+            .field("device_id", &self.device_keys.device_id)
+            .field("version", &self.bundle.version)
+            .field("state_hash", &self.bundle.state_hash)
+            .field("epoch1_secret", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Generates a founding device keypair and epoch 1 user key secret and authors
+/// the genesis (v1) user device state bundle signed by `root_keys`.
+///
+/// Reserved exclusively for `POST /auth/register` (and registration fixtures):
+/// sign-in enrollment and seed-phrase recovery must never invoke this helper.
+///
+/// # Errors
+/// Returns [`SyncError`] on RNG, key generation, or signing failure.
+#[doc(hidden)]
+pub fn author_genesis_device_state<C, R>(
+    crypto: &C,
+    rng: &mut R,
+    user_id: &str,
+    root_keys: &RootKeyMaterial,
+    label: Option<&str>,
+    descriptor: Option<&UserDeviceDescriptor>,
+    now_iso: &str,
+) -> Result<AuthoredGenesisDevice, SyncError>
+where
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let device_keys = generate_user_device_keys(rng)?;
+    let mut epoch1_secret = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *epoch1_secret)?;
+    let add_spec = AuthoredDeviceSpec {
+        device_id: &device_keys.device_id,
+        signing_public_key: &device_keys.signing_public_key,
+        encapsulation_public_key: &device_keys.encapsulation_public_key,
+        label,
+        descriptor,
+    };
+    let empty_labels = tearleads_core::canonical::StringMap::new();
+    let bundle = author_user_device_state(
+        crypto,
+        rng,
+        &AuthorDeviceStateInput {
+            user_id,
+            root_signing_public_key: &root_keys.signing_public_key,
+            root_recovery_public_key: &root_keys.recovery_public_key,
+            previous: None,
+            add_devices: &[add_spec],
+            remove_device_ids: &[],
+            update_device_labels: &empty_labels,
+            update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
+            key_epoch_secrets: &[*epoch1_secret],
+            signer: DeviceStateSigner::Root {
+                signing_secret_key: &root_keys.signing_secret_key,
+            },
+            signed_at: now_iso,
+        },
+    )?;
+    Ok(AuthoredGenesisDevice {
+        device_keys,
+        epoch1_secret,
+        bundle,
+    })
+}
+
+/// Persists the founding device's root self-pin, genesis (v1) device-chain
+/// checkpoint, and `Enrolled` row into `storage`.
+///
+/// Reserved exclusively for `POST /auth/register`'s savepoint (and registration
+/// fixtures): sign-in enrollment and seed-phrase recovery must never invoke this
+/// helper.
+///
+/// # Errors
+/// Returns [`SyncError`] on conflicting pin, checkpoint rollback, or storage
+/// failure.
+#[doc(hidden)]
+pub fn persist_genesis_device_enrollment<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    root_keys: &RootKeyMaterial,
+    genesis: &AuthoredGenesisDevice,
+    now_iso: &str,
+) -> Result<UserDeviceEnrollment, SyncError> {
+    let _ = self_pin_root_identity(
+        storage,
+        api_origin,
+        user_id,
+        &root_keys.signing_public_key,
+        &root_keys.recovery_public_key,
+        now_iso,
+    )?;
+    let _ = advance_user_device_chain_checkpoint(
+        storage,
+        &UserDeviceChainCheckpoint {
+            identity_trust_domain: api_origin.to_owned(),
+            user_id: user_id.to_owned(),
+            root_signing_key_fingerprint: genesis
+                .bundle
+                .head_state
+                .root_signing_key_fingerprint
+                .clone(),
+            root_recovery_key_fingerprint: genesis
+                .bundle
+                .head_state
+                .root_recovery_key_fingerprint
+                .clone(),
+            version: i64::from(genesis.bundle.version),
+            state_hash: genesis.bundle.state_hash.clone(),
+            updated_at: now_iso.to_owned(),
+        },
+    )?;
+    let enrollment_row = build_enrollment_row(
+        api_origin,
+        user_id,
+        DeviceEnrollmentStatus::Enrolled,
+        &genesis.device_keys,
+        &[*genesis.epoch1_secret],
+        i64::from(genesis.bundle.version),
+        &genesis.bundle.state_hash,
+        now_iso,
+    )?;
+    Ok(save_user_device_enrollment(
+        storage,
+        &enrollment_row,
+        false,
+    )?)
 }
 
 pub(crate) fn is_device_state_conflict(err: &SyncError) -> bool {

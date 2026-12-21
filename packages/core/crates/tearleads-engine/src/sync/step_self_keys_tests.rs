@@ -17,7 +17,7 @@ use crate::admin::policy_types::{
 };
 use crate::admin_policy_history_tests::wire_state;
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, decode_enrollment_keys, decode_key_epoch_secrets, enroll_user_device,
+    DeviceEnrollmentOutcome, decode_enrollment_keys, decode_key_epoch_secrets,
 };
 use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
@@ -54,32 +54,22 @@ fn enroll_on_chain(
     label: &str,
 ) -> (String, Vec<Zeroizing<[u8; 32]>>, String) {
     let clock = FixedClock(NOW_MS);
-    let mut client = SyncHttpClient::new(ORIGIN, http, &clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
     let DeviceEnrollmentOutcome::Enrolled {
         enrollment,
         chain_state_hash,
         key_epoch_secrets,
         ..
-    } = enroll_user_device(
+    } = http.seed_or_enroll_for_db(
         db,
-        &mut client,
-        &PureRustBulkCrypto,
-        rng,
+        ORIGIN,
         ALICE,
         root,
+        rng,
+        &clock,
         Some(label),
         None,
         NOW_ISO,
     )
-    .unwrap()
     else {
         panic!("expected enrolled outcome");
     };

@@ -9,7 +9,7 @@ use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::ml_dsa87_verify;
 
-use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
+use crate::auth::device_enrollment::DeviceEnrollmentOutcome;
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
 use crate::auth::device_pairing::{
@@ -235,22 +235,20 @@ fn setup_epoch2_approver(
     root: &crate::auth::device_enrollment::RootKeyMaterial,
 ) -> ApproverSetup {
     let crypto = PureRustBulkCrypto;
-    let mut client = SyncHttpClient::new(origin, http, clock).unwrap();
-    client.set_session(make_approver_session(user_id)).unwrap();
-    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = enroll_user_device(
+    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = http.chain.seed_genesis_for_db(
         db_a,
-        &mut client,
-        &crypto,
-        rng,
+        origin,
         user_id,
         root,
+        rng,
         Some("Approver Laptop"),
         None,
         "2026-06-01T00:00:00.000Z",
-    )
-    .unwrap() else {
+    ) else {
         panic!("expected Enrolled");
     };
+    let mut client = SyncHttpClient::new(origin, http, clock).unwrap();
+    client.set_session(make_approver_session(user_id)).unwrap();
     let sk = decode_canonical_base64(&enrollment.signing_private_key).unwrap();
     let kem = decode_canonical_base64(&enrollment.encapsulation_secret_key).unwrap();
     let actor_a = DeviceMutationActor::Device {

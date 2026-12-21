@@ -333,8 +333,17 @@ fn device_enrollment_crash_recovery_from_pending_and_removed() {
     let origin = "https://api.tearleads.test";
     let uid = "88888888-8888-4888-8888-888888888888";
     let root = gen_root_keys(&mut rng);
+    let mut inner = StatefulDeviceChainHttp::new();
+    let _ = inner.seed_genesis(
+        uid,
+        &root,
+        &mut rng,
+        Some("Genesis"),
+        None,
+        "2026-06-01T00:00:00.000Z",
+    );
     let mut http = CrashAfterPutHttp {
-        inner: StatefulDeviceChainHttp::new(),
+        inner,
         fail_next_put_after_commit: true,
     };
 
@@ -386,7 +395,7 @@ fn device_enrollment_crash_recovery_from_pending_and_removed() {
         else {
             panic!("expected Enrolled");
         };
-        assert_eq!(chain_version, 1);
+        assert_eq!(chain_version, 2);
         assert_eq!(enrollment.device_id, pending_row.device_id);
         assert_eq!(enrollment.status, DeviceEnrollmentStatus::Enrolled);
         assert_eq!(http.inner.put_count, 1);
@@ -423,7 +432,7 @@ fn assert_removed_pending_resume_succeeds(
         encapsulation_public_key: encode_canonical_base64(&fresh_keys.encapsulation_public_key),
         encapsulation_secret_key: encode_canonical_base64(&fresh_keys.encapsulation_secret_key),
         key_epoch_secrets: "[]".to_owned(),
-        chain_version: 1,
+        chain_version: 2,
         chain_state_hash: removed_row.chain_state_hash,
         updated_at: "2026-06-01T00:01:00.000Z".to_owned(),
     };
@@ -450,7 +459,7 @@ fn assert_removed_pending_resume_succeeds(
     else {
         panic!("expected Enrolled");
     };
-    assert_eq!(chain_version, 2);
+    assert_eq!(chain_version, 3);
     assert_eq!(enrollment.device_id, fresh_keys.device_id);
     assert_eq!(enrollment.status, DeviceEnrollmentStatus::Enrolled);
 }
@@ -464,8 +473,11 @@ fn device_enrollment_non_conflict_409_is_not_retried() {
     let origin = "https://api.tearleads.test";
     let uid = "88888888-8888-4888-8888-888888888888";
     let root = gen_root_keys(&mut rng);
+    let mut seeded = StatefulDeviceChainHttp::new();
+    let _ = seeded.seed_genesis(uid, &root, &mut rng, None, None, "2026-06-01T00:00:00.000Z");
     let mut raw_409_http = ScriptedHttp::new(vec![
-        json_resp(200, &json!({ "head": Value::Null, "links": [] })),
+        json_resp(200, &json!({ "head": seeded.head, "links": seeded.links })),
+        json_resp(200, &seeded.keys_response_json()),
         json_resp(409, &json!({ "error": "unrelated conflict" })),
     ]);
     let mut client = SyncHttpClient::new(origin, &mut raw_409_http, &clock).unwrap();
@@ -483,5 +495,5 @@ fn device_enrollment_non_conflict_409_is_not_retried() {
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus { status: 409, .. }));
-    assert_eq!(client.http().seen.len(), 2); // 1 GET + 1 PUT (NO retry!)
+    assert_eq!(client.http().seen.len(), 3); // 1 GET states + 1 GET keys + 1 PUT (NO retry!)
 }

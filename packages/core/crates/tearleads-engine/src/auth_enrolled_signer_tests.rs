@@ -114,8 +114,19 @@ impl World {
     fn enroll(&mut self, label: &str) -> Device {
         let dir = TempTestDir::new(label);
         let mut db = open_chacha_db(&dir, "d.db", 0x51);
-        let outcome = self
-            .with_client(|client, root, rng| {
+        let outcome = if self.server.chain.links.is_empty() {
+            self.server.chain.seed_genesis_for_db(
+                &mut db,
+                ORIGIN,
+                ALICE,
+                &self.root,
+                &mut self.rng,
+                Some(label),
+                None,
+                NOW_ISO,
+            )
+        } else {
+            self.with_client(|client, root, rng| {
                 enroll_user_device(
                     &mut db,
                     client,
@@ -128,7 +139,8 @@ impl World {
                     NOW_ISO,
                 )
             })
-            .unwrap();
+            .unwrap()
+        };
         let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = outcome else {
             panic!("expected an enrolled device");
         };

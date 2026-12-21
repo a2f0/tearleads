@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
@@ -12,7 +12,7 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use crate::host_bridge::HostStoragePort;
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
 use crate::tests_remote_pairing_fixtures::{
-    MockAuthServer, TEST_USER_ID, drive_workflow, setup_host,
+    MockAuthServer, TEST_USER_ID, drive_workflow, enroll_device_payload, setup_host,
 };
 use crate::tests_remote_pairing_recovery::CLAIM_TOKEN;
 
@@ -180,9 +180,18 @@ fn remote_auth_recover_with_seed_phrase_succeeds_redacts_secrets_and_enrolls_dev
     let parsed = read_seed_phrase(VALID_TEST_PHRASE).unwrap();
     let derived = derive_identity_key_pairs(&parsed.entropy).unwrap();
     assert_eq!(derived.signing_public_key.len(), 2592);
+    let keys = crate::tests_remote_pairing_fixtures::RootKeys {
+        verify: encode_canonical_base64(&derived.signing_public_key),
+        sign: encode_canonical_base64(&derived.signing_secret_key),
+        encap: encode_canonical_base64(&derived.encapsulation_public_key),
+        decap: encode_canonical_base64(&derived.encapsulation_secret_key),
+    };
 
-    let (host, mut state) = setup_host(TEST_USER_ID, false);
     let mut server = MockAuthServer::new(TEST_USER_ID);
+    let _genesis = crate::tests_remote_pairing_fixtures::enroll_root(&mut server, &keys);
+    let (host, mut state) = setup_host(TEST_USER_ID, false);
+    // Avoid colliding with `enroll_root`'s founding install RNG range (`1..1_000_000`).
+    host.start_rng_at(2_000_001);
 
     // Refused locally without claimToken before any HTTP.
     let no_ct = call_raw(
@@ -292,4 +301,47 @@ fn login_reports_session_install_skipped_on_user_id_mismatch() {
         "user_id_mismatch"
     );
     assert_eq!(done["authenticated"], false);
+}
+
+fn assert_empty_chain_refusal(done: &Value, server: &MockAuthServer) {
+    let wf = &done["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false, "{wf}");
+    let err = wf["error"].as_str().unwrap_or("");
+    assert!(
+        err.contains("no device history"),
+        "expected sensible user-facing refusal, got: {err}"
+    );
+    assert!(!err.starts_with("protocol error:"));
+    assert_eq!(server.links.len(), 0);
+}
+
+#[test]
+fn remote_auth_enroll_and_recovery_refuse_empty_device_chain() {
+    let keys = crate::tests_remote_pairing_fixtures::RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let (host, mut state) = setup_host(TEST_USER_ID, true);
+    let enroll_start = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &enroll_device_payload(&keys, "Fresh Laptop"),
+    );
+    let enroll_done = drive_workflow(&host, &mut state, &mut server, enroll_start);
+    assert_empty_chain_refusal(&enroll_done, &server);
+
+    let (rec_host, mut rec_state) = setup_host(TEST_USER_ID, false);
+    let rec_start = call_ok(
+        &rec_host,
+        &mut rec_state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "recoverWithSeedPhrase",
+            "seedPhrase": VALID_TEST_PHRASE,
+            "label": "Recovered Laptop",
+            "claimToken": CLAIM_TOKEN,
+        }),
+    );
+    let rec_done = drive_workflow(&rec_host, &mut rec_state, &mut server, rec_start);
+    assert_empty_chain_refusal(&rec_done, &server);
+    assert_eq!(rec_done["authenticated"], false);
 }
