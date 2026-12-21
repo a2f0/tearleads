@@ -110,6 +110,7 @@ describe("reviews run explorer", () => {
         reviewed: 1,
         blocking: 1,
         failedOrAbandoned: 0,
+        inProgress: 0,
       },
       {
         date: "2026-12-18",
@@ -117,6 +118,7 @@ describe("reviews run explorer", () => {
         reviewed: 0,
         blocking: 0,
         failedOrAbandoned: 2,
+        inProgress: 1,
       },
     ]);
     expect(
@@ -152,6 +154,9 @@ describe("reviews run explorer", () => {
       "<td><strong>All public repos</strong></td><td>3</td>",
     );
     expect(home).toContain("Daily review runs from 2026-12-17 to 2026-12-18");
+    expect(reviewsExplorerHtml(ROWS, REPOS, ALL)).toContain(
+      "2026-12-18: 3 runs (0 non-blocking, 0 blocking, 2 failed or abandoned, 1 in progress)",
+    );
     const none = reviewsExplorerHtml(ROWS, REPOS, filters({ effort: "max" }));
     expect(none).toContain("0 of 5 runs match.");
     expect(none).toContain("No runs match these filters.");

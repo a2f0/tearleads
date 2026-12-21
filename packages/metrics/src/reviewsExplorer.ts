@@ -53,6 +53,7 @@ export interface ReviewDayTally {
   readonly reviewed: number;
   readonly blocking: number;
   readonly failedOrAbandoned: number;
+  readonly inProgress: number;
 }
 
 export function reviewsHtmlText(value: string): string {
@@ -133,6 +134,7 @@ export function dailyReviewRunTallies(
       reviewed: 0,
       blocking: 0,
       failedOrAbandoned: 0,
+      inProgress: 0,
     };
     byDate.set(row[0], {
       date: day.date,
@@ -142,6 +144,7 @@ export function dailyReviewRunTallies(
       failedOrAbandoned:
         day.failedOrAbandoned +
         (row[5] === "failed" || row[5] === "abandoned" ? 1 : 0),
+      inProgress: day.inProgress + (row[5] === "inProgress" ? 1 : 0),
     });
   }
   return [...byDate.values()].sort((left, right) =>
@@ -170,7 +173,7 @@ export function reviewerEffortTallies(
 }
 
 export function formatReviewDuration(ms: number | null): string {
-  if (ms === null) return "—";
+  if (ms === null || !Number.isFinite(ms)) return "—";
   if (ms < 1_000) return `${Math.round(ms)} ms`;
   const totalSec = Math.round(ms / 100) / 10;
   if (totalSec < 60) return `${totalSec.toFixed(1)} s`;
@@ -197,7 +200,7 @@ export function reviewsScopeLabel(
   return repositories[Number(repo)] ?? "Unknown repo";
 }
 
-/** Stacked daily bars: accent non-blocking, coral blocking, muted failed or abandoned. */
+/** Stacked daily bars: accent non-blocking, coral blocking, muted failed or abandoned, faint in progress. */
 export function reviewsDailySvg(days: readonly ReviewDayTally[]): string {
   if (days.length === 0) return '<p class="muted">No runs on any day.</p>';
   const [width, height, padLeft, padTop, padBottom] = [920, 160, 36, 12, 24];
@@ -213,12 +216,13 @@ export function reviewsDailySvg(days: readonly ReviewDayTally[]): string {
   const bars = days.map((day, index) => {
     const x = padLeft + index * step + (step - barW) / 2;
     const scale = (count: number) => (count / maxRuns) * innerH;
+    const waitH = scale(day.inProgress);
     const failH = scale(day.failedOrAbandoned);
     const blockH = scale(day.blocking);
     const cleanH = scale(day.reviewed);
-    const top = padTop + innerH - failH - blockH - cleanH;
-    const title = `${day.date}: ${day.runs} runs (${day.reviewed} non-blocking, ${day.blocking} blocking, ${day.failedOrAbandoned} failed or abandoned)`;
-    return `<g><title>${title}</title>${rect(x, top + failH + blockH, cleanH, "var(--accent)")}${rect(x, top + failH, blockH, "var(--bad-2)")}${rect(x, top, failH, "var(--ink-3)")}</g>`;
+    const top = padTop + innerH - waitH - failH - blockH - cleanH;
+    const title = `${day.date}: ${day.runs} runs (${day.reviewed} non-blocking, ${day.blocking} blocking, ${day.failedOrAbandoned} failed or abandoned, ${day.inProgress} in progress)`;
+    return `<g><title>${title}</title>${rect(x, top + waitH + failH + blockH, cleanH, "var(--accent)")}${rect(x, top + waitH + failH, blockH, "var(--bad-2)")}${rect(x, top + waitH, failH, "var(--ink-3)")}${rect(x, top, waitH, "var(--line)")}</g>`;
   });
   const axisY = padTop + innerH;
   const first = days[0]?.date ?? "";

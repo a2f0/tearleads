@@ -144,7 +144,7 @@ function renderCallerMatrix(cells: readonly CallerReviewerCell[]): string {
   if (cells.length === 0) {
     return '<p class="muted">No caller and reviewer pairs recorded yet.</p>';
   }
-  const callers = [...new Set(cells.map((cell) => cell.requestedBy))];
+  const callers = [...new Set(cells.map((cell) => cell.requestedBy))].sort();
   const reviewers = [...new Set(cells.map((cell) => cell.reviewer))].sort();
   const rows = callers.map((caller) =>
     tableRow([
@@ -293,7 +293,12 @@ function renderByRepository(summary: ReviewsSummaryV2): string {
   if (summary.byRepository.length === 0) {
     return '<p class="muted">No repository runs recorded yet.</p>';
   }
-  const rows = summary.byRepository.map((repo) =>
+  const sorted = [...summary.byRepository].sort(
+    (left, right) =>
+      right.runs - left.runs ||
+      (left.repo < right.repo ? -1 : left.repo > right.repo ? 1 : 0),
+  );
+  const rows = sorted.map((repo) =>
     tableRow([
       `<strong>${escapeHtml(repo.repo)}</strong>`,
       `${formatNumber(repo.runs)} <span class="muted">(${formatNumber(repo.liveRuns)} live / ${formatNumber(repo.backfillRuns)} backfill)</span>`,

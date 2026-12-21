@@ -113,6 +113,7 @@ export interface ReviewGroupSummaryV2 extends ReviewGroupSummary {
   readonly usage: UsageTotals;
 }
 
+/** Aggregate counts; `reviewed` includes blocking runs, as in v1 counts. */
 export interface CallerReviewerCell {
   readonly requestedBy: ReviewCaller;
   readonly reviewer: ReviewerName;
@@ -123,6 +124,7 @@ export interface CallerReviewerCell {
   readonly medianRounds: number | null;
 }
 
+/** Aggregate counts; `reviewed` includes blocking runs, as in v1 counts. */
 export type DiffSizeBucket = { readonly bucket: DiffBucket } & {
   readonly [key in "runs" | "reviewed" | "blocking" | "failed"]: number;
 } & {

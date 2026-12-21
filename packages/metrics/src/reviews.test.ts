@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "./apiSurface";
+import { buildClientScript } from "./clientScript";
 import { loadCodebaseLinesHistory } from "./codebaseLines";
 import { loadEpochLedger } from "./epochs";
 import {
@@ -12,6 +13,7 @@ import {
   loadReviewsSummary,
   parseReviewsSummary,
 } from "./reviews";
+import { reviewsExplorerDefaults } from "./reviewsExplorerState";
 import { renderReviewsView, reviewsTabLabel } from "./reviewsView";
 import { loadRustCoreBenchmarks } from "./rustCore";
 import { renderSite } from "./site";
@@ -390,6 +392,22 @@ describe("reviews summary loader and static view", () => {
       runRows: v2.runRows,
     });
 
+    const fields = [...v2Html.matchAll(/data-rv-filter="([a-z]+)"/gu)].map(
+      (match) => match[1],
+    );
+    expect(fields).toEqual(Object.keys(reviewsExplorerDefaults()));
+    expect(v2Html).toContain("data-rv-reset");
+    const script = buildClientScript();
+    const hooks = [
+      'getElementById("reviews-filters")',
+      'getElementById("reviews-data")',
+      'getElementById("reviews-explorer-output")',
+      "select[data-rv-filter]",
+      "[data-rv-reset]",
+      "sel.dataset.rvFilter",
+    ];
+    expect(hooks.filter((hook) => !script.includes(hook))).toEqual([]);
+
     const v1Html = renderReviewsView(v1);
     expect(v1Html).toContain('id="reviews-groups-table"');
     expect(v1Html).not.toContain('id="reviews-filters"');
@@ -410,20 +428,21 @@ describe("reviews summary loader and static view", () => {
     expect(run(fixtureV2Path).exitCode).toBe(0);
     const summary = await loadReviewsSummary(fixtureV2Path);
     if (summary.schemaVersion !== 2) throw new Error("expected v2 fixture");
-    const brokenPath = resolve(
-      mkdtempSync(join(tmpdir(), "reviews-v2-")),
-      "summary.json",
-    );
-    await Bun.write(
-      brokenPath,
-      JSON.stringify({
-        ...summary,
-        runRows: [summary.runRows[0]?.slice(0, 8)],
-      }),
-    );
-    const broken = run(brokenPath);
-    expect(broken.exitCode).toBe(1);
-    expect(broken.stderr.toString()).toContain("Expected 9 elements");
-    rmSync(dirname(brokenPath), { recursive: true, force: true });
+    const brokenDir = mkdtempSync(join(tmpdir(), "reviews-v2-"));
+    try {
+      const brokenPath = resolve(brokenDir, "summary.json");
+      await Bun.write(
+        brokenPath,
+        JSON.stringify({
+          ...summary,
+          runRows: [summary.runRows[0]?.slice(0, 8)],
+        }),
+      );
+      const broken = run(brokenPath);
+      expect(broken.exitCode).toBe(1);
+      expect(broken.stderr.toString()).toContain("Expected 9 elements");
+    } finally {
+      rmSync(brokenDir, { recursive: true, force: true });
+    }
   });
 });

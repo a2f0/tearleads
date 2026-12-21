@@ -133,15 +133,10 @@ function parseDiffBucket(raw: unknown, index: number): DiffSizeBucket {
     usdPerKib: rawUsdPerKib,
   } = expectExactObject(raw, DIFF_SIZE_KEYS, label);
   const expected = DIFF_BUCKETS[index];
-  if (rawBucket !== expected) {
+  if (expected === undefined || rawBucket !== expected) {
     throw new Error(`Expected bucket '${String(expected)}' in ${label}`);
   }
-  const bucket: DiffBucket = expectEnum(
-    rawBucket,
-    DIFF_BUCKETS,
-    "bucket",
-    label,
-  );
+  const bucket: DiffBucket = expected;
   const msPerKib = expectNullableNonNegNumber(rawMsPerKib, `${label}.msPerKib`);
   const usdPerKib = expectNullableNonNegNumber(
     rawUsdPerKib,
