@@ -41,6 +41,7 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
   container_cycle: EXPLORER_LABELS.writeQueueEntryReasonContainerCycle,
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
   folder_move_refused: EXPLORER_LABELS.writeQueueRefusalFolderMoveRefused,
+  folder_role_refuted: EXPLORER_LABELS.writeQueueRefusalFolderRoleRefuted,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,
   foreign_document_create:
@@ -383,6 +384,7 @@ export interface WriteQueueEntryCapabilities {
 }
 
 const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
+  "folder_role_refuted",
   "foreign_container_create",
   "foreign_document_create",
   "remotely_purged",

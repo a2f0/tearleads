@@ -426,6 +426,7 @@ where
         let target_proj = load_target_container_projection(
             &mut ports,
             target_container_id,
+            op,
             may_use_cache,
             now_iso,
         )?;

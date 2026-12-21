@@ -288,15 +288,13 @@ impl WasmSyncRuntime {
         })))
     }
 
-    pub(crate) fn request_container_document_crawl_recovery<H: crate::EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        cid: String,
+    fn clear_container_recoverable_doc_failures<H: crate::EngineHostCallbacks>(
+        storage: &mut crate::host_bridge::HostStoragePort<'_, H>,
+        app_kind: &str,
+        cid: &str,
     ) {
-        let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        let app_kind = self.engine.config().app_kind.clone();
         let _ = tearleads_client::ports::StoragePort::exec(
-            &mut storage,
+            storage,
             &tearleads_client::ports::SqlQuery {
                 sql: r#"UPDATE "documents"
                         SET sync_failure_code = NULL,
@@ -307,7 +305,7 @@ impl WasmSyncRuntime {
                           AND (sync_failure_code IS NOT NULL OR sync_failure_message IS NOT NULL)
                           AND (
                             sync_failure_code IS NULL
-                            OR sync_failure_code NOT IN (?3, ?4)
+                            OR sync_failure_code NOT IN (?3, ?4, ?5)
                           )
                           AND EXISTS (
                             SELECT 1 FROM "document_projection" p
@@ -315,8 +313,8 @@ impl WasmSyncRuntime {
                           )"#
                 .to_owned(),
                 bindings: vec![
-                    tearleads_client::ports::SqlValue::Text(app_kind.clone()),
-                    tearleads_client::ports::SqlValue::Text(cid.clone()),
+                    tearleads_client::ports::SqlValue::Text(app_kind.to_owned()),
+                    tearleads_client::ports::SqlValue::Text(cid.to_owned()),
                     tearleads_client::ports::SqlValue::Text(
                         tearleads_client::repos::documents::FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE
                             .to_owned(),
@@ -324,9 +322,23 @@ impl WasmSyncRuntime {
                     tearleads_client::ports::SqlValue::Text(
                         tearleads_client::repos::documents::REMOTELY_PURGED_REFUSAL_CODE.to_owned(),
                     ),
+                    tearleads_client::ports::SqlValue::Text(
+                        tearleads_client::repos::documents::REFUTED_FOLDER_ROLE_REFUSAL_CODE
+                            .to_owned(),
+                    ),
                 ],
             },
         );
+    }
+
+    pub(crate) fn request_container_document_crawl_recovery<H: crate::EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        cid: String,
+    ) {
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let app_kind = self.engine.config().app_kind.clone();
+        Self::clear_container_recoverable_doc_failures(&mut storage, &app_kind, &cid);
         if let Ok(Some(ctr)) =
             tearleads_client::repos::containers::get_container(&mut storage, &cid)
             && let Some(meta_id) = ctr.metadata_document_id.filter(|s| !s.is_empty())

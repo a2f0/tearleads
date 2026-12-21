@@ -123,6 +123,7 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
             "container_hydration_tombstones",
             "container_restorations",
             "container_role_claims",
+            "refuted_container_roles",
         ] {
             tx.exec(&SqlQuery {
                 sql: format!(r#"DELETE FROM "{table}" WHERE "container_id" = ?1"#),

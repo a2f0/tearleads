@@ -223,7 +223,7 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
         },
     )
     .map_err(|e| map_editing_error(&e))?;
-    if res.intent_enqueued {
+    if res.intent_enqueued || res.released_documents {
         auto_enqueue_local_intents(state);
     }
     if res.metadata_updated {

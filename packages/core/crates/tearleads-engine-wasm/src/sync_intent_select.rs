@@ -89,7 +89,7 @@ where
         container_id: &str,
         frozen_seed: Option<&tearleads_engine::sync::document_push::FrozenInitialSeed>,
     ) -> Result<Value, SyncError> {
-        let out = self.exec.promote_local_document_with_frozen_seed(
+        let promoted = self.exec.promote_local_document_with_frozen_seed(
             self.tx,
             self.client,
             self.rng,
@@ -99,7 +99,12 @@ where
             container_id,
             frozen_seed,
             self.now_iso,
-        )?;
+        );
+        // An error would roll the corrected role back with everything else.
+        let out = match promoted {
+            Err(SyncError::FolderRoleRefuted) => return Ok(json!({ "outcome": "create_held" })),
+            other => other?,
+        };
         Ok(match out {
             LocalDocumentPromoteOutcome::Created {
                 local_id,
@@ -322,6 +327,7 @@ impl WasmSyncRuntime {
         followup: ReplayFollowup,
     ) {
         self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+        self.enqueue_refuted_role_parent_crawls(host);
         let now_ms = host.now_ms();
         match select_next_eligible_intent(self, host) {
             Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {

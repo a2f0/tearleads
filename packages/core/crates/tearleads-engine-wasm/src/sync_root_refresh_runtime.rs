@@ -12,6 +12,8 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
 
+use tearleads_engine::editing::{SystemFolder, release_held_documents};
+
 use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
 use crate::sync_root_refresh::{RootListingRefreshEvent, RootListingRefreshState};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -293,9 +295,42 @@ impl WasmSyncRuntime {
         };
         let is_released =
             reconcile_slot_taken_intents_for_parent(&mut storage, &parent_id, &now_iso);
-        if is_released || self.has_runnable_intent(host) {
+        let is_any_document_released = folder.system_slot.as_deref().is_some_and(|system_slot| {
+            matches!(
+                release_held_documents(
+                    &mut storage,
+                    &mut crate::host_bridge::HostRng::new(host),
+                    &SystemFolder {
+                        container_id,
+                        organization_id: &folder.organization_id,
+                        system_slot,
+                    },
+                    &now_iso,
+                ),
+                Ok(true)
+            )
+        });
+        if is_released || is_any_document_released || self.has_runnable_intent(host) {
             self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
             self.engine.request_local_intents_replay();
+        }
+    }
+
+    /// Schedules a fresh parent-lane crawl for any parent whose refuted system
+    /// folder still has no signed owner in the same organization.
+    pub(crate) fn enqueue_refuted_role_parent_crawls<H: crate::host_bridge::EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+    ) {
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        if let Ok(parents) =
+            tearleads_client::repos::refuted_container_roles::list_parents_seeking_refuted_roles(
+                &mut storage,
+            )
+        {
+            for parent_id in parents {
+                self.engine.request_container_crawl(Some(parent_id));
+            }
         }
     }
 

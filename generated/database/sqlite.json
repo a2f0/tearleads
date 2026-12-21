@@ -7181,6 +7181,42 @@
       ]
     },
     {
+      "name": "refuted_container_roles",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
+      "description": "Roles that this device believed a folder to have until its signed head said\notherwise. Names the role that the unsent documents held in that folder\nwait for.",
+      "columns": [
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Folder that lost the role."
+        },
+        {
+          "name": "system_slot",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Slot it was taken for."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"refuted_container_roles\" (\n  \"container_id\" TEXT NOT NULL PRIMARY KEY,\n  \"system_slot\" TEXT NOT NULL\n)"
+      ]
+    },
+    {
       "name": "security_incidents",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",

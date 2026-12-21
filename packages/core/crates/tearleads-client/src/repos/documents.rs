@@ -30,6 +30,10 @@ pub const FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE: &str = "foreign_document_create"
 /// `sync_failure_code` of a document with edits that its user may no longer send.
 pub const WRITE_ACCESS_DENIED_REFUSAL_CODE: &str = "write_access_denied";
 
+/// Holds a document that was put in a folder because of a role that its signed
+/// head refutes; cleared only when the document moves to another folder.
+pub const REFUTED_FOLDER_ROLE_REFUSAL_CODE: &str = "folder_role_refuted";
+
 /// Sync-failure state stored in `documents.sync_failure_*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentSyncFailure {

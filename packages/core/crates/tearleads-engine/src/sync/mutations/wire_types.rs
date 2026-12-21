@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::documents::REFUTED_FOLDER_ROLE_REFUSAL_CODE;
 use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
@@ -256,6 +257,10 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
     denied_code: &'a str,
 ) -> Option<(LocalIntentSyncStatus, &'a str)> {
     match err {
+        SyncError::FolderRoleRefuted => Some((
+            LocalIntentSyncStatus::Blocked,
+            REFUTED_FOLDER_ROLE_REFUSAL_CODE,
+        )),
         SyncError::TwoFactorRequired { .. } => {
             Some((LocalIntentSyncStatus::Denied, "two_factor_required"))
         }

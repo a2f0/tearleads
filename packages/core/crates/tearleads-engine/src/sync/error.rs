@@ -141,6 +141,9 @@ pub enum SyncError {
     /// Rotation or structural change exceeds `MAX_ROTATION_CONTAINER_REKEYS` (`container_carried_rekey_limit_reached`).
     #[error("container carried rekey limit reached")]
     ContainerCarriedRekeyLimit,
+    /// The folder's signed head takes away the role it was chosen by. Nothing was sent.
+    #[error("the folder is not the system folder it was listed as")]
+    FolderRoleRefuted,
     /// Attachment blob exceeds the runtime's local hydration limit (terminal for this host).
     #[error(
         "attachment blob {blob_id} size {byte_length} exceeds hydration limit {limit_bytes} bytes"

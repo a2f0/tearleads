@@ -324,6 +324,7 @@ impl WasmSyncRuntime {
         if let Some((container_id, document_id)) = read_name {
             self.on_container_name_synced(host, &container_id, &document_id, now_ms);
         }
+        self.enqueue_refuted_role_parent_crawls(host);
         outcome
     }
 

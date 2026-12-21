@@ -154,6 +154,8 @@ where
         return Ok((source, dest, true));
     }
     // Fetching only one of them can show that the other has changed too.
+    let chosen_by = get_container(ports.storage, &intent.target_container_id)?
+        .and_then(|held| held.system_slot);
     let (source, dest) = fetch_and_verify_container_projections_pair(
         ports.exec,
         ports.storage,
@@ -163,6 +165,13 @@ where
         &intent.target_container_id,
         now_iso,
     )?;
+    if chosen_by.is_some()
+        && get_container(ports.storage, &intent.target_container_id)?
+            .and_then(|held| held.system_slot)
+            != chosen_by
+    {
+        return Err(SyncError::FolderRoleRefuted);
+    }
     Ok((source, dest, false))
 }
 

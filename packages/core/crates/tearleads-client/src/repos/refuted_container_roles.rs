@@ -1,0 +1,252 @@
+//! Repository for `refuted_container_roles`: folders that this device took for
+//! a system folder until their signed head said otherwise, and the unsent
+//! documents that were put there because of it.
+
+use super::documents::{
+    DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE, REFUTED_FOLDER_ROLE_REFUSAL_CODE,
+    REMOTELY_PURGED_REFUSAL_CODE, set_document_sync_failure,
+};
+use super::intents::{CANCELLED_HOLD_KIND, LocalIntentLane, PLACEMENT_RECONCILED_HOLD_KIND};
+use super::{RepoError, exec_sql, req_text};
+use crate::ports::{SqlValue, StoragePort};
+
+/// Why a document or move that was aimed at the folder does not go out.
+pub const REFUTED_FOLDER_ROLE_MESSAGE: &str =
+    "The folder turned out not to be the system folder it was listed as";
+
+fn text_binds(vals: &[&str]) -> Vec<SqlValue> {
+    vals.iter()
+        .map(|s| SqlValue::Text((*s).to_owned()))
+        .collect()
+}
+
+fn query_ids<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    sql: &str,
+    binds: &[&str],
+    table: &'static str,
+    column: &'static str,
+) -> Result<Vec<String>, RepoError> {
+    let res = exec_sql(storage, sql, text_binds(binds))?;
+    res.rows
+        .iter()
+        .map(|row| req_text(row, table, column))
+        .collect()
+}
+
+/// Remembers the role that a folder lost, for the documents held because of it.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn save_refuted_container_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    system_slot: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"INSERT INTO "refuted_container_roles" (container_id, system_slot) VALUES (?1, ?2)
+           ON CONFLICT (container_id) DO UPDATE SET system_slot = excluded.system_slot"#,
+        text_binds(&[container_id, system_slot]),
+    )?;
+    Ok(())
+}
+
+/// Lists the documents of the moves into `container_id` that were not sent yet.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_unsent_moves_into_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Vec<String>, RepoError> {
+    query_ids(
+        storage,
+        r#"SELECT li.subject_id FROM "local_intents" li
+           WHERE li.lane = 'document.placement' AND li.sync_status <> 'synced'
+             AND COALESCE(li.hold_kind, '') NOT IN (?2, ?3)
+             AND (EXISTS (SELECT 1 FROM "document_intent_link_targets" t
+                          WHERE t.intent_id = li.id AND t.container_id = ?1
+                            AND t.operation = 'link')
+               OR (li.target_container_id = ?1
+                   AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" t
+                                   WHERE t.intent_id = li.id)))
+           ORDER BY li.subject_id ASC"#,
+        &[
+            container_id,
+            PLACEMENT_RECONCILED_HOLD_KIND,
+            CANCELLED_HOLD_KIND,
+        ],
+        "local_intents",
+        "subject_id",
+    )
+}
+
+/// Lists subjects of unsent container intents (`container.move` or
+/// `container.create`) aimed at `container_id`, skipping already-cancelled moves.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_unsent_container_intents_into_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lane: LocalIntentLane,
+    container_id: &str,
+) -> Result<Vec<String>, RepoError> {
+    query_ids(
+        storage,
+        r#"SELECT subject_id FROM "local_intents"
+           WHERE lane = ?1 AND sync_status <> 'synced'
+             AND target_container_id = ?2
+             AND COALESCE(hold_kind, '') <> ?3
+           ORDER BY subject_id ASC"#,
+        &[lane.as_str(), container_id, CANCELLED_HOLD_KIND],
+        "local_intents",
+        "subject_id",
+    )
+}
+
+/// Holds every document in `container_id` that the server has not seen yet. It
+/// stays visible where it is, and is not sent until it is in another folder.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn hold_unsent_documents_in_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    container_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let local_ids = query_ids(
+        storage,
+        r#"SELECT d.local_id FROM "documents" d
+           LEFT JOIN "document_projection" p ON p.local_id = d.local_id
+           WHERE d.app_kind = ?1 AND d.document_id IS NULL
+             AND COALESCE(d.sync_failure_code, '') NOT IN (?3, ?4)
+             AND COALESCE(NULLIF(p.container_id, ''), (
+               SELECT l.container_id FROM "document_container_projection" l
+               WHERE l.document_id = d.local_id
+               ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1)) = ?2
+           ORDER BY d.local_id ASC"#,
+        &[
+            app_kind,
+            container_id,
+            FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
+            REMOTELY_PURGED_REFUSAL_CODE,
+        ],
+        "documents",
+        "local_id",
+    )?;
+    let held = DocumentSyncFailure::Failed {
+        code: Some(REFUTED_FOLDER_ROLE_REFUSAL_CODE.to_owned()),
+        message: REFUTED_FOLDER_ROLE_MESSAGE.to_owned(),
+        attempted_at: now_iso.to_owned(),
+    };
+    for local_id in local_ids {
+        let _ = set_document_sync_failure(storage, app_kind, &local_id, &held, now_iso)?;
+    }
+    Ok(())
+}
+
+/// Lists the held documents that were made for the role `system_slot` in
+/// `organization_id`, each with the folder it waits in.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_documents_held_for_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    organization_id: &str,
+    system_slot: &str,
+) -> Result<Vec<(String, String)>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT d.local_id, r.container_id FROM "refuted_container_roles" r
+           INNER JOIN "containers" c ON c.id = r.container_id
+           INNER JOIN "documents" d ON d.app_kind = ?1
+           LEFT JOIN "document_projection" p ON p.local_id = d.local_id
+           WHERE r.system_slot = ?3 AND c.organization_id = ?2
+             AND d.document_id IS NULL AND d.sync_failure_code = ?4
+             AND COALESCE(NULLIF(p.container_id, ''), (
+               SELECT l.container_id FROM "document_container_projection" l
+               WHERE l.document_id = d.local_id
+               ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1)) = r.container_id
+           ORDER BY d.local_id ASC"#,
+        text_binds(&[
+            app_kind,
+            organization_id,
+            system_slot,
+            REFUTED_FOLDER_ROLE_REFUSAL_CODE,
+        ]),
+    )?;
+    res.rows
+        .iter()
+        .map(|row| {
+            Ok((
+                req_text(row, "documents", "local_id")?,
+                req_text(row, "refuted_container_roles", "container_id")?,
+            ))
+        })
+        .collect()
+}
+
+/// Whether some folder in `organization_id` lost `system_slot`, no folder in
+/// that organization currently holds `system_slot`, and `candidate_id` has not
+/// already been refuted for `system_slot`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn is_slot_seeking_signed_owner<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    candidate_id: &str,
+    system_slot: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "refuted_container_roles" r
+           INNER JOIN "containers" c ON c.id = r.container_id
+           WHERE c.organization_id = ?1 AND r.system_slot = ?3
+             AND NOT EXISTS (
+               SELECT 1 FROM "refuted_container_roles" self_ref
+               WHERE self_ref.container_id = ?2 AND self_ref.system_slot = ?3
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM "containers" owner
+               WHERE owner.organization_id = ?1 AND owner.system_slot = ?3
+             )
+           LIMIT 1"#,
+        text_binds(&[organization_id, candidate_id, system_slot]),
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
+/// Lists parent folders of refuted folders whose lost role still has no signed
+/// owner in the same organization and whose parent-lane watermark was cleared
+/// for a full re-listing.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_parents_seeking_refuted_roles<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<String>, RepoError> {
+    query_ids(
+        storage,
+        r#"SELECT DISTINCT c.parent_id FROM "refuted_container_roles" r
+           INNER JOIN "containers" c ON c.id = r.container_id
+           WHERE c.parent_id IS NOT NULL AND c.parent_id <> ''
+             AND NOT EXISTS (
+               SELECT 1 FROM "containers" owner
+               WHERE owner.organization_id = c.organization_id
+                 AND owner.system_slot = r.system_slot
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM "container_sync_watermarks" w
+               WHERE w.lane_kind = 'container_parent'
+                 AND w.lane_id = ('parent:' || c.parent_id)
+             )
+           ORDER BY c.parent_id ASC"#,
+        &[],
+        "containers",
+        "parent_id",
+    )
+}

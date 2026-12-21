@@ -240,6 +240,37 @@ pub(crate) fn fallback_primary_container(
         .to_owned()
 }
 
+pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    prev: &LocalIntentRecord,
+    current_links: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, RepoError> {
+    let targets = list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
+        .remove(&prev.id)
+        .unwrap_or_default();
+    let mut restored = current_links.clone();
+    if targets.is_empty() {
+        if let Some(ref src) = prev.source_container_id
+            && src != &prev.target_container_id
+        {
+            let _ = restored.remove(&prev.target_container_id);
+            let _ = restored.insert(src.clone());
+        }
+        return Ok(restored);
+    }
+    for t in &targets {
+        match t.operation {
+            IntentLinkOperation::Link => {
+                let _ = restored.remove(&t.container_id);
+            }
+            IntentLinkOperation::Unlink => {
+                let _ = restored.insert(t.container_id.clone());
+            }
+            IntentLinkOperation::Keep | IntentLinkOperation::Undo => {}
+        }
+    }
+    Ok(restored)
+}
 fn reset_lanes_for_full_rescan<S: StoragePort + ?Sized>(
     tx: &mut S,
     lanes: &BTreeSet<String>,

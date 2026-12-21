@@ -22,7 +22,7 @@ fn a_signed_role_counts_only_where_its_head_puts_the_folder() {
     for state in [signed_state("bobs-root", Some(TRASH)), other_org] {
         let mut db = open_db();
         let _ = list(&mut db, Some(TRASH), "meta-signed");
-        confirm_signed_container(&mut db, &state).unwrap();
+        confirm_signed_container(&mut db, &state, NOW).unwrap();
         assert_eq!(folder(&mut db).system_slot, None);
         assert_eq!(claim(&mut db), None);
     }
@@ -35,7 +35,7 @@ fn a_role_listed_in_the_wrong_place_first_is_looked_into_again() {
     seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
     let signed = signed_state("root", Some(TRASH));
     let _ = list_under(&mut db, "elsewhere", listed(Some(TRASH), "meta-signed"));
-    confirm_signed_container(&mut db, &signed).unwrap();
+    confirm_signed_container(&mut db, &signed, NOW).unwrap();
     read_name(&mut db, "meta-signed");
     assert_eq!(folder(&mut db).system_slot, None);
 
@@ -45,7 +45,7 @@ fn a_role_listed_in_the_wrong_place_first_is_looked_into_again() {
         assert_eq!(folder(&mut db).system_slot, None, "a claim is no proof");
         assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
     }
-    confirm_signed_container(&mut db, &signed).unwrap();
+    confirm_signed_container(&mut db, &signed, NOW).unwrap();
     assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
     assert_eq!(list(&mut db, Some(TRASH), "meta-signed"), [] as [_; 0]);
 }
@@ -76,7 +76,7 @@ fn a_name_given_here_does_not_prove_the_first_listing() {
     assert_eq!(held.metadata_document_id.as_deref(), Some("meta-signed"));
     assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
 
-    confirm_signed_container(&mut db, &signed_state("root", Some(TRASH))).unwrap();
+    confirm_signed_container(&mut db, &signed_state("root", Some(TRASH)), NOW).unwrap();
     let name = get_document(&mut db, CONTAINER_METADATA_APP_KIND, "folder");
     let sent_to = name.unwrap().unwrap().document_id;
     assert_eq!(sent_to.as_deref(), Some("meta-signed"));
@@ -93,16 +93,16 @@ fn a_listing_takes_a_system_folder_to_no_other_organization() {
     let signed = signed_state("root", Some(TRASH));
     let mut db = open_db();
     let _ = list(&mut db, Some(TRASH), "meta-signed");
-    confirm_signed_container(&mut db, &signed).unwrap();
+    confirm_signed_container(&mut db, &signed, NOW).unwrap();
     let _ = list_under(&mut db, "root", elsewhere());
-    confirm_signed_container(&mut db, &signed).unwrap();
+    confirm_signed_container(&mut db, &signed, NOW).unwrap();
     let held = folder(&mut db);
     assert_eq!(held.organization_id, "org-1");
     assert_eq!(held.system_slot.as_deref(), Some(TRASH));
 
     let mut db = open_db();
     let _ = list_under(&mut db, "root", elsewhere());
-    confirm_signed_container(&mut db, &signed).unwrap();
+    confirm_signed_container(&mut db, &signed, NOW).unwrap();
     assert_eq!(folder(&mut db).system_slot, None);
     assert_eq!(claim(&mut db), None);
 }

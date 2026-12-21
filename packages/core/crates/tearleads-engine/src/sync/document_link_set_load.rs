@@ -15,6 +15,7 @@ use super::document_stale_heal_support::{
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
+use super::refuted_roles::fetch_and_verify_destination;
 use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
 
@@ -97,6 +98,7 @@ pub(super) fn resolve_next_link_targets(
 pub(super) fn load_target_container_projection<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target_container_id: &str,
+    op: DocumentLinkSetOp,
     use_cache: bool,
     now_iso: &str,
 ) -> Result<Value, SyncError>
@@ -114,14 +116,25 @@ where
     {
         return Ok(cached.clone());
     }
-    fetch_and_verify_container_projection(
-        ports.exec,
-        ports.storage,
-        ports.client,
-        ports.held,
-        target_container_id,
-        now_iso,
-    )
+    match op {
+        DocumentLinkSetOp::Link => fetch_and_verify_destination(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.held,
+            target_container_id,
+            now_iso,
+        ),
+        // Taking a document out of a folder is right, whatever its role is.
+        DocumentLinkSetOp::Unlink => fetch_and_verify_container_projection(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.held,
+            target_container_id,
+            now_iso,
+        ),
+    }
 }
 
 /// The document with the keys of its folders current, rekeying them if needed,

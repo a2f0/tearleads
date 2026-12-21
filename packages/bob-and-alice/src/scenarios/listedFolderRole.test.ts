@@ -1,12 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
-import { type Folder, heldSummary, type User, World } from "../harness/world";
+import { heldSummary, World } from "../harness/world";
 import {
-  aliceWithBob,
+  ensureSystemFolder as findSystemFolder,
   listSlotOn,
-  type SystemSlot,
+  shareFolderWithSystemSlot as shareFolder,
 } from "./listedFolder.testUtils";
 
 let world: World | null = null;
@@ -15,56 +14,8 @@ afterEach(() => {
   world = null;
 });
 
-// The app derives this slot from a key the server never sees. The server still
-// knows its value, because it stores and lists the folder that has it.
-const CONTACTS_SLOT: SystemSlot =
-  "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc";
 const CREATE_PATH = "/containers/with-metadata-document";
 const PROJECTIONS_PATH = "/containers/writer-projections/query";
-
-function firstDevice(user: User): Device {
-  const device = user.devices[0];
-  if (!device) throw new Error(`${user.name} has no device`);
-  return device;
-}
-
-/** Alice's account with a system folder, and a folder she shares with Bob. */
-async function shareFolder(
-  actual: World,
-  name: "Contacts" | "Trash",
-): Promise<{
-  alice: User;
-  bobDevice: Device;
-  shared: Folder;
-  signed: string;
-  slot: SystemSlot;
-}> {
-  const { alice, bob, bobDevice } = await aliceWithBob(actual);
-  const device = firstDevice(alice);
-  const slot =
-    name === "Contacts"
-      ? CONTACTS_SLOT
-      : deriveOrganizationTrashSystemSlot(device.organizationId);
-  const folder = await (await device.tree()).ensureSystemContainer(slot, name);
-  if (!folder) throw device.failure(`could not make ${name}`);
-  await device.idle();
-  const root = actual.root(alice);
-  actual.model.addContainer({ containerId: folder.id, parentId: root.id });
-  const shared = await actual.createFolder(alice, root, "Shared with Bob");
-  await actual.shareWithUser(alice, shared, bob);
-  return { alice, bobDevice, shared, signed: folder.id, slot };
-}
-
-/** What the app does before it writes: it looks the folder up by its slot. */
-async function findSystemFolder(
-  device: Device,
-  slot: SystemSlot,
-  name: string,
-): Promise<string> {
-  const folder = await (await device.tree()).ensureSystemContainer(slot, name);
-  if (!folder) throw device.failure(`could not find ${name}`);
-  return folder.id;
-}
 
 // `lies` is the only difference in the next two scenarios: the listing gives
 // the folder that Alice shares with Bob the role of her own system folder. The

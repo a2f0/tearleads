@@ -133,7 +133,7 @@ and surfaced in TypeScript via
 
 | Category (precedence rank) | Wire string | `SyncRefusalCode` values |
 | --- | --- | --- |
-| `SyncProblem` (0 — highest) | `sync-problem` | `rekey_attempts_exhausted`, `peer_ownership_terminal`, `ancestor_repair_inaccessible`, `revalidation_refused`, `incoming_update_quarantined`, `foreign_container_create`, `foreign_document_create`, `attachment_upload_failed`, `remote_not_found_uncoded`, `server_rejected` |
+| `SyncProblem` (0 — highest) | `sync-problem` | `rekey_attempts_exhausted`, `peer_ownership_terminal`, `ancestor_repair_inaccessible`, `revalidation_refused`, `incoming_update_quarantined`, `foreign_container_create`, `foreign_document_create`, `folder_role_refuted`, `attachment_upload_failed`, `remote_not_found_uncoded`, `server_rejected` |
 | `AccessLost` (1) | `access-lost` | `write_access_denied`, `move_access_denied`, `missing_local_container`, `move_partially_applied`, `remotely_purged` |
 | `LimitExceeded` (2) | `limit-exceeded` | `request_too_large`, `path_too_deep`, `carried_rekey_limit_reached`, `destination_deleted`, `key_epoch_limit`, `container_cycle` |
 | `Waiting` (3) | `waiting` | `awaiting_parent_listing`, `slot_taken`, `parent_not_synced`, `folder_move_refused`, `billing_paused`, `two_factor_required` |

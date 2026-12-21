@@ -11,7 +11,7 @@ use tearleads_client::repos::documents::{
     update_document_projection_container, upsert_document,
 };
 use tearleads_client::repos::intent_ops::{
-    RecordIntentErrorCas, delete_local_intent_cas, record_local_intent_error_cas,
+    RecordIntentErrorCas, delete_local_intent_cas, get_local_intent, record_local_intent_error_cas,
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
@@ -439,6 +439,12 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         });
     let app_kind = exec.default_app_kind.as_str();
     run_in_savepoint(storage, "park_document_placement", |tx| {
+        if matches!(&err, SyncError::FolderRoleRefuted)
+            && get_local_intent(tx, LocalIntentLane::DocumentPlacement, &intent.subject_id)?
+                .is_some_and(|cur| cur.failure_code.as_deref() == Some(code))
+        {
+            return Ok(());
+        }
         let parked = record_local_intent_error_cas(
             tx,
             &RecordIntentErrorCas {

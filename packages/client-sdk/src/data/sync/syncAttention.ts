@@ -47,6 +47,7 @@ export const SYNC_REFUSAL_CODES = [
   "incoming_update_quarantined",
   "foreign_container_create",
   "foreign_document_create",
+  "folder_role_refuted",
   "attachment_upload_failed",
   "remote_not_found_uncoded",
   "server_rejected",
