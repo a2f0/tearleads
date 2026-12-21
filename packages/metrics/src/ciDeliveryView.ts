@@ -28,7 +28,7 @@ import {
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
 
-function pickPrimaryWorkflow(
+export function pickPrimaryWorkflow(
   ci: CiTimingsSummary,
 ): CiWorkflowSummary | undefined {
   return (
@@ -146,7 +146,7 @@ function ciKpiCards(ci: CiTimingsSummary): KpiTuple[] {
   return cards;
 }
 
-function pickTimeBuckets(wf: CiWorkflowSummary): {
+export function pickTimeBuckets(wf: CiWorkflowSummary): {
   readonly cadence: string;
   readonly entries: ReadonlyArray<{
     readonly date: string;

@@ -287,7 +287,7 @@ function hasFormalSurface(day: FormalVerificationDay): boolean {
 }
 
 /** Days from the first one with any formal file; earlier days are all 0. */
-function fromFirstFormalDay(
+export function fromFirstFormalDay(
   days: readonly FormalVerificationDay[],
 ): readonly FormalVerificationDay[] {
   const first = days.findIndex(hasFormalSurface);

@@ -6,7 +6,12 @@
  */
 
 import type { ApiSurfaceHistory } from "./apiSurface";
-import type { CiTimingsSummary, DeliverySummary } from "./ciDeliveryTypes";
+import type {
+  CiBucketStats,
+  CiTimingsSummary,
+  DeliveryStats,
+  DeliverySummary,
+} from "./ciDeliveryTypes";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import type { CodeHealthHistory } from "./codeHealthTypes";
 import type { EngineWorkerLedger } from "./engineWorker";
@@ -291,4 +296,155 @@ export function projectReviewsExport(summary: ReviewsSummary) {
     };
   }
   return base;
+}
+
+export function projectCodeHealthExport(history: CodeHealthHistory) {
+  return {
+    schemaVersion: history.schemaVersion,
+    generatedAt: history.generatedAt,
+    sampling: pickAllowed(history.sampling, ["days", "analysis", "footprint"]),
+    days: history.days.map((day) => ({
+      date: day.date,
+      revision: day.revision,
+      duplication: day.duplication
+        ? {
+            ...pickAllowed(day.duplication, [
+              "threshold",
+              "directories",
+              "totalLines",
+            ]),
+            top: day.duplication.top.map((t) =>
+              pickAllowed(t, ["directory", "lines"]),
+            ),
+          }
+        : null,
+      sourceShape: day.sourceShape ? { ...day.sourceShape } : null,
+      schema: { ...day.schema },
+      tests: {
+        ...pickAllowed(day.tests, [
+          "bunTestFiles",
+          "bunTestCases",
+          "rustTests",
+          "playwrightSpecs",
+          "playwrightTests",
+        ]),
+        timings: day.tests.timings ? { ...day.tests.timings } : null,
+      },
+    })),
+    analysis: history.analysis.map((sample) => ({
+      date: sample.date,
+      revision: sample.revision,
+      deslop: sample.deslop ? { ...sample.deslop } : null,
+      stateMachines: sample.stateMachines ? { ...sample.stateMachines } : null,
+      dependencies: sample.dependencies ? { ...sample.dependencies } : null,
+    })),
+    footprint: history.footprint.map((sample) => ({ ...sample })),
+  };
+}
+
+function projectCiBucket(bucket: CiBucketStats) {
+  return {
+    ...pickAllowed(bucket, [
+      "runs",
+      "success",
+      "failure",
+      "cancelled",
+      "other",
+      "reruns",
+      "rerunRate",
+      "flakyPasses",
+      "timedRuns",
+      "wallP50Ms",
+      "wallP90Ms",
+      "startLagP50Ms",
+      "startLagP90Ms",
+    ]),
+    turbo: bucket.turbo
+      ? pickAllowed(bucket.turbo, ["hit", "miss", "bypass", "hitRate"])
+      : null,
+  };
+}
+
+export function projectCiTimingsExport(summary: CiTimingsSummary) {
+  return {
+    ...pickAllowed(summary, [
+      "schemaVersion",
+      "generatedAt",
+      "repo",
+      "recentDays",
+    ]),
+    workflows: summary.workflows.map((wf) => ({
+      ...pickAllowed(wf, ["workflow", "gate", "firstRunDate", "lastRunDate"]),
+      totals: projectCiBucket(wf.totals),
+      lastToFinish: wf.lastToFinish.map((l) =>
+        pickAllowed(l, ["lane", "runs", "share"]),
+      ),
+      lastToFinishRecent: wf.lastToFinishRecent.map((l) =>
+        pickAllowed(l, ["lane", "runs", "share"]),
+      ),
+      daily: wf.daily.map((d) => ({ date: d.date, ...projectCiBucket(d) })),
+      weekly: wf.weekly.map((w) => ({ week: w.week, ...projectCiBucket(w) })),
+      streaks: wf.streaks.map((s) =>
+        pickAllowed(s, [
+          "job",
+          "runs",
+          "passes",
+          "failures",
+          "current",
+          "longest",
+          "lastConclusion",
+          "lastRunDate",
+        ]),
+      ),
+    })),
+  };
+}
+
+function projectDeliveryStats(stats: DeliveryStats) {
+  return {
+    ...pickAllowed(stats, [
+      "mergedPrs",
+      "medianLeadTimeMs",
+      "p90LeadTimeMs",
+      "medianLinesChanged",
+    ]),
+    sizes: { ...stats.sizes },
+    types: { ...stats.types },
+  };
+}
+
+export function projectDeliveryExport(summary: DeliverySummary) {
+  return {
+    ...pickAllowed(summary, [
+      "schemaVersion",
+      "generatedAt",
+      "repo",
+      "since",
+      "firstMergedDate",
+      "lastMergedDate",
+    ]),
+    sizeBuckets: summary.sizeBuckets.map((b) =>
+      pickAllowed(b, ["bucket", "minLines", "maxLines"]),
+    ),
+    totals: projectDeliveryStats(summary.totals),
+    daily: summary.daily.map((d) => ({
+      date: d.date,
+      ...projectDeliveryStats(d),
+    })),
+    weekly: summary.weekly.map((w) => ({
+      week: w.week,
+      ...projectDeliveryStats(w),
+    })),
+    traffic: summary.traffic
+      ? {
+          ...pickAllowed(summary.traffic, ["asOf", "firstDate", "lastDate"]),
+          daily: summary.traffic.daily.map((d) =>
+            pickAllowed(d, ["date", "views", "uniques"]),
+          ),
+          weekly: summary.traffic.weekly.map((w) =>
+            pickAllowed(w, ["week", "days", "views", "uniques"]),
+          ),
+        }
+      : null,
+  };
 }

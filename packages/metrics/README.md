@@ -201,9 +201,11 @@ fields against the previous checkpoint
   `data/index.json` indexing every active dataset (`epochs.json`,
   `codebase.json`, `code-health.json`, `api-surface.json`, `formal.json`,
   `rust-core.json`, `engine-worker.json`, `milestones.json`, and loaded
-  external feeds `reviews.json`, `ci-timings.json`, `delivery.json`). Local
-  paths, secrets, private repos, branch names, machine IDs, emails, and raw
-  snapshots are rejected fail-closed.
+  external feeds `reviews.json`, `ci-timings.json`, `delivery.json`). Every
+  dataset passes closed-schema loading and explicit allowlist field projection,
+  and `assertPublicExportSafe` fails closed on forbidden keys (`branch`,
+  `machineId`, `hostname`, `email`, `secret`, `token`, `rawSnapshot`, etc.) and
+  leaked local path, email, or secret token patterns.
 - **Self-hosted SVG badges** (`/badges/*.svg`): accessible flat shields-style
   badges built by [`src/badges.ts`](src/badges.ts) for `endpoints.svg`,
   `tla-models.svg`, `lean-theorems.svg`, `engine-wasm.svg`, `ci-p50.svg`, and

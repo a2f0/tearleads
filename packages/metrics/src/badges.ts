@@ -3,10 +3,11 @@
  * metrics.tearleads.com. Pure, accessible, zero external requests.
  */
 
+import { pickPrimaryWorkflow } from "./ciDeliveryView";
 import { latestEngineWasmAsset } from "./engineWorkerView";
 import { formatSpan } from "./reviewsViewParts";
 import type { MetricsDatasets } from "./staticExportMappers";
-import { escapeHtml, formatNumber } from "./web";
+import { escapeHtml, formatBinaryBytes, formatNumber } from "./web";
 
 const BADGE_LABEL_BG = "#333333";
 const BADGE_ACCENT = "#1f8a4c";
@@ -28,12 +29,6 @@ function estimateTextWidth(text: string): number {
     else width += 6.2;
   }
   return Math.ceil(width);
-}
-
-function formatMiB(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${formatNumber(bytes)} B`;
 }
 
 /** Render one accessible flat shields-style SVG badge. */
@@ -92,10 +87,9 @@ export function renderAllBadges(
   const engineAsset = input.engineWorker
     ? latestEngineWasmAsset(input.engineWorker)
     : null;
-  const primaryCi =
-    input.ciTimings?.workflows.find((wf) => wf.workflow === "ci.yml") ??
-    input.ciTimings?.workflows.find((wf) => wf.totals.runs > 0) ??
-    input.ciTimings?.workflows[0];
+  const primaryCi = input.ciTimings
+    ? pickPrimaryWorkflow(input.ciTimings)
+    : undefined;
   const ciP50 = primaryCi?.totals.wallP50Ms ?? null;
 
   const endpointsVal = latestApi ? formatNumber(latestApi.endpoints) : "n/a";
@@ -105,7 +99,9 @@ export function renderAllBadges(
   const leanVal = latestFormal
     ? formatNumber(latestFormal.lean.theorems + latestFormal.lean.lemmas)
     : "n/a";
-  const wasmVal = engineAsset ? formatMiB(engineAsset.gzipBytes) : "n/a";
+  const wasmVal = engineAsset
+    ? formatBinaryBytes(engineAsset.gzipBytes)
+    : "n/a";
   const ciVal = ciP50 !== null ? formatSpan(ciP50) : "n/a";
   const reviewVal = input.reviews
     ? formatNumber(input.reviews.totals.runs)

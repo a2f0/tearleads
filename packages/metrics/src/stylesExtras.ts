@@ -21,7 +21,7 @@ export function renderExtraStyles(): string {
 .pulse-fresh{font-family:${FONT_MONO};font-size:10.5px;color:var(--ink-3)}
 .pulse-stale{font-size:10.5px}
 .ts-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:12px}
-.ts-toolbar[hidden]{display:none}
+.ts-toolbar[hidden],#tab-epochs:checked~.shell .ts-toolbar,#tab-core:checked~.shell .ts-toolbar,#tab-reviews:checked~.shell .ts-toolbar{display:none}
 .ts-group{display:inline-flex;align-items:center;gap:4px}
 .ts-label{font-weight:600;color:var(--ink-2);margin-right:4px}
 .ts-btn{padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink-2);font:12px/1.3 ${FONT_MONO};cursor:pointer}

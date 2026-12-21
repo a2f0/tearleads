@@ -6,20 +6,18 @@
 
 import { type ApiSurfaceHistory, resolveApiSurfaceDays } from "./apiSurface";
 import { splitEndpoint } from "./apiSurfaceLogic";
-import type {
-  CiBucketStats,
-  CiTimingsSummary,
-  CiWorkflowSummary,
-  DeliverySummary,
-} from "./ciDeliveryTypes";
+import type { CiTimingsSummary, DeliverySummary } from "./ciDeliveryTypes";
+import { pickPrimaryWorkflow, pickTimeBuckets } from "./ciDeliveryView";
 import type { CodeHealthHistory } from "./codeHealthTypes";
 import type { FormalVerificationHistory } from "./formalVerification";
+import { fromFirstFormalDay } from "./formalVerificationView";
 
 export interface StaticTimeSeriesChartData {
   readonly dates: readonly string[];
   readonly primary: readonly number[];
   readonly secondary?: readonly number[];
   readonly unit: string;
+  readonly cadence?: "daily" | "weekly";
 }
 
 export interface TimeSeriesPayloadInput {
@@ -160,15 +158,7 @@ function addFormalSeries(
   formal: FormalVerificationHistory,
 ): void {
   if (formal.days.length === 0) return;
-  const firstFormal = formal.days.findIndex((day) =>
-    [
-      ...Object.values(day.tla),
-      ...Object.values(day.lean),
-      ...Object.values(day.rust),
-    ].some((v) => v > 0),
-  );
-  const charted =
-    firstFormal === -1 ? formal.days : formal.days.slice(firstFormal);
+  const charted = fromFirstFormalDay(formal.days);
   charts["formal-chart-tlc"] = {
     dates: charted.map((d) => d.date),
     primary: charted.map((d) => d.tla.modelCheckSeconds),
@@ -177,29 +167,14 @@ function addFormalSeries(
   };
 }
 
-function ciBucketsOf(wf: CiWorkflowSummary): readonly {
-  readonly date: string;
-  readonly stats: CiBucketStats;
-}[] {
-  if (wf.daily.length > 45 && wf.weekly.length >= 2) {
-    return wf.weekly.map((w) => ({ date: w.week, stats: w }));
-  }
-  if (wf.daily.length > 0) {
-    return wf.daily.map((d) => ({ date: d.date, stats: d }));
-  }
-  return wf.weekly.map((w) => ({ date: w.week, stats: w }));
-}
-
 function addCiSeries(
   charts: Record<string, StaticTimeSeriesChartData>,
   ciTimings: CiTimingsSummary,
 ): void {
-  const primary =
-    ciTimings.workflows.find((wf) => wf.workflow === "ci.yml") ??
-    ciTimings.workflows.find((wf) => wf.totals.runs > 0) ??
-    ciTimings.workflows[0];
+  const primary = pickPrimaryWorkflow(ciTimings);
   if (!primary) return;
-  const entries = ciBucketsOf(primary);
+  const { cadence: rawCadence, entries } = pickTimeBuckets(primary);
+  const cadence = rawCadence === "Weekly" ? "weekly" : "daily";
   const timed = entries.filter((e) => e.stats.wallP50Ms !== null);
   if (timed.length > 0) {
     charts["ci-chart-wall-clock"] = {
@@ -207,12 +182,14 @@ function addCiSeries(
       primary: timed.map((e) => roundScaled(e.stats.wallP50Ms, 60_000)),
       secondary: timed.map((e) => roundScaled(e.stats.wallP90Ms, 60_000)),
       unit: "min",
+      cadence,
     };
     charts["ci-chart-start-lag"] = {
       dates: timed.map((e) => e.date),
       primary: timed.map((e) => roundScaled(e.stats.startLagP50Ms, 1_000)),
       secondary: timed.map((e) => roundScaled(e.stats.startLagP90Ms, 1_000)),
       unit: "s",
+      cadence,
     };
   }
   const nonEmpty = entries.filter((e) => e.stats.runs > 0);
@@ -226,6 +203,7 @@ function addCiSeries(
       ),
       secondary: nonEmpty.map((e) => e.stats.flakyPasses),
       unit: "% / runs",
+      cadence,
     };
   }
 }
@@ -234,15 +212,17 @@ function addDeliverySeries(
   charts: Record<string, StaticTimeSeriesChartData>,
   delivery: DeliverySummary,
 ): void {
-  const buckets =
-    delivery.weekly.length > 0
-      ? delivery.weekly.map((w) => ({ date: w.week, stats: w }))
-      : delivery.daily.map((d) => ({ date: d.date, stats: d }));
+  const useWeekly = delivery.weekly.length > 0;
+  const cadence = useWeekly ? "weekly" : "daily";
+  const buckets = useWeekly
+    ? delivery.weekly.map((w) => ({ date: w.week, stats: w }))
+    : delivery.daily.map((d) => ({ date: d.date, stats: d }));
   if (buckets.length > 0) {
     charts["delivery-chart-prs"] = {
       dates: buckets.map((b) => b.date),
       primary: buckets.map((b) => b.stats.mergedPrs),
       unit: "PRs",
+      cadence,
     };
     charts["delivery-chart-lead-time"] = {
       dates: buckets.map((b) => b.date),
@@ -251,6 +231,7 @@ function addDeliverySeries(
       ),
       secondary: buckets.map((b) => roundScaled(b.stats.p90LeadTimeMs, 60_000)),
       unit: "min",
+      cadence,
     };
   }
   if (delivery.traffic && delivery.traffic.daily.length > 0) {

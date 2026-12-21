@@ -309,18 +309,14 @@ export function buildCheckpointComparePayload(
       label,
       unit,
     })),
-    checkpoints: checkpoints.map(
-      ({ key, epoch, shortName, label, values, ...rest }) => ({
-        key,
-        epoch,
-        shortName,
-        label,
-        values,
-        wireWaste: Object.fromEntries(
-          readWireWaste({ key, epoch, shortName, label, values, ...rest }),
-        ),
-      }),
-    ),
+    checkpoints: checkpoints.map((cp) => ({
+      key: cp.key,
+      epoch: cp.epoch,
+      shortName: cp.shortName,
+      label: cp.label,
+      values: cp.values,
+      wireWaste: Object.fromEntries(readWireWaste(cp)),
+    })),
   };
 }
 

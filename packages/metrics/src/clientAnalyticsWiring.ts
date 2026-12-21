@@ -37,7 +37,7 @@ export function timeSeriesSvgHelperWiring(): string {
     }
   };
 
-  const applyDualSvgSeries = (svgId, dates, primary, secondary, unit) => {
+  const applyDualSvgSeries = (svgId, dates, primary, secondary, unit, cadence) => {
     const svg = document.getElementById(svgId);
     if (!svg || dates.length === 0) return;
     const width = 760, height = 210, padX = 10, padTop = 18, padBottom = 26;
@@ -49,7 +49,9 @@ export function timeSeriesSvgHelperWiring(): string {
     const visPrimary = sliceSeries(primary, range.startIndex, range.endIndex);
     const visSecondary = secondary ? sliceSeries(secondary, range.startIndex, range.endIndex) : null;
     const maDays = movingAverageWindowDays(activeMa);
-    const maFull = maDays > 0 ? computeMovingAverage(primary, maDays, dates) : null;
+    // On weekly charts, a 7-day calendar window only covers the current bucket, so skip it.
+    const effectiveMaDays = cadence === "weekly" && maDays === 7 ? 0 : maDays;
+    const maFull = effectiveMaDays > 0 ? computeMovingAverage(primary, effectiveMaDays, dates) : null;
     const visMa = maFull ? sliceSeries(maFull, range.startIndex, range.endIndex) : null;
 
     const maxVal = Math.max(1, ...visPrimary, ...(visSecondary || []), ...(visMa || [])) * 1.06;
@@ -100,7 +102,7 @@ export function timeSeriesSvgHelperWiring(): string {
         const sTxt = sv !== undefined && sLabel ? ", " + sLabel + ": " + sv.toLocaleString("en-US") + " " + unit : "";
         const mTxt = mv !== undefined ? ", " + activeMa + " MA: " + mv.toLocaleString("en-US") + " " + unit : "";
         const tip = formatShortIsoDate(d) + " — " + pLabel + ": " + pv.toLocaleString("en-US") + " " + unit + sTxt + mTxt;
-        return '<circle class="pt cb-pt" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.4" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" tabindex="' + (pos === hitIndices.length - 1 ? "0" : "-1") + '" data-day-index="' + idx + '" data-date="' + d + '" aria-label="' + tip.replaceAll('"', "&quot;") + '" />';
+        return '<circle class="pt cb-pt" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.4" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" tabindex="' + (pos === hitIndices.length - 1 ? "0" : "-1") + '" data-day-index="' + idx + '" data-date="' + escapeCompareHtml(d) + '" aria-label="' + escapeCompareHtml(tip) + '" />';
       }).join("");
     }
     repositionMilestones(svg, visDates, padX, innerW);
@@ -131,7 +133,7 @@ export function timeSeriesControlsWiring(): string {
       }
     }
     for (const [svgId, series] of Object.entries(tsCharts)) {
-      applyDualSvgSeries(svgId, series.dates, series.primary, series.secondary || null, series.unit);
+      applyDualSvgSeries(svgId, series.dates, series.primary, series.secondary || null, series.unit, series.cadence || "daily");
     }
     onTsChanged();
   };

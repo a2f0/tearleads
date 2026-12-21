@@ -7,6 +7,7 @@
 
 import type { ApiSurfaceHistory } from "./apiSurface";
 import type { CiTimingsSummary, DeliverySummary } from "./ciDeliveryTypes";
+import { pickPrimaryWorkflow } from "./ciDeliveryView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import type { CodeHealthHistory } from "./codeHealthTypes";
 import type { EngineWorkerLedger } from "./engineWorker";
@@ -22,6 +23,7 @@ import { renderSparklineSvg } from "./svgCharts";
 import { filterDatesByWindow, sliceSeries } from "./timeSeriesLogic";
 import {
   escapeHtml,
+  formatBinaryBytes,
   formatIsoDate,
   formatMetricValue,
   formatNumber,
@@ -130,11 +132,6 @@ function windowDelta(
   };
 }
 
-function formatMiBCompact(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-  return `${(bytes / 1024).toFixed(1)} KiB`;
-}
-
 function buildEpochsCard(
   epochs: EpochLedger,
   referenceIso: string,
@@ -196,7 +193,7 @@ function buildEngineCoreCard(
   return makePulseCard(
     "core",
     "Rust / WASM Core",
-    formatMiBCompact(engineGzipBytes),
+    formatBinaryBytes(engineGzipBytes),
     speedup !== undefined
       ? `engine WASM gzip · ${speedup.toFixed(2)}× crypto speedup`
       : "engine WASM gzip",
@@ -309,7 +306,7 @@ function buildCodeHealthCard(
     latest.tests.rustTests +
     latest.tests.playwrightTests;
   const headline =
-    latest.duplication !== null
+    useDup && latest.duplication !== null
       ? `${formatNumber(latest.duplication.totalLines)} dup`
       : `${formatNumber(totalTests)} tests`;
   return buildCollectorCard({
@@ -378,9 +375,7 @@ function buildCiCard(
   referenceIso: string,
 ): PulseCardSpec | null {
   if (!ciTimings && !delivery) return null;
-  const primary =
-    ciTimings?.workflows.find((wf) => wf.workflow === "ci.yml") ??
-    ciTimings?.workflows[0];
+  const primary = ciTimings ? pickPrimaryWorkflow(ciTimings) : undefined;
   const generatedAt =
     ciTimings && delivery
       ? ciTimings.generatedAt > delivery.generatedAt
@@ -394,8 +389,8 @@ function buildCiCard(
       title: "CI & Delivery",
       value: formatSpan(primary.totals.wallP50Ms),
       sub: delivery
-        ? `ci.yml p50 · ${formatNumber(delivery.totals.mergedPrs)} merged PRs`
-        : "ci.yml p50 wall clock",
+        ? `${primary.workflow} p50 · ${formatNumber(delivery.totals.mergedPrs)} merged PRs`
+        : `${primary.workflow} p50 wall clock`,
       dates: timed.map((d) => d.date),
       values: timed.map((d) => d.wallP50Ms ?? 0),
       generatedAt,

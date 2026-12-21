@@ -9,7 +9,10 @@ import type { UnifiedMilestone } from "./milestones";
 import {
   type MetricsDatasets,
   projectApiSurfaceExport,
+  projectCiTimingsExport,
   projectCodebaseExport,
+  projectCodeHealthExport,
+  projectDeliveryExport,
   projectEngineWorkerExport,
   projectEpochsExport,
   projectFormalExport,
@@ -128,7 +131,7 @@ function collectOptionalExports(input: StaticExportInput): ExportTuple[] {
       "code-health",
       input.codeHealth.generatedAt,
       input.codeHealth.days.length,
-      input.codeHealth,
+      projectCodeHealthExport(input.codeHealth),
     ]);
   }
   if (input.formal) {
@@ -160,7 +163,7 @@ function collectOptionalExports(input: StaticExportInput): ExportTuple[] {
       "ci-timings",
       input.ciTimings.generatedAt,
       input.ciTimings.workflows.length,
-      input.ciTimings,
+      projectCiTimingsExport(input.ciTimings),
     ]);
   }
   if (input.delivery) {
@@ -168,7 +171,7 @@ function collectOptionalExports(input: StaticExportInput): ExportTuple[] {
       "delivery",
       input.delivery.generatedAt,
       input.delivery.totals.mergedPrs,
-      input.delivery,
+      projectDeliveryExport(input.delivery),
     ]);
   }
   return list;

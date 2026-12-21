@@ -324,7 +324,7 @@ export function renderMilestoneMarkersSvg(
   const minLabelGapPx = 54;
   let lastLabelX = Number.NEGATIVE_INFINITY;
 
-  const nodes = projected.map((group) => {
+  const nodes = projected.map((group, idx) => {
     const x = padLeft + group.fraction * innerW;
     const xStr = x.toFixed(1);
     const tip = formatMilestoneTooltip(group);
@@ -338,11 +338,12 @@ export function renderMilestoneMarkersSvg(
     const labelNode = showLabel
       ? `<text class="svg-ms-tag" x="${(x + 3).toFixed(1)}" y="${(padTop + 10).toFixed(1)}">${escapeHtml(labelText)}</text>`
       : "";
+    const tabIndex = idx === projected.length - 1 ? "0" : "-1";
     return [
       `<g class="ms-marker" data-ms-date="${escapeHtml(group.date)}" data-ms-ids="${escapeHtml(ids)}">`,
       `<line class="ms-line" x1="${xStr}" y1="${padTop}" x2="${xStr}" y2="${botY}" stroke="var(--line-strong)" stroke-opacity="0.55" stroke-dasharray="2 3" />`,
       labelNode,
-      `<circle class="pt ms-pt" cx="${xStr}" cy="${(padTop + 3).toFixed(1)}" r="2.8" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.2" tabindex="-1" data-ms-date="${escapeHtml(group.date)}" aria-label="${escapeHtml(tip)}" />`,
+      `<circle class="pt ms-pt" cx="${xStr}" cy="${(padTop + 3).toFixed(1)}" r="2.8" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.2" tabindex="${tabIndex}" data-ms-date="${escapeHtml(group.date)}" aria-label="${escapeHtml(tip)}" />`,
       `</g>`,
     ].join("");
   });

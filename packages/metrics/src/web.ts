@@ -53,6 +53,13 @@ function formatBytes(bytes: number): string {
   return `${formatNumber(bytes)} B`;
 }
 
+/** Format byte sizes using binary units (`MiB` / `KiB` / `B`) for WASM assets. */
+export function formatBinaryBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${formatNumber(bytes)} B`;
+}
+
 function formatDurationMs(ms: number): string {
   if (Math.abs(ms) >= 1_000) return `${(ms / 1_000).toFixed(2)} s`;
   return `${formatNumber(Number(ms.toFixed(1)))} ms`;
