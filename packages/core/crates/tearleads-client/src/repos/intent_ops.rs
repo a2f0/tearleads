@@ -471,7 +471,8 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
         let is_blocked_or_held = !matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
             || matches!(intent.hold, LocalIntentHold::Held { ref kind, .. } if kind != "awaiting_parent_listing")
             || intent.failure_code.is_some()
-            || intent.last_error.is_some();
+            || intent.last_error.is_some()
+            || super::typed_places::has_held_place(tx, "container-metadata", container_id, "")?;
         if !is_blocked_or_held {
             return Err(RepoError::InvalidInput(format!(
                 "container '{container_id}' create intent is not blocked or errored"
@@ -483,15 +484,14 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
         } else {
             r#"DELETE FROM "local_intents" WHERE lane = 'container.create' AND subject_id = ?1"#
         };
-        let cleanup = [
+        for sql in [
             r#"DELETE FROM "document_history_updates" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "document_history_checkpoints" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "document_typed_places" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             r#"DELETE FROM "documents" WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
             delete_intents_sql,
             r#"DELETE FROM "containers" WHERE id = ?1"#,
-        ];
-        for sql in cleanup {
+        ] {
             let _ = exec_sql(tx, sql, vec![SqlValue::Text(container_id.to_owned())])?;
         }
         let _ = delete_container_search_entry(tx, container_id)?;

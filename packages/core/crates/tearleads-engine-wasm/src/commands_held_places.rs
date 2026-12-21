@@ -48,15 +48,16 @@ fn container_display_name<H: EngineHostCallbacks>(
         .unwrap_or_default())
 }
 
-/// Annotates queued updates, pending attachments, and placement intents whose
-/// unsent work is waiting on a verified signed folder path, and returns each
-/// active held place with resolved local folder names (outermost first).
+/// Annotates queued updates, pending attachments, and placement/container intents
+/// whose unsent work is waiting on a verified signed folder path, returning each
+/// active held place plus the count of held local-only items not represented by
+/// any update, attachment, or intent row.
 pub(crate) fn name_held_places<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     updates: &mut [QueuedUpdateRow],
     attachments: &mut [PendingAttachmentRow],
     intents: &mut [LocalIntentRecord],
-) -> Result<Vec<PendingHeldPlace>, (&'static str, String)> {
+) -> Result<(Vec<PendingHeldPlace>, usize), (&'static str, String)> {
     let found = storage
         .exec(&SqlQuery {
             sql: "SELECT t.app_kind,t.local_id,t.held_path,d.document_id,(d.local_id IS NOT NULL AND d.document_id IS NULL) lo FROM document_typed_places t LEFT JOIN documents d ON d.app_kind=t.app_kind AND d.local_id=t.local_id WHERE t.held_path IS NOT NULL AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
@@ -64,10 +65,11 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
         })
         .map_err(crate::cmd_errors::repo_err)?;
     if found.rows.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let code = SyncRefusalCode::FolderPlaceChanged.as_str();
     let mut infos = Vec::new();
+    let mut held_only_count = 0_usize;
     for row in &found.rows {
         let (Some(app_kind), Some(local_id), Some(held_path)) = (
             sql_str(row, "app_kind"),
@@ -77,10 +79,11 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
             continue;
         };
         let doc_id = sql_str(row, "document_id");
-        let mut active = sql_u64(row, "lo") != 0;
+        let is_local_only = sql_u64(row, "lo") != 0;
+        let mut has_row = false;
         for u in updates.iter_mut() {
             if u.app_kind == app_kind && u.local_id == local_id {
-                active = true;
+                has_row = true;
                 if u.sync_failure_code.is_none() && u.sync_failure_message.is_none() {
                     u.sync_failure_code = Some(code.to_owned());
                 }
@@ -89,7 +92,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
         if app_kind == DOCUMENTS_APP_KIND {
             for a in attachments.iter_mut() {
                 if a.local_id == local_id {
-                    active = true;
+                    has_row = true;
                     if a.sync_failure_code.is_none() && !a.document_has_sync_failure {
                         a.sync_failure_code = Some(code.to_owned());
                     }
@@ -97,7 +100,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
             }
         }
         for intent in intents.iter_mut() {
-            let matches = if app_kind == DOCUMENTS_APP_KIND {
+            let intent_matches = if app_kind == DOCUMENTS_APP_KIND {
                 intent.lane == LocalIntentLane::DocumentPlacement
                     && match intent.local_id.as_deref() {
                         Some(lid) => lid == local_id,
@@ -111,11 +114,11 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
                     )
                     && intent.subject_id == local_id
             };
-            if matches {
+            if intent_matches {
                 if app_kind == DOCUMENTS_APP_KIND && intent.local_id.is_none() {
                     intent.local_id = Some(local_id.clone());
                 }
-                active = true;
+                has_row = true;
                 if matches!(
                     intent.sync_status,
                     LocalIntentSyncStatus::Pending | LocalIntentSyncStatus::Blocked
@@ -126,8 +129,11 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
                 }
             }
         }
-        if !active {
+        if !has_row && !is_local_only {
             continue;
+        }
+        if !has_row {
+            held_only_count += 1;
         }
         let mut container_ids = Vec::new();
         let mut container_names = Vec::new();
@@ -146,7 +152,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
             container_names,
         });
     }
-    Ok(infos)
+    Ok((infos, held_only_count))
 }
 
 /// Confirms the verified signed place `held_path` that the user was shown for

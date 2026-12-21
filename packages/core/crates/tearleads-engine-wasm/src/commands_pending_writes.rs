@@ -134,7 +134,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     let mut pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
     let mut local_intents =
         list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
-    let held_places = name_held_places(
+    let (held_places, held_only_count) = name_held_places(
         &mut storage,
         &mut queued_updates,
         &mut pending_attachments,
@@ -159,12 +159,12 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     let retained_recovery_folder_ids = query_recovery_folder_ids(&mut storage, lim_i64)?;
     let retained_recovery_folder_count =
         crate::commands_projection::count_recovery_folders(host, None)?;
-
     let total_count = queued_updates_total
         + pending_attachments_total
         + local_intents_total
         + orphaned_document_count
-        + retained_recovery_folder_count;
+        + retained_recovery_folder_count
+        + held_only_count;
 
     Ok(PendingWritesCoreResult {
         queued_updates,

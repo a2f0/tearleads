@@ -42,11 +42,11 @@ const CHOOSE_FOLDERS_PARTS: &[&str] = &[
 ];
 
 const CHOOSE_FOLDER_PLACE_PARTS: &[&str] = &[
-    "UPDATE document_typed_places SET held_path=NULL,path=coalesce(substr(path,1,instr('/'||path,'/'||?1||'/')-1)||(WITH RECURSIVE own(k,l,i) AS (SELECT '','',?1),",
+    "UPDATE document_typed_places SET held_path=NULL,path=coalesce(substr(path,1,max(0,instr('/'||path,'/'||?1||'/')-1))||(WITH RECURSIVE own(k,l,i) AS (SELECT '','',?1),",
     SHOWN_PLACES_CTE,
     "p",
     SHOWN_PLACES_TAIL,
-    "),'') WHERE instr('/'||path,'/'||?1||'/')>0",
+    "),'') WHERE instr('/'||path,'/'||?1||'/')>0 OR (app_kind='container-metadata' AND local_id=?1 AND container_id=?1)",
 ];
 
 #[inline(never)]

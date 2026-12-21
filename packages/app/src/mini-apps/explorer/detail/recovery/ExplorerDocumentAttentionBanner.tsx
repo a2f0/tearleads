@@ -2,7 +2,7 @@ import type {
   ContainerDocumentObjectSyncState,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { useReducer } from "react";
+import { useEffect, useReducer } from "react";
 import {
   MiniAppButton,
   MiniAppNoticeBanner,
@@ -81,6 +81,8 @@ function runDocumentBannerAction(
   }
 }
 
+const EMPTY_BANNER_ACTIONS: ReadonlyArray<DocumentBannerActionId> = [];
+
 function useBannerConfirmDialogState(params: {
   banner: DocumentAttentionBanner | null;
   controls?: ExplorerDocumentBannerControls | undefined;
@@ -92,17 +94,25 @@ function useBannerConfirmDialogState(params: {
     transitionBannerConfirmDialog,
     INITIAL_BANNER_CONFIRM_DIALOG_STATE,
   );
-  const reconcileEvent = {
-    actions: banner?.actions ?? [],
+  const actions = banner?.actions ?? EMPTY_BANNER_ACTIONS;
+  const hasControls = Boolean(controls);
+  const heldPath = heldPlace?.heldPath ?? null;
+  const effective = transitionBannerConfirmDialog(dialog, {
+    actions,
     documentId,
-    hasControls: Boolean(controls),
-    heldPath: heldPlace?.heldPath ?? null,
-    type: "reconcile" as const,
-  };
-  const effective = transitionBannerConfirmDialog(dialog, reconcileEvent);
-  if (effective !== dialog) {
-    dispatch(reconcileEvent);
-  }
+    hasControls,
+    heldPath,
+    type: "reconcile",
+  });
+  useEffect(() => {
+    dispatch({
+      actions,
+      documentId,
+      hasControls,
+      heldPath,
+      type: "reconcile",
+    });
+  }, [actions, documentId, hasControls, heldPath]);
   return { dialog: effective, dispatch };
 }
 

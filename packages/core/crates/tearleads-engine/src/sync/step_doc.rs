@@ -380,10 +380,10 @@ impl DocumentSyncStepMachine {
                 deps.env.now_iso,
             )?;
         }
-        if has_queued_local
-            && let Some(ref proj) = held
+        if let Some(ref proj) = held
             && cached_doc_place_needs_refresh(
                 self.outgoing,
+                has_queued_local,
                 deps.exec,
                 deps.storage,
                 &self.app_kind,
@@ -398,16 +398,17 @@ impl DocumentSyncStepMachine {
             self.doc_projection = Some(proj);
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
         } else {
-            let extra = std::mem::take(&mut self.extra_prefetch_doc_ids);
-            let extra_meta = std::mem::take(&mut self.extra_prefetch_meta_containers);
             let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
                 FetchVerifiedProjectionStep::container_metadata_batch(
                     self.local_id.clone(),
                     self.document_id.clone(),
-                    extra_meta,
+                    std::mem::take(&mut self.extra_prefetch_meta_containers),
                 )
             } else {
-                FetchVerifiedProjectionStep::document_batch(self.document_id.clone(), extra)
+                FetchVerifiedProjectionStep::document_batch(
+                    self.document_id.clone(),
+                    std::mem::take(&mut self.extra_prefetch_doc_ids),
+                )
             };
             self.phase = DocSyncPhase::FetchInitialProjection(Box::new(step));
         }

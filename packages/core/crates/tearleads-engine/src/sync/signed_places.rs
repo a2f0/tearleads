@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::typed_places::{
     push_json_escaped, waits_for_place, would_wait_for_place,
@@ -258,11 +259,13 @@ pub(super) fn outgoing_for_place<S: StoragePort + ?Sized>(
 }
 
 /// Checks whether a cached document/attachment projection would hold unsent
-/// work (only when not already held by a move), without mutating `document_typed_places`.
+/// work (only when not already held by a move and the doc has queued edits or
+/// pending attachments), without mutating `document_typed_places`.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cached_doc_place_needs_refresh<S: StoragePort + ?Sized>(
     outgoing: OutgoingWrites,
+    has_queued_edits: bool,
     exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
     app_kind: &str,
@@ -272,6 +275,11 @@ pub(super) fn cached_doc_place_needs_refresh<S: StoragePort + ?Sized>(
 ) -> Result<bool, SyncError> {
     if outgoing_after_moves(outgoing, storage, app_kind, local_id, document_id)?
         != OutgoingWrites::Send
+    {
+        return Ok(false);
+    }
+    if !has_queued_edits
+        && (app_kind != DOCUMENTS || list_pending_attachments(storage, local_id)?.is_empty())
     {
         return Ok(false);
     }

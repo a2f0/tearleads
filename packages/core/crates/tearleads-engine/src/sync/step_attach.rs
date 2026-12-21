@@ -197,16 +197,16 @@ impl AttachmentSyncStepMachine {
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?
         {
-            let needs_fresh = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty()
-                && cached_doc_place_needs_refresh(
-                    self.outgoing,
-                    deps.exec,
-                    deps.storage,
-                    &app_kind,
-                    &self.local_id,
-                    &self.document_id,
-                    &proj,
-                )?;
+            let needs_fresh = cached_doc_place_needs_refresh(
+                self.outgoing,
+                false,
+                deps.exec,
+                deps.storage,
+                &app_kind,
+                &self.local_id,
+                &self.document_id,
+                &proj,
+            )?;
             if !needs_fresh {
                 self.enter_with_projection(deps, proj, true)?;
                 return Ok(None);

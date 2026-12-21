@@ -9,7 +9,8 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{
-    AbandonContainerMoveInput, abandon_container_move_intent_cas, new_container_move_intent,
+    AbandonContainerMoveInput, abandon_container_move_intent_cas,
+    discard_blocked_local_container_create, new_container_move_intent,
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, upsert_local_intent};
 use tearleads_client::repos::typed_places::{
@@ -400,4 +401,73 @@ fn unsigned_discovery_quarantine_preserves_signed_places_for_remaining_children(
     keep_typed_places(&mut conn, DOCS, "note-q").unwrap();
     let moved_shared = signed_entry("child", "child/mid/shared//", &["user:alice", "user:bob"]);
     assert!(waits_for_place(&mut conn, DOCS, "note-q", &moved_shared, "alice").unwrap());
+}
+
+#[test]
+fn held_local_folder_create_can_be_discarded_and_moved_out_of_empty_path() {
+    let mut conn = open_with_folders(&[("root", None), ("sub", Some("root"))]);
+    // Put a synthetic empty-path held row on `sub`'s container-metadata entry (e.g. after cycle).
+    let held_shared = signed_entry("sub", "sub/plans/shared//", &["user:alice", "user:bob"]);
+    assert!(
+        waits_for_place(
+            &mut conn,
+            "container-metadata",
+            "sub",
+            &held_shared,
+            "alice"
+        )
+        .unwrap()
+    );
+    assert!(has_held_place(&mut conn, "container-metadata", "sub", "").unwrap());
+
+    // Major #2: moving `sub` under `root` must clear its stale `held_path` and rebuild `path`.
+    choose_folder_place(&mut conn, "sub").unwrap();
+    assert!(!has_held_place(&mut conn, "container-metadata", "sub", "").unwrap());
+    let under_root = signed_entry("sub", "sub/root//", &["user:alice", "user:bob"]);
+    assert!(
+        !waits_for_place(&mut conn, "container-metadata", "sub", &under_root, "alice").unwrap()
+    );
+
+    // Major #1: a local-only folder held ONLY via `document_typed_places.held_path` must be
+    // discardable via `discard_blocked_local_container_create`, cleaning up `document_typed_places`.
+    let mut local_ctr = sample_container("new-dir", Some("root"), "admin", false);
+    local_ctr.server_created_at = None;
+    local_ctr.metadata_document_id = None;
+    upsert_container(&mut conn, &local_ctr).unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &LocalIntentRecord {
+            lane: LocalIntentLane::ContainerCreate,
+            intent_type: "container.create".to_owned(),
+            local_id: None,
+            source_container_id: None,
+            ..new_container_move_intent(
+                "create-1".to_owned(),
+                "new-dir",
+                "root",
+                String::new(),
+                false,
+                NOW.to_owned(),
+                NOW,
+            )
+        },
+    )
+    .unwrap();
+    let held_create = signed_entry(
+        "new-dir",
+        "new-dir/plans/shared//",
+        &["user:alice", "user:bob"],
+    );
+    assert!(
+        waits_for_place(
+            &mut conn,
+            "container-metadata",
+            "new-dir",
+            &held_create,
+            "alice"
+        )
+        .unwrap()
+    );
+    assert!(discard_blocked_local_container_create(&mut conn, "new-dir").unwrap());
+    assert!(!has_held_place(&mut conn, "container-metadata", "new-dir", "").unwrap());
 }
