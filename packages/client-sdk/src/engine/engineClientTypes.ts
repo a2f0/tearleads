@@ -95,6 +95,12 @@ export interface EngineClient {
    */
   onEngineRestart?(listener: () => void): () => void;
   onHttpMetric?(listener: (event: EngineHttpMetricEvent) => void): () => void;
+  /**
+   * The API refused a request because the named organization's billing blocks
+   * sync. Every refusal is reported, so the same organization comes up again
+   * each time the engine retries.
+   */
+  onPaymentRequired?(listener: (organizationId: string) => void): () => void;
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void;
   onSyncError(listener: (message: string) => void): () => void;
   onSyncTrace?(listener: (message: string) => void): () => void;

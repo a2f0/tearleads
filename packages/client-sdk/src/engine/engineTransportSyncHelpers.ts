@@ -38,6 +38,10 @@ export function createTransportSyncRunner(
         }
         pushHub.emitInvalidation(sliceKeys);
       },
+      onPaymentRequired: (organizationId) => {
+        syncNetwork.onPaymentRequired?.(organizationId);
+        pushHub.emitPaymentRequired(organizationId);
+      },
       onSyncError: (error) => {
         syncNetwork.onSyncError?.(error);
         pushHub.emitSyncError(error.message);

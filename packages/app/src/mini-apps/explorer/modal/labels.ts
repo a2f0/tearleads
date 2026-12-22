@@ -17,6 +17,15 @@ const EXPLORER_MODAL_FAILURES: Record<ExplorerModalState["mode"], string> = {
   "share-peer": "Failed to share container with peer",
 };
 
+// Why confirming a deletion deletes nothing: the folder, or the user's access to
+// it, can change while the dialog is open.
+export const EXPLORER_DELETION_REFUSALS = {
+  cannotEmptyTrash:
+    "You can no longer empty this Trash, so nothing was deleted.",
+  noPermission: "You no longer have permission to delete this folder.",
+  notInTrash: "This folder is no longer in Trash, so nothing was deleted.",
+} as const;
+
 export function getExplorerModalError(
   mode: ExplorerModalState["mode"],
   error?: unknown,

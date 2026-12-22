@@ -11,7 +11,8 @@ use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, ParkCancelledMoveForParentCas, abandon_container_move_intent_cas,
     delete_local_intent_cas, park_cancelled_container_move_for_parent_cas,
 };
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalSyncNoticeRecord};
+use tearleads_client::repos::local_sync_notices::record_local_sync_notice;
 use tearleads_client::repos::run_in_savepoint;
 
 use super::SyncError;
@@ -158,12 +159,14 @@ fn collect_local_crawl_ancestors<S: StoragePort + ?Sized>(
 /// `projection`. When the local tree cannot accept that parent yet (missing
 /// parent or local hierarchy conflict), parks `intent` under `CANCELLED_HOLD_KIND`
 /// so writes stay held and returns `ParentCrawlNeeded` for the locally held
-/// ancestors in `projection["path"]` (or root when none are held).
+/// ancestors in `projection["path"]` (or root when none are held). `notice`
+/// tells the user why, unless the intent has changed meanwhile.
 pub(super) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
     projection: &Value,
     settled_outcome: ContainerMoveReplayOutcome,
+    notice: Option<&LocalSyncNoticeRecord>,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
     if let Some(parent_id) = read_projection_leaf(projection)?.parent_id {
@@ -172,7 +175,7 @@ pub(super) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
             expected_id: Some(&intent.id),
             expected_updated_at: Some(&intent.updated_at),
             previous_parent_id: parent_id,
-            notice: None,
+            notice,
             user_chose_place: false,
             now_iso,
         };
@@ -181,18 +184,22 @@ pub(super) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
             Err(RepoError::InvalidInput(why)) => {
                 let code =
                     classify_reparent_block_code(storage, &intent.subject_id, parent_id, &why)?;
-                let _ = park_cancelled_container_move_for_parent_cas(
-                    storage,
-                    &ParkCancelledMoveForParentCas {
-                        subject_id: &intent.subject_id,
-                        expected_id: &intent.id,
-                        expected_updated_at: &intent.updated_at,
-                        server_parent_id: parent_id,
-                        failure_code: code,
-                        last_error: &why,
-                        now_iso,
-                    },
-                )?;
+                let park = ParkCancelledMoveForParentCas {
+                    subject_id: &intent.subject_id,
+                    expected_id: &intent.id,
+                    expected_updated_at: &intent.updated_at,
+                    server_parent_id: parent_id,
+                    failure_code: code,
+                    last_error: &why,
+                    now_iso,
+                };
+                run_in_savepoint(storage, "park_cancelled_move", |tx| {
+                    let parked = park_cancelled_container_move_for_parent_cas(tx, &park)?;
+                    if parked && let Some(notice) = notice {
+                        record_local_sync_notice(tx, notice)?;
+                    }
+                    Ok::<_, RepoError>(())
+                })?;
                 let parent_container_ids =
                     collect_local_crawl_ancestors(storage, projection, &intent.subject_id)?;
                 return Ok(ContainerMoveReplayOutcome::ParentCrawlNeeded {
@@ -210,6 +217,19 @@ pub(super) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
         &intent.updated_at,
     )?;
     Ok(settled_outcome)
+}
+
+/// Shows the folder where somebody else has moved it, and drops the older move.
+pub(super) fn drop_superseded_move<S: StoragePort + ?Sized>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    projection: &Value,
+    now_iso: &str,
+) -> Result<ContainerMoveReplayOutcome, SyncError> {
+    exec.clear_prefetched_doc_caches();
+    let outcome = ContainerMoveReplayOutcome::Superseded;
+    abandon_or_park_for_verified_parent(storage, intent, projection, outcome, None, now_iso)
 }
 
 /// Reads the signed path of a folder whose move was cancelled, and shows the
@@ -245,6 +265,7 @@ where
         intent,
         &projection,
         ContainerMoveReplayOutcome::Settled,
+        None,
         now_iso,
     )
 }

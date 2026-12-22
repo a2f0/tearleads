@@ -212,6 +212,31 @@ impl World {
         let _ = self.server.folders.insert(folder.to_owned(), batch);
     }
 
+    /// Serves `folders`, the first one made in the root and each other one in the one before it.
+    pub(crate) fn serve_in_each_other(&mut self, folders: &[&str]) {
+        let rng = &mut HostRng::new(&self.host);
+        let mut made: Vec<ContainerFixture> = Vec::new();
+        for (at, folder) in folders.iter().enumerate() {
+            let within = match at.checked_sub(1) {
+                Some(above) => (folders[above], &made[above]),
+                None => (ROOT_ID, &self.root),
+            };
+            let next = build_container_fixture_impl(
+                rng,
+                ORG_ID,
+                folder,
+                Some(within),
+                None,
+                &self.actor,
+                None,
+            );
+            made.push(next);
+            let path: Vec<_> = [&self.root].into_iter().chain(&made).collect();
+            let batch = projection_batch(ORG_ID, &path);
+            let _ = self.server.folders.insert((*folder).to_owned(), batch);
+        }
+    }
+
     /// Persists a root watermark so the next root crawl pairs an `idsOnly` sweep.
     pub(crate) fn save_root_watermark(&mut self) {
         let mut storage = HostStoragePort::new(&self.host);
@@ -254,8 +279,12 @@ impl World {
 
     /// Lists the root folder again, with `items` changed since the last time.
     pub(crate) fn list(&mut self, items: Vec<Value>) -> Vec<String> {
+        self.list_in(ROOT_ID, items)
+    }
+
+    pub(crate) fn list_in(&mut self, parent: &str, items: Vec<Value>) -> Vec<String> {
         self.server.listed = items;
-        let _ = self.call("syncRequestCrawl", &json!({ "parentId": ROOT_ID }));
+        let _ = self.call("syncRequestCrawl", &json!({ "parentId": parent }));
         let moves = self.run();
         assert!(self.server.listed.is_empty(), "the listing was asked for");
         moves

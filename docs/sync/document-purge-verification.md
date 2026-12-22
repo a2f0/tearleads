@@ -107,7 +107,10 @@ device knows the document, the deletion elsewhere is false
 
 A purge is permanent, and the folder a document is shown in comes from an
 unsigned listing that may be old or false. The listing therefore only says what
-the user selected. Right before signing, the client compares that selection with
+the user selected. The Explorer reads it again when the user confirms
+([`modal/actions.ts`](../../packages/app/src/mini-apps/explorer/modal/actions.ts)):
+a folder that left the Trash while the dialog was open is not deleted. Right
+before signing, the client compares the selection with
 the document's verified head, which must not be older than its own checkpoints
 ([`sync/purge_placement.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs)):
 

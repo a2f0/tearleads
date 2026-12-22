@@ -12,6 +12,7 @@ import {
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import {
   describeEngineError,
+  emitTo,
   invokeListenerSafely,
 } from "./engineClientListeners";
 import {
@@ -63,6 +64,9 @@ class EngineClientImpl implements EngineClient {
   private readonly engineRestartListeners = new Set<() => void>();
   private readonly httpMetricListeners = new Set<
     (event: EngineHttpMetricEvent) => void
+  >();
+  private readonly paymentRequiredListeners = new Set<
+    (organizationId: string) => void
   >();
   private readonly syncStatusListeners = new Set<
     (status: EngineWasmSyncStatus) => void
@@ -118,13 +122,15 @@ class EngineClientImpl implements EngineClient {
         onEngineRestart: () => {
           // Views are read again: what the old engine announced last may be lost.
           this.handleInvalidation(ENGINE_SLICE_IDS);
-          this.emitTo(this.engineRestartListeners, undefined);
+          emitTo(this.engineRestartListeners, undefined);
         },
-        onHttpMetric: (event) => this.emitTo(this.httpMetricListeners, event),
+        onHttpMetric: (event) => emitTo(this.httpMetricListeners, event),
         onInvalidateSlices: (sliceKeys) => this.handleInvalidation(sliceKeys),
-        onSyncError: (message) => this.emitTo(this.syncErrorListeners, message),
-        onSyncStatus: (status) => this.emitTo(this.syncStatusListeners, status),
-        onSyncTrace: (message) => this.emitTo(this.syncTraceListeners, message),
+        onPaymentRequired: (organizationId) =>
+          emitTo(this.paymentRequiredListeners, organizationId),
+        onSyncError: (message) => emitTo(this.syncErrorListeners, message),
+        onSyncStatus: (status) => emitTo(this.syncStatusListeners, status),
+        onSyncTrace: (message) => emitTo(this.syncTraceListeners, message),
       });
     } else {
       this.hasTransportPush = false;
@@ -202,7 +208,7 @@ class EngineClientImpl implements EngineClient {
         this.handleInvalidation(dirty);
       }
       if (result.kind === "syncStatus") {
-        this.emitTo(this.syncStatusListeners, result.status);
+        emitTo(this.syncStatusListeners, result.status);
       }
     }
     return result;
@@ -238,6 +244,10 @@ class EngineClientImpl implements EngineClient {
 
   onHttpMetric(listener: (event: EngineHttpMetricEvent) => void): () => void {
     return this.subscribeSet(this.httpMetricListeners, listener);
+  }
+
+  onPaymentRequired(listener: (organizationId: string) => void): () => void {
+    return this.subscribeSet(this.paymentRequiredListeners, listener);
   }
 
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void {
@@ -293,6 +303,7 @@ class EngineClientImpl implements EngineClient {
     this.accessOrder.clear();
     this.engineRestartListeners.clear();
     this.httpMetricListeners.clear();
+    this.paymentRequiredListeners.clear();
     this.syncStatusListeners.clear();
     this.syncErrorListeners.clear();
     this.syncTraceListeners.clear();
@@ -474,12 +485,6 @@ class EngineClientImpl implements EngineClient {
     }
     for (const slice of normalizeInvalidatedSlices(rawSliceKeys)) {
       this.invalidateSliceEntries(slice);
-    }
-  }
-
-  private emitTo<T>(set: Set<(value: T) => void>, value: T): void {
-    for (const listener of Array.from(set)) {
-      invokeListenerSafely(() => listener(value));
     }
   }
 }

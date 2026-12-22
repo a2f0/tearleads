@@ -12,3 +12,12 @@ export function invokeListenerSafely(listener: () => void): void {
     // Subscriber errors must never disrupt sibling listeners or transport flow.
   }
 }
+
+export function emitTo<T>(
+  listeners: ReadonlySet<(value: T) => void>,
+  value: T,
+): void {
+  for (const listener of Array.from(listeners)) {
+    invokeListenerSafely(() => listener(value));
+  }
+}

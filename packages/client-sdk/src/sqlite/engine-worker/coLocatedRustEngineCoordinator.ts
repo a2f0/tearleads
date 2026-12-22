@@ -25,7 +25,10 @@ import {
   resolveDefaultRustChannel,
   validateRustCoordinatorOpenOptions,
 } from "./coLocatedRustCrossTab";
-import type { CoLocatedRustLeaderAnnouncement } from "./coLocatedRustCrossTabMessages";
+import type {
+  CoLocatedRustLeaderAnnouncement,
+  CoLocatedRustLeaderNews,
+} from "./coLocatedRustCrossTabMessages";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import {
   CoLocatedRustPushEventHub,
@@ -109,6 +112,7 @@ class CoLocatedRustEngineCoordinatorImpl
       createCoordinatorWorkerPushHandlers(
         this.pushHub,
         (sliceKeys) => this.broadcastAndEmitInvalidation(sliceKeys),
+        (organizationId) => this.emitPaymentRequired(organizationId),
         (status) => this.broadcastAndEmitSyncStatus(status),
       ),
       openTimeoutMs,
@@ -155,6 +159,11 @@ class CoLocatedRustEngineCoordinatorImpl
         onLeaderReady: (leader) => this.onLeaderReady(leader),
         onOtherEngineLeader: (leader) =>
           this.dispatchEvent(otherEngineAnnounced(this.options, leader)),
+        onPaymentRequired: (epoch, organizationId) => {
+          if (!this.ignoresLeader(epoch)) {
+            this.pushHub.emitPaymentRequired(organizationId);
+          }
+        },
         onSyncStatus: (_leaderId, epoch, status) => {
           if (!this.ignoresLeader(epoch)) {
             this.pushHub.emitSyncStatus(status);
@@ -288,24 +297,23 @@ class CoLocatedRustEngineCoordinatorImpl
   private broadcastAndEmitInvalidation(sliceKeys: ReadonlyArray<string>): void {
     if (sliceKeys.length === 0) return;
     this.pushHub.emitInvalidation(sliceKeys);
-    if (this.state.status !== "leader") return;
-    this.crossTab.post({
-      epoch: this.state.epoch,
-      leaderId: this.tabId,
-      sliceKeys,
-      type: "invalidate-slices",
-    });
+    this.postAsLeader({ sliceKeys, type: "invalidate-slices" });
+  }
+
+  private emitPaymentRequired(organizationId: string): void {
+    this.pushHub.emitPaymentRequired(organizationId);
+    this.postAsLeader({ organizationId, type: "payment-required" });
   }
 
   private broadcastAndEmitSyncStatus(status: EngineWasmSyncStatus): void {
     this.pushHub.emitSyncStatus(status);
+    this.postAsLeader({ status, type: "sync-status" });
+  }
+
+  private postAsLeader(message: CoLocatedRustLeaderNews): void {
     if (this.state.status !== "leader") return;
-    this.crossTab.post({
-      epoch: this.state.epoch,
-      leaderId: this.tabId,
-      status,
-      type: "sync-status",
-    });
+    const { epoch } = this.state;
+    this.crossTab.post({ ...message, epoch, leaderId: this.tabId });
   }
 
   private flushQueued(): void {

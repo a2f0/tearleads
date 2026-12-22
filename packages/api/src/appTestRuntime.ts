@@ -41,3 +41,24 @@ export async function purgeOrganizationForTest(
     organizationIds: [organizationId],
   });
 }
+
+/**
+ * Makes the API refuse an organization's sync writes for payment, until the
+ * returned function puts its billing back as it was.
+ */
+export async function lapseOrganizationBillingForTest(
+  organizationId: string,
+  runtime = getDefaultApiServiceRuntime(),
+): Promise<() => Promise<void>> {
+  const target = eq(organizationBilling.organizationId, organizationId);
+  const [before] = await runtime.db
+    .select({ status: organizationBilling.status })
+    .from(organizationBilling)
+    .where(target);
+  if (!before) throw new Error("The organization has no billing to lapse");
+  const setStatus = async (status: typeof before.status) => {
+    await runtime.db.update(organizationBilling).set({ status }).where(target);
+  };
+  await setStatus("disabled");
+  return () => setStatus(before.status);
+}

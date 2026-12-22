@@ -289,13 +289,13 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
         "got {url2}"
     );
 
-    // Serve 409 container_cycle on POST /move after verifying source is still under src_id.
+    // Serve 409 container_path_too_deep on POST /move after verifying source is still under src_id.
     let step2 = deliver_http_json(
         &host,
         &mut state,
         req2,
         409,
-        &json!({ "code": "container_cycle", "error": "cycle detected" }),
+        &json!({ "code": "container_path_too_deep", "error": "too deep" }),
     );
     assert!(step2["pendingHttpRequestId"].is_null());
 
@@ -312,5 +312,5 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
     let notices = list_local_sync_notices(&mut storage).unwrap();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].object_id, child_id);
-    assert_eq!(notices[0].refusal_code, "container_cycle");
+    assert_eq!(notices[0].refusal_code, "path_too_deep");
 }

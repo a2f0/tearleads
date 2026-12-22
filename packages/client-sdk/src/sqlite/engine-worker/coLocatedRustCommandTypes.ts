@@ -20,6 +20,8 @@ export interface CoLocatedRustWorkerPushHandlers {
   readonly onEngineRestart?: () => void;
   readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
+  /** The API refused a request because this organization's billing blocks sync. */
+  readonly onPaymentRequired?: (organizationId: string) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
   readonly onSyncError?: (message: string) => void;
   readonly onSyncTrace?: (message: string) => void;

@@ -123,7 +123,12 @@ export function assembleEngineSdk(input: {
     { apiBaseUrl: origin },
   );
 
+  const unsubBilling = engine.onPaymentRequired?.((organizationId) =>
+    shell.syncBillingGate.notifyPaymentRequired(organizationId),
+  );
+
   const dispose = () => {
+    unsubBilling?.();
     unbindEnrollmentRetry();
     unbindKeyRotation();
     unbindRenewal();

@@ -325,6 +325,16 @@ export function BillingProvider({ children }: PropsWithChildren) {
   );
   const { billing, refresh } = value;
 
+  // Sync runs in the engine, which is where the API's refusals arrive. Another
+  // engine has waits of its own, so nothing counts as reset for it yet.
+  const redrivenOrganizationIdsRef = useRef(new Set<string>());
+  useEffect(() => {
+    redrivenOrganizationIdsRef.current.clear();
+    return engineClient?.onPaymentRequired?.((blockedOrganizationId) =>
+      tearleads.syncBillingGate.notifyPaymentRequired(blockedOrganizationId),
+    );
+  }, [engineClient, tearleads]);
+
   // When a sync write is rejected for payment (HTTP 402), refetch billing so the
   // banner flips to the sync-paused state without waiting for a remount. Ignore
   // blocks for a different org than the active one; an unknown org (null) still
@@ -343,10 +353,13 @@ export function BillingProvider({ children }: PropsWithChildren) {
     [activeOrganizationId, refresh, tearleads],
   );
 
-  // On re-activation (billing recovered to a syncable state after a block): a
-  // rejected 402 write leaves its sync lane idle with no auto-resume, so
-  // re-drive every lane to flush the stranded writes, then clear this org so a
-  // later lapse re-signals instead of being coalesced against the stale value.
+  // On re-activation (billing recovered to a syncable state after a block): the
+  // engine waits up to a minute between tries of a rejected write, so re-drive
+  // every lane now, then clear this org so a later lapse re-signals instead of
+  // being coalesced against the stale value. The server can go on refusing an
+  // org whose snapshot says it can sync (a device clock that runs late, say).
+  // Every refusal leads back here, so only the first one after a lapse resets
+  // the engine's waits. Otherwise the two would answer each other without pause.
   // Keyed on `billing` (not a derived `canSync`) so any refetch that shows the
   // org syncable clears a stale block, even when `canSync` never toggled — e.g.
   // a transient 402 whose refetch still reports the org as active. A block
@@ -355,17 +368,22 @@ export function BillingProvider({ children }: PropsWithChildren) {
     if (!billing) {
       return;
     }
+    const redrivenOrganizationIds = redrivenOrganizationIdsRef.current;
     const view = resolveOrganizationBillingView(billing, Date.now());
     if (!view.canSync) {
+      redrivenOrganizationIds.delete(billing.organizationId);
       return;
     }
     const gate = tearleads.syncBillingGate;
     if (!syncBillingBlockAppliesToOrganization(gate, billing.organizationId)) {
       return;
     }
-    void engineClient
-      ?.dispatch({ method: "syncNow", resetBackoff: true })
-      .catch(() => undefined);
+    if (engineClient && !redrivenOrganizationIds.has(billing.organizationId)) {
+      redrivenOrganizationIds.add(billing.organizationId);
+      void engineClient
+        .dispatch({ method: "syncNow", resetBackoff: true })
+        .catch(() => undefined);
+    }
     gate.clearBlock(billing.organizationId);
   }, [billing, engineClient, tearleads]);
 

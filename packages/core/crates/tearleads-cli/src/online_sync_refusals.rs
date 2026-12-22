@@ -115,6 +115,7 @@ pub(crate) fn is_item_verification_refusal(err: &SyncError) -> bool {
         | SyncError::ContainerAuthorAccess(_)
         | SyncError::ContainerKekTargetUnreachable { .. }
         | SyncError::ContainerPathTooDeep
+        | SyncError::ContainerMoveCycle
         | SyncError::BlobExceedsHydrationLimit { .. }
         | SyncError::Crdt(_)
         | SyncError::Repo(

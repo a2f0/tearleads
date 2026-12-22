@@ -38,6 +38,8 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   [`coLocatedRustSyncHttp.ts`](coLocatedRustSyncHttp.ts): async `fetch`,
   `WebSocket`, and timer effect runner driving `tearleads-engine-wasm`'s
   step-driven `WasmSyncRuntime` without blocking local SQLite UI commands.
+  [`coLocatedRustPaymentRequired.ts`](coLocatedRustPaymentRequired.ts) reads
+  from each response which organizations cannot sync for lack of payment.
 - [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts) &
   [`coLocatedRustEngineDispatch.ts`](coLocatedRustEngineDispatch.ts):
   worker-side host co-locating `@tearleads/core/engine-wasm` directly with

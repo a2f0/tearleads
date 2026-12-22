@@ -19,9 +19,9 @@ afterwards. **Read** means it comes from the code alone.
 - Six losses matter for security. Folder listings are believed without a
   signature ([1](#1-folder-listings-are-believed)), also about which folder is
   Trash ([14](#14-the-listing-says-which-folder-is-trash)). With the same
-  listings a dishonest server can put a folder back into an organization it left
+  listings a dishonest server could put a folder back into an organization it left
   ([17](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again)),
-  or bring back a folder the user lost (18, fixed since).
+  or bring back a folder the user lost (18), both fixed since.
   Removed devices keep their keys
   ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody checks who
   signed a leave request ([16](#16-leave-requests-are-not-checked)).
@@ -50,14 +50,14 @@ afterwards. **Read** means it comes from the code alone.
 | 7 | Sending a refused move again | Run, folder moves read | B10 |
 | 8 | Sending parked writes after two-factor is turned on | Run | Fixed by B7d |
 | 9 | Trying a failed device enrolment again | Run | Fixed by B7d |
-| 10 | Telling the app that billing blocks sync | Read | B11 |
+| 10 | Telling the app that billing blocks sync | Run | Fixed by B11 |
 | 11 | Leaving rejected updates out of attribution | Run | Fixed by B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
 | 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
-| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
+| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a row is dropped |
 | 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
 | 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
 | 20 | Restoring a store subscription | Read | Fixed by B19 |
@@ -278,12 +278,27 @@ renewal and logged a failure.
 
 ### 10. The app does not hear that billing blocks sync
 
-The billing gate listens to the runtime shell's own API client
-(`engineRuntimeShell.ts:111`). Sync now goes through the engine, which sees the
-402 and tells nobody. The banner for a lapsed subscription waits for a reload or
-a change of organization, and "another organization cannot sync" never shows.
+**Fixed** (B11): the engine's HTTP runner reads the organization out of a 402,
+and out of a refused item in a batched pull
+([`coLocatedRustPaymentRequired.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustPaymentRequired.ts)).
+The leader tab passes it on to the other tabs, `EngineClient.onPaymentRequired`
+reports it, and
+[`BillingProvider`](../../../packages/app/src/providers/billing/BillingProvider.tsx)
+gives it to the billing gate. The
+[`billingBlocksSync`](../../../packages/bob-and-alice/src/scenarios/billingBlocksSync.test.ts)
+scenario runs it against the real API.
 
-**Fix:** B11.
+The engine tries a refused write again by itself, at most a minute apart.
+`BillingProvider` cuts that wait short when an organization can sync again, once
+per lapse, so a server that keeps refusing cannot make the two answer each other
+without a pause.
+
+Still open, as before the cutover: a block on an organization that is not the
+active one stays until the user switches to it or reloads.
+
+Before (`5eb6eb47f`), the gate listened only to the runtime shell's own API
+client. The banner for a lapsed subscription waited for a reload or a change of
+organization, and "another organization cannot sync" never showed.
 
 ### 11. Attribution includes rejected updates
 
