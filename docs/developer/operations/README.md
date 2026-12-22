@@ -21,6 +21,8 @@ telemetry. For deployment topology, secrets, and release order, start with
 
 ## Support and diagnostics
 
+- [Telemetry](telemetry.md): start here for where each kind of telemetry is
+  delivered and how to look at it.
 - [Root operator API](root-operator-api.md): internal `/root` staff routes,
   access controls, audit trails, and account suspension.
 - [Private error diagnostics](sentry.md): client, mobile, and desktop Sentry
