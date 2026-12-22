@@ -4,16 +4,19 @@
 
 use serde_json::json;
 use tearleads_client::repos::container_reconcile::find_container_metadata_revalidation;
-use tearleads_client::repos::containers::{get_container, get_unsynced_container_move_source};
+use tearleads_client::repos::containers::{
+    ContainerRecord, get_container, get_unsynced_container_move_source, upsert_container,
+};
+use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::container_roles_tests::{
-    NOW, folder, list, list_under, listed, open_db, read_name, signed_state,
+    NOW, TRASH, folder, list, list_page, list_under, listed, open_db, read_name, signed_state,
 };
 use super::super::{accept_held_name, confirm_signed_container};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, move_container};
 use crate::sync::listing_reads::{retain_confirmed_places, settle_listed_document_read};
-use crate::test_support::{TestRng, seed_container};
+use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 const NAME: &str = "meta-signed";
 
@@ -59,6 +62,97 @@ fn a_listing_moves_no_folder_until_a_signed_head_does() {
     assert!(!owes_read(&mut db));
     let asked = list_under(&mut db, "elsewhere", listed(None, NAME));
     assert_eq!(asked, [] as [(String, String); 0], "nothing is left to ask");
+}
+
+#[test]
+fn a_listing_moves_a_folder_only_until_its_signed_head_is_read() {
+    for (slot, is_head_read, parent) in [
+        (None, false, "shared"),
+        (None, true, "root"),
+        (Some(TRASH), true, "root"),
+    ] {
+        let mut db = open_db();
+        seed_container(&mut db, "shared", "org-1", Some("root"), true);
+        let _ = list(&mut db, slot, NAME);
+        if is_head_read {
+            confirm_signed_container(&mut db, &signed_state("root", slot), NOW).unwrap();
+        }
+        let _ = list_under(&mut db, "shared", listed(slot, NAME));
+        let held = folder(&mut db);
+        assert_eq!(held.parent_id.as_deref(), Some(parent));
+        assert_eq!(held.system_slot.as_deref(), slot);
+    }
+}
+
+/// Something in the folder can bring its signed head, before the folder or its name is read.
+/// Nothing may be deleted for good then either, although every start asks for the name anyway.
+#[test]
+fn a_folder_whose_name_was_never_read_is_held_to_its_signed_place_too() {
+    for held in ["nothing", "folder", "local system folder", "unread name"] {
+        let mut db = open_db();
+        seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
+        if held != "nothing" {
+            seed_container(&mut db, "folder", "org-1", Some("root"), false);
+        }
+        if held == "unread name" {
+            seed_document_stub(&mut db, CONTAINER_METADATA_APP_KIND, "folder", NAME);
+        }
+        confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
+        if held == "local system folder" {
+            let mut local = folder(&mut db);
+            local.system_slot = Some(TRASH.to_owned());
+            (local.server_created_at, local.server_updated_at) = (None, None);
+            upsert_container(&mut db, &local).unwrap();
+        }
+
+        let asked = list_under(&mut db, "elsewhere", listed(None, NAME));
+
+        assert_eq!(asked, [("folder".to_owned(), NAME.to_owned())], "{held}");
+        assert_eq!(parent(&mut db).as_deref(), Some("root"), "{held}");
+        assert!(owes_read(&mut db), "{held}");
+        let mut folders = vec![folder(&mut db)];
+        retain_confirmed_places(&mut db, &mut folders).unwrap();
+        assert!(folders.is_empty(), "{held}");
+    }
+}
+
+/// A page that lists everything again can be the only one that puts it right.
+#[test]
+fn a_page_without_a_watermark_takes_the_listed_place_back_too() {
+    let mut db = open_signed_db();
+    let _ = list_page(&mut db, "elsewhere", listed(None, NAME), true);
+    read_head(&mut db, "root");
+    assert!(owes_read(&mut db));
+
+    let asked = list_page(&mut db, "root", listed(None, NAME), true);
+    assert_eq!(asked, [("folder".to_owned(), NAME.to_owned())]);
+    read_head(&mut db, "root");
+    assert!(!owes_read(&mut db));
+    let asked = list_page(&mut db, "root", listed(None, NAME), true);
+    assert_eq!(asked, [] as [(String, String); 0], "nothing is left to ask");
+}
+
+/// The server gives another folder the same name document.
+#[test]
+fn a_listing_of_another_folder_leaves_the_read_owed() {
+    let mut db = open_signed_db();
+    let _ = list_under(&mut db, "elsewhere", listed(None, NAME));
+    for (parent_id, count) in [("root", 0), ("elsewhere", 5)] {
+        let mut decoy = listed(None, NAME);
+        "decoy".clone_into(&mut decoy.id);
+        decoy.metadata_update_count = count;
+        let _ = list_under(&mut db, parent_id, decoy);
+        seed_document_stub(&mut db, CONTAINER_METADATA_APP_KIND, "decoy", NAME);
+        let mut name = get_document(&mut db, CONTAINER_METADATA_APP_KIND, "decoy")
+            .unwrap()
+            .unwrap();
+        "v1".clone_into(&mut name.snapshot_end_version);
+        let _ = upsert_document(&mut db, &name).unwrap();
+    }
+    read_head(&mut db, "root");
+    let mut folders = vec![folder(&mut db)];
+    retain_confirmed_places(&mut db, &mut folders).unwrap();
+    assert_eq!(folders, [] as [ContainerRecord; 0]);
 }
 
 /// The server lies, or a replica answers that lags behind the listing.

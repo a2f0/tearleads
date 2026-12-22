@@ -76,7 +76,17 @@ pub(super) fn list(
 pub(super) fn list_under(
     db: &mut NativeSqliteConnection,
     parent_id: &str,
+    item: ContainerSummaryWire,
+) -> Vec<(String, String)> {
+    list_page(db, parent_id, item, false)
+}
+
+/// A page without a watermark lists everything again, also what has not changed.
+pub(super) fn list_page(
+    db: &mut NativeSqliteConnection,
+    parent_id: &str,
     mut item: ContainerSummaryWire,
+    skip_watermark_write: bool,
 ) -> Vec<(String, String)> {
     item.parent_id = Some(parent_id.to_owned());
     let (lane, none) = (
@@ -89,7 +99,7 @@ pub(super) fn list_under(
         next_watermark: None,
         revalidation_revision: "rev-1",
         now_iso: NOW,
-        skip_watermark_write: false,
+        skip_watermark_write,
         paused_org_ids: &none,
         extra_preserved_root_ids: &none,
         removals_at_request: None,
@@ -225,26 +235,6 @@ fn a_listing_neither_takes_nor_changes_a_role_that_is_held() {
         let _ = list(&mut db, slot, "meta-signed");
         assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
         assert_eq!(claim(&mut db), None);
-    }
-}
-
-#[test]
-fn a_listing_moves_a_folder_only_until_its_signed_head_is_read() {
-    for (slot, is_head_read, parent) in [
-        (None, false, "shared"),
-        (None, true, "root"),
-        (Some(TRASH), true, "root"),
-    ] {
-        let mut db = open_db();
-        seed_container(&mut db, "shared", "org-1", Some("root"), true);
-        let _ = list(&mut db, slot, "meta-signed");
-        if is_head_read {
-            confirm_root(&mut db, slot);
-        }
-        let _ = list_under(&mut db, "shared", listed(slot, "meta-signed"));
-        let held = folder(&mut db);
-        assert_eq!(held.parent_id.as_deref(), Some(parent));
-        assert_eq!(held.system_slot.as_deref(), slot);
     }
 }
 

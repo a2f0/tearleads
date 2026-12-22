@@ -25,7 +25,7 @@ use tearleads_client::repos::typed_places::find_signed_parent;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_core::canonical::StringSet;
 
-use super::containers::container_roles::ListedContainer;
+use super::containers::container_roles::{ListedContainer, ListedPlace};
 use super::containers_apply::frontier_covers_through_version;
 use super::containers_wire::ContainerDocumentSummaryWire;
 use super::executor_doc_adopt::ListedDocument;
@@ -136,22 +136,35 @@ pub(super) fn owe_first_document_read<S: StoragePort + ?Sized>(
     )
 }
 
-/// The place that a read of a folder's name has to confirm. It follows the update count
-/// in the revision of the debt: `3:<parent id>`, and `3:` for a root.
-fn listed_place(owed: &ContainerMetadataRevalidation) -> Option<&str> {
-    owed.revision
-        .split_once(':')
-        .map(|(_, parent_id)| parent_id)
+/// The folder and the listed parent that a read of its name has to confirm. They follow the
+/// update count in the revision of the debt: `3:<folder id>/<parent id>`, and nothing after
+/// the slash for a root. No id of a folder whose signed place is known has a slash.
+fn listed_place(owed: &ContainerMetadataRevalidation) -> Option<(&str, &str)> {
+    let (_, place) = owed.revision.split_once(':')?;
+    place.split_once('/')
 }
 
-/// Whether `owed` is about a place that the newest signed head does not confirm.
+/// Whether an earlier listing showed the folder in another place than its signed one, and
+/// that is still to be read.
+pub(super) fn was_listed_elsewhere<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    let owed = find_container_metadata_revalidation(storage, document_id)?;
+    let place = owed.as_ref().and_then(listed_place);
+    Ok(place.is_some_and(|(folder, _)| folder == container_id))
+}
+
+/// Whether `owed` is about a place of the folder that its newest signed head does not confirm.
 fn is_place_unconfirmed<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
     owed: &ContainerMetadataRevalidation,
 ) -> Result<bool, RepoError> {
-    let Some(listed) = listed_place(owed) else {
-        return Ok(false);
+    let listed = match listed_place(owed) {
+        Some((folder, parent_id)) if folder == container_id => parent_id,
+        _ => return Ok(false),
     };
     let signed = find_signed_parent(storage, container_id)?;
     Ok(signed.is_some_and(|parent| parent.as_deref().unwrap_or_default() != listed))
@@ -212,40 +225,56 @@ fn is_in_unconfirmed_place<S: StoragePort + ?Sized>(
 
 /// Reports whether a listed folder's metadata has to sync, and stores what it
 /// owes. A listing that no longer shows the folder in another place takes back
-/// what an earlier one owed for that.
+/// what an earlier one owed for that, and the read still tells which one is right.
+///
+/// The place is owed also by a folder whose name was never read: what is in it must not
+/// be deleted for good before that.
 pub(super) fn owe_listed_metadata_read<S: StoragePort + ?Sized>(
     tx: &mut S,
     accepted: &ListedContainer<'_>,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
-    let (item, listed_parent) = (&accepted.item, accepted.unproven_parent);
-    let Some(record) = get_document(tx, CONTAINER_METADATA_APP_KIND, &item.id)? else {
-        return Ok(true);
-    };
+    let (item, place) = (&accepted.item, accepted.place);
     let (document_id, count) = (&item.metadata_document_id, item.metadata_update_count);
-    let place_changed = listed_parent.is_some()
-        || find_container_metadata_revalidation(tx, document_id)?
-            .is_some_and(|owed| listed_place(&owed).is_some());
-    owe_read_if_behind(
-        tx,
-        CONTAINER_METADATA_APP_KIND,
-        &record,
-        document_id,
-        count,
-        place_changed,
-        |tx| {
-            request_container_metadata_revalidation(
-                tx,
-                &ContainerMetadataRevalidation {
-                    document_id: document_id.clone(),
-                    advertised_update_count: count,
-                    revision: listed_parent
-                        .map_or_else(|| count.to_string(), |parent| format!("{count}:{parent}")),
-                    requested_at: now_iso.to_owned(),
-                },
-            )
-        },
-    )
+    let owe = |tx: &mut S| {
+        let held = find_container_metadata_revalidation(tx, document_id)?;
+        // Two folders cannot have the same name document, so one of the listings is wrong.
+        // It must not take back what the other folder owes.
+        if held.is_some_and(|owed| listed_place(&owed).is_some_and(|(id, _)| id != item.id)) {
+            return Ok(());
+        }
+        let revision = match place {
+            ListedPlace::Elsewhere(parent_id) => format!("{count}:{}/{parent_id}", item.id),
+            ListedPlace::Accepted | ListedPlace::TakenBack => count.to_string(),
+        };
+        request_container_metadata_revalidation(
+            tx,
+            &ContainerMetadataRevalidation {
+                document_id: document_id.clone(),
+                advertised_update_count: count,
+                revision,
+                requested_at: now_iso.to_owned(),
+            },
+        )
+    };
+    let place_changed = !matches!(place, ListedPlace::Accepted);
+    match get_document(tx, CONTAINER_METADATA_APP_KIND, &item.id)? {
+        Some(record) if !record.snapshot_end_version.is_empty() => owe_read_if_behind(
+            tx,
+            CONTAINER_METADATA_APP_KIND,
+            &record,
+            document_id,
+            count,
+            place_changed,
+            owe,
+        ),
+        _ => {
+            if place_changed {
+                owe(tx)?;
+            }
+            Ok(true)
+        }
+    }
 }
 
 /// Pays the debt of a document whose sync has just completed, if the stored

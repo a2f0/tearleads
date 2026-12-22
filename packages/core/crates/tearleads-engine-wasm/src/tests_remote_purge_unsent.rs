@@ -7,17 +7,15 @@
 use std::cell::RefCell;
 
 use serde_json::{Value, json};
-use tearleads_client::repos::container_reconcile::{
-    ContainerMetadataRevalidation, request_container_metadata_revalidation,
-};
-use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::typed_places::save_signed_place;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
+use crate::sync_intent_reconcile::tests::{parent_page, run_parent_crawl};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};
 use crate::tests_live_sync_fixtures::call_ok;
+use crate::tests_refused_move_world::listed;
 use crate::tests_remote_purge::{CHILD, KEEP, PARENT, PurgeMock, SHARED, TRASH};
 use crate::tests_remote_purge_continuation::{LargeTrash, save_in};
 use crate::tests_remote_purge_meanwhile::run_with_an_edit;
@@ -39,21 +37,14 @@ pub(crate) fn move_folder_here(
 }
 
 /// A listing shows `folder` in `HOME`. The newest signed head that was read has it in the
-/// Trash, and is to be read again.
+/// Trash, and is to be read again. The name of the folder was never read here.
 fn list_at_home(host: &NativeCallbackHost, folder: &str) {
     let mut storage = HostStoragePort::new(host);
-    let document_id = format!("meta-{folder}");
-    let mut held = get_container(&mut storage, folder).unwrap().unwrap();
-    held.metadata_document_id = Some(document_id.clone());
-    upsert_container(&mut storage, &held).unwrap();
     save_signed_place(&mut storage, folder, Some(TRASH), "[]").unwrap();
-    let owed = ContainerMetadataRevalidation {
-        document_id,
-        advertised_update_count: 1,
-        revision: format!("1:{HOME}"),
-        requested_at: "2026-04-07T00:00:00.000Z".to_owned(),
-    };
-    request_container_metadata_revalidation(&mut storage, &owed).unwrap();
+    let items = json!([listed(folder, HOME, "admin")]);
+    let page = parent_page(&format!("parent:{HOME}"), &items, &json!([]), &Value::Null);
+    let at = "2026-04-08T00:00:00.000Z";
+    let _ = run_parent_crawl(&mut storage, Some(HOME), vec![page], at).unwrap();
 }
 
 #[test]
