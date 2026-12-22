@@ -99,6 +99,7 @@ import { SignInIcon } from "@phosphor-icons/react/dist/csr/SignIn";
 import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import { SkipBackIcon } from "@phosphor-icons/react/dist/csr/SkipBack";
 import { SkipForwardIcon } from "@phosphor-icons/react/dist/csr/SkipForward";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
 import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
@@ -229,6 +230,7 @@ export const PHOSPHOR_GLYPHS: Readonly<Record<IconName, IconGlyph>> = {
   "sign-out": SignOutIcon,
   "skip-back": SkipBackIcon,
   "skip-forward": SkipForwardIcon,
+  "sliders-horizontal": SlidersHorizontalIcon,
   "squares-four": SquaresFourIcon,
   stack: StackIcon,
   star: StarIcon,
