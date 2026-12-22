@@ -440,6 +440,7 @@ pub use self::executor_doc_pull::{
 };
 #[cfg(test)]
 pub(crate) use self::executor_keys::persist_verified_container_path_checkpoints;
+pub(crate) use self::executor_peer_collect::collect_missing_projection_signer_users;
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;

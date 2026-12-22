@@ -70,7 +70,7 @@ pub(crate) enum Failure {
 pub(crate) struct SharedOrgHttp {
     pub(crate) users: BTreeMap<String, (Value, Value)>,
     /// Device lists that are shown once, before the ones in `users`.
-    shown_first: BTreeMap<String, Value>,
+    pub(crate) shown_first: BTreeMap<String, Value>,
     /// States by principal id, oldest first.
     pub(crate) policies: BTreeMap<String, Vec<StoredPolicy>>,
     /// The folders that `Members` may read, by id.

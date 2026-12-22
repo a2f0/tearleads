@@ -108,6 +108,27 @@ fn a_folder_that_names_an_unread_group_is_no_incident() {
     }
 }
 
+/// Carol changed the folder last, as above. It gets a new key together with the folder
+/// above it, which is shared with Alice by name.
+#[test]
+fn a_folder_below_that_names_an_unread_group_is_no_incident() {
+    let mut rng = TestRng(136);
+    let mut folders = OrgWithFolders::create(&mut rng);
+    folders.add_folder_that_carol_changed(&mut rng, FOLDER, EditorsMayWrite::InTheFolder);
+    let parent = folders.share_the_parent_with_alice();
+    folders.hide_editors();
+    let mut org = folders.org;
+    org.renew_founders_key(&mut rng);
+
+    let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+    let mut kept = refusals.iter().filter(|it| it.folder_id() == Some(parent));
+    let why = kept.next().unwrap().error.to_string();
+    assert!(why.contains(EDITORS_GRP), "{why}");
+    assert_eq!(org.http.renewed_folders, [""; 0]);
+    let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+    assert!(incidents.is_empty(), "{incidents:?}");
+}
+
 /// This install knows that `Editors` belongs to another organization, so the
 /// directory and the folder contradict what it verified before — both when
 /// Carol signed the folder (access check) and when Alice signed it

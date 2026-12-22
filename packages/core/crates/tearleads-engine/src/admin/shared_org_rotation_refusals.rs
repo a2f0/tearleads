@@ -291,6 +291,21 @@ pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
     }
 }
 
+/// Why a change failed that also gives folders above or below a new key. As in
+/// [`explain_refused_folder`], a signer who has access only through a group that this look
+/// could not read is no incident. It is not known here which folder it was, so any such
+/// group counts. The folder keeps its key either way.
+pub(super) fn explain_refused_change(err: SyncError, unread_groups: &StringSet) -> SyncError {
+    match unread_groups.iter().next() {
+        Some(group_id) if keying_incident_code(&err) == Some("unauthorized") => {
+            SyncError::Protocol(format!(
+                "the folders that get new keys together cannot be checked without the group {group_id}, which could not be read: {err}"
+            ))
+        }
+        _ => err,
+    }
+}
+
 /// Every group grant on `folder` or on a folder above it.
 fn direct_group_grants(folder: &Value) -> impl Iterator<Item = &Value> {
     let path = folder.get("path").and_then(Value::as_array);

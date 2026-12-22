@@ -14,6 +14,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::ml_dsa87_sign;
+use zeroize::Zeroizing;
 
 use crate::admin_roster_vouching_fixtures::{
     ALICE, CAROL, NOW_ISO, ORG_ID, ORIGIN, RosterDevice, RosterUser, authed_chain_client,
@@ -148,6 +149,18 @@ impl SharedOrgHttp {
         head["userKeyEpoch"].as_u64().unwrap()
     }
 
+    /// Shows the list `first` once, and then `chain`.
+    pub(crate) fn replace_devices(
+        &mut self,
+        user_id: &str,
+        first: &StatefulDeviceChainHttp,
+        chain: &StatefulDeviceChainHttp,
+    ) {
+        let shown = json!({ "head": first.head, "links": first.links });
+        let _ = self.shown_first.insert(user_id.to_owned(), shown);
+        self.show_devices(user_id, chain);
+    }
+
     pub(crate) fn show_devices(&mut self, user_id: &str, chain: &StatefulDeviceChainHttp) {
         let user = self.users.get_mut(user_id).unwrap();
         user.1 = json!({ "head": chain.head, "links": chain.links });
@@ -190,7 +203,11 @@ impl SharedOrg {
         };
         let _ = advance_access_manifest_checkpoint(&mut self.bob_device.db, &seen).unwrap();
         self.http.folders.push(folder);
-        self.list_folder(id, 0, readers);
+        self.list_folder(
+            id,
+            0,
+            &readers.iter().map(|user| user.user_id).collect::<Vec<_>>(),
+        );
     }
 
     /// The same below `parent_id`, which has to be a folder of `owner`.
@@ -206,7 +223,11 @@ impl SharedOrg {
         let child = folder_in(&mut SplitMixRng(23), parent, id, owner);
         let folder = self.share_by_name(owner, &child, readers);
         self.http.folders.push(folder);
-        self.list_folder(id, 1, readers);
+        self.list_folder(
+            id,
+            1,
+            &readers.iter().map(|user| user.user_id).collect::<Vec<_>>(),
+        );
     }
 
     /// Bob's install holds a folder below `parent_id` that is shared with nobody by name.
@@ -250,9 +271,9 @@ impl SharedOrg {
     }
 
     /// What the server tells Bob's install about a folder. Nothing signs it.
-    pub(crate) fn list_folder(&mut self, id: &str, depth: i64, readers: &[&RosterUser]) {
+    pub(crate) fn list_folder(&mut self, id: &str, depth: i64, readers: &[&str]) {
         let text = |value: &str| SqlValue::Text(value.to_owned());
-        for user in readers {
+        for user_id in readers {
             let _ = self
                 .bob_device
                 .db
@@ -266,7 +287,7 @@ impl SharedOrg {
                     bindings: vec![
                         text(ORG_ID),
                         text(id),
-                        text(user.user_id),
+                        text(user_id),
                         text(NOW_ISO),
                         SqlValue::Integer(depth),
                     ],
@@ -287,33 +308,59 @@ pub(crate) struct CarolWithTwoDevices {
 impl CarolWithTwoDevices {
     pub(crate) fn create(rng: &mut TestRng) -> Self {
         let (carol, mut phone) = RosterUser::create_with_device(rng, CAROL);
-        let dir = TempTestDir::new("second-device");
-        let mut db = open_chacha_db(&dir, "laptop.db", 0x12);
-        let clock = FixedClock(1_775_000_000_000);
-        let mut client = authed_chain_client(&mut phone.chain, &clock, CAROL);
-        let enrolled = enroll_user_device(
-            &mut db,
-            &mut client,
-            &PureRustBulkCrypto,
-            rng,
-            CAROL,
-            &carol.root,
-            Some("laptop"),
-            None,
-            NOW_ISO,
-        )
-        .unwrap();
-        assert!(matches!(enrolled, DeviceEnrollmentOutcome::Enrolled { .. }));
-        let laptop = RosterDevice {
-            _dir: dir,
-            db,
-            chain: phone.chain.clone(),
-        };
+        let laptop = Self::enroll(rng, &carol, &mut phone.chain, "laptop");
         Self {
             carol,
             phone,
             laptop,
         }
+    }
+
+    fn enroll(
+        rng: &mut TestRng,
+        carol: &RosterUser,
+        chain: &mut StatefulDeviceChainHttp,
+        name: &str,
+    ) -> RosterDevice {
+        let dir = TempTestDir::new(name);
+        let mut db = open_chacha_db(&dir, "client.db", 0x12);
+        let clock = FixedClock(1_775_000_000_000);
+        let enrolled = enroll_user_device(
+            &mut db,
+            &mut authed_chain_client(chain, &clock, CAROL),
+            &PureRustBulkCrypto,
+            rng,
+            CAROL,
+            &carol.root,
+            Some(name),
+            None,
+            NOW_ISO,
+        )
+        .unwrap();
+        assert!(matches!(enrolled, DeviceEnrollmentOutcome::Enrolled { .. }));
+        RosterDevice {
+            _dir: dir,
+            db,
+            chain: chain.clone(),
+        }
+    }
+
+    /// Her devices before and after she adds a tablet, and the tablet, which makes folders
+    /// for her first key.
+    pub(crate) fn add_a_tablet(
+        &mut self,
+        rng: &mut TestRng,
+    ) -> ([StatefulDeviceChainHttp; 2], UserActor) {
+        let before = self.laptop.chain.clone();
+        let mut tablet = Self::enroll(rng, &self.carol, &mut self.laptop.chain, "tablet");
+        let (device_id, public_key, secret_key, _) = Self::keys_of(&mut tablet);
+        let mut on_the_tablet = actor(&self.carol);
+        let author = &mut on_the_tablet.author;
+        let own_id = &self.carol.device_id;
+        author.signer_device_id = author.signer_device_id.replace(own_id.as_str(), &device_id);
+        author.signer_public_key = public_key;
+        author.signer_secret_key = Zeroizing::new(secret_key);
+        ([before, self.laptop.chain.clone()], on_the_tablet)
     }
 
     /// An organization that she is in. Bob's install has verified her through a link.

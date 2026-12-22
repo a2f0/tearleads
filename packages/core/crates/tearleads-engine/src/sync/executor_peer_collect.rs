@@ -14,7 +14,7 @@ use super::validate_path_segment;
 /// `ContainerWriterProjection` or `DocumentWriterProjection` and are not yet
 /// present in `signers`.
 #[must_use]
-pub(super) fn collect_missing_projection_signer_users(
+pub(crate) fn collect_missing_projection_signer_users(
     projection: &Value,
     signers: &super::WriterKeyMap,
 ) -> Vec<String> {

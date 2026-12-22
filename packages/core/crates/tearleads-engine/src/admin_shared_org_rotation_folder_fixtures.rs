@@ -14,10 +14,13 @@ use crate::admin::policy_mutations_ops::{
 use crate::admin::policy_types::{PrincipalGrantEntry, SignedPrincipalPolicyOutput};
 use crate::admin_personal_org_rotation_fixtures::stored_policy;
 use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{CAROL, MEMBER_GRP, NOW_ISO, ORG_ID, RosterUser};
+use crate::admin_roster_vouching_fixtures::{
+    ALICE, CAROL, MEMBER_GRP, NOW_ISO, ORG_ID, RosterUser,
+};
 use crate::admin_shared_org_rotation_fixtures::{ADMIN_GRP, Failure, Member, SharedOrg};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
+use crate::sync::mutations::carried_rekeys::ancestor_projection;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerMutationAuthor, ContainerRotationPlanInput,
     ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
@@ -189,6 +192,15 @@ impl OrgWithFolders {
     pub(crate) fn hide_editors(&mut self) {
         let path = format!("/principals/group/{EDITORS_GRP}/policy");
         self.org.http.fail(&path, Failure::Status(403), usize::MAX);
+    }
+
+    /// The folder above the first one is shared with Alice by name, and has the first one in
+    /// it. Returns its id.
+    pub(crate) fn share_the_parent_with_alice(&mut self) -> &'static str {
+        let parent = ancestor_projection(&self.org.http.folders[0], 0).unwrap();
+        self.org.http.folders.push(parent);
+        self.org.list_folder(PARENTS[0], 0, &[ALICE]);
+        PARENTS[0]
     }
 
     fn make_folder(

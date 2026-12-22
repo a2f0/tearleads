@@ -234,13 +234,13 @@ fn what_the_server_lists_gives_nobody_a_key() {
     let mut rng = TestRng(159);
     let (carol, mut org) = after_a_removal(&mut rng, &[]);
     let gone = "77777777-7777-4777-8777-777777777779";
-    org.list_folder(gone, 0, &[&carol.carol]);
+    org.list_folder(gone, 0, &[CAROL]);
     assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP]);
     assert_eq!(org.http.renewed_folders, [""; 0]);
 
     // Carol is listed for a folder that is not shared with her.
     org.add_direct_folder(&mut rng, FOLDER, &[]);
-    org.list_folder(FOLDER, 0, &[&carol.carol]);
+    org.list_folder(FOLDER, 0, &[CAROL]);
     assert_eq!(org.rotate_all(&mut rng), [""; 0]);
     assert_eq!(org.http.renewed_folders, [""; 0]);
 
@@ -254,25 +254,36 @@ fn what_the_server_lists_gives_nobody_a_key() {
     assert_eq!(org.http.renewed_folders, [""; 0]);
 }
 
-/// Bob may change a folder that Alice shares with Carol in another organization. The server
-/// lists it as one of this organization, whose groups and members are not the folder's.
+/// Bob may change a folder of Alice's in another organization. The server lists it as one
+/// that this organization shares with Carol. That is recorded whoever can read the folder:
+/// Carol with her old key, nobody whose key is old, or also somebody who is no member here.
 #[test]
 fn a_folder_of_another_organization_keeps_its_key() {
-    let mut rng = TestRng(160);
-    let (carol, mut org) = after_a_removal(&mut rng, &[OTHER_FOLDER]);
-    let mut alice = actor(&org.alice);
-    alice.author.organization_id = "99999999-9999-4999-8999-999999999991".to_owned();
-    org.add_direct_folder_of(&mut rng, &alice, FOLDER, &[&carol.carol]);
+    for (carol_reads, dave_reads) in [(true, false), (false, false), (true, true)] {
+        let mut rng = TestRng(160);
+        let (carol, mut org) = after_a_removal(&mut rng, &[OTHER_FOLDER]);
+        let dave = RosterUser::create(&mut rng, DAVE);
+        let mut readers = vec![(&carol.carol, carol_reads), (&dave, dave_reads)];
+        readers.retain(|(_, reads)| *reads);
+        let readers: Vec<_> = readers.into_iter().map(|(user, _)| user).collect();
+        let mut alice = actor(&org.alice);
+        alice.author.organization_id = "99999999-9999-4999-8999-999999999991".to_owned();
+        org.add_direct_folder_of(&mut rng, &alice, FOLDER, &readers);
+        if !carol_reads {
+            org.list_folder(FOLDER, 0, &[CAROL]);
+        }
 
-    let (_, refusals) = org.rotate_what_is_possible(&mut rng);
-    assert_eq!(kept_folders(&refusals), [FOLDER]);
-    assert_eq!(org.http.renewed_folders, [OTHER_FOLDER]);
-    let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
-    assert!(
-        incidents
+        let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+        let case = format!("carol: {carol_reads}, dave: {dave_reads}");
+        assert_eq!(kept_folders(&refusals), [FOLDER], "{case}");
+        assert_eq!(org.http.renewed_folders, [OTHER_FOLDER], "{case}");
+        let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+        let named: Vec<_> = incidents
             .iter()
-            .any(|it| it.object_id.as_deref() == Some(FOLDER))
-    );
+            .map(|it| (it.object_id.as_deref(), it.code.as_str()))
+            .collect();
+        assert_eq!(named, [(Some(FOLDER), "object_mismatch")], "{case}");
+    }
 }
 
 /// Bob's folder is shared with Carol, and Dave can read it too or has a folder in it. Both
@@ -366,4 +377,32 @@ fn a_citation_that_failed_is_tried_again() {
     let is_citation = |request: &&String| **request == recite;
     assert_eq!(org.http.requests.iter().filter(is_citation).count(), 3);
     assert_eq!(org.http.renewed_folders, [FOLDER]);
+}
+
+/// Carol adds a tablet after Bob's install has read her devices. She makes a folder on it,
+/// or one in a folder that she had, and both get their new keys together.
+#[test]
+fn a_folder_that_a_new_device_signed_has_the_devices_read_again() {
+    for is_below in [false, true] {
+        let mut rng = TestRng(164);
+        let (mut carol, mut org) = after_a_removal(&mut rng, &[]);
+        assert_eq!(
+            org.rotate(&mut rng).unwrap().rotated_group_ids,
+            [MEMBER_GRP]
+        );
+        let ([before, after], tablet) = carol.add_a_tablet(&mut rng);
+        org.http.replace_devices(CAROL, &before, &after);
+        if is_below {
+            org.add_direct_folder_of(&mut rng, &actor(&carol.carol), FOLDER, &[]);
+            org.add_direct_folder_below(&tablet, FOLDER, OTHER_FOLDER, &[]);
+        } else {
+            org.add_direct_folder_of(&mut rng, &tablet, FOLDER, &[]);
+        }
+        org.list_folder(FOLDER, 0, &[CAROL]);
+
+        let _ = org.rotate_all(&mut rng);
+        let renewed = [FOLDER, OTHER_FOLDER];
+        assert_eq!(org.http.renewed_folders, renewed[..=usize::from(is_below)]);
+        assert_eq!(org.http.folder_epoch(FOLDER, CAROL), 2);
+    }
 }

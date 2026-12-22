@@ -14,6 +14,7 @@ use tearleads_client::repos::org_read_model::{
     OrgContainerGrantSubject, load_org_container_grants,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::granted_folders::says_deleted;
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
@@ -21,15 +22,18 @@ use super::personal_org_rotation_trust::ResolvedRotationTrust;
 use super::shared_org_rotation::{KeyRenewal, has_outdated_member};
 use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_members::{Progress, admit_recipients};
-use super::shared_org_rotation_refusals::{explain_refused_folder, is_temporary, refuse_folder};
-use crate::sync::SyncError;
+use super::shared_org_rotation_refusals::{
+    explain_refused_change, explain_refused_folder, is_temporary, refuse_folder,
+};
 use crate::sync::mutations::{
-    ContainerMutationContext, UserEncryptionTarget, recite_held_pinned_descendants, rekey_container,
+    ContainerMutationContext, UserEncryptionTarget, is_missing_projection_signer,
+    recite_held_pinned_descendants, rekey_container,
 };
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
     DecodedContainerProjectionItem, MAX_WRITER_PROJECTION_BATCH_ITEMS,
 };
+use crate::sync::{SyncError, collect_missing_projection_signer_users};
 
 /// What a look found out about a folder that is shared with a user by name.
 #[derive(Debug, Clone)]
@@ -66,6 +70,25 @@ fn wrapped_people(projection: &Value) -> Result<Vec<WrappedMember>, SyncError> {
         .collect()
 }
 
+/// Refuses a folder that is not in the organization whose directory lists it. An honest
+/// server lists none, and nothing else may be learned from such a folder.
+fn check_organization(projection: &Value, organization_id: &str) -> Result<(), SyncError> {
+    let path = projection.get("path").and_then(Value::as_array);
+    let is_elsewhere = path.into_iter().flatten().any(|level| {
+        level
+            .pointer("/state/organizationId")
+            .and_then(Value::as_str)
+            != Some(organization_id)
+    });
+    if is_elsewhere {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::ObjectMismatch,
+            "the server listed a folder of another organization as one of this organization",
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies `projection` and returns whether its key is wrapped for a replaced one.
 fn is_outdated<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -73,6 +96,7 @@ fn is_outdated<S: StoragePort + ?Sized>(
     trust: &ResolvedRotationTrust,
     projection: &Value,
 ) -> Result<bool, SyncError> {
+    check_organization(projection, &ctx.author.organization_id)?;
     ctx.accept(storage, projection).map_err(|err| {
         explain_refused_folder(
             storage,
@@ -87,16 +111,18 @@ fn is_outdated<S: StoragePort + ?Sized>(
 }
 
 /// Whether reading the organization and the folder again can settle `err`.
-const fn may_settle(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus { status: 409, .. }
-            | SyncError::RecipientBehind(_)
-            | SyncError::PeopleUnread(_)
-            | SyncError::SignersUnread(_)
-            | SyncError::MembersChanged
-            | SyncError::ContainerKekRepairRequired { .. }
-    )
+fn may_settle(err: &SyncError) -> bool {
+    // Whoever signed the folder may have a new device since.
+    is_missing_projection_signer(err)
+        || matches!(
+            err,
+            SyncError::HttpStatus { status: 409, .. }
+                | SyncError::RecipientBehind(_)
+                | SyncError::PeopleUnread(_)
+                | SyncError::SignersUnread(_)
+                | SyncError::MembersChanged
+                | SyncError::ContainerKekRepairRequired { .. }
+        )
 }
 
 /// Who of `people` may not get the key, and why. They have been through
@@ -291,6 +317,10 @@ where
                     admitted.extend(people.iter().cloned());
                 }
                 Err(err) => {
+                    if let SyncError::SignersUnread(folders) = &err {
+                        admitted.extend(self.unread_signers(folders)?);
+                    }
+                    let err = explain_refused_change(err, &self.trust.unreadable_groups);
                     self.leave_folder(folder_id, &admitted, None, err)?;
                     return Ok(Progress::Done);
                 }
@@ -345,9 +375,25 @@ where
         Ok(())
     }
 
+    /// Who signed `folder_ids` with a device that this look does not know.
+    fn unread_signers(&mut self, folder_ids: &[String]) -> Result<Vec<String>, SyncError> {
+        let mut signers = Vec::new();
+        for batch in folder_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
+            let client = self.client.as_sync_client_mut();
+            let served = query_container_writer_projections(client, batch, false, self.held)?;
+            for item in served.results {
+                if let DecodedContainerProjectionItem::Projection { projection, .. } = item {
+                    let known = &self.trust.writer_signers;
+                    signers.extend(collect_missing_projection_signer_users(&projection, known));
+                }
+            }
+        }
+        Ok(signers)
+    }
+
     /// Leaves a folder with its key, so that it stops neither the others nor the look.
-    /// Fails only if `err` says nothing about the folder. `people` are those who would
-    /// get the new key.
+    /// Fails only if `err` says nothing about the folder. `people` are those whose devices
+    /// matter for it.
     fn leave_folder(
         &mut self,
         folder_id: &str,
@@ -358,7 +404,7 @@ where
         if may_settle(&err) {
             if !self.look.direct_folders.contains_key(folder_id) {
                 self.note_folder(folder_id, DirectFolder::TryAgain);
-                // One of them may have replaced a key since it was read.
+                // One of them may have changed their devices since they were read.
                 self.look.forget_chains_of(people);
                 return Ok(());
             }
@@ -411,7 +457,14 @@ where
                             continue;
                         }
                         Ok(false) => (container_id, Ok(())),
-                        Err(err) => (container_id, Err(err)),
+                        Err(err) => {
+                            let known = &self.trust.writer_signers;
+                            people.extend(collect_missing_projection_signer_users(
+                                &projection,
+                                known,
+                            ));
+                            (container_id, Err(err))
+                        }
                     }
                 }
                 DecodedContainerProjectionItem::Failure {
