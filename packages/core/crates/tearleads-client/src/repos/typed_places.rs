@@ -123,7 +123,7 @@ pub fn push_json_escaped(out: &mut String, value: &str) {
     }
 }
 
-fn encode_json_string_array(values: &[&str]) -> String {
+pub(super) fn encode_json_string_array(values: &[&str]) -> String {
     let mut out = String::from("[");
     for (idx, value) in values.iter().enumerate() {
         if idx > 0 {

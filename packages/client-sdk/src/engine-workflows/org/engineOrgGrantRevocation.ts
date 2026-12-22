@@ -193,8 +193,13 @@ async function revokeEngineUserContainerGrant(input: {
         revokedUserId: subjectId,
         selfUserId: env.userId,
       });
+    if (remainingUserIds.size > 1) {
+      // Says who the others are whom the folder is shared with.
+      const { memberGroupId } = orgContext.descriptor;
+      await loadGroupPolicyBundle(env, orgContext, memberGroupId);
+    }
     const userTargets = mapRematUserTargets(
-      await resolveTargetsForUsers(env, Array.from(remainingUserIds)),
+      await resolveTargetsForUsers(env, Array.from(remainingUserIds), "known"),
     );
     const groupPolicies = await loadRemainingGroupPoliciesForRevoke(
       env,

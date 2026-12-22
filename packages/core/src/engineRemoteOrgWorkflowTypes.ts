@@ -204,6 +204,11 @@ export type EngineRemoteOrgWorkflowInput = {
     }
   | {
       readonly operation: "importVerifiedUser";
+      /**
+       * Whose signed policies have to name an `observed` identity before it is
+       * pinned. The answer is `found: false` if they name none.
+       */
+      readonly organizationId?: string;
       readonly userId: string;
       readonly provenance?: "observed" | "link" | "self";
       readonly expectedSigningKeyFingerprint?: string;

@@ -17,6 +17,7 @@ use tearleads_core::pqc::{
 use super::SyncError;
 use super::crypto::sign_auth_challenge;
 use super::http::{LoginWsTicket, SessionContext, SyncHttpClient};
+use super::recipient_checkpoints::another_identity;
 use super::user_identity_step::UserIdentityReadStep;
 use super::verified_read::run_verified_read;
 use super::{hex_lower, is_sha256_hex};
@@ -303,6 +304,9 @@ pub struct ExpectedUserIdentityFingerprints<'a> {
     pub encapsulation_key_fingerprint: Option<&'a str>,
     /// Expected identity-link v1 bundle fingerprint (`user_identity_bundle_fingerprint`).
     pub bundle_fingerprint: Option<&'a str>,
+    /// The bundle fingerprint that signed policies name. The server lies if it sends
+    /// another identity, whatever else is expected.
+    pub signed_bundle_fingerprint: Option<&'a str>,
 }
 
 /// Fetches a user's root identity from `GET /auth/user-identity/{userId}`,
@@ -438,7 +442,8 @@ pub(crate) fn verify_user_identity_response_unpinned(
 /// Checks optional caller-supplied fingerprint expectations against verified keys.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] when any supplied expectation does not match.
+/// Returns [`SyncError::Keying`] when the keys are not the ones that signed policies name,
+/// and [`SyncError::Crypto`] when any other supplied expectation does not match.
 pub fn verify_expected_identity_fingerprints(
     api_origin: &str,
     user_id: &str,
@@ -448,6 +453,11 @@ pub fn verify_expected_identity_fingerprints(
     enc_fp: &str,
     expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<(), SyncError> {
+    let is_other =
+        |it: &str| user_identity_bundle_fingerprint(api_origin, user_id, signing_pk, enc_pk) != it;
+    if matches!(expected.signed_bundle_fingerprint, Some(exp) if is_other(exp)) {
+        return Err(another_identity(user_id));
+    }
     if expected
         .signing_key_fingerprint
         .is_some_and(|exp| signing_fp != exp)
@@ -464,9 +474,7 @@ pub fn verify_expected_identity_fingerprints(
             "fetched user encapsulationKeyFingerprint does not match expected fingerprint",
         ));
     }
-    if let Some(exp) = expected.bundle_fingerprint
-        && user_identity_bundle_fingerprint(api_origin, user_id, signing_pk, enc_pk) != exp
-    {
+    if matches!(expected.bundle_fingerprint, Some(exp) if is_other(exp)) {
         return Err(SyncError::crypto(
             "fetched user identity bundle fingerprint does not match expected fingerprint",
         ));

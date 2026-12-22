@@ -132,9 +132,14 @@ export async function prepareOrgMutationEnv(
   };
 }
 
+/**
+ * Whom to wrap a key for. People whom a folder is shared with are `"known"` or left
+ * out: the engine reads the others itself, by what the folder names of them.
+ */
 export async function resolveTargetsForUsers(
   env: OrgMutationEnv,
   userIds: ReadonlyArray<string>,
+  wanted: "all" | "known" = "all",
 ): Promise<EngineResolvedUserTarget[]> {
   const dirFpByUser = new Map<string, string | null>(
     env.readModel.directoryUsers.map((u) => [
@@ -154,10 +159,12 @@ export async function resolveTargetsForUsers(
       cache: env.targetCache,
       client: env.client,
       expectedSigningKeyFingerprint: expectedFp,
+      organizationId: env.organizationId,
       useCachedPin: true,
       userId: uid,
     });
     if (!resolved) {
+      if (wanted === "known") continue;
       throw new Error(`User encryption target is unavailable for ${uid}`);
     }
     out.push(resolved);
