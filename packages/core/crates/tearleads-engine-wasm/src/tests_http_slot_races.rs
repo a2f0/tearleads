@@ -37,14 +37,10 @@ pub(crate) fn identity_answer(user_id: &str, seed: u8) -> (Value, String) {
 }
 
 pub(crate) fn import_user(user_id: &str) -> Value {
-    import_user_by(user_id, "link")
-}
-
-pub(crate) fn import_user_by(user_id: &str, provenance: &str) -> Value {
     json!({
         "operation": "importVerifiedUser",
         "userId": user_id,
-        "provenance": provenance,
+        "provenance": "link",
         "useCachedPin": true,
     })
 }

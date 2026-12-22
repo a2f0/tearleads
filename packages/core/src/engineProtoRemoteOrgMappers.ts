@@ -158,6 +158,7 @@ function applyImportVerifiedUserFields(
     );
   }
   copyOptStringFields(req, input, [
+    "organizationId",
     "expectedSigningKeyFingerprint",
     "expectedEncapsulationKeyFingerprint",
     "expectedBundleFingerprint",

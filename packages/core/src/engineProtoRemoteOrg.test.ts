@@ -93,11 +93,13 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     const verifiedUser = buildRemoteOrgWorkflowRequest({
       expectedBundleFingerprint: HEX64_A,
       operation: "importVerifiedUser",
+      organizationId: ORG_ID,
       pinOnly: true,
       provenance: "self",
       useCachedPin: true,
       userId: USER_ID,
     });
+    expect(verifiedUser.request.organizationId).toBe(ORG_ID);
     expect(verifiedUser.request.provenance).toBe(IdentityPinProvenance.SELF);
     expect(verifiedUser.request.useCachedPin).toBe(true);
     expect(verifiedUser.request.pinOnly).toBe(true);
@@ -389,10 +391,21 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           ORGANIZATION_READ,
         ],
         [{ ...HISTORY_PAGE, beforeVersion: 40 }, ORGANIZATION_READ],
+        // No signed policy names this person, so the server is not asked.
         [
           {
             operation: "importVerifiedUser",
+            organizationId: ORG_ID,
             provenance: "observed",
+            userId: OTHER_USER_ID,
+          },
+          { kind: "local", ok: true },
+        ],
+        [
+          {
+            expectedBundleFingerprint: HEX64_A,
+            operation: "importVerifiedUser",
+            provenance: "link",
             userId: USER_ID,
           },
           {
@@ -430,7 +443,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
       ];
-      expect(cases).toHaveLength(25);
+      expect(cases).toHaveLength(26);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),

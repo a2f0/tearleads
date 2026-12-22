@@ -10,24 +10,21 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_answered_workflows::{hold_directory, members_answer};
-use crate::tests_http_slot_races::{
-    identity_answer, import_user, import_user_by, open_replay, with_open_replay,
-};
+use crate::tests_http_slot_races::{import_user, open_replay, with_open_replay};
 use crate::tests_http_slots::{Sync, sends_http};
 use crate::tests_live_sync::setup_authed_engine;
 use crate::tests_remote_auth_ops::{call_raw, first_http};
 use crate::tests_remote_org_groups::{
     GroupFixture, MEMBER_GRP, ORG_ID, build_fixture, cache_policy,
 };
+use crate::tests_remote_org_mutations::gen_keys;
 
 #[test]
 fn raising_a_pin_never_writes_under_an_open_replay() {
     let (host, state, _) = setup_authed_engine(true);
     let mut sync = Sync { host, state };
     for (user, seed) in [("u-bob", 0x31), ("u-eve", 0x32)] {
-        let (answer, _) = identity_answer(user, seed);
-        let read = sync.call("remoteOrgWorkflow", &import_user_by(user, "observed"));
-        sync.deliver(first_http(&read).0, 200, &answer);
+        gen_keys(seed).pin_as(&sync.host, user, IdentityPinProvenance::Observed);
     }
 
     let local = sync.call("remoteOrgWorkflow", &import_user("u-bob"));
@@ -105,9 +102,7 @@ fn recovering_attachments_runs_alone_and_gets_the_next_turn() {
 #[test]
 fn raising_a_pin_never_writes_while_signing_out() {
     let (mut sync, _) = Sync::with_background_request();
-    let (answer, _) = identity_answer("u-bob", 0x31);
-    let read = sync.call("remoteOrgWorkflow", &import_user_by("u-bob", "observed"));
-    sync.deliver(first_http(&read).0, 200, &answer);
+    gen_keys(0x31).pin_as(&sync.host, "u-bob", IdentityPinProvenance::Observed);
     sync.call("remoteAuthWorkflow", &json!({ "operation": "logout" }));
 
     let refused = call_raw(

@@ -3,6 +3,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::typed_places::encode_json_string_array;
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
 
 /// Secondary reference index entry in `principal_policy_bundle_references`.
@@ -258,4 +259,33 @@ pub fn clear_principal_mutation_journal<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(res.rows_affected > 0)
+}
+
+/// The identity that the stored policies with `state_hashes` name for `user_id`: the
+/// `identityBundleFingerprint` of their member entries. `None` if there is no entry, or
+/// if two of them differ. A policy is stored once this device has verified it.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_signed_member_identity<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    state_hashes: &[&str],
+    user_id: &str,
+) -> Result<Option<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT DISTINCT member.value->>'identityBundleFingerprint' AS identity
+           FROM "principal_policy_bundles" AS held
+           JOIN json_each(held.current_projection_json) AS member
+           WHERE held.state_hash IN (SELECT value FROM json_each(?1))
+             AND member.value->>'userId' = ?2"#,
+        vec![
+            SqlValue::Text(encode_json_string_array(state_hashes)),
+            SqlValue::Text(user_id.to_owned()),
+        ],
+    )?;
+    let [named] = res.rows.as_slice() else {
+        return Ok(None);
+    };
+    req_text(named, "principal_policy_bundles", "identity").map(Some)
 }

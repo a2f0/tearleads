@@ -52,7 +52,7 @@ const VALID_GROUP_POLICY_ACK = {
   },
 };
 
-function setupEnv() {
+function setupEnv(directGrants: ReadonlyArray<unknown> = []) {
   const logged: Array<[string | Error, unknown]> = [];
   const tearleads = {
     logError: (message: string | Error, cause?: unknown) => {
@@ -77,7 +77,10 @@ function setupEnv() {
   } as unknown as mutationEnv.OrgMutationEnv;
   const orgContext = {
     adminsBundle: { currentProjection: [{ userId: "user-alice" }] },
-    descriptor: { adminGroupId: "group-admins" },
+    descriptor: {
+      adminGroupId: "group-admins",
+      memberGroupId: "group-members",
+    },
     signers: new Map(),
   } as unknown as policyLoading.LoadedOrgAndAdminsBundles;
   const groupBundle = {
@@ -104,7 +107,7 @@ function setupEnv() {
       kind: "projection",
       metadataDocument: null,
       metadataDocumentFailure: null,
-      projection: { path: [{ state: { directGrants: [] } }] },
+      projection: { path: [{ state: { directGrants } }] },
     },
   ]);
 
@@ -123,6 +126,39 @@ function setupEnv() {
       }),
   };
 }
+
+test("user grant revoke loads who the members are before it asks for the others in the folder", async () => {
+  const { revoke } = setupEnv([
+    { accessLevel: "read", subjectId: "user-bob", subjectType: "user" },
+    { accessLevel: "read", subjectId: "user-carol", subjectType: "user" },
+  ]);
+  const order: string[] = [];
+  spyOn(policyLoading, "loadGroupPolicyBundle").mockImplementation(
+    async (_env, _context, groupId) => {
+      order.push(groupId);
+      return {} as Awaited<
+        ReturnType<typeof policyLoading.loadGroupPolicyBundle>
+      >;
+    },
+  );
+  spyOn(mutationEnv, "resolveTargetsForUsers").mockImplementation(
+    async (_env, userIds, wanted) => {
+      order.push(`${wanted}: ${[...userIds].sort().join(", ")}`);
+      return [];
+    },
+  );
+  spyOn(
+    containerWorkflow,
+    "runEngineRemoteContainerMutation",
+  ).mockResolvedValue({ primaryAck: VALID_CONTAINER_ACK });
+  spyOn(mutationEnv, "reconcileAfterOrgMutation").mockResolvedValue(null);
+
+  await revoke("user");
+  expect(order.slice(0, 2)).toEqual([
+    "group-members",
+    "known: user-alice, user-carol",
+  ]);
+});
 
 for (const ambiguousError of [
   new EngineRemoteWorkflowError("HTTP 409 conflict stale", {

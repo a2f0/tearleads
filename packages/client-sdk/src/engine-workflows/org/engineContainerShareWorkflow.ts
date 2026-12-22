@@ -250,6 +250,7 @@ export async function runEngineShareContainerWithUser(input: {
   const recipientTarget = await resolveEngineUserEncryptionTarget({
     client,
     expectedSigningKeyFingerprint: recipientInfo.expectedRecipientFp,
+    organizationId,
     useCachedPin: true,
     userId,
   });
@@ -260,6 +261,7 @@ export async function runEngineShareContainerWithUser(input: {
       : await resolveEngineUserEncryptionTarget({
           client,
           expectedSigningKeyFingerprint: ctx.rootSigningKeyFingerprint,
+          organizationId,
           useCachedPin: true,
           userId: ctx.callerUserId,
         });
