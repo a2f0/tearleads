@@ -19,9 +19,9 @@ afterwards. **Read** means it comes from the code alone.
 - Six losses matter for security. Folder listings are believed without a
   signature ([1](#1-folder-listings-are-believed)), also about which folder is
   Trash ([14](#14-the-listing-says-which-folder-is-trash)). With the same
-  listings a dishonest server can put a folder back into an organization it left
+  listings a dishonest server could put a folder back into an organization it left
   ([17](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again)),
-  or bring back a folder the user lost (18, fixed since).
+  or bring back a folder the user lost (18), both fixed since.
   Removed devices keep their keys
   ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody checks who
   signed a leave request ([16](#16-leave-requests-are-not-checked)).
@@ -57,7 +57,7 @@ afterwards. **Read** means it comes from the code alone.
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
-| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
+| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a row is dropped |
 | 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
 | 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
 | 20 | Restoring a store subscription | Read | Fixed by B19 |
