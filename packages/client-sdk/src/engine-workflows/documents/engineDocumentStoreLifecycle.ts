@@ -226,6 +226,10 @@ function createSessionMachineDriver(input: {
   };
 }
 
+/**
+ * Reads the open note again. When this ends, what is shown is at least as new as
+ * this read, unless the read failed or the session was lost.
+ */
 async function refreshOpenDocumentSnapshot(
   client: EngineClient,
   localId: string,
@@ -234,7 +238,7 @@ async function refreshOpenDocumentSnapshot(
 ): Promise<void> {
   if (state.sessionState.status !== "open") return;
   const activeSessionId = state.sessionState.sessionId;
-  const refreshSeq = ++state.sliceRefreshSeq;
+  const refreshSeq = ++state.refreshSeq;
   try {
     const res = await client.dispatch({
       method: "openDocumentSession",
@@ -242,10 +246,12 @@ async function refreshOpenDocumentSnapshot(
     });
     if (
       res.kind === "documentSessionSnapshot" &&
-      refreshSeq === state.sliceRefreshSeq &&
+      // A newer read that has only started shows nothing yet.
+      refreshSeq > state.shownRefreshSeq &&
       state.sessionState.status === "open" &&
       state.sessionState.sessionId === activeSessionId
     ) {
+      state.shownRefreshSeq = refreshSeq;
       applySessionSnapshot(res.snapshot);
     }
   } catch {
@@ -404,10 +410,10 @@ export function createDocumentStoreLifecycle(
     ensureSubscriptions: () => {
       subscribeToEngineRestart(client, driver);
       attachEngineDocumentSubscriptions(client, localId, state, {
-        applySessionSnapshot,
         emit,
         onSynced: on.onSynced,
         onSyncReady: on.onSyncReady,
+        refreshOpenSnapshot,
       });
     },
     isRetained: () => state.retainCount > 0,

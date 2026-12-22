@@ -59,7 +59,10 @@ export interface EngineDocumentStoreState {
   retainCount: number;
   runtime: DocumentsRuntime;
   sessionState: EngineDocumentSessionState;
-  sliceRefreshSeq: number;
+  /** Number of the newest repeated read of the open note. */
+  refreshSeq: number;
+  /** Number of the newest such read whose result was shown. */
+  shownRefreshSeq: number;
   /** Writes that have been under way for a while (see `SLOW_WRITE_MS`). */
   slowWriteCount: number;
   snapshot: DocumentSnapshot;
@@ -136,7 +139,8 @@ export function createInitialStoreState(
     retainCount: 0,
     runtime: initialRuntime,
     sessionState: INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
-    sliceRefreshSeq: 0,
+    refreshSeq: 0,
+    shownRefreshSeq: 0,
     slowWriteCount: 0,
     snapshot: createInitialEngineDocumentSnapshot({
       documentId,
