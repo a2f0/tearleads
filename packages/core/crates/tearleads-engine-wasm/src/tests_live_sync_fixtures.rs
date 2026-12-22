@@ -116,6 +116,8 @@ pub(crate) struct DocProjectionFixture {
     pub(crate) document_dek: [u8; 32],
     pub(crate) doc_manifest_hash: String,
     pub(crate) ctr_manifest_hash: String,
+    /// The signed manifests that let somebody write in it, sorted.
+    pub(crate) authorizing_hashes: Vec<String>,
     pub(crate) target_hash: String,
 }
 
@@ -124,6 +126,8 @@ pub(crate) struct ContainerFixture {
     pub(crate) key_epoch_id: String,
     pub(crate) key_pk_b64: String,
     pub(crate) bundle: Value,
+    /// The signed manifests of the folders above this one, root first.
+    pub(crate) above: Vec<Value>,
     pub(crate) proj_wire: Value,
     /// The keys that signed this container and those above it.
     pub(crate) signers: WriterKeyMap,
@@ -186,13 +190,15 @@ fn assemble_doc_projection_json(
     doc: &DocProjectionParts,
 ) -> Value {
     let mut bundles_map = serde_json::Map::new();
-    let mut path_hashes = Vec::new();
-    if let Some(p) = parent {
+    let mut path_hashes = parent.map_or_else(Vec::new, ContainerFixture::path_hashes);
+    for bundle in parent
+        .iter()
+        .flat_map(|p| p.above.iter().chain([&p.bundle]))
+    {
         bundles_map.insert(
-            p.manifest_hash.clone(),
-            to_served_access_manifest_bundle(&p.bundle).unwrap(),
+            bundle["manifestHash"].as_str().unwrap().to_owned(),
+            to_served_access_manifest_bundle(bundle).unwrap(),
         );
-        path_hashes.push(p.manifest_hash.clone());
     }
     bundles_map.insert(
         ctr.manifest_hash.clone(),
@@ -287,10 +293,7 @@ pub(crate) fn build_doc_projection_for_container(
         "blobRewraps": [], "eventType": "document.link",
         "containerId": container_id, "containerManifestHash": ctr.manifest_hash,
     });
-    let mut deps = Vec::new();
-    if let Some(p) = parent {
-        deps.push(p.manifest_hash.clone());
-    }
+    let mut deps = parent.map_or_else(Vec::new, ContainerFixture::path_hashes);
     deps.push(ctr.manifest_hash.clone());
     deps.sort();
     let doc_signed = sign_access_event(
@@ -354,6 +357,7 @@ pub(crate) fn build_doc_projection_for_container(
         document_dek,
         doc_manifest_hash: doc_derived.manifest_hash,
         ctr_manifest_hash: ctr.manifest_hash.clone(),
+        authorizing_hashes: deps,
         target_hash,
     }
 }

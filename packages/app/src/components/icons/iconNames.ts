@@ -109,6 +109,7 @@ export const ICON_NAMES = [
   "sign-out",
   "skip-back",
   "skip-forward",
+  "sliders-horizontal",
   "squares-four",
   "stack",
   "star",

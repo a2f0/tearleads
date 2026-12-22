@@ -17,6 +17,9 @@ use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, save_container_sync_watermark,
 };
 
+#[path = "repo_container_access_listed_tests.rs"]
+mod listed;
+
 use crate::NativeSqliteConnection;
 use crate::repo_containers_tests::{open_migrated_db as open_db, sample_container};
 use crate::repo_docs_tests::sample_document;

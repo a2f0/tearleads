@@ -26,6 +26,30 @@
   opacity: var(--opacity-muted);
 }
 
+/* A folded row's first line: the title, then its folder at the trailing edge.
+   Both ellipsize, and the folder never takes more than a third of the line. */
+.search-result-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.search-result-title-line > .search-result-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.search-result-folder-name {
+  flex: 0 0 auto;
+  max-width: 33%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}
+
 .mini-app-item-row-name.search-result-folder {
   display: inline-flex;
   max-width: 100%;
@@ -57,4 +81,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The match count sits at the trailing edge of whatever line holds it: Search's
+   toolbar, or on a phone the results' sort header. */
+.search-result-count {
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  font-weight: normal;
+  opacity: var(--opacity-muted);
+  white-space: nowrap;
+}
+
+.search-compact-sort-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex: 1 1 auto;
+  min-width: 0;
 }

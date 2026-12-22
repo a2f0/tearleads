@@ -22,6 +22,7 @@ use crate::tests_remote_purge_meanwhile::add_home;
 use crate::tests_remote_purge_placement::{
     HOME, engine_with_trash_tree, run_purge, serving, shown_folder,
 };
+use crate::tests_remote_purge_unsent::move_folder_here;
 
 /// Empties a Trash with `SHARED` in two of its folders, `CHILD` and `KEEP`, while
 /// the user does `edit` when the server is asked at `path`.
@@ -67,7 +68,7 @@ fn empty_two_folders_after(
 #[test]
 fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlink() {
     let (host, data, asked) = empty_two_folders("/unlink", |host, state| {
-        upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        move_folder_here(host, state, PARENT, HOME);
     });
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(data["unlinkedDocumentCount"], 1);
@@ -79,7 +80,7 @@ fn a_document_is_not_taken_out_of_a_folder_restored_before_the_unlink_is_sent() 
     // It would be taken out of KEEP first, and then purged from CHILD.
     let read = "/containers/writer-projections/query";
     let (host, data, asked) = empty_two_folders(read, |host, state| {
-        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+        move_folder_here(host, state, KEEP, HOME);
     });
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(data["unlinkedDocumentCount"], 1);
@@ -95,7 +96,7 @@ fn a_first_document_that_a_slow_run_cannot_finish_does_not_stop_the_deletion() {
     };
     let read = "/containers/writer-projections/query";
     let (host, data, asked) = empty_two_folders_after(only_shared, read, |host, state| {
-        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+        move_folder_here(host, state, KEEP, HOME);
         host.advance_ms(16_000);
     });
     assert!(asked.is_empty(), "{asked:?}");
@@ -137,7 +138,7 @@ fn a_folder_restored_before_its_unlink_is_signed_keeps_its_local_link() {
     // The document stays in KEEP then, so it is taken out of CHILD instead.
     let read = "/containers/writer-projections/query";
     let (host, data, asked) = empty_two_folders(read, |host, state| {
-        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+        move_folder_here(host, state, KEEP, HOME);
         let saved_sync = state.sync.take();
         let input = json!({ "localId": "l-shared", "addContainerIds": [HOME] });
         let _ = call_ok(host, state, "relinkDocument", &input);
@@ -160,7 +161,7 @@ fn a_document_left_only_in_the_folder_of_its_unlink_is_shown_where_it_stays() {
     // The user takes it out of KEEP, which the server has not heard of.
     let read = "/containers/writer-projections/query";
     let (host, data, asked) = empty_two_folders(read, |host, state| {
-        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+        move_folder_here(host, state, KEEP, HOME);
         let saved_sync = state.sync.take();
         let input = json!({ "localId": "l-shared", "removeContainerIds": [KEEP] });
         let _ = call_ok(host, state, "relinkDocument", &input);
@@ -178,7 +179,7 @@ fn a_document_left_only_in_the_folder_of_its_unlink_is_shown_where_it_stays() {
 #[test]
 fn a_document_put_into_a_folder_restored_during_its_unlink_is_shown_there() {
     let (host, data, asked) = empty_two_folders("/unlink", |host, state| {
-        upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        move_folder_here(host, state, PARENT, HOME);
         let saved_sync = state.sync.take();
         let input = json!({
             "localId": "l-shared", "addContainerIds": [PARENT],

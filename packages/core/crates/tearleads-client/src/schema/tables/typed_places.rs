@@ -1,4 +1,5 @@
-//! Canonical SQLite tables of where unsent work was written, and of where folders are signed.
+//! Canonical SQLite tables of where unsent work was written, and of where folders are signed
+//! and listed.
 
 use super::super::{TableCategory, TableDefinition, TableKind};
 
@@ -17,6 +18,23 @@ const CONTAINER_SIGNED_PLACES: TableDefinition = TableDefinition {
   "id" TEXT NOT NULL PRIMARY KEY,
   "parent_id" TEXT,
   "readers" TEXT NOT NULL
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
+/// Where a listing shows a folder, while its newest verified head says otherwise.
+///
+/// Columns:
+/// - `id`: The folder.
+/// - `parent_id`: Its listed parent, or null for a root.
+const CONTAINER_LISTED_PLACES: TableDefinition = TableDefinition {
+    name: "container_listed_places",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "container_listed_places" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "parent_id" TEXT
 )"#,
     indexes: &[],
     required_columns: &[],
@@ -49,4 +67,8 @@ const DOCUMENT_TYPED_PLACES: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
-pub(super) const TABLES: &[TableDefinition] = &[CONTAINER_SIGNED_PLACES, DOCUMENT_TYPED_PLACES];
+pub(super) const TABLES: &[TableDefinition] = &[
+    CONTAINER_LISTED_PLACES,
+    CONTAINER_SIGNED_PLACES,
+    DOCUMENT_TYPED_PLACES,
+];

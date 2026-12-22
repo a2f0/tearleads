@@ -21,6 +21,7 @@ When a repository's agent-tool pin predates the command, run
 | `ci timings --workflow <file> --gate <job> [--event pull_request] [--limit 80]` | Over the latest successful first-attempt runs: wall clock (median, p90), the lane that finished last in each run, and every job's duration, how often it took at least `--threshold` minutes (did real work rather than replay a cache), and how long it waited to start |
 | `ci timings --run <id>` | One run's jobs, longest first, with their steps |
 | `ci timings --job <id>` | One job's log: which Turbo tasks executed and which replayed from cache, and Bun test files ranked by summed case time |
+| `ci timings --json --workflow <file> [--since YYYY-MM-DD] [--turbo-cache]` | Every completed run, any conclusion, with each job's duration and queue time, p50/p90 wall clock, re-run counts, and optional Turbo cache totals, as stable JSON for reports and backfills |
 
 A lane is a job name without shard counters, so `Test (api 1/3)` and
 `Test (api 2/3)` both count as `Test (api)`.

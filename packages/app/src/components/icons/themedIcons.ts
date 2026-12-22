@@ -102,6 +102,7 @@ export const SignInIcon = themedIcon("sign-in");
 export const SignOutIcon = themedIcon("sign-out");
 export const SkipBackIcon = themedIcon("skip-back");
 export const SkipForwardIcon = themedIcon("skip-forward");
+export const SlidersHorizontalIcon = themedIcon("sliders-horizontal");
 export const SquaresFourIcon = themedIcon("squares-four");
 export const StackIcon = themedIcon("stack");
 export const StarIcon = themedIcon("star");

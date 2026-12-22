@@ -5,9 +5,10 @@
 
 use tearleads_client::ports::StringSet;
 use tearleads_client::repos::containers::{
+    TombstoneReason, clear_container_tombstone_if_generation, delete_containers_cascade,
     get_container, get_container_tombstone, quarantine_containers_discovery,
-    quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
-    upsert_container,
+    quarantine_containers_discovery_preserving, record_container_tombstone,
+    update_unsynced_container_move_source, upsert_container,
 };
 use tearleads_client::repos::documents::{
     list_document_container_links, replace_document_container_links, upsert_document,
@@ -17,6 +18,10 @@ use tearleads_client::repos::intents::{
     CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus,
     upsert_local_intent,
 };
+use tearleads_client::repos::listed_places::{
+    compare_listed_place, find_listed_place, list_folders_in_doubt,
+};
+use tearleads_client::repos::typed_places::save_signed_place;
 
 use crate::NativeSqliteConnection;
 use crate::repo_containers_tests::{open_migrated_db as open_db, sample_container};
@@ -171,6 +176,116 @@ fn quarantine_cascades_moves_entirely_inside_removed_subtree_and_explicit_roots(
     .unwrap();
     assert_eq!(explicit.quarantined_ids, vec!["external"]);
     assert!(get_container(&mut db, "external").unwrap().is_none());
+}
+
+/// Somebody has moved the folder "moved" from "old" to "new", as a listing said. Its signed
+/// head was not read yet. The user of this device can be moving it to "chosen".
+fn open_moved_db(is_user_moving_it: bool) -> NativeSqliteConnection {
+    let mut db = open_db();
+    let shown_in = if is_user_moving_it { "chosen" } else { "old" };
+    seed_folders(
+        &mut db,
+        &[
+            ("root", None, true),
+            ("old", Some("root"), true),
+            ("new", Some("root"), true),
+            ("chosen", Some("root"), true),
+            ("moved", Some(shown_in), true),
+            ("inside", Some("moved"), true),
+        ],
+    );
+    save_signed_place(&mut db, "moved", Some("old"), "[]").unwrap();
+    let signed = compare_listed_place(&mut db, "moved", Some("new")).unwrap();
+    assert_eq!(signed, Some(Some("old".to_owned())));
+    if is_user_moving_it {
+        let (status, hold) = (LocalIntentSyncStatus::Pending, LocalIntentHold::None);
+        seed_move(&mut db, "moved", "chosen", "old", status, hold);
+    }
+    db
+}
+
+/// Somebody moved the folder out before the one around it was removed. Its signed head was
+/// not read yet, and nothing lists it a second time.
+#[test]
+fn quarantine_leaves_a_folder_that_was_listed_outside_the_removed_ones() {
+    for (removed, is_user_moving_it, is_kept) in [
+        (&["old"][..], false, true),
+        (&["old", "new"], false, false),
+        (&["old", "chosen"], true, true),
+        (&["old", "chosen", "new"], true, false),
+        (&["old", "moved"], false, false),
+    ] {
+        let mut db = open_moved_db(is_user_moving_it);
+        let named: Vec<(&str, &str)> = removed.iter().map(|id| (*id, T1)).collect();
+        let _ = quarantine_containers_discovery(&mut db, &named).unwrap();
+
+        for id in ["moved", "inside"] {
+            let is_held = get_container(&mut db, id).unwrap().is_some();
+            assert_eq!(is_held, is_kept, "{id} without {removed:?}");
+        }
+        delete_containers_cascade(&mut db, &["moved"]).unwrap();
+        assert_eq!(find_listed_place(&mut db, "moved").unwrap(), None);
+    }
+}
+
+/// The server can remove them one after the other.
+#[test]
+fn quarantine_takes_a_moved_folder_once_all_its_places_are_gone() {
+    for (is_user_moving_it, order) in [
+        (false, [&["old"][..], &["new"]]),
+        (false, [&["new"], &["old"]]),
+        (true, [&["old", "chosen"], &["new"]]),
+        (true, [&["old"], &["chosen", "new"]]),
+        (true, [&["new"], &["old", "chosen"]]),
+    ] {
+        let mut db = open_moved_db(is_user_moving_it);
+        for (step, removed) in order.into_iter().enumerate() {
+            let named: Vec<(&str, &str)> = removed.iter().map(|id| (*id, T1)).collect();
+            let _ = quarantine_containers_discovery(&mut db, &named).unwrap();
+            for id in ["moved", "inside"] {
+                let is_held = get_container(&mut db, id).unwrap().is_some();
+                assert_eq!(is_held, step == 0, "{id} without {removed:?} of {order:?}");
+                let is_fenced = get_container_tombstone(&mut db, id).unwrap().is_some();
+                assert_eq!(is_fenced, step == 1, "{id}");
+            }
+        }
+    }
+}
+
+/// The record of a removal stays after the folder has come back.
+#[test]
+fn quarantine_counts_a_folder_that_came_back_as_a_place() {
+    for (restored, removed) in [("old", "new"), ("new", "old")] {
+        let mut db = open_moved_db(false);
+        let reason = TombstoneReason::AccessRevoked;
+        let earlier = record_container_tombstone(&mut db, restored, reason, T0).unwrap();
+        let generation = earlier.generation;
+        assert!(clear_container_tombstone_if_generation(&mut db, restored, generation).unwrap());
+
+        let _ = quarantine_containers_discovery(&mut db, &[(removed, T1)]).unwrap();
+
+        for id in ["moved", "inside"] {
+            let is_held = get_container(&mut db, id).unwrap().is_some();
+            assert!(is_held, "{id} without {removed}");
+        }
+    }
+}
+
+/// Nothing would settle the doubt any more, and what is in doubt cannot be deleted for good.
+#[test]
+fn quarantine_leaves_no_doubt_about_what_was_in_a_removed_folder() {
+    let mut db = open_moved_db(false);
+    assert!(list_folders_in_doubt(&mut db).unwrap().contains("inside"));
+
+    let preserved = StringSet::from_iter(["inside".to_owned()]);
+    let _ =
+        quarantine_containers_discovery_preserving(&mut db, &[("moved", T1)], &preserved).unwrap();
+
+    assert!(get_container(&mut db, "inside").unwrap().is_some());
+    assert!(!list_folders_in_doubt(&mut db).unwrap().contains("inside"));
+    // The next listing is compared with the signed place again.
+    let signed = compare_listed_place(&mut db, "moved", Some("new")).unwrap();
+    assert_eq!(signed, Some(Some("old".to_owned())));
 }
 
 #[test]

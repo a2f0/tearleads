@@ -14,39 +14,43 @@ use crate::sync::RecordWriter;
 use crate::sync::containers_wire::ContainerSummaryWire;
 use crate::test_support::{TestRng, seed_container};
 
-/// Bob can sign any role for a folder of his own.
+/// Bob can sign any role for a folder of his own. The head takes that folder out of
+/// Alice's root, and leaves one of another organization without the role.
 #[test]
 fn a_signed_role_counts_only_where_its_head_puts_the_folder() {
-    let mut other_org = signed_state("root", Some(TRASH));
+    let mut other_org = signed_state("bobs-root", Some(TRASH));
     other_org["organizationId"] = json!("org-bob");
-    for state in [signed_state("bobs-root", Some(TRASH)), other_org] {
+    for (state, parent_id, slot) in [
+        (
+            signed_state("bobs-root", Some(TRASH)),
+            "bobs-root",
+            Some(TRASH),
+        ),
+        (other_org, "root", None),
+    ] {
         let mut db = open_db();
         let _ = list(&mut db, Some(TRASH), "meta-signed");
         confirm_signed_container(&mut db, &state, NOW).unwrap();
-        assert_eq!(folder(&mut db).system_slot, None);
+        let held = folder(&mut db);
+        assert_eq!(held.parent_id.as_deref(), Some(parent_id));
+        assert_eq!(held.system_slot.as_deref(), slot);
         assert_eq!(claim(&mut db), None);
     }
 }
 
 /// An earlier listing showed the folder where its signed role does not count.
 #[test]
-fn a_role_listed_in_the_wrong_place_first_is_looked_into_again() {
+fn a_role_listed_in_the_wrong_place_first_counts_in_the_signed_one() {
     let mut db = open_db();
     seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
     let signed = signed_state("root", Some(TRASH));
     let _ = list_under(&mut db, "elsewhere", listed(Some(TRASH), "meta-signed"));
+    assert_eq!(folder(&mut db).system_slot, None, "a claim is no proof");
     confirm_signed_container(&mut db, &signed, NOW).unwrap();
     read_name(&mut db, "meta-signed");
-    assert_eq!(folder(&mut db).system_slot, None);
-
-    for _ in 0..2 {
-        let asked = list(&mut db, Some(TRASH), "meta-signed");
-        assert_eq!(asked, [("folder".to_owned(), "meta-signed".to_owned())]);
-        assert_eq!(folder(&mut db).system_slot, None, "a claim is no proof");
-        assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
-    }
-    confirm_signed_container(&mut db, &signed, NOW).unwrap();
-    assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
+    let held = folder(&mut db);
+    assert_eq!(held.parent_id.as_deref(), Some("root"));
+    assert_eq!(held.system_slot.as_deref(), Some(TRASH));
     assert_eq!(list(&mut db, Some(TRASH), "meta-signed"), [] as [_; 0]);
 }
 
@@ -106,3 +110,6 @@ fn a_listing_takes_a_system_folder_to_no_other_organization() {
     assert_eq!(folder(&mut db).system_slot, None);
     assert_eq!(claim(&mut db), None);
 }
+
+#[path = "container_role_listed_place_tests.rs"]
+mod container_role_listed_place_tests;

@@ -31,6 +31,7 @@ pub mod container_roles;
 /// Containers, hydration tombstones, verified roots, and delete/quarantine cascades.
 pub mod containers;
 mod containers_removal;
+mod containers_removal_walk;
 mod containers_session_roots;
 /// User device enrollments and pending personal-org key-epoch rotations.
 pub mod device_enrollments;
@@ -67,6 +68,8 @@ pub mod intents;
 pub mod key_looks;
 /// Verified outcomes for pending organization leave requests.
 pub mod leave_request_checks;
+/// Where a listing shows a folder outside its signed place.
+pub mod listed_places;
 /// Local sync notices, and the folders that a key change left out.
 pub mod local_sync_notices;
 /// Immutable organization founders and terminal principal grant retirements.

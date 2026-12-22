@@ -467,6 +467,42 @@
       ]
     },
     {
+      "name": "container_listed_places",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/typed_places.rs",
+      "description": "Where a listing shows a folder, while its newest verified head says otherwise.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "The folder."
+        },
+        {
+          "name": "parent_id",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Its listed parent, or null for a root."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"container_listed_places\" (\n  \"id\" TEXT NOT NULL PRIMARY KEY,\n  \"parent_id\" TEXT\n)"
+      ]
+    },
+    {
       "name": "container_metadata_revalidations",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",

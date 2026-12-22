@@ -31,6 +31,7 @@ export interface SearchResultGridProps {
   readonly frame?: HTMLDivElement | null | undefined;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly isSearching: boolean;
+  readonly matchCount?: number | undefined;
   readonly onFocusSearch?: (() => boolean) | undefined;
   readonly onOpenContainer: (containerId: string) => void;
   readonly onOpenDocument: (row: DocumentSearchDocumentRow) => void;
@@ -76,7 +77,11 @@ export function SearchResultGrid(props: SearchResultGridProps) {
       style={getMiniAppVirtualFrameStyle(props.rowHeight)}
     >
       <MiniAppItemGridHeader>
-        <SearchCompactSortHeader onSort={props.onSort} sort={props.sort} />
+        <SearchCompactSortHeader
+          matchCount={props.matchCount}
+          onSort={props.onSort}
+          sort={props.sort}
+        />
       </MiniAppItemGridHeader>
       <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
         <MiniAppItemGrid

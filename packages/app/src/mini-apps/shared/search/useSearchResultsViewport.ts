@@ -11,6 +11,8 @@ import {
   useMiniAppVirtualWindow,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 
+const SEARCH_RESULT_ROW_HEIGHT = 56;
+
 export interface SearchResultsViewport {
   readonly columns: number;
   readonly compact: boolean;
@@ -41,9 +43,9 @@ export function useSearchResultsViewport(params: {
   });
   const { compact, rowHeight } = useMiniAppItemViewLayout(narrowFrame, view);
   // A result row carries a snippet under its title, so rows stay two lines
-  // tall even in the dense view.
+  // tall even in the dense view, folded or not.
   const effectiveRowHeight =
-    view === "rows" ? Math.max(rowHeight, compact ? 72 : 56) : rowHeight;
+    view === "rows" ? Math.max(rowHeight, SEARCH_RESULT_ROW_HEIGHT) : rowHeight;
   const resetKey = `${params.resetKey}:${view === "grid" ? "grid" : "rows"}`;
   const {
     frame,
