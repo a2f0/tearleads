@@ -66,60 +66,47 @@ where
     /// Reads what is missing and returns the groups to rotate, or `None` if the run
     /// has no requests left.
     pub(super) fn look_for_outdated_groups(&mut self) -> Result<Option<Vec<String>>, SyncError> {
-        let progress_before = self.look.progress_counts();
-        let requests_before = self.client.as_sync_client().requests_sent();
-        let result = (|| -> Result<Option<Vec<String>>, SyncError> {
-            let descriptor = &self.organization.descriptor;
-            if self.read_groups()? == Progress::OutOfRequests {
-                return Ok(None);
+        let descriptor = &self.organization.descriptor;
+        if self.read_groups()? == Progress::OutOfRequests {
+            return Ok(None);
+        }
+        let mut member_ids = StringSet::new();
+        for head in &descriptor.group_heads {
+            for wrap in self.look.wraps_of(&head.state_hash).unwrap_or_default() {
+                let _ = member_ids.insert(wrap.user_id.clone());
             }
-            let mut member_ids = StringSet::new();
-            for head in &descriptor.group_heads {
-                for wrap in self.look.wraps_of(&head.state_hash).unwrap_or_default() {
-                    let _ = member_ids.insert(wrap.user_id.clone());
-                }
-            }
-            if read_member_keys(
-                self.storage,
-                self.client,
-                self.trust,
-                self.look,
-                self.run,
-                &member_ids,
-            )? == Progress::OutOfRequests
-            {
-                return Ok(None);
-            }
-            if groups_to_rotate(self.look, self.trust, descriptor).is_empty() {
-                return Ok(Some(Vec::new()));
-            }
-            let recipients = self.trust.member_targets.keys().cloned().collect();
-            if admit_recipients(
-                self.storage,
-                self.client,
-                self.trust,
-                self.look,
-                self.run,
-                recipients,
-            )? == Progress::OutOfRequests
-            {
-                return Ok(None);
-            }
-            let groups = groups_to_rotate(self.look, self.trust, descriptor);
-            if !groups.is_empty()
-                && self.client.as_sync_client().requests_sent() >= self.run.stop_at
-            {
-                return Ok(None);
-            }
-            Ok(Some(groups))
-        })()?;
-        self.look.check_stall(
-            progress_before,
-            requests_before,
-            self.client.as_sync_client().requests_sent(),
-            result.is_none(),
-        )?;
-        Ok(result)
+        }
+        if read_member_keys(
+            self.storage,
+            self.client,
+            self.trust,
+            self.look,
+            self.run,
+            &member_ids,
+        )? == Progress::OutOfRequests
+        {
+            return Ok(None);
+        }
+        if groups_to_rotate(self.look, self.trust, descriptor).is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let recipients = self.trust.member_targets.keys().cloned().collect();
+        if admit_recipients(
+            self.storage,
+            self.client,
+            self.trust,
+            self.look,
+            self.run,
+            recipients,
+        )? == Progress::OutOfRequests
+        {
+            return Ok(None);
+        }
+        let groups = groups_to_rotate(self.look, self.trust, descriptor);
+        if !groups.is_empty() && self.client.as_sync_client().requests_sent() >= self.run.stop_at {
+            return Ok(None);
+        }
+        Ok(Some(groups))
     }
 
     /// Reads the members of every group. A read that failed ends the look with an

@@ -106,6 +106,7 @@ mod roster_vouching_history;
 mod roster_vouching_session;
 /// Shared-organization automatic stale group key-epoch rotation.
 pub mod shared_org_rotation;
+mod shared_org_rotation_current_groups;
 mod shared_org_rotation_direct;
 mod shared_org_rotation_groups;
 pub(crate) mod shared_org_rotation_members;

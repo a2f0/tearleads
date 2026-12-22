@@ -143,9 +143,11 @@ has read until the look is finished, but drops it when the session ends or the
   them. Without such a sign, it is tried again after 10 minutes, and each further
   refusal doubles the wait, up to a day.
 - **A refused folder does not stop the others either.** It keeps its key if one
-  of its readers is refused, if this user may not change it, or if other changes
-  overtake it twice. It is recorded and tried again like a group, but
-  `getGroupKeyRefusals` and the banner name only groups.
+  of its readers is refused, if this user may not change it, if the install does
+  not know who signed its last change, or if other changes overtake it twice. The
+  readers of folders above and below that get new keys with it count too. It is
+  recorded and tried again like a group, but `getGroupKeyRefusals` and the banner
+  name only groups.
 - **The member supplies only a public key**, in their own signed device list. The
   installs that look make the new keys of groups and folders. A list that a
   removed device extended is refused, and so is one that leaves out a removal

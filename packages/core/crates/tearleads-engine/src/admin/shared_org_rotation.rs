@@ -189,6 +189,27 @@ where
         }
     }
 
+    /// Goes on with the look, and returns whether there is more to do. Two runs in a row that
+    /// get nowhere are an error.
+    fn go_on(
+        &mut self,
+        rotated_group_ids: &mut Vec<String>,
+        renewed_folder_ids: &mut Vec<String>,
+    ) -> Result<bool, SyncError> {
+        let progress_before = self.look.progress_counts();
+        let requests_before = self.client.as_sync_client().requests_sent();
+        let outdated = self.look_for_outdated_groups()?;
+        let is_unfinished =
+            self.renew_next(outdated.as_deref(), rotated_group_ids, renewed_folder_ids)?;
+        self.look.check_stall(
+            progress_before,
+            requests_before,
+            self.client.as_sync_client().requests_sent(),
+            is_unfinished,
+        )?;
+        Ok(is_unfinished)
+    }
+
     /// Rotates the first group of `outdated`, or gives the folders that are shared with
     /// a member by name their new keys if there is none. `outdated` is `None` if the look
     /// has not read everything yet. Returns whether there is more to do.
@@ -216,7 +237,7 @@ where
         }
         Ok(matches!(outcome, RotateGroupOutcome::LostRace)
             || !rest.is_empty()
-            || !self.folders_to_read()?.is_empty())
+            || self.has_folder_work()?)
     }
 }
 
@@ -317,7 +338,7 @@ where
         now_epoch_ms,
     };
     let mut renewed_folder_ids = Vec::new();
-    let mut renewal = KeyRenewal {
+    let more_to_rotate = KeyRenewal {
         storage,
         client,
         crypto,
@@ -329,13 +350,8 @@ where
         run: &run,
         organization: &organization,
         effects: &mut effects,
-    };
-    let outdated = renewal.look_for_outdated_groups()?;
-    let more_to_rotate = renewal.renew_next(
-        outdated.as_deref(),
-        &mut rotated_group_ids,
-        &mut renewed_folder_ids,
-    )?;
+    }
+    .go_on(&mut rotated_group_ids, &mut renewed_folder_ids)?;
     Ok(finish_look_outcome(
         look,
         &trust,

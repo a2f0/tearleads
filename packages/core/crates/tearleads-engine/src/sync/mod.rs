@@ -438,6 +438,8 @@ pub use self::executor_doc_pull::{
     RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
     resolve_record_writer,
 };
+#[cfg(test)]
+pub(crate) use self::executor_keys::persist_verified_container_path_checkpoints;
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;

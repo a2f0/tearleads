@@ -70,6 +70,8 @@ pub struct UnfinishedKeyLook {
     pub(super) unreadable_groups: StringSet,
     /// The folders shared with a user by name that this look has dealt with.
     pub(super) direct_folders: StringMap<DirectFolder>,
+    /// Folders with a new key that those below them do not cite yet.
+    pub(super) to_recite: Vec<String>,
     pub(super) vouching: Option<RosterVouching>,
     /// Whom this install had verified itself when the refusals were decided.
     verified: StringSet,
@@ -127,6 +129,7 @@ impl UnfinishedKeyLook {
                     self.refused_groups = before.refused_groups;
                     self.unreadable_groups = before.unreadable_groups;
                     self.verified = before.verified;
+                    self.to_recite = before.to_recite;
                 }
                 KeyLookPhase::FinishedWithRefusal(prev) if prev == *members => {
                     self.chains = before.chains;
@@ -196,6 +199,11 @@ impl UnfinishedKeyLook {
         let _ = self.chains.insert(user_id.to_owned(), Arc::new(chain));
     }
 
+    /// Has the keys of `people` read again.
+    pub(super) fn forget_chains_of(&mut self, people: &StringSet) {
+        self.chains.retain(|user_id, _| !people.contains(user_id));
+    }
+
     /// Leaves a member out, whose key must not be used.
     pub(super) fn refuse_member(&mut self, user_id: String, err: SyncError) {
         let _ = self.refused.insert(user_id, Arc::new(err));
@@ -217,21 +225,22 @@ impl UnfinishedKeyLook {
     }
 
     /// Snapshot of progress counters used to detect zero-progress runs.
-    pub(super) fn progress_counts(&self) -> (usize, usize, usize, usize, usize, usize) {
-        (
+    pub(super) fn progress_counts(&self) -> [usize; 7] {
+        [
             self.groups.len(),
             self.chains.len(),
             self.admitted.len(),
             self.refused.len(),
             self.refused_groups.len(),
             self.unreadable_groups.len(),
-        )
+            self.direct_folders.len(),
+        ]
     }
 
     /// Rejects two consecutive `OutOfRequests` runs that make zero look progress.
     pub(super) fn check_stall(
         &mut self,
-        progress_before: (usize, usize, usize, usize, usize, usize),
+        progress_before: [usize; 7],
         requests_before: usize,
         requests_after: usize,
         out_of_requests: bool,
@@ -266,5 +275,6 @@ impl UnfinishedKeyLook {
         }
         self.lost_a_race = true;
         self.refused_now = before.refused_now;
+        self.to_recite = before.to_recite;
     }
 }

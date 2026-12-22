@@ -16,7 +16,7 @@ use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::ml_dsa87_sign;
 
 use crate::admin_roster_vouching_fixtures::{
-    CAROL, NOW_ISO, ORG_ID, ORIGIN, RosterDevice, RosterUser, authed_chain_client,
+    ALICE, CAROL, NOW_ISO, ORG_ID, ORIGIN, RosterDevice, RosterUser, authed_chain_client,
 };
 use crate::admin_shared_org_rotation_fixtures::{Member, SharedOrg, SharedOrgHttp};
 use crate::admin_shared_org_rotation_folder_fixtures::actor;
@@ -27,13 +27,15 @@ use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::rebase_container_writer_projection;
-use crate::sync::{artifact_from_json, hex_lower};
+use crate::sync::{artifact_from_json, hex_lower, persist_verified_container_path_checkpoints};
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
 use crate::sync_container_repair_tests::build_updated_proj_from_req;
 use crate::sync_container_stale_projection_helpers::folder_in;
-use crate::sync_container_test_helpers::{SplitMixRng, ack_from_mutation_request, make_root_plan};
+use crate::sync_container_test_helpers::{
+    SplitMixRng, UserActor, ack_from_mutation_request, make_root_plan,
+};
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 pub(crate) const FOLDER: &str = "77777777-7777-4777-8777-777777777771";
 pub(crate) const OTHER_FOLDER: &str = "77777777-7777-4777-8777-777777777772";
@@ -75,8 +77,43 @@ impl SharedOrgHttp {
         json_resp(200, &body)
     }
 
+    /// Gives a folder a new key. As in the API, the folders below it that are shared with
+    /// somebody need theirs in the same request.
     pub(crate) fn rekey_folder(&mut self, folder_id: &str, body: &[u8]) -> HttpResponse {
         let request: Value = serde_json::from_slice(body).unwrap();
+        let ids_above = |folder: &Value| -> Vec<Value> {
+            let path = folder["path"].as_array().unwrap().iter();
+            path.map(|level| level["state"]["containerId"].clone())
+                .collect()
+        };
+        let mut below: Vec<Value> = self
+            .folders
+            .iter()
+            .map(|it| it["containerId"].clone())
+            .collect();
+        below.retain(|id| {
+            let folder = self.folders.iter().find(|it| it["containerId"] == *id);
+            *id != folder_id && ids_above(folder.unwrap()).contains(&json!(folder_id))
+        });
+        let carried = request["containerRekeys"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        if carried.len() != below.len() {
+            let code = "container_descendant_rekeys_required";
+            let needed = json!({ "error": "below", "code": code, "requiredContainerIds": below });
+            return json_resp(409, &needed);
+        }
+        let mut ack = self.apply_rekey(folder_id, &request);
+        if !carried.is_empty() {
+            let apply = |request: &Value| {
+                self.apply_rekey(request["event"]["objectId"].as_str().unwrap(), request)
+            };
+            ack["containerRekeys"] = carried.iter().map(apply).collect();
+        }
+        json_resp(200, &ack)
+    }
+
+    fn apply_rekey(&mut self, folder_id: &str, request: &Value) -> Value {
         let is_it = |folder: &&mut Value| folder["containerId"] == folder_id;
         let folder = self.folders.iter_mut().find(is_it).unwrap();
         // The API refuses a change that builds on an earlier state of the parent.
@@ -87,8 +124,8 @@ impl SharedOrgHttp {
         );
         let state = leaf_state(folder);
         let parent_id = state["parentContainerId"].as_str();
-        let ack = ack_from_mutation_request(&request, Some(state), None, parent_id, None);
-        let renewed = build_updated_proj_from_req(folder, &request, &ack);
+        let ack = ack_from_mutation_request(request, Some(state), None, parent_id, None);
+        let renewed = build_updated_proj_from_req(folder, request, &ack);
         for folder in &mut self.folders {
             if folder["containerId"] == folder_id {
                 *folder = renewed.clone();
@@ -97,7 +134,7 @@ impl SharedOrgHttp {
             }
         }
         self.renewed_folders.push(folder_id.to_owned());
-        json_resp(200, &ack)
+        ack
     }
 
     /// The epoch of the key of `user_id` that the folder's key is wrapped for.
@@ -126,23 +163,26 @@ impl SharedOrg {
         id: &str,
         readers: &[&RosterUser],
     ) {
-        self.add_direct_folder_of(rng, ORG_ID, id, readers);
+        let alice = actor(&self.alice);
+        self.add_direct_folder_of(rng, &alice, id, readers);
     }
 
-    /// The same with a folder of `organization_id`, which Bob's install has seen there.
+    /// The same with a folder of `owner` in the owner's organization, where Bob's install
+    /// has seen it.
     pub(crate) fn add_direct_folder_of(
         &mut self,
         rng: &mut TestRng,
-        organization_id: &str,
+        owner: &UserActor,
         id: &str,
         readers: &[&RosterUser],
     ) {
-        let root = make_root_plan(rng, organization_id, id, &actor(&self.alice));
-        let folder = self.share_by_name(&root.writer_projection, readers);
+        let organization_id = &owner.author.organization_id;
+        let root = make_root_plan(rng, organization_id, id, owner);
+        let folder = self.share_by_name(owner, &root.writer_projection, readers);
         let head = folder["path"].as_array().unwrap().last().unwrap();
         let seen = AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
-            organization_id: organization_id.to_owned(),
+            organization_id: organization_id.clone(),
             object_id: id.to_owned(),
             epoch: head["state"]["epoch"].as_i64().unwrap(),
             manifest_hash: head["manifestHash"].as_str().unwrap().to_owned(),
@@ -153,36 +193,60 @@ impl SharedOrg {
         self.list_folder(id, 0, readers);
     }
 
-    /// The same below `parent_id`, which has to be a folder of
-    /// [`Self::add_direct_folder`].
+    /// The same below `parent_id`, which has to be a folder of `owner`.
     pub(crate) fn add_direct_folder_below(
         &mut self,
+        owner: &UserActor,
         parent_id: &str,
         id: &str,
         readers: &[&RosterUser],
     ) {
-        let alice = actor(&self.alice);
         let is_parent = |folder: &&Value| folder["containerId"] == parent_id;
         let parent = self.http.folders.iter().find(is_parent).unwrap();
-        let child = folder_in(&mut SplitMixRng(23), parent, id, &alice);
-        let folder = self.share_by_name(&child, readers);
+        let child = folder_in(&mut SplitMixRng(23), parent, id, owner);
+        let folder = self.share_by_name(owner, &child, readers);
         self.http.folders.push(folder);
         self.list_folder(id, 1, readers);
     }
 
-    fn share_by_name(&self, folder: &Value, readers: &[&RosterUser]) -> Value {
-        let mut alice = actor(&self.alice);
-        let owner = leaf_state(folder)["organizationId"].as_str().unwrap();
-        alice.author.organization_id = owner.to_owned();
+    /// Bob's install holds a folder below `parent_id` that is shared with nobody by name.
+    pub(crate) fn hold_folder_below(&mut self, parent_id: &str, id: &str) {
+        let is_parent = |folder: &&Value| folder["containerId"] == parent_id;
+        let parent = self.http.folders.iter().find(is_parent).unwrap();
+        let child = folder_in(&mut SplitMixRng(31), parent, id, &actor(&self.alice));
+        let db = &mut self.bob_device.db;
+        seed_container(db, parent_id, ORG_ID, None, true);
+        seed_container(db, id, ORG_ID, Some(parent_id), false);
+        persist_verified_container_path_checkpoints(db, &child, NOW_ISO).unwrap();
+    }
+
+    fn share_by_name(&self, owner: &UserActor, folder: &Value, readers: &[&RosterUser]) -> Value {
         let mut rng = SplitMixRng(29);
         let mut share = |folder: &Value, user: &RosterUser, level: &str| {
-            share_container_at(&mut rng, folder, &alice, &actor(user), level, NOW_ISO).0
+            share_container_at(&mut rng, folder, owner, &actor(user), level, NOW_ISO).0
         };
-        let mut folder = share(folder, &self.bob, "admin");
+        let mut folder = folder.clone();
+        if owner.author.signer_user_id != self.bob.user_id {
+            folder = share(&folder, &self.bob, "admin");
+        }
         for reader in readers {
             folder = share(&folder, reader, "read");
         }
         folder
+    }
+
+    /// Bob's install has only seen Alice's keys, so she vouches for nobody.
+    pub(crate) fn forget_that_alice_is_verified(&mut self) {
+        let _ = self
+            .bob_device
+            .db
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "trusted_user_identity_pins" SET provenance = 'observed'
+                  WHERE user_id = ?1"#
+                    .to_owned(),
+                bindings: vec![SqlValue::Text(ALICE.to_owned())],
+            })
+            .unwrap();
     }
 
     /// What the server tells Bob's install about a folder. Nothing signs it.

@@ -12,6 +12,7 @@ use crate::admin_shared_org_rotation_direct_fixtures::{CarolWithTwoDevices, FOLD
 use crate::admin_shared_org_rotation_fixtures::{
     BOB, CAROL, DAVE, Failure, MEMBER_GRP, Member, SharedOrg,
 };
+use crate::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::test_support::TestRng;
 
 const REKEY: &str = "/containers/77777777-7777-4777-8777-777777777771/rekey";
@@ -77,7 +78,8 @@ fn a_folder_below_another_one_gets_its_key_after_it() {
     let mut carol = CarolWithTwoDevices::create(&mut rng);
     let mut org = carol.organization(&mut rng);
     org.add_direct_folder(&mut rng, FOLDER, &[&carol.carol]);
-    org.add_direct_folder_below(FOLDER, OTHER_FOLDER, &[&carol.carol]);
+    let alice = actor(&org.alice);
+    org.add_direct_folder_below(&alice, FOLDER, OTHER_FOLDER, &[&carol.carol]);
     let devices = carol.remove_phone(&mut rng);
     org.http.show_devices(CAROL, &devices);
 
@@ -258,8 +260,9 @@ fn what_the_server_lists_gives_nobody_a_key() {
 fn a_folder_of_another_organization_keeps_its_key() {
     let mut rng = TestRng(160);
     let (carol, mut org) = after_a_removal(&mut rng, &[OTHER_FOLDER]);
-    let elsewhere = "99999999-9999-4999-8999-999999999991";
-    org.add_direct_folder_of(&mut rng, elsewhere, FOLDER, &[&carol.carol]);
+    let mut alice = actor(&org.alice);
+    alice.author.organization_id = "99999999-9999-4999-8999-999999999991".to_owned();
+    org.add_direct_folder_of(&mut rng, &alice, FOLDER, &[&carol.carol]);
 
     let (_, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(kept_folders(&refusals), [FOLDER]);
@@ -270,4 +273,97 @@ fn a_folder_of_another_organization_keeps_its_key() {
             .iter()
             .any(|it| it.object_id.as_deref() == Some(FOLDER))
     );
+}
+
+/// Bob's folder is shared with Carol, and Dave can read it too or has a folder in it. Both
+/// folders get their new keys together. Bob's install knows Dave only by what the server
+/// showed first, so somebody whom it has verified has to vouch for him.
+#[test]
+fn a_new_key_is_wrapped_only_for_people_somebody_vouches_for() {
+    for (dave_is_below, alice_is_verified) in
+        [(true, false), (false, false), (true, true), (false, true)]
+    {
+        let mut rng = TestRng(161);
+        let mut carol = CarolWithTwoDevices::create(&mut rng);
+        let dave = RosterUser::create(&mut rng, DAVE);
+        let by_link = Some(IdentityPinProvenance::Link);
+        let by_sight = Some(IdentityPinProvenance::Observed);
+        let members = [(&carol.carol, by_link), (&dave, by_sight)];
+        let mut org = SharedOrg::create(&mut rng, &members.map(|(user, pin)| Member { user, pin }));
+        let devices = carol.remove_phone(&mut rng);
+        org.http.show_devices(CAROL, &devices);
+        // No group is outdated afterwards, so nothing else looks at who Dave is.
+        assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP]);
+        if !alice_is_verified {
+            org.forget_that_alice_is_verified();
+        }
+
+        let bob = actor(&org.bob);
+        if dave_is_below {
+            org.add_direct_folder_of(&mut rng, &bob, FOLDER, &[&carol.carol]);
+            org.add_direct_folder_below(&bob, FOLDER, OTHER_FOLDER, &[&dave]);
+        } else {
+            org.add_direct_folder_of(&mut rng, &bob, FOLDER, &[&carol.carol, &dave]);
+        }
+        let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+        if alice_is_verified {
+            assert!(refusals.is_empty(), "{refusals:?}");
+            let renewed = [FOLDER, OTHER_FOLDER];
+            let count = 1 + usize::from(dave_is_below);
+            assert_eq!(org.http.renewed_folders, renewed[..count]);
+            continue;
+        }
+        assert_eq!(org.http.renewed_folders, [""; 0]);
+        assert_eq!(kept_folders(&refusals), [FOLDER]);
+        assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
+        let why = refusals[0].error.to_string();
+        assert!(why.contains("vouches for"), "{why}");
+    }
+}
+
+/// Carol replaces her key once more after Bob's install has read it. The API refuses the
+/// folder's new key then, and the next attempt has to be for her newest one.
+#[test]
+fn a_refused_change_has_the_keys_read_again() {
+    let mut rng = TestRng(162);
+    let (mut carol, mut org) = after_a_removal(&mut rng, &[FOLDER]);
+    assert_eq!(
+        org.rotate(&mut rng).unwrap().rotated_group_ids,
+        [MEMBER_GRP]
+    );
+    // This run reads her key and has everything but the folder's answer.
+    org.http.fail(REKEY, Failure::Status(409), 1);
+    let _ = org.rotate(&mut rng).unwrap();
+    assert_eq!(org.http.renewed_folders, [""; 0]);
+
+    let devices = carol.next_key_of_the_laptop(&mut rng);
+    org.http.show_devices(CAROL, &devices);
+    let _ = org.rotate_all(&mut rng);
+    assert_eq!(org.http.folder_epoch(FOLDER, CAROL), 3);
+}
+
+/// The folders below one with a new key are to cite it. If that fails, the caller still
+/// hears of the new key, and the next run tries it again.
+#[test]
+fn a_citation_that_failed_is_tried_again() {
+    let mut rng = TestRng(163);
+    let (_, mut org) = after_a_removal(&mut rng, &[FOLDER]);
+    org.hold_folder_below(FOLDER, OTHER_FOLDER);
+    assert_eq!(
+        org.rotate(&mut rng).unwrap().rotated_group_ids,
+        [MEMBER_GRP]
+    );
+
+    let recite = format!("/containers/{OTHER_FOLDER}/recite");
+    org.http.fail(&recite, Failure::Status(503), 2);
+    let renewing = org.rotate(&mut rng).unwrap();
+    assert_eq!(renewing.renewed_folder_ids, [FOLDER]);
+    assert!(matches!(renewing.state, KeyLookState::Unfinished));
+    let _ = org.rotate(&mut rng).unwrap_err();
+    // The API has nothing against the next one, but this server does not know the folder.
+    assert_eq!(org.rotate_all(&mut rng), [""; 0]);
+
+    let is_citation = |request: &&String| **request == recite;
+    assert_eq!(org.http.requests.iter().filter(is_citation).count(), 3);
+    assert_eq!(org.http.renewed_folders, [FOLDER]);
 }
