@@ -6,15 +6,19 @@ import type { OrgManagerView } from "./routes";
 
 afterEach(() => cleanup());
 
-test("org manager menu lists every section", () => {
+test("org manager menu lists every section, organization first", () => {
   const view = render(<OrgManagerMenu setView={() => undefined} />);
 
-  expect(view.getByText(ORG_MANAGER_LABELS.directory)).toBeTruthy();
-  expect(view.getByText(ORG_MANAGER_LABELS.groups)).toBeTruthy();
-  expect(view.getByText(ORG_MANAGER_LABELS.grants)).toBeTruthy();
-  expect(view.getByText(ORG_MANAGER_LABELS.organization)).toBeTruthy();
-  expect(view.getByText(ORG_MANAGER_LABELS.usage)).toBeTruthy();
-  expect(view.getByText(ORG_MANAGER_LABELS.billing)).toBeTruthy();
+  expect(
+    view.getAllByRole("button").map((button) => button.textContent),
+  ).toEqual([
+    ORG_MANAGER_LABELS.organization,
+    ORG_MANAGER_LABELS.directory,
+    ORG_MANAGER_LABELS.groups,
+    ORG_MANAGER_LABELS.grants,
+    ORG_MANAGER_LABELS.usage,
+    ORG_MANAGER_LABELS.billing,
+  ]);
 });
 
 test("org manager menu drills into the tapped section", () => {

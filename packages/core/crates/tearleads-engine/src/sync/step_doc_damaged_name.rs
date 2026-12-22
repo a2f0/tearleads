@@ -13,7 +13,6 @@ use tearleads_client::repos::history::{
     HistoryUpdateState, get_history_checkpoint, has_queued_history_updates,
     list_history_tail_updates, list_queued_history_updates,
 };
-use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
@@ -211,8 +210,9 @@ impl DocumentSyncStepMachine {
         {
             return Err(damage);
         }
-        if self.outgoing != OutgoingWrites::ReadOnly
-            && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
+        // Another pass would only read once more if the changes still have to wait.
+        if has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
+            && !self.edits_wait(deps)?
         {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);

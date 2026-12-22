@@ -5,13 +5,14 @@ import type {
 } from "@tearleads/client-sdk";
 import { useEffect, useId, useState } from "react";
 import {
-  MiniAppCopyValue,
+  MiniAppClipboardButton,
   MiniAppHeader,
   MiniAppHeaderCopy,
   type MiniAppTabDescriptor,
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../components/mini-app/MiniAppLayout";
+import { MiniAppRowText } from "../../../components/mini-app/rows/MiniAppRow";
 import { compactFingerprint, EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { PolicyHistorySection } from "../policy-history/PolicyHistory";
@@ -63,13 +64,15 @@ export function OrganizationView({
       <MiniAppHeader className="org-manager-detail-header">
         <MiniAppHeaderCopy>
           <strong>{organizationName ?? ORG_MANAGER_LABELS.organization}</strong>
-          <span>
-            <MiniAppCopyValue
-              display={compactFingerprint(organizationId)}
-              label={ORG_MANAGER_LABELS.organizationId}
+          <div className="org-manager-organization-id">
+            <MiniAppRowText muted title={organizationId}>
+              {compactFingerprint(organizationId)}
+            </MiniAppRowText>
+            <MiniAppClipboardButton
+              label={ORG_MANAGER_LABELS.copyOrganizationIdAction}
               value={organizationId}
             />
-          </span>
+          </div>
         </MiniAppHeaderCopy>
       </MiniAppHeader>
       <MiniAppTabList

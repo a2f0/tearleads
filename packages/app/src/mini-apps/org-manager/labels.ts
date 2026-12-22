@@ -117,6 +117,7 @@ export const ORG_MANAGER_LABELS = {
   cancel: "Cancel",
   container: "Folder",
   containerId: "Folder ID",
+  copyOrganizationIdAction: "Copy organization ID",
   copySigningKeyAction: "Copy signing key fingerprint",
   copyUserIdAction: "Copy user ID",
   created: "Created",
@@ -228,7 +229,6 @@ export const ORG_MANAGER_LABELS = {
   newOrganizationAction: "New Organization",
   organization: "Organization",
   organizationDetailTabsLabel: "Organization detail sections",
-  organizationId: "Organization ID",
   organizations: "Organizations",
   organizationName: "Organization name",
   organizationProfileUnavailable:
