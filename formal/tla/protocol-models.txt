@@ -24,6 +24,8 @@ formal/tla/container-keying/PrincipalHistoryPages.tla|formal/tla/container-keyin
 formal/tla/container-keying/PrincipalHistoryResume.tla|formal/tla/container-keying/PrincipalHistoryResume.cfg
 formal/tla/container-keying/PrincipalRecoveryReuse.tla|formal/tla/container-keying/PrincipalRecoveryReuse.cfg
 formal/tla/container-keying/PrincipalReferenceProgress.tla|formal/tla/container-keying/PrincipalReferenceProgress.cfg
+formal/tla/container-keying/SignedContainerDeletion.tla|formal/tla/container-keying/SignedContainerDeletion.cfg
+formal/tla/container-keying/SignedContainerDeletion.tla|formal/tla/container-keying/SignedContainerDeletionAdversary.cfg
 formal/tla/document-sync/AttachmentContentIdentity.tla|formal/tla/document-sync/AttachmentContentIdentity.cfg
 formal/tla/document-sync/AttachmentKeyReachability.tla|formal/tla/document-sync/AttachmentKeyReachability.cfg
 formal/tla/document-sync/BlobEnvelopeAuthority.tla|formal/tla/document-sync/BlobEnvelopeAuthority.cfg

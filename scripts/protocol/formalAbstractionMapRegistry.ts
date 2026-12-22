@@ -24,6 +24,7 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/tla/container-keying/PrincipalHistoryResume.md": 1,
     "formal/tla/container-keying/PrincipalRecoveryReuse.md": 1,
     "formal/tla/container-keying/PrincipalReferenceProgress.md": 1,
+    "formal/tla/container-keying/SignedContainerDeletion.md": 1,
     "formal/tla/document-sync/AttachmentContentIdentity.md": 1,
     "formal/tla/document-sync/AttachmentKeyReachability.md": 1,
     "formal/tla/document-sync/BlobEnvelopeAuthority.md": 1,
