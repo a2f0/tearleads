@@ -15,6 +15,7 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_carried::rekey_error;
+use super::step_repair_people::{BeforeWriting, OnFailure};
 
 /// Failure from [`RepairDocumentAncestorsStep`], separating access refusals that
 /// may indicate lost write access on the document from all other errors.
@@ -164,9 +165,13 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         self.was_stale = !stale.linked.is_empty();
-        self.targets = stale.linked.into();
+        let needed = stale.linked.into_iter().map(|id| (id, OnFailure::Stop));
+        self.targets = needed.collect();
         let owed = deps.exec.document_folders_owed_to_people(projection);
-        self.targets.extend(owed);
+        self.targets.extend(owed.into_iter().map(|(id, owed)| {
+            let then = BeforeWriting::Nothing;
+            (id, OnFailure::WriteAnyway { owed, then })
+        }));
         self.phase = RepairPhase::NextTarget;
         Ok(())
     }

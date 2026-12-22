@@ -11,7 +11,7 @@ use super::shared_org_rotation::{KeyRenewal, ROTATION_OPERATION};
 use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_direct::DirectFolder;
 use super::shared_org_rotation_members::{Progress, admit_recipients};
-use super::shared_org_rotation_refusals::{is_temporary, refuse_folder};
+use super::shared_org_rotation_refusals::refuse_folder;
 use super::shared_org_rotation_served_folder::{changed_above, folders_above, named_people};
 use crate::sync::mutations::{
     UserEncryptionTarget, is_missing_projection_signer, missing_projection_signer,
@@ -202,7 +202,7 @@ where
         );
         match recited {
             Ok(recited) => self.effects.evicted_container_ids.extend(recited),
-            Err(err) if is_temporary(&err) => return Err(err),
+            Err(err) if err.is_temporary() => return Err(err),
             Err(err) => {
                 let api_origin = self.client.as_sync_client().api_origin().to_owned();
                 record_keying_security_incident(
@@ -269,7 +269,7 @@ where
                     .forget_chains(|user_id| is_unclear || people.contains(user_id));
                 return Ok(());
             }
-        } else if is_temporary(&err) {
+        } else if err.is_temporary() {
             return Err(err);
         }
         let api_origin = self.client.as_sync_client().api_origin().to_owned();

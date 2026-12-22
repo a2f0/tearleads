@@ -3,18 +3,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 
-use crate::sync_container_query_helpers::share_container_at;
+use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
+use crate::sync_container_query_helpers::{share_container_at, share_container_to};
 use crate::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
+use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_group_policy};
 use crate::test_support::TestRng;
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
-use super::fixture::{DOCUMENT, Removed, SUB, devices_of, served_in};
+use super::fixture::{DOCUMENT, ROOT, Removed, SUB, devices_of, served_in};
 use super::repair_tests::{create_the_note, sync_the_note};
 use super::server_fixture::{Lane, Sent, Server, sync_the_file};
 
+const FOLDER_READ: &str = "/containers/writer-projections/query";
 const REKEY_ROOT: &str = "/containers/ctr-root/rekey";
 const REKEY_SUB: &str = "/containers/ctr-sub/rekey";
 
@@ -27,13 +30,14 @@ enum Write {
 
 const EVERY_WRITE: [Write; 3] = [Write::NewNote, Write::Edit, Write::File];
 
-/// `ROOT` is shared with Carol, and `SUB` is in it.
+/// `ROOT` is shared with Carol and with a group, and `SUB` is in it.
 struct Shared {
     case: Removed,
     root: Value,
     sub: Value,
     /// Carol with the key that she has since the removal.
     carol: UserActor,
+    group: GroupPrincipalPolicyRef,
 }
 
 impl Shared {
@@ -42,10 +46,17 @@ impl Shared {
     }
 
     fn with_sub(then: impl FnOnce(&Removed, Value) -> Value) -> Self {
-        let case = Removed::new();
+        let mut case = Removed::new();
+        pin_principal_policy_owner(&mut case.world.db, "group", "staff", "org-1").unwrap();
         let (alice, carol) = (&case.world.alice, &case.world.carol);
         let rng = &mut SplitMixRng(0xCA);
-        let (root, _) = share_container_at(rng, &case.world.current, alice, carol, "read", NOW);
+        let (group, ..) = make_group_policy(&mut TestRng(45), "staff", &[]);
+        let staff = ContainerShareRecipient::Group {
+            policy: &group,
+            access_level: "write",
+        };
+        let (root, _) = share_container_to(rng, &case.world.current, alice, &staff, NOW);
+        let (root, _) = share_container_at(rng, &root, alice, carol, "read", NOW);
         let sub = then(&case, folder_in(&mut TestRng(95), &root, SUB, alice));
         let mut newer = UserActor::new(&mut TestRng(77), "org-1", "carol", "dev-c");
         newer.target.user_key_epoch = 2;
@@ -55,6 +66,7 @@ impl Shared {
             root,
             sub,
             carol: newer,
+            group,
         }
     }
 
@@ -69,9 +81,15 @@ impl Shared {
         shared
     }
 
+    fn unaware_lane_for(&self, user: &UserActor) -> DefaultSyncLaneExecutor {
+        let mut exec = self.case.lane_for(user);
+        exec.register_group_policy(self.group.clone());
+        exec
+    }
+
     /// The lane of `user`, which has heard of the removal.
     fn lane_for(&self, user: &UserActor) -> DefaultSyncLaneExecutor {
-        let mut exec = self.case.lane_for(user);
+        let mut exec = self.unaware_lane_for(user);
         exec.register_user_target(self.carol.target.clone());
         let mut devices = devices_of(&self.case.world.carol);
         let newest = self.carol.target.user_device_state_hash.clone();
@@ -171,7 +189,7 @@ fn a_folder_with_current_keys_gets_no_new_one() {
         let mut shared = Shared::new();
         let document = shared.case.document_in(&shared.sub);
         let server = shared.server(&document);
-        let lane = shared.case.lane();
+        let lane = shared.unaware_lane_for(&shared.case.world.alice);
         let sent = shared.write(lane, &server, write, 1);
         assert_written(&sent, write, &format!("{write:?}"));
         assert!(rekeys(&sent).is_empty(), "{write:?}");
@@ -199,15 +217,81 @@ fn a_refused_key_does_not_stop_the_write() {
 /// about its key.
 #[test]
 fn a_refused_key_is_not_asked_for_with_every_write() {
-    for (status, tries) in [(403, 1), (409, 1), (422, 1), (429, 3), (503, 3)] {
+    let second_factor = "organization_two_factor_required";
+    let answers = [
+        (403, "refused", 1),
+        (409, "refused", 1),
+        (422, "refused", 1),
+        (401, second_factor, 3),
+        (402, "payment_required", 3),
+        (429, "refused", 3),
+        (503, "refused", 3),
+    ];
+    for (status, code, tries) in answers {
         let mut shared = Shared::new();
         let document = shared.case.document_in(&shared.sub);
-        let refusal = json!({ "code": "refused", "error": "not now" });
+        let refusal = json!({ "code": code, "error": "not now" });
         let server = shared.server(&document).refusing_rekeys(status, refusal);
         let lane = shared.lane_for(&shared.case.world.alice);
         let sent = shared.write(lane, &server, Write::NewNote, 3);
         assert_written(&sent, Write::NewNote, &status.to_string());
         assert_eq!(rekeys(&sent), vec![REKEY_ROOT; tries], "{status}");
+    }
+}
+
+/// Carol removes another device after the server refused a folder key for her second one.
+#[test]
+fn a_refused_key_is_asked_for_again_once_somebody_has_a_newer_one() {
+    let mut shared = Shared::new();
+    let document = shared.case.document_in(&shared.sub);
+    let refusal = json!({ "code": "refused", "error": "no" });
+    let server = shared.server(&document).refusing_rekeys(403, refusal);
+    let exec = shared.lane_for(&shared.case.world.alice);
+    let mut third = shared.carol.target.clone();
+    third.user_key_epoch = 3;
+    shared.case.write_note(None, SUB);
+    let sent = shared.case.run(exec, &server, |l| {
+        let _ = create_the_note(l, SUB);
+        let _ = create_the_note(l, SUB);
+        l.exec.register_user_target(third);
+        let _ = create_the_note(l, SUB);
+        let _ = create_the_note(l, SUB);
+        Ok(())
+    });
+    assert_eq!(rekeys(&sent), [REKEY_ROOT, REKEY_ROOT]);
+}
+
+/// The document says enough to write in it, whatever the server says of its folders.
+#[test]
+fn a_folder_that_cannot_be_read_does_not_stop_the_write() {
+    for write in [Write::Edit, Write::File] {
+        for closed in [ROOT, SUB] {
+            let mut shared = Shared::new();
+            let document = shared.case.document_in(&shared.sub);
+            let server = shared.server(&document).closing(closed);
+            let lane = shared.lane_for(&shared.case.world.alice);
+            let sent = shared.write(lane, &server, write, 1);
+            let label = format!("{write:?} without {closed}");
+            assert_written(&sent, write, &label);
+            assert!(rekeys(&sent).is_empty(), "{label}");
+        }
+    }
+}
+
+/// `SUB` is outdated once `ROOT` has its new key, so nothing may be written before it has
+/// one too.
+#[test]
+fn nothing_is_written_if_the_server_is_gone_after_the_new_key() {
+    for write in EVERY_WRITE {
+        let mut shared = Shared::new();
+        let document = shared.case.document_in(&shared.sub);
+        let server = shared.server(&document).gone_after_a_rekey();
+        let lane = shared.lane_for(&shared.case.world.alice);
+        let sent = shared.write(lane, &server, write, 1);
+        let label = format!("{write:?}: {:?}", sent.steps());
+        assert_eq!(sent.steps().last(), Some(&FOLDER_READ), "{label}");
+        let is_gone = matches!(sent.result, Err(SyncError::HttpStatus { status: 503, .. }));
+        assert!(is_gone, "{label}: {:?}", sent.result);
     }
 }
 
@@ -226,7 +310,7 @@ fn a_writer_who_may_not_change_the_folder_does_not_ask() {
             let lane = if has_heard {
                 shared.lane_for(bob)
             } else {
-                shared.case.lane_for(bob)
+                shared.unaware_lane_for(bob)
             };
             let sent = shared.write(lane, &server, write, 1);
             assert_written(&sent, write, &format!("{write:?}"));

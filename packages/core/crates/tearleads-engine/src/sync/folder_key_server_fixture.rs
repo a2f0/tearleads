@@ -50,6 +50,9 @@ pub(super) struct Server {
     knows_nobody: bool,
     /// Whether it takes the next folder key and answers with an error.
     loses_an_answer: Cell<bool>,
+    /// Whether it answers folder queries with an error once it has taken a folder key.
+    leaves_after_a_rekey: bool,
+    has_rekeyed: Cell<bool>,
 }
 
 impl Server {
@@ -63,6 +66,8 @@ impl Server {
             person: None,
             knows_nobody: false,
             loses_an_answer: Cell::new(false),
+            leaves_after_a_rekey: false,
+            has_rekeyed: Cell::new(false),
         }
     }
 
@@ -83,6 +88,11 @@ impl Server {
 
     pub(super) fn losing_the_first_answer(self) -> Self {
         self.loses_an_answer.set(true);
+        self
+    }
+
+    pub(super) fn gone_after_a_rekey(mut self) -> Self {
+        self.leaves_after_a_rekey = true;
         self
     }
 
@@ -174,6 +184,9 @@ impl Server {
         }
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {
+            if self.leaves_after_a_rekey && self.has_rekeyed.get() {
+                return status_resp(503, &json!({ "error": "gone" }));
+            }
             let asked = body["containerIds"].as_array().unwrap();
             if let Some((folder, code)) = self.closed
                 && asked.iter().any(|id| id == folder)
@@ -199,6 +212,7 @@ impl Server {
             return status_resp(*status, body);
         }
         if let Some(url) = req.url.strip_suffix("/rekey") {
+            self.has_rekeyed.set(true);
             let taken = self.rekey(&json!(url.rsplit('/').next()), &body);
             if self.loses_an_answer.take() {
                 return status_resp(503, &json!({ "error": "lost" }));

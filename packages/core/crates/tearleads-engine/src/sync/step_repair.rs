@@ -16,7 +16,7 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_people::OptionalRekey;
+use super::step_repair_people::OnFailure;
 use super::step_repair_targets::RepairStepError;
 use super::verified_read::RollbackCheck;
 
@@ -139,16 +139,16 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// What it ends with, unless the document has to be read again.
     pub(super) result: Option<Value>,
     pub(super) was_stale: bool,
-    pub(super) targets: VecDeque<String>,
+    /// The folders to go through, and what it means if one cannot be read.
+    pub(super) targets: VecDeque<(String, OnFailure)>,
     visited_targets: StringSet,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
     pub(super) rollback: RollbackCheck,
-    /// The new key that is being made although nothing depends on it.
-    pub(super) optional: Option<OptionalRekey>,
-    /// Folders that no such key is made for any more.
+    pub(super) on_failure: OnFailure,
+    /// Folders that get no further key for people who have a newer one.
     pub(super) tried: StringSet,
     pub(super) phase: RepairPhase,
 }
@@ -176,9 +176,12 @@ impl RepairDocumentAncestorsStep {
     /// Starts with the verified `projection` of `container_id`.
     #[must_use]
     pub(super) fn of_folder(container_id: String, projection: Value) -> Self {
-        Self::at(RepairPhase::InspectTarget(Box::new(
-            TargetRepairState::held(container_id, projection),
-        )))
+        Self {
+            result: Some(projection.clone()),
+            ..Self::at(RepairPhase::InspectTarget(Box::new(
+                TargetRepairState::held(container_id, projection),
+            )))
+        }
     }
 
     fn at(phase: RepairPhase) -> Self {
@@ -191,7 +194,7 @@ impl RepairDocumentAncestorsStep {
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
-            optional: None,
+            on_failure: OnFailure::Stop,
             tried: StringSet::new(),
             phase,
         }
@@ -216,7 +219,7 @@ impl RepairDocumentAncestorsStep {
         self.rollback.resume(deps.exec.trust_commit_epoch());
         let progress = loop {
             match self.advance(deps, incoming.take(), warmed_users) {
-                Err(err) => self.keep_key_after(deps, err)?,
+                Err(err) => self.go_on_after(deps, err)?,
                 progress => break progress,
             }
         };
@@ -355,7 +358,7 @@ impl RepairDocumentAncestorsStep {
     }
 
     fn enter_next_target(&mut self) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        let Some(cid) = self.targets.pop_front() else {
+        let Some((cid, on_failure)) = self.targets.pop_front() else {
             let is_changed = self.was_stale || !self.repaired_containers.is_empty();
             if let Some(document_id) = self.document_id.as_ref().filter(|_| is_changed) {
                 self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
@@ -369,6 +372,7 @@ impl RepairDocumentAncestorsStep {
                 .ok_or_else(|| SyncError::protocol("repair ended without a projection"));
         };
         if self.visited_targets.insert(cid.clone()) {
+            self.on_failure = on_failure;
             self.phase = RepairPhase::FetchTargetContainer {
                 sub: Box::new(FetchVerifiedProjectionStep::container(cid.clone())),
                 container_id: cid,
@@ -377,7 +381,10 @@ impl RepairDocumentAncestorsStep {
         Ok(None)
     }
 
+    /// Keeps that the folder has a new key, which leaves those below it outdated.
     pub(super) fn record_repaired(&mut self, cid: &str) {
+        self.on_failure = OnFailure::Stop;
+        let _ = self.tried.insert(cid.to_owned());
         if !self.repaired_containers.iter().any(|c| c == cid) {
             self.repaired_containers.push(cid.to_owned());
         }

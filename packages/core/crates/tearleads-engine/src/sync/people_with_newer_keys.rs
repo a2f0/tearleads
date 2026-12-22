@@ -11,6 +11,7 @@ use tearleads_core::canonical::StringMap;
 
 use super::container_path_access::container_path_allows_write;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_authz::extract_verified_container_path_json;
 use super::mutations::UserEncryptionTarget;
 use super::mutations::stale_document_folders::linked_paths;
 use super::mutations::stale_levels::{container_id, path_states};
@@ -72,10 +73,14 @@ impl DefaultSyncLaneExecutor {
             };
             let may_write = || {
                 let above = levels.get(..depth).unwrap_or(levels);
+                let above =
+                    extract_verified_container_path_json(&crate::json_obj! { "path": above })?;
+                let above = above.as_array().map_or(&[][..], Vec::as_slice);
                 container_path_allows_write(above, user_id, self.group_policies())
-                    .is_ok_and(|may_write| may_write)
             };
-            if !self.kept_folder_keys.covers(container_id, &people) && may_write() {
+            if !self.kept_folder_keys.covers(container_id, &people)
+                && may_write().is_ok_and(|may| may)
+            {
                 owed.push(OwedFolderKey {
                     container_id: container_id.to_owned(),
                     people,
@@ -85,13 +90,17 @@ impl DefaultSyncLaneExecutor {
         owed
     }
 
-    /// The folders of a verified document with [`Self::folder_keys_owed_to_people`] on their
-    /// paths.
-    pub(super) fn document_folders_owed_to_people(&self, document: &Value) -> Vec<String> {
-        linked_paths(document)
-            .filter(|path| !self.folder_keys_owed_to_people(path).is_empty())
-            .filter_map(|path| path_states(path).last().and_then(container_id))
-            .map(str::to_owned)
-            .collect()
+    /// The folders of a verified document that have such folders on their paths, and which.
+    pub(super) fn document_folders_owed_to_people(
+        &self,
+        document: &Value,
+    ) -> Vec<(String, Vec<OwedFolderKey>)> {
+        let paths = linked_paths(document);
+        let folders = paths.filter_map(|path| {
+            let folder = path_states(path).last().and_then(container_id)?;
+            let owed = self.folder_keys_owed_to_people(path);
+            (!owed.is_empty()).then(|| (folder.to_owned(), owed))
+        });
+        folders.collect()
     }
 }

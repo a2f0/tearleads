@@ -14,25 +14,44 @@ use super::step_recipient_refresh::OutdatedRecipients;
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_targets::RepairStepError;
 
-/// A new key that a folder gets if possible.
-pub(super) struct OptionalRekey {
-    owed: OwedFolderKey,
-    /// The folder whose path it is on.
-    target_id: String,
+/// What it means for the write if the present part of the repair fails.
+#[derive(Debug, Default)]
+pub(super) enum OnFailure {
+    /// Nothing may be written without it.
+    #[default]
+    Stop,
+    /// It is only for people who have a newer key. The write goes ahead without it.
+    WriteAnyway {
+        /// The folders that keep their keys then.
+        owed: Vec<OwedFolderKey>,
+        /// What to do first.
+        then: BeforeWriting,
+    },
 }
 
-/// Whether the next write may try again. What else fails would fail again, and cost each
-/// write a few requests.
-const fn says_nothing_of_the_key(err: &SyncError) -> bool {
-    matches!(
+#[derive(Debug)]
+pub(super) enum BeforeWriting {
+    /// Nothing was sent, so what this device has read is still right.
+    Nothing,
+    /// The server may have taken a key although the answer was lost.
+    ReadAgain {
+        container_id: String,
+        /// Whether another folder on its path needs a new key before the write.
+        is_outdated: bool,
+    },
+}
+
+/// Whether the next write may ask for the key again. What else fails would fail again, and
+/// cost each write a few requests.
+fn may_try_again(err: &SyncError) -> bool {
+    let is_about_people = matches!(
         err,
-        SyncError::Port(_)
-            | SyncError::Repo(_)
-            | SyncError::HttpStatus {
-                status: 401 | 402 | 408 | 429 | 500..=599,
-                ..
-            }
-    )
+        SyncError::RecipientBehind(_)
+            | SyncError::PeopleUnread(_)
+            | SyncError::SignersUnread(_)
+            | SyncError::HttpStatus { status: 409, .. }
+    );
+    !is_about_people && err.is_temporary()
 }
 
 impl RepairDocumentAncestorsStep {
@@ -40,14 +59,11 @@ impl RepairDocumentAncestorsStep {
     /// who replaced theirs. `outdated` are those that need one.
     pub(super) fn next_level<P: StepPorts>(
         &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
+        deps: &StepRuntimeDeps<'_, P>,
         target: &TargetRepairState,
         outdated: &[String],
     ) -> Option<String> {
-        if let Some(done) = self.optional.take() {
-            // Also if the server took the key and still has the old one.
-            let _ = self.tried.insert(done.owed.container_id);
-        }
+        self.on_failure = OnFailure::Stop;
         let mut owed = deps.exec.folder_keys_owed_to_people(&target.projection);
         owed.retain(|folder| !self.tried.contains(&folder.container_id));
         for id in path_states(&target.projection).filter_map(container_id) {
@@ -55,19 +71,22 @@ impl RepairDocumentAncestorsStep {
                 return Some(id.to_owned());
             }
             if let Some(at) = owed.iter().position(|folder| folder.container_id == id) {
-                self.optional = Some(OptionalRekey {
-                    owed: owed.swap_remove(at),
-                    target_id: target.container_id.clone(),
-                });
+                self.on_failure = OnFailure::WriteAnyway {
+                    owed: vec![owed.swap_remove(at)],
+                    then: BeforeWriting::ReadAgain {
+                        container_id: target.container_id.clone(),
+                        is_outdated: !outdated.is_empty(),
+                    },
+                };
                 return Some(id.to_owned());
             }
         }
         outdated.first().cloned()
     }
 
-    /// Adds the people of the folders below `level_id` before that gets an optional key. It
-    /// leaves those folders outdated, and nothing could be written there if one of these
-    /// people cannot be verified.
+    /// Adds the people of the folders below `level_id` before that gets a key that nobody
+    /// depends on. It leaves those folders outdated, and nothing could be written there if
+    /// one of these people cannot be verified.
     pub(super) fn add_people_below<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -75,15 +94,15 @@ impl RepairDocumentAncestorsStep {
         level_id: &str,
         outdated: &mut OutdatedRecipients,
     ) -> Result<(), SyncError> {
-        if self.optional.is_none() {
+        if matches!(self.on_failure, OnFailure::Stop) {
             return Ok(());
         }
         let checkpoints = RecipientCheckpoints::load(deps.storage)?;
         let levels = target.projection.get("path").and_then(Value::as_array);
         let levels = levels.map_or(&[][..], Vec::as_slice);
         let is_level = |state: &Value| container_id(state) == Some(level_id);
-        let below = path_states(&target.projection).position(is_level);
-        for depth in below.map_or(levels.len(), |at| at + 2)..=levels.len() {
+        let level = path_states(&target.projection).position(is_level);
+        for depth in level.map_or(levels.len(), |at| at + 2)..=levels.len() {
             let path = levels.get(..depth).unwrap_or(levels);
             let folder = crate::json_obj! { "path": path };
             outdated.add_people(&folder, deps.exec, &checkpoints);
@@ -91,7 +110,7 @@ impl RepairDocumentAncestorsStep {
         Ok(())
     }
 
-    /// Refuses the optional key if somebody is missing whom [`Self::add_people_below`] added.
+    /// Refuses that key if somebody is missing whom [`Self::add_people_below`] added.
     pub(super) fn check_people_below<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -107,28 +126,45 @@ impl RepairDocumentAncestorsStep {
         Err(SyncError::PeopleUnread(StringMap::from_pairs(missing)))
     }
 
-    /// Goes on without the optional key if that is what failed. Returns `err` otherwise.
-    pub(super) fn keep_key_after<P: StepPorts>(
+    /// Goes on after `failure` if nothing depends on what failed, and returns it otherwise.
+    pub(super) fn go_on_after<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        err: RepairStepError,
+        failure: RepairStepError,
     ) -> Result<(), RepairStepError> {
-        let Some(OptionalRekey { owed, target_id }) = self.optional.take() else {
-            return Err(err);
+        let OnFailure::WriteAnyway { owed, then } = std::mem::take(&mut self.on_failure) else {
+            return Err(failure);
         };
-        let _ = self.tried.insert(owed.container_id.clone());
-        if !says_nothing_of_the_key(&err.into_sync_error()) {
-            deps.exec
-                .kept_folder_keys
-                .keep(owed.container_id, owed.people);
+        let err = failure.into_sync_error();
+        if matches!(err, SyncError::SessionActorChanged { .. }) {
+            return Err(err.into());
+        }
+        for folder in owed {
+            let _ = self.tried.insert(folder.container_id.clone());
+            if !may_try_again(&err) {
+                let kept = &mut deps.exec.kept_folder_keys;
+                kept.keep(folder.container_id, folder.people);
+            }
         }
         self.rollback.settle();
-        // The server may have taken the key although the answer was lost.
-        self.was_stale = true;
-        self.phase = RepairPhase::FetchTargetContainer {
-            sub: Box::new(FetchVerifiedProjectionStep::container(target_id.clone())),
-            container_id: target_id,
-        };
+        self.phase = RepairPhase::NextTarget;
+        if let BeforeWriting::ReadAgain {
+            container_id,
+            is_outdated,
+        } = then
+        {
+            self.was_stale = true;
+            if !is_outdated {
+                self.on_failure = OnFailure::WriteAnyway {
+                    owed: Vec::new(),
+                    then: BeforeWriting::Nothing,
+                };
+            }
+            self.phase = RepairPhase::FetchTargetContainer {
+                sub: Box::new(FetchVerifiedProjectionStep::container(container_id.clone())),
+                container_id,
+            };
+        }
         Ok(())
     }
 }
