@@ -108,7 +108,7 @@ impl WasmSyncRuntime {
             Ok(req) => req,
             Err((code, msg)) => {
                 let err = SyncError::Protocol(format!("{code}: {msg}"));
-                self.fail_document_lanes(&active_lanes, now_ms, &err);
+                self.fail_document_lanes(host, &active_lanes, now_ms, &err);
                 return Ok(LaneStartOutcome::Settled);
             }
         };
@@ -178,7 +178,7 @@ impl WasmSyncRuntime {
         let mut client = match self.engine.http_client(&mut http, &clock) {
             Ok(c) => c,
             Err(err) => {
-                self.fail_document_lanes(&page.lanes, now_ms, &err);
+                self.fail_document_lanes(host, &page.lanes, now_ms, &err);
                 return;
             }
         };
@@ -197,7 +197,7 @@ impl WasmSyncRuntime {
         let steps = match batch_res {
             Ok(steps) => steps,
             Err(err) => {
-                self.fail_document_lanes(&page.lanes, now_ms, &err);
+                self.fail_document_lanes(host, &page.lanes, now_ms, &err);
                 return;
             }
         };
@@ -225,7 +225,7 @@ impl WasmSyncRuntime {
                     let err = SyncError::Protocol(format!(
                         "document lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
                     ));
-                    self.fail_single_document_lane(&lane, now_ms, &err);
+                    self.fail_single_document_lane(host, &lane, now_ms, &err);
                 }
                 Ok(step) => {
                     any_succeeded = true;
@@ -239,13 +239,11 @@ impl WasmSyncRuntime {
                         &lane.entry.outcome.discovered_document_ids,
                         lane_completed,
                     );
-                    if !lane.entry.outcome.unplaced_document_ids.is_empty() {
-                        self.engine.request_held_placements(&mut storage);
-                    }
+                    self.request_heads_of_hidden_notes(host, &lane);
                     self.engine
                         .settle_lane(&lane.admitted_key, lane.admitted_token);
                 }
-                Err(err) => self.fail_single_document_lane(&lane, now_ms, &err),
+                Err(err) => self.fail_single_document_lane(host, &lane, now_ms, &err),
             }
         }
 
@@ -275,7 +273,7 @@ impl WasmSyncRuntime {
             Ok(req) => req,
             Err((code, msg)) => {
                 let err = SyncError::Protocol(format!("{code}: {msg}"));
-                self.fail_document_lanes(&next_lanes, now_ms, &err);
+                self.fail_document_lanes(host, &next_lanes, now_ms, &err);
                 return;
             }
         };
@@ -321,23 +319,39 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn fail_single_document_lane(
+    /// Asks for the heads of the notes that the pages of `lane` have hidden so far. The
+    /// next crawl starts after those pages, so this is due however the lane ends.
+    pub(crate) fn request_heads_of_hidden_notes<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
+        lane: &DocumentLaneAdmittedEntry,
+    ) {
+        if !lane.entry.outcome.unplaced_document_ids.is_empty() {
+            self.engine
+                .request_held_placements(&mut HostStoragePort::new(host));
+        }
+    }
+
+    fn fail_single_document_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
         lane: &DocumentLaneAdmittedEntry,
         now_ms: u64,
         err: &SyncError,
     ) {
+        self.request_heads_of_hidden_notes(host, lane);
         self.fail_live_lane(&lane.admitted_key, lane.admitted_token, now_ms, err);
     }
 
-    fn fail_document_lanes(
+    fn fail_document_lanes<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         lanes: &[DocumentLaneAdmittedEntry],
         now_ms: u64,
         err: &SyncError,
     ) {
         for lane in lanes {
-            self.fail_single_document_lane(lane, now_ms, err);
+            self.fail_single_document_lane(host, lane, now_ms, err);
         }
     }
 }

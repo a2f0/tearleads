@@ -6,12 +6,16 @@ use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_ob
 use tearleads_client::repos::documents::update_document_projection_container;
 
 use super::evidence::PlacementEvidence::Disputed;
-use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, shown};
+use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, shown};
 use super::store_own_link_set;
 use crate::sync::SyncError;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
 use crate::sync::manifest_epoch::ManifestEpoch;
+use crate::sync::projections_citations::HeldProjectionCitations;
+use crate::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
+use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
+use crate::test_support::FixedClock;
 
 /// The server has accepted that this device changed the note to `head`.
 fn store_own(device: &mut Device, note: &Note, head: &Value) -> Result<(), SyncError> {
@@ -181,4 +185,43 @@ fn a_head_in_memory_is_not_used_once_a_newer_one_is_listed() {
     device.relinked(&mut note, Link, OTHER);
     let _ = device.list(HOME, &[note.row(note.head())], &[]);
     assert_eq!(in_memory(&mut device), None);
+}
+
+/// The user deletes a note in Recovery for good, and its head still names the folder
+/// that hides it. The deletion is off, and the user finds the note there again.
+#[test]
+fn a_note_that_is_not_purged_is_shown_where_its_head_names_it() {
+    let mut device = Device::new();
+    let note = device.note("doc-1");
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
+    assert_eq!(device.shown(&note), shown(&[], None));
+    let (db, clock) = (&mut device.world.db, FixedClock(2_000));
+    let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
+    let mut http = DynamicMockHttp::new(heads_of(&[&note]));
+    let outcome = device.lane.purge_document(
+        db,
+        &mut authed_mock_client(&mut http, &clock),
+        &mut SplitMixRng(3),
+        &mut HeldProjectionCitations::default(),
+        "documents",
+        &note.local_id,
+        &note.id,
+        &selected,
+        &after(2),
+    );
+    assert!(matches!(outcome.unwrap(), DocumentPurgeOutcome::Kept));
+    assert_eq!(http.requests.len(), 1, "only the head");
+    assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)));
+    assert_eq!(
+        device.evidence(&note),
+        [(HOME.to_owned(), Disputed { attempts: 1 })]
+    );
+    // What the user selects now is what the head says.
+    let db = &mut device.world.db;
+    let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
+    let links = selected.split_links(note.head()).unwrap();
+    assert_eq!(
+        (links.inside, links.outside),
+        (vec![HOME.to_owned()], Vec::new())
+    );
 }

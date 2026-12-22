@@ -363,8 +363,41 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let mut outcome = DocumentLaneCrawlOutcome::default();
+    crawl_document_lane_pages(
+        storage,
+        rng,
+        client,
+        container_id,
+        app_kind,
+        revalidation_revision,
+        now_iso,
+        &mut outcome,
+    )?;
+    Ok(outcome)
+}
+
+/// The same for a caller that needs what the pages before a failure did: the
+/// watermark is past them, so the next crawl does not see them again.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn crawl_document_lane_pages<S, R, H, K>(
+    storage: &mut S,
+    rng: &mut R,
+    client: &mut SyncHttpClient<'_, H, K>,
+    container_id: &str,
+    app_kind: &str,
+    revalidation_revision: Option<&str>,
+    now_iso: &str,
+    outcome: &mut DocumentLaneCrawlOutcome,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     if get_container_tombstone(storage, container_id)?.is_some_and(|t| !t.cleared) {
-        return Ok(DocumentLaneCrawlOutcome::default());
+        return Ok(());
     }
     let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
     let mut watermark = if is_full_rescan_revalidation(revalidation_revision) {
@@ -376,7 +409,6 @@ where
         })
     };
     let lane_id = format!("docs:{container_id}");
-    let mut outcome = DocumentLaneCrawlOutcome::default();
 
     for _ in 0..MAX_LANE_CRAWL_PAGES {
         let step = step_container_document_lane_page(
@@ -389,10 +421,10 @@ where
             watermark.as_ref(),
             revalidation_revision,
             now_iso,
-            &mut outcome,
+            outcome,
         )?;
         if !step.has_more {
-            return Ok(outcome);
+            return Ok(());
         }
         watermark = step.next_watermark;
     }

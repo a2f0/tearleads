@@ -11,6 +11,7 @@ use crate::blobs::PureRustBulkCrypto;
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
+use super::held_placements::is_held_head_current;
 use super::http::SyncHttpClient;
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
@@ -18,9 +19,7 @@ use super::projections_citations::{
 };
 use super::step_http::run_step_machine_blocking;
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::{
-    container_projection_is_current, document_projection_is_current,
-};
+use super::step_projection_checkpoints::container_projection_is_current;
 
 pub(super) struct NoopRng;
 
@@ -377,14 +376,16 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// The cached projection of a document, unless this device has verified a
-    /// newer state since of the document or of a container it is in.
+    /// newer state since of the document or of a container it is in, or a listing
+    /// has asked for one.
     pub(super) fn cached_document_projection<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
         document_id: &str,
     ) -> Result<Option<Value>, SyncError> {
+        let app_kind = &self.default_app_kind;
         match self.verified_doc_projections.get(document_id) {
-            Some(cached) if document_projection_is_current(storage, cached)? => {
+            Some(cached) if is_held_head_current(storage, app_kind, document_id, cached)? => {
                 Ok(Some(cached.clone()))
             }
             _ => Ok(None),
@@ -398,8 +399,11 @@ impl DefaultSyncLaneExecutor {
         storage: &mut S,
         document_id: &str,
     ) -> Result<Option<Value>, SyncError> {
+        let app_kind = &self.default_app_kind;
         match self.prefetched_doc_projections.remove(document_id) {
-            Some(cached) if document_projection_is_current(storage, &cached)? => Ok(Some(cached)),
+            Some(cached) if is_held_head_current(storage, app_kind, document_id, &cached)? => {
+                Ok(Some(cached))
+            }
             _ => Ok(None),
         }
     }

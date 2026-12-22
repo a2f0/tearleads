@@ -187,7 +187,7 @@ impl DefaultSyncLaneExecutor {
                     super::executor_doc_adopt_move::extract_adopted_manifest_meta(proj, "");
                 cached_epoch >= row.access_epoch
                     && (row.access_state_hash.is_none() || row.access_state_hash == cached_hash)
-                    && !super::held_placements::owes_newer_head(storage, &row, cached_epoch)
+                    && !super::held_placements::owes_newer_head(storage, &row, Some(cached_epoch))
                         .unwrap_or(true)
             }
             _ => true,

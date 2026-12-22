@@ -48,6 +48,14 @@ struct Device {
     is_drawn_again: bool,
 }
 
+/// How a listing ends before its last page.
+#[derive(Debug, Clone, Copy)]
+enum Cut {
+    Unavailable,
+    Stalled,
+    Interrupted,
+}
+
 impl Device {
     fn with_notes(count: usize) -> Self {
         let (host, mut state, user) = setup_authed_engine(true);
@@ -153,7 +161,11 @@ impl Device {
 
     /// Answers until the device asks for nothing more. No time passes.
     fn serve(&mut self) {
-        let mut step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        self.serve_from(step);
+    }
+
+    fn serve_from(&mut self, mut step: Value) {
         for _ in 0..60 {
             let Some((id, _, url, body)) = signed::find_http_effect(&step) else {
                 return;
@@ -190,6 +202,43 @@ impl Device {
         });
         let notes: Value = notes.collect();
         self.list(NEXT, &notes, &json!([]));
+    }
+
+    /// The server tells the device that the notes have left [`HOME`], on the first of
+    /// two pages. The second one does not come.
+    fn take_away_on_a_first_page(&mut self, end: Cut) {
+        let gone = self
+            .heads
+            .iter()
+            .map(|(id, _)| json!({ "containerId": HOME, "documentId": id, "updatedAt": SINCE }));
+        let page = json!({
+            "items": [], "tombstones": gone.collect::<Value>(), "hasMore": true,
+            "nextWatermark": { "id": "1", "updatedAt": SINCE },
+        });
+        self.news = Some((HOME, page.clone()));
+        let sync = self.state.sync.as_mut().unwrap();
+        sync.engine.request_document_lane_crawl(HOME.to_owned());
+        let step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let (id, _, url, body) = signed::find_http_effect(&step).unwrap();
+        let (status, answer) = self.answer(&url, &body);
+        let step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
+        let (id, _, url, body) = signed::find_http_effect(&step).unwrap();
+        assert!(url.ends_with("/containers/documents/query"), "{url}");
+        let (status, answer) = match end {
+            Cut::Interrupted => {
+                let sync = self.state.sync.as_mut().unwrap();
+                sync.cancel_inflight_http(&self.host, &mut Vec::new());
+                return self.serve();
+            }
+            Cut::Unavailable => (503, json!({ "error": "unavailable" })),
+            // The page does not go on from where the first one ended.
+            Cut::Stalled => {
+                self.news = Some((HOME, page));
+                self.answer(&url, &body)
+            }
+        };
+        let step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
+        self.serve_from(step);
     }
 
     fn list(&mut self, folder: &'static str, items: &Value, tombstones: &Value) {
@@ -256,6 +305,17 @@ fn the_notes_of_a_folder_that_is_back_cost_one_request_for_32_of_them() {
             assert_eq!(device.others, [] as [String; 0], "{count}");
             assert_eq!(device.folders(), [[NEXT], [NEXT]], "{count}");
         }
+    }
+}
+
+/// The next listing starts after the page that hid the note.
+#[test]
+fn a_note_is_asked_for_also_if_a_later_page_of_the_listing_does_not_come() {
+    for end in [Cut::Unavailable, Cut::Stalled, Cut::Interrupted] {
+        let mut device = Device::with_notes(1);
+        device.take_away_on_a_first_page(end);
+        assert_eq!(device.head_queries, [1], "{end:?}");
+        assert_eq!(device.folders(), [[NEXT], [NEXT]], "{end:?}");
     }
 }
 

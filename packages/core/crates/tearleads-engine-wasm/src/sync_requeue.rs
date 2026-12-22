@@ -162,6 +162,7 @@ impl WasmSyncRuntime {
             }
             PendingHttpOp::DocumentLanePage(page) => {
                 for lane in page.lanes {
+                    self.request_heads_of_hidden_notes(host, &lane);
                     self.engine
                         .scheduler_mut()
                         .settle_interrupted(&lane.admitted_key, lane.admitted_token);

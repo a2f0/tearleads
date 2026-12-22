@@ -178,7 +178,8 @@ impl Device {
         seed_document_stub(&mut self.world.db, KIND, local_id, &note.id);
         seed_projection(&mut self.world.db, local_id, Some(&note.id), HOME);
         let mut row = self.record(&note);
-        "v1".clone_into(&mut row.snapshot_end_version);
+        // The version of a note without any text.
+        "AA==".clone_into(&mut row.snapshot_end_version);
         let _ = upsert_document(&mut self.world.db, &row).unwrap();
         self.read(&note, note.head());
         note

@@ -97,6 +97,10 @@ cannot be read holds back no other. A move that is still queued on this device
 decides where the document is shown until the server has answered it. A listing
 that concerns a refused move makes the document owe a read.
 
+A sync that finds the head of the document in memory does not use it once a
+listing has named a newer one, or while a refused move is owed a read. That read
+settles the move even if the head is still the same.
+
 ### A document that a listing says is gone
 
 A row in `container_document_tombstone_holds` hides the document in the one
@@ -106,7 +110,9 @@ document is in [Recovery](../../sync/orphan-and-container-recovery.md) until its
 head is known.
 
 The sync lane `held:placements` reads the heads, up to 32 in one request, right
-after the listing:
+after the listing, also if the listing breaks off after the page that hid them.
+Every other read of the head decides the same, for example the one before a
+permanent deletion that then does not go ahead:
 
 - **The head omits the folder.** The link goes, and the hold with it.
 - **The head still names the folder.** The document is shown there again and

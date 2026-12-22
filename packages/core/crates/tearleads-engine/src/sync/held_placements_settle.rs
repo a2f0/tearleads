@@ -14,6 +14,7 @@ use tearleads_client::repos::tombstone_holds::{
 };
 
 use super::evidence::{PlacementEvent, PlacementEvidence, next_placement_evidence};
+use super::listing::has_refused_move;
 use super::places::{
     evidence_of, is_in_recovery, show_in_a_shown_folder, store_evidence, wait_for_next_read_ms,
 };
@@ -29,6 +30,7 @@ use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::remote_reset::run_sync_savepoint;
 use crate::sync::step_projection_checkpoints::{
     advance_document_manifest_checkpoint, document_manifest_is_current,
+    document_projection_is_current,
 };
 
 /// Whether a move made on this device waits for the server, so that neither a
@@ -60,21 +62,43 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
             return Ok(());
         }
         sync_document_access_metadata(tx, app_kind, local_id, document_id, projection, now_iso)?;
-        if app_kind == CONTAINER_METADATA_APP_KIND || waits_for_own_move(tx, document_id)? {
+        if app_kind == CONTAINER_METADATA_APP_KIND {
             return Ok(());
         }
-        let folders = projection.pointer("/documentManifest/state/linkedContainerIds");
-        let folders = folders
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        if !folders.is_empty() {
-            for hold in list_tombstone_holds_of_document(tx, document_id)? {
-                decide_hold(tx, &hold, folders, now_iso)?;
-            }
-        }
-        let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
-        Ok(show_in_a_shown_folder(tx, local_id, document_id, now_iso)?)
+        Ok(decide_places_by_head(
+            tx,
+            local_id,
+            document_id,
+            projection,
+            now_iso,
+        )?)
     })
+}
+
+/// Decides the holds on the places of a note whose links have just been set to those
+/// of its verified `head`, and shows the note where that leaves it. A move made on
+/// this device decides instead.
+pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    local_id: &str,
+    document_id: &str,
+    head: &Value,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    if waits_for_own_move(tx, document_id)? {
+        return Ok(());
+    }
+    let folders = head
+        .pointer("/documentManifest/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if !folders.is_empty() {
+        for hold in list_tombstone_holds_of_document(tx, document_id)? {
+            decide_hold(tx, &hold, folders, now_iso)?;
+        }
+    }
+    let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
+    show_in_a_shown_folder(tx, local_id, document_id, now_iso)
 }
 
 fn decide_hold<S: StoragePort + ?Sized>(
@@ -177,16 +201,41 @@ pub fn store_own_link_set<S: StoragePort + ?Sized>(
     })
 }
 
-/// Whether a listing has named a head of `doc` that is newer than `held_epoch`, the
-/// epoch of a head in memory. The row of the note says nothing of it.
+/// Whether `head`, a verified projection in memory, is still the newest that this
+/// device has heard of. It has verified none newer of the document or of a container
+/// it is in, and no listing has asked for one.
+pub(in crate::sync) fn is_held_head_current<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    document_id: &str,
+    head: &Value,
+) -> Result<bool, SyncError> {
+    if !document_projection_is_current(storage, head)? {
+        return Ok(false);
+    }
+    let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
+        return Ok(true);
+    };
+    let epoch = head
+        .pointer("/documentManifest/state/epoch")
+        .and_then(Value::as_i64);
+    Ok(!owes_newer_head(storage, &doc, epoch)?)
+}
+
+/// Whether `doc` owes a read that a head in memory of `held_epoch` cannot pay: a
+/// listing has named a newer one, or has said that the note is not where a refused
+/// move still shows it. The row of the note says nothing of either.
 pub(in crate::sync) fn owes_newer_head<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc: &DocumentRecord,
-    held_epoch: i64,
+    held_epoch: Option<i64>,
 ) -> Result<bool, RepoError> {
     let Some(document_id) = doc.document_id.as_deref() else {
         return Ok(false);
     };
-    let owed = find_document_listing_revalidation(storage, &doc.local_id, document_id)?;
-    Ok(owed.is_some_and(|owed| owed.advertised_access_epoch > held_epoch))
+    match find_document_listing_revalidation(storage, &doc.local_id, document_id)? {
+        Some(owed) if Some(owed.advertised_access_epoch) > held_epoch => Ok(true),
+        Some(_) => has_refused_move(storage, document_id),
+        None => Ok(false),
+    }
 }

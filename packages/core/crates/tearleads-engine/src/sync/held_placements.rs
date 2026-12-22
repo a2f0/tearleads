@@ -32,7 +32,7 @@ mod step_held_placements_tests;
 
 pub(super) use listing::{hold_listed_tombstones, show_listed_placement, shows_listed_head};
 pub use places::asks_when_opened;
-pub(super) use settle::owes_newer_head;
 pub(crate) use settle::settle_document_by_verified_head;
 pub use settle::store_own_link_set;
+pub(super) use settle::{decide_places_by_head, is_held_head_current, owes_newer_head};
 pub use step_held_placements::{HeldPlacementOutcome, HeldPlacementStep};

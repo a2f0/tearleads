@@ -19,10 +19,10 @@ use super::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
 };
 use super::containers::{
-    crawl_container_document_lane, crawl_container_parent_lane,
-    crawl_root_parent_lane_with_membership_with_fenced_cache,
+    crawl_container_parent_lane, crawl_root_parent_lane_with_membership_with_fenced_cache,
 };
-use super::containers_types::ParentLaneCrawlOutcome;
+use super::containers_docs::crawl_document_lane_pages;
+use super::containers_types::{DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome};
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
@@ -437,7 +437,8 @@ impl SyncEngine {
             get_document_lane_revalidation(deps.storage, container_id)?.map(|row| row.revision);
         let app_kind = self.config().app_kind.clone();
         let mut client = self.http_client(deps.http, deps.clock)?;
-        let outcome = crawl_container_document_lane(
+        let mut outcome = DocumentLaneCrawlOutcome::default();
+        let crawled = crawl_document_lane_pages(
             deps.storage,
             deps.rng,
             &mut client,
@@ -445,7 +446,13 @@ impl SyncEngine {
             &app_kind,
             rev.as_deref(),
             now_iso,
-        )?;
+            &mut outcome,
+        );
+        // Also if a later page fails.
+        if outcome.unplaced_document_ids != [] as [&str; 0] {
+            self.request_held_placements(deps.storage);
+        }
+        crawled?;
         self.enqueue_document_lane_followups(
             deps.storage,
             &app_kind,
@@ -455,9 +462,6 @@ impl SyncEngine {
                 && outcome.applied_pages == outcome.pages_fetched
                 && outcome.lane_failure.is_none(),
         );
-        if outcome.unplaced_document_ids != [] as [&str; 0] {
-            self.request_held_placements(deps.storage);
-        }
         if outcome.revalidation_settled && is_full_rescan_revalidation(rev.as_deref()) {
             self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
         }

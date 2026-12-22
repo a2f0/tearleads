@@ -60,6 +60,18 @@ fn own_move<S: StoragePort + ?Sized>(
     })
 }
 
+/// Whether a refused move still shows the note where the user wanted it. The first
+/// verified head after the refusal ends that.
+pub(super) fn has_refused_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    Ok(matches!(
+        own_move(storage, document_id)?,
+        OwnMove::Refused(_)
+    ))
+}
+
 /// Whether the rows of `doc` show the head that a listing names. If not, the
 /// note owes a read of its head, whatever else the listing says.
 pub(in crate::sync) fn shows_listed_head<S: StoragePort + ?Sized>(
@@ -67,7 +79,7 @@ pub(in crate::sync) fn shows_listed_head<S: StoragePort + ?Sized>(
     doc: &DocumentRecord,
     item: &ContainerDocumentSummaryWire,
 ) -> Result<bool, RepoError> {
-    if matches!(own_move(storage, &item.id)?, OwnMove::Refused(_)) {
+    if has_refused_move(storage, &item.id)? {
         return Ok(false);
     }
     let verified = list_access_manifest_checkpoints_of_object(storage, "document", &item.id)?;
@@ -190,15 +202,11 @@ pub(in crate::sync) fn hold_listed_tombstones<S: StoragePort + ?Sized>(
             OwnMove::Queued | OwnMove::TakenBack => {}
             OwnMove::Refused(intent) => {
                 if concerns_move(tx, &intent, tomb)? {
-                    let next_epoch = doc.access_epoch.saturating_add(1);
-                    owe_first_document_read(
-                        tx,
-                        &doc.local_id,
-                        &tomb.document_id,
-                        next_epoch,
-                        now_iso,
-                    )?;
-                    done.owed.push(tomb.document_id.clone());
+                    // The head may be the same: then the note is still where it was.
+                    // One from memory does not pay this (`owes_newer_head`).
+                    let (local_id, id) = (&doc.local_id, &tomb.document_id);
+                    owe_first_document_read(tx, local_id, id, doc.access_epoch, now_iso)?;
+                    done.owed.push(id.clone());
                 }
             }
             // The first read of a note shows where it is.
