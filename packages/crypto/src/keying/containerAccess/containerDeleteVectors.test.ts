@@ -97,7 +97,7 @@ const HASHES = PATH.map(({ manifestHash }) => manifestHash);
 /** What the verifier must answer: a refusal's code, or nothing if it accepts. */
 const REFUSALS: Readonly<Record<string, KeyingVerificationCode>> = {
   "a folder by somebody who was never in its group": "unauthorized",
-  "a folder whose group is not known": "missing_dependency",
+  "a folder whose group is not known": "unauthorized",
   "a signer who may only write": "unauthorized",
   "a signer who is not granted": "unauthorized",
   "a signer who may only read": "unauthorized",
