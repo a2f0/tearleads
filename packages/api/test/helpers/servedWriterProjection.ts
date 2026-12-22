@@ -18,7 +18,7 @@ import { routeApp } from "../../src/routeApp";
 export async function queryContainerWriterProjectionRequest(
   containerId: string,
   token: string,
-  extra?: Omit<QueryContainerWriterProjectionsRequest, "containerIds">,
+  extra?: Partial<QueryContainerWriterProjectionsRequest>,
 ): Promise<Response> {
   return routeApp.request("/containers/writer-projections/query", {
     method: "POST",
@@ -112,9 +112,10 @@ async function decodeServedBatch<T>(
 export async function queryContainerProjectionItem(
   containerId: string,
   token: string,
+  extra?: Parameters<typeof queryContainerWriterProjectionRequest>[2],
 ): Promise<DecodedContainerWriterProjectionBatchItem> {
   return decodeServedBatch(
-    await queryContainerWriterProjectionRequest(containerId, token),
+    await queryContainerWriterProjectionRequest(containerId, token, extra),
     decodeServedContainerProjectionItem,
   );
 }

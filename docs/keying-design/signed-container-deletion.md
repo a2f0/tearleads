@@ -3,9 +3,9 @@
 Part of the [keying design](../keying-design.md).
 
 **Status: implemented in part**
-([#4202](https://github.com/a2f0/tearleads/issues/4202)). The API accepts and
-keeps the signed event, but does not serve it yet. The client still deletes a
-folder by an unsigned request, as
+([#4202](https://github.com/a2f0/tearleads/issues/4202)). The API accepts,
+keeps and serves the signed event. The client still deletes a folder by an
+unsigned request, as
 [TLP-06](../protocol-specification/tlp-06-delete-and-failure.md) describes. The
 rules below were checked with the TLA+ model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
@@ -78,7 +78,9 @@ unsigned tombstones stay what they are: a hint for the listing.
 `POST /containers/writer-projections/query` answers `container_not_found` for a
 deleted folder. For a caller who may see the proof, that answer also carries it:
 the event, the path, the signed history that connects the path with older
-states, and the policy evidence. The planner of a key change asks this route
+states, and the policy evidence. The caller has to ask for it with
+`includeDeletionProofs`, because a client that does not know the proof refuses an
+answer with an unknown field. The planner of a key change asks this route
 already, so the proof costs no further request.
 
 Only the current admins of the organization may see it, and only if the last
@@ -101,7 +103,9 @@ state, and then nobody could change the group on this device any more. The pages
 of these histories are read with the scope `organization`, which exists and
 checks on every page that the caller is still a member.
 
-Everybody else gets the plain answer of today.
+Everybody else gets the plain answer of today, and so does an admin who signed in
+without the second factor that the organization requires. The API refuses their
+change of the group in any case.
 
 ## What The Client Does With It
 

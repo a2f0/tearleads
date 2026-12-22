@@ -28,8 +28,10 @@ import {
   type BatchOrgEvidenceAcc,
   loadBatchOrgPolicyEvidence,
   recordBatchOrgBundles,
+  recordBatchOrgDeletion,
 } from "../principals/batchOrgPolicyEvidence";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
+import { loadContainerDeletionProof } from "./containerDeletionProof";
 import {
   buildContainerKeyingPathFromAccess,
   type ContainerAccessProjection,
@@ -59,6 +61,17 @@ function toContainerBatchFailure(
     error: error.message,
     status: error.status,
   };
+}
+
+function batchItemFailure(
+  containerId: string,
+  error: unknown,
+): ContainerWriterProjectionBatchItemInput {
+  if (error instanceof ContainerWriterProjectionError) {
+    const failure = toContainerBatchFailure(error);
+    if (failure) return { containerId, failure };
+  }
+  throw error;
 }
 
 async function resolveBoundMetadataDocument(input: {
@@ -154,14 +167,41 @@ async function resolveContainerOrgPolicyEvidence(input: {
     });
   const results: ContainerWriterProjectionBatchItemInput[] = input.items.map(
     (item) => {
-      if ("failure" in item) return item;
-      const orgFailure = failedOrgs.get(item.projection.organizationId);
+      const { organizationId } =
+        "failure" in item ? (item.deletion ?? {}) : item.projection;
+      const orgFailure =
+        organizationId === undefined
+          ? undefined
+          : failedOrgs.get(organizationId);
       return orgFailure === undefined
         ? item
         : { containerId: item.containerId, failure: orgFailure };
     },
   );
   return { policyEvidenceByOrganization, results };
+}
+
+async function resolveUnreadableContainerBatchItem(input: {
+  readonly byOrg: Map<string, BatchOrgEvidenceAcc>;
+  readonly containerId: string;
+  readonly failure: ContainerWriterProjectionBatchFailure;
+  readonly includeDeletionProofs?: boolean | undefined;
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<ContainerWriterProjectionBatchItemInput> {
+  const { containerId, failure } = input;
+  const deletion =
+    input.includeDeletionProofs &&
+    failure.code === CONTAINER_NOT_FOUND_ERROR_CODE
+      ? await loadContainerDeletionProof({
+          containerId,
+          executor: input.tx,
+          userId: input.userId,
+        })
+      : null;
+  if (!deletion) return { containerId, failure };
+  recordBatchOrgDeletion(input.byOrg, containerId, deletion);
+  return { containerId, deletion, failure };
 }
 
 async function resolveSingleContainerBatchItem(input: {
@@ -171,6 +211,7 @@ async function resolveSingleContainerBatchItem(input: {
   readonly byOrg: Map<string, BatchOrgEvidenceAcc>;
   readonly containerId: string;
   readonly context: ContainerWriterProjectionContext;
+  readonly includeDeletionProofs?: boolean | undefined;
   readonly includeMetadataDocument?: boolean | undefined;
   readonly pendingObservations: Map<
     string,
@@ -193,7 +234,11 @@ async function resolveSingleContainerBatchItem(input: {
   if (accessResult.status === "rejected") {
     const failure = toContainerBatchFailure(accessResult.reason);
     if (!failure) throw accessResult.reason;
-    return { containerId, failure };
+    try {
+      return await resolveUnreadableContainerBatchItem({ ...input, failure });
+    } catch (error) {
+      return batchItemFailure(containerId, error);
+    }
   }
   try {
     const containerPath = await buildContainerKeyingPathFromAccess({
@@ -234,11 +279,7 @@ async function resolveSingleContainerBatchItem(input: {
     );
     return { containerId, projection: containerPath, ...metaOutcome };
   } catch (error) {
-    if (error instanceof ContainerWriterProjectionError) {
-      const failure = toContainerBatchFailure(error);
-      if (failure) return { containerId, failure };
-    }
-    throw error;
+    return batchItemFailure(containerId, error);
   }
 }
 
@@ -280,6 +321,7 @@ export async function runQueryContainerWriterProjectionsWorkflow(
   db: ApiDatabase,
   input: {
     readonly containerIds: readonly string[];
+    readonly includeDeletionProofs?: boolean | undefined;
     readonly includeMetadataDocument?: boolean | undefined;
     readonly userId: string;
   },
@@ -325,6 +367,7 @@ export async function runQueryContainerWriterProjectionsWorkflow(
             byOrg,
             containerId,
             context,
+            includeDeletionProofs: input.includeDeletionProofs,
             includeMetadataDocument: input.includeMetadataDocument,
             pendingObservations,
             tx,
