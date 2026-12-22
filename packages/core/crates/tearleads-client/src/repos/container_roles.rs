@@ -3,6 +3,9 @@
 
 use super::container_access::CONTAINER_METADATA_APP_KIND;
 use super::containers::{ContainerRecord, get_container};
+use super::containers_removal::{
+    has_unsynced_container_structural_intent, update_unsynced_container_move_source,
+};
 use super::documents::get_document;
 use super::refuted_container_roles::{is_slot_seeking_signed_owner, record_refuted_listed_role};
 use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
@@ -193,8 +196,8 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
         .collect()
 }
 
-/// Takes a folder's role and name document from its verified signed head, and
-/// removes what a listing claimed. Returns the role that the head took away
+/// Takes a folder's place, role and name document from its verified signed head,
+/// and removes what a listing claimed. Returns the role that the head took away
 /// from a folder that this device had believed to be a system folder.
 ///
 /// A folder can be renamed before its head was read. The row of its name then
@@ -204,7 +207,12 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
 ///
 /// The role counts only where the head puts the folder: someone else can sign
 /// any role for a folder of their own, and a listing could then show that
-/// folder under this account's root.
+/// folder under this account's root. A folder that the user is creating or moving
+/// stays where they put it, and one that is held in another organization stays
+/// there, so neither has the signed role meanwhile.
+///
+/// What waits for a place in the folder is not checked again here: a move changes what the
+/// next listing shows of the folder, and that does it.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -228,21 +236,29 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
         .filter(|held| held.server_created_at.is_some())
         .and_then(|held| held.system_slot.clone());
     let claimed = find_container_role_claim(storage, signed.container_id)?;
+    let is_in_signed_org = held_org_id == Some(signed.organization_id);
+    let held_parent = held.as_ref().and_then(|held| held.parent_id.as_deref());
+    let is_misplaced = is_in_signed_org
+        && held_parent != signed.parent_id
+        && !has_unsynced_container_structural_intent(storage, signed.container_id)?;
+    let parent_id = if is_misplaced {
+        signed.parent_id
+    } else {
+        held_parent
+    };
+    let slot = signed
+        .system_slot
+        .filter(|_| is_in_signed_org && parent_id == signed.parent_id);
     let _ = exec_sql(
         storage,
-        r#"UPDATE "containers" SET metadata_document_id = ?4, system_slot = signed.slot
-           FROM (
-             SELECT CASE WHEN c.organization_id = ?2 AND c.parent_id IS ?3 THEN ?5 END AS slot
-             FROM "containers" c WHERE c.id = ?1
-           ) AS signed
+        r#"UPDATE "containers" SET parent_id = ?2, metadata_document_id = ?3, system_slot = ?4
            WHERE id = ?1 AND server_created_at IS NOT NULL
-             AND (metadata_document_id IS NOT ?4 OR system_slot IS NOT signed.slot)"#,
+             AND (parent_id IS NOT ?2 OR metadata_document_id IS NOT ?3 OR system_slot IS NOT ?4)"#,
         vec![
             SqlValue::Text(signed.container_id.to_owned()),
-            SqlValue::Text(signed.organization_id.to_owned()),
-            opt_text_bind(signed.parent_id),
+            opt_text_bind(parent_id),
             SqlValue::Text(signed.metadata_document_id.to_owned()),
-            opt_text_bind(signed.system_slot),
+            opt_text_bind(slot),
         ],
     )?;
     let _ = exec_sql(
@@ -261,6 +277,12 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
         ],
     )?;
     save_container_role_claim(storage, signed.container_id, None)?;
+    // The user's own move of the folder starts from there. It goes back there if it is
+    // cancelled, so a listing alone cannot say it.
+    if is_in_signed_org {
+        let _ =
+            update_unsynced_container_move_source(storage, signed.container_id, signed.parent_id)?;
+    }
     let stored_slot =
         get_container(storage, signed.container_id)?.and_then(|held| held.system_slot);
     if believed.is_none() {

@@ -310,10 +310,7 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
     plans_batch["results"][0]["metadataDocument"] =
         meta_doc.projection["results"][0]["projection"].clone();
     let mut server = Server {
-        folders: vec![
-            (ROOT_ID, projection_batch(ORG_ID, &[&root])),
-            (PLANS_ID, plans_batch),
-        ],
+        folders: vec![(ROOT_ID, projection_batch(ORG_ID, &[&root]))],
         document: meta_doc.projection,
         sent: Vec::new(),
         asked: Vec::new(),
@@ -327,6 +324,7 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 0);
 
+    // The user names it before the device can read where it is signed.
     let _ = call_ok(
         &host,
         &mut state,
@@ -338,6 +336,8 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
             "runtimePeerSeed": RUNTIME_SEED,
         }),
     );
+    server.folders.push((PLANS_ID, plans_batch));
+    host.advance_ms(120_000);
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 0);
 

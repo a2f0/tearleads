@@ -256,15 +256,7 @@ fn wrong_parent_real_folder_not_marked_decoy_while_cross_org_decoy_is() {
     seed_container(&mut db, "foreign-decoy", "org-1", Some("root"), true);
     read_head_of(&mut db, "looks-real", None);
 
-    // (1) Real folder for org-1/ROLE listed under wrong parent must NOT be marked decoy.
-    save_container_role_claim(&mut db, "real-sys", Some(ROLE)).unwrap();
-    read_head_of(&mut db, "real-sys", Some(ROLE));
-    assert!(
-        is_slot_seeking_signed_owner(&mut db, "org-1", "real-sys", ROLE).unwrap(),
-        "genuine org-1 system folder listed under wrong parent must remain eligible"
-    );
-
-    // (2) Cross-org folder listed under org-1 claiming ROLE MUST be suppressed for org-1.
+    // (1) Cross-org folder listed under org-1 claiming ROLE MUST be suppressed for org-1.
     save_container_role_claim(&mut db, "foreign-decoy", Some(ROLE)).unwrap();
     confirm_signed_container(
         &mut db,
@@ -282,6 +274,15 @@ fn wrong_parent_real_folder_not_marked_decoy_while_cross_org_decoy_is() {
         !is_slot_seeking_signed_owner(&mut db, "org-1", "foreign-decoy", ROLE).unwrap(),
         "cross-org decoy listed under victim org must be recorded as refuted decoy"
     );
+
+    // (2) Real folder for org-1/ROLE listed under wrong parent must NOT be marked decoy.
+    // Its head puts it where it is signed, and it has the role there.
+    save_container_role_claim(&mut db, "real-sys", Some(ROLE)).unwrap();
+    assert!(is_slot_seeking_signed_owner(&mut db, "org-1", "real-sys", ROLE).unwrap());
+    read_head_of(&mut db, "real-sys", Some(ROLE));
+    let real = get_container(&mut db, "real-sys").unwrap().unwrap();
+    assert_eq!(real.parent_id.as_deref(), Some("root"));
+    assert_eq!(real.system_slot.as_deref(), Some(ROLE));
 }
 
 #[test]

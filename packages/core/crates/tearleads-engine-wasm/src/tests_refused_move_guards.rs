@@ -7,7 +7,9 @@ use serde_json::json;
 use tearleads_client::repos::intents::{
     CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentSyncStatus,
 };
+use tearleads_client::repos::typed_places::save_signed_place;
 
+use crate::host_bridge::HostStoragePort;
 use crate::tests_live_sync::ORG_ID;
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_refused_move_world::{
@@ -244,6 +246,21 @@ fn assert_newer_move_wins(world: &mut World) {
     assert_eq!(world.run(), NOTHING, "the folder has been moved since");
     assert_eq!(world.queued_move(FOLDER), None);
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+}
+
+/// This device knows where the folder is signed, so the listing alone does not move it. It
+/// still says that the refused move is outdated.
+#[test]
+fn a_listing_outside_the_signed_place_ends_the_refused_move() {
+    let mut world = World::new();
+    move_elsewhere_unseen(&mut world);
+    let mut storage = HostStoragePort::new(world.host());
+    save_signed_place(&mut storage, FOLDER, Some(ROOT_ID), "[]").unwrap();
+
+    world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
+    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+
+    assert_newer_move_wins(&mut world);
 }
 
 #[test]

@@ -202,6 +202,9 @@ fn unbreakable_adoption_cycle_defers_create_and_drains_sibling_write() {
         let mut intent = read_create(&host, &folder_f);
         intent.target_container_id = STUCK_CHILD.to_owned();
         upsert_local_intent(&mut storage, &intent).unwrap();
+        // It was made in there on this device, so its head does not move it.
+        let (blocked, now) = (LocalIntentSyncStatus::Blocked, "2026-04-07T00:00:00.000Z");
+        let _ = seed_create_intent_only(&mut storage, STUCK_CHILD, &folder_f, blocked, None, now);
     }
     let sibling_id = spawn_other_org_sibling(&host, &mut state, "peer-sib-cyc");
     let (ctr_batch, doc_batch) =
