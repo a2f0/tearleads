@@ -228,7 +228,7 @@ clients (before caching or key use) **MUST** enforce:
   recovery codes.
 - **First-contact trust & roster vouching:** Identity-link anchors and
   `Members`-chain admission boundaries are documented in
-  [security-guarantees/boundaries.md](../security-guarantees/boundaries.md#first-contact-identity-key-substitution).
+  [first-contact-keys.md](../security-guarantees/first-contact-keys.md).
 - **Executable conformance:** Formalized in
   [`DurableIdentityBinding.tla`](../../formal/tla/local-trust/DurableIdentityBinding.tla),
   [`MemberIdentityCommitment.tla`](../../formal/tla/local-trust/MemberIdentityCommitment.tla),

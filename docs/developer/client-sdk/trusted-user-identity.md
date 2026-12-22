@@ -195,7 +195,7 @@ rewritten when configuration changes.
 ## Scope And Lifecycle
 
 Pinning detects
-[server substitution](../../security-guarantees/boundaries.md#first-contact-identity-key-substitution)
+[server substitution](../../security-guarantees/first-contact-keys.md)
 after the first accepted sight in this trust store. An `observed` pin does not
 authenticate a malicious first response, so it cannot admit anyone;
 independently exchanged identity links authenticate the supplied bundle before
