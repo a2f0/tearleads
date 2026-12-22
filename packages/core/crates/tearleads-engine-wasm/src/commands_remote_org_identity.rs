@@ -4,8 +4,9 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::get_signed_member_identity;
 use tearleads_client::repos::identity_pins::{
-    TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::policy_history::{
@@ -187,13 +188,23 @@ pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_fou
     val
 }
 
+fn not_found() -> PreparedRead {
+    PreparedRead::Local((tearleads_engine::json_obj! { "found": false }, Vec::new()))
+}
+
 /// Answers from the local pin when the caller allows it, or prepares the fetch.
+///
+/// A pin is never replaced, and the server can make people up. So it is not asked who
+/// another user is until a signed policy of their organization names their identity, unless
+/// the caller has their identity link. `session_user_id` is who is signed in here.
 pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
+    session_user_id: Option<&str>,
     spec: &OrgWorkflowSpec,
 ) -> Result<PreparedRead, SyncError> {
     let OrgWorkflowSpec::ImportVerifiedUser {
+        organization_id,
         user_id,
         provenance,
         expected_signing_key_fingerprint,
@@ -216,10 +227,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         let Some(cached) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
             .filter(|pin| pin.provenance >= *provenance)
         else {
-            return Ok(PreparedRead::Local((
-                tearleads_engine::json_obj! { "found": false },
-                Vec::new(),
-            )));
+            return Ok(not_found());
         };
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         return Ok(PreparedRead::Local((
@@ -242,7 +250,15 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
             fetch: UserIdentityReadStep::new(user_id, *provenance, expected),
         });
     }
-    Ok(PreparedRead::Remote(VerifiedRead::UserIdentity(
-        UserIdentityReadStep::new(user_id, *provenance, expected),
-    )))
+    let mut read = UserIdentityReadStep::new(user_id, *provenance, expected);
+    if *provenance == IdentityPinProvenance::Observed && session_user_id != Some(user_id.as_str()) {
+        let Some(organization_id) = organization_id else {
+            return Ok(not_found());
+        };
+        let Some(signed) = get_signed_member_identity(storage, organization_id, user_id)? else {
+            return Ok(not_found());
+        };
+        read = UserIdentityReadStep::of_member(user_id, signed);
+    }
+    Ok(PreparedRead::Remote(VerifiedRead::UserIdentity(read)))
 }

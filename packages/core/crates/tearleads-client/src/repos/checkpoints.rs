@@ -11,7 +11,8 @@ pub use super::checkpoint_decisions::{
 };
 pub use super::principal_policy_checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint,
-    get_principal_policy_checkpoint, list_principal_policy_checkpoints, pin_principal_policy_owner,
+    get_principal_policy_checkpoint, get_signed_member_identity, list_principal_policy_checkpoints,
+    pin_principal_policy_owner,
 };
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
 

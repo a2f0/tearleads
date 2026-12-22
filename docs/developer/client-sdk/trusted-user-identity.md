@@ -122,14 +122,13 @@ Each pin records how it was established:
 - `link`: a verified identity link.
 - `observed`: the server's first answer for a user that signed state already
   references, such as a
-  [policy](../../glossary/principals.md#principal-policy-state) signer, a group
-  member being verified, or a roster entry being displayed. Signature
-  verification keeps pinning on first sight so that it never [fails
-  closed](../../glossary/access.md#fail-closed) for users the device has not
-  met. Policy signers and group members are resolved before signatures are
-  checked, so their first answers stay in memory: a member's is pinned only once
-  its signed projection verifies and the answer matches that member's committed
-  bundle, and policy signer resolution alone pins nothing.
+  [policy](../../glossary/principals.md#principal-policy-state) signer or a group
+  member. Signature verification keeps pinning on first sight so that it never
+  [fails closed](../../glossary/access.md#fail-closed) for users the device has
+  not met. Policy signers are resolved before signatures are checked, so their
+  first answers stay in memory, and resolving them alone pins nothing. A member's
+  answer is pinned only if it matches the bundle that a verified policy of the
+  organization commits to.
 
 Only `self` and `link` admit a user, apart from
 [roster vouching](#roster-vouching), which never changes a pin. Verifying a

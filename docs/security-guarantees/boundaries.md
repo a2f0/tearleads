@@ -149,16 +149,24 @@ transparency log.
   strictly earlier `Members` admissions ending at a `self`/`link` anchor
   (historical signers may have departed; chains of observed identities cannot
   anchor themselves; pin mismatches hard-fail).
-- **No group key for an invented identity:** An `observed` pin is the server's
-  word, also for a member whom the client has not met before. The function that
-  wraps a group's or an organization's key for its members therefore compares the
-  identity behind each member's devices with the bundle that the member's signed
-  entry commits to
+- **No pin for an invented member:** Before an admin's change wraps a key for a
+  member whom the client has not met, the client asks the server who they are. It
+  asks only about somebody whom a current, verified policy of the organization
+  names, and pins the answer only if it is the identity that the policy commits
+  to
+  ([`user_identity_step.rs`](../../packages/core/crates/tearleads-engine/src/sync/user_identity_step.rs)).
+  Any other answer pins nothing and records a security incident that names the
+  user. The change works again as soon as the server answers truthfully. Somebody
+  whom only a shared folder names is checked by what the folder says, see below.
+- **No group key for an invented identity:** An `observed` pin can still be
+  wrong: it may be older than that check, or belong to a signer whom the client
+  accepted on first sight. The function that wraps a group's or an organization's
+  key for its members therefore compares the identity behind each member's
+  devices with the bundle that the member's signed entry commits to
   ([`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs)).
   If they differ, nothing is signed or sent, the error names the user, and the app
-  records a security incident. This also catches a wrong pin from an earlier
-  answer. Such a pin is never replaced: until the local data is reset, the client
-  gives that group no new key while the user is a member.
+  records a security incident. A wrong pin is never replaced: until the local data
+  is reset, the client gives that group no new key while the user is a member.
 - **Folders shared with a user directly:** The signed folder state cites a state
   of the user's devices. Before the sync renews a folder's key, it compares that
   state with the devices it has read for the user, also if the identity is pinned

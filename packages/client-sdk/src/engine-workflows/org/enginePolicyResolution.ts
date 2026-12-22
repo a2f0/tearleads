@@ -158,11 +158,16 @@ function parseVerifiedDeviceHead(
   };
 }
 
+/**
+ * Whom to wrap a key for. `null` if the engine does not know them and no signed
+ * policy of `organizationId` says who they are: it then takes nobody's word for it.
+ */
 export async function resolveEngineUserEncryptionTarget(input: {
   readonly apiBaseUrl?: string | undefined;
   readonly cache?: Map<string, EngineResolvedUserTarget> | undefined;
   readonly client: EngineClient;
   readonly expectedSigningKeyFingerprint?: string | null | undefined;
+  readonly organizationId?: string | undefined;
   readonly useCachedPin?: boolean | undefined;
   readonly userId: string;
 }): Promise<EngineResolvedUserTarget | null> {
@@ -177,6 +182,7 @@ export async function resolveEngineUserEncryptionTarget(input: {
       ? { expectedSigningKeyFingerprint: input.expectedSigningKeyFingerprint }
       : {}),
     operation: "importVerifiedUser",
+    ...(input.organizationId ? { organizationId: input.organizationId } : {}),
     provenance: "observed",
     useCachedPin: input.useCachedPin ?? true,
     userId: input.userId,

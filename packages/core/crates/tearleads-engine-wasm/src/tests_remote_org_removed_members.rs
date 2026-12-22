@@ -11,6 +11,9 @@ use tearleads_engine::auth::device_enrollment::{RootKeyMaterial, author_genesis_
 
 use super::*;
 
+#[path = "tests_remote_org_invented_members.rs"]
+mod invented_members;
+
 /// Repeats one byte, so that a chain of devices starts with the key in [`TestKeys`].
 struct Same(u8);
 
@@ -28,6 +31,8 @@ struct Installs {
     /// What the server lists of Bob's devices, and the key that they have.
     bobs_devices: Value,
     bobs_key: Value,
+    /// Whose keys the server passes off as Bob's.
+    posing: Option<TestKeys>,
     /// Whether the server lists Bob as active, as disabled, or not at all.
     status: Option<&'static str>,
     /// How often the list has changed.
@@ -71,6 +76,7 @@ impl Installs {
                 "links": [first.bundle_json["link"]],
             }),
             bobs_key: target_json(BOB_ID, &keys),
+            posing: None,
             status: None,
             changes: 0,
             is_down: false,
@@ -113,6 +119,11 @@ impl Installs {
         self.changes += 1;
     }
 
+    /// The keys that the server says are Bob's.
+    fn served_bob(&self) -> &TestKeys {
+        self.posing.as_ref().unwrap_or(&self.server.fx.bob)
+    }
+
     /// Bob gave Alice his identity link.
     fn link_bob(&self) {
         pin_identity(&self.device.host, BOB_ID, &self.device.fx.bob);
@@ -132,7 +143,10 @@ impl Installs {
         };
         let fx = &self.server.fx;
         let mut users = vec![user(USER_ID, "active", &fx.alice)];
-        users.extend(self.status.map(|status| user(BOB_ID, status, &fx.bob)));
+        users.extend(
+            self.status
+                .map(|status| user(BOB_ID, status, self.served_bob())),
+        );
         let state = |id: &str| {
             let served = served_policy(&self.server.host, id);
             let mut state = served["currentState"].clone();
@@ -185,7 +199,7 @@ impl Installs {
             }
             let is_list = url.contains("/read-model");
             let answer = if url.contains("/auth/user-identity/") {
-                let bob = &self.server.fx.bob;
+                let bob = self.served_bob();
                 json!({
                     "userId": BOB_ID,
                     "signingPublicKey": encode_canonical_base64(&bob.verify_key),
@@ -254,8 +268,8 @@ impl Installs {
         checked["data"]["status"].clone()
     }
 
-    /// Loads the newest policies and Bob's devices, and asks to add him to `group`.
-    fn add_bob(&mut self, group: &str) -> Value {
+    /// Loads the newest policies.
+    fn load_policies(&mut self) {
         let nobody = gen_keys(0xb1);
         for id in [ADMIN_GRP, GROUP_ID, MEMBER_GRP] {
             let server = &self.server.host;
@@ -265,6 +279,11 @@ impl Installs {
         let organization = newest(&self.device, ORG_ID);
         assert_eq!(organization, newest(&self.server, ORG_ID));
         self.device.directory_hash = organization;
+    }
+
+    /// Loads the newest policies and Bob's devices, and asks to add him to `group`.
+    fn add_bob(&mut self, group: &str) -> Value {
+        self.load_policies();
         let Groups { host, fx, .. } = &self.device;
         fx.bob.pin_as(host, BOB_ID, IdentityPinProvenance::Observed);
         let change = self.with_bob(group);

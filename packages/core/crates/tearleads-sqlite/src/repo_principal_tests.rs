@@ -3,6 +3,9 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::checkpoints::{
+    get_signed_member_identity, pin_principal_policy_owner,
+};
 use tearleads_client::repos::principal_history::{
     COMPLETED_STAGE_LIMIT, PrincipalHistoryEntry, PrincipalHistoryPrefix,
     PrincipalHistoryProofNode, PrincipalHistoryRootDelta, PrincipalHistoryStage,
@@ -147,6 +150,67 @@ fn principal_policy_bundles_references_and_mutation_journal() {
         list_all_principal_policy_bundles(&mut db).unwrap(),
         Vec::new()
     );
+}
+
+/// Stores the policy of a group with `members`, each a user and their identity.
+fn store_group(
+    db: &mut NativeSqliteConnection,
+    org: &str,
+    group: &str,
+    version: i64,
+    members: &[[&str; 2]],
+) {
+    let mut bundle = sample_policy_bundle(&format!("{group}-{version}"), "fp");
+    group.clone_into(&mut bundle.principal_id);
+    let entry = |[user, identity]: &[&str; 2]| {
+        format!(r#"{{"userId":"{user}","identityBundleFingerprint":"{identity}"}}"#)
+    };
+    let entries: Vec<String> = members.iter().map(entry).collect();
+    bundle.current_projection_json = format!("[{}]", entries.join(","));
+    assert!(
+        save_current_principal_policy_bundle(db, &bundle, version, Some(version - 1), None, &[])
+            .unwrap()
+    );
+    let _ = pin_principal_policy_owner(db, "group", group, org).unwrap();
+}
+
+/// A policy speaks for its own organization, and an older one no longer speaks at all.
+#[test]
+fn the_current_policies_of_an_organization_say_who_a_member_is() {
+    let mut db = open_db();
+    store_group(
+        &mut db,
+        "org-1",
+        "members",
+        1,
+        &[["ann", "a1"], ["bob", "b1"]],
+    );
+    store_group(
+        &mut db,
+        "org-1",
+        "admins",
+        1,
+        &[["ann", "a1"], ["eve", "e1"]],
+    );
+    store_group(
+        &mut db,
+        "org-2",
+        "others",
+        1,
+        &[["eve", "e2"], ["fay", "f1"]],
+    );
+    let mut named = |org: &str, user: &str| get_signed_member_identity(&mut db, org, user).unwrap();
+    assert_eq!(named("org-1", "ann").as_deref(), Some("a1"));
+    assert_eq!(named("org-1", "bob").as_deref(), Some("b1"));
+    assert_eq!(named("org-1", "eve").as_deref(), Some("e1"));
+    assert_eq!(named("org-1", "fay"), None);
+    assert_eq!(named("org-3", "ann"), None);
+
+    // Two groups that differ about a member leave nobody to believe.
+    store_group(&mut db, "org-1", "admins", 2, &[["ann", "a2"]]);
+    let mut named = |user: &str| get_signed_member_identity(&mut db, "org-1", user).unwrap();
+    assert_eq!(named("ann"), None);
+    assert_eq!(named("eve"), None);
 }
 
 #[test]

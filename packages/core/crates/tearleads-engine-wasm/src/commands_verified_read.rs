@@ -229,7 +229,13 @@ impl WasmSyncRuntime {
         match request {
             VerifiedReadRequest::Org(spec) => match *spec {
                 spec @ OrgWorkflowSpec::ImportVerifiedUser { .. } => {
-                    prepare_import_verified_user(&mut storage, api_origin, &spec)
+                    let session = self.session_user_id();
+                    prepare_import_verified_user(
+                        &mut storage,
+                        api_origin,
+                        session.as_deref(),
+                        &spec,
+                    )
                 }
                 OrgWorkflowSpec::LoadPolicyHistoryPage(read) => Ok(
                     prepare_load_policy_history_page(self.executor.as_ref(), *read, now_ms),
@@ -390,12 +396,16 @@ fn record_read_incident<H: EngineHostCallbacks>(
         | VerifiedRead::PolicyHistoryPage(_) => "principal.policy.recover",
         _ => st.names.operation,
     };
+    let (kind, id) = match &st.read {
+        VerifiedRead::UserIdentity(read) => ("user", Some(read.user_id())),
+        _ => ("principal", None),
+    };
     tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
         storage,
         Some(api_origin),
         operation,
-        "principal",
-        None,
+        kind,
+        id,
         None,
         err,
         &st.now_iso,

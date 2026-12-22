@@ -128,7 +128,7 @@ export async function resolveUncachedGrantUserTargets(
     }
   }
   if (extraUserIds.size > 0) {
-    await resolveTargetsForUsers(env, Array.from(extraUserIds));
+    await resolveTargetsForUsers(env, Array.from(extraUserIds), "known");
   }
 }
 
