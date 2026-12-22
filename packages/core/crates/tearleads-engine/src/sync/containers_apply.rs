@@ -185,7 +185,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         match take_listed_container(tx, listed, is_root_lane)? {
             ContainerFence::Open => {}
             fence => {
-                buf.owes_restoration |= fence != ContainerFence::Gone;
+                buf.owes_restoration |= fence != ContainerFence::Deleted;
                 buf.fenced.push(listed.id.clone());
                 continue;
             }

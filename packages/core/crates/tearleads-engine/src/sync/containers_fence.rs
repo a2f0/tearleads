@@ -15,7 +15,7 @@ use tearleads_client::repos::containers::{
 };
 
 use crate::sync::SyncError;
-use crate::sync::containers_types::ContainerSummaryWire;
+use crate::sync::containers_types::{ContainerParentLaneResult, ContainerSummaryWire};
 use crate::sync::containers_wire::parse_container_summary;
 
 /// What this device has recorded about a folder that a listing names.
@@ -23,9 +23,8 @@ use crate::sync::containers_wire::parse_container_summary;
 pub(in crate::sync) enum ContainerFence {
     /// No removal is open, so the listing applies.
     Open,
-    /// It was deleted, or it left the organization that lists it. Nothing takes
-    /// that back.
-    Gone,
+    /// It was deleted, which nothing takes back.
+    Deleted,
     /// It was removed, and only its verified state shows it again.
     Removed {
         /// Which removal this is.
@@ -39,7 +38,7 @@ pub(in crate::sync) fn load_container_fence<S: StoragePort + ?Sized>(
 ) -> Result<ContainerFence, RepoError> {
     Ok(match get_container_tombstone(storage, container_id)? {
         Some(tomb) if !tomb.cleared => match tomb.reason {
-            TombstoneReason::Deleted => ContainerFence::Gone,
+            TombstoneReason::Deleted => ContainerFence::Deleted,
             TombstoneReason::AccessRevoked => ContainerFence::Removed {
                 generation: tomb.generation,
             },
@@ -58,19 +57,48 @@ pub(in crate::sync) fn is_parent_lane_open<S: StoragePort + ?Sized>(
     })
 }
 
+/// Drops the rows of folders that have left the organization which lists them.
+///
+/// Such a row counts for nothing, so this comes before anything reads the page.
+/// Nobody asks for the folder's signed state either: the one from before it left
+/// is still validly signed, and would agree with the row.
+pub(in crate::sync) fn drop_left_folders<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    mut result: ContainerParentLaneResult,
+) -> Result<ContainerParentLaneResult, RepoError> {
+    match &mut result {
+        ContainerParentLaneResult::Page { items, .. } => {
+            keep_current_rows(storage, items, |row| (&row.id, &row.organization_id))?;
+        }
+        ContainerParentLaneResult::IdsPage { items, .. } => {
+            keep_current_rows(storage, items, |row| (&row.id, &row.organization_id))?;
+        }
+        ContainerParentLaneResult::Failure { .. } => {}
+    }
+    Ok(result)
+}
+
+fn keep_current_rows<S: StoragePort + ?Sized, T>(
+    storage: &mut S,
+    rows: &mut Vec<T>,
+    binding: impl Fn(&T) -> (&str, &str),
+) -> Result<(), RepoError> {
+    for row in std::mem::take(rows) {
+        let (id, organization_id) = binding(&row);
+        if !is_container_binding_superseded(storage, id, organization_id)? {
+            rows.push(row);
+        }
+    }
+    Ok(())
+}
+
 /// Whether a listed folder may be shown. For a removed one, the read of its
 /// signed state is recorded as owed.
-///
-/// For a folder that left the listed organization, no signed state is asked for:
-/// the state from before it left is still validly signed, and would agree.
 pub(in crate::sync) fn take_listed_container<S: StoragePort + ?Sized>(
     tx: &mut S,
     item: &ContainerSummaryWire,
     root_lane: bool,
 ) -> Result<ContainerFence, RepoError> {
-    if is_container_binding_superseded(tx, &item.id, &item.organization_id)? {
-        return Ok(ContainerFence::Gone);
-    }
     let fence = load_container_fence(tx, &item.id)?;
     if let ContainerFence::Removed { generation } = fence {
         owe_listed_container(tx, item, generation, root_lane)?;

@@ -57,7 +57,7 @@ afterwards. **Read** means it comes from the code alone.
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
-| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a listing is skipped |
+| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a row is dropped |
 | 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
 | 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
 | 20 | Restoring a store subscription | Read | Fixed by B19 |

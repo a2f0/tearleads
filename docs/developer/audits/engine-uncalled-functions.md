@@ -51,8 +51,8 @@ Before, a listing that put such a folder back there was refused, whatever its
 signature said. At `5eb6eb47f` nothing read the record, so a dishonest server
 could replay the old placement.
 
-**Fixed** since: a listing by the old organization skips such a folder
-([`take_listed_container`](../../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)),
+**Fixed** since: a row of the old organization that names such a folder is dropped
+([`drop_left_folders`](../../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)),
 as [the recovery rules](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences)
 describe. The record holds the folders that the device had when it recovered the
 organization. A folder that it had already lost by then is not in it.

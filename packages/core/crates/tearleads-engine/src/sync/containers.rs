@@ -30,6 +30,7 @@ use tearleads_core::canonical::StringSet;
 use super::SyncError;
 use super::container_restorations::containers_batch_entry::LatePages;
 pub use super::container_restorations::containers_batch_entry::ParentLaneBatchEntry;
+use super::container_restorations::containers_fence::drop_left_folders;
 use super::containers_apply::PageApplication;
 use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
 pub use super::containers_docs::{
@@ -113,7 +114,7 @@ where
     };
     outcome.pages_fetched += 1;
 
-    match first {
+    match drop_left_folders(storage, first)? {
         ContainerParentLaneResult::Failure {
             lane_id: resp_lane,
             failure,
@@ -284,7 +285,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     entry.last_page_tombstoned_ids.clear();
     let removals_at_request = entry.removals_at_request.take();
     let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
-    match res {
+    match drop_left_folders(storage, res)? {
         ContainerParentLaneResult::Failure { failure, .. } => {
             entry.outcome.lane_failure = Some(failure);
             Ok(ContainerLanePageStep {
