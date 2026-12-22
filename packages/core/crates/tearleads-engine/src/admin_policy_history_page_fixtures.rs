@@ -26,6 +26,8 @@ use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 use crate::test_support::{TempTestDir, open_chacha_db};
 
 const ORIGIN: &str = "https://api.example.test";
+/// A group beside Team.
+pub(crate) const OTHER_TEAM: &str = "77777777-7777-4777-8777-777777777777";
 
 /// An organization, and the directory that each of its versions signed.
 pub(crate) struct World {
@@ -44,6 +46,18 @@ pub(crate) struct Server {
     pub(crate) asked: Vec<String>,
     /// Requests it answers before it stops.
     pub(crate) answers: usize,
+    /// Start of the paths it refuses, because the reader has lost access.
+    pub(crate) denied: Option<String>,
+}
+
+fn access_denied() -> SyncError {
+    SyncError::HttpStatus {
+        status: 403,
+        code: None,
+        message: "Principal policy access denied".to_owned(),
+        retry_after_ms: None,
+        body: None,
+    }
 }
 
 pub(crate) fn create() -> GroupCommitChange {
@@ -123,6 +137,7 @@ impl World {
             ("group", ADMINS),
             ("group", MEMBERS),
             ("group", TEAM),
+            ("group", OTHER_TEAM),
         ] {
             let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id);
             let Some(held) = held.unwrap() else {
@@ -157,6 +172,7 @@ impl World {
             ],
             asked: Vec::new(),
             answers: usize::MAX,
+            denied: None,
         }
     }
 
@@ -333,13 +349,14 @@ impl Server {
         if let Some(group) = path.strip_prefix("/principals/group/")
             && self.is_deleted(group.split('/').next().unwrap())
         {
-            return Err(SyncError::HttpStatus {
-                status: 403,
-                code: None,
-                message: "Principal policy access denied".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            });
+            return Err(access_denied());
+        }
+        if self
+            .denied
+            .as_ref()
+            .is_some_and(|start| path.starts_with(start))
+        {
+            return Err(access_denied());
         }
         if path.starts_with("/organizations/") {
             Ok(self.directory_page(path))

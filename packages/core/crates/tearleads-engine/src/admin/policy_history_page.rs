@@ -1,7 +1,7 @@
 //! What each version on one page of a principal's policy history changed, and who
 //! signed it, for display.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use tearleads_core::canonical::StringMap;
@@ -42,6 +42,39 @@ pub(super) struct PageDirectories {
     pub(super) admins: PrincipalHeadRef,
     /// What each version shown changed in the directory, oldest first.
     pub(super) changes: Vec<OrganizationGroupHeadDiff>,
+}
+
+/// What a page knows of the groups its organization versions changed.
+pub(super) struct PageGroups {
+    pub(super) directories: PageDirectories,
+    /// Entries of the group versions the page compares.
+    pub(super) states: EntriesByHash,
+    /// Deleted groups whose history the server no longer gives out.
+    pub(super) unavailable: BTreeSet<String>,
+}
+
+impl PageGroups {
+    pub(super) fn is_admins(&self, group_id: &str) -> bool {
+        self.directories.admins.principal_id == group_id
+    }
+
+    /// Where the details of a change to `group_id` come from.
+    fn details_of(&self, group_id: &str) -> GroupDetails<'_> {
+        if self.unavailable.contains(group_id) {
+            GroupDetails::Unavailable
+        } else {
+            GroupDetails::Held(&self.states)
+        }
+    }
+}
+
+/// What a change to a group is described with.
+enum GroupDetails<'a> {
+    /// The directory dropped the group, whose own policy did not change.
+    Dropped,
+    /// The server no longer gives out the group's history.
+    Unavailable,
+    Held(&'a EntriesByHash),
 }
 
 /// The newest page of a history the server gave no answer about.
@@ -147,15 +180,16 @@ impl PageWindow {
     /// their groups, or `None` if that could not be loaded.
     pub(super) fn encode_organization(
         &self,
-        groups: Option<(&PageDirectories, &EntriesByHash)>,
+        groups: Option<&PageGroups>,
     ) -> Result<Value, SyncError> {
         self.encode_entries(|index, described| {
             let group_changes = match groups {
-                Some((directories, states)) => directories
+                Some(groups) => groups
+                    .directories
                     .changes
                     .get(index)
                     .ok_or_else(|| SyncError::protocol("policy history is missing a directory"))
-                    .and_then(|diff| describe_group_changes(diff, states))?,
+                    .and_then(|diff| describe_group_changes(diff, groups))?,
                 None => Value::Null,
             };
             described.insert("groupChanges".to_owned(), group_changes);
@@ -280,20 +314,21 @@ fn describe_grant_changes(previous: Option<&Value>, entry: &Value) -> Result<Val
 
 fn describe_group_changes(
     diff: &OrganizationGroupHeadDiff,
-    states: &EntriesByHash,
+    groups: &PageGroups,
 ) -> Result<Value, SyncError> {
     let mut changes = BTreeMap::new();
     for head in &diff.added {
-        let change = describe_group_change("created", None, head, Some(states))?;
+        let details = groups.details_of(&head.principal_id);
+        let change = describe_group_change("created", None, head, details)?;
         changes.insert(head.principal_id.clone(), change);
     }
     for (previous, head) in &diff.updated {
-        let change = describe_group_change("updated", Some(previous), head, Some(states))?;
+        let details = groups.details_of(&head.principal_id);
+        let change = describe_group_change("updated", Some(previous), head, details)?;
         changes.insert(head.principal_id.clone(), change);
     }
     for head in &diff.removed {
-        // The directory dropped the group, whose own policy did not change.
-        let change = describe_group_change("deleted", Some(head), head, None)?;
+        let change = describe_group_change("deleted", Some(head), head, GroupDetails::Dropped)?;
         changes.insert(head.principal_id.clone(), change);
     }
     Ok(Value::Array(changes.into_values().collect()))
@@ -303,10 +338,10 @@ fn describe_group_change(
     kind: &str,
     previous: Option<&PrincipalHeadRef>,
     head: &PrincipalHeadRef,
-    states: Option<&EntriesByHash>,
+    details: GroupDetails<'_>,
 ) -> Result<Value, SyncError> {
-    let (changes, grant_changes) = match states {
-        Some(states) => {
+    let (changes, grant_changes) = match details {
+        GroupDetails::Held(states) => {
             let entry_of = |head: &PrincipalHeadRef| {
                 states
                     .get(&head.state_hash)
@@ -319,7 +354,8 @@ fn describe_group_change(
                 describe_grant_changes(before, after)?,
             )
         }
-        None => (crate::json_arr![], crate::json_arr![]),
+        GroupDetails::Dropped => (crate::json_arr![], crate::json_arr![]),
+        GroupDetails::Unavailable => (Value::Null, Value::Null),
     };
     Ok(crate::json_obj! {
         "groupId": &head.principal_id,

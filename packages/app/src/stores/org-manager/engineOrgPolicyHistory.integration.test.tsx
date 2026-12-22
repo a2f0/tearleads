@@ -95,7 +95,10 @@ async function withHistory(
     actions: ReturnType<typeof createEngineOrgManagerActions>,
     asked: WorkflowInput[],
   ) => Promise<void>,
-  hasSession = true,
+  {
+    hasReadModel = true,
+    hasSession = true,
+  }: { readonly hasReadModel?: boolean; readonly hasSession?: boolean } = {},
 ): Promise<void> {
   const tearleads = await createTestTearleads({
     authenticated: true,
@@ -106,7 +109,10 @@ async function withHistory(
   const { client } = createWorkflowTransportHarness({
     onCommand: (command) => {
       if (command.method === "getOrgReadModel") {
-        return { kind: "orgReadModel", readModel: READ_MODEL };
+        return {
+          kind: "orgReadModel",
+          readModel: hasReadModel ? READ_MODEL : { ...READ_MODEL, state: null },
+        };
       }
       return command.method === "syncStatus"
         ? {
@@ -116,7 +122,12 @@ async function withHistory(
         : { kind: "closed" };
     },
     onWorkflow: (_kind, operation, input) => {
-      if (operation !== "loadPolicyHistoryPage") return { data: {}, ok: true };
+      if (operation !== "loadPolicyHistoryPage") {
+        // Without a read model there is also no server to sync one from.
+        return hasReadModel
+          ? { data: {}, ok: true }
+          : { error: "connection lost", ok: false };
+      }
       asked.push(input);
       const page = answer(input);
       return page instanceof Error
@@ -135,6 +146,18 @@ async function withHistory(
     await client.close();
     tearleads.dispose();
   }
+}
+
+const UNAVAILABLE = "Older policy history is unavailable";
+
+/** Null would say that the history ends there. */
+async function expectOlderPagesToFail(
+  actions: ReturnType<typeof createEngineOrgManagerActions>,
+): Promise<void> {
+  await expect(actions.loadPolicyHistory(2)).rejects.toThrow(UNAVAILABLE);
+  await expect(
+    actions.loadGroupPresentationDetails("grp-team", 2),
+  ).rejects.toThrow(UNAVAILABLE);
 }
 
 test("the organization's history is read at its newest head", () =>
@@ -208,10 +231,55 @@ test("without a session the members stay and the server is not asked", () =>
       expect(team.members?.members).toHaveLength(1);
       expect(team.policyHistory).toBeNull();
       expect(team.policyHistoryError).toBeUndefined();
+      await expectOlderPagesToFail(actions);
       expect(asked).toEqual([]);
     },
-    false,
+    { hasSession: false },
   ));
+
+test("without a read model the newest page is absent, and an older one fails", () =>
+  withHistory(
+    () => new Error("nothing says which head to ask for"),
+    async (actions, asked) => {
+      expect(await actions.loadPolicyHistory()).toBeNull();
+      const team = await actions.loadGroupPresentationDetails("grp-team");
+      expect(team.policyHistory).toBeNull();
+      expect(team.policyHistoryError).toBeUndefined();
+      await expectOlderPagesToFail(actions);
+      expect(asked).toEqual([]);
+    },
+    { hasReadModel: false },
+  ));
+
+test("an older page of a group that is gone fails", () =>
+  withHistory(
+    () => new Error("nothing says which head to ask for"),
+    async (actions, asked) => {
+      const gone = await actions.loadGroupPresentationDetails("grp-gone");
+      expect(gone.policyHistory).toBeNull();
+      await expect(
+        actions.loadGroupPresentationDetails("grp-gone", 2),
+      ).rejects.toThrow(UNAVAILABLE);
+      expect(asked).toEqual([]);
+    },
+  ));
+
+test("a deleted group without details keeps what the directory says of it", () => {
+  const withheld = { ...GROUP_CREATED, changes: null, grantChanges: null };
+  return withHistory(
+    () => ({
+      entries: [{ ...ENTRY, groupChanges: [withheld, GROUP_CREATED] }],
+      nextBeforeVersion: null,
+    }),
+    async (actions) => {
+      const history = await actions.loadPolicyHistory();
+      expect(history?.entries[0]?.groupChanges).toEqual([
+        withheld,
+        GROUP_CREATED,
+      ]);
+    },
+  );
+});
 
 test("a refused history is an error, not an absent one", () =>
   withHistory(

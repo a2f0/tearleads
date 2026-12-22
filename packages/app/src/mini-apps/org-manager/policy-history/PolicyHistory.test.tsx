@@ -136,6 +136,34 @@ test("unavailable group evidence is explicit and unresolved names use identifier
   ).toBeNull();
 });
 
+test("a deleted group without details leaves the others as they are", () => {
+  const entry = historyWithAddition.entries[0];
+  const support = entry?.groupChanges?.[0];
+  if (!entry || !support) throw new Error("Expected group fixture");
+  const withheld = {
+    ...support,
+    changes: null,
+    grantChanges: null,
+    groupId: "deleted-group",
+  };
+  const view = renderSection({
+    history: {
+      ...historyWithAddition,
+      entries: [{ ...entry, groupChanges: [withheld, support] }],
+    },
+    profileDisplayNamesByUserId: new Map([["member-user", "Alice"]]),
+  });
+  expect(view.getByTitle("deleted-group")).toBeTruthy();
+  expect(
+    view.getAllByText(ORG_MANAGER_LABELS.policyGroupDetailsGone),
+  ).toHaveLength(1);
+  expect(view.getByTitle("support-group")).toBeTruthy();
+  expect(view.getByText(/Alice/)).toBeTruthy();
+  expect(
+    view.queryByText(ORG_MANAGER_LABELS.policyGroupDetailsUnavailable),
+  ).toBeNull();
+});
+
 test("group detail hides exact mirrored changes while retaining other organization changes", () => {
   const entry = historyWithAddition.entries[0];
   const mirrored = entry?.groupChanges?.[0]?.changes[0];

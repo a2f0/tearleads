@@ -50,7 +50,8 @@ export interface OrgMutationEnv {
   readonly userId: string;
 }
 
-export async function loadOrSyncOrgReadModel(
+/** The stored read model, or null if there is none and none could be synced. */
+export async function findOrSyncOrgReadModel(
   client: EngineClient,
   organizationId: string,
   userId: string,
@@ -74,10 +75,9 @@ export async function loadOrSyncOrgReadModel(
       requesterUserId: userId,
     });
   }
-  if (readModelRes.kind !== "orgReadModel" || !readModelRes.readModel.state) {
-    throw new Error("Organization read model is unavailable");
-  }
-  return readModelRes.readModel;
+  return readModelRes.kind === "orgReadModel" && readModelRes.readModel.state
+    ? readModelRes.readModel
+    : null;
 }
 
 export async function prepareOrgMutationEnv(
@@ -99,12 +99,13 @@ export async function prepareOrgMutationEnv(
     signer: signer.credentials,
     userId,
   });
-  const readModel = await loadOrSyncOrgReadModel(
+  const readModel = await findOrSyncOrgReadModel(
     client,
     organizationId,
     userId,
     tearleads.network.online,
   );
+  if (!readModel) throw new Error("Organization read model is unavailable");
   const readModelCursor =
     readModel.state?.cursor ?? readModel.appliedCursor ?? undefined;
   return {
