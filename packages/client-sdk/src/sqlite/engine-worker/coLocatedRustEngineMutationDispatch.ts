@@ -5,11 +5,15 @@ import type {
   EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { editFolderThenKickAfterWrite } from "./coLocatedRustDispatchSync";
 import type {
   CoLocatedRustEngineMutationCommand,
   CoLocatedRustEngineMutationResultPayload,
 } from "./coLocatedRustEngineMutationProtocol";
-import { kickActiveSyncAfterWrite } from "./coLocatedRustSyncDispatch";
+import {
+  editFolderThenKickSync,
+  kickActiveSyncAfterWrite,
+} from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 export function assertLocalSeedingAllowed(
@@ -48,6 +52,7 @@ interface MutationOps<M extends "sync" | "async"> {
     val: ModeVal<M, T>,
     wrap: (resolved: T) => MutationDispatchResult,
   ) => ModeVal<M, MutationDispatchResult>;
+  readonly editFolder: <T>(edit: () => ModeVal<M, T>) => ModeVal<M, T>;
   readonly kick: () => ModeVal<M, void>;
   readonly noop: ModeVal<M, void>;
   readonly applyStatus: (status: EngineWasmSyncStatus) => void;
@@ -122,17 +127,13 @@ function dispatchContainerMutation<M extends "sync" | "async">(
         (result) => ({ kind: "systemContainerEnsured", result }),
       );
     case "renameContainer":
-      return kickAndWrap(
-        ops,
-        engine.renameContainer(request.params),
-        () => true,
+      return ops.map(
+        ops.editFolder(() => engine.renameContainer(request.params)),
         (result) => ({ kind: "containerMetadataUpdated", result }),
       );
     case "setContainerIcon":
-      return kickAndWrap(
-        ops,
-        engine.setContainerIcon(request.params),
-        () => true,
+      return ops.map(
+        ops.editFolder(() => engine.setContainerIcon(request.params)),
         (result) => ({ kind: "containerMetadataUpdated", result }),
       );
     case "moveContainer":
@@ -237,6 +238,7 @@ export function dispatchMutationEngineCommand(
   return dispatchMutationShared<"sync">(engine, request, {
     chain: (val, next) => next(val),
     map: (val, wrap) => wrap(val),
+    editFolder: (edit) => editFolderThenKickSync(engine, syncRunner, edit),
     kick: () => {
       kickActiveSyncAfterWrite(engine, syncRunner);
     },
@@ -256,6 +258,7 @@ export function dispatchAsyncMutationEngineShared(
   return dispatchMutationShared<"async">(engine, request, {
     chain: async (val, next) => next(await val),
     map: async (val, wrap) => wrap(await val),
+    editFolder: (edit) => editFolderThenKickAfterWrite(kickAsyncSync, edit),
     kick: kickAsyncSync,
     noop: Promise.resolve(),
     applyStatus,

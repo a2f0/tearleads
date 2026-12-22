@@ -32,8 +32,8 @@ pub(super) struct Server {
     pub(super) updates: Vec<Value>,
     /// How many updates fit on one page.
     pub(super) page_size: usize,
-    /// Whether it answers no read of the name.
-    pub(super) is_down: bool,
+    /// The status that it refuses the next request for the updates with.
+    pub(super) refuses_once: Option<u16>,
     /// How often the updates of the name were asked for.
     pub(super) reads: usize,
 }
@@ -47,7 +47,7 @@ impl Server {
             signer: actor.signer_fp.clone(),
             updates: Vec::new(),
             page_size: 100,
-            is_down: false,
+            refuses_once: None,
             reads: 0,
         }
     }
@@ -90,8 +90,10 @@ impl Server {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         let url = &request.url;
         self.reads += usize::from(url.ends_with("/sync"));
-        if self.is_down && url.ends_with("/sync") {
-            return sec_json_resp(503, &json!({ "error": "down" }));
+        if url.ends_with("/sync")
+            && let Some(status) = self.refuses_once.take()
+        {
+            return sec_json_resp(status, &json!({ "error": "refused" }));
         }
         let answer = if url.ends_with(&format!("/documents/{NAME}/sync")) {
             self.sync(&body)

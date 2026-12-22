@@ -2,8 +2,15 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use super::{Device, Server, name_sync, renamed_elsewhere};
-use crate::sync::step_doc::DocumentSyncStepMachine;
+use serde_json::Value;
+
+use super::{Device, FOLDER, KIND, NAME, Server, name_sync, renamed_elsewhere};
+use crate::sync::SyncError;
+use crate::sync::step_doc::{
+    DocSyncPhase, DocumentSyncStepMachine, ProjectionRefreshKind, PullFinishAction,
+};
+use crate::sync::step_doc_pull::{DrainPullPagesStep, PullPhase};
+use crate::sync::step_projection::FetchVerifiedProjectionStep;
 
 /// The folder is answered first, and then its name.
 const NAME_ANSWER: usize = 2;
@@ -90,6 +97,7 @@ fn a_change_that_is_written_again_keeps_its_place() {
     assert_eq!(device.sync_while(&mut server, read_only, |_| ()), Ok(()));
 
     assert_eq!(server.updates.len(), 2, "nothing is sent");
+    assert_eq!(server.reads, 1);
     assert_eq!(device.sql(OUTBOX).rows.len(), 1);
     assert_eq!(device.shown_name().as_deref(), Some("Costs"));
     let kept = device.sql("SELECT path FROM document_typed_places").rows;
@@ -140,6 +148,16 @@ fn expect_untouched(
 }
 
 const DAMAGE: &str = "Decode error";
+const OTHER_FOLDER: &str = "ctr-other";
+
+/// Makes the stored history that of `local_id`.
+fn give_to(device: &mut Device, app_kind: &str, local_id: &str) {
+    for table in ["documents", "document_history_checkpoints"] {
+        let ids = format!("app_kind = '{app_kind}', local_id = '{local_id}'");
+        let given = device.sql(&format!("UPDATE {table} SET {ids}"));
+        assert_eq!(given.rows_affected, 1);
+    }
+}
 
 #[test]
 fn a_name_that_the_server_does_not_serve_stays() {
@@ -153,10 +171,9 @@ fn a_name_that_the_server_does_not_serve_stays() {
 #[test]
 fn a_name_that_cannot_be_read_stays() {
     let (mut server, mut device, _) = renamed_on_both(127);
-    server.is_down = true;
+    server.refuses_once = Some(503);
     expect_untouched(&mut server, &mut device, name_sync(), "503", 1);
 
-    server.is_down = false;
     assert_eq!(device.sync_name(&mut server), Ok(()));
     assert_eq!(device.shown_name().as_deref(), Some("Costs"));
 }
@@ -217,12 +234,118 @@ fn an_error_of_the_storage_is_no_damage() {
     assert_eq!(server.reads, 0);
 }
 
+/// What does not decode here is how far the server was read, and not the name.
 #[test]
-fn a_failed_read_of_an_intact_name_is_not_repeated() {
+fn an_intact_name_is_not_read_again() {
     let (mut server, mut device, _) = renamed_elsewhere(131);
-    server.is_down = true;
+    device.sync_name(&mut server).unwrap();
+    let progress = "UPDATE document_sync_progress SET through_version = 'no base64!'";
+    assert_eq!(device.sql(progress).rows_affected, 1);
+    let error = "invalid base64";
 
-    expect_untouched(&mut server, &mut device, name_sync(), "503", 1);
+    expect_untouched(&mut server, &mut device, name_sync(), error, 0);
+}
+
+/// The copy is damaged while the request is on its way. The user has to see why it was refused.
+#[test]
+fn a_refused_request_is_not_hidden_by_the_damage() {
+    for (seed, status) in [(136, 402), (137, 403)] {
+        let (mut server, mut device, _) = renamed_elsewhere(seed);
+        server.refuses_once = Some(status);
+        let mut answers = 0;
+
+        let refused = device.sync_while(&mut server, name_sync(), |device| {
+            answers += 1;
+            if answers == NAME_ANSWER {
+                device.damage_name();
+            }
+        });
+
+        assert!(refused.unwrap_err().ends_with("refused"), "{status}");
+        assert_eq!(server.reads, 1, "{status}");
+        assert_eq!(device.shown_name().as_deref(), Some("Plans"));
+    }
+}
+
+/// The server can hand out the name of another folder when it is asked for the document again,
+/// as it is after a request that it calls outdated.
+#[test]
+fn the_name_of_another_folder_is_not_stored() {
+    let (mut server, mut device, _) = renamed_elsewhere(138);
+    device.damage_name();
+    give_to(&mut device, KIND, OTHER_FOLDER);
+    let asked_again = || Box::new(FetchVerifiedProjectionStep::document(NAME));
+    let read_pages = |mut pages: DrainPullPagesStep, after| {
+        pages.phase = PullPhase::RefreshStaleProjection {
+            next_stale_attempt: 1,
+            sub: asked_again(),
+        };
+        let sub = Box::new(pages);
+        DocSyncPhase::DrainPull { sub, after }
+    };
+    let ids = || [KIND, OTHER_FOLDER, NAME].map(str::to_owned);
+    let [kind, folder, name] = ids();
+    let usual = DrainPullPagesStep::pull_all(kind, folder, name, Value::Null);
+    let [kind, folder, name] = ids();
+    let whole = DrainPullPagesStep::verify_raw(kind, folder, name, Value::Null);
+    let damage = Box::new(SyncError::protocol(DAMAGE));
+
+    for (phase, error, reads) in [
+        (
+            DocSyncPhase::RefreshProjection {
+                kind: ProjectionRefreshKind::StateStale,
+                sub: asked_again(),
+            },
+            "names another metadata document",
+            0,
+        ),
+        (read_pages(usual, PullFinishAction::FinalizeSync), DAMAGE, 0),
+        (
+            read_pages(whole, PullFinishAction::ReplaceDamagedName(damage)),
+            DAMAGE,
+            1,
+        ),
+    ] {
+        let mut sync = DocumentSyncStepMachine::new(KIND, OTHER_FOLDER, NAME);
+        sync.phase = phase;
+        expect_untouched(&mut server, &mut device, sync, error, reads);
+    }
+}
+
+/// Whatever a damaged row holds, the sync has to see that it does not open.
+#[test]
+fn every_kind_of_damage_is_repaired() {
+    let (mut server, mut device, mut other) = renamed_elsewhere(139);
+    for (turn, rest) in [
+        "''",
+        "'no base64!'",
+        "substr({}, 1, 40)",
+        "substr({}, 1, 60) || 'zzzz' || substr({}, 65)",
+        "replace({}, substr({}, 1, 8), 'AAAAAAAA')",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (table, column) in [
+            ("document_history_checkpoints", "snapshot"),
+            ("document_history_updates", "update_data"),
+        ] {
+            let name = format!("{column} {turn}");
+            if column == "update_data" {
+                device.rename(&name).unwrap();
+            }
+            let rest = rest.replace("{}", column);
+            let damaged = device.sql(&format!("UPDATE {table} SET {column} = {rest}"));
+            assert_eq!(damaged.rows_affected, 1, "{name}");
+
+            assert_eq!(device.sync_name(&mut server), Ok(()), "{name}");
+
+            assert_eq!(device.sql(OUTBOX).rows, []);
+            other.sync_name(&mut server).unwrap();
+            assert_eq!(other.shown_name(), device.shown_name(), "{name}");
+        }
+    }
+    assert_eq!(server.updates.len(), 2 + 5);
 }
 
 /// The folder got another name document while this one was read.
@@ -244,16 +367,13 @@ fn a_name_is_not_stored_for_another_document() {
     assert_eq!(device.stored(), damaged);
 }
 
-/// It may hold text that only this device has.
+/// It may hold text that only this device has. Here it has the ids of the folder and its name.
 #[test]
 fn a_damaged_note_stays_as_it_is() {
     let (mut server, mut device, _) = renamed_elsewhere(133);
     device.damage_name();
-    for table in ["documents", "document_history_checkpoints"] {
-        let sql = format!("UPDATE {table} SET app_kind = 'documents', local_id = 'note-1'");
-        let _ = device.sql(&sql);
-    }
-    let note = DocumentSyncStepMachine::new("documents", "note-1", super::NAME);
+    give_to(&mut device, "documents", FOLDER);
+    let note = DocumentSyncStepMachine::new("documents", FOLDER, NAME);
 
     expect_untouched(&mut server, &mut device, note, DAMAGE, 0);
 }

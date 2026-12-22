@@ -13,6 +13,7 @@ use tearleads_client::repos::history::{
     HistoryUpdateState, get_history_checkpoint, has_queued_history_updates,
     list_history_tail_updates, list_queued_history_updates,
 };
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
@@ -24,6 +25,7 @@ use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::editing::local_projection_queries::write_shown_metadata;
 
 use super::SyncError;
+use super::containers::container_roles::is_signed_name_of;
 use super::document_write::random_uuid_v4;
 use super::executor_doc_pull::{
     PeerRecoveryCommit, commit_peer_recovery_cas, sample_fresh_peer_salt,
@@ -33,7 +35,7 @@ use super::step_doc_pull::DrainPullPagesStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::tail_settlement::{import_history_tail_updates, reconstruct_document_from_storage};
 
-/// Whether a stored part of a history does not open. An error of the storage is no damage.
+/// Whether a stored part of a history does not open.
 fn is_history_damaged<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -44,7 +46,7 @@ fn is_history_damaged<S: StoragePort + ?Sized>(
             let queued = list_queued_history_updates(storage, app_kind, local_id)?;
             import_history_tail_updates(&stored.doc, &queued)
         });
-    matches!(opened, Err(SyncError::Crdt(_)))
+    opened.is_err()
 }
 
 /// Puts the verified history `signed` of a document in the place of the stored one.
@@ -150,21 +152,23 @@ impl DocumentSyncStepMachine {
         }
     }
 
-    /// Starts to read the name again if `err` came from a damaged copy of it, once in a run.
+    /// Starts to read the name again if `err` is that its stored copy does not open, once in a
+    /// run. Any other error is returned as it is, and so is this one if the document that is
+    /// held is not the name of this folder.
     fn read_damaged_name<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         err: SyncError,
     ) -> Result<(), SyncError> {
-        if self.app_kind != CONTAINER_METADATA_APP_KIND || self.budget.name_reads > 0 {
+        if !matches!(err, SyncError::Crdt(_))
+            || self.app_kind != CONTAINER_METADATA_APP_KIND
+            || self.budget.name_reads > 0
+            || !self.holds_signed_name()
+            || !is_history_damaged(deps.storage, &self.app_kind, &self.local_id)
+        {
             return Err(err);
         }
-        let Some(projection) = self.doc_projection.take() else {
-            return Err(err);
-        };
-        if !is_history_damaged(deps.storage, &self.app_kind, &self.local_id) {
-            return Err(err);
-        }
+        let projection = self.take_projection()?;
         self.budget.name_reads += 1;
         self.phase = DocSyncPhase::DrainPull {
             sub: Box::new(DrainPullPagesStep::verify_raw(
@@ -176,6 +180,13 @@ impl DocumentSyncStepMachine {
             after: PullFinishAction::ReplaceDamagedName(Box::new(err)),
         };
         Ok(())
+    }
+
+    /// Whether the document that is held is the one that the folder's signed head names.
+    fn holds_signed_name(&self) -> bool {
+        self.doc_projection
+            .as_ref()
+            .is_some_and(|held| is_signed_name_of(held, &self.local_id, &self.document_id))
     }
 
     /// Stores the name that was read again. `damage` is returned if it cannot be used.
@@ -193,10 +204,15 @@ impl DocumentSyncStepMachine {
             })
         };
         let name = [&*self.app_kind, &*self.local_id, &*self.document_id];
-        if !replace_stored_history(deps, name, &read.signed, &write_shown)? {
+        // The document may have been asked for once more while its pages were read.
+        if !self.holds_signed_name()
+            || !replace_stored_history(deps, name, &read.signed, &write_shown)?
+        {
             return Err(damage);
         }
-        if has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)? {
+        if self.outgoing != OutgoingWrites::ReadOnly
+            && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
+        {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }

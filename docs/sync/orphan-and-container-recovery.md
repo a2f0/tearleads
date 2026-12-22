@@ -194,14 +194,19 @@ itself ([`step_doc_damaged_name.rs`](../../packages/core/crates/tearleads-engine
 3. A waiting change that still opens is kept and sent as it was written. If one
    does not, the name and the icon that the folder shows are written again.
 
+Only the error that the stored copy does not open starts this. A refused
+request, a missing key or an error of the database is returned as it is, also if
+the copy is damaged. The document must be the one that the folder's signed head
+names, both before the read and after it.
+
 Nothing is replaced if the read fails, if the server serves no update, or if the
 history lacks something that the server had confirmed before. The sync then fails
-and is tried again. An error of the database is not treated as damage.
+and is tried again.
 
 Until the sync has run, a rename, a new icon or a new primary document is
-refused. The refusal asks for the sync, so the user can repeat the change. A
-damaged note is never replaced, because it may hold text that only this device
-has.
+refused. The refusal asks for the sync, and the SDK steps sync after a refused
+edit too, so it runs at once and the user can repeat the change. A damaged note
+is never replaced, because it may hold text that only this device has.
 
 ## Deletion resurrect races and orphan cleanup
 
