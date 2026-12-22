@@ -6,9 +6,9 @@ use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_pol
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
-    PrincipalHistoryFetchRequest, ProjectionHistoryFetchRequest,
-    fetch_and_verify_principal_policy_history, fetch_and_verify_projection_policy_history,
-    load_verified_principal_history_entry, principal_history_scope_id,
+    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, PrincipalHistoryFetchRequest,
+    fetch_and_verify_principal_policy_history, load_verified_principal_history_entry,
+    principal_history_scope_id,
 };
 use crate::admin::policy_history_org::{
     diff_organization_group_heads, diff_principal_projection_members,
@@ -24,6 +24,7 @@ use crate::admin_policy_tests::{TestIdentityKeys, snapshot_from_output};
 use crate::sync::SyncError;
 use crate::sync::http::SessionContext;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::verified_read::run_verified_read;
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -277,7 +278,7 @@ fn assert_merkle_tamper_and_rollback_refusals(
 }
 
 #[test]
-fn projection_history_known_state_and_org_policy_history_diffs() {
+fn projection_history_needs_its_state_and_org_policy_history_diffs() {
     let dir = TempTestDir::new("admin-proj-hist");
     let mut db = open_chacha_db(&dir, "proj.db", 42);
     let clock = FixedClock(1_765_000_000_000);
@@ -290,38 +291,38 @@ fn projection_history_known_state_and_org_policy_history_diffs() {
         signing_key_fingerprint: alice.dsa_fp.clone(),
         signing_public_key: alice.dsa_pk.clone(),
     }];
-    let known_state = wire_state(&g3);
 
-    // Projection history with currentState: null resolved from client-held known_current_state.
-    let proj_page = json!({
-        "currentState": Value::Null,
-        "currentProjection": g3.request_json["projection"],
-        "currentGrants": g3.request_json["grants"],
-        "previousStates": [chain_entry(&g1), chain_entry(&g2)],
-        "historyPage": { "afterVersion": 0, "nextAfterVersion": Value::Null },
-    });
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &proj_page)]);
-    let mut client = admin_client(&mut http, &clock);
-    let summary = fetch_and_verify_projection_policy_history(
-        &mut db,
-        &mut client,
-        &ProjectionHistoryFetchRequest {
-            organization_id: ORG_ID,
-            principal_type: "group",
-            principal_id: GROUP_ID,
-            grant: "opaque-grant-token",
-            known_current_state: Some(&known_state),
-            signers: &signers,
+    // A page without its state is refused, although its entries are fine.
+    let mut read_page = |state: Value| {
+        let page = json!({
+            "currentState": state,
+            "currentProjection": g3.request_json["projection"],
+            "currentGrants": g3.request_json["grants"],
+            "previousStates": [chain_entry(&g1), chain_entry(&g2)],
+            "historyPage": { "afterVersion": 0, "nextAfterVersion": Value::Null },
+        });
+        let mut http = ScriptedHttp::new(vec![json_resp(200, &page)]);
+        let mut client = admin_client(&mut http, &clock);
+        let mut step = PolicyHistoryReadStep::new(PolicyHistoryRead {
+            organization_id: ORG_ID.to_owned(),
+            principal_type: "group".to_owned(),
+            principal_id: GROUP_ID.to_owned(),
+            source: PolicyHistorySource::Projection {
+                grant: "opaque-grant-token".to_owned(),
+            },
+            signers: signers.to_vec(),
             external_authority: None,
-            expected_references: &[],
-            now_iso: SIGNED_AT,
+            expected_references: Vec::new(),
             now_epoch_ms: 1_765_000_000_000,
-        },
-    )
-    .unwrap();
-    assert_eq!(summary.tree_size, 3);
-    drop(client);
-    assert!(http.seen[0].url.contains("knownStateHash="));
+        });
+        let read = run_verified_read(&mut step, &mut db, client.as_sync_client_mut(), SIGNED_AT);
+        drop(client);
+        assert!(http.seen[0].url.contains("grant=opaque-grant-token"));
+        read
+    };
+    let refused = read_page(Value::Null).unwrap_err();
+    assert!(refused.to_string().contains("missing currentState"));
+    assert_eq!(read_page(wire_state(&g3)).unwrap().tree_size, 3);
     assert_org_policy_history_and_diffs(&mut rng, &clock, &alice, &bob, &g1, &g3);
 }
 
